@@ -88,6 +88,7 @@ import net.neoforged.neoforge.common.NeoForgeMod;
 import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.network.connection.ConnectionType;
 import net.neoforged.neoforge.network.registration.ChannelAttributes;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -284,10 +285,8 @@ class AxisBandRulesIntegrationTest {
     /** The client-only mixins are woven into their targets (class loaded, not initialised). Client dist only. */
     @Test
     void clientBlendMixinsApply() throws Exception {
-        if (FMLEnvironment.dist != Dist.CLIENT) {
-            AxisMundi.LOGGER.warn("[AxisBandRulesTest] dist is {}, client mixin weave check skipped", FMLEnvironment.dist);
-            return;
-        }
+        // FML's JUnit target is always a dedicated server, so this reports as skipped there.
+        Assumptions.assumeTrue(FMLEnvironment.dist == Dist.CLIENT, "client mixins only weave on a client dist");
         String[][] expected = {
                 {"net.minecraft.client.multiplayer.ClientLevel", "axismundi$effectsByBand", "axismundi$skyColorByBand", "axismundi$starsByBand"},
                 {"net.minecraft.client.renderer.FogRenderer", "axismundi$fogColorByBand", "axismundi$fogStartByBand", "axismundi$fogEndByBand"},
