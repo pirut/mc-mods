@@ -1,5 +1,6 @@
 package io.github.pirut.axismundi.gen;
 
+import com.mojang.datafixers.util.Pair;
 import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.gen.CubeExtras;
@@ -11,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -32,7 +34,8 @@ import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.ticks.SavedTick;
 
@@ -44,16 +47,18 @@ import net.minecraft.world.ticks.SavedTick;
  * {@link SourceLayerExtractor}, applying only the exact approved bedrock seam substitutions at the
  * Nether roof ({@code -277..-273}) and Overworld floor ({@code -64..-60}).
  *
- * <p>In PR 1, transition bands use clean placeholders (solid deepslate below, open air above);
- * PR 2 replaces them with blended procedural transitions.
+ * <p>Delegates blended Lower ({@code -272..-65}) and Upper ({@code 320..639}) transitions to
+ * {@link AxisTransitions}, cross-chunk structure resolution and {@code /locate} to
+ * {@link AxisStructures}, and distant terrain to {@link AxisFarColumn}.
  */
 public final class AxisGenerator implements CubeGenerator {
     private final MinecraftServer server;
     private final Registry<Biome> biomeRegistry;
     private final SourceLayerExtractor extractor;
+    private final AxisTransitions transitions;
+    private final AxisStructures structures;
+    private final AxisFarColumn farColumnBuilder;
     private final Holder<Biome> plainsBiome;
-    private final Holder<Biome> deepslateTransitionBiome;
-    private final Holder<Biome> voidBiome;
     private final int seaLevel;
 
     private AxisGenerator(ServerLevel axisLevel) {
@@ -62,11 +67,13 @@ public final class AxisGenerator implements CubeGenerator {
         this.extractor = new SourceLayerExtractor(server);
         AxisWorlds.registerExtractor(server, extractor);
         this.plainsBiome = biomeRegistry.getHolderOrThrow(Biomes.PLAINS);
-        this.deepslateTransitionBiome = biomeRegistry.getHolderOrThrow(Biomes.DRIPSTONE_CAVES);
-        this.voidBiome = biomeRegistry.getHolderOrThrow(Biomes.THE_VOID);
 
         ServerLevel overworld = AxisWorlds.sourceOverworld(server);
         this.seaLevel = overworld != null ? overworld.getChunkSource().getGenerator().getSeaLevel() : 63;
+
+        this.transitions = new AxisTransitions(server, axisLevel.getSeed(), biomeRegistry, extractor);
+        this.structures = new AxisStructures(server, extractor);
+        this.farColumnBuilder = new AxisFarColumn(server, biomeRegistry, seaLevel);
     }
 
     public static AxisGenerator open(ServerLevel axisLevel, Path folder) {
@@ -75,6 +82,18 @@ public final class AxisGenerator implements CubeGenerator {
 
     public SourceLayerExtractor extractor() {
         return extractor;
+    }
+
+    public AxisTransitions transitions() {
+        return transitions;
+    }
+
+    public AxisStructures structures() {
+        return structures;
+    }
+
+    public AxisFarColumn farColumnBuilder() {
+        return farColumnBuilder;
     }
 
     @Override
@@ -161,8 +180,8 @@ public final class AxisGenerator implements CubeGenerator {
         return switch (band) {
             case NETHER, OVERWORLD, END -> generateFromSource(
                     band, cubeX, cubeY, cubeZ, blockEntities, entities, blockTicksOut, fluidTicksOut, postProcessOut);
-            case LOWER_TRANSITION -> filledSection(Blocks.DEEPSLATE.defaultBlockState(), deepslateTransitionBiome);
-            case UPPER_TRANSITION -> emptySection(voidBiome);
+            case LOWER_TRANSITION -> transitions.generateLower(cubeX, cubeY, cubeZ);
+            case UPPER_TRANSITION -> transitions.generateUpper(cubeX, cubeY, cubeZ);
             case BELOW_WORLD, ABOVE_WORLD -> emptySection(plainsBiome);
         };
     }
@@ -227,7 +246,7 @@ public final class AxisGenerator implements CubeGenerator {
         int minNativeY = nativeSecY << 4;
         int maxNativeY = minNativeY + 15;
 
-        // Approved PR 1 bedrock seam substitutions at Nether roof (-277..-273) and Overworld floor (-64..-60).
+        // Exact approved bedrock seam substitutions at Nether roof (-277..-273) and Overworld floor (-64..-60).
         applySeamBedrockSubstitutions(band, cubeY, section);
 
         // Filter & translate block entities to cube Y range.
@@ -277,7 +296,7 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     /**
-     * Exact, asserted PR 1 seam bedrock substitutions:
+     * Exact, asserted seam bedrock substitutions (S15 + N11):
      * <ul>
      *   <li>Nether roof {@code -277..-273} (vanilla 123..127): {@code BEDROCK} -> {@code BASALT} in
      *       {@code minecraft:basalt_deltas}, else {@code NETHERRACK}.</li>
@@ -327,16 +346,6 @@ public final class AxisGenerator implements CubeGenerator {
         return new LevelChunkSection(
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES),
                 new PalettedContainer<>(biomeRegistry.asHolderIdMap(), biome, PalettedContainer.Strategy.SECTION_BIOMES));
-    }
-
-    private LevelChunkSection filledSection(BlockState state, Holder<Biome> biome) {
-        PalettedContainer<BlockState> states = new PalettedContainer<>(
-                Block.BLOCK_STATE_REGISTRY, state, PalettedContainer.Strategy.SECTION_STATES);
-        PalettedContainer<Holder<Biome>> biomes = new PalettedContainer<>(
-                biomeRegistry.asHolderIdMap(), biome, PalettedContainer.Strategy.SECTION_BIOMES);
-        LevelChunkSection section = new LevelChunkSection(states, biomes);
-        section.recalcBlockCounts();
-        return section;
     }
 
     private static final int COARSE_HEIGHT_CACHE_CAPACITY = 16384;
@@ -449,73 +458,43 @@ public final class AxisGenerator implements CubeGenerator {
                 return source.getUncachedNoiseBiome(x >> 2, nativeY >> 2, z >> 2);
             }
         }
-        return switch (band) {
-            case LOWER_TRANSITION -> deepslateTransitionBiome;
-            case UPPER_TRANSITION -> voidBiome;
-            default -> plainsBiome;
-        };
+        Holder<Biome> transBiome = transitions.biome(x, y, z);
+        return transBiome != null ? transBiome : plainsBiome;
+    }
+
+    @Override
+    public List<StructureStart> structureStarts(int chunkX, int chunkZ) {
+        return structures.structureStarts(chunkX, chunkZ);
+    }
+
+    @Override
+    @Nullable
+    public StructureStart structureStart(Structure structure, int chunkX, int chunkZ) {
+        return structures.structureStart(structure, chunkX, chunkZ);
+    }
+
+    @Override
+    @Nullable
+    public BlockPos locate(Predicate<Structure> structure, int x, int z, int radius) {
+        return structures.locate(structure, x, z, radius);
+    }
+
+    @Override
+    @Nullable
+    public Pair<BlockPos, Holder<Biome>> findBiome(
+            Predicate<Holder<Biome>> biomes, BlockPos from, int radius, int horizontalStep) {
+        return structures.findBiome(biomes, from, radius, horizontalStep);
     }
 
     @Override
     public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
-        // Basic Overworld surface far-column placeholder for PR 1 (PR 2 adds full Overworld + End silhouettes).
-        int step = 1 << level;
-        int width = 16 * step;
-        int baseX = columnX * width;
-        int baseZ = columnZ * width;
         if (extractor.isClosed()) return;
-        ServerLevel overworld = AxisWorlds.sourceOverworld(server);
-        if (overworld == null) return;
-        int[] heights = new int[256];
-        int minH = Integer.MAX_VALUE;
-        int maxH = Integer.MIN_VALUE;
-        for (int lz = 0; lz < 16; lz++) {
-            if (extractor.isClosed()) return;
-            for (int lx = 0; lx < 16; lx++) {
-                int wx = baseX + lx * step + (step >> 1);
-                int wz = baseZ + lz * step + (step >> 1);
-                int top = preliminarySurfaceY(wx, wz);
-                heights[(lz << 4) | lx] = top;
-                minH = Math.min(minH, top);
-                maxH = Math.max(maxH, Math.max(top, seaLevel));
-            }
-        }
-        int bottom = Math.floorDiv(minH - step, width);
-        int highest = Math.floorDiv(maxH, width);
-        int sectionCount = Math.max(1, highest - bottom + 1);
-        out.bottom = bottom;
-        BlockState grass = Blocks.GRASS_BLOCK.defaultBlockState();
-        BlockState stone = Blocks.STONE.defaultBlockState();
-        BlockState water = Blocks.WATER.defaultBlockState();
-        for (int s = 0; s < sectionCount; s++) {
-            LevelChunkSection section = new LevelChunkSection(biomeRegistry);
-            int sy0 = (bottom + s) * width;
-            boolean anyBlock = false;
-            for (int lz = 0; lz < 16; lz++) {
-                for (int lx = 0; lx < 16; lx++) {
-                    int top = heights[(lz << 4) | lx];
-                    int surface = Math.max(top, seaLevel);
-                    for (int ly = 0; ly < 16; ly++) {
-                        int wy = sy0 + ly * step;
-                        if (wy > surface) break;
-                        BlockState state;
-                        if (wy > top) {
-                            state = water;
-                        } else if (wy + step > top && top >= seaLevel) {
-                            state = grass;
-                        } else {
-                            state = stone;
-                        }
-                        section.setBlockState(lx, ly, lz, state, false);
-                        anyBlock = true;
-                    }
-                }
-            }
-            out.sections.add(anyBlock ? section : null);
-        }
+        farColumnBuilder.fill(level, columnX, columnZ, out, extractor::isClosed);
     }
 
     public void close() {
         extractor.close();
+        transitions.clearCache();
+        structures.clearCache();
     }
 }
