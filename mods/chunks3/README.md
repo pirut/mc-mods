@@ -20,6 +20,8 @@ out to the horizon (about 94 km at the default detail).
 - `-Dchunks3.cubic.bedrockY=<y>` moves the bedrock floor (default -4096) for new ground; set it before making a
   world and keep it, since ground made with another value will not match.
 - A Cubic world opened without Chunks3 is an empty world: its blocks live in Chunks3's cube files.
+- The world type only adopts dimensions no mod registered. A mod's own cubic dimension (`Cubic.register`) works
+  the same in a Cubic world as in any other.
 
 ## Settings
 
@@ -59,7 +61,7 @@ The rest of the API:
 | Call | What it does |
 | --- | --- |
 | `Cubic.register(key, generators)` | Makes a dimension cubic. The first one registered is the "home" that vanilla's Nether and End portals lead back to (a Cubic world's overworld when none is) |
-| `Cubic.CUBIC_TYPE`, `Cubic.adopt(...)` | Any dimension of type `chunks3:cubic` is cubic, made by `gen.OverworldGenerator`, for as long as its world is played |
+| `Cubic.CUBIC_TYPE`, `Cubic.adopt(...)` | Any dimension of type `chunks3:cubic` that no mod registered is cubic, made by `gen.OverworldGenerator`, for as long as its world is played. A registered dimension is never adopted or dropped, and keeps its options |
 | `CubicDimension.cloudHeight(...)` | Where shader packs' clouds float in that dimension |
 | `Cubic.addTransit(test)` | Entities passing far above the terrain (a glider on a jet stream, a fast boat) get no generated cubes loaded around them; above `Cubic.CLEAR_SKY` they still get what players built |
 | `Cubic.onArrival(listener)` | Told when a player sent with `CubicEvents.arriveWhenReady` has landed |

@@ -42,6 +42,22 @@ class CubicAdoptTest {
         assertTrue(Cubic.isCubic(registered), "a client never drops a registered dimension");
     }
 
+    @Test void aRegisteredDimensionKeepsItsStackedWorldOptions() {
+        // As Axis Mundi registers its stacked world: sky ceiling and spawn bands, even on a Cubic-type stem.
+        ResourceKey<Level> stacked = key("stacked");
+        CubicDimension.Generators own = (level, folder) -> { throw new UnsupportedOperationException(); };
+        SkylightPolicy ceiling = new SkylightPolicy(0, 2000, 1999);
+        CubicDimension dimension = Cubic.register(stacked, own).skylight(ceiling).spawnBands(0, 2000, 4000);
+        Cubic.adopt(List.of(stacked));
+        Cubic.adoptLevel(stacked, true);
+        Cubic.adopt(List.of());
+        Cubic.adoptLevel(stacked, false);
+        Cubic.dropClientAdopted();
+        assertSame(dimension, Cubic.dimension(stacked), "the same registered dimension, never replaced by an adopted one");
+        assertSame(ceiling, Cubic.dimension(stacked).skylight());
+        assertArrayEquals(new int[]{0, 2000, 4000}, Cubic.dimension(stacked).spawnBands());
+    }
+
     @Test void aClientAdoptsByTheLevelsType() {
         ResourceKey<Level> remote = key("remote_overworld");
         Cubic.adoptLevel(remote, true);

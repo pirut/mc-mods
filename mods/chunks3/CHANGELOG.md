@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.2
 
 - A **Cubic** world type on the Create World screen, on NeoForge and Fabric. Before, Chunks3 on its own made
   every new world a vanilla one, and the far terrain never ran, since no dimension was cubic unless another mod
@@ -12,6 +12,8 @@
   voxels out (`-Dchunks3.cubic.smoothLevel`). Filling far levels straight from the seed was inspired by
   SeedGen by MobiusMeansBusiness.
 - New players and players respawning with no bed land on the ground in a cubic overworld, within the spawn radius.
+- A dimension a mod registers with `Cubic.register` is never adopted or dropped by the Cubic world type, so its
+  0.1.0-beta.1 options (sky ceilings, spawn bands) and leases stay as the mod set them.
 - Creating a Cubic world skips the experimental settings warning when nothing else is experimental (both
   loaders), and so does opening one on Fabric (NeoForge remembers the answer itself).
 - `SurfaceGenerator` subclasses can set a fixed rock datum, the bedrock floor and what fills caves at each height.
