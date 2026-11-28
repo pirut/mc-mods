@@ -1,0 +1,296 @@
+[
+ {
+  "fg": "bone",
+  "bg": "chip",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table",
+   "hero-16x9",
+   "hero-3x1",
+   "layer-card chip",
+   "readme-header",
+   "social-preview",
+   "thumbnail chip"
+  ]
+ },
+ {
+  "fg": "bone",
+  "bg": "chip",
+  "large": true,
+  "used_in": [
+   "layer-card label",
+   "lower-third name"
+  ]
+ },
+ {
+  "fg": "bone",
+  "bg": "deepslate",
+  "large": false,
+  "used_in": [
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "bone",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "bone",
+  "bg": "void",
+  "large": true,
+  "used_in": [
+   "hero-16x9 descriptor",
+   "hero-16x9 wordmark",
+   "hero-3x1 descriptor",
+   "hero-3x1 wordmark",
+   "readme-header descriptor",
+   "readme-header wordmark",
+   "social descriptor",
+   "social wordmark",
+   "thumbnail hook",
+   "title-card descriptor",
+   "title-card wordmark"
+  ]
+ },
+ {
+  "fg": "chorus",
+  "bg": "chip",
+  "large": true,
+  "used_in": [
+   "brand-guide pairs table (large)"
+  ]
+ },
+ {
+  "fg": "chorus",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "deepslate",
+  "bg": "bone",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "endstone",
+  "bg": "chip",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "endstone",
+  "bg": "deepslate",
+  "large": false,
+  "used_in": [
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "endstone",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "grass",
+  "bg": "chip",
+  "large": false,
+  "used_in": [
+   "brand-guide do heading",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "grass",
+  "bg": "deepslate",
+  "large": true,
+  "used_in": [
+   "brand-guide pairs table (large)"
+  ]
+ },
+ {
+  "fg": "grass",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "ink",
+  "bg": "lava",
+  "large": false,
+  "used_in": [
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "lava",
+  "bg": "chip",
+  "large": false,
+  "used_in": [
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "lava",
+  "bg": "deepslate",
+  "large": true,
+  "used_in": [
+   "brand-guide pairs table (large)"
+  ]
+ },
+ {
+  "fg": "lava",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "lava",
+  "bg": "void",
+  "large": true,
+  "used_in": [
+   "thumbnail hook accent"
+  ]
+ },
+ {
+  "fg": "light-chorus",
+  "bg": "bone",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "light-grass",
+  "bg": "bone",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "light-lava",
+  "bg": "bone",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "light-nether",
+  "bg": "bone",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "muted",
+  "bg": "chip",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table",
+   "lower-third subtitle"
+  ]
+ },
+ {
+  "fg": "muted",
+  "bg": "deepslate",
+  "large": false,
+  "used_in": [
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "muted",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "muted",
+  "bg": "void",
+  "large": true,
+  "used_in": [
+   "hero-3x1 tagline",
+   "social tagline"
+  ]
+ },
+ {
+  "fg": "nether-text",
+  "bg": "chip",
+  "large": true,
+  "used_in": [
+   "brand-guide don't heading (19 px bold)",
+   "brand-guide pairs table (large)"
+  ]
+ },
+ {
+  "fg": "nether-text",
+  "bg": "deepslate",
+  "large": true,
+  "used_in": [
+   "brand-guide pairs table (large)"
+  ]
+ },
+ {
+  "fg": "nether-text",
+  "bg": "void",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "void",
+  "bg": "bone",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ },
+ {
+  "fg": "void",
+  "bg": "lava",
+  "large": false,
+  "used_in": [
+   "brand-guide",
+   "brand-guide pairs table"
+  ]
+ }
+]
