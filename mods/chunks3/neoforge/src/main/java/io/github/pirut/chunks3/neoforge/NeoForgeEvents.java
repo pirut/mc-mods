@@ -49,6 +49,7 @@ public final class NeoForgeEvents {
     @SubscribeEvent public static void load(LevelEvent.Load event) { CubicEvents.load(event.getLevel()); }
     @SubscribeEvent public static void save(LevelEvent.Save event) { CubicEvents.save(event.getLevel()); }
     @SubscribeEvent public static void unload(LevelEvent.Unload event) { CubicEvents.unload(event.getLevel()); }
+    @SubscribeEvent public static void stopping(net.neoforged.neoforge.event.server.ServerStoppingEvent event) { CubicEvents.stopping(event.getServer()); }
     @SubscribeEvent public static void levelTick(LevelTickEvent.Post event) { CubicEvents.tick(event.getLevel()); }
 
     @SubscribeEvent public static void join(EntityJoinLevelEvent event) {

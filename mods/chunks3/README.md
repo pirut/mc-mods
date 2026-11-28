@@ -6,7 +6,7 @@ blocks of height), with vanilla gameplay working on top (mining, building, light
 portals) and a distant terrain renderer that draws to the horizon. It adds nothing to the game by itself.
 
 It is the engine of [Earth Platform](https://github.com/pirut/earth-platform), split out so other mods can build
-on it. It is early: the API below can still change between alpha versions.
+on it. It is early: the API below can still change between beta versions.
 
 ## Using it
 
@@ -40,6 +40,12 @@ The rest of the API:
 | `Cubic.onArrival(listener)` | Told when a player sent with `CubicEvents.arriveWhenReady` has landed |
 | `CubicLevel.of(level)` | The level's `CubeWorld` (null for vanilla levels): read and write blocks and light; on the server a `ServerCubeWorld`, with `loadAround` to make the cubes about a spot now |
 | `CubicEvents.arriveWhenReady(...)` | Moves a player to a column once its cubes are made, landing on the ground |
+| `CubicDimension.skylight(...)`, `spawnBands(...)` | For a world stacked from bands: skylight only within a band of heights, and natural spawning sampled per band |
+| `CubeWorld.heightTop(type, x, z, minY, maxY)` | A heightmap query within one band |
+| `ServerCubeWorld.lease(...)` | Readies cubes on the workers and holds them loaded until released (`CubeLease`) |
+| `CubeGenerator.generate(..., CubeExtras)` | Scheduled ticks and post-processing a fresh cube owes the world, applied once; `DUMMY` block entities |
+| `ServerCubeWorld.serverExecutor()` | Server-thread work a generator may wait on, run even while `loadNow` waits |
+| `portal.CubicPortals`, `portal.PortalIndex` | The cubic world's portal blocks, frames and reciprocal frame links |
 | `util.DataWaits` | A generator that downloads its data marks the waits, so the far workers start other columns meanwhile |
 | `/cubes enter`, `leave`, `where`, `status`, `light`, `find`, `locate`, `structures` | Debug commands |
 
