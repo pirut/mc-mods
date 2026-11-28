@@ -27,7 +27,7 @@ Terrain and structures are full-scale vanilla for your seed. The Nether's roof a
 - **Singleplayer:** on the Create World screen, set the world type to **Axis Mundi**.
 - **Server:** in `server.properties`, set `level-type=axismundi\:axis_mundi` before the first start. The world type cannot be switched on an existing world.
 
-Install [Chunks3](../chunks3) `0.1.0-beta.2` or newer next to Axis Mundi. On Fabric, you also need Fabric API.
+Install [Chunks3](../chunks3) `0.1.0-beta.1` or newer next to Axis Mundi. On Fabric, you also need Fabric API.
 
 ## How portals work
 
@@ -43,7 +43,7 @@ Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through t
 
 ## Compatibility
 
-- Minecraft 1.21.1, NeoForge and Fabric. Requires Chunks3 `0.1.0-beta.2` or newer.
+- Minecraft 1.21.1, NeoForge and Fabric. Requires Chunks3 `0.1.0-beta.1` or newer.
 - **Earth Platform (`0.1.0-alpha.76` and earlier bundled-engine builds):** these builds boot alongside `chunks3` and `axismundi`, but they ship their own pre-extraction copy of the cubic engine (`io.earthplatform.minecraft.cubic.mixin.*`). Two `@Redirect` mixins collide directly with Chunks3 (`CubicSpawnInfoWireMixin` on `CommonPlayerSpawnInfo.write` during player login and respawn, and `CubicPredictionMixin` on `BlockStatePredictionHandler.endPredictionsUpTo` on the client), and `CubicBlockPosWireMixin` duplicates the block-position wire hook. Do not install Axis Mundi and Chunks3 together with those builds until Earth Platform moves onto standalone Chunks3.
 
 ## Known limits
