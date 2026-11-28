@@ -272,6 +272,8 @@ public final class ServerCubeWorld extends CubeWorld {
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         workers.execute(() -> {
             TickShare.giveWay();
+            // Once the server is stopping the generator has let go of its waits: queued work is dropped, not started.
+            if (stopping) { droppedKeys.add(key); return; }
             if (always || wanted(x, y, z)) { ready.add(produce(key, x, y, z)); generated.increment(); }
             else { droppedKeys.add(key); dropped.increment(); }
         });
@@ -291,7 +293,7 @@ public final class ServerCubeWorld extends CubeWorld {
             CompoundTag saved = storage.read(key);
             if (saved != null) {
                 CubeCodec.Decoded decoded = codec.read(saved);
-                CubeExtras owed = saved.contains(CubeCodec.EXTRAS) ? CubeExtras.load(saved.getCompound(CubeCodec.EXTRAS)) : null;
+                CubeExtras owed = savedExtras(saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES), true,
                         !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), false, null, openFaces(decoded.section()), owed);
             }
@@ -363,7 +365,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (int i = 0; i < waits.size(); i++) {
             long key = waited.getLong(i);
             if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
-            Ready result = waits.get(i).getNow(null);
+            Ready result = waits.get(i).isCompletedExceptionally() ? null : waits.get(i).getNow(null);
             if (result != null && !closed) adoptReady(result);
         }
         return allLoaded(keys);
@@ -616,28 +618,25 @@ public final class ServerCubeWorld extends CubeWorld {
             Cube cube = cubes.get(key);
             CubeExtras extras = owedExtras.get(key);
             if (cube == null) { owedExtras.remove(key); continue; }
-            if (server.getChunkSource().getChunkNow(cube.x, cube.z) == null) continue;
-            boolean changed = false;
-            if (!extras.blockTicks().isEmpty() || !extras.fluidTicks().isEmpty()) {
-                for (var tick : extras.blockTicks()) server.scheduleTick(tick.pos(), tick.type(), tick.delay(), tick.priority());
-                for (var tick : extras.fluidTicks()) server.scheduleTick(tick.pos(), tick.type(), tick.delay(), tick.priority());
-                extras.blockTicks().clear();
-                extras.fluidTicks().clear();
-                changed = true;
-            }
-            if (!extras.postProcess().isEmpty() && neighborsLoaded(cube)) {
-                boolean edited = cube.edited;
-                for (int i = 0; i < extras.postProcess().size(); i++) postProcess(CubeExtras.unpack(extras.postProcess().getShort(i), cube.x, cube.y, cube.z));
-                extras.postProcess().clear();
-                // Settling generated blocks is not a change by play.
-                cube.edited = edited;
-                changed = true;
-            }
+            boolean edited = cube.edited;
+            boolean applied = OwedExtras.apply(extras, cube.x, cube.y, cube.z, server.getChunkSource().getChunkNow(cube.x, cube.z) != null,
+                    () -> neighborsLoaded(cube), extrasSink);
             if (extras.isEmpty()) owedExtras.remove(key);
-            // Saved again, so the save no longer owes what was applied and a reload never applies it twice.
-            if (changed) cube.markUnsaved();
+            if (!applied) continue;
+            // Settling generated blocks is no change by play; saved again, so the save no longer owes what was applied
+            // and a reload never applies it twice.
+            cube.edited = edited;
+            cube.markUnsaved();
         }
     }
+
+    private final OwedExtras.Sink extrasSink = new OwedExtras.Sink() {
+        @Override public void blockTick(net.minecraft.world.ticks.SavedTick<Block> tick) { server.scheduleTick(tick.pos(), tick.type(), tick.delay(), tick.priority()); }
+        @Override public void fluidTick(net.minecraft.world.ticks.SavedTick<net.minecraft.world.level.material.Fluid> tick) {
+            server.scheduleTick(tick.pos(), tick.type(), tick.delay(), tick.priority());
+        }
+        @Override public void postProcess(BlockPos pos) { ServerCubeWorld.this.postProcess(pos); }
+    };
 
     private boolean neighborsLoaded(Cube cube) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
@@ -654,6 +653,13 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!(state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)) {
             server.setBlock(pos, Block.updateFromNeighbourShapes(state, server, pos), 20);
         }
+    }
+
+    /** What a saved cube still owes the world, or null. */
+    @Nullable static CubeExtras savedExtras(CompoundTag saved) {
+        if (!saved.contains(CubeCodec.EXTRAS)) return null;
+        CubeExtras extras = CubeExtras.load(saved.getCompound(CubeCodec.EXTRAS));
+        return extras.isEmpty() ? null : extras;
     }
 
     /** What a cube still owes the world, to save with it; null when nothing. */
