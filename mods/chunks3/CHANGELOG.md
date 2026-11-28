@@ -6,11 +6,16 @@ Near cubes for generators whose data is slow to come (downloads, a source level 
 opt-in: a generator that uses none of it behaves as before, but for the retry timing below.
 
 - Pending cubes: `generate` may throw `CubePending.until(future)` when the cube's data is on its way. The engine
-  parks the cube, frees the worker for other cubes and asks for it again the tick after the future completes
-  (normally or not). It is no failure: nothing is logged or counted, and there is no fixed wait. A parked cube that no
-  player is near any more is let go, as a queued one is; one asked for regardless (a lease, an arrival) is kept. When
-  the server starts to stop, parked cubes are let go and never made. `loadNow` and `pregenerate` wait for the future
-  and generate again instead. A `CubePending` wrapped in another exception counts too.
+  parks the cube and frees the worker for other cubes. The tick after the future completes (normally or not), the
+  cube goes back to the normal request passes, so players' cubes are asked for again within their per-tick budget,
+  nearest first. It is no failure: nothing is logged or counted, and there is no fixed wait. A parked cube is let go
+  once nothing wants it, as checked at the time: no player near it, no lease holding it, no arrival still asking for
+  it. Nothing is attached to the future, so a stalled one holds nothing. When the server starts to stop, parked cubes
+  are let go and never made. `loadNow`, `pregenerate` and WorldEdit's `//regen` wait for the future and generate
+  again instead; `//regen` keeps running the server's tasks while it waits. A `CubePending` wrapped in another
+  exception counts too.
+- `ServerCubeWorld.generateFresh(keys)`: cubes generated as unvisited ones are, neither loaded nor saved, for tools
+  that remake terrain in place.
 - `CubeGenerator.prepareAround(PlayerMotion)`: every `prepareAroundTicks()` ticks (5 by default), on the server
   thread, for each player near the cubes: their cube and position (a rider's vehicle's), velocity in blocks per tick,
   look vector, and the horizontal and vertical reach cubes are made in, so the generator can fetch ahead of them and

@@ -1,41 +1,26 @@
 package io.github.pirut.chunks3;
 
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.function.LongPredicate;
 
 /**
  * Cubes whose generator answered {@link io.github.pirut.chunks3.gen.CubePending}: off the workers, waiting on a future.
- * When it completes (on any thread) the cube is woken, and the next {@link #wake} hands it back to be requested again.
- * A parked cube is no failure and no pending request: the request that parked it is over. Owner thread only, but for
- * the futures' completions.
+ * A parked cube is no failure and no pending request: the request that parked it is over. {@link #wake} lets go of the
+ * cubes whose futures have completed, so the engine's normal request passes (budgeted, nearest first, only for cubes
+ * still wanted) ask for them again; nothing is requested from here. Nothing is registered on the futures either, so a
+ * cube let go leaves nothing behind on a future that never completes. Owner thread only.
  */
 final class ParkedCubes {
-    /** Wakes a cube by asking for it again. */
-    interface Requeue { void request(long key, boolean always); }
+    private final Long2ObjectOpenHashMap<CompletableFuture<?>> parked = new Long2ObjectOpenHashMap<>();
+    private boolean settled;
 
-    private static final class Entry {
-        final long key;
-        final boolean always;
-        Entry(long key, boolean always) { this.key = key; this.always = always; }
-    }
-
-    private final Long2ObjectOpenHashMap<Entry> parked = new Long2ObjectOpenHashMap<>();
-    private final ConcurrentLinkedQueue<Entry> woken = new ConcurrentLinkedQueue<>();
-    private volatile boolean settled;
-
-    /**
-     * Parks a cube until {@code ready} completes. {@code always} is the request's own: a cube asked for whether or not
-     * a player wants it (a lease's, an arrival's) is never let go as unwanted. False once {@link #settle}d: not parked.
-     */
-    boolean park(long key, boolean always, CompletableFuture<?> ready) {
+    /** Parks a cube until {@code ready} completes. False once {@link #settle}d: not parked. */
+    boolean park(long key, CompletableFuture<?> ready) {
         if (settled) return false;
-        Entry entry = new Entry(key, always);
-        parked.put(key, entry);
-        // A future already done wakes it at once, for the next tick.
-        ready.whenComplete((value, failure) -> { if (!settled) woken.add(entry); });
+        parked.put(key, ready);
         return true;
     }
 
@@ -43,27 +28,22 @@ final class ParkedCubes {
 
     int size() { return parked.size(); }
 
-    /**
-     * Requests again each cube whose future has completed since the last call. A cube let go or parked again since its
-     * future was given is not woken by that future.
-     */
-    int wake(Requeue requeue) {
+    /** Lets go of each cube whose future has completed (however), so it may be asked for again; the number let go. */
+    int wake() {
         int woke = 0;
-        for (Entry entry; (entry = woken.poll()) != null; ) {
-            if (parked.get(entry.key) != entry) continue;
-            parked.remove(entry.key);
-            requeue.request(entry.key, entry.always);
+        for (ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<?>>> it = parked.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+            if (!it.next().getValue().isDone()) continue;
+            it.remove();
             woke++;
         }
         return woke;
     }
 
-    /** Lets go of the cubes nobody wants any more (but those asked for {@code always}); the number let go. */
+    /** Lets go of the cubes nothing wants any more, as asked now (a player near, a lease, an arrival); the number let go. */
     int dropUnwanted(LongPredicate wanted) {
         int dropped = 0;
-        for (ObjectIterator<Entry> it = parked.values().iterator(); it.hasNext(); ) {
-            Entry entry = it.next();
-            if (entry.always || wanted.test(entry.key)) continue;
+        for (ObjectIterator<Long2ObjectMap.Entry<CompletableFuture<?>>> it = parked.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+            if (wanted.test(it.next().getLongKey())) continue;
             it.remove();
             dropped++;
         }
@@ -73,11 +53,10 @@ final class ParkedCubes {
     /** Lets go of a cube, as when it was loaded another way. */
     void remove(long key) { parked.remove(key); }
 
-    /** The server is stopping: every parked cube is let go, none is woken again and nothing more parks. */
+    /** The server is stopping: every parked cube is let go and nothing more parks. */
     void settle() {
         settled = true;
         parked.clear();
-        woken.clear();
     }
 
     boolean isSettled() { return settled; }
