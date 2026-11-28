@@ -300,6 +300,9 @@ public final class ServerCubeWorld extends CubeWorld {
         } catch (IOException | RuntimeException failure) {
             Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
         }
+        // Checked again right before generating: the stop may have been asked for while the save was read, or before
+        // a sync worker started. Not made, not retried.
+        if (!admitted(this::admitting)) return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, null, 0, null);
         try {
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras extras = new CubeExtras();
@@ -383,6 +386,12 @@ public final class ServerCubeWorld extends CubeWorld {
      * event reaches {@link #stopping}), nor after.
      */
     private boolean admitting() { return !closed && !stopping && server.getServer().isRunning(); }
+
+    /**
+     * Any thread, right before {@code generator.generate}: whether it may start. Checked there, after any storage read,
+     * as well as on the way in, since the stop can be asked for in between.
+     */
+    static boolean admitted(java.util.function.BooleanSupplier admitting) { return admitting.getAsBoolean(); }
 
     /**
      * Server thread, while {@link #loadNow} waits: one task from any level's chunk source. The server's own wait polls
@@ -531,6 +540,7 @@ public final class ServerCubeWorld extends CubeWorld {
             long key = CubeKey.pack(cubeX, y, cubeZ);
             try { if (storage.read(key) != null) continue; }
             catch (IOException failure) { continue; }
+            if (!admitted(this::admitting)) return;
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras extras = new CubeExtras();
             LevelChunkSection section = generator.generate(cubeX, y, cubeZ, blockEntities, entities, extras);
@@ -579,6 +589,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private void adoptReady(Ready result) {
         if (cubes.containsKey(result.key)) return;
         if (result.section == null) {
+            // Not generated because the server is stopping: nothing to retry.
+            if (result.failure == null) return;
             // Leave a gap and try again shortly rather than stall: the data may come back.
             if (retryAt.size() > 8192) retryAt.clear();
             retryAt.put(result.key, ticks + 100);
@@ -1087,7 +1099,7 @@ public final class ServerCubeWorld extends CubeWorld {
         List<Cube> drop = new ArrayList<>();
         for (Cube cube : cubes.values()) if (!leases.holds(cube.key) && !watched(cube.key, h, v, cube.edited)) drop.add(cube);
         if (drop.isEmpty()) return;
-        CubeEviction.evict(drop, cube -> leases.holds(cube.key) || unstored(cube), this::store, cube -> {
+        CubeEviction.evict(drop, cube -> leases.holds(cube.key), ServerCubeWorld::unstored, this::store, cube -> {
             forget(cube);
             ((io.github.pirut.chunks3.CubicPoiStore) server.getPoiManager()).chunks3$forget(SectionPos.asLong(cube.x, cube.y, cube.z));
         });

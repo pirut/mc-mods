@@ -206,11 +206,12 @@ public abstract class CubeWorld {
             Cube cube = cubeAtBlock(x, y, z);
             if (cube == null) {
                 if (skylight.isDefault()) return y;
-                // Under a policy an unloaded cube is not a roof: the generated top tells what it holds. Generated ground
-                // in or above it stops the top there; generated air is looked through, to whatever lies below. (A build
-                // saved in it is folded in when it loads.)
+                // Under a policy an unloaded cube is not a roof. The generated top stops the scan only when it lies in
+                // the unloaded stretch being looked through; otherwise that stretch is looked through, to whatever lies
+                // below (a generated top above it, in cubes already scanned, has been dug away). A build saved in it is
+                // folded in when it loads.
                 int floor = y & ~15, generated = baseline(x, z);
-                if (generated >= floor) return Math.min(generated, y);
+                if (generated >= floor && generated <= y) return generated;
                 y = floor;
                 continue;
             }

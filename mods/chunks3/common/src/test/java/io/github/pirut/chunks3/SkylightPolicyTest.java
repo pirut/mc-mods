@@ -172,6 +172,21 @@ class SkylightPolicyTest {
         assertEquals(300, hills.skyTop(3, 3), "the generated hill in the unloaded cube");
     }
 
+    /**
+     * The generated top dug away above an unloaded air gap: the gap's edge is no roof, as the generated top isn't in it;
+     * the top falls to the ground below (S9).
+     */
+    @Test void aDugAwayGeneratedTopOverAGapMakesNoRoof() {
+        TestWorld world = new GroundWorld(AXIS, 600);
+        for (int cy = 3; cy <= 6; cy++) world.put(0, cy, 0);
+        for (int cy = 37; cy <= 40; cy++) world.put(0, cy, 0);
+        world.set(3, 64, 3, STONE);
+        world.set(3, 600, 3, STONE);
+        assertEquals(600, world.skyTop(3, 3));
+        world.set(3, 600, 3, AIR);
+        assertEquals(64, world.skyTop(3, 3), "not 591, the top of the unloaded gap");
+    }
+
     /** A world with a ceiling whose generator wrongly answers sky tops above it. */
     static final class TallBaselineWorld extends TestWorld {
         TallBaselineWorld(SkylightPolicy policy) { super(policy); }
