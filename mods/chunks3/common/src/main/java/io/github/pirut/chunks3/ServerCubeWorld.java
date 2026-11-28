@@ -74,6 +74,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private final CubeStorage storage;
     private final CubeCodec codec;
     private final ExecutorService workers;
+    /** How many near workers there are: also how many {@link #generateFresh} attempts run at once. */
+    private final int nearThreads;
     private final FarServer far;
     private final PendingCubes pending = new PendingCubes();
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
@@ -208,6 +210,7 @@ public final class ServerCubeWorld extends CubeWorld {
         });
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
+        this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
         CubicDimension dimension = Cubic.dimension(level.dimension());
@@ -362,10 +365,13 @@ public final class ServerCubeWorld extends CubeWorld {
     /**
      * Calls {@code make} (a generator's {@code generate}) until it gives an answer other than {@link CubePending}, waiting
      * for the pending data in between; null when the wait was given up ({@link #awaitData}). Its other failures are
-     * thrown, as is a {@code CubePending} answered {@link #MAX_DONE_PENDING} times over with data already in. Blocks.
+     * thrown, as is a {@code CubePending} answered {@link #MAX_DONE_PENDING} times over with data already in. Null without
+     * an attempt once {@code admitting} is false. Blocks.
      */
     @Nullable static <T> T untilReady(java.util.function.Supplier<T> make, java.util.function.BooleanSupplier admitting) {
         for (int done = 0; ; ) {
+            // Checked before every attempt: once the server stops, the generator is not entered again.
+            if (!admitting.getAsBoolean()) return null;
             try { return make.get(); }
             catch (RuntimeException failure) {
                 CubePending wait = CubePending.in(failure);
@@ -377,31 +383,23 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Generates cubes as unvisited ones are made, for tools that remake terrain in place (WorldEdit's //regen): neither
-     * loaded nor saved, and with the generator's block entities, entities and extras left out. Made on the background
-     * pool; data that is pending ({@link CubePending}) is waited for and the cube generated again. On the server thread,
-     * the server's own tasks (where {@link #serverExecutor} posts) and every level's chunk source run while it waits, as
-     * for {@link #loadNow}. A cube left out of the result was not made because the server is stopping; the generator's
-     * own failures are thrown ({@link java.util.concurrent.CompletionException}).
+     * loaded nor saved, and with the generator's block entities, entities and extras left out. Made on the engine's own
+     * threads, as many at once as there are near workers ({@link FreshBatch}); data that is pending
+     * ({@link CubePending}) is waited for and the cube generated again, and admission is checked before every attempt.
+     * On the server thread, the server's own tasks (where {@link #serverExecutor} posts) and every level's chunk source
+     * run while it waits, as for {@link #loadNow}. The first failure of the generator's ends the batch at once and is
+     * thrown; the cubes not yet made are given up. A cube left out of the result was not made because the server is
+     * stopping.
      */
     public Map<Long, LevelChunkSection> generateFresh(long... keys) {
-        Map<Long, CompletableFuture<LevelChunkSection>> making = new HashMap<>();
-        for (long key : keys) {
-            making.computeIfAbsent(key, k -> CompletableFuture.supplyAsync(() -> untilReady(
-                    () -> generator.generate(CubeKey.x(k), CubeKey.y(k), CubeKey.z(k), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
-                    this::admitting), net.minecraft.Util.backgroundExecutor()));
-        }
-        if (server.getServer().isSameThread()) {
-            CompletableFuture<Void> all = CompletableFuture.allOf(making.values().toArray(new CompletableFuture<?>[0]));
-            ServerTasks.await(server.getServer(), this::pollChunkSources, all::isDone, () -> !admitting());
-        }
-        Map<Long, LevelChunkSection> made = new HashMap<>();
-        for (Map.Entry<Long, CompletableFuture<LevelChunkSection>> cube : making.entrySet()) {
-            // Not done only when the wait ended for the stop.
-            if (!cube.getValue().isDone() && server.getServer().isSameThread()) continue;
-            LevelChunkSection section = cube.getValue().join();
-            if (section != null) made.put(cube.getKey(), section);
-        }
-        return made;
+        FreshBatch<LevelChunkSection> batch = new FreshBatch<>(keys,
+                key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
+                this::admitting).start(nearThreads, syncWorkers);
+        if (server.getServer().isSameThread()) ServerTasks.await(server.getServer(), this::pollChunkSources, batch::isOver, () -> !admitting());
+        else batch.await();
+        // Over, or the wait ended for the stop: nothing more is attempted.
+        batch.cancel();
+        return batch.result();
     }
 
     /**
@@ -523,8 +521,9 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /**
-     * Server thread. Leases the cubes of a box (cube coordinates, inclusive): they are requested from the workers now,
-     * whether or not a player is near, and kept loaded until the lease is released (see {@link CubeLease}). For
+     * Server thread. Leases the cubes of a box (cube coordinates, inclusive): they are requested from the workers,
+     * whether or not a player is near (up to {@link #LEASE_REQUESTS_PER_TICK} a tick, leaving room for the players' own
+     * cubes, so a big lease comes over several ticks), and kept loaded until the lease is released (see {@link CubeLease}). For
      * readying a place before something arrives there, such as a portal's exit or a boss arena, without the server
      * thread ever generating. At most 65,536 cubes.
      */
@@ -541,8 +540,22 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeLease lease(long... keys) {
         CubeLease lease = leases.add(keys.clone(), cubes::containsKey);
         if (!admitting()) leases.failWaiting(new java.util.concurrent.CancellationException("The cubic world is closing"));
-        else for (long key : keys) if (!cubes.containsKey(key)) request(key, true);
+        else {
+            // The rest follow on later ticks, within the lease budget.
+            int[] budget = {leaseBudget(pending.size())};
+            for (long key : keys) if (budget[0] > 0 && !cubes.containsKey(key) && request(key, true)) budget[0]--;
+        }
         return lease;
+    }
+
+    /** Most lease cubes asked for in one tick. */
+    static final int LEASE_REQUESTS_PER_TICK = 64;
+    /** Pending requests kept free for the players' pass: leases ask for none while fewer are left. */
+    static final int PLAYER_RESERVE = MAX_PENDING / 2;
+
+    /** How many lease cubes may be asked for this tick with {@code pending} requests out. */
+    static int leaseBudget(int pending) {
+        return Math.max(0, Math.min(LEASE_REQUESTS_PER_TICK, MAX_PENDING - PLAYER_RESERVE - pending));
     }
 
     /** Whether a lease holds a cube loaded. */
@@ -921,7 +934,11 @@ public final class ServerCubeWorld extends CubeWorld {
         // Cubes whose data came in are let go, for this tick's request passes (players' budgeted, nearest-first pass,
         // leases, arrivals) to ask for again if they are still wanted.
         parked.wake();
-        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> request(key, true));
+        if (!leases.isEmpty()) {
+            // Budgeted, with room left for the players' pass that follows: a big lease's cubes come over several ticks.
+            int[] budget = {leaseBudget(pending.size())};
+            leases.tick(cubes::containsKey, key -> { if (budget[0] > 0 && request(key, true)) budget[0]--; });
+        }
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
