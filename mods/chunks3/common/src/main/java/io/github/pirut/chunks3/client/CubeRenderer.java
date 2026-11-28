@@ -336,7 +336,7 @@ public final class CubeRenderer {
         CubeMesher.Snapshot snapshot = new CubeMesher.Snapshot(key, version, x, y, z, states, biomes, tops,
                 (float) camera.x, (float) camera.y, (float) camera.z, world.client().effects().constantAmbientLight(),
                 ShaderBlocks.ids(), modelData(center),
-                center.blockEntities().isEmpty() ? Map.of() : new HashMap<>(center.blockEntities()));
+                center.blockEntities().isEmpty() ? Map.of() : new HashMap<>(center.blockEntities()), world.skylight());
         building.add(key);
         POOL.execute(() -> {
             if (built.isClosed()) return;

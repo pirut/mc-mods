@@ -31,6 +31,8 @@ public final class CubeCodec {
     public static final String UNPOPULATED = "unpopulated";
     /** Entities a fresh cube starts with (chest minecarts), not yet placed in the level. */
     public static final String ENTITIES = "entities";
+    /** What a fresh cube still owes the world ({@link io.github.pirut.chunks3.gen.CubeExtras}), until it is applied. */
+    public static final String EXTRAS = "extras";
     private static final Codec<PalettedContainer<BlockState>> STATES = PalettedContainer.codecRW(
             Block.BLOCK_STATE_REGISTRY, BlockState.CODEC, PalettedContainer.Strategy.SECTION_STATES, Blocks.AIR.defaultBlockState());
     private final Codec<PalettedContainerRO<Holder<Biome>>> biomes;

@@ -57,7 +57,7 @@ final class CubeMesher {
                     @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
                     @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
                     @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
-                    Map<BlockPos, BlockEntity> blockEntities) {}
+                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {}
 
     record Layer(int index, MeshData mesh, ByteBufferBuilder memory) {}
     record Built(long key, int version, List<Layer> layers, byte[] light) {
@@ -112,7 +112,7 @@ final class CubeMesher {
     }
 
     private static Built build(Snapshot s, Work work, Mode mode) {
-        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight);
+        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight);
         View view = new View(s, field);
         List<Layer> layers = mesh(s, work, field, view, mode);
         return new Built(s.key, s.version, layers, CubeLight.centre(field));
