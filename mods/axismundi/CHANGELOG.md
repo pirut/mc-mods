@@ -8,7 +8,7 @@ First beta of Axis Mundi. The Nether, the Overworld and the End are stacked in o
 
 - New world type, **Axis Mundi**, on the Create World screen. On a server, set `level-type=axismundi:axis_mundi`.
 - The real vanilla Nether sits below (Y -400 to -273), the Overworld in the middle (Y -64 to 319) and the End above (Y 640 to 895). Terrain and structures are full-scale vanilla for your seed.
-- Between the layers are blended bands you can dig or fly through: Nether rock turns into deepslate below the Overworld, and the sky darkens into end-stone islets above it.
+- Between the layers are blended bands you can dig or fly through: Nether rock turns into deepslate below the Overworld, and the sky darkens into end-stone islets above it. [verify]
 - Four advancements: Axis Mundi, Through the Floor, Above the Clouds and Dragon Overhead.
 - Nether portals take you straight down to the same X and Z, and back. [verify]
 - The End portal launches you up to the End. [verify]

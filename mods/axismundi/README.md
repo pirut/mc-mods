@@ -27,6 +27,8 @@ Terrain and structures are full-scale vanilla for your seed. The Nether's roof a
 - **Singleplayer:** on the Create World screen, set the world type to **Axis Mundi**.
 - **Server:** in `server.properties`, set `level-type=axismundi\:axis_mundi` before the first start. The world type cannot be switched on an existing world.
 
+The world type has no tooltip on the picker (Minecraft 1.21.1 only shows one for Amplified). In short: the Nether below, the End above, one world, every layer full-scale.
+
 Install [Chunks3](../chunks3) `0.1.0-beta.1` or newer next to Axis Mundi. On Fabric, you also need Fabric API.
 
 ## How portals work
@@ -39,7 +41,7 @@ Install [Chunks3](../chunks3) `0.1.0-beta.1` or newer next to Axis Mundi. On Fab
 
 ## Advancements
 
-Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through the Floor** (reach Y -65 or lower), **Above the Clouds** (reach Y 320 or higher) and **Dragon Overhead** (kill the Ender Dragon). They are plain datapack JSON with vanilla triggers and only count inside an Axis Mundi world.
+Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through the Floor** (reach Y -273 or lower, the top of the Nether), **Above the Clouds** (reach Y 320 or higher) and **Dragon Overhead** (kill the Ender Dragon). They are plain datapack JSON with vanilla triggers and only count inside an Axis Mundi world.
 
 ## Compatibility
 
@@ -51,7 +53,7 @@ Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through t
 - Vanilla `minecraft:overworld`, `minecraft:the_nether` and `minecraft:the_end` stay in the world as hidden source levels that Axis Mundi reads terrain from. They are never loaded as playable levels.
 - Features whose placement depends on chunk generation order (such as chorus flowers at the outer End island borders) match vanilla only when chunks are requested in the same order.
 - The Nether's roof and the Overworld's floor are not vanilla. The transition bands replace them.
-- The advancement tab and splash lines are English only for now.
+- The advancement tab is English only for now.
 - Portal and dragon behaviour is marked **[verify]** above until it is checked against the released jar.
 
 ## Generation parity

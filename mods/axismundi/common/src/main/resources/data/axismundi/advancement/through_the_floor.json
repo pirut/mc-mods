@@ -20,7 +20,7 @@
             "predicate": {
               "location": {
                 "dimension": "axismundi:world",
-                "position": { "y": { "max": -65 } }
+                "position": { "y": { "max": -273 } }
               }
             }
           }
