@@ -40,7 +40,8 @@ public final class CubeLease implements AutoCloseable {
 
     /**
      * Releases the hold, from any thread (off the server thread it takes effect on the next tick); the cubes then unload
-     * as any others do. Releasing again does nothing. A lease released before it was ready never completes.
+     * as any others do. Releasing again does nothing. A lease released before it was ready fails its {@link #ready()}
+     * with a {@link java.util.concurrent.CancellationException} (on the server thread).
      */
     @Override public void close() {
         if (released) return;

@@ -74,4 +74,32 @@ class CubeLeasesTest {
         assertTrue(leases.holds(A), "holds stay until released or the world closes");
         assertTrue(waiting.ready().isCompletedExceptionally());
     }
+
+    @Test void aLeaseReleasedByAnotherLeasesCallbackNeverCompletes() {
+        CubeLeases leases = new CubeLeases();
+        LongOpenHashSet loaded = new LongOpenHashSet();
+        CubeLease first = leases.add(new long[]{A}, loaded::contains), second = leases.add(new long[]{B}, loaded::contains);
+        // Whichever completes first releases the other.
+        first.ready().thenRun(second::close);
+        second.ready().thenRun(first::close);
+        loaded.add(A);
+        loaded.add(B);
+        leases.tick(loaded::contains, key -> {});
+        boolean firstOk = first.isReady(), secondOk = second.isReady();
+        assertTrue(firstOk != secondOk, "exactly one completes; the released one must not: " + firstOk + ", " + secondOk);
+        CubeLease released = firstOk ? second : first;
+        assertThrows(CancellationException.class, () -> released.ready().join());
+        assertFalse(leases.holds(released == first ? A : B));
+    }
+
+    @Test void releasedBeforeReadyIsCancelled() {
+        CubeLeases leases = new CubeLeases();
+        CubeLease lease = leases.add(new long[]{A}, key -> false);
+        lease.close();
+        assertTrue(lease.ready().isDone(), "its future settles rather than hanging");
+        assertThrows(CancellationException.class, () -> lease.ready().join());
+        // And stopping later has nothing left to fail.
+        leases.failWaiting(new CancellationException("stopping"));
+        assertTrue(leases.isEmpty());
+    }
 }

@@ -112,38 +112,79 @@ class CubeExtrasTest {
         assertInstanceOf(ChestBlockEntity.class, ServerCubeWorld.blockEntity(CHEST, Blocks.CHEST.defaultBlockState(), real, registries));
     }
 
-    @Test void appliedOnceWhenTheWorldIsReady() {
-        CubeExtras extras = sample();
-        List<SavedTick<Block>> blockTicks = new ArrayList<>();
-        List<SavedTick<Fluid>> fluidTicks = new ArrayList<>();
-        List<BlockPos> settled = new ArrayList<>();
-        OwedExtras.Sink sink = new OwedExtras.Sink() {
-            @Override public void blockTick(SavedTick<Block> tick) { blockTicks.add(tick); }
-            @Override public void fluidTick(SavedTick<Fluid> tick) { fluidTicks.add(tick); }
-            @Override public void postProcess(BlockPos pos) { settled.add(pos); }
-        };
+    /** Records what owed work runs. */
+    private static final class Ran implements OwedExtras.Sink {
+        final List<String> log = new ArrayList<>();
+        @Override public void postProcess(BlockPos pos) { log.add("settle " + pos.toShortString()); }
+        @Override public void blockTick(BlockPos pos, Block block) { log.add("tick " + block.getDescriptionId()); }
+        @Override public void fluidTick(BlockPos pos, Fluid fluid) { log.add("flow " + net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid).getPath()); }
+    }
 
-        assertFalse(OwedExtras.apply(extras, CX, CY, CZ, false, () -> true, sink), "nothing without the carrier chunk's tick lists");
-        assertTrue(blockTicks.isEmpty() && settled.isEmpty());
+    /**
+     * Ticks stay with the cube until it is ready (neighbors loaded, carrier ticking), however long that takes; they run
+     * once, when due, in order; what is left is saved with the delay that remains and runs on time after a reload (S3, S4).
+     */
+    @Test void ticksStayWithTheCubeUntilTheyRun() {
+        Ran ran = new Ran();
+        long loaded = 1000;
+        OwedExtras owed = new OwedExtras(sample(), loaded);
+        // The carrier exists but the neighbors don't: nothing runs, even long after the ticks fell due.
+        assertFalse(owed.run(loaded + 100, false, CX, CY, CZ, ran));
+        assertTrue(ran.log.isEmpty());
 
-        // Carrier chunk loaded, neighbors not yet: the ticks go, post-processing waits.
-        assertTrue(OwedExtras.apply(extras, CX, CY, CZ, true, () -> false, sink));
-        assertEquals(sample().blockTicks(), blockTicks);
-        assertEquals(sample().fluidTicks(), fluidTicks);
-        assertTrue(settled.isEmpty());
-        assertTrue(extras.blockTicks().isEmpty() && extras.fluidTicks().isEmpty());
+        // Saved now (the cube unloads): everything still owed, with the delay that remains.
+        CubeExtras saved = owed.save(loaded + 1);
+        assertEquals(List.of(new SavedTick<>(Blocks.REDSTONE_WIRE, WIRE, 1, TickPriority.HIGH)), saved.blockTicks());
+        assertEquals(List.of(new SavedTick<>(Fluids.LAVA, LAVA, 29, TickPriority.NORMAL)), saved.fluidTicks());
+        assertEquals(sample().postProcess(), saved.postProcess());
 
-        // Saved now (the cube unloads), it owes only the post-processing; reloaded, that is applied once.
-        CubeExtras reloaded = CubeExtras.load(extras.save());
-        assertTrue(reloaded.blockTicks().isEmpty() && reloaded.fluidTicks().isEmpty(), "ticks already applied are not saved again");
-        assertEquals(sample().postProcess(), reloaded.postProcess());
-        assertFalse(OwedExtras.apply(reloaded, CX, CY, CZ, true, () -> false, sink));
-        assertTrue(OwedExtras.apply(reloaded, CX, CY, CZ, true, () -> true, sink));
-        assertEquals(List.of(FENCE, WIRE), settled);
-        assertTrue(reloaded.isEmpty());
-        assertFalse(OwedExtras.apply(reloaded, CX, CY, CZ, true, () -> true, sink), "never twice");
-        assertEquals(1, blockTicks.size());
-        assertEquals(2, settled.size());
+        // Reloaded much later: delays count from the reload, as vanilla's do while a chunk is unloaded.
+        CubeExtras reread = CubeExtras.load(saved.save());
+        long back = 50_000;
+        OwedExtras again = new OwedExtras(reread, back);
+        assertTrue(again.run(back, true, CX, CY, CZ, ran), "ready: post-processing runs at once");
+        assertEquals(List.of("settle " + FENCE.toShortString(), "settle " + WIRE.toShortString()), ran.log);
+        assertFalse(again.run(back, true, CX, CY, CZ, ran), "nothing more is due yet");
+        assertTrue(again.run(back + 1, true, CX, CY, CZ, ran));
+        assertEquals("tick " + Blocks.REDSTONE_WIRE.getDescriptionId(), ran.log.get(2));
+        assertFalse(again.run(back + 28, true, CX, CY, CZ, ran));
+        assertFalse(again.run(back + 40, false, CX, CY, CZ, ran), "a due tick waits while the cube isn't ready");
+        assertTrue(again.run(back + 41, true, CX, CY, CZ, ran));
+        assertEquals("flow lava", ran.log.get(3));
+        assertTrue(again.isEmpty());
+        assertFalse(again.run(back + 100, true, CX, CY, CZ, ran), "never twice");
+        assertEquals(4, ran.log.size());
+        assertTrue(again.save(back + 100).isEmpty(), "and its save owes nothing");
+    }
+
+    @Test void dueTicksRunInOrder() {
+        CubeExtras extras = new CubeExtras();
+        extras.blockTicks().add(new SavedTick<>(Blocks.STONE, WIRE, 5, TickPriority.NORMAL));
+        extras.blockTicks().add(new SavedTick<>(Blocks.DIRT, WIRE, 2, TickPriority.NORMAL));
+        extras.blockTicks().add(new SavedTick<>(Blocks.SAND, WIRE, 2, TickPriority.EXTREMELY_HIGH));
+        extras.fluidTicks().add(new SavedTick<>(Fluids.WATER, LAVA, 0, TickPriority.NORMAL));
+        Ran ran = new Ran();
+        new OwedExtras(extras, 0).run(10, true, CX, CY, CZ, ran);
+        assertEquals(List.of("tick " + Blocks.SAND.getDescriptionId(), "tick " + Blocks.DIRT.getDescriptionId(), "tick " + Blocks.STONE.getDescriptionId(), "flow water"), ran.log);
+    }
+
+    /** A cube that had extras is written at once, never left to a write in flight when the server stops (S5). */
+    @Test void cubesWithExtrasAreStoredAtOnce() {
+        Cube plain = new Cube(CX, CY, CZ, new LevelChunkSection(SkylightPolicyTest.biomes)), owing = new Cube(CX, CY, CZ, new LevelChunkSection(SkylightPolicyTest.biomes));
+        owing.syncSave = true;
+        assertTrue(ServerCubeWorld.storesLater(plain, false), "an untouched cube is still encoded on a worker");
+        assertFalse(ServerCubeWorld.storesLater(owing, false));
+        assertFalse(ServerCubeWorld.storesLater(plain, true));
+    }
+
+    /** Pregeneration never puts back a cube that was saved meanwhile (S6). */
+    @Test void pregenerationOnlyFillsCubesWithNoSave(@TempDir Path folder) throws Exception {
+        CubeStorage storage = new CubeStorage(folder);
+        long key = CubeKey.pack(CX, CY, CZ);
+        assertTrue(ServerCubeWorld.absent(storage, key));
+        storage.put(key, new CompoundTag());
+        assertFalse(ServerCubeWorld.absent(storage, key), "loaded, settled and saved since the pregeneration began");
+        storage.close();
     }
 
     @Test void unknownTickTypesAreDropped() {

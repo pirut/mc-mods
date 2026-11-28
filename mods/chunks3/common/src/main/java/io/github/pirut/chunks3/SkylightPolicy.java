@@ -7,6 +7,9 @@ package io.github.pirut.chunks3;
  * as a column's sky top, so terrain stacked above the band (another world's floor, say) doesn't shade the band.
  * Block light is not affected anywhere.
  *
+ * <p>With a ceiling, the generator's {@code skyTopY} must answer the highest sky-blocking block at or below
+ * {@code skyTopMaxY} (or below the band when there is none): a top above it counts as no top in the band.
+ *
  * <p>{@link #DEFAULT} is unbounded: the engine's behavior before policies existed.
  */
 public record SkylightPolicy(int skyMinY, int skyMaxY, int skyTopMaxY) {

@@ -1,6 +1,8 @@
 package io.github.pirut.chunks3.portal;
 
+import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.Cubic;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
@@ -175,15 +177,31 @@ public final class CubicPortals {
     /** The portal blocks and frame links of a cubic level (see {@link PortalIndex}). Server thread. */
     public static PortalIndex index(ServerLevel cubic) { return PortalIndex.of(cubic); }
 
+    /** Portal frames are at most this many blocks across and up, as vanilla searches for them. */
+    public static final int MAX_FRAME = 21;
+
     /**
      * The frame of portal blocks around a portal block: the largest rectangle of the same block (axis included) on its
-     * plane, as vanilla finds it, or null when the block isn't a Nether portal. Reads loaded cubes only.
+     * plane, as vanilla finds it. Null when the block isn't a Nether portal, or when a cube the frame might reach into
+     * isn't loaded (an unloaded cube reads as air, which would cut the frame short and shift its exit).
      */
     @Nullable public static BlockUtil.FoundRectangle frame(CubeWorld cubes, BlockPos portalBlock) {
         BlockState state = cubes.getBlockState(portalBlock);
         if (!state.is(Blocks.NETHER_PORTAL)) return null;
-        return BlockUtil.getLargestRectangleAround(portalBlock, state.getValue(NetherPortalBlock.AXIS), 21, Direction.Axis.Y, 21,
+        Direction.Axis axis = state.getValue(NetherPortalBlock.AXIS);
+        BlockUtil.FoundRectangle frame = BlockUtil.getLargestRectangleAround(portalBlock, axis, MAX_FRAME, Direction.Axis.Y, MAX_FRAME,
                 pos -> cubes.getBlockState(pos) == state);
+        // Every block of the rectangle is loaded (it matched); the blocks just past each edge must be too, or the
+        // rectangle may only have stopped at an unloaded cube.
+        Direction along = Direction.fromAxisAndDirection(axis, Direction.AxisDirection.POSITIVE);
+        BlockPos min = frame.minCorner;
+        for (int i = -1; i <= frame.axis1Size; i++) {
+            if (!cubes.isLoaded(min.relative(along, i).below()) || !cubes.isLoaded(min.relative(along, i).above(frame.axis2Size))) return null;
+        }
+        for (int k = 0; k < frame.axis2Size; k++) {
+            if (!cubes.isLoaded(min.relative(along, -1).above(k)) || !cubes.isLoaded(min.relative(along, frame.axis1Size).above(k))) return null;
+        }
+        return frame;
     }
 
     /** A frame's anchor, the name {@link PortalIndex} links it by: its lowest corner portal block, a full position. */
@@ -198,7 +216,15 @@ public final class CubicPortals {
         PortalIndex index = PortalIndex.of(cubic);
         BlockPos other = index.linked(anchor);
         if (other == null) return null;
-        cubes.loadAround(other);
+        // Every cube the largest frame anchored there could reach, with the blocks just past it, either way across.
+        LongArrayList footprint = new LongArrayList();
+        for (int cy = (other.getY() - 1) >> 4; cy <= (other.getY() + MAX_FRAME) >> 4; cy++) {
+            for (int cz = (other.getZ() - 1) >> 4; cz <= (other.getZ() + MAX_FRAME) >> 4; cz++) {
+                for (int cx = (other.getX() - 1) >> 4; cx <= (other.getX() + MAX_FRAME) >> 4; cx++) footprint.add(CubeKey.pack(cx, cy, cz));
+            }
+        }
+        // Not loaded (the world closing, say): unknown, so the link stays.
+        if (!cubes.loadAllNow(footprint.toLongArray())) return null;
         BlockUtil.FoundRectangle frame = frame(cubes, other);
         if (frame == null || !anchor(frame).equals(other)) { index.unlink(anchor); return null; }
         return frame;

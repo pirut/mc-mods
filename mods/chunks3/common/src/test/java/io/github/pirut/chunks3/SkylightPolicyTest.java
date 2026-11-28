@@ -43,7 +43,7 @@ class SkylightPolicyTest {
     }
 
     /** A cube store without a level: cubes put straight in, blocks set straight into storage with the sky tops kept. */
-    static final class TestWorld extends CubeWorld {
+    static class TestWorld extends CubeWorld {
         TestWorld(SkylightPolicy policy) { super(null, policy); }
         @Override protected int baselineTop(int x, int z) { return MIN_Y - 1; }
         @Override public void blockChanged(BlockPos pos) {}
@@ -108,26 +108,52 @@ class SkylightPolicyTest {
         assertEquals(64, world.skyTop(5, 5));
         assertBothWays(world, 40, 5, 650, 5, 0, "an open hole in the island lets no skylight into the End");
 
-        // A block just under the ceiling is a sky top; one just above is not. (A ledge at 200 first: a sky top falling
-        // back looks at most 512 blocks down, so from the ceiling it would stop short of the ground at 64.)
-        world.set(5, 200, 5, STONE);
+        // A block just under the ceiling is a sky top; one just above is not.
         world.set(5, 640, 5, STONE);
-        assertEquals(200, world.skyTop(5, 5));
+        assertEquals(64, world.skyTop(5, 5));
         world.set(5, 639, 5, STONE);
         assertEquals(639, world.skyTop(5, 5));
         assertBothWays(world, 39, 5, 630, 5, 14, "under a block at the ceiling, lit from the side");
         assertEquals(0, world.getBrightness(LightLayer.SKY, new BlockPos(5, 630, 5)));
         world.set(5, 639, 5, AIR);
-        assertEquals(200, world.skyTop(5, 5), "the top falls back past the End block, not onto it");
+        // 575 blocks of open air under the roof: the top falls all the way back to the ground, not to a phantom
+        // top part way down, nor onto the End block above.
+        assertEquals(64, world.skyTop(5, 5), "the top falls back past the End block to the ground");
+        assertEquals(15, world.getBrightness(LightLayer.SKY, new BlockPos(5, 126, 5)));
+        assertEquals(15, world.getBrightness(LightLayer.SKY, new BlockPos(5, 65, 5)));
         assertBothWays(world, 39, 5, 630, 5, 15, "sunlit again");
 
         // Building in the band still shades it.
         world.set(5, 300, 5, STONE);
         assertEquals(300, world.skyTop(5, 5));
         world.set(5, 300, 5, AIR);
-        assertEquals(200, world.skyTop(5, 5));
-        world.set(5, 200, 5, AIR);
         assertEquals(64, world.skyTop(5, 5));
+    }
+
+    @Test void aRoofOverTheWholeBandFallsBackToTheFloor() {
+        TestWorld world = new TestWorld(AXIS);
+        // The whole band of one cube column loaded, empty: a roof at the ceiling, then opened again.
+        for (int cy = -18; cy <= 40; cy++) world.put(0, cy, 0);
+        world.set(3, 639, 3, STONE);
+        assertEquals(639, world.skyTop(3, 3));
+        world.set(3, 639, 3, AIR);
+        assertEquals(-273, world.skyTop(3, 3), "nothing under the roof down to the band's floor");
+        assertEquals(15, world.getBrightness(LightLayer.SKY, new BlockPos(3, -272, 3)));
+    }
+
+    /** A world with a ceiling whose generator wrongly answers sky tops above it. */
+    static final class TallBaselineWorld extends TestWorld {
+        TallBaselineWorld(SkylightPolicy policy) { super(policy); }
+        @Override protected int baselineTop(int x, int z) { return 700; }
+    }
+
+    @Test void aGeneratedTopAboveTheCeilingMakesNoRoof() {
+        TestWorld world = new TallBaselineWorld(AXIS);
+        for (int cy = 38; cy <= 40; cy++) for (int cz = -1; cz <= 1; cz++) for (int cx = -1; cx <= 1; cx++) world.put(cx, cy, cz);
+        assertEquals(CubeWorld.MIN_Y - 1, world.skyTop(5, 5), "a top above the ceiling is no top in the band, not a roof at the ceiling");
+        assertEquals(15, world.getBrightness(LightLayer.SKY, new BlockPos(5, 630, 5)));
+        assertBothWays(world, 39, 5, 639, 5, 15, "just under the ceiling");
+        assertBothWays(world, 39, 5, 630, 5, 15, "under it");
     }
 
     @Test void noSkylightBelowTheFloorEvenDownAnOpenShaft() {

@@ -24,6 +24,8 @@ public final class Cube {
     volatile boolean dirty;
     /** Blocks changed since the last save, so far terrain showing this cube must be remade. */
     volatile boolean reshaped;
+    /** Its save records generator extras owed or since settled, so it is always written at once (see ServerCubeWorld). */
+    boolean syncSave;
 
     public Cube(int x, int y, int z, LevelChunkSection section) {
         this.x = x; this.y = y; this.z = z; this.key = CubeKey.pack(x, y, z); this.section = section;

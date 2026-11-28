@@ -53,7 +53,8 @@ final class CubeLeases {
             }
             if (entry.getValue().isEmpty()) done.add(entry.getKey());
         }
-        for (CubeLease lease : done) { waiting.remove(lease); lease.complete(); }
+        // Completing one lease runs its callbacks, which may release another: only those still waiting complete.
+        for (CubeLease lease : done) if (waiting.remove(lease) != null) lease.complete();
     }
 
     boolean holds(long key) { return !held.isEmpty() && held.containsKey(key); }
@@ -81,7 +82,8 @@ final class CubeLeases {
 
     private void drop(CubeLease lease) {
         if (!active.remove(lease)) return;
-        waiting.remove(lease);
+        // Released before it was ready: it never will be.
+        if (waiting.remove(lease) != null) lease.fail(new java.util.concurrent.CancellationException("The lease was released before its cubes were ready"));
         for (long key : lease.keys) {
             int count = held.addTo(key, -1);
             if (count <= 1) {

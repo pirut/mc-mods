@@ -12,16 +12,18 @@ dimension that doesn't use it behaves as before.
 - `CubicDimension.spawnBands(...)`: natural spawning samples round a player picked by band and nearest in 3D, inside
   that player's band; a band without skylight doesn't need or use the sky top.
 - Cube leases: `ServerCubeWorld.lease(...)` requests cubes from the workers, completes a future once they are
-  loaded and keeps them loaded until released.
+  loaded and keeps them loaded until released (released before then, the future is cancelled).
 - Generator extras: `CubeGenerator.generate(..., CubeExtras)` hands over scheduled block and fluid ticks and
-  post-processing marks, applied once on the server thread (ticks once the carrier chunk is loaded,
-  post-processing once the cubes around are too) and saved as owed until then, through `pregenerate` and reloads.
+  post-processing marks. They stay with the cube, saved with it through `pregenerate`, unloads and reloads, and
+  run once on the server thread when the cube is ready (its 26 neighbors loaded, its carrier chunk ticking):
+  post-processing first, then each tick when it falls due.
   Block entity tags with the id `DUMMY` are made through the block's own entity factory.
   `CubeGenerator.handlesInitialPopulation()` skips the engine's extra first-animals pass.
-- `loadNow` on the server thread makes the cube on its own thread and runs the chunk sources' queues and
-  `ServerCubeWorld.serverExecutor()` while it waits, so a generator may wait on server-thread work; it never waits
-  for a worker pool slot. When the server starts to stop, before the levels save, waiting leases fail and
-  `CubeGenerator.serverStopping()` is called.
+- `loadNow` on the server thread makes the cube on its own thread and runs the server's task queue (with every
+  level's chunk source) while it waits, so a generator may wait on server-thread work; it never waits for a worker
+  pool slot and stops waiting when the server is asked to stop. When the server starts to stop, before the levels
+  save, waiting leases fail, nothing new is generated, `CubeGenerator.serverStopping()` is called and
+  `serverExecutor()` rejects new tasks.
 - `PortalIndex` (public, replacing the package-private portal registry) with reciprocal frame links keyed by full
   frame anchors, and `CubicPortals.frame`, `anchor`, `linkedFrame`, `aligned`, `exitPoint` and `exit` for exits
   that keep an entity's X and Z.

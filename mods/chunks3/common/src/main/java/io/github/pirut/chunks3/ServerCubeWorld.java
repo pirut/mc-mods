@@ -102,10 +102,14 @@ public final class ServerCubeWorld extends CubeWorld {
     private volatile boolean stopping;
     private final CubeLeases leases = new CubeLeases();
     /** Extras fresh cubes still owe the world (see {@link CubeExtras}), until their carrier chunk and neighbors load. */
-    private final Long2ObjectOpenHashMap<CubeExtras> owedExtras = new Long2ObjectOpenHashMap<>();
+    private final Long2ObjectOpenHashMap<OwedExtras> owedExtras = new Long2ObjectOpenHashMap<>();
     /** Tasks generators post for the server thread ({@link #serverExecutor}), run each tick and while {@link #loadNow} waits. */
-    private final ConcurrentLinkedQueue<Runnable> serverTasks = new ConcurrentLinkedQueue<>();
-    private final java.util.concurrent.Executor serverExecutor = this::runOnServer;
+    private final ServerTasks serverTasks;
+    /**
+     * Cubes a worker was asked for that {@link #loadNow} loaded meanwhile: the worker's result is stale (the cube may
+     * have been changed, saved and unloaded since) and is dropped when it comes.
+     */
+    private final LongOpenHashSet superseded = new LongOpenHashSet();
     /**
      * Where {@link #loadNow} has cubes made while the server thread waits: its own threads, never a worker pool slot,
      * which might be held by work that is waiting on the server thread in turn.
@@ -194,6 +198,7 @@ public final class ServerCubeWorld extends CubeWorld {
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
         CubicDimension dimension = Cubic.dimension(level.dimension());
         this.spawnBands = dimension == null ? null : dimension.spawnBands();
+        this.serverTasks = new ServerTasks(() -> level.getServer().execute(this::runServerTasks));
         workers.execute(() -> {
             try {
                 long[] found = storage.savedFrom(SKY_CUBE).toLongArray();
@@ -315,10 +320,11 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Synchronous load for places that must exist this tick, such as an arrival point; null if it can't be had (the
-     * world closed, or generating failed). On the server thread the cube is made on a thread of its own while the
-     * server thread runs the tasks generation may wait on (see {@link CubeGenerator}): the chunk sources' main thread
-     * queues of every level and {@link #serverExecutor}, as vanilla's {@code ServerChunkCache.getChunk} pumps its
-     * queue. It never waits for a worker pool slot.
+     * world closed or is stopping, or generating failed). On the server thread the cube is made on a thread of its own
+     * while the server thread runs the tasks generation may wait on (see {@link CubeGenerator}), through
+     * {@code MinecraftServer.managedBlock}: the server's own queue (where {@link #serverExecutor} posts) and every
+     * level's chunk source queue. It never waits for a worker pool slot, and stops waiting when the server is asked
+     * to stop.
      */
     @Nullable public Cube loadNow(int x, int y, int z) {
         long key = CubeKey.pack(x, y, z);
@@ -340,7 +346,8 @@ public final class ServerCubeWorld extends CubeWorld {
      * after. Keep it to a few cubes: the server thread waits for them.
      */
     public boolean loadAllNow(long... keys) {
-        if (closed) return false;
+        // Once the server is stopping nothing new is generated: what is loaded is all there is.
+        if (closed || stopping) return allLoaded(keys);
         if (!server.getServer().isSameThread()) {
             // Off the server thread (a world owned by another thread, as in tests) nothing waits on this thread: inline.
             for (long key : keys) if (!cubes.containsKey(key)) adoptReady(produce(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
@@ -361,12 +368,16 @@ public final class ServerCubeWorld extends CubeWorld {
         }
         if (waits.isEmpty()) return true;
         CompletableFuture<Void> all = CompletableFuture.allOf(waits.toArray(new CompletableFuture<?>[0]));
-        ServerWait.await(all::isDone, this::pollServerWork);
+        // Stops waiting when the server is asked to stop, so a generator that never answers can't keep it from stopping.
+        ServerTasks.await(server.getServer(), all::isDone, () -> stopping || !server.getServer().isRunning());
         for (int i = 0; i < waits.size(); i++) {
             long key = waited.getLong(i);
             if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
             Ready result = waits.get(i).isCompletedExceptionally() ? null : waits.get(i).getNow(null);
-            if (result != null && !closed) adoptReady(result);
+            if (result == null || closed || cubes.containsKey(key)) continue;
+            // A worker asked for the same cube earlier gives a stale copy now: it is dropped when it comes.
+            if (pending.contains(key)) superseded.add(key);
+            adoptReady(result);
         }
         return allLoaded(keys);
     }
@@ -376,35 +387,16 @@ public final class ServerCubeWorld extends CubeWorld {
         return true;
     }
 
-    /** Server thread, while waiting: one task generation may be waiting on; false when none was pending. */
-    private boolean pollServerWork() {
-        Runnable task = serverTasks.poll();
-        if (task != null) { runServerTask(task); return true; }
-        boolean ran = false;
-        for (ServerLevel level : server.getServer().getAllLevels()) ran |= level.getChunkSource().pollTask();
-        return ran;
-    }
-
     /**
      * Any thread. Runs tasks on the server thread for a generator: what {@code generate} posts here may be waited on
-     * from a worker, since the server thread runs it even while it waits on a cube itself ({@link #loadNow}). Tasks
-     * posted after the server starts stopping run as the world closes, if at all.
+     * from a worker, since the server thread runs it even while it waits on a cube itself ({@link #loadNow}). Once the
+     * server starts stopping, tasks already posted have run and new ones are rejected
+     * ({@link java.util.concurrent.RejectedExecutionException}), so nothing waits on them through the save.
      */
-    public java.util.concurrent.Executor serverExecutor() { return serverExecutor; }
-
-    private void runOnServer(Runnable task) {
-        serverTasks.add(task);
-        if (!stopping && !closed) server.getServer().execute(this::runServerTasks);
-    }
+    public java.util.concurrent.Executor serverExecutor() { return serverTasks; }
 
     private void runServerTasks() {
-        if (!server.getServer().isSameThread()) return;
-        for (Runnable task; (task = serverTasks.poll()) != null; ) runServerTask(task);
-    }
-
-    private static void runServerTask(Runnable task) {
-        try { task.run(); }
-        catch (RuntimeException failure) { Cubic.LOGGER.error("A cube generator's server task failed", failure); }
+        if (server.getServer().isSameThread()) serverTasks.drain();
     }
 
     /**
@@ -443,7 +435,7 @@ public final class ServerCubeWorld extends CubeWorld {
         leases.failWaiting(new java.util.concurrent.CancellationException("The server is stopping"));
         try { generator.serverStopping(); }
         catch (RuntimeException failure) { Cubic.LOGGER.error("Cube generator {} failed to stop", generator.id(), failure); }
-        runServerTasks();
+        serverTasks.close();
     }
 
     /** Asks the workers for the cubes around a block without waiting; true once they are all loaded. */
@@ -516,11 +508,12 @@ public final class ServerCubeWorld extends CubeWorld {
      * kept; the store happens on the server thread.
      */
     public void pregenerate(int cubeX, int cubeZ) {
-        if (closed) return;
+        if (closed || stopping) return;
         int[] band = surfaceBand(cubeX, cubeZ);
         LongArrayList keys = new LongArrayList();
         List<CompoundTag> tags = new ArrayList<>();
         for (int y = band[0]; y <= band[1]; y++) {
+            if (stopping) return;
             long key = CubeKey.pack(cubeX, y, cubeZ);
             try { if (storage.read(key) != null) continue; }
             catch (IOException failure) { continue; }
@@ -544,8 +537,9 @@ public final class ServerCubeWorld extends CubeWorld {
             if (closed) return;
             for (int i = 0; i < tags.size(); i++) {
                 long key = keys.getLong(i);
-                // A cube loaded meanwhile is saved from its own state when it unloads.
-                if (cubes.containsKey(key)) continue;
+                // A cube loaded meanwhile is saved from its own state when it unloads; one loaded, changed, saved and
+                // unloaded meanwhile is in the save already, which this would put back as it was first generated.
+                if (cubes.containsKey(key) || pending.contains(key) || syncLoads.containsKey(key) || !absent(storage, key)) continue;
                 try { storage.put(key, tags.get(i)); }
                 catch (IOException failure) { Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(key), failure); }
             }
@@ -555,6 +549,18 @@ public final class ServerCubeWorld extends CubeWorld {
                 storage.flushLater();
             }
         });
+    }
+
+    /** Whether a cube has no save yet; a save that can't be read counts as present, so nothing overwrites it. */
+    static boolean absent(CubeStorage storage, long key) {
+        try { return storage.read(key) == null; }
+        catch (IOException | RuntimeException failure) { return false; }
+    }
+
+    /** A result from the workers: dropped when {@link #loadNow} loaded its cube since it was asked for. */
+    private void adoptFromWorker(Ready result) {
+        if (superseded.remove(result.key)) { pending.remove(result.key); return; }
+        adoptReady(result);
     }
 
     private void adoptReady(Ready result) {
@@ -584,7 +590,11 @@ public final class ServerCubeWorld extends CubeWorld {
             BlockEntity entity = blockEntity(pos, cube.get(pos.getX(), pos.getY(), pos.getZ()), tag, server.registryAccess());
             if (entity != null) cube.blockEntities.put(pos, entity);
         }
-        if (result.extras != null && !result.extras.isEmpty()) owedExtras.put(result.key, result.extras);
+        if (result.extras != null && !result.extras.isEmpty()) {
+            owedExtras.put(result.key, new OwedExtras(result.extras, server.getGameTime()));
+            // Its save records what is owed, so it is written as it changes, never left to a write still in flight.
+            cube.syncSave = true;
+        }
         adopt(cube);
         openBehind(cube, result.open);
         // Points of interest at cubic heights live only in memory: rebuild them from the blocks.
@@ -608,34 +618,37 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /**
-     * Applies what fresh cubes owe the world ({@link CubeExtras}), each part once: scheduled ticks once the carrier chunk
-     * that holds them is loaded, post-processing once the 26 cubes around are loaded too, since it settles blocks
-     * against their neighbors. Until then they stay owed, and are saved with the cube.
+     * Runs what fresh cubes owe the world ({@link OwedExtras}) once each is ready: its 26 neighbors loaded and its carrier
+     * chunk ticking blocks, as vanilla's tick lists require. Until then it stays owed, and is saved with the cube.
      */
-    private void applyExtras() {
-        if (owedExtras.isEmpty()) return;
+    private void runExtras() {
+        if (owedExtras.isEmpty() || !server.tickRateManager().runsNormally()) return;
+        long now = server.getGameTime();
         for (long key : owedExtras.keySet().toLongArray()) {
             Cube cube = cubes.get(key);
-            CubeExtras extras = owedExtras.get(key);
-            if (cube == null) { owedExtras.remove(key); continue; }
+            OwedExtras owed = owedExtras.get(key);
+            if (cube == null || owed == null) { owedExtras.remove(key); continue; }
+            long chunk = ChunkPos.asLong(cube.x, cube.z);
+            boolean ready = server.areEntitiesLoaded(chunk) && server.getChunkSource().isPositionTicking(chunk) && neighborsLoaded(cube);
             boolean edited = cube.edited;
-            boolean applied = OwedExtras.apply(extras, cube.x, cube.y, cube.z, server.getChunkSource().getChunkNow(cube.x, cube.z) != null,
-                    () -> neighborsLoaded(cube), extrasSink);
-            if (extras.isEmpty()) owedExtras.remove(key);
-            if (!applied) continue;
-            // Settling generated blocks is no change by play; saved again, so the save no longer owes what was applied
-            // and a reload never applies it twice.
+            if (!owed.run(now, ready, cube.x, cube.y, cube.z, extrasSink)) continue;
+            if (owed.isEmpty()) owedExtras.remove(key);
+            // Settling generated blocks is no change by play; saved again, so the save owes only what is left.
             cube.edited = edited;
             cube.markUnsaved();
         }
     }
 
     private final OwedExtras.Sink extrasSink = new OwedExtras.Sink() {
-        @Override public void blockTick(net.minecraft.world.ticks.SavedTick<Block> tick) { server.scheduleTick(tick.pos(), tick.type(), tick.delay(), tick.priority()); }
-        @Override public void fluidTick(net.minecraft.world.ticks.SavedTick<net.minecraft.world.level.material.Fluid> tick) {
-            server.scheduleTick(tick.pos(), tick.type(), tick.delay(), tick.priority());
-        }
         @Override public void postProcess(BlockPos pos) { ServerCubeWorld.this.postProcess(pos); }
+        @Override public void blockTick(BlockPos pos, Block block) {
+            BlockState state = getBlockState(pos);
+            if (state.is(block)) state.tick(server, pos, server.getRandom());
+        }
+        @Override public void fluidTick(BlockPos pos, net.minecraft.world.level.material.Fluid fluid) {
+            FluidState state = getFluidState(pos);
+            if (state.is(fluid)) state.tick(server, pos);
+        }
     };
 
     private boolean neighborsLoaded(Cube cube) {
@@ -664,8 +677,8 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /** What a cube still owes the world, to save with it; null when nothing. */
     @Nullable private CompoundTag owedTag(long key) {
-        CubeExtras extras = owedExtras.get(key);
-        return extras == null || extras.isEmpty() ? null : extras.save();
+        OwedExtras owed = owedExtras.get(key);
+        return owed == null || owed.isEmpty() ? null : owed.save(server.getGameTime()).save();
     }
 
     // Ticking ------------------------------------------------------------------------------------
@@ -727,11 +740,11 @@ public final class ServerCubeWorld extends CubeWorld {
         for (int i = 0; i < MAX_ADOPT_PER_TICK; i++) {
             Ready result = ready.poll();
             if (result == null) break;
-            adoptReady(result);
+            adoptFromWorker(result);
         }
         if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> request(key, true));
-        applyExtras();
-        for (Long key; (key = droppedKeys.poll()) != null; ) pending.remove(key.longValue());
+        runExtras();
+        for (Long key; (key = droppedKeys.poll()) != null; ) { pending.remove(key.longValue()); superseded.remove(key.longValue()); }
         for (long[] low; (low = lowsReady.poll()) != null; ) {
             lowsPending.remove(low[0]);
             lows.put(low[0], (int) low[1]);
@@ -1063,11 +1076,10 @@ public final class ServerCubeWorld extends CubeWorld {
         List<Cube> drop = new ArrayList<>();
         for (Cube cube : cubes.values()) if (!leases.holds(cube.key) && !watched(cube.key, h, v, cube.edited)) drop.add(cube);
         if (drop.isEmpty()) return;
-        for (Cube cube : drop) {
-            store(cube);
+        CubeEviction.evict(drop, leases::holds, this::store, cube -> {
             forget(cube);
             ((io.github.pirut.chunks3.CubicPoiStore) server.getPoiManager()).chunks3$forget(SectionPos.asLong(cube.x, cube.y, cube.z));
-        }
+        });
         // Keep sky tops near players only; far columns are rebuilt from the generator and cubes.
         tops.long2ObjectEntrySet().removeIf(entry -> !leases.holdsColumn(entry.getLongKey()) && !columnWatched(entry.getLongKey(), h * 3));
         lows.long2IntEntrySet().removeIf(entry -> !leases.holdsColumn(entry.getLongKey()) && !columnWatched(entry.getLongKey(), h * 3));
@@ -1254,7 +1266,7 @@ public final class ServerCubeWorld extends CubeWorld {
     /** {@code now} stores even an untouched cube on this thread, as when the world closes. */
     private void store(Cube cube, boolean now) {
         if (!cube.modified || !cube.dirty) return;
-        if (!cube.edited && !now) { storeUntouched(cube); return; }
+        if (storesLater(cube, now)) { storeUntouched(cube); return; }
         try {
             CompoundTag tag = codec.write(cube, server.registryAccess());
             // Owed first animals or starting entities stay owed to the next visit.
@@ -1281,6 +1293,13 @@ public final class ServerCubeWorld extends CubeWorld {
             Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(cube.key), failure);
         }
     }
+
+    /**
+     * Whether a cube is stored by {@link #storeUntouched} (encoded on a worker, written later, and lost if the server
+     * stops first) rather than now: only a cube saved just as generated whose save records nothing owed or settled.
+     * A cube that had extras is always written now, so its save never goes back to owing what already ran.
+     */
+    static boolean storesLater(Cube cube, boolean now) { return !now && !cube.edited && !cube.syncSave; }
 
     /**
      * Stores a cube saved just as generated, encoding it on a worker: a traveler leaves many behind,

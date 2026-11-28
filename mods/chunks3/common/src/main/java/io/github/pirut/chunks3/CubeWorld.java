@@ -103,7 +103,24 @@ public abstract class CubeWorld {
 
     private int baseline(int x, int z) {
         int top = baselineTop(x, z);
-        return top == UNKNOWN_TOP ? MIN_Y - 1 : Math.min(top, skylight.skyTopMaxY());
+        return top == UNKNOWN_TOP ? MIN_Y - 1 : underCeiling(top);
+    }
+
+    private boolean warnedCeiling;
+
+    /**
+     * A generated sky top, which under a policy's ceiling must be at or below it ({@link SkylightPolicy}). One above it
+     * breaks that contract: rather than make the ceiling an opaque roof (or let terrain above it shade the band), the
+     * column counts as having no top in the band, and the generator is named once in the log.
+     */
+    private int underCeiling(int top) {
+        if (skylight.countsForTops(top)) return top;
+        if (!warnedCeiling) {
+            warnedCeiling = true;
+            Cubic.LOGGER.warn("A generator's sky top {} is above its dimension's sky ceiling {}; its skyTopY must answer at or below the ceiling",
+                    top, skylight.skyTopMaxY());
+        }
+        return MIN_Y - 1;
     }
 
     @Nullable public int[] columnTops(int cubeX, int cubeZ) { return tops.get(CubeKey.column(cubeX, cubeZ)); }
@@ -118,7 +135,7 @@ public abstract class CubeWorld {
             for (int i = 0; i < 256; i++) {
                 int top = baselineTop(x0 + (i & 15), z0 + (i >> 4));
                 if (top == UNKNOWN_TOP) { known = false; top = MIN_Y - 1; }
-                column[i] = Math.min(top, skylight.skyTopMaxY());
+                column[i] = underCeiling(top);
             }
             if (known) tops.put(key, column);
         }
@@ -180,10 +197,12 @@ public abstract class CubeWorld {
 
     /** First sky-blocking Y at or below {@code y}; an unloaded cube counts as solid. */
     protected int scanDown(int x, int y, int z) {
-        // Blocks above the policy's ceiling never count for tops.
+        // Blocks above the policy's ceiling never count for tops. Under a policy the scan goes on to the skylight's floor
+        // (while cubes are loaded), so opening a roof over a tall band leaves no top in the air; otherwise 512 blocks.
         y = Math.min(y, skylight.skyTopMaxY());
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int limit = y - 512; y > limit; y--) {
+        int limit = skylight.isDefault() ? y - 512 : (int) Math.max(MIN_Y - 1L, Math.min(y - 512L, skylight.skyMinY() - 1L));
+        for (; y > limit; y--) {
             Cube cube = cubeAtBlock(x, y, z);
             if (cube == null) return y;
             BlockState state = cube.get(x, y, z);
