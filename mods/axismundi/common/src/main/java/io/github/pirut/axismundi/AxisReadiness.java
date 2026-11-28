@@ -110,6 +110,22 @@ public final class AxisReadiness {
         return ready;
     }
 
+    /** Returns true if {@code token} currently holds an active (unreleased) pin on {@code axis}. */
+    public static boolean isPinned(ServerLevel axis, Object token) {
+        Map<Object, CubeLease> serverPins = PINS.get(axis.getServer());
+        if (serverPins == null) return false;
+        CubeLease lease = serverPins.get(token);
+        return lease != null && !lease.isReleased();
+    }
+
+    /** Returns true if {@code token} holds an active pin whose leased cubes are all loaded and ready. */
+    public static boolean isPinReady(ServerLevel axis, Object token) {
+        Map<Object, CubeLease> serverPins = PINS.get(axis.getServer());
+        if (serverPins == null) return false;
+        CubeLease lease = serverPins.get(token);
+        return lease != null && !lease.isReleased() && lease.isReady();
+    }
+
     /** Releases a previously pinned cube box. */
     public static void unpin(ServerLevel axis, Object token) {
         Map<Object, CubeLease> serverPins = PINS.get(axis.getServer());
