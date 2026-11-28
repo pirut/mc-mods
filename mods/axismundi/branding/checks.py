@@ -5,10 +5,13 @@
 - symbol PNGs are exact integer nearest-neighbour scales of the maps
 - size limits and exact pixel sizes of exports
 """
+import io
 import json
+import re
 import sys
 from pathlib import Path
 
+import resvg_py
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parent
@@ -137,6 +140,44 @@ for t in ("nether-breach", "end-ascent"):
     im = Image.open(R / f"video/thumbnail-example-{t}.png").convert("RGB")
     corner = {im.getpixel((x, y)) for x in range(1080, 1280, 4) for y in range(660, 720, 4)}
     check(corner == {(0x12, 0x0E, 0x1F)}, f"thumbnail {t}: bottom-right 200x60 kept clear")
+
+# 4. wordmark ink fits its viewBox (the SVG is re-rendered on a canvas 200 px wider, so clipping cannot hide ink)
+for n in ("wordmark", "wordmark-bone"):
+    svg = (R / f"marks/{n}.svg").read_text()
+    vw, vh = (int(v) for v in re.search(r'viewBox="0 0 (\d+) (\d+)"', svg).groups())
+    wide = re.sub(r'width="\d+" height="\d+" viewBox="0 0 \d+ \d+"', f'width="{vw + 200}" height="{vh}" viewBox="0 0 {vw + 200} {vh}"', svg)
+    im = Image.open(io.BytesIO(resvg_py.svg_to_bytes(svg_string=wide, skip_system_fonts=True))).convert("RGBA")
+    bb = im.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    check(bb is not None and bb[0] >= 0 and bb[2] <= vw and bb[3] <= vh, f"{n}.svg ink bounds {bb} fit its {vw}x{vh} viewBox")
+
+# 5. lockup PNGs keep 0.5 x symbol clear space on every side (symbol 128 px in the horizontal, 256 px in the stacked)
+for kind, sym in (("horizontal", 128), ("stacked", 256)):
+    for t in ("dark", "light", "mono-bone", "mono-ink"):
+        im = Image.open(R / f"marks/lockup-{kind}-{t}.png").convert("RGBA")
+        bgc = im.getpixel((0, 0))
+        diff = Image.new("L", im.size)
+        diff.putdata([255 if (p[3] > 8 and p != bgc) else 0 for p in im.getdata()])
+        bb = diff.getbbox()
+        m = (bb[0], bb[1], im.size[0] - bb[2], im.size[1] - bb[3])
+        check(min(m) >= sym // 2, f"lockup-{kind}-{t}.png clear space L/T/R/B {m} >= {sym // 2}")
+
+# 6. guide: the empty-cell dash in the pairs table is drawn in a legible colour on its own background
+html = (ROOT / "brand-guide.html").read_text()
+check(not re.search(r'background:#\w+">—</td>', html), "guide pairs table: no empty-cell dash left in the inherited text colour")
+dashes = re.findall(r'<td style="background:(#\w+)"><span class="sp dash" style="color:(#\w+)">—</span></td>', html)
+check(len(dashes) == 3 and all(ratio(fg, bg) >= 4.5 for bg, fg in dashes), f"guide pairs table: {len(dashes)} dash cells, ratios {[round(ratio(fg, bg), 2) for bg, fg in dashes]}")
+
+# 7. dragon: the fill reads against the End sky, and the END card keeps it clear of the title panel
+check(ratio(PAL["chorus"], PAL["chip"]) >= 3.0, f"dragon fill (chorus) vs End sky (chip) {ratio(PAL['chorus'], PAL['chip']):.2f}:1 >= 3")
+card = Image.open(R / "video/layer-card-end.png").convert("RGB")
+chorus = tuple(int(PAL["chorus"][i:i + 2], 16) for i in (1, 3, 5))
+n_right = sum(1 for x in range(420, 1920, 2) for y in range(60, 420, 2) if card.getpixel((x, y)) == chorus)
+check(n_right > 1500, f"END card: dragon visible right of the title panel ({n_right} sampled fill pixels)")
+
+# 8. Y-chip keeps the spec's fixed stroke, radius and dot at any size
+for f in ("video/thumbnail-example-nether-breach.svg", "video/layer-card-end.svg"):
+    svg = (R / f).read_text()
+    check('rx="2"' in svg and 'stroke-width="1"' in svg and re.search(r'<circle[^>]* r="3(\.0+)?"', svg) is not None, f"{f}: chip has 1 px stroke, 2 px radius, 6 px dot")
 
 print(f"\n{len(fails)} failure(s)")
 sys.exit(1 if fails else 0)

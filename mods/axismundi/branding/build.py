@@ -306,7 +306,7 @@ def wordmark(x, baseline, cap, fill):
     for (rx, ry, rw, rh) in rects:
         X, Y = x + rx * s, baseline - (ry + rh) * s
         d += f"M{X:.3f} {Y:.3f}h{rw * s:.3f}v{rh * s:.3f}h{-rw * s:.3f}z"
-    ink_w = (u - FPX - last_rsb) * s
+    ink_w = (u - last_rsb) * s
     return f'<path fill="{fill}" d="{d}"/>', ink_w
 
 
@@ -344,17 +344,17 @@ def symbol_svg(x, y, px, g32, g16=None, colors=LET):
 
 def ychip(x, yc, label, dot, fs, where):
     """Spec §8: JetBrains Mono 700 bone on chip, 1-px deepslate stroke, 2-px radius, 6-px layer dot."""
-    k = fs / 14
-    pad, dd, gap = round(10 * k), 6 * k, round(7 * k)
+    k = fs / 14                                   # scales the type and padding only; stroke, radius and dot stay fixed
+    pad, dd, gap = round(10 * k), 6, round(7 * k)
     t, w = text("mono700", label, fs, 0, 0, pair("bone", "chip", where))
     h = round(fs * 1.65)
     W = round(pad + dd + gap + w + pad)
-    sw = max(1, round(k))
+    sw = 1
     y0 = round(yc - h / 2)
     base = y0 + h / 2 + cap_px("mono700", fs) / 2
     tx = x + pad + dd + gap
     t, _ = text("mono700", label, fs, tx, base, PAL["bone"])
-    return (f'<g><rect x="{x + sw / 2}" y="{y0 + sw / 2}" width="{W - sw}" height="{h - sw}" rx="{2 * sw}" '
+    return (f'<g><rect x="{x + sw / 2}" y="{y0 + sw / 2}" width="{W - sw}" height="{h - sw}" rx="2" '
             f'fill="{PAL["chip"]}" stroke="{PAL["deepslate"]}" stroke-width="{sw}"/>'
             f'<circle cx="{x + pad + dd / 2:.2f}" cy="{y0 + h / 2:.2f}" r="{dd / 2:.2f}" fill="{PAL[dot]}"/>{t}</g>'), W, h
 
@@ -363,36 +363,65 @@ def ychip(x, yc, label, dot, fs, where):
 BANDS = {"nether": (-400, -273), "lower": (-272, -65), "overworld": (-64, 319), "upper": (320, 639), "end": (640, 895)}
 TICKS = [(700, "chorus"), (480, "chorus"), (64, "grass"), (-180, "lava"), (-300, "lava")]
 # Feature X positions are in cells from the column centre, so they stay in frame at every zoom.
-VILLAGE_C, FORTRESS_C, DRAGON_C, DRAGON_Y = -19, 15, -24, 815.0
+VILLAGE_C, FORTRESS_C, DRAGON_C, DRAGON_Y = -19, 15, -22, 815.0
 
 HOUSE = ["...C...", "..CCC..", ".CCCCC.", "CCCCCCC", ".EEEEE.", ".EKEKE.", ".EEEEE."]
 CHURCH = ["..C..", ".CCC.", "CCCCC", ".EEE.", ".EKE.", ".EEE.", ".EEE.", ".EKE.", ".EEE.", ".EEE."]
 TREE = [".GGG.", "GGGGG", "GgGGG", "GGGgG", ".GGG.", "..C..", "..C.."]
-DRAGON_MAP = [
-    ".............KK..........KK.......",
-    "............KKK.........KKK.......",
-    "...........KKKK........KKKK.......",
-    "..........KKKKK.......KKKKK.......",
-    ".........KKKKKK......KKKKKK.......",
-    "........KKKKKKK.....KKKKKKK.......",
-    ".KKK...KKKKKKKKK...KKKKKKKK.......",
-    "KKPKKKKKKKKKKKKKKKKKKKKKKKK.......",
-    ".KKKKKKKKKKKKKKKKKKKKKKKKKKKKK....",
-    "..KK.....KKKKKKKKKKKKKKKK...KKKK..",
-    ".........K..K.......K..K......KKK.",
-    ".........K..K.......K..K.......KKK",
-]
+def make_dragon():
+    """The End dragon, side-on, wings spread: a solid chorus body (it must read against the End sky),
+    ink ribs and shading inside it, a bone eye. 40 x 15 cells, drawn from simple shapes so it stays editable."""
+    W, H = 40, 15
+    g = [["."] * W for _ in range(H)]
 
+    def put(c, r, k):
+        if 0 <= c < W and 0 <= r < H:
+            g[r][c] = k
 
-def rimmed(sprite):
-    """Add a chorus rim on the top edges of a dark silhouette, so it reads against the End sky."""
-    g = [list("." + r + ".") for r in sprite]
-    g.insert(0, ["."] * len(g[0]))
-    for r in range(len(g) - 1):
-        for c in range(len(g[0])):
-            if g[r][c] == "." and g[r + 1][c] == "K":
-                g[r][c] = "P"
+    def line(x0, y0, x1, y1, k):
+        n = max(abs(x1 - x0), abs(y1 - y0))
+        for i in range(n + 1):
+            put(int(round(x0 + (x1 - x0) * i / n)), int(round(y0 + (y1 - y0) * i / n)), k)
+
+    def wing(sx, tx, ex):
+        """A wing: solid membrane from the shoulder (sx, row 9) out to a tip (tx, 0) and a trailing point
+        (ex, 9), with a scalloped trailing edge and three ink ribs fanning from the shoulder."""
+        for r in range(0, 10):
+            t = r / 9
+            a, b = tx + (sx - tx) * t, tx + (ex - tx) * t
+            if r > 3 and r % 3 == 0:
+                b -= 2                                    # scallop notch
+            for c in range(int(round(min(a, b))), int(round(max(a, b))) + 1):
+                put(c, r, "P")
+        for e in (tx, (tx + ex) // 2 + (1 if tx < sx else -1), ex):
+            line(sx, 9, e, 1 if e == tx else 7, "K")
+    wing(14, 5, 27)                                        # near wing, tip forward
+    wing(27, 36, 15)                                       # far wing, tip back
+    for r in (9, 10, 11):                                  # body
+        for c in range(9, 31):
+            put(c, r, "P")
+    for c in range(11, 30):
+        put(c, 11, "K")                                    # belly shade
+    for r, c0, c1 in ((9, 31, 36), (10, 31, 34), (10, 35, 38)):   # tail, narrowing, with a tip
+        for c in range(c0, c1 + 1):
+            put(c, r, "P")
+    for c in range(31, 36):
+        put(c, 9, "P")
+    put(38, 9, "P"); put(39, 8, "P")
+    for r, c0, c1 in ((8, 4, 10), (7, 2, 9), (6, 1, 7)):   # neck rising into the head
+        for c in range(c0, c1 + 1):
+            put(c, r, "P")
+    for r, c0, c1 in ((6, 0, 5), (7, 0, 3)):               # head with an open jaw
+        for c in range(c0, c1 + 1):
+            put(c, r, "P")
+    put(0, 7, "."); put(1, 8, "P"); put(0, 8, "P"); put(2, 8, "K")
+    put(3, 6, "B"); put(4, 5, "P"); put(5, 5, "P"); put(2, 5, "P"); put(3, 5, "P")   # horn and eye
+    for c in (12, 13, 24, 25):                             # legs
+        put(c, 12, "P"); put(c, 13, "P")
     return ["".join(r) for r in g]
+
+
+DRAGON_MAP = make_dragon()
 
 
 def surface(wx, bpc):
@@ -497,11 +526,12 @@ def material(wx, wy, c, r, bpc, isl):
 class Column:
     """A cutaway of one world column, as a grid of cells; world Y maps linearly to rows."""
 
-    def __init__(self, cols, rows, ytop, ybot, xc=0, edges=True, features=True):
+    def __init__(self, cols, rows, ytop, ybot, xc=0, edges=True, features=True, dragon_c=DRAGON_C):
         """xc: the column centre, in cells from world X 0."""
         self.cols, self.rows, self.ytop, self.ybot = cols, rows, ytop, ybot
         self.bpc = (ytop - ybot) / rows
         self.xc = xc * self.bpc
+        self.dragon_c = dragon_c
         isl = outer_islands(self.bpc)
         self.g = [[material(self.wx(c), self.wy(r), c, r, self.bpc, isl) for c in range(cols)] for r in range(rows)]
         if features:
@@ -542,6 +572,12 @@ class Column:
             wx = VILLAGE_X + (dc + 0.5) * b
             cc, rr = self.cell(wx, surface(wx, b))
             self.stamp(TREE, cc, rr - 1)
+        dragon_at = None
+        dragon = DRAGON_MAP
+        cc, rr = self.cell(self.dragon_c * b, DRAGON_Y)
+        fits = cc - len(dragon[0]) // 2 >= 1 and cc + len(dragon[0]) // 2 < self.cols - 1
+        if fits and self.ybot < DRAGON_Y < self.ytop:   # only where it fits whole; never pushed out of the End
+            dragon_at = (cc, max(rr, len(dragon) + 1))
         # End: obsidian pillars with crystals on the main island, the dragon, the portal platform
         for dc, hgt in ((-15, 11), (-9, 15), (-4, 9), (6, 13), (11, 10), (16, 14)):
             wx = (dc + 0.5) * b
@@ -552,15 +588,14 @@ class Column:
             if self.ytop > 702:
                 hgt = max(3, min(hgt, int(0.5 * (self.ytop - 702) / b)))
             pillar = [".B.", "PBP", ".P."] + ["PVV"] * hgt
+            if dragon_at and abs(cc - dragon_at[0]) <= len(dragon[0]) // 2 + 1 and dragon_at[1] >= rr - (hgt + 3):
+                continue                            # the dragon flies in front of this pillar's spot
             self.stamp(pillar, cc, rr)
         cc, rr = self.cell(100, 689)                # End portal platform, Y 689 (spec §3)
         if self.ytop >= 689 >= self.ybot:
             self.stamp(["VVVVV"], cc, rr)
-        dragon = rimmed(DRAGON_MAP)
-        cc, rr = self.cell(DRAGON_C * b, DRAGON_Y)
-        fits = cc - len(dragon[0]) // 2 >= 1 and cc + len(dragon[0]) // 2 < self.cols - 1
-        if fits and self.ybot < DRAGON_Y < self.ytop:   # only where it fits whole; never pushed out of the End
-            self.stamp(dragon, cc, max(rr, len(dragon) + 1))
+        if dragon_at:
+            self.stamp(dragon, *dragon_at)
         # Nether fortress over the lava sea
         cc, rr = self.cell(FORTRESS_C * b, -400 + 66)
         lava_r = self.cell(0, -400 + 30)[1]
@@ -588,8 +623,8 @@ class Column:
 
 
 def column_svg(x, y, cols, rows, cell, ytop=895, ybot=-400, ticks=True, fs=16, where="column", xc=0,
-               axis=True, tick_side="right", edges=True):
-    col = Column(cols, rows, ytop, ybot, xc=xc, edges=edges)
+               axis=True, tick_side="right", edges=True, dragon_c=DRAGON_C):
+    col = Column(cols, rows, ytop, ybot, xc=xc, edges=edges, dragon_c=dragon_c)
     out = [pix_rects(col.g, x, y, cell)]
     H = rows * cell
     ax = x + (cols // 2) * cell
@@ -625,11 +660,11 @@ def lockup(kind, sym, theme, g32, g16):
     gs = mono32(g32) if theme.startswith("mono") else g32
     g1 = None if theme.startswith("mono") else g16
     if kind == "horizontal":
-        w, h = round(sym + gap + ww + 2 * cl), round(sym + 2 * cl)
+        w, h = math.ceil(sym + gap + ww + 2 * cl), math.ceil(sym + 2 * cl)
         sx, sy = round(cl), round(cl)
         wm, _ = wordmark(sx + sym + gap, sy + sym / 2 + cap / 2, cap, wfill)
     else:
-        w, h = round(max(sym, ww) + 2 * cl), round(sym + gap + cap + 2 * cl)
+        w, h = math.ceil(max(sym, ww) + 2 * cl), math.ceil(sym + gap + cap + 2 * cl)
         sx, sy = round((w - sym) / 2), round(cl)
         wm, _ = wordmark((w - ww) / 2, sy + sym + gap + cap, cap, wfill)
     body = symbol_svg(sx, sy, sym, gs, g1, colors) + wm
@@ -671,6 +706,8 @@ def build():
             body, w, h, bg = lockup(kind, 256, theme, m32, m16)
             write(marks / f"lockup-{kind}-{theme}.svg", svg_doc(w, h, body, bg, "Axis Mundi"))
             W = 2000
+            if kind == "horizontal":      # at 2000 px the 256 px symbol leaves too little room; use the permitted 128 px
+                body, w, h, bg = lockup(kind, 128, theme, m32, m16)
             dx = round((W - w) / 2)
             render(svg_doc(W, h, f'<g transform="translate({dx} 0)">{body}</g>', bg), marks / f"lockup-{kind}-{theme}.png")
 
@@ -790,7 +827,7 @@ def thumb(variant, m32, live_text=False):
     if variant == "breach":
         yt, yb, hook, accent, chipv, dot = -60, -360, ["THROUGH", "THE", "FLOOR"], 2, "Y −180", "lava"
     else:
-        yt, yb, hook, accent, chipv, dot = 905, 545, ["THE", "END IS", "UP"], 1, "Y 700", "chorus"
+        yt, yb, hook, accent, chipv, dot = 905, 545, ["REACH", "THE", "END"], 2, "Y 700", "chorus"
     layers = []
     layers.append(f'<g id="background" inkscape:label="background" inkscape:groupmode="layer">'
                   f'<rect width="{W}" height="{H}" fill="{PAL["void"]}"/></g>')
@@ -842,9 +879,10 @@ def build_video(out, m16, m32):
     cards = {"nether": ("NETHER", -273, -400, "lava", "Y −400 to −273", 0),
              "overworld": ("OVERWORLD", 319, -64, "grass", "Y −64 to 319", -14),
              "end": ("END", 895, 640, "chorus", "Y 640 to 895", 0)}
+    dragon_cs = {"nether": -22, "overworld": -22, "end": 26}      # the END card's title panel is on the left; the dragon goes right
     for key, (label, yt, yb, dot, rng, xc) in cards.items():
         cols, rows, cell = 120, 68, 16
-        body = column_svg(0, 0, cols, rows, cell, ytop=yt, ybot=yb, ticks=False, xc=xc, axis=False, edges=False)
+        body = column_svg(0, 0, cols, rows, cell, ytop=yt, ybot=yb, ticks=False, xc=xc, axis=False, edges=False, dragon_c=dragon_cs[key])
         lt, lw = text("jersey", label, 150, 0, 0, "#000")
         pw = round(lw + 2 * 56)
         ph = 300

@@ -37,7 +37,8 @@
   "large": false,
   "used_in": [
    "brand-guide",
-   "brand-guide pairs table"
+   "brand-guide pairs table",
+   "brand-guide pairs table (empty-cell dash)"
   ]
  },
  {
@@ -281,7 +282,8 @@
   "large": false,
   "used_in": [
    "brand-guide",
-   "brand-guide pairs table"
+   "brand-guide pairs table",
+   "brand-guide pairs table (empty-cell dash)"
   ]
  },
  {
@@ -290,7 +292,8 @@
   "large": false,
   "used_in": [
    "brand-guide",
-   "brand-guide pairs table"
+   "brand-guide pairs table",
+   "brand-guide pairs table (empty-cell dash)"
   ]
  }
 ]

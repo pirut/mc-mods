@@ -22,9 +22,9 @@ Lines marked **[verify]** describe portal or dragon behaviour. Check each one ag
 > - **Every layer full-scale, nothing squeezed.** The Nether, the Overworld and the End are the real vanilla generators at full vanilla scale, stacked on cubic chunks.
 > - **Full-scale vanilla terrain and structures for your seed, with reworked seams.** The Nether's roof and the Overworld's floor are replaced by transition bands.
 > - **Blended seams you can dig or fly through.** Between Y −272 and −65, deepslate gives way to blackstone. Between Y 320 and 639, the sky darkens into end-stone islets.
-> - **Portals become shafts.** A Nether portal takes you straight down to the same X and Z. **[verify]**
+> - **Portals become shafts.** A Nether portal lit in the Overworld takes you straight down to the same X and Z in the Nether, and back. **[verify]**
 > - **The End portal launches you up** to the End, which starts at Y 640. **[verify]**
-> - **The dragon fight happens in the same world,** above your base. **[verify]**
+> - **The dragon fight happens in the End layer of the same world.** **[verify]**
 >
 > Built on Chunks3, a cubic-chunks engine. NeoForge and Fabric, Minecraft 1.21.1.
 
@@ -42,7 +42,7 @@ Lines marked **[verify]** describe portal or dragon behaviour. Check each one ag
 ## Video
 
 - **Title pattern:** I Put All 3 Minecraft Dimensions in One World | Axis Mundi
-- **Thumbnail hooks (3 words):** THROUGH THE FLOOR (Nether breach, chip `Y −180`), THE END IS UP (End ascent, chip `Y 700`)
+- **Thumbnail hooks (3 words):** THROUGH THE FLOOR (Nether breach, chip `Y −180`), REACH THE END (End ascent, chip `Y 700`)
 - **Trailer title card:** AXIS MUNDI / The Nether below. The End above. One world.
 - **Layer cards:** NETHER `Y −400 to −273`, OVERWORLD `Y −64 to 319`, END `Y 640 to 895`
 
@@ -58,7 +58,7 @@ Lines marked **[verify]** describe portal or dragon behaviour. Check each one ag
   - **Axis Mundi** (root): One world, three layers.
   - **Through the Floor:** Dig down into the Nether. **[verify]** the trigger (entering Y −272 or below)
   - **Above the Clouds:** Climb into the upper transition. **[verify]** the trigger (reaching Y 320 or above)
-  - **Dragon Overhead:** Fight the dragon in the same world as your base. **[verify]**
+  - **Dragon Overhead:** Fight the dragon in the End layer of the same world. **[verify]**
 
 ## README section dividers
 
@@ -93,4 +93,4 @@ So, per spec §1, CurseForge is not treated like Modrinth:
 
 Modrinth's Content Rules §6.1 require the "Contains AI-generated content" disclosure when a substantial portion of the code, any asset, or the page copy is AI output. That applies here: the code and this copy are AI-written. Tick the disclosure on the Modrinth project.
 
-Per §6.2, no image from this kit goes on the Modrinth page. Use raw, unedited in-game screenshots or art JR draws himself, and keep the description text-only otherwise. Do not mirror this README into Modrinth.
+Per §6.2, no image from this kit goes on the Modrinth page. Use raw, unedited in-game screenshots or art JR draws himself, drawn independently of this kit (not a trace, recolour or copy of anything in it), and keep the description text-only otherwise. Do not mirror this README into Modrinth.

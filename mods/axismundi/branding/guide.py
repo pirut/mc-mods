@@ -98,7 +98,12 @@ def guide_html(PAL, LET, m16, m32, pair, b64png, EXP, map_text, wordmark, wordma
     rows = []
     for bg, normal, large in PAIR_TABLE:
         cells = "".join(f'<span class="sp" style="color:{PAL[fg]}">{fg} {ratio(PAL[fg], PAL[bg]):.1f}</span>' for fg in normal)
-        lcells = "".join(f'<span class="sp lg" style="color:{PAL[fg]}">{fg} {ratio(PAL[fg], PAL[bg]):.1f}</span>' for fg in large) or "—"
+        # the empty-cell dash is text too: void on lava and on bone, bone on the other (dark) backgrounds
+        dash_fg = "void" if bg in ("lava", "bone") else "bone"
+        lcells = "".join(f'<span class="sp lg" style="color:{PAL[fg]}">{fg} {ratio(PAL[fg], PAL[bg]):.1f}</span>' for fg in large)
+        if not large:
+            lcells = f'<span class="sp dash" style="color:{PAL[dash_fg]}">—</span>'
+            pair(dash_fg, bg, G + " pairs table (empty-cell dash)")
         rows.append(f'<tr><th>{bg}<br><code>{PAL[bg]}</code></th><td style="background:{PAL[bg]}">{cells}</td>'
                     f'<td style="background:{PAL[bg]}">{lcells}</td></tr>')
     pairs_table = "".join(rows)
@@ -189,6 +194,7 @@ footer pre{{white-space:pre-wrap;font-size:11px;color:var(--am-muted);max-height
 <li><b>Never upload any of it to a Modrinth project page.</b> Modrinth Content Rules §6.2 bans images "created or derived from generative AI output", and Modrinth counts LLMs as generative AI. A Modrinth listing uses only raw, unedited in-game screenshots or art JR draws himself, plus the §6.1 "Contains AI-generated content" disclosure.</li>
 <li>No raster image generators and no AI image APIs. Everything is hand-written SVG, a pixel map, or a scripted render (<code>build.py</code>).</li>
 <li>CurseForge does not ban AI-made images; it asks for a visible disclaimer on AI-modified showcase images that could misrepresent the mod. See <code>copy.md</code>.</li>
+<li>Art for a Modrinth page must be drawn independently of this kit: it is not a trace, recolour, crop or reference-copy of anything here, and it is made without a generative tool.</li>
 <li>Text and illustrations never claim a portal or dragon behaviour that is not shipped.</li>
 </ul></div>
 
