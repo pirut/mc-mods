@@ -202,7 +202,9 @@ public final class AxisEndPortals {
                     ? Math.max(gen.surfaceY(spawn.getX(), spawn.getZ()), gen.waterY(spawn.getX(), spawn.getZ()))
                     : Math.max(cubes.generator().surfaceY(spawn.getX(), spawn.getZ()), cubes.generator().waterY(spawn.getX(), spawn.getZ()));
         }
-        return around(new BlockPos(spawn.getX(), estY, spawn.getZ()));
+        // Clamped exactly as resolveSafeOverworldSpawn clamps it before loading.
+        int clamped = Math.min(AxisBands.OVERWORLD_MAX_Y - 2, Math.max(AxisBands.OVERWORLD_MIN_Y + 1, estY));
+        return around(new BlockPos(spawn.getX(), clamped, spawn.getZ()));
     }
 
     /** The 3x3x3 cubes round a block, as {@code AxisReadiness.ensureLoadedSync(.., 1)} loads them. */
