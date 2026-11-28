@@ -548,9 +548,15 @@ class AxisCoreIntegrationTest {
                 states.set(5, 8, 4, Blocks.OAK_FENCE.defaultBlockState());
                 // Unpowered redstone lamp starting LIT=true; scheduled block tick turns LIT=false.
                 states.set(8, 8, 8, Blocks.REDSTONE_LAMP.defaultBlockState().setValue(RedstoneLampBlock.LIT, true));
-                // Stone platform with water source next to air; scheduled fluid tick spreads water east.
-                states.set(12, 7, 12, Blocks.STONE.defaultBlockState());
-                states.set(13, 7, 12, Blocks.STONE.defaultBlockState());
+                // Stone trough walled on W/N/S so water can ONLY spread east on its scheduled fluid tick.
+                for (int dz = 11; dz <= 13; dz++) {
+                    for (int dx = 11; dx <= 13; dx++) {
+                        states.set(dx, 7, dz, Blocks.STONE.defaultBlockState());
+                    }
+                }
+                states.set(11, 8, 12, Blocks.STONE.defaultBlockState());
+                states.set(12, 8, 11, Blocks.STONE.defaultBlockState());
+                states.set(12, 8, 13, Blocks.STONE.defaultBlockState());
                 states.set(12, 8, 12, Blocks.WATER.defaultBlockState());
                 postProcess[i] = new short[]{CubeExtras.pack(nativeFencePos)};
             } else {
