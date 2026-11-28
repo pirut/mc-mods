@@ -29,7 +29,7 @@ class FreshBatchTest {
         ExecutorService pool = Executors.newCachedThreadPool();
         try {
             AtomicInteger running = new AtomicInteger(), most = new AtomicInteger();
-            FreshBatch<String> batch = new FreshBatch<>(keys(12), key -> {
+            FreshBatch<String> batch = new FreshBatch<String>(keys(12), key -> {
                 most.accumulateAndGet(running.incrementAndGet(), Math::max);
                 try { Thread.sleep(20); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 running.decrementAndGet();
@@ -48,7 +48,7 @@ class FreshBatchTest {
         long[] keys = keys(4);
         AtomicInteger calls = new AtomicInteger();
         CompletableFuture<Void> never = new CompletableFuture<>();
-        FreshBatch<String> batch = new FreshBatch<>(keys, key -> {
+        FreshBatch<String> batch = new FreshBatch<String>(keys, key -> {
             calls.incrementAndGet();
             if (key == keys[0]) throw CubePending.until(never);
             if (key == keys[1]) throw new ArithmeticException("broken generator");
@@ -72,7 +72,7 @@ class FreshBatchTest {
         try {
             AtomicBoolean admitting = new AtomicBoolean(true);
             AtomicInteger calls = new AtomicInteger();
-            FreshBatch<String> batch = new FreshBatch<>(keys(5), key -> {
+            FreshBatch<String> batch = new FreshBatch<String>(keys(5), key -> {
                 calls.incrementAndGet();
                 admitting.set(false); // the stop comes while this cube is made
                 return "made";
@@ -91,7 +91,7 @@ class FreshBatchTest {
         AtomicBoolean admitting = new AtomicBoolean(true);
         AtomicInteger calls = new AtomicInteger();
         CompletableFuture<Void> data = new CompletableFuture<>();
-        FreshBatch<String> batch = new FreshBatch<>(keys(1), key -> {
+        FreshBatch<String> batch = new FreshBatch<String>(keys(1), key -> {
             calls.incrementAndGet();
             throw CubePending.until(data);
         }, admitting::get).start(1, pool);
@@ -110,7 +110,7 @@ class FreshBatchTest {
     }
 
     @Test void aClosedPoolEndsTheBatch() {
-        FreshBatch<String> batch = new FreshBatch<>(keys(3), key -> "made", () -> true)
+        FreshBatch<String> batch = new FreshBatch<String>(keys(3), key -> "made", () -> true)
                 .start(2, command -> { throw new RejectedExecutionException("closing"); });
         assertTrue(batch.isOver());
         Map<Long, String> made = batch.result();
