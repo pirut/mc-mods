@@ -1,0 +1,364 @@
+package io.github.pirut.axismundi.portal;
+
+import io.github.pirut.axismundi.AxisMundi;
+import io.github.pirut.axismundi.AxisWorlds;
+import io.github.pirut.chunks3.CubeLease;
+import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.chunks3.ServerCubeWorld;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * Portal trips inside {@code axismundi:world}: every Nether portal, End portal and End gateway crossing waits for the
+ * cubes it reads and writes to be loaded, through Chunks3 cube leases, so the server thread never generates or loads a
+ * cube for a portal.
+ *
+ * <p>A trip is a chain of {@link Step}s. Each step names the cubes it needs; once they are all loaded it runs on the
+ * server thread and either names a next step, arrives, or stops. Leases are asked for when an entity first touches a
+ * portal (so a player standing in a Nether portal for its four seconds usually finds everything ready), but steps
+ * that change the world (building an exit frame, an End platform, a gateway) only run once vanilla asks for the
+ * destination, as vanilla only builds when it teleports.
+ *
+ * <p>When vanilla asks before the cubes are ready, the destination is null for now, the entity is held where it is
+ * (End portals and gateways only, so nobody falls through a stronghold portal into its lava), and the trip finishes
+ * the teleport itself on the tick the cubes arrive. Server thread only.
+ */
+public final class AxisTrips {
+    /** What a trip is for; one trip per entity at a time. */
+    public enum Kind { NETHER, END_ENTRY, END_EXIT, GATEWAY }
+
+    /** One stage of a trip: the cubes it needs, then what it does with them. */
+    public interface Step {
+        /** Cube keys ({@link io.github.pirut.chunks3.CubeKey#pack}) that must be loaded before {@link #run}. */
+        long[] cubes();
+
+        /** Server thread, every cube of {@link #cubes} loaded and leased. */
+        Outcome run(ServerLevel axis, ServerCubeWorld cubes, Entity entity);
+    }
+
+    /** Where an arriving entity lands, worked out at the moment it goes (its offset in a frame, say). */
+    @FunctionalInterface
+    public interface Exit {
+        @Nullable DimensionTransition toward(Entity entity);
+    }
+
+    public sealed interface Outcome permits Next, Arrive, Stop {}
+    public record Next(Step step) implements Outcome {}
+    public record Arrive(Exit exit) implements Outcome {}
+    public record Stop(String why) implements Outcome {}
+
+    /** Ticks a trip whose entity left the portal keeps its leases before giving up. */
+    private static final int UNTOUCHED_TICKS = 100;
+    /** Ticks a trip vanilla asked for may wait for its cubes before it gives up and lets go of the entity. */
+    private static final int WAIT_TICKS = 1200;
+    /** Most steps one trip runs back to back in a tick. */
+    private static final int MAX_STEPS = 8;
+
+    private static final Map<MinecraftServer, Map<UUID, Trip>> TRIPS = Collections.synchronizedMap(new IdentityHashMap<>());
+
+    /** Diagnostics (read by the headless tests). */
+    private static final AtomicLong DEFERRED = new AtomicLong();
+    private static final AtomicLong IMMEDIATE = new AtomicLong();
+    private static final AtomicLong UNREADY_RUNS = new AtomicLong();
+    private static final AtomicLong LONGEST_ADVANCE_NANOS = new AtomicLong();
+
+    private AxisTrips() {}
+
+    /** Teleports finished by a trip itself, after vanilla asked before the cubes were ready. */
+    public static long deferredTeleports() { return DEFERRED.get(); }
+
+    /** Destinations returned straight to vanilla, the cubes already loaded. */
+    public static long immediateTeleports() { return IMMEDIATE.get(); }
+
+    /** Steps that found a cube missing when they were about to run (re-leased instead). Should stay 0. */
+    public static long unreadyRuns() { return UNREADY_RUNS.get(); }
+
+    /** Longest time one call into a trip's steps took on the server thread, in milliseconds (building included). */
+    public static double longestAdvanceMillis() { return LONGEST_ADVANCE_NANOS.get() / 1_000_000.0; }
+
+    /** Trips in flight on a server. */
+    public static int active(MinecraftServer server) {
+        Map<UUID, Trip> trips = TRIPS.get(server);
+        return trips == null ? 0 : trips.size();
+    }
+
+    /** Whether an entity has a trip in flight. */
+    public static boolean pending(Entity entity) {
+        Map<UUID, Trip> trips = entity.getServer() == null ? null : TRIPS.get(entity.getServer());
+        return trips != null && trips.containsKey(entity.getUUID());
+    }
+
+    /**
+     * Starts readying a trip when an entity touches a portal, without changing the world. Does nothing if the entity
+     * already has a trip through the same portal.
+     */
+    public static void touch(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, StepFactory first) {
+        Trip trip = trip(axis, entity, kind, entry, first);
+        if (trip != null) trip.lastTouch = axis.getServer().getTickCount();
+    }
+
+    /** Builds the first step of a trip from the entity and the portal block it stands in, or null when there is no trip. */
+    @FunctionalInterface
+    public interface StepFactory {
+        @Nullable Step first(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos entry);
+    }
+
+    /**
+     * Vanilla asks where a portal leads: the transition if every step can run now, else null while the cubes load
+     * (the trip then teleports the entity itself when they do). {@code hold} keeps the entity in place meanwhile.
+     */
+    @Nullable
+    public static DimensionTransition destination(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, boolean hold, StepFactory first) {
+        Trip trip = trip(axis, entity, kind, entry, first);
+        if (trip == null) return null;
+        int now = axis.getServer().getTickCount();
+        trip.lastTouch = now;
+        if (!trip.requested) {
+            trip.requested = true;
+            trip.requestedAt = now;
+        }
+        DimensionTransition transition = advance(trip);
+        if (transition != null) {
+            IMMEDIATE.incrementAndGet();
+            return transition;
+        }
+        if (trip.closed) return null;
+        if (hold && trip.hold == null) trip.hold = entity.position();
+        return null;
+    }
+
+    @Nullable
+    private static Trip trip(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, StepFactory first) {
+        if (!AxisWorlds.isAxisWorld(axis) || !(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) return null;
+        MinecraftServer server = axis.getServer();
+        Map<UUID, Trip> trips = TRIPS.computeIfAbsent(server, s -> new HashMap<>());
+        Trip trip = trips.get(entity.getUUID());
+        if (trip != null && (trip.entity != entity || trip.kind != kind || !trip.sameEntry(entry))) {
+            trip.close();
+            trip = null;
+        }
+        if (trip != null) {
+            trip.entry = entry.immutable();
+            return trip;
+        }
+        Step step = first.first(axis, cubes, entity, entry);
+        if (step == null) return null;
+        trip = new Trip(axis, cubes, entity, kind, entry.immutable(), step, server.getTickCount());
+        trips.put(entity.getUUID(), trip);
+        trip.lease();
+        return trip;
+    }
+
+    /** Runs a trip's steps as far as its cubes allow; the transition once it arrives, else null. */
+    @Nullable
+    private static DimensionTransition advance(Trip trip) {
+        long start = System.nanoTime();
+        try {
+            return advanceSteps(trip);
+        } finally {
+            LONGEST_ADVANCE_NANOS.accumulateAndGet(System.nanoTime() - start, Math::max);
+        }
+    }
+
+    @Nullable
+    private static DimensionTransition advanceSteps(Trip trip) {
+        for (int i = 0; i < MAX_STEPS && !trip.closed; i++) {
+            if (trip.exit == null) {
+                if (!trip.stepReady()) return null;
+                Outcome outcome;
+                try {
+                    outcome = trip.step.run(trip.axis, trip.cubes, trip.entity);
+                } catch (RuntimeException failure) {
+                    AxisMundi.LOGGER.error("Axis Mundi {} trip for {} failed", trip.kind, trip.entity, failure);
+                    trip.close();
+                    return null;
+                }
+                if (outcome instanceof Stop stop) {
+                    AxisMundi.LOGGER.debug("Axis Mundi {} trip for {} stopped: {}", trip.kind, trip.entity, stop.why());
+                    trip.close();
+                    return null;
+                }
+                if (outcome instanceof Next next) {
+                    trip.step = next.step();
+                    trip.lease();
+                    continue;
+                }
+                trip.exit = ((Arrive) outcome).exit();
+            }
+            DimensionTransition transition = trip.exit.toward(trip.entity);
+            if (transition == null) {
+                trip.close();
+                return null;
+            }
+            // The leases are let go once the entity is there; the arrival's own view holds the cubes after that.
+            return new DimensionTransition(transition.newLevel(), transition.pos(), transition.speed(), transition.yRot(),
+                    transition.xRot(), transition.missingRespawnBlock(), transition.postDimensionTransition().then(e -> trip.close()));
+        }
+        return null;
+    }
+
+    /** Server tick: holds waiting entities, finishes trips whose cubes arrived, and drops stale ones. */
+    public static void tick(MinecraftServer server) {
+        Map<UUID, Trip> trips = TRIPS.get(server);
+        if (trips == null || trips.isEmpty()) return;
+        int now = server.getTickCount();
+        for (Trip trip : new ArrayList<>(trips.values())) {
+            if (trip.closed) continue;
+            Entity entity = trip.entity;
+            if (entity.isRemoved() || entity.level() != trip.axis) {
+                trip.close();
+                continue;
+            }
+            if (!trip.requested) {
+                if (now - trip.lastTouch > UNTOUCHED_TICKS) trip.close();
+                continue;
+            }
+            if (now - trip.requestedAt > WAIT_TICKS) {
+                AxisMundi.LOGGER.warn("Axis Mundi {} trip for {} gave up after {} ticks waiting for cubes", trip.kind, entity, WAIT_TICKS);
+                trip.close();
+                continue;
+            }
+            if (trip.hold == null && entity.position().distanceToSqr(Vec3.atCenterOf(trip.entry)) > 9.0) {
+                // Walked out of a Nether portal before its exit was ready: no trip, as in vanilla.
+                trip.close();
+                continue;
+            }
+            DimensionTransition transition = advance(trip);
+            if (transition != null) {
+                DEFERRED.incrementAndGet();
+                entity.setPortalCooldown();
+                entity.changeDimension(transition);
+                trip.close();
+            } else if (!trip.closed && trip.hold != null) {
+                hold(entity, trip.hold);
+            }
+        }
+        trips.values().removeIf(t -> t.closed);
+    }
+
+    private static void hold(Entity entity, Vec3 at) {
+        entity.setDeltaMovement(Vec3.ZERO);
+        entity.resetFallDistance();
+        if (entity.position().distanceToSqr(at) < 0.01) return;
+        if (entity instanceof ServerPlayer player) {
+            player.connection.teleport(at.x, at.y, at.z, player.getYRot(), player.getXRot());
+        } else {
+            entity.setPos(at);
+        }
+    }
+
+    /** Server stop: lets go of every trip's leases. */
+    public static void clear(MinecraftServer server) {
+        Map<UUID, Trip> trips = TRIPS.remove(server);
+        if (trips == null) return;
+        for (Trip trip : trips.values()) trip.close();
+    }
+
+    private static final class Trip {
+        final ServerLevel axis;
+        final ServerCubeWorld cubes;
+        final Entity entity;
+        final Kind kind;
+        final List<CubeLease> leases = new ArrayList<>();
+        BlockPos entry;
+        Step step;
+        long[] stepKeys;
+        @Nullable Exit exit;
+        @Nullable Vec3 hold;
+        boolean requested;
+        boolean closed;
+        int requestedAt;
+        int lastTouch;
+
+        Trip(ServerLevel axis, ServerCubeWorld cubes, Entity entity, Kind kind, BlockPos entry, Step step, int now) {
+            this.axis = axis;
+            this.cubes = cubes;
+            this.entity = entity;
+            this.kind = kind;
+            this.entry = entry;
+            this.step = step;
+            this.lastTouch = now;
+        }
+
+        boolean sameEntry(BlockPos pos) {
+            // A frame is many blocks; touching another block of it is the same trip.
+            return entry.distManhattan(pos) <= 2 * io.github.pirut.chunks3.portal.CubicPortals.MAX_FRAME;
+        }
+
+        void lease() {
+            stepKeys = step.cubes();
+            if (stepKeys.length == 0) return;
+            CubeLease lease = cubes.lease(stepKeys);
+            leases.add(lease);
+            lease.ready().whenComplete((ready, failure) -> {
+                if (failure != null && !closed) close();
+            });
+        }
+
+        boolean stepReady() {
+            for (long key : stepKeys) {
+                if (cubes.cube(key) == null) return false;
+            }
+            return true;
+        }
+
+        void close() {
+            if (closed) return;
+            closed = true;
+            for (CubeLease lease : leases) lease.close();
+            leases.clear();
+            Map<UUID, Trip> trips = TRIPS.get(axis.getServer());
+            if (trips != null) trips.remove(entity.getUUID(), this);
+        }
+    }
+
+    /** Whether every cube of a key set is loaded (for steps that check before reading). */
+    static boolean loaded(ServerCubeWorld cubes, long[] keys) {
+        for (long key : keys) {
+            if (cubes.cube(key) == null) {
+                UNREADY_RUNS.incrementAndGet();
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Joins key arrays, dropping repeats. */
+    static long[] union(long[]... parts) {
+        it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet set = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+        for (long[] part : parts) for (long key : part) set.add(key);
+        return set.toLongArray();
+    }
+
+    /** Cube keys of an inclusive cube box. */
+    static long[] box(int minCx, int maxCx, int minCy, int maxCy, int minCz, int maxCz) {
+        int count = (maxCx - minCx + 1) * (maxCy - minCy + 1) * (maxCz - minCz + 1);
+        long[] keys = new long[Math.max(0, count)];
+        int i = 0;
+        for (int cy = minCy; cy <= maxCy; cy++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                for (int cx = minCx; cx <= maxCx; cx++) keys[i++] = io.github.pirut.chunks3.CubeKey.pack(cx, cy, cz);
+            }
+        }
+        return keys;
+    }
+
+    /** Cube keys of the block box, inclusive. */
+    static long[] blockBox(int minX, int maxX, int minY, int maxY, int minZ, int maxZ) {
+        return box(minX >> 4, maxX >> 4, minY >> 4, maxY >> 4, minZ >> 4, maxZ >> 4);
+    }
+}

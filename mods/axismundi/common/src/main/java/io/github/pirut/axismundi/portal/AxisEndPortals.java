@@ -1,0 +1,213 @@
+package io.github.pirut.axismundi.portal;
+
+import io.github.pirut.axismundi.AxisBands;
+import io.github.pirut.axismundi.AxisRespawn;
+import io.github.pirut.axismundi.AxisWorlds;
+import io.github.pirut.axismundi.gen.AxisGenerator;
+import io.github.pirut.chunks3.CubeLease;
+import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.chunks3.ServerCubeWorld;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.UUID;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.levelgen.feature.EndPlatformFeature;
+import net.minecraft.world.level.portal.DimensionTransition;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * End portals inside {@code axismundi:world} (design §4.2, ledger S10 + N7).
+ *
+ * <ul>
+ *   <li><b>Entry:</b> an End portal anywhere below the End band runs vanilla's own End-entry calculation
+ *       ({@code EndPortalBlock.getPortalDestination}) with {@code ServerLevel.END_SPAWN_POINT} raised by the End
+ *       band's offset: the platform at {@code (100, 689, 0)}, so obsidian at 688 and air 689..691, and a player's feet
+ *       at 689.0 facing west (other entities at 690.0, as vanilla drops them one block higher).</li>
+ *   <li><b>Exit fountain:</b> an End portal in the End band is the End's exit. A player who hasn't seen the credits
+ *       gets the real {@code ServerPlayer.showEndCredits()}; their respawn afterwards goes through
+ *       {@code findRespawnPositionAndUseSpawnBlock}, which is {@link AxisRespawn}. Everyone else goes there directly.
+ *       The respawn cubes are leased when the credits start and the respawn waits for them, so it never loads cubes on
+ *       the server thread.</li>
+ * </ul>
+ */
+public final class AxisEndPortals {
+    /** Vanilla's {@code ServerLevel.END_SPAWN_POINT} {@code (100, 50, 0)}, in the End band. */
+    public static final BlockPos END_SPAWN_POINT = ServerLevel.END_SPAWN_POINT.above(AxisBands.END_OFFSET);
+    /** The cubes the End platform and an arrival on it read: the platform's 5x5, plus a cube round it. */
+    private static final long[] ENTRY_CUBES = AxisTrips.blockBox(
+            END_SPAWN_POINT.getX() - 18, END_SPAWN_POINT.getX() + 18,
+            END_SPAWN_POINT.getY() - 18, END_SPAWN_POINT.getY() + 18,
+            END_SPAWN_POINT.getZ() - 18, END_SPAWN_POINT.getZ() + 18);
+    /** Ticks a credits respawn lease is kept for a player who never respawns. */
+    private static final int CREDITS_TICKS = 6000;
+
+    private static final Map<MinecraftServer, Map<UUID, Credits>> CREDITS = Collections.synchronizedMap(new IdentityHashMap<>());
+
+    private AxisEndPortals() {}
+
+    private record Credits(CubeLease lease, long[] keys, int started) {}
+
+    /** True when an End portal at {@code y} is the End's exit rather than a way in. */
+    public static boolean isExit(int y) {
+        return AxisBands.ofY(y) == AxisBands.Band.END;
+    }
+
+    /** An entity touched an End portal block: start readying where it leads. */
+    public static void touch(ServerLevel axis, Entity entity, BlockPos pos) {
+        if (isExit(pos.getY())) {
+            AxisTrips.touch(axis, entity, AxisTrips.Kind.END_EXIT, pos, AxisEndPortals::exit);
+        } else {
+            AxisTrips.touch(axis, entity, AxisTrips.Kind.END_ENTRY, pos, AxisEndPortals::entry);
+        }
+    }
+
+    /** Vanilla asks where the End portal at {@code pos} leads (null, holding the entity, while its cubes load). */
+    @Nullable
+    public static DimensionTransition destination(ServerLevel axis, Entity entity, BlockPos pos) {
+        return isExit(pos.getY())
+                ? AxisTrips.destination(axis, entity, AxisTrips.Kind.END_EXIT, pos, true, AxisEndPortals::exit)
+                : AxisTrips.destination(axis, entity, AxisTrips.Kind.END_ENTRY, pos, true, AxisEndPortals::entry);
+    }
+
+    private static AxisTrips.Step entry(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos portal) {
+        return new AxisTrips.Step() {
+            @Override public long[] cubes() { return ENTRY_CUBES; }
+
+            @Override public AxisTrips.Outcome run(ServerLevel level, ServerCubeWorld cubes, Entity who) {
+                return new AxisTrips.Arrive(AxisEndPortals::enterEnd);
+            }
+        };
+    }
+
+    /** Vanilla's End entry, raised into the End band (EndPortalBlock.getPortalDestination, the End branch). */
+    private static DimensionTransition enterEnd(Entity entity) {
+        ServerLevel axis = (ServerLevel) entity.level();
+        Vec3 vec3 = END_SPAWN_POINT.getBottomCenter();
+        EndPlatformFeature.createEndPlatform(axis, BlockPos.containing(vec3).below(), true);
+        float yRot = Direction.WEST.toYRot();
+        if (entity instanceof ServerPlayer) {
+            vec3 = vec3.subtract(0.0, 1.0, 0.0);
+        }
+        return new DimensionTransition(axis, vec3, entity.getDeltaMovement(), yRot, entity.getXRot(),
+                DimensionTransition.PLAY_PORTAL_SOUND.then(DimensionTransition.PLACE_PORTAL_TICKET));
+    }
+
+    private static AxisTrips.Step exit(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos portal) {
+        long[] keys = entity instanceof ServerPlayer player ? respawnCubes(axis, player) : spawnCubes(axis);
+        return new AxisTrips.Step() {
+            @Override public long[] cubes() { return keys; }
+
+            @Override public AxisTrips.Outcome run(ServerLevel level, ServerCubeWorld cubes, Entity who) {
+                return new AxisTrips.Arrive(AxisEndPortals::leaveEnd);
+            }
+        };
+    }
+
+    /** Vanilla's End exit (EndPortalBlock.getPortalDestination, the other branch), through {@link AxisRespawn}. */
+    private static DimensionTransition leaveEnd(Entity entity) {
+        ServerLevel axis = (ServerLevel) entity.level();
+        if (entity instanceof ServerPlayer player) {
+            return player.findRespawnPositionAndUseSpawnBlock(false, DimensionTransition.DO_NOTHING);
+        }
+        BlockPos spawn = axis.getSharedSpawnPos();
+        Vec3 landing = AxisRespawn.resolveSafeOverworldSpawn(axis, spawn.getX(), spawn.getZ());
+        return new DimensionTransition(axis, landing, entity.getDeltaMovement(), entity.getYRot(), entity.getXRot(),
+                DimensionTransition.PLAY_PORTAL_SOUND.then(DimensionTransition.PLACE_PORTAL_TICKET));
+    }
+
+    /**
+     * A player who hasn't seen the credits stepped into the exit fountain: the real credits, and a lease on the cubes
+     * their respawn will read.
+     */
+    public static void showCredits(ServerLevel axis, ServerPlayer player) {
+        player.showEndCredits();
+        if (!(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) return;
+        Map<UUID, Credits> credits = CREDITS.computeIfAbsent(axis.getServer(), s -> new HashMap<>());
+        Credits old = credits.remove(player.getUUID());
+        if (old != null) old.lease().close();
+        long[] keys = respawnCubes(axis, player);
+        credits.put(player.getUUID(), new Credits(cubes.lease(keys), keys, axis.getServer().getTickCount()));
+    }
+
+    /**
+     * A player who saw the credits asked to respawn. True when the respawn may go ahead now; false when its cubes are
+     * still loading, in which case {@code retry} runs on the server thread once they are (or the lease fails).
+     */
+    public static boolean respawnReady(ServerPlayer player, Runnable retry) {
+        MinecraftServer server = player.getServer();
+        ServerLevel axis = AxisWorlds.world(server);
+        Map<UUID, Credits> credits = CREDITS.get(server);
+        Credits pending = credits == null ? null : credits.get(player.getUUID());
+        if (axis == null || pending == null || !(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) return true;
+        for (long key : pending.keys()) {
+            if (cubes.cube(key) == null) {
+                if (pending.lease().ready().isDone()) {
+                    // Failed (the server stopping): don't wait on it again.
+                    credits.remove(player.getUUID());
+                    return true;
+                }
+                pending.lease().ready().whenComplete((ready, failure) -> server.execute(retry));
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The respawn after the credits went ahead: let go of its cubes. */
+    public static void respawned(ServerPlayer player) {
+        Map<UUID, Credits> credits = CREDITS.get(player.getServer());
+        Credits done = credits == null ? null : credits.remove(player.getUUID());
+        if (done != null) done.lease().close();
+    }
+
+    public static void tick(MinecraftServer server) {
+        Map<UUID, Credits> credits = CREDITS.get(server);
+        if (credits == null || credits.isEmpty()) return;
+        int now = server.getTickCount();
+        credits.values().removeIf(c -> {
+            if (now - c.started() <= CREDITS_TICKS) return false;
+            c.lease().close();
+            return true;
+        });
+    }
+
+    public static void clear(MinecraftServer server) {
+        Map<UUID, Credits> credits = CREDITS.remove(server);
+        if (credits != null) for (Credits c : credits.values()) c.lease().close();
+    }
+
+    /** The cubes {@link AxisRespawn} reads for a player: round their bed or anchor, and round the world spawn. */
+    static long[] respawnCubes(ServerLevel axis, ServerPlayer player) {
+        BlockPos respawn = player.getRespawnPosition();
+        if (respawn != null && AxisWorlds.WORLD.equals(player.getRespawnDimension())) {
+            return AxisTrips.union(around(respawn), spawnCubes(axis));
+        }
+        return spawnCubes(axis);
+    }
+
+    /** The cubes {@link AxisRespawn#resolveSafeOverworldSpawn} loads round the world spawn. */
+    static long[] spawnCubes(ServerLevel axis) {
+        BlockPos spawn = axis.getSharedSpawnPos();
+        int estY = 64;
+        if (CubicLevel.of(axis) instanceof ServerCubeWorld cubes) {
+            estY = cubes.generator() instanceof AxisGenerator gen
+                    ? Math.max(gen.surfaceY(spawn.getX(), spawn.getZ()), gen.waterY(spawn.getX(), spawn.getZ()))
+                    : Math.max(cubes.generator().surfaceY(spawn.getX(), spawn.getZ()), cubes.generator().waterY(spawn.getX(), spawn.getZ()));
+        }
+        return around(new BlockPos(spawn.getX(), estY, spawn.getZ()));
+    }
+
+    /** The 3x3x3 cubes round a block, as {@code AxisReadiness.ensureLoadedSync(.., 1)} loads them. */
+    private static long[] around(BlockPos pos) {
+        int cx = pos.getX() >> 4, cy = pos.getY() >> 4, cz = pos.getZ() >> 4;
+        return AxisTrips.box(cx - 1, cx + 1, cy - 1, cy + 1, cz - 1, cz + 1);
+    }
+}
