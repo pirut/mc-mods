@@ -19,7 +19,11 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import java.util.ArrayList;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.RandomState;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -302,13 +306,44 @@ public final class AxisGenerator implements CubeGenerator {
         return section;
     }
 
+    private static final int COARSE_HEIGHT_CACHE_CAPACITY = 16384;
     private final Map<Long, Integer> coarseHeightCache = Collections.synchronizedMap(
-            new LinkedHashMap<>(4097, 0.75F, true) {
+            new LinkedHashMap<>(COARSE_HEIGHT_CACHE_CAPACITY + 1, 0.75F, true) {
                 @Override
                 protected boolean removeEldestEntry(Map.Entry<Long, Integer> eldest) {
-                    return size() > 4096;
+                    return size() > COARSE_HEIGHT_CACHE_CAPACITY;
                 }
             });
+
+    /**
+     * Fast 2D preliminary Overworld surface height via vanilla's {@code initialDensityWithoutJaggedness}
+     * (same algorithm as {@code NoiseChunk.computePreliminarySurfaceLevel}, zero {@code NoiseChunk}
+     * allocation and zero 3D noise octaves), keeping server-thread {@code skyTopY} and {@code farColumn}
+     * sub-millisecond (S10).
+     */
+    private int preliminarySurfaceY(int x, int z) {
+        long cellKey = (((long) (x >> 2)) << 32) ^ ((z >> 2) & 0xFFFF_FFFFL);
+        Integer cachedCell = coarseHeightCache.get(cellKey);
+        if (cachedCell != null) return cachedCell;
+        ServerLevel overworld = AxisWorlds.sourceOverworld(server);
+        if (overworld == null) return 64;
+        RandomState randomState = overworld.getChunkSource().randomState();
+        DensityFunction initialDensity = randomState.router().initialDensityWithoutJaggedness();
+        int sx = x & ~3;
+        int sz = z & ~3;
+        int found = AxisBands.OVERWORLD_MIN_Y;
+        // Check above 256 only for extreme peaks; otherwise scan downward by 8-block cells.
+        int startY = initialDensity.compute(new DensityFunction.SinglePointContext(sx, 256, sz)) > 0.390625 ? 312 : 248;
+        for (int y = startY; y >= AxisBands.OVERWORLD_MIN_Y; y -= 8) {
+            if (initialDensity.compute(new DensityFunction.SinglePointContext(sx, y, sz)) > 0.390625) {
+                found = y;
+                break;
+            }
+        }
+        int h = Math.max(AxisBands.OVERWORLD_MIN_Y, Math.min(AxisBands.OVERWORLD_MAX_Y, found + 4));
+        coarseHeightCache.put(cellKey, h);
+        return h;
+    }
 
     @Override
     public int surfaceY(int x, int z) {
@@ -316,18 +351,43 @@ public final class AxisGenerator implements CubeGenerator {
         if (cached != null && cached.hasHeightmaps()) {
             return cached.oceanFloorY(x & 15, z & 15);
         }
-        long cellKey = (((long) (x >> 2)) << 32) ^ ((z >> 2) & 0xFFFF_FFFFL);
-        Integer cachedCell = coarseHeightCache.get(cellKey);
-        if (cachedCell != null) return cachedCell;
-        ServerLevel overworld = AxisWorlds.sourceOverworld(server);
-        if (overworld == null) return 64;
-        ChunkGenerator gen = overworld.getChunkSource().getGenerator();
-        // Pure noise-height query quantized to 4-block cells (zero source chunk loads or FULL promotions).
-        int sx = (x & ~3) + 2;
-        int sz = (z & ~3) + 2;
-        int h = gen.getBaseHeight(sx, sz, Heightmap.Types.OCEAN_FLOOR_WG, overworld, overworld.getChunkSource().randomState()) - 1;
-        coarseHeightCache.put(cellKey, h);
-        return h;
+        return preliminarySurfaceY(x, z);
+    }
+
+    @Override
+    public void prepareNear(int x, int z) {
+        if (extractor.isClosed()) return;
+        int cx = x >> 4;
+        int cz = z >> 4;
+        List<ChunkPos> cols = new ArrayList<>(9);
+        cols.add(new ChunkPos(cx, cz));
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if (dx != 0 || dz != 0) {
+                    cols.add(new ChunkPos(cx + dx, cz + dz));
+                }
+            }
+        }
+        extractor.prefetchBatch(AxisBands.Band.OVERWORLD, cols);
+        extractor.getSnapshot(AxisBands.Band.OVERWORLD, cx, cz);
+    }
+
+    @Override
+    public void prepareFar(int x, int z) {
+        if (extractor.isClosed()) return;
+        int cx = x >> 4;
+        int cz = z >> 4;
+        List<ChunkPos> cols = new ArrayList<>(9);
+        for (int r = 0; r <= 1; r++) {
+            for (int dz = -r; dz <= r; dz++) {
+                for (int dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) == r) {
+                        cols.add(new ChunkPos(cx + dx, cz + dz));
+                    }
+                }
+            }
+        }
+        extractor.prefetchBatch(AxisBands.Band.OVERWORLD, cols);
     }
 
     @Override
@@ -376,18 +436,18 @@ public final class AxisGenerator implements CubeGenerator {
         int width = 16 * step;
         int baseX = columnX * width;
         int baseZ = columnZ * width;
+        if (extractor.isClosed()) return;
         ServerLevel overworld = AxisWorlds.sourceOverworld(server);
         if (overworld == null) return;
-        ChunkGenerator gen = overworld.getChunkSource().getGenerator();
-        var randomState = overworld.getChunkSource().randomState();
         int[] heights = new int[256];
         int minH = Integer.MAX_VALUE;
         int maxH = Integer.MIN_VALUE;
         for (int lz = 0; lz < 16; lz++) {
+            if (extractor.isClosed()) return;
             for (int lx = 0; lx < 16; lx++) {
                 int wx = baseX + lx * step + (step >> 1);
                 int wz = baseZ + lz * step + (step >> 1);
-                int top = gen.getBaseHeight(wx, wz, Heightmap.Types.WORLD_SURFACE_WG, overworld, randomState) - 1;
+                int top = preliminarySurfaceY(wx, wz);
                 heights[(lz << 4) | lx] = top;
                 minH = Math.min(minH, top);
                 maxH = Math.max(maxH, Math.max(top, seaLevel));

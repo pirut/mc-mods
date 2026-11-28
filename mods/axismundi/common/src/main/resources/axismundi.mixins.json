@@ -6,6 +6,7 @@
   "mixins": [
     "ServerChunkCacheAccessor",
     "ChunkMapInvoker",
+    "AxisChunkMapMixin",
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
     "AxisServerPlayerMixin"

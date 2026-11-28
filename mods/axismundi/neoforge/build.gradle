@@ -23,4 +23,9 @@ neoForge {
 
 tasks.named('test', Test) {
     maxHeapSize = '2G'
+    onOutput { descriptor, event ->
+        if (event.message.contains('[AxisStream') || event.message.contains('[AxisCore')) {
+            logger.lifecycle(event.message.trim())
+        }
+    }
 }

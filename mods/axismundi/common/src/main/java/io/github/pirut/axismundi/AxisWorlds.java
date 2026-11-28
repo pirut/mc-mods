@@ -5,7 +5,15 @@ import io.github.pirut.axismundi.gen.SourceLayerExtractor;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.phys.Vec3;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import javax.annotation.Nullable;
@@ -40,6 +48,9 @@ public final class AxisWorlds {
     public static final String ARRIVED_TAG = "axismundi.arrived";
 
     private static final Map<MinecraftServer, SourceLayerExtractor> EXTRACTORS =
+            Collections.synchronizedMap(new IdentityHashMap<>());
+    /** Last observed (x, z) per player per server for S10 directional frontier prefetching. */
+    private static final Map<MinecraftServer, Map<UUID, double[]>> PLAYER_LAST_XZ =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
     private AxisWorlds() {}
@@ -146,9 +157,36 @@ public final class AxisWorlds {
                 spawn.getX(), spawn.getZ());
     }
 
+    /** Computes the initial holding position above Overworld ground for first-time / unarrived players. */
+    private static Vec3 computeHoldingPosition(MinecraftServer server, ServerLevel axis) {
+        BlockPos spawn = axis.getSharedSpawnPos();
+        int ground = 64;
+        AxisGenerator gen = generator(server);
+        if (gen != null) {
+            ground = Math.max(gen.surfaceY(spawn.getX(), spawn.getZ()), gen.waterY(spawn.getX(), spawn.getZ()));
+        }
+        return new Vec3(spawn.getX() + 0.5, ground + 1.0, spawn.getZ() + 0.5);
+    }
+
+    /**
+     * S5: Sets the first-login holding position in {@code axismundi:world} BEFORE {@code PlayerList.placeNewPlayer}
+     * logs the login coordinates and sends the initial {@code ClientboundPlayerPositionPacket}, so a real
+     * client's teleport acknowledgement confirms the holding Y instead of snapping back to Y=64.
+     */
+    public static void prepareHoldingPosition(ServerPlayer player, boolean firstLogin) {
+        MinecraftServer server = player.getServer();
+        if (!isAxis(server)) return;
+        if (firstLogin || !player.getTags().contains(ARRIVED_TAG)) {
+            ServerLevel axis = world(server);
+            if (axis == null) return;
+            Vec3 hold = computeHoldingPosition(server, axis);
+            player.moveTo(hold.x, hold.y, hold.z, player.getYRot(), 0.0F);
+        }
+    }
+
     /**
      * Invoked at the end of {@code PlayerList.placeNewPlayer} when the server is running an Axis Mundi world.
-     * First-time players are already placed in {@code axismundi:world} (never in source Overworld) and are
+     * First-time players are already positioned at the holding Y in {@code axismundi:world} and are
      * queued onto {@link CubicEvents#arriveWhenReady} to land on solid Overworld-band ground.
      */
     public static void onPlayerJoined(ServerPlayer player, boolean firstLogin) {
@@ -158,14 +196,89 @@ public final class AxisWorlds {
             ServerLevel axis = world(server);
             if (axis == null) return;
             BlockPos spawn = axis.getSharedSpawnPos();
-            int ground = 64;
-            AxisGenerator gen = generator(server);
-            if (gen != null) {
-                ground = Math.max(gen.surfaceY(spawn.getX(), spawn.getZ()), gen.waterY(spawn.getX(), spawn.getZ()));
+            Vec3 hold = computeHoldingPosition(server, axis);
+            if (player.distanceToSqr(hold.x, hold.y, hold.z) > 0.01) {
+                // S5 fallback: if invoked outside placeNewPlayer or moved before TAIL, sync through connection.
+                if (player.connection != null) {
+                    player.connection.teleport(hold.x, hold.y, hold.z, player.getYRot(), 0.0F);
+                } else {
+                    player.moveTo(hold.x, hold.y, hold.z, player.getYRot(), 0.0F);
+                }
             }
-            // Hold safely above ground in axismundi:world while cubes stream in; CubicTravelMixin freezes until ready.
-            player.moveTo(spawn.getX() + 0.5, ground + 1.0, spawn.getZ() + 0.5, player.getYRot(), 0.0F);
             CubicEvents.arriveWhenReady(player.createCommandSourceStack(), player, spawn.getX(), spawn.getZ(), null);
+        }
+    }
+
+    /**
+     * S10: Server-tick directional frontier prefetching for players exploring {@code axismundi:world}.
+     * Schedules low-priority source column snapshots ahead along each player's travel heading and
+     * expires idle rolling level-34 leases.
+     */
+    public static void tickPrefetch(MinecraftServer server) {
+        if (!isAxis(server)) return;
+        SourceLayerExtractor extractor = extractor(server);
+        if (extractor == null || extractor.isClosed()) return;
+
+        int tick = server.getTickCount();
+        if ((tick % 20) == 0) {
+            extractor.tickIdleRetention();
+        }
+        if ((tick & 1) != 0) return;
+
+        ServerLevel axis = world(server);
+        if (axis == null) return;
+        List<ServerPlayer> players = axis.players();
+        if (players.isEmpty()) return;
+
+        Map<UUID, double[]> lastPositions = PLAYER_LAST_XZ.computeIfAbsent(server, s -> new ConcurrentHashMap<>());
+        int viewDist = Math.max(4, server.getPlayerList().getViewDistance());
+
+        for (ServerPlayer player : players) {
+            AxisBands.Band band = AxisBands.ofY(player.getBlockY());
+            if (!band.isSourceLayer()) continue;
+
+            double px = player.getX();
+            double pz = player.getZ();
+            double[] prev = lastPositions.put(player.getUUID(), new double[]{px, pz});
+            double vx = prev != null ? (px - prev[0]) * 0.5 : player.getDeltaMovement().x;
+            double vz = prev != null ? (pz - prev[1]) * 0.5 : player.getDeltaMovement().z;
+            double speed = Math.hypot(vx, vz);
+
+            double hx;
+            double hz;
+            if (speed > 0.05) {
+                hx = vx / speed;
+                hz = vz / speed;
+            } else {
+                Vec3 look = player.getLookAngle();
+                double lh = Math.hypot(look.x, look.z);
+                if (lh < 1.0E-4) continue;
+                hx = look.x / lh;
+                hz = look.z / lh;
+            }
+
+            // Surgical centerline lookahead: prioritize the player's immediate travel ray ahead of
+            // peripheral view-radius columns, and warm farther centerline columns opportunistically.
+            boolean fast = speed >= 0.45 || player.isFallFlying();
+            int urgentSteps = fast ? 5 : 3;
+            int maxAhead = fast ? (viewDist + 4) : Math.min(viewDist + 2, 6);
+            int baseCx = player.getBlockX() >> 4;
+            int baseCz = player.getBlockZ() >> 4;
+
+            Set<ChunkPos> urgent = new LinkedHashSet<>();
+            Set<ChunkPos> far = new LinkedHashSet<>();
+            urgent.add(new ChunkPos(baseCx, baseCz));
+            for (int step = 1; step <= maxAhead; step++) {
+                ChunkPos col = new ChunkPos(
+                        baseCx + (int) Math.round(hx * step),
+                        baseCz + (int) Math.round(hz * step));
+                if (step <= urgentSteps) {
+                    urgent.add(col);
+                } else if (!urgent.contains(col)) {
+                    far.add(col);
+                }
+            }
+            extractor.prefetchPath(band, new ArrayList<>(urgent), new ArrayList<>(far));
         }
     }
 
@@ -186,10 +299,12 @@ public final class AxisWorlds {
         if (extractor != null) {
             extractor.close();
         }
+        PLAYER_LAST_XZ.remove(server);
         AxisReadiness.clear(server);
     }
 
     public static void onServerStopped(MinecraftServer server) {
+        PLAYER_LAST_XZ.remove(server);
         SourceLayerExtractor extractor = EXTRACTORS.remove(server);
         if (extractor != null) {
             extractor.close();

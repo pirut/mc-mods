@@ -13,15 +13,16 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -30,15 +31,18 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.ChunkTaskPriorityQueueSorter;
 import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.thread.BlockableEventLoop;
+import net.minecraft.util.thread.ProcessorHandle;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.NaturalSpawner;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
@@ -58,38 +62,48 @@ import net.minecraft.world.ticks.ProtoChunkTicks;
 import net.minecraft.world.ticks.SavedTick;
 
 /**
- * Extracts immutable, detached {@link SourceColumnSnapshot}s from the hidden vanilla source levels
- * ({@code minecraft:overworld}, {@code the_nether}, {@code the_end}) under the binding N1-N4 / S2 / S7 contract:
- *
+ * Extracts immutable {@link SourceColumnSnapshot}s from Axis Mundi's hidden vanilla source levels
+ * ({@code minecraft:the_nether}, {@code minecraft:overworld}, {@code minecraft:the_end}) while
+ * enforcing every safety, concurrency, and streaming invariant:
  * <ul>
- *   <li><b>N1:</b> Holds nine raw level-34 ({@code ChunkLevel.byStatus(ChunkStatus.FEATURES)}) leases via
- *       {@code DistanceManager.addTicket} (never {@code addRegionTicket}, never level-33 LIGHT/SPAWN) across the
- *       3x3 neighborhood of center chunk C, explicitly schedules {@code FEATURES} on all nine, and verifies that
- *       every {@code ChunkResult} succeeded before reading C.</li>
- *   <li><b>N2:</b> Leases are reference-counted on the server thread per chunk position (never keyed by chunk
- *       position alone) and released idempotently on success, failure, and shutdown.</li>
- *   <li><b>N3:</b> Admission is queued asynchronously without blocking the server thread; completion runs on
- *       the source level's {@code mainThreadProcessor}, independent of Chunks3's cube pool and adoption tick;
- *       on stop, admission closes, all waiters settle, and all leases release before vanilla drains/saves levels.</li>
- *   <li><b>N4:</b> Source reads run on the source level's main thread serialized with worldgen, producing
- *       completely detached copies (including cloned structure-start NBT for S7 and exact Overworld initial
- *       animal RNG parity via {@link SnapshotAnimalRegion}).</li>
+ *   <li><b>N1 (Never FULL):</b> Uses raw level-34 ({@link ChunkLevel#byStatus}{@code (ChunkStatus.FEATURES)})
+ *       {@link DistanceManager#addTicket} leases (never {@code addRegionTicket}) and explicitly schedules
+ *       {@link ChunkStatus#FEATURES} on all 9 chunks of the 3x3 neighborhood.</li>
+ *   <li><b>N2 (Bounded leases):</b> Reference-counts level-34 tickets per chunk on the server thread,
+ *       retains a bounded rolling LRU window (strictly level 34, never 33/FULL) to reuse neighbor work
+ *       across adjacent frontier columns (S10), expires idle retained leases, and releases every ticket on
+ *       {@link #close()} before vanilla drains source levels.</li>
+ *   <li><b>N3 (Deadlock-free):</b> Per-level admission queues with batched updates; worker threads block
+ *       outside the server thread, while server-thread callers pump {@code mainThreadExecutor.managedBlock}.</li>
+ *   <li><b>S3 (Worldgen-serialized capture):</b> Captures each detached {@link SourceColumnSnapshot} on
+ *       the source level's {@code worldgenMailbox} while all 9 level-34 leases remain held, preventing races
+ *       with distant {@code FEATURES} tasks mutating shared {@code StructureStart} pieces.</li>
+ *   <li><b>S4 (Caller-owned futures):</b> {@link #requestSnapshot} returns a per-caller {@code copy()} of
+ *       the shared promise so cancelling one caller never cancels other callers or leaks {@code inFlight} entries.</li>
  * </ul>
- *
- * <p><b>Parity definition (S2):</b> Exact vanilla parity is defined against the vanilla {@code ChunkPyramid}
- * generation schedule produced by scheduling {@code FEATURES} across the 3x3 neighborhood of each requested column.
  */
 public final class SourceLayerExtractor {
-    /** Raw DistanceManager ticket level for {@code ChunkStatus.FEATURES} (34 in 1.21.1; strictly > 33 FULL). */
+    /** Raw ChunkLevel for ChunkStatus.FEATURES in MC 1.21.1 (= 34, strictly > 33 FULL). */
     public static final int FEATURE_TICKET_LEVEL = ChunkLevel.byStatus(ChunkStatus.FEATURES);
 
+    /** Non-expiring raw ticket type for temporary source-layer FEATURES leases (explicitly removed on release/close). */
     private static final TicketType<ChunkPos> SOURCE_GEN_TICKET =
             TicketType.create("axismundi_source_gen", Comparator.comparingLong(ChunkPos::toLong));
 
-    /** Soft cap on concurrently active 3x3 extractions per source level to bound ChunkMap memory. */
-    private static final int MAX_ACTIVE_PER_LEVEL = 6;
-    /** Bounded LRU snapshot cache size across all three bands (each column serves 8-24 cubes). */
-    private static final int CACHE_CAPACITY = 256;
+    /** Max concurrent in-flight 3x3 column extractions per source level (S10). */
+    private static final int MAX_ACTIVE_PER_LEVEL = 8;
+    /** Max concurrent slots usable by low-priority background prefetch (reserves headroom for on-demand requests). */
+    private static final int MAX_ACTIVE_PREFETCH = 2;
+    /** Max urgent centerline prefetch requests active/queued per source level (keeps player path ahead of peripheral chunks). */
+    private static final int MAX_URGENT_PREFETCH = 4;
+    /** Cap on queued low-priority prefetch entries per source level. */
+    private static final int MAX_PREFETCH_QUEUE_PER_LEVEL = 12;
+    /** Bounded rolling LRU cache of level-34 source tickets per level so adjacent columns reuse neighbors (S10). */
+    private static final int RETAINED_LEASE_CAPACITY = 96;
+    /** Idle duration after which retained level-34 leases are released automatically. */
+    private static final long IDLE_RETENTION_NANOS = TimeUnit.SECONDS.toNanos(5);
+    /** Bounded LRU snapshot cache shared across all vertical cubes of a column. */
+    private static final int CACHE_CAPACITY = 512;
 
     static {
         if (FEATURE_TICKET_LEVEL <= 33) {
@@ -111,6 +125,7 @@ public final class SourceLayerExtractor {
             });
 
     private volatile boolean closed;
+    @Nullable private volatile String lastCaptureThreadName;
 
     public SourceLayerExtractor(MinecraftServer server) {
         this.server = server;
@@ -131,6 +146,12 @@ public final class SourceLayerExtractor {
         return closed;
     }
 
+    /** Diagnostic: name of the thread that most recently executed {@code captureSnapshot} (verifies S3). */
+    @Nullable
+    public String lastCaptureThreadName() {
+        return lastCaptureThreadName;
+    }
+
     /** Returns a cached snapshot if already extracted, without triggering generation. */
     @Nullable
     public SourceColumnSnapshot getCached(AxisBands.Band band, int chunkX, int chunkZ) {
@@ -140,6 +161,12 @@ public final class SourceLayerExtractor {
     /** Clears the in-memory snapshot LRU cache (useful for cold-cache tests/benchmarks). */
     public void clearCache() {
         cache.clear();
+    }
+
+    /** Seeds a detached snapshot into the in-memory LRU cache (used by deterministic integration fixtures). */
+    public void seedCachedSnapshot(SourceColumnSnapshot snapshot) {
+        if (closed || snapshot == null) return;
+        cache.put(new ColumnKey(snapshot.band(), snapshot.chunkX(), snapshot.chunkZ()), snapshot);
     }
 
     /**
@@ -176,6 +203,8 @@ public final class SourceLayerExtractor {
 
     /**
      * Asynchronous, non-blocking snapshot request coalesced by {@link ColumnKey}.
+     * Always returns a caller-owned {@link CompletableFuture} copy so cancelling it never cancels
+     * other callers' futures or strands entries in {@code inFlight} (S4).
      */
     public CompletableFuture<SourceColumnSnapshot> requestSnapshot(AxisBands.Band band, int chunkX, int chunkZ) {
         return requestSnapshot(band, chunkX, chunkZ, server.isSameThread());
@@ -200,21 +229,83 @@ public final class SourceLayerExtractor {
         CompletableFuture<SourceColumnSnapshot> created = new CompletableFuture<>();
         CompletableFuture<SourceColumnSnapshot> existing = inFlight.putIfAbsent(key, created);
         if (existing != null) {
-            return existing;
+            // S4: Caller-owned view so cancellation is strictly isolated to this caller.
+            return existing.copy();
         }
         if (closed) {
             inFlight.remove(key, created);
             created.completeExceptionally(new CancellationException("SourceLayerExtractor closed"));
-            return created;
+            return created.copy();
         }
 
-        ExtractionRequest request = new ExtractionRequest(key, created, priority);
+        ExtractionRequest request = new ExtractionRequest(key, created, priority, false);
         channel.enqueue(request);
-        return created;
+        // S4: Caller-owned view so cancelling the returned future never cancels the shared promise.
+        return created.copy();
     }
 
-    /** Returns the total number of currently held raw level-34 source leases (for verification/diagnostics). */
+    /**
+     * Enqueues a low-priority batch of frontier columns to warm the snapshot cache and rolling
+     * level-34 lease window ahead of moving players or arrival points (S10).
+     */
+    public void prefetchBatch(AxisBands.Band band, List<ChunkPos> columns) {
+        prefetchPath(band, List.of(), columns);
+    }
+
+    /**
+     * Directional frontier prefetch along a player's travel centerline (S10):
+     * {@code urgentAhead} columns directly in the player's path are promoted to the head of
+     * {@code demandQueue} (or admitted up to {@link #MAX_URGENT_PREFETCH}) so they generate before
+     * peripheral view-radius side/rear columns, while {@code farAhead} columns warm opportunistically.
+     */
+    public void prefetchPath(AxisBands.Band band, List<ChunkPos> urgentAhead, List<ChunkPos> farAhead) {
+        if (closed || !band.isSourceLayer() || (urgentAhead.isEmpty() && farAhead.isEmpty())) return;
+        LevelChannel channel = channelFor(band);
+        if (channel == null) return;
+        List<ChunkPos> urgentCopy = urgentAhead.isEmpty() ? List.of() : new ArrayList<>(urgentAhead);
+        List<ChunkPos> farCopy = farAhead.isEmpty() ? List.of() : new ArrayList<>(farAhead);
+        Runnable task = () -> channel.enqueuePrefetchPathOnServerThread(urgentCopy, farCopy);
+        if (server.isSameThread()) {
+            task.run();
+        } else {
+            channel.mainLoop.execute(task);
+        }
+    }
+
+    /** Releases retained rolling level-34 leases on any source level that has been idle (server thread). */
+    public void tickIdleRetention() {
+        if (closed || !server.isSameThread()) return;
+        long now = System.nanoTime();
+        for (LevelChannel ch : channels.values()) {
+            ch.evictIfIdleOnServerThread(now);
+        }
+    }
+
+    /** Explicitly drops all rolling retained level-34 leases (useful for idle cleanup or tests). */
+    public void releaseRetainedLeases() {
+        Runnable release = () -> {
+            for (LevelChannel ch : channels.values()) {
+                ch.releaseAllRetainedOnServerThread();
+            }
+        };
+        if (server.isSameThread()) {
+            release.run();
+        } else {
+            server.execute(release);
+        }
+    }
+
+    /** Returns the number of chunks currently held by actively executing extraction requests. */
     public int activeLeaseCount() {
+        int total = 0;
+        for (LevelChannel ch : channels.values()) {
+            total += ch.activeLeaseRefCounts.size();
+        }
+        return total;
+    }
+
+    /** Returns the total number of level-34 tickets held across active requests and the rolling LRU cache. */
+    public int totalHeldLeaseCount() {
         int total = 0;
         for (LevelChannel ch : channels.values()) {
             total += ch.leaseRefCounts.size();
@@ -223,8 +314,9 @@ public final class SourceLayerExtractor {
     }
 
     /**
-     * Closes admission, wakes all waiting callers immediately, and releases every active level-34 lease
-     * on the server thread BEFORE vanilla drains and saves the source levels (N2, N3).
+     * Closes admission, wakes all waiting callers immediately, drains in-flight FEATURES and worldgen
+     * capture tasks, and releases every level-34 lease on the server thread BEFORE vanilla drains and
+     * saves the source levels (N2, N3, S3).
      */
     public void close() {
         if (closed) return;
@@ -253,33 +345,53 @@ public final class SourceLayerExtractor {
         final ColumnKey key;
         final CompletableFuture<SourceColumnSnapshot> promise;
         final boolean priority;
+        final boolean prefetch;
         boolean leasesAcquired;
         boolean leasesReleased;
         @Nullable CompletableFuture<Void> barrierFuture;
+        @Nullable CompletableFuture<SourceColumnSnapshot> captureFuture;
 
-        ExtractionRequest(ColumnKey key, CompletableFuture<SourceColumnSnapshot> promise, boolean priority) {
+        ExtractionRequest(
+                ColumnKey key,
+                CompletableFuture<SourceColumnSnapshot> promise,
+                boolean priority,
+                boolean prefetch) {
             this.key = key;
             this.promise = promise;
             this.priority = priority;
+            this.prefetch = prefetch;
         }
     }
 
-    /** Per-source-level admission queue, server-thread lease ref-counter, and 3x3 FEATURES coordinator. */
+    /** Per-source-level admission queues, server-thread lease ref-counter, rolling LRU cache, and 3x3 FEATURES coordinator. */
     private final class LevelChannel {
         final AxisBands.Band band;
         final ServerLevel level;
         final BlockableEventLoop<Runnable> mainLoop;
-        /** Server-thread only: reference count per chunkPos long for active level-34 leases (N2). */
+        final ProcessorHandle<ChunkTaskPriorityQueueSorter.Message<Runnable>> worldgenMailbox;
+
+        /** Server-thread only: total refcount per chunkPos long (active requests + 1 if in retainedLeases). */
         final Long2IntOpenHashMap leaseRefCounts = new Long2IntOpenHashMap();
-        /** Server-thread only: non-blocking admission queue (N3). */
-        final ArrayDeque<ExtractionRequest> admissionQueue = new ArrayDeque<>();
-        /** Server-thread only: requests currently holding 9 leases and awaiting FEATURES. */
+        /** Server-thread only: refcount per chunkPos long for currently active in-flight requests. */
+        final Long2IntOpenHashMap activeLeaseRefCounts = new Long2IntOpenHashMap();
+        /** Server-thread only: bounded LRU window of retained level-34 chunks for neighbor reuse (S10). */
+        final LinkedHashMap<Long, Boolean> retainedLeases = new LinkedHashMap<>(RETAINED_LEASE_CAPACITY + 16, 0.75F, true);
+
+        /** Server-thread only: non-blocking on-demand admission queue (N3). */
+        final ArrayDeque<ExtractionRequest> demandQueue = new ArrayDeque<>();
+        /** Server-thread only: low-priority directional prefetch queue (S10). */
+        final ArrayDeque<ChunkPos> prefetchQueue = new ArrayDeque<>();
+        /** Server-thread only: requests currently holding 9 active leases (awaiting FEATURES or worldgen capture). */
         final List<ExtractionRequest> activeRequests = new ArrayList<>();
+
+        long lastActivityNanos = System.nanoTime();
 
         LevelChannel(AxisBands.Band band, ServerLevel level) {
             this.band = band;
             this.level = level;
-            this.mainLoop = ((ChunkMapInvoker) level.getChunkSource().chunkMap).axismundi$mainThreadExecutor();
+            ChunkMapInvoker invoker = (ChunkMapInvoker) level.getChunkSource().chunkMap;
+            this.mainLoop = invoker.axismundi$mainThreadExecutor();
+            this.worldgenMailbox = invoker.axismundi$worldgenMailbox();
         }
 
         void enqueue(ExtractionRequest request) {
@@ -288,13 +400,13 @@ public final class SourceLayerExtractor {
                     failAndCleanup(request, new CancellationException("SourceLayerExtractor closed"));
                     return;
                 }
+                lastActivityNanos = System.nanoTime();
                 if (request.priority) {
                     // Priority (server-thread sync loadNow) starts immediately to prevent stalls.
-                    startRequest(request);
-                } else if (activeRequests.size() < MAX_ACTIVE_PER_LEVEL) {
-                    startRequest(request);
+                    startBatch(List.of(request));
                 } else {
-                    admissionQueue.addLast(request);
+                    demandQueue.addLast(request);
+                    pumpQueue();
                 }
             };
             if (server.isSameThread()) {
@@ -304,15 +416,111 @@ public final class SourceLayerExtractor {
             }
         }
 
-        private void pumpQueue() {
-            while (!closed && activeRequests.size() < MAX_ACTIVE_PER_LEVEL && !admissionQueue.isEmpty()) {
-                ExtractionRequest next = admissionQueue.pollFirst();
-                if (next == null || next.promise.isDone()) continue;
-                startRequest(next);
+        void enqueuePrefetchPathOnServerThread(List<ChunkPos> urgentAhead, List<ChunkPos> farAhead) {
+            if (closed) return;
+            boolean changed = false;
+
+            if (!urgentAhead.isEmpty()) {
+                int currentUrgent = 0;
+                for (ExtractionRequest r : activeRequests) {
+                    if (r.prefetch) currentUrgent++;
+                }
+                for (ExtractionRequest r : demandQueue) {
+                    if (r.prefetch) currentUrgent++;
+                }
+                // Iterate in reverse so urgentAhead.get(0) lands at the very front of demandQueue.
+                for (int i = urgentAhead.size() - 1; i >= 0; i--) {
+                    ChunkPos pos = urgentAhead.get(i);
+                    ColumnKey key = new ColumnKey(band, pos.x, pos.z);
+                    if (cache.containsKey(key)) continue;
+
+                    // If already queued on demandQueue, promote to front ahead of peripheral view chunks.
+                    ExtractionRequest queued = null;
+                    for (Iterator<ExtractionRequest> it = demandQueue.iterator(); it.hasNext(); ) {
+                        ExtractionRequest r = it.next();
+                        if (r.key.equals(key)) {
+                            queued = r;
+                            it.remove();
+                            break;
+                        }
+                    }
+                    if (queued != null) {
+                        demandQueue.addFirst(queued);
+                        changed = true;
+                        continue;
+                    }
+                    if (inFlight.containsKey(key)) continue;
+                    if (currentUrgent >= MAX_URGENT_PREFETCH) continue;
+
+                    CompletableFuture<SourceColumnSnapshot> created = new CompletableFuture<>();
+                    if (inFlight.putIfAbsent(key, created) != null) continue;
+                    if (closed) {
+                        inFlight.remove(key, created);
+                        created.completeExceptionally(new CancellationException("SourceLayerExtractor closed"));
+                        return;
+                    }
+                    demandQueue.addFirst(new ExtractionRequest(key, created, false, true));
+                    currentUrgent++;
+                    changed = true;
+                }
+            }
+
+            // Replace unstarted far prefetch coordinates without touching inFlight promises.
+            prefetchQueue.clear();
+            for (ChunkPos pos : farAhead) {
+                if (prefetchQueue.size() >= MAX_PREFETCH_QUEUE_PER_LEVEL) break;
+                ColumnKey key = new ColumnKey(band, pos.x, pos.z);
+                if (cache.containsKey(key) || inFlight.containsKey(key)) continue;
+                prefetchQueue.addLast(pos);
+                changed = true;
+            }
+            if (changed) {
+                lastActivityNanos = System.nanoTime();
+                pumpQueue();
             }
         }
 
-        private void acquireNineLeases(ExtractionRequest request) {
+        private void pumpQueue() {
+            if (closed) return;
+            List<ExtractionRequest> batch = null;
+            int slots = MAX_ACTIVE_PER_LEVEL - activeRequests.size();
+            while (slots > 0 && !demandQueue.isEmpty()) {
+                ExtractionRequest next = demandQueue.pollFirst();
+                if (next == null) break;
+                if (next.promise.isDone()) {
+                    // S4: Never strand completed/cancelled entries in inFlight.
+                    inFlight.remove(next.key, next.promise);
+                    continue;
+                }
+                if (batch == null) batch = new ArrayList<>(Math.min(slots, 8));
+                batch.add(next);
+                slots--;
+            }
+            int prefetchSlots = demandQueue.isEmpty()
+                    ? Math.min(slots, MAX_ACTIVE_PREFETCH - (activeRequests.size() + (batch == null ? 0 : batch.size())))
+                    : 0;
+            while (prefetchSlots > 0 && !prefetchQueue.isEmpty()) {
+                ChunkPos pos = prefetchQueue.pollFirst();
+                if (pos == null) break;
+                ColumnKey key = new ColumnKey(band, pos.x, pos.z);
+                if (cache.containsKey(key) || inFlight.containsKey(key)) continue;
+                CompletableFuture<SourceColumnSnapshot> created = new CompletableFuture<>();
+                if (inFlight.putIfAbsent(key, created) != null) continue;
+                if (closed) {
+                    inFlight.remove(key, created);
+                    created.completeExceptionally(new CancellationException("SourceLayerExtractor closed"));
+                    break;
+                }
+                if (batch == null) batch = new ArrayList<>(Math.min(prefetchSlots, 8));
+                batch.add(new ExtractionRequest(key, created, false, true));
+                prefetchSlots--;
+            }
+            if (batch != null && !batch.isEmpty()) {
+                startBatch(batch);
+            }
+        }
+
+        private void acquireNineLeasesDeferred(ExtractionRequest request) {
             if (request.leasesAcquired) return;
             ServerChunkCache chunkSource = level.getChunkSource();
             DistanceManager dm = ((ServerChunkCacheAccessor) chunkSource).axismundi$distanceManager();
@@ -322,6 +530,7 @@ public final class SourceLayerExtractor {
                 for (int dx = -1; dx <= 1; dx++) {
                     ChunkPos pos = new ChunkPos(cx + dx, cz + dz);
                     long k = pos.toLong();
+                    activeLeaseRefCounts.addTo(k, 1);
                     int prev = leaseRefCounts.get(k);
                     leaseRefCounts.put(k, prev + 1);
                     if (prev == 0) {
@@ -331,117 +540,247 @@ public final class SourceLayerExtractor {
                 }
             }
             request.leasesAcquired = true;
-            ((ServerChunkCacheAccessor) chunkSource).axismundi$runDistanceManagerUpdates();
         }
 
-        private void releaseNineLeases(ExtractionRequest request) {
+        private void releaseNineActiveLeases(ExtractionRequest request, boolean retainInWindow) {
             if (!request.leasesAcquired || request.leasesReleased) return;
             request.leasesReleased = true;
             ServerChunkCache chunkSource = level.getChunkSource();
             DistanceManager dm = ((ServerChunkCacheAccessor) chunkSource).axismundi$distanceManager();
             int cx = request.key.chunkX();
             int cz = request.key.chunkZ();
+            boolean removedAny = false;
+
             for (int dz = -1; dz <= 1; dz++) {
                 for (int dx = -1; dx <= 1; dx++) {
                     ChunkPos pos = new ChunkPos(cx + dx, cz + dz);
                     long k = pos.toLong();
-                    int cur = leaseRefCounts.get(k);
-                    if (cur <= 1) {
-                        leaseRefCounts.remove(k);
-                        dm.removeTicket(SOURCE_GEN_TICKET, pos, FEATURE_TICKET_LEVEL, pos);
+                    if (retainInWindow && !closed) {
+                        Long boxed = k;
+                        if (retainedLeases.get(boxed) == null) {
+                            retainedLeases.put(boxed, Boolean.TRUE);
+                            leaseRefCounts.addTo(k, 1);
+                        }
+                    }
+                    int activeCur = activeLeaseRefCounts.get(k);
+                    if (activeCur <= 1) {
+                        activeLeaseRefCounts.remove(k);
                     } else {
-                        leaseRefCounts.put(k, cur - 1);
+                        activeLeaseRefCounts.put(k, activeCur - 1);
+                    }
+                    if (decrementTotalLease(dm, k)) {
+                        removedAny = true;
                     }
                 }
             }
-            ((ServerChunkCacheAccessor) chunkSource).axismundi$runDistanceManagerUpdates();
+
+            if (retainedLeases.size() > RETAINED_LEASE_CAPACITY) {
+                Iterator<Map.Entry<Long, Boolean>> it = retainedLeases.entrySet().iterator();
+                while (retainedLeases.size() > RETAINED_LEASE_CAPACITY && it.hasNext()) {
+                    long evicted = it.next().getKey();
+                    it.remove();
+                    if (decrementTotalLease(dm, evicted)) {
+                        removedAny = true;
+                    }
+                }
+            }
+
+            if (removedAny) {
+                ((ServerChunkCacheAccessor) chunkSource).axismundi$runDistanceManagerUpdates();
+            }
+        }
+
+        private boolean decrementTotalLease(DistanceManager dm, long k) {
+            int cur = leaseRefCounts.get(k);
+            if (cur <= 1) {
+                leaseRefCounts.remove(k);
+                ChunkPos pos = new ChunkPos(k);
+                dm.removeTicket(SOURCE_GEN_TICKET, pos, FEATURE_TICKET_LEVEL, pos);
+                return true;
+            }
+            leaseRefCounts.put(k, cur - 1);
+            return false;
+        }
+
+        void evictIfIdleOnServerThread(long nowNanos) {
+            if (!retainedLeases.isEmpty()
+                    && activeRequests.isEmpty()
+                    && demandQueue.isEmpty()
+                    && prefetchQueue.isEmpty()
+                    && (nowNanos - lastActivityNanos) >= IDLE_RETENTION_NANOS) {
+                releaseAllRetainedOnServerThread();
+            }
+        }
+
+        void releaseAllRetainedOnServerThread() {
+            if (retainedLeases.isEmpty()) return;
+            ServerChunkCache chunkSource = level.getChunkSource();
+            DistanceManager dm = ((ServerChunkCacheAccessor) chunkSource).axismundi$distanceManager();
+            boolean removedAny = false;
+            for (Long key : retainedLeases.keySet()) {
+                if (decrementTotalLease(dm, key.longValue())) {
+                    removedAny = true;
+                }
+            }
+            retainedLeases.clear();
+            if (removedAny) {
+                ((ServerChunkCacheAccessor) chunkSource).axismundi$runDistanceManagerUpdates();
+            }
         }
 
         @SuppressWarnings("unchecked")
-        private void startRequest(ExtractionRequest request) {
-            activeRequests.add(request);
-            try {
-                acquireNineLeases(request);
-                ServerChunkCache chunkSource = level.getChunkSource();
-                ChunkMapInvoker chunkMapInvoker = (ChunkMapInvoker) chunkSource.chunkMap;
-                int cx = request.key.chunkX();
-                int cz = request.key.chunkZ();
+        private void startBatch(List<ExtractionRequest> batch) {
+            ServerChunkCache chunkSource = level.getChunkSource();
+            ChunkMapInvoker chunkMapInvoker = (ChunkMapInvoker) chunkSource.chunkMap;
 
-                CompletableFuture<ChunkResult<ChunkAccess>>[] futures = new CompletableFuture[9];
-                int idx = 0;
-                for (int dz = -1; dz <= 1; dz++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        long posLong = ChunkPos.asLong(cx + dx, cz + dz);
-                        ChunkHolder holder = chunkMapInvoker.axismundi$getVisibleChunkIfPresent(posLong);
-                        if (holder == null || holder.getTicketLevel() > FEATURE_TICKET_LEVEL) {
-                            throw new IllegalStateException("Missing level-34 ChunkHolder for "
-                                    + new ChunkPos(cx + dx, cz + dz) + " in " + level.dimension().location());
+            // Phase 1: acquire all level-34 leases for the batch, then flush DistanceManager ONCE (S10).
+            for (ExtractionRequest request : batch) {
+                activeRequests.add(request);
+                acquireNineLeasesDeferred(request);
+            }
+            ((ServerChunkCacheAccessor) chunkSource).axismundi$runDistanceManagerUpdates();
+
+            // Phase 2: schedule ChunkStatus.FEATURES on all 9 neighbors for each request, then runGenerationTasks ONCE.
+            boolean scheduledAny = false;
+            for (ExtractionRequest request : batch) {
+                try {
+                    int cx = request.key.chunkX();
+                    int cz = request.key.chunkZ();
+                    CompletableFuture<ChunkResult<ChunkAccess>>[] futures = new CompletableFuture[9];
+                    int idx = 0;
+                    for (int dz = -1; dz <= 1; dz++) {
+                        for (int dx = -1; dx <= 1; dx++) {
+                            long posLong = ChunkPos.asLong(cx + dx, cz + dz);
+                            ChunkHolder holder = chunkMapInvoker.axismundi$getVisibleChunkIfPresent(posLong);
+                            if (holder == null || holder.getTicketLevel() > FEATURE_TICKET_LEVEL) {
+                                throw new IllegalStateException("Missing level-34 ChunkHolder for "
+                                        + new ChunkPos(cx + dx, cz + dz) + " in " + level.dimension().location());
+                            }
+                            // N1: Explicitly schedule ChunkStatus.FEATURES on all nine neighbors.
+                            futures[idx++] = holder.scheduleChunkGenerationTask(ChunkStatus.FEATURES, chunkSource.chunkMap);
                         }
-                        // N1: Explicitly schedule ChunkStatus.FEATURES on all nine neighbors.
-                        futures[idx++] = holder.scheduleChunkGenerationTask(ChunkStatus.FEATURES, chunkSource.chunkMap);
                     }
-                }
-                chunkSource.chunkMap.runGenerationTasks();
+                    scheduledAny = true;
 
-                // N3: Completion runs on source mainThreadProcessor, independent of cube pool & adoption tick.
-                CompletableFuture<Void> barrier = CompletableFuture.allOf(futures);
-                request.barrierFuture = barrier;
-                barrier.whenCompleteAsync((ignored, err) -> {
-                    completeRequestOnServerThread(request, futures, err);
-                }, mainLoop);
-            } catch (Throwable t) {
-                activeRequests.remove(request);
-                releaseNineLeases(request);
-                failAndCleanup(request, t);
-                pumpQueue();
+                    // N3: Completion runs on source mainThreadProcessor, independent of cube pool & adoption tick.
+                    CompletableFuture<Void> barrier = CompletableFuture.allOf(futures);
+                    request.barrierFuture = barrier;
+                    barrier.whenCompleteAsync((ignored, err) -> {
+                        onFeaturesReadyOnServerThread(request, futures, err);
+                    }, mainLoop);
+                } catch (Throwable t) {
+                    activeRequests.remove(request);
+                    releaseNineActiveLeases(request, false);
+                    failAndCleanup(request, t);
+                }
+            }
+
+            if (scheduledAny) {
+                chunkSource.chunkMap.runGenerationTasks();
             }
         }
 
-        private void completeRequestOnServerThread(
+        private void onFeaturesReadyOnServerThread(
                 ExtractionRequest request,
                 CompletableFuture<ChunkResult<ChunkAccess>>[] futures,
                 @Nullable Throwable err) {
+            if (closed) {
+                activeRequests.remove(request);
+                releaseNineActiveLeases(request, false);
+                failAndCleanup(request, new CancellationException("SourceLayerExtractor closed"));
+                return;
+            }
+            if (err != null) {
+                activeRequests.remove(request);
+                releaseNineActiveLeases(request, false);
+                failAndCleanup(request, err);
+                pumpQueue();
+                return;
+            }
+
+            // N1: Validate every single ChunkResult succeeded (allOf completes normally on ChunkResult.error!).
+            ChunkAccess[] grid = new ChunkAccess[9];
+            for (int i = 0; i < 9; i++) {
+                ChunkResult<ChunkAccess> res = futures[i].getNow(null);
+                if (res == null || !res.isSuccess()) {
+                    String reason = res == null ? "null result" : String.valueOf(res.getError());
+                    activeRequests.remove(request);
+                    failAndCleanup(request, new IllegalStateException(
+                            "Source FEATURES failed for " + request.key + " neighbor " + i + ": " + reason));
+                    releaseNineActiveLeases(request, false);
+                    pumpQueue();
+                    return;
+                }
+                ChunkAccess chunk = res.orElse(null);
+                if (chunk == null || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) {
+                    activeRequests.remove(request);
+                    failAndCleanup(request, new IllegalStateException(
+                            "Source chunk missing or below FEATURES for " + request.key + " neighbor " + i));
+                    releaseNineActiveLeases(request, false);
+                    pumpQueue();
+                    return;
+                }
+                grid[i] = chunk;
+            }
+
+            // S3: Capture the detached snapshot on the source worldgenMailbox while all 9 level-34 leases
+            // remain held, guaranteeing strict mutual exclusion with any distant FEATURES task mutating
+            // shared StructureStart pieces; then finish bookkeeping on mainLoop.
+            CompletableFuture<SourceColumnSnapshot> captureFuture = new CompletableFuture<>();
+            request.captureFuture = captureFuture;
+            ChunkPos centerPos = new ChunkPos(request.key.chunkX(), request.key.chunkZ());
+            worldgenMailbox.tell(ChunkTaskPriorityQueueSorter.message(() -> {
+                if (closed) {
+                    captureFuture.completeExceptionally(new CancellationException("SourceLayerExtractor closed"));
+                    return;
+                }
+                try {
+                    lastCaptureThreadName = Thread.currentThread().getName();
+                    SourceColumnSnapshot snapshot = captureSnapshot(band, level, grid, centerPos);
+                    captureFuture.complete(snapshot);
+                } catch (Throwable t) {
+                    captureFuture.completeExceptionally(t);
+                }
+            }, centerPos.toLong(), () -> FEATURE_TICKET_LEVEL));
+
+            captureFuture.whenCompleteAsync(
+                    (snapshot, captureErr) -> finishCaptureOnServerThread(request, snapshot, captureErr),
+                    mainLoop);
+        }
+
+        private void finishCaptureOnServerThread(
+                ExtractionRequest request,
+                @Nullable SourceColumnSnapshot snapshot,
+                @Nullable Throwable captureErr) {
             activeRequests.remove(request);
+            lastActivityNanos = System.nanoTime();
+            boolean succeeded = false;
             try {
                 if (closed) {
                     failAndCleanup(request, new CancellationException("SourceLayerExtractor closed"));
                     return;
                 }
-                if (err != null) {
-                    failAndCleanup(request, err);
+                if (captureErr != null || snapshot == null) {
+                    Throwable cause = captureErr != null
+                            ? captureErr
+                            : new IllegalStateException("Null snapshot captured for " + request.key);
+                    AxisMundi.LOGGER.error("Failed to snapshot source column {}", request.key, cause);
+                    failAndCleanup(request, cause);
                     return;
                 }
-
-                // N1: Validate every single ChunkResult succeeded (allOf completes normally on ChunkResult.error!).
-                ChunkAccess[] grid = new ChunkAccess[9];
-                for (int i = 0; i < 9; i++) {
-                    ChunkResult<ChunkAccess> res = futures[i].getNow(null);
-                    if (res == null || !res.isSuccess()) {
-                        String reason = res == null ? "null result" : String.valueOf(res.getError());
-                        failAndCleanup(request, new IllegalStateException(
-                                "Source FEATURES failed for " + request.key + " neighbor " + i + ": " + reason));
-                        return;
-                    }
-                    ChunkAccess chunk = res.orElse(null);
-                    if (chunk == null || !chunk.getPersistedStatus().isOrAfter(ChunkStatus.FEATURES)) {
-                        failAndCleanup(request, new IllegalStateException(
-                                "Source chunk missing or below FEATURES for " + request.key + " neighbor " + i));
-                        return;
-                    }
-                    grid[i] = chunk;
-                }
-
-                // N4: Serialized with source worldgen on mainThreadProcessor; create 100% detached snapshot.
-                SourceColumnSnapshot snapshot = captureSnapshot(band, level, grid, new ChunkPos(request.key.chunkX(), request.key.chunkZ()));
                 cache.put(request.key, snapshot);
                 inFlight.remove(request.key, request.promise);
+                // N2 + S10: Release active leases BEFORE completing promise so callers observing completion
+                // immediately see zero active leases (happens-before via CompletableFuture.complete).
+                releaseNineActiveLeases(request, !closed);
+                succeeded = true;
                 request.promise.complete(snapshot);
             } catch (Throwable t) {
-                AxisMundi.LOGGER.error("Failed to snapshot source column {}", request.key, t);
+                AxisMundi.LOGGER.error("Failed to finish snapshot bookkeeping for {}", request.key, t);
+                releaseNineActiveLeases(request, false);
                 failAndCleanup(request, t);
             } finally {
-                // N2: Always release all 9 leases on success or failure.
-                releaseNineLeases(request);
+                releaseNineActiveLeases(request, succeeded && !closed);
                 pumpQueue();
             }
         }
@@ -452,31 +791,33 @@ public final class SourceLayerExtractor {
         }
 
         void closeOnServerThread(CancellationException stopEx) {
-            while (!admissionQueue.isEmpty()) {
-                ExtractionRequest req = admissionQueue.pollFirst();
+            while (!demandQueue.isEmpty()) {
+                ExtractionRequest req = demandQueue.pollFirst();
                 if (req != null) {
                     failAndCleanup(req, stopEx);
                 }
             }
-            List<CompletableFuture<Void>> pendingBarriers = new ArrayList<>();
+            prefetchQueue.clear();
+            List<CompletableFuture<?>> pendingWork = new ArrayList<>();
             for (ExtractionRequest req : new ArrayList<>(activeRequests)) {
                 req.leasesReleased = true;
                 failAndCleanup(req, stopEx);
                 if (req.barrierFuture != null && !req.barrierFuture.isDone()) {
-                    pendingBarriers.add(req.barrierFuture);
+                    pendingWork.add(req.barrierFuture);
+                }
+                if (req.captureFuture != null && !req.captureFuture.isDone()) {
+                    pendingWork.add(req.captureFuture);
                 }
             }
             activeRequests.clear();
 
             ServerChunkCache chunkSource = level.getChunkSource();
-            if (!pendingBarriers.isEmpty()) {
-                // Drain in-flight ChunkGenerationTasks while SOURCE_GEN tickets are still held so every
-                // ChunkHolder's generationRefCount returns to 0 before tickets are removed; otherwise
-                // MinecraftServer.stopServer's ChunkMap.processUnloads(() -> true) can livelock re-queuing
-                // a ChunkHolder whose isReadyForSaving() is false.
+            if (!pendingWork.isEmpty()) {
+                // Drain in-flight ChunkGenerationTasks and worldgenMailbox captures while SOURCE_GEN tickets
+                // are still held so every ChunkHolder's generationRefCount returns to 0 before tickets drop.
                 chunkSource.chunkMap.runGenerationTasks();
                 CompletableFuture<Void> all = CompletableFuture.allOf(
-                        pendingBarriers.toArray(new CompletableFuture<?>[0]));
+                        pendingWork.toArray(new CompletableFuture<?>[0]));
                 mainLoop.managedBlock(all::isDone);
                 chunkSource.chunkMap.runGenerationTasks();
                 while (mainLoop.pollTask()) {
@@ -484,6 +825,8 @@ public final class SourceLayerExtractor {
                 }
             }
 
+            retainedLeases.clear();
+            activeLeaseRefCounts.clear();
             if (!leaseRefCounts.isEmpty()) {
                 DistanceManager dm = ((ServerChunkCacheAccessor) chunkSource).axismundi$distanceManager();
                 for (Long2IntMap.Entry entry : leaseRefCounts.long2IntEntrySet()) {
@@ -498,7 +841,7 @@ public final class SourceLayerExtractor {
 
     /**
      * Builds a completely detached {@link SourceColumnSnapshot} from center chunk {@code grid[4]} and its
-     * 3x3 neighborhood on the source level's main thread (N4, S4, S7).
+     * 3x3 neighborhood on the source level's {@code worldgenMailbox} (N4, S3, S4, S7).
      */
     private static SourceColumnSnapshot captureSnapshot(
             AxisBands.Band band, ServerLevel sourceLevel, ChunkAccess[] grid, ChunkPos centerPos) {
@@ -576,7 +919,7 @@ public final class SourceLayerExtractor {
         List<SavedTick<Block>> blockTicks = extractBlockTicks(center);
         List<SavedTick<Fluid>> fluidTicks = extractFluidTicks(center);
 
-        // S7 (snapshot half): Serialize every valid StructureStart at snapshot time so mutable live pieces are never retained.
+        // S7 (snapshot half): Serialize every valid StructureStart at snapshot time on worldgenMailbox (S3).
         Map<Structure, CompoundTag> startTags = new HashMap<>();
         StructurePieceSerializationContext pieceCtx = StructurePieceSerializationContext.fromLevel(sourceLevel);
         for (Map.Entry<Structure, StructureStart> entry : center.getAllStarts().entrySet()) {

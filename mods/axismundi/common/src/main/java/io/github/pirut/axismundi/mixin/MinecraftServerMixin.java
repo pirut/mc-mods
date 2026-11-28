@@ -1,6 +1,7 @@
 package io.github.pirut.axismundi.mixin;
 
 import io.github.pirut.axismundi.AxisWorlds;
+import java.util.function.BooleanSupplier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.progress.ChunkProgressListener;
@@ -15,6 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <ul>
  *   <li>Zeroes spawn chunk/radius game rules before {@code createLevels} / {@code prepareLevels} (S8/N5).</li>
  *   <li>Computes vanilla Overworld spawn XZ without calling {@code PlayerRespawnLogic.getSpawnPosInChunk} (zero FULL loads).</li>
+ *   <li>Runs lightweight directional frontier prefetching and idle lease expiration on {@code tickServer} (S10).</li>
  *   <li>Closes source extraction admission and releases all level-34 leases at the start of {@code stopServer},
  *       before vanilla drains and saves the source levels (N3).</li>
  * </ul>
@@ -33,6 +35,11 @@ abstract class MinecraftServerMixin {
             AxisWorlds.initializeOverworldSpawn(level, levelData);
             ci.cancel();
         }
+    }
+
+    @Inject(method = "tickServer", at = @At("TAIL"))
+    private void axismundi$tickPrefetch(BooleanSupplier hasTimeLeft, CallbackInfo ci) {
+        AxisWorlds.tickPrefetch((MinecraftServer) (Object) this);
     }
 
     @Inject(method = "stopServer", at = @At("HEAD"))

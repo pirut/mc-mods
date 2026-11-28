@@ -22,7 +22,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Routes Axis Mundi player login into {@code axismundi:world} BEFORE {@code ServerPlayer} construction
- * and placement, ensuring the hidden source Overworld never receives a player or promotes a chunk to FULL (S8/N5).
+ * and placement, sets the first-login holding position BEFORE the initial client teleport (S5),
+ * and ensures the hidden source Overworld never receives a player or promotes a chunk to FULL (S8/N5).
  */
 @Mixin(PlayerList.class)
 abstract class AxisPlayerListMixin {
@@ -70,6 +71,19 @@ abstract class AxisPlayerListMixin {
     private ServerLevel axismundi$routeFallbackJoinLevel(MinecraftServer server) {
         ServerLevel axis = AxisWorlds.world(server);
         return axis != null ? axis : server.overworld();
+    }
+
+    @Inject(
+            method = "placeNewPlayer",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/level/ServerPlayer;setServerLevel(Lnet/minecraft/server/level/ServerLevel;)V",
+                    shift = At.Shift.AFTER))
+    private void axismundi$prepareHoldingPositionBeforeTeleport(
+            Connection connection, ServerPlayer player, CommonListenerCookie cookie, CallbackInfo ci) {
+        if (AxisWorlds.isAxis(this.server)) {
+            AxisWorlds.prepareHoldingPosition(player, Boolean.TRUE.equals(AXISMUNDI_FIRST_LOGIN.get()));
+        }
     }
 
     @Inject(method = "placeNewPlayer", at = @At("TAIL"))
