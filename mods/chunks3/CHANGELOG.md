@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.0-beta.3
+
+Near cubes for generators whose data is slow to come (downloads, a source level still making a column). All of it is
+opt-in: a generator that uses none of it behaves as before, but for the retry timing below.
+
+- Pending cubes: `generate` may throw `CubePending.until(future)` when the cube's data is on its way. The engine
+  parks the cube, frees the worker for other cubes and asks for it again the tick after the future completes
+  (normally or not). It is no failure: nothing is logged or counted, and there is no fixed wait. A parked cube that no
+  player is near any more is let go, as a queued one is; one asked for regardless (a lease, an arrival) is kept. When
+  the server starts to stop, parked cubes are let go and never made. `loadNow` and `pregenerate` wait for the future
+  and generate again instead. A `CubePending` wrapped in another exception counts too.
+- `CubeGenerator.prepareAround(PlayerMotion)`: every `prepareAroundTicks()` ticks (5 by default), on the server
+  thread, for each player near the cubes: their cube and position (a rider's vehicle's), velocity in blocks per tick,
+  look vector, and the horizontal and vertical reach cubes are made in, so the generator can fetch ahead of them and
+  toward the next band up or down. It must not block. A generator that leaves it out costs nothing.
+- Failed cubes back off (from Earth Platform #309): a failure `missingData` claims (now asked of each cause in the
+  chain) waits 5 s, then 10, 20, 40 and 60 s; any other failure 30 s, 2 min, then 5 min. Previously every failure
+  waited a fixed 5 s. A cube made at last starts over, and logging is limited per kind of failure rather than overall.
+- `/cubes status` shows how many cubes are parked on data.
+
 ## 0.1.0-beta.2
 
 - A **Cubic** world type on the Create World screen, on NeoForge and Fabric. Before, Chunks3 on its own made

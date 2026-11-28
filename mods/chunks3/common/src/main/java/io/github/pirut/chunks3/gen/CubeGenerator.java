@@ -15,6 +15,10 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * are) or to {@link io.github.pirut.chunks3.ServerCubeWorld#serverExecutor()}: when the server thread needs a cube at
  * once ({@link io.github.pirut.chunks3.ServerCubeWorld#loadNow}) it runs those queues while it waits. Such waits must
  * end when {@link #serverStopping} is called; after that, {@code serverExecutor} rejects new tasks.
+ *
+ * <p>Slow data: rather than block a worker on data that is on its way, {@code generate} may throw {@link CubePending}
+ * with a future for it; the engine parks the cube and asks again once the future completes. {@link #prepareAround}
+ * lets the generator fetch ahead of moving players.
  */
 public interface CubeGenerator {
     String id();
@@ -142,7 +146,9 @@ public interface CubeGenerator {
     default String describe(net.minecraft.core.BlockPos feet) { return ""; }
     /**
      * Whether a failure while generating was the generator's data not being at hand yet, such as a
-     * download server not answering: the engine then asks again a little later rather than giving up.
+     * download server not answering: the engine then asks again a little later rather than giving up, sooner than
+     * after other failures (5 s, doubling to 60 s, rather than 30 s to 5 min). Asked of each failure in the cause chain.
+     * Data that is merely on its way is better thrown as {@link CubePending}.
      */
     default boolean missingData(Throwable failure) { return false; }
     /** Highest Y anything is generated at: above it every unedited cube is air and is never made. */
@@ -173,4 +179,17 @@ public interface CubeGenerator {
     default void prepareNear(int x, int z) { prepare(x, z); }
     /** Loads what {@link #prepare} does and what the far levels read as far as they reach, for a player arriving. Blocks; call off-thread. */
     default void prepareFar(int x, int z) { prepare(x, z); }
+    /**
+     * Called on the server thread every {@link #prepareAroundTicks} ticks for each player near the cubes (not for
+     * players in transit, see {@link io.github.pirut.chunks3.Cubic#addTransit}), with where they are, how fast and which
+     * way they move, where they look and how far round them cubes are made: for fetching the data of the cubes they
+     * will want next (ahead of them, toward the next band up or down) before a worker asks for it. It must not block:
+     * queue the fetch and return. Never called when a generator leaves it out; a failure here is logged and skipped.
+     *
+     * <p>Unlike {@link #prepare}, which runs once at load and on arrivals in 2D, this follows play in 3D. A cube whose
+     * data still isn't there when it is asked for can throw {@link CubePending}.
+     */
+    default void prepareAround(PlayerMotion motion) {}
+    /** Ticks between {@link #prepareAround} calls for each player; at least 1. Read once, when the world opens. */
+    default int prepareAroundTicks() { return 5; }
 }

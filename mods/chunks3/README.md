@@ -53,6 +53,8 @@ never released.
 A generator implements `io.github.pirut.chunks3.gen.CubeGenerator`. The required part is small: `id`, `generate`
 (one 16³ cube), `surfaceY`, `farColumn` (the distant terrain at a level of detail) and `seaLevel`. Everything
 else (structures, biome lookup, data prefetching, landing spots, the far renderer's map scale) has a default.
+A generator whose data is slow to come throws `CubePending` rather than block a worker, and fetches ahead in
+`prepareAround`.
 `gen.SurfaceGenerator` and `gen.HighlandsGenerator` show a complete heightmap world with caves, ores, trees and
 vanilla structures; `gen.OverworldGenerator` (the Cubic world type's) reads vanilla's own terrain noise and biomes.
 
@@ -72,6 +74,9 @@ The rest of the API:
 | `ServerCubeWorld.lease(...)` | Readies cubes on the workers and holds them loaded until released (`CubeLease`) |
 | `CubeGenerator.generate(..., CubeExtras)` | Scheduled ticks and post-processing a fresh cube owes the world, applied once; `DUMMY` block entities |
 | `ServerCubeWorld.serverExecutor()` | Server-thread work a generator may wait on, run even while `loadNow` waits |
+| `gen.CubePending` | Thrown from `generate` with a future when the cube's data is on its way: the cube is parked off the workers and made again once the future completes, with no failure, log or fixed wait |
+| `CubeGenerator.prepareAround(PlayerMotion)` | Called on the server thread every `prepareAroundTicks()` ticks for each player, with their cube, velocity, look and the reach cubes are made in, so data can be fetched ahead of them in 3D. Must not block; costs nothing when left out |
+| `CubeGenerator.missingData(...)` | Failures it claims are retried sooner (5 s doubling to 60 s) than other failures (30 s to 5 min) |
 | `portal.CubicPortals`, `portal.PortalIndex` | The cubic world's portal blocks, frames and reciprocal frame links |
 | `util.DataWaits` | A generator that downloads its data marks the waits, so the far workers start other columns meanwhile |
 | `/cubes enter`, `leave`, `where`, `status`, `light`, `find`, `locate`, `structures` | Debug commands |
