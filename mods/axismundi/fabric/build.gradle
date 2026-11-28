@@ -1,0 +1,20 @@
+plugins {
+    id 'mcmods.fabric'
+}
+
+evaluationDependsOn(':chunks3:fabric')
+
+loom {
+    mixin {
+        useLegacyMixinAp = true
+        defaultRefmapName = 'axismundi.refmap.json'
+    }
+}
+
+dependencies {
+    implementation project(path: ':chunks3:fabric', configuration: 'namedElements')
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}
+
+// Integration tests share common/src/test and run in the NeoForge project where mixins and headless server boot apply.
+tasks.named('test', Test) { enabled = false }
