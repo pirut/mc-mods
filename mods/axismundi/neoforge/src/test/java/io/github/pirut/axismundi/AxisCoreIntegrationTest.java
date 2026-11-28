@@ -265,6 +265,7 @@ class AxisCoreIntegrationTest {
                 activePlayer.getAbilities().invulnerable = true;
                 activePlayer.setNoGravity(true);
                 activePlayer.moveTo(baseX + 8.5, baseWorldY + 10.0, baseZ + 8.5, 0.0F, 0.0F);
+                axis.getChunkSource().move(activePlayer);
             });
             Object pinToken = new Object();
             AxisReadiness.pinBox(axis, pinToken,

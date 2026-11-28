@@ -171,6 +171,7 @@ class AxisStreamingBenchmarkTest {
             player.setXRot(0.0F);
             player.moveTo(startX, y, z, -90.0F, 0.0F);
             player.setDeltaMovement(blocksPerTick, 0.0, 0.0);
+            player.serverLevel().getChunkSource().move(player);
         });
         BlockPos startPos = BlockPos.containing(startX, y, z);
         waitUntil(server, () -> cubes.isLoaded(startPos), 60_000, "Warm start cube for " + layer + " " + mode);
@@ -198,6 +199,7 @@ class AxisStreamingBenchmarkTest {
                 player.setYRot(-90.0F);
                 player.setDeltaMovement(blocksPerTick, 0.0, 0.0);
                 player.setPos(fx, y, z);
+                player.serverLevel().getChunkSource().move(player);
             });
 
             nextStepNs += 50_000_000L;

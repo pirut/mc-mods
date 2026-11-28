@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
@@ -40,6 +41,13 @@ abstract class AxisServerPlayerMixin {
             CallbackInfoReturnable<DimensionTransition> cir) {
         if (AxisWorlds.isAxis(this.server)) {
             cir.setReturnValue(AxisRespawn.resolve((ServerPlayer) (Object) this, keepInventory, postDimensionTransition));
+        }
+    }
+
+    @Inject(method = "restoreFrom", at = @At("TAIL"))
+    private void axismundi$preserveArrivedTag(ServerPlayer that, boolean keepEverything, CallbackInfo ci) {
+        if (that.getTags().contains(AxisWorlds.ARRIVED_TAG)) {
+            ((ServerPlayer) (Object) this).addTag(AxisWorlds.ARRIVED_TAG);
         }
     }
 }
