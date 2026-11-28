@@ -102,4 +102,23 @@ class CubeLeasesTest {
         leases.failWaiting(new CancellationException("stopping"));
         assertTrue(leases.isEmpty());
     }
+
+    /** A release from another thread after the tick took the release queue still wins over readiness (S8). */
+    @Test void aLateReleaseFromAnotherThreadWinsOverReadiness() {
+        CubeLeases leases = new CubeLeases();
+        CubeLease lease = leases.add(new long[]{A}, key -> false);
+        boolean[] closed = {false};
+        // The tick has drained the release queue; while it checks the cubes, another thread releases the lease.
+        leases.tick(key -> {
+            if (!closed[0]) {
+                closed[0] = true;
+                Thread other = new Thread(lease::close);
+                other.start();
+                try { other.join(); } catch (InterruptedException e) { throw new AssertionError(e); }
+            }
+            return true;
+        }, key -> {});
+        assertThrows(CancellationException.class, () -> lease.ready().join(), "released, never ready");
+        assertFalse(lease.isReady());
+    }
 }

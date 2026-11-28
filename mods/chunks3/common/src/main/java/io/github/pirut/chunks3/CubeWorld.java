@@ -204,7 +204,16 @@ public abstract class CubeWorld {
         int limit = skylight.isDefault() ? y - 512 : (int) Math.max(MIN_Y - 1L, Math.min(y - 512L, skylight.skyMinY() - 1L));
         for (; y > limit; y--) {
             Cube cube = cubeAtBlock(x, y, z);
-            if (cube == null) return y;
+            if (cube == null) {
+                if (skylight.isDefault()) return y;
+                // Under a policy an unloaded cube is not a roof: the generated top tells what it holds. Generated ground
+                // in or above it stops the top there; generated air is looked through, to whatever lies below. (A build
+                // saved in it is folded in when it loads.)
+                int floor = y & ~15, generated = baseline(x, z);
+                if (generated >= floor) return Math.min(generated, y);
+                y = floor;
+                continue;
+            }
             BlockState state = cube.get(x, y, z);
             if (blocksSky(state, pos.set(x, y, z))) return y;
         }

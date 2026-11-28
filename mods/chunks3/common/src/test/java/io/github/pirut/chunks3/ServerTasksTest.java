@@ -49,13 +49,36 @@ class ServerTasksTest {
             try {
                 CompletableFuture<String> first = CompletableFuture.supplyAsync(generate, sync), second = CompletableFuture.supplyAsync(generate, sync);
                 CompletableFuture<Void> both = CompletableFuture.allOf(first, second);
-                ServerTasks.await(server, both::isDone, () -> false);
+                ServerTasks.await(server, () -> false, both::isDone, () -> false);
                 assertEquals("chunk made into a cube", first.join());
                 assertEquals("chunk made into a cube", second.join());
-                ServerTasks.await(server, stuck::isDone, () -> false);
+                ServerTasks.await(server, () -> false, stuck::isDone, () -> false);
                 assertEquals("chunk made into a cube", stuck.join());
             } finally {
                 workers.shutdownNow();
+                sync.shutdownNow();
+            }
+        });
+    }
+
+    /**
+     * The server's own wait stops polling chunk sources once its tick has no time left; a generator waiting on a chunk
+     * source (an off-thread ServerChunkCache.getChunk) still finishes, as the wait polls them itself.
+     */
+    @Test void aGeneratorWaitingOnAChunkSourceFinishes() {
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            Loop server = new Loop();
+            java.util.concurrent.ConcurrentLinkedQueue<Runnable> chunkSource = new java.util.concurrent.ConcurrentLinkedQueue<>();
+            ExecutorService sync = Executors.newCachedThreadPool(NamedThreads.daemon("test sync worker"));
+            try {
+                CompletableFuture<String> cube = CompletableFuture.supplyAsync(() -> {
+                    CompletableFuture<String> chunk = new CompletableFuture<>();
+                    chunkSource.add(() -> chunk.complete("chunk"));
+                    return chunk.join() + " made into a cube";
+                }, sync);
+                ServerTasks.await(server, () -> { Runnable task = chunkSource.poll(); if (task != null) task.run(); return task != null; }, cube::isDone, () -> false);
+                assertEquals("chunk made into a cube", cube.join());
+            } finally {
                 sync.shutdownNow();
             }
         });
@@ -68,7 +91,7 @@ class ServerTasksTest {
             AtomicBoolean stopRequested = new AtomicBoolean();
             Thread console = new Thread(() -> { try { Thread.sleep(200); } catch (InterruptedException ignored) {} stopRequested.set(true); });
             console.start();
-            ServerTasks.await(server, never::isDone, stopRequested::get);
+            ServerTasks.await(server, () -> false, never::isDone, stopRequested::get);
             assertFalse(never.isDone(), "it gave up waiting rather than finishing");
         });
     }
@@ -79,7 +102,10 @@ class ServerTasksTest {
         ServerTasks tasks = new ServerTasks(() -> wakes[0]++);
         tasks.execute(() -> ran.add("queued before"));
         assertEquals(1, wakes[0]);
-        tasks.close();
+        tasks.seal();
+        // Sealed first, so the stop callbacks can't queue work; what was queued still runs before the levels save.
+        assertThrows(RejectedExecutionException.class, () -> tasks.execute(() -> ran.add("from a stop callback")));
+        assertTrue(tasks.drain());
         assertEquals(List.of("queued before"), ran, "queued work runs before the levels save");
         assertTrue(tasks.isClosed());
         assertThrows(RejectedExecutionException.class, () -> tasks.execute(() -> ran.add("too late")));

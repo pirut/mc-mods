@@ -14,16 +14,16 @@ dimension that doesn't use it behaves as before.
 - Cube leases: `ServerCubeWorld.lease(...)` requests cubes from the workers, completes a future once they are
   loaded and keeps them loaded until released (released before then, the future is cancelled).
 - Generator extras: `CubeGenerator.generate(..., CubeExtras)` hands over scheduled block and fluid ticks and
-  post-processing marks. They stay with the cube, saved with it through `pregenerate`, unloads and reloads, and
-  run once on the server thread when the cube is ready (its 26 neighbors loaded, its carrier chunk ticking):
-  post-processing first, then each tick when it falls due.
+  post-processing marks. They are saved with the cube, through `pregenerate`, unloads and reloads, until it is
+  first ready (its 26 neighbors loaded, its carrier chunk ticking); then, once, post-processing runs and the ticks
+  are scheduled through the level's own tick lists.
   Block entity tags with the id `DUMMY` are made through the block's own entity factory.
   `CubeGenerator.handlesInitialPopulation()` skips the engine's extra first-animals pass.
 - `loadNow` on the server thread makes the cube on its own thread and runs the server's task queue (with every
-  level's chunk source) while it waits, so a generator may wait on server-thread work; it never waits for a worker
-  pool slot and stops waiting when the server is asked to stop. When the server starts to stop, before the levels
-  save, waiting leases fail, nothing new is generated, `CubeGenerator.serverStopping()` is called and
-  `serverExecutor()` rejects new tasks.
+  level's chunk source, polled explicitly) while it waits, so a generator may wait on server-thread work; it never waits for a worker
+  pool slot. Once the server is asked to stop, nothing new is generated and the wait ends; when its stop event
+  comes, before the levels save, `serverExecutor()` stops taking tasks, waiting leases fail and
+  `CubeGenerator.serverStopping()` is called.
 - `PortalIndex` (public, replacing the package-private portal registry) with reciprocal frame links keyed by full
   frame anchors, and `CubicPortals.frame`, `anchor`, `linkedFrame`, `aligned`, `exitPoint` and `exit` for exits
   that keep an entity's X and Z.

@@ -16,7 +16,9 @@ public final class CubeLease implements AutoCloseable {
     final long[] keys;
     private final CompletableFuture<CubeLease> ready = new CompletableFuture<>();
     private final Consumer<CubeLease> release;
-    private volatile boolean released;
+    private static final int WAITING = 0, READY = 1, FAILED = 2, RELEASED = 3;
+    /** One transition decides each lease: readying, failing and releasing race for it from any thread. */
+    private final java.util.concurrent.atomic.AtomicInteger state = new java.util.concurrent.atomic.AtomicInteger(WAITING);
 
     CubeLease(long[] keys, Consumer<CubeLease> release) {
         this.keys = keys;
@@ -31,7 +33,7 @@ public final class CubeLease implements AutoCloseable {
 
     public boolean isReady() { return ready.isDone() && !ready.isCompletedExceptionally(); }
 
-    public boolean isReleased() { return released; }
+    public boolean isReleased() { return state.get() == RELEASED; }
 
     /** The leased cubes' keys ({@link CubeKey#pack}). */
     public long[] keys() { return keys.clone(); }
@@ -41,15 +43,21 @@ public final class CubeLease implements AutoCloseable {
     /**
      * Releases the hold, from any thread (off the server thread it takes effect on the next tick); the cubes then unload
      * as any others do. Releasing again does nothing. A lease released before it was ready fails its {@link #ready()}
-     * with a {@link java.util.concurrent.CancellationException} (on the server thread).
+     * with a {@link java.util.concurrent.CancellationException} at once, and is never completed after.
      */
     @Override public void close() {
-        if (released) return;
-        released = true;
+        int was = state.getAndSet(RELEASED);
+        if (was == RELEASED) return;
+        if (was == WAITING) ready.completeExceptionally(new java.util.concurrent.CancellationException("The lease was released before its cubes were ready"));
         release.accept(this);
     }
 
-    void complete() { ready.complete(this); }
+    /** True when this made the lease ready; false when it was released or failed first. */
+    boolean complete() {
+        if (!state.compareAndSet(WAITING, READY)) return false;
+        ready.complete(this);
+        return true;
+    }
 
-    void fail(Throwable why) { ready.completeExceptionally(why); }
+    void fail(Throwable why) { if (state.compareAndSet(WAITING, FAILED)) ready.completeExceptionally(why); }
 }

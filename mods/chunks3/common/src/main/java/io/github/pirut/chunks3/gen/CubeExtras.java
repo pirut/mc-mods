@@ -20,12 +20,12 @@ import net.minecraft.world.ticks.SavedTick;
  * chunk carries it: scheduled block and fluid ticks, and post-processing marks (blocks to settle against their
  * neighbors, as {@code LevelChunk.postProcessGeneration} does). A generator fills it in
  * {@link CubeGenerator#generate(int, int, int, List, List, CubeExtras)}. The engine keeps it with the cube, saved with
- * it through {@code pregenerate}, unloads and reloads, and runs each part once on the server thread when the cube is
- * ready (its 26 neighbors loaded and its carrier chunk ticking blocks): post-processing first, then each tick when it
- * falls due. The ticks never go into the carrier chunk's own tick lists.
+ * it through {@code pregenerate}, unloads and reloads, until the cube is first ready (its 26 neighbors loaded and its
+ * carrier chunk ticking blocks). Then, once, on the server thread: post-processing runs, and each tick is scheduled
+ * through the level's own tick lists (held and saved by the carrier chunk, like every other scheduled tick), and the
+ * cube is saved owing nothing.
  *
- * <p>Tick positions are absolute block positions inside the cube; a delay counts game ticks from when the cube is first
- * loaded, and, as in vanilla, runs only while the cube is loaded.
+ * <p>Tick positions are absolute block positions inside the cube; a delay counts game ticks from when it is scheduled.
  * Post-processing marks are packed as vanilla packs them, {@code x | y << 4 | z << 8} with cube-local coordinates
  * ({@code ProtoChunk.packOffsetCoordinates}).
  *

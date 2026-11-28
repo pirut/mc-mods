@@ -8,7 +8,7 @@ import net.minecraft.util.thread.BlockableEventLoop;
 
 /**
  * The tasks a generator posts for the server thread ({@link ServerCubeWorld#serverExecutor}), and the server thread's
- * wait on a cube ({@link ServerCubeWorld#loadNow}). Tasks run on the server thread; once {@link #close closed} (as the
+ * wait on a cube ({@link ServerCubeWorld#loadNow}). Tasks run on the server thread; once {@link #seal sealed} (as the
  * server stops), nothing more is taken: a late submission is rejected, so its future settles at once instead of waiting
  * on a thread that will never run it.
  */
@@ -40,10 +40,9 @@ final class ServerTasks implements Executor {
         return ran;
     }
 
-    /** Server thread. Takes no more tasks, then runs those already queued. */
-    void close() {
+    /** Any thread. Takes no more tasks; those already queued still run at the next {@link #drain}. */
+    void seal() {
         synchronized (queue) { closed = true; }
-        drain();
     }
 
     boolean isClosed() { synchronized (queue) { return closed; } }
@@ -51,12 +50,17 @@ final class ServerTasks implements Executor {
     private Runnable poll() { synchronized (queue) { return queue.poll(); } }
 
     /**
-     * The server thread waiting until {@code done}, or until {@code stop} (the server asked to stop): it runs the
-     * server's own task queue meanwhile, which for the Minecraft server also polls every level's chunk source, as
-     * vanilla's own waits on the server thread do. Work posted to either (or to {@link ServerCubeWorld#serverExecutor},
-     * which wakes the server queue) can be waited on by what this waits for.
+     * The server thread waiting until {@code done}, or until {@code stop} (the server asked to stop). Meanwhile it runs
+     * the server's own task queue ({@code managedBlock}, where {@link ServerCubeWorld#serverExecutor} posts too) and,
+     * through {@code poll} (one task a call, false when none), every level's chunk source: the Minecraft server's own
+     * wait polls those only while its tick has time left, and what this waits for may be waiting on one of them.
      */
-    static void await(BlockableEventLoop<?> server, BooleanSupplier done, BooleanSupplier stop) {
-        server.managedBlock(() -> done.getAsBoolean() || stop.getAsBoolean());
+    static void await(BlockableEventLoop<?> server, BooleanSupplier poll, BooleanSupplier done, BooleanSupplier stop) {
+        server.managedBlock(() -> {
+            while (!done.getAsBoolean() && !stop.getAsBoolean()) {
+                if (!poll.getAsBoolean()) return false;
+            }
+            return true;
+        });
     }
 }

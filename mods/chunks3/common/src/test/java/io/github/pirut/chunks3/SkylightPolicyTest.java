@@ -141,6 +141,37 @@ class SkylightPolicyTest {
         assertEquals(15, world.getBrightness(LightLayer.SKY, new BlockPos(3, -272, 3)));
     }
 
+    /** A world whose generator says the ground is at {@code 64} everywhere. */
+    static final class GroundWorld extends TestWorld {
+        private final int ground;
+        GroundWorld(SkylightPolicy policy, int ground) { super(policy); this.ground = ground; }
+        @Override protected int baselineTop(int x, int z) { return ground; }
+    }
+
+    /**
+     * Players near the ground and near a roof, with the air between them unloaded: opening the roof brings the top back
+     * to the ground, not to the edge of the unloaded gap (S9).
+     */
+    @Test void aRoofOpensOverAnUnloadedGap() {
+        TestWorld world = new GroundWorld(AXIS, 64);
+        for (int cy = 3; cy <= 6; cy++) world.put(0, cy, 0);
+        for (int cy = 37; cy <= 40; cy++) world.put(0, cy, 0);
+        world.set(3, 64, 3, STONE);
+        assertEquals(64, world.skyTop(3, 3));
+        world.set(3, 639, 3, STONE);
+        assertEquals(639, world.skyTop(3, 3));
+        world.set(3, 639, 3, AIR);
+        assertEquals(64, world.skyTop(3, 3), "the unloaded air between is no roof");
+        assertEquals(15, world.getBrightness(LightLayer.SKY, new BlockPos(3, 70, 3)));
+
+        // Generated ground inside the gap stops the top there.
+        TestWorld hills = new GroundWorld(AXIS, 300);
+        for (int cy = 37; cy <= 40; cy++) hills.put(0, cy, 0);
+        hills.set(3, 639, 3, STONE);
+        hills.set(3, 639, 3, AIR);
+        assertEquals(300, hills.skyTop(3, 3), "the generated hill in the unloaded cube");
+    }
+
     /** A world with a ceiling whose generator wrongly answers sky tops above it. */
     static final class TallBaselineWorld extends TestWorld {
         TallBaselineWorld(SkylightPolicy policy) { super(policy); }
