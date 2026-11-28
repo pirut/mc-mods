@@ -8,6 +8,13 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 /**
  * Deterministic cube source. Implementations are called from several worker threads at once and
  * must return identical cubes for the same seed, so unedited cubes never need saving.
+ *
+ * <p>Threads: {@code generate} never runs on the server thread. It may wait on work that needs the server thread (a
+ * vanilla level's chunk loading, say) provided that work is posted to a level's chunk source
+ * ({@code ServerChunkCache}'s main thread executor, as vanilla's own off-thread chunk requests are) or to
+ * {@link io.github.pirut.chunks3.ServerCubeWorld#serverExecutor()}: when the server thread needs a cube at once
+ * ({@link io.github.pirut.chunks3.ServerCubeWorld#loadNow}) it runs those tasks while it waits, as vanilla's
+ * {@code ServerChunkCache.getChunk} does. Such waits must end when {@link #serverStopping} is called.
  */
 public interface CubeGenerator {
     String id();
@@ -20,6 +27,27 @@ public interface CubeGenerator {
     default LevelChunkSection generate(int cubeX, int cubeY, int cubeZ, List<CompoundTag> blockEntities, List<CompoundTag> entities) {
         return generate(cubeX, cubeY, cubeZ);
     }
+    /**
+     * The same cube, adding what it owes the live world beyond blocks and entities to {@code extras}: scheduled ticks,
+     * post-processing marks (see {@link CubeExtras}). Block entity tags may use the id {@link CubeExtras#DUMMY} for a
+     * block entity made through the block's own factory. The engine applies the extras once, on the server thread; they
+     * survive {@code pregenerate} and reloads until then. The default adds none.
+     */
+    default LevelChunkSection generate(int cubeX, int cubeY, int cubeZ, List<CompoundTag> blockEntities, List<CompoundTag> entities, CubeExtras extras) {
+        return generate(cubeX, cubeY, cubeZ, blockEntities, entities);
+    }
+    /**
+     * Whether the generator makes its cubes' first animals itself (as entities from {@code generate}): the engine then
+     * never gives fresh surface cubes the extra animal pass it otherwise runs, and still places the generated entities.
+     * False by default.
+     */
+    default boolean handlesInitialPopulation() { return false; }
+    /**
+     * Called on the server thread when the server starts to stop, before any level saves: release everything that waits
+     * on the server thread (see {@link io.github.pirut.chunks3.ServerCubeWorld#loadNow}), so no worker stays blocked
+     * while the levels save. The engine has already failed its own leases and stopped taking requests.
+     */
+    default void serverStopping() {}
     /** The nearest generated structure of a kind (a structure id) within {@code radius} chunks, or null. Slow; call off-thread. */
     default @javax.annotation.Nullable net.minecraft.core.BlockPos locate(java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> structure, int x, int z, int radius) { return null; }
     /** Starts of this world's structures reaching a chunk column, at real heights. */

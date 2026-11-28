@@ -45,6 +45,16 @@ public final class CubicEvents {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) cubes.save();
     }
 
+    /**
+     * The server starts to stop, before any level saves: each cubic world stops taking requests, fails its waiting
+     * leases and lets its generator release whatever waits on the server thread.
+     */
+    public static void stopping(net.minecraft.server.MinecraftServer server) {
+        for (ServerLevel level : server.getAllLevels()) {
+            if (CubicLevel.of(level) instanceof ServerCubeWorld cubes) cubes.stopping();
+        }
+    }
+
     public static void unload(LevelAccessor levelAccessor) {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) {
             cubes.close();

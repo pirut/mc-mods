@@ -18,6 +18,8 @@ public final class CubicDimension {
     private final ResourceKey<Level> key;
     private final Generators generators;
     private volatile IntSupplier cloudHeight = () -> 0;
+    private volatile SkylightPolicy skylight = SkylightPolicy.DEFAULT;
+    @javax.annotation.Nullable private volatile int[] spawnBands;
 
     CubicDimension(ResourceKey<Level> key, Generators generators) {
         this.key = key;
@@ -33,4 +35,32 @@ public final class CubicDimension {
      */
     public CubicDimension cloudHeight(IntSupplier height) { this.cloudHeight = height; return this; }
     public int cloudHeight() { return cloudHeight.getAsInt(); }
+
+    /**
+     * Where the dimension has skylight (see {@link SkylightPolicy}); {@link SkylightPolicy#DEFAULT}, everywhere, unless
+     * set. Set it when registering, on both client and server, before any level of the dimension loads: the server's
+     * gameplay light and the client's meshes both read it.
+     */
+    public CubicDimension skylight(SkylightPolicy policy) { this.skylight = java.util.Objects.requireNonNull(policy); return this; }
+    public SkylightPolicy skylight() { return skylight; }
+
+    /**
+     * Splits the dimension into vertical bands for natural spawning, as sorted block Y boundaries: band {@code i} runs
+     * from {@code boundaries[i]} to {@code boundaries[i + 1] - 1}, and heights outside them form one band below and one
+     * above. With bands, each spawn attempt picks one band that a player near the chunk stands in, then the player in it
+     * nearest (in 3D) a point of the band, and samples heights round that player inside its band only; in a band
+     * without {@linkplain SkylightPolicy#hasSkylight skylight} the sky top doesn't cap the sample. Without bands (the
+     * default) the nearest player by X and Z alone is used, as before. Set it when registering.
+     */
+    public CubicDimension spawnBands(int... boundaries) {
+        int[] copy = boundaries.clone();
+        for (int i = 1; i < copy.length; i++) {
+            if (copy[i] <= copy[i - 1]) throw new IllegalArgumentException("Spawn band boundaries must be strictly increasing");
+        }
+        this.spawnBands = copy.length == 0 ? null : copy;
+        return this;
+    }
+
+    /** The spawn band boundaries, or null when none were set. */
+    @javax.annotation.Nullable public int[] spawnBands() { int[] bands = spawnBands; return bands == null ? null : bands.clone(); }
 }

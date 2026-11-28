@@ -42,10 +42,26 @@ public abstract class CubeWorld {
     protected final Long2ObjectOpenHashMap<int[]> tops = new Long2ObjectOpenHashMap<>();
     private final Map<BlockPos, CubeTicker> tickers = new HashMap<>();
     private Cube last;
+    /** Where this dimension has skylight; see {@link SkylightPolicy}. */
+    protected final SkylightPolicy skylight;
 
-    protected CubeWorld(Level level) { this.level = level; this.owner = Thread.currentThread(); }
+    protected CubeWorld(Level level) { this(level, policyOf(level)); }
+
+    /** With an explicit skylight policy, as tests make one without a registered dimension. */
+    protected CubeWorld(@Nullable Level level, SkylightPolicy skylight) {
+        this.level = level;
+        this.owner = Thread.currentThread();
+        this.skylight = skylight;
+    }
+
+    private static SkylightPolicy policyOf(Level level) {
+        CubicDimension dimension = Cubic.dimension(level.dimension());
+        return dimension == null ? SkylightPolicy.DEFAULT : dimension.skylight();
+    }
 
     public Level level() { return level; }
+    /** The dimension's skylight policy, the same on the client and the server. */
+    public SkylightPolicy skylight() { return skylight; }
     public int loadedCubes() { return cubes.size(); }
     @Nullable public Cube cube(long key) { return cubes.get(key); }
     /** Owner-thread lookup with a one-entry cache; other threads see nothing loaded. */
@@ -87,7 +103,7 @@ public abstract class CubeWorld {
 
     private int baseline(int x, int z) {
         int top = baselineTop(x, z);
-        return top == UNKNOWN_TOP ? MIN_Y - 1 : top;
+        return top == UNKNOWN_TOP ? MIN_Y - 1 : Math.min(top, skylight.skyTopMaxY());
     }
 
     @Nullable public int[] columnTops(int cubeX, int cubeZ) { return tops.get(CubeKey.column(cubeX, cubeZ)); }
@@ -102,7 +118,7 @@ public abstract class CubeWorld {
             for (int i = 0; i < 256; i++) {
                 int top = baselineTop(x0 + (i & 15), z0 + (i >> 4));
                 if (top == UNKNOWN_TOP) { known = false; top = MIN_Y - 1; }
-                column[i] = top;
+                column[i] = Math.min(top, skylight.skyTopMaxY());
             }
             if (known) tops.put(key, column);
         }
@@ -131,6 +147,23 @@ public abstract class CubeWorld {
         return top;
     }
 
+    /**
+     * As {@link #heightTop(Heightmap.Types, int, int)}, but only within {@code minY..maxY}, such as one band of a world
+     * stacked from several: the highest block from {@code maxY} down to {@code minY} that a vanilla heightmap of this
+     * type would hold, read from loaded cubes (unloaded cubes count as empty), or {@code minY - 1} when there is none.
+     * Independent of the sky tops, so terrain above the band never shows through. Owner thread only.
+     */
+    public int heightTop(Heightmap.Types type, int x, int z, int minY, int maxY) {
+        Predicate<BlockState> counts = type.isOpaque();
+        for (int y = maxY; y >= minY; ) {
+            int floor = Math.max(minY, y & ~15);
+            Cube cube = cubeAtBlock(x, y, z);
+            if (cube == null || cube.isEmpty()) { y = floor - 1; continue; }
+            for (; y >= floor; y--) if (counts.test(cube.get(x, y, z))) return y;
+        }
+        return minY - 1;
+    }
+
     public boolean blocksSky(BlockState state, BlockPos pos) {
         return !state.isAir() && !state.propagatesSkylightDown(level, pos);
     }
@@ -147,6 +180,8 @@ public abstract class CubeWorld {
 
     /** First sky-blocking Y at or below {@code y}; an unloaded cube counts as solid. */
     protected int scanDown(int x, int y, int z) {
+        // Blocks above the policy's ceiling never count for tops.
+        y = Math.min(y, skylight.skyTopMaxY());
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int limit = y - 512; y > limit; y--) {
             Cube cube = cubeAtBlock(x, y, z);
@@ -159,13 +194,16 @@ public abstract class CubeWorld {
 
     /** Fold a newly present cube into its column's sky tops. */
     protected void refreshTops(Cube cube) {
-        int[] column = topsFor(cube.x, cube.z);
         int x0 = cube.x << 4, y0 = cube.y << 4, z0 = cube.z << 4;
+        // A cube wholly above the policy's ceiling never shades anything.
+        if (!skylight.countsForTops(y0)) return;
+        int[] column = topsFor(cube.x, cube.z);
+        int y1 = Math.min(y0 + 15, skylight.skyTopMaxY());
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         boolean empty = cube.isEmpty();
         for (int i = 0; i < 256; i++) {
             int x = x0 + (i & 15), z = z0 + (i >> 4), top = column[i], highest = Integer.MIN_VALUE;
-            if (!empty) for (int y = y0 + 15; y >= y0; y--) {
+            if (!empty) for (int y = y1; y >= y0; y--) {
                 if (blocksSky(cube.get(x, y, z), pos.set(x, y, z))) { highest = y; break; }
             }
             if (highest > top) setTop(x, z, highest);
@@ -174,14 +212,18 @@ public abstract class CubeWorld {
     }
 
     protected void updateTop(BlockPos pos, BlockState state) {
-        int x = pos.getX(), y = pos.getY(), z = pos.getZ(), top = skyTop(x, z);
+        int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+        if (!skylight.countsForTops(y)) return;
+        int top = skyTop(x, z);
         boolean blocks = blocksSky(state, pos);
         if (blocks && y > top) setTop(x, z, y);
         else if (!blocks && y == top) setTop(x, z, scanDown(x, y - 1, z));
     }
 
     public int getBrightness(LightLayer layer, BlockPos pos) {
-        return layer == LightLayer.SKY ? (pos.getY() > skyTop(pos.getX(), pos.getZ()) ? 15 : 0) : 0;
+        if (layer != LightLayer.SKY) return 0;
+        int y = pos.getY();
+        return skylight.hasSkylight(y) && y > skyTop(pos.getX(), pos.getZ()) ? 15 : 0;
     }
     public int getRawBrightness(BlockPos pos, int skyDarken) {
         return Math.max(getBrightness(LightLayer.SKY, pos) - skyDarken, getBrightness(LightLayer.BLOCK, pos));

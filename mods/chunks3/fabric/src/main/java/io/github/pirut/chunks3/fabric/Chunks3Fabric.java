@@ -46,6 +46,7 @@ public final class Chunks3Fabric implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> CubicEvents.commands(dispatcher));
 
         ServerLifecycleEvents.SERVER_STARTING.register(server -> FabricPlatform.server = server);
+        ServerLifecycleEvents.SERVER_STOPPING.register(CubicEvents::stopping);
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> FabricPlatform.server = null);
         if (FabricLoader.getInstance().isModLoaded("axiom")) ServerTickEvents.END_SERVER_TICK.register(server -> AxiomCubes.flush(false));
 

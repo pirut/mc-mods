@@ -6,14 +6,10 @@ import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.mixin.NetherPortalAccess;
-import java.util.HashSet;
-import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.BlockUtil;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.server.level.ServerPlayer;
@@ -23,7 +19,9 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.NetherPortalBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.DimensionType;
-import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.level.portal.PortalShape;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Nether portals of the cubic Earth. The Nether and the End stay vanilla dimensions; a player
@@ -68,7 +66,7 @@ public final class CubicPortals {
         if (cubic == null || !(CubicLevel.of(cubic) instanceof ServerCubeWorld cubes)) return null;
         double scale = DimensionType.getTeleportationScale(nether.dimensionType(), cubic.dimensionType());
         BlockPos target = cubic.getWorldBorder().clampToBounds(entity.getX() * scale, entity.getY(), entity.getZ() * scale);
-        Registry registry = Registry.of(cubic);
+        PortalIndex registry = PortalIndex.of(cubic);
         BlockPos found = nearest(cubes, registry, target, SEARCH);
         if (found == null) found = nearest(cubes, registry, target, LINK_SEARCH);
         boolean home = entity instanceof ServerPlayer player && player.getTags().contains(HOME_TAG);
@@ -88,17 +86,10 @@ public final class CubicPortals {
     }
 
     /** The registered portal block closest to a target column within a square, checked against the real block. */
-    @Nullable private static BlockPos nearest(ServerCubeWorld cubes, Registry registry, BlockPos target, int search) {
+    @Nullable private static BlockPos nearest(ServerCubeWorld cubes, PortalIndex registry, BlockPos target, int search) {
         while (true) {
-            BlockPos best = null;
-            long bestDistance = Long.MAX_VALUE;
-            for (BlockPos pos : registry.portals) {
-                long dx = pos.getX() - target.getX(), dz = pos.getZ() - target.getZ();
-                if (Math.abs(dx) > search || Math.abs(dz) > search) continue;
-                // Prefer the nearest column, then the lowest block, so the rectangle grows from its bottom.
-                long distance = (dx * dx + dz * dz) * 65536L + (pos.getY() - (long) CubeWorld.MIN_Y);
-                if (distance < bestDistance) { bestDistance = distance; best = pos; }
-            }
+            // Prefer the nearest column, then the lowest block, so the rectangle grows from its bottom.
+            BlockPos best = registry.nearest(target, search);
             if (best == null) return null;
             cubes.loadAround(best);
             if (cubes.getBlockState(best).is(Blocks.NETHER_PORTAL)) return best;
@@ -175,35 +166,73 @@ public final class CubicPortals {
     public static void blockChanged(ServerLevel cubic, BlockPos pos, BlockState old, BlockState now) {
         boolean was = old.is(Blocks.NETHER_PORTAL), is = now.is(Blocks.NETHER_PORTAL);
         if (was == is) return;
-        Registry registry = Registry.of(cubic);
+        PortalIndex registry = PortalIndex.of(cubic);
         if (is) registry.add(pos.immutable()); else registry.remove(pos);
     }
 
-    /** Every Nether portal block in the cubic world, saved with the dimension. */
-    static final class Registry extends SavedData {
-        private static final String NAME = "earthplatform_cubic_portals";
-        final Set<BlockPos> portals = new HashSet<>();
+    // The lookup API -----------------------------------------------------------------------------
 
-        static Registry of(ServerLevel cubic) {
-            return cubic.getDataStorage().computeIfAbsent(new SavedData.Factory<>(Registry::new, Registry::load, null), NAME);
-        }
+    /** The portal blocks and frame links of a cubic level (see {@link PortalIndex}). Server thread. */
+    public static PortalIndex index(ServerLevel cubic) { return PortalIndex.of(cubic); }
 
-        private static Registry load(CompoundTag tag, HolderLookup.Provider registries) {
-            Registry registry = new Registry();
-            int[] packed = tag.getIntArray("portals");
-            for (int i = 0; i + 2 < packed.length; i += 3) registry.portals.add(new BlockPos(packed[i], packed[i + 1], packed[i + 2]));
-            return registry;
-        }
+    /**
+     * The frame of portal blocks around a portal block: the largest rectangle of the same block (axis included) on its
+     * plane, as vanilla finds it, or null when the block isn't a Nether portal. Reads loaded cubes only.
+     */
+    @Nullable public static BlockUtil.FoundRectangle frame(CubeWorld cubes, BlockPos portalBlock) {
+        BlockState state = cubes.getBlockState(portalBlock);
+        if (!state.is(Blocks.NETHER_PORTAL)) return null;
+        return BlockUtil.getLargestRectangleAround(portalBlock, state.getValue(NetherPortalBlock.AXIS), 21, Direction.Axis.Y, 21,
+                pos -> cubes.getBlockState(pos) == state);
+    }
 
-        void add(BlockPos pos) { if (portals.add(pos)) setDirty(); }
-        void remove(BlockPos pos) { if (portals.remove(pos)) setDirty(); }
+    /** A frame's anchor, the name {@link PortalIndex} links it by: its lowest corner portal block, a full position. */
+    public static BlockPos anchor(BlockUtil.FoundRectangle frame) { return frame.minCorner.immutable(); }
 
-        @Override public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
-            int[] packed = new int[portals.size() * 3];
-            int i = 0;
-            for (BlockPos pos : portals) { packed[i++] = pos.getX(); packed[i++] = pos.getY(); packed[i++] = pos.getZ(); }
-            tag.putIntArray("portals", packed);
-            return tag;
-        }
+    /**
+     * The frame linked to the one anchored at {@code anchor}, checked against the blocks (loading its cubes now), or null.
+     * A link whose other frame is no longer a portal there is dropped.
+     */
+    @Nullable public static BlockUtil.FoundRectangle linkedFrame(ServerLevel cubic, BlockPos anchor) {
+        if (!(CubicLevel.of(cubic) instanceof ServerCubeWorld cubes)) return null;
+        PortalIndex index = PortalIndex.of(cubic);
+        BlockPos other = index.linked(anchor);
+        if (other == null) return null;
+        cubes.loadAround(other);
+        BlockUtil.FoundRectangle frame = frame(cubes, other);
+        if (frame == null || !anchor(frame).equals(other)) { index.unlink(anchor); return null; }
+        return frame;
+    }
+
+    /**
+     * A frame like {@code from} (same lowest X and Z, same size) with its lowest blocks at {@code y}: an exit built or
+     * found there keeps an entity's X and Z exactly, as vanilla keeps its offset within the frame (see {@link #exitPoint}).
+     */
+    public static BlockUtil.FoundRectangle aligned(BlockUtil.FoundRectangle from, int y) {
+        return new BlockUtil.FoundRectangle(new BlockPos(from.minCorner.getX(), y, from.minCorner.getZ()), from.axis1Size, from.axis2Size);
+    }
+
+    /**
+     * Where vanilla puts an entity of size {@code size} at {@code pos} in frame {@code from} (on {@code axis}) when it
+     * comes out of frame {@code to} on the same axis, before nudging it clear of blocks: its offset within the frame is
+     * kept, so with an {@linkplain #aligned aligned} exit its X and Z are kept exactly.
+     */
+    public static Vec3 exitPoint(BlockUtil.FoundRectangle from, BlockUtil.FoundRectangle to, Direction.Axis axis, Vec3 pos, EntityDimensions size) {
+        Vec3 offset = PortalShape.getRelativePosition(from, axis, pos, size);
+        double along = size.width() / 2.0 + (to.axis1Size - size.width()) * offset.x();
+        double up = (to.axis2Size - size.height()) * offset.y();
+        double across = 0.5 + offset.z();
+        BlockPos corner = to.minCorner;
+        boolean x = axis == Direction.Axis.X;
+        return new Vec3(corner.getX() + (x ? along : across), corner.getY() + up, corner.getZ() + (x ? across : along));
+    }
+
+    /**
+     * Vanilla's transition for an entity standing in the portal block {@code from} of its own level, out of the exit
+     * frame {@code exit} in {@code to}: its offset within the frame kept (see {@link #exitPoint}), then nudged clear.
+     */
+    public static net.minecraft.world.level.portal.DimensionTransition exit(Entity entity, BlockPos from, BlockUtil.FoundRectangle exit, ServerLevel to,
+                                                                          net.minecraft.world.level.portal.DimensionTransition.PostDimensionTransition post) {
+        return NetherPortalAccess.chunks3$exit(entity, from, exit, to, post);
     }
 }
