@@ -1,0 +1,158 @@
+package io.github.pirut.axismundi;
+
+/**
+ * The client look of each band, as plain math so it can be unit tested (no client classes here).
+ *
+ * <p>Inside the Nether and End bands the client uses vanilla's own {@code NetherEffects} and
+ * {@code EndEffects}. The transition bands blend between those looks and the Overworld's by camera Y:
+ * <ul>
+ *   <li>Lower transition ({@code -272..-65}): fog turns Nether red and thickens, the sky fades to black, the
+ *       stars go out and the ambient light rises to the Nether's 0.1.</li>
+ *   <li>Upper transition ({@code 320..639}): the sky darkens to black, the stars come out, fog turns the End's
+ *       dim purple and the lightmap moves toward the End's.</li>
+ * </ul>
+ * Each weight is 0 at the Overworld edge of its transition and 1 at the far layer's edge, on a smoothstep.
+ */
+public final class AxisAtmosphere {
+    /** Vanilla nether_wastes fog colour 0x330808. */
+    public static final float[] NETHER_FOG = {0x33 / 255.0F, 0x08 / 255.0F, 0x08 / 255.0F};
+    /** Vanilla End fog colour 0xA080A0 after EndEffects.getBrightnessDependentFogColor (x 0.15). */
+    public static final float[] END_FOG = {0xA0 / 255.0F * 0.15F, 0x80 / 255.0F * 0.15F, 0xA0 / 255.0F * 0.15F};
+    /** Vanilla Nether dimension ambient light. */
+    public static final float NETHER_AMBIENT_LIGHT = 0.1F;
+    /** Star brightness at the top of the upper transition (vanilla nights reach 0.5). */
+    public static final float SPACE_STAR_BRIGHTNESS = 0.8F;
+    /** Rain and snow fade out over this many blocks past each edge of the Overworld band. */
+    public static final int WEATHER_FADE_BLOCKS = 64;
+
+    private AxisAtmosphere() {}
+
+    public static float smoothstep(float t) {
+        if (t <= 0.0F) return 0.0F;
+        if (t >= 1.0F) return 1.0F;
+        return t * t * (3.0F - 2.0F * t);
+    }
+
+    public static float lerp(float t, float a, float b) {
+        return a + (b - a) * t;
+    }
+
+    /** 0 at the Overworld floor (-64) and above, 1 at the Nether roof (-273) and below. */
+    public static float netherWeight(double y) {
+        float span = AxisBands.OVERWORLD_MIN_Y - AxisBands.NETHER_MAX_Y; // 209
+        return smoothstep((float) ((AxisBands.OVERWORLD_MIN_Y - y) / span));
+    }
+
+    /** 0 at the Overworld ceiling (319) and below, 1 at the End floor (640) and above. */
+    public static float endWeight(double y) {
+        float span = AxisBands.END_MIN_Y - AxisBands.OVERWORLD_MAX_Y; // 321
+        return smoothstep((float) ((y - AxisBands.OVERWORLD_MAX_Y) / span));
+    }
+
+    /** Which vanilla dimension look the client uses at this camera Y. */
+    public enum Look { OVERWORLD, NETHER, END }
+
+    public static Look look(double y) {
+        int by = (int) Math.floor(y);
+        if (by <= AxisBands.NETHER_MAX_Y) return Look.NETHER;
+        if (by >= AxisBands.END_MIN_Y) return Look.END;
+        return Look.OVERWORLD;
+    }
+
+    /** Sky colour: fades to black toward both the Nether (no sky) and the End (dark sky). */
+    public static double[] skyColor(double r, double g, double b, double y) {
+        float keep = 1.0F - Math.max(netherWeight(y), endWeight(y));
+        return new double[]{r * keep, g * keep, b * keep};
+    }
+
+    /**
+     * Fog colour inside the transition bands, blended toward the far layer's fog. Inside the Nether and End
+     * bands it is left alone, since vanilla's effects and biomes already give the right fog there.
+     */
+    public static float[] fogColor(float r, float g, float b, double y) {
+        Look look = look(y);
+        if (look != Look.OVERWORLD) return new float[]{r, g, b};
+        float wn = netherWeight(y);
+        float we = endWeight(y);
+        if (wn > 0.0F) {
+            return new float[]{lerp(wn, r, NETHER_FOG[0]), lerp(wn, g, NETHER_FOG[1]), lerp(wn, b, NETHER_FOG[2])};
+        }
+        if (we > 0.0F) {
+            return new float[]{lerp(we, r, END_FOG[0]), lerp(we, g, END_FOG[1]), lerp(we, b, END_FOG[2])};
+        }
+        return new float[]{r, g, b};
+    }
+
+    /** Vanilla's thick-fog start for a foggy dimension (the Nether). */
+    public static float netherFogStart(float renderDistance) {
+        return renderDistance * 0.05F;
+    }
+
+    /** Vanilla's thick-fog end for a foggy dimension (the Nether). */
+    public static float netherFogEnd(float renderDistance) {
+        return Math.min(renderDistance, 192.0F) * 0.5F;
+    }
+
+    /** Fog start in the lower transition, closing in toward the Nether's. Unchanged elsewhere. */
+    public static float fogStart(float vanilla, float renderDistance, double y) {
+        if (look(y) != Look.OVERWORLD) return vanilla;
+        return lerp(netherWeight(y), vanilla, netherFogStart(renderDistance));
+    }
+
+    /** Fog end in the lower transition, closing in toward the Nether's. Unchanged elsewhere. */
+    public static float fogEnd(float vanilla, float renderDistance, double y) {
+        if (look(y) != Look.OVERWORLD) return vanilla;
+        return lerp(netherWeight(y), vanilla, netherFogEnd(renderDistance));
+    }
+
+    /** Stars: go out toward the Nether, come out toward the End. */
+    public static float starBrightness(float vanilla, double y) {
+        float wn = netherWeight(y);
+        if (wn > 0.0F) return vanilla * (1.0F - wn);
+        float we = endWeight(y);
+        return Math.max(vanilla, lerp(we, vanilla, SPACE_STAR_BRIGHTNESS));
+    }
+
+    /** Ambient light for the lightmap: 0 in the Overworld and End, rising to the Nether's 0.1. */
+    public static float ambientLight(double y) {
+        return NETHER_AMBIENT_LIGHT * netherWeight(y);
+    }
+
+    /** {@code LightTexture.getBrightness} with an ambient light of our choosing. */
+    public static float brightness(float ambientLight, int lightLevel) {
+        float f = lightLevel / 15.0F;
+        float curve = f / (4.0F - 3.0F * f);
+        return lerp(ambientLight, curve, 1.0F);
+    }
+
+    /**
+     * The End's forced-bright lightmap colour for one block-light brightness (vanilla
+     * {@code LightTexture.updateLightTexture}, {@code forceBrightLightmap} branch, before night vision and gamma).
+     * {@code blockBrightness} is {@code getBrightness(level)} times the flicker factor.
+     */
+    public static float[] endLightmapColor(float blockBrightness) {
+        float f9 = blockBrightness;
+        float f10 = f9 * ((f9 * 0.6F + 0.4F) * 0.6F + 0.4F);
+        float f11 = f9 * (f9 * f9 * 0.6F + 0.4F);
+        float r = clamp01(lerp(0.25F, f9, 0.99F));
+        float g = clamp01(lerp(0.25F, f10, 1.12F));
+        float b = clamp01(lerp(0.25F, f11, 1.0F));
+        return new float[]{r, g, b};
+    }
+
+    /** How strongly the End lightmap is mixed in at this camera Y (only inside the upper transition). */
+    public static float endLightmapWeight(double y) {
+        return look(y) == Look.OVERWORLD ? endWeight(y) : 0.0F;
+    }
+
+    /** Scale on the client's rain and thunder level: 1 in the Overworld band, 0 once well into another band. */
+    public static float weatherScale(double y) {
+        float up = smoothstep((float) ((y - AxisBands.OVERWORLD_MAX_Y) / WEATHER_FADE_BLOCKS));
+        float down = smoothstep((float) ((AxisBands.OVERWORLD_MIN_Y - y) / WEATHER_FADE_BLOCKS));
+        return 1.0F - Math.max(up, down);
+    }
+
+    private static float clamp01(float v) {
+        return v < 0.0F ? 0.0F : Math.min(1.0F, v);
+    }
+}

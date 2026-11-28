@@ -1,0 +1,146 @@
+package io.github.pirut.axismundi;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import org.junit.jupiter.api.Test;
+
+class AxisAtmosphereTest {
+    private static final double EPS = 1.0E-5;
+
+    @Test
+    void weightsRunAcrossTheTransitionBandsOnly() {
+        assertEquals(0.0F, AxisAtmosphere.netherWeight(64), EPS);
+        assertEquals(0.0F, AxisAtmosphere.netherWeight(-64), EPS);
+        assertEquals(1.0F, AxisAtmosphere.netherWeight(-273), EPS);
+        assertEquals(1.0F, AxisAtmosphere.netherWeight(-350), EPS);
+        assertEquals(0.0F, AxisAtmosphere.endWeight(319), EPS);
+        assertEquals(1.0F, AxisAtmosphere.endWeight(640), EPS);
+        assertEquals(1.0F, AxisAtmosphere.endWeight(700), EPS);
+        // Midpoints of each transition are half way on a smoothstep.
+        assertEquals(0.5F, AxisAtmosphere.netherWeight((-64 + -273) / 2.0), EPS);
+        assertEquals(0.5F, AxisAtmosphere.endWeight((319 + 640) / 2.0), EPS);
+        // Only one ramp is ever non-zero.
+        for (int y = -400; y <= 900; y++) {
+            assertTrue(AxisAtmosphere.netherWeight(y) == 0.0F || AxisAtmosphere.endWeight(y) == 0.0F, "y=" + y);
+        }
+    }
+
+    @Test
+    void weightsAreMonotonicAndSmooth() {
+        float prevN = AxisAtmosphere.netherWeight(0);
+        float prevE = AxisAtmosphere.endWeight(0);
+        for (double y = 0; y >= -400; y -= 0.25) {
+            float w = AxisAtmosphere.netherWeight(y);
+            assertTrue(w >= prevN - EPS, "nether weight must rise going down at " + y);
+            assertTrue(w - prevN < 0.01F, "nether weight must not jump at " + y);
+            prevN = w;
+        }
+        for (double y = 0; y <= 900; y += 0.25) {
+            float w = AxisAtmosphere.endWeight(y);
+            assertTrue(w >= prevE - EPS, "end weight must rise going up at " + y);
+            assertTrue(w - prevE < 0.01F, "end weight must not jump at " + y);
+            prevE = w;
+        }
+    }
+
+    @Test
+    void looksSwitchAtTheLayerEdges() {
+        assertEquals(AxisAtmosphere.Look.NETHER, AxisAtmosphere.look(-350));
+        assertEquals(AxisAtmosphere.Look.NETHER, AxisAtmosphere.look(-273));
+        assertEquals(AxisAtmosphere.Look.NETHER, AxisAtmosphere.look(-272.5), "camera inside the roof block -273");
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.look(-272.0));
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.look(-150));
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.look(64));
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.look(480));
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.look(639.9));
+        assertEquals(AxisAtmosphere.Look.END, AxisAtmosphere.look(640));
+        assertEquals(AxisAtmosphere.Look.END, AxisAtmosphere.look(700));
+    }
+
+    @Test
+    void skyFadesToBlackTowardBothLayers() {
+        double[] day = {0.5, 0.7, 1.0};
+        assertArrayEquals(day, AxisAtmosphere.skyColor(day[0], day[1], day[2], 64), EPS);
+        assertArrayEquals(new double[]{0, 0, 0}, AxisAtmosphere.skyColor(day[0], day[1], day[2], -350), EPS);
+        assertArrayEquals(new double[]{0, 0, 0}, AxisAtmosphere.skyColor(day[0], day[1], day[2], 700), EPS);
+        double[] mid = AxisAtmosphere.skyColor(day[0], day[1], day[2], 480);
+        assertTrue(mid[2] > 0 && mid[2] < 1.0, "sky at 480 is part dark");
+        double[] low = AxisAtmosphere.skyColor(day[0], day[1], day[2], -150);
+        assertTrue(low[2] > 0 && low[2] < 1.0, "sky at -150 is part dark");
+    }
+
+    @Test
+    void fogMovesTowardEachLayerAndMeetsItAtTheEdge() {
+        float[] ow = {0.75F, 0.85F, 1.0F};
+        assertArrayEquals(ow, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 64), 1.0E-6F);
+        // Inside the layers vanilla's fog stands.
+        assertArrayEquals(ow, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], -350), 1.0E-6F);
+        assertArrayEquals(ow, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 700), 1.0E-6F);
+        // At the transition edges it has reached the layer's fog.
+        assertArrayEquals(AxisAtmosphere.NETHER_FOG, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], -272.0), 1.0E-3F);
+        assertArrayEquals(AxisAtmosphere.END_FOG, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 639.999), 1.0E-4F);
+        float[] low = AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], -150);
+        assertTrue(low[0] / low[2] > ow[0] / ow[2], "fog at -150 is reddened");
+        float[] high = AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 480);
+        assertTrue(high[2] < ow[2] && high[2] > AxisAtmosphere.END_FOG[2], "fog at 480 is part way to the End's");
+    }
+
+    @Test
+    void fogThickensOnlyBelowTheOverworld() {
+        float rd = 192.0F;
+        float start = rd - 19.2F;
+        assertEquals(start, AxisAtmosphere.fogStart(start, rd, 64), EPS);
+        assertEquals(start, AxisAtmosphere.fogStart(start, rd, 480), EPS);
+        assertEquals(start, AxisAtmosphere.fogStart(start, rd, 700), EPS);
+        assertEquals(start, AxisAtmosphere.fogStart(start, rd, -350), EPS, "the Nether's own foggy flag handles the band");
+        assertEquals(AxisAtmosphere.netherFogStart(rd), AxisAtmosphere.fogStart(start, rd, -272.0), 0.05);
+        assertEquals(AxisAtmosphere.netherFogEnd(rd), AxisAtmosphere.fogEnd(rd, rd, -272.0), 0.05);
+        float mid = AxisAtmosphere.fogEnd(rd, rd, -150);
+        assertTrue(mid < rd && mid > AxisAtmosphere.netherFogEnd(rd), "fog end at -150 is between");
+    }
+
+    @Test
+    void starsGoOutBelowAndComeOutAbove() {
+        assertEquals(0.0F, AxisAtmosphere.starBrightness(0.0F, 64), EPS);
+        assertEquals(0.5F, AxisAtmosphere.starBrightness(0.5F, 64), EPS);
+        assertEquals(0.0F, AxisAtmosphere.starBrightness(0.5F, -273), EPS);
+        assertTrue(AxisAtmosphere.starBrightness(0.5F, -150) < 0.5F);
+        assertEquals(AxisAtmosphere.SPACE_STAR_BRIGHTNESS, AxisAtmosphere.starBrightness(0.0F, 640), EPS);
+        float noon480 = AxisAtmosphere.starBrightness(0.0F, 480);
+        assertTrue(noon480 > 0.0F && noon480 < AxisAtmosphere.SPACE_STAR_BRIGHTNESS, "daytime stars show part way up");
+    }
+
+    @Test
+    void lightmapAmbientAndEndBlend() {
+        assertEquals(0.0F, AxisAtmosphere.ambientLight(64), EPS);
+        assertEquals(0.0F, AxisAtmosphere.ambientLight(700), EPS);
+        assertEquals(AxisAtmosphere.NETHER_AMBIENT_LIGHT, AxisAtmosphere.ambientLight(-350), EPS);
+        assertTrue(AxisAtmosphere.ambientLight(-150) > 0.0F && AxisAtmosphere.ambientLight(-150) < 0.1F);
+        // Vanilla LightTexture.getBrightness with ambient 0 and 0.1.
+        for (int level = 0; level <= 15; level++) {
+            float f = level / 15.0F;
+            float curve = f / (4.0F - 3.0F * f);
+            assertEquals(curve, AxisAtmosphere.brightness(0.0F, level), EPS);
+            assertEquals(curve + (1.0F - curve) * 0.1F, AxisAtmosphere.brightness(0.1F, level), EPS);
+        }
+        assertEquals(0.0F, AxisAtmosphere.endLightmapWeight(64), EPS);
+        assertEquals(0.0F, AxisAtmosphere.endLightmapWeight(700), EPS, "inside the End vanilla's forced-bright branch runs");
+        assertEquals(1.0F, AxisAtmosphere.endLightmapWeight(639.999), 1.0E-4);
+        // End colour for a dark texel: vanilla lerps toward (0.99, 1.12, 1.0) by 0.25 and clamps.
+        assertArrayEquals(new float[]{0.2475F, 0.28F, 0.25F}, AxisAtmosphere.endLightmapColor(0.0F), 1.0E-5F);
+        float[] bright = AxisAtmosphere.endLightmapColor(1.5F);
+        for (float c : bright) assertTrue(c >= 0.0F && c <= 1.0F);
+    }
+
+    @Test
+    void weatherFadesQuicklyOutsideTheOverworldBand() {
+        assertEquals(1.0F, AxisAtmosphere.weatherScale(64), EPS);
+        assertEquals(1.0F, AxisAtmosphere.weatherScale(319), EPS);
+        assertEquals(1.0F, AxisAtmosphere.weatherScale(-64), EPS);
+        assertEquals(0.0F, AxisAtmosphere.weatherScale(480), EPS);
+        assertEquals(0.0F, AxisAtmosphere.weatherScale(700), EPS);
+        assertEquals(0.0F, AxisAtmosphere.weatherScale(-150), EPS);
+        assertEquals(0.0F, AxisAtmosphere.weatherScale(-350), EPS);
+        assertEquals(0.5F, AxisAtmosphere.weatherScale(319 + 32), EPS);
+    }
+}

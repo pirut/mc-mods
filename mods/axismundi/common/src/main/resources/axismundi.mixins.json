@@ -9,7 +9,28 @@
     "AxisChunkMapMixin",
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
-    "AxisServerPlayerMixin"
+    "AxisServerPlayerMixin",
+    "rules.AxisBedMixin",
+    "rules.AxisFluidTickMixin",
+    "rules.AxisHoglinMixin",
+    "rules.AxisIceMixin",
+    "rules.AxisLavaMixin",
+    "rules.AxisLiquidBlockMixin",
+    "rules.AxisMonsterSpawnLightMixin",
+    "rules.AxisPhantomMixin",
+    "rules.AxisPiglinMixin",
+    "rules.AxisPrecipitationMixin",
+    "rules.AxisRespawnAnchorMixin",
+    "rules.AxisWaterEvaporationMixin",
+    "rules.AxisWeatherMixin",
+    "rules.AxisWetSpongeMixin"
+  ],
+  "client": [
+    "client.AxisClientLevelMixin",
+    "client.AxisClientWeatherMixin",
+    "client.AxisFogMixin",
+    "client.AxisLightmapMixin",
+    "client.AxisRainRenderMixin"
   ],
   "injectors": {
     "defaultRequire": 1
