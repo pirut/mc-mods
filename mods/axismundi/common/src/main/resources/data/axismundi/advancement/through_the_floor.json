@@ -1,0 +1,31 @@
+{
+  "parent": "axismundi:root",
+  "display": {
+    "icon": { "id": "minecraft:netherite_pickaxe" },
+    "title": { "translate": "advancement.axismundi.through_the_floor.title" },
+    "description": { "translate": "advancement.axismundi.through_the_floor.description" },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "through_the_floor": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": [
+          {
+            "condition": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "location": {
+                "dimension": "axismundi:world",
+                "position": { "y": { "max": -65 } }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}
