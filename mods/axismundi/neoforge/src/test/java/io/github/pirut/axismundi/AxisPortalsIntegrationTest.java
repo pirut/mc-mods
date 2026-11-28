@@ -10,6 +10,7 @@ import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceColumnSnapshot;
 import io.github.pirut.axismundi.mixin.EndGatewayAccess;
 import io.github.pirut.axismundi.portal.AxisGateways;
+import io.github.pirut.axismundi.portal.AxisSourceGuard;
 import io.github.pirut.axismundi.portal.AxisTrips;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubicLevel;
@@ -62,6 +63,8 @@ import net.minecraft.util.debugchart.LocalSampleLogger;
 import net.minecraft.util.debugchart.SampleLogger;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.DataPackConfig;
 import net.minecraft.world.level.GameRules;
@@ -129,8 +132,10 @@ class AxisPortalsIntegrationTest {
             waitUntil(server, () -> first.getTags().contains(AxisWorlds.ARRIVED_TAG), 180_000, "first arrival");
             AtomicReference<ServerPlayer> player = new AtomicReference<>(first);
             long unreadyBefore = AxisTrips.unreadyRuns();
+            long refusedBefore = AxisSourceGuard.refused();
 
             // ---- S9 + N9: lighting only in the portal bands ----
+            assertSourcesUntouched(server, "before S9 + N9: lighting only in the portal bands");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S9 + N9: lighting only in the portal bands (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos upper = new BlockPos(0, 400, 0);
             BlockPos lower = new BlockPos(0, -200, 0);
@@ -149,9 +154,27 @@ class AxisPortalsIntegrationTest {
                 return ((Portal) Blocks.NETHER_PORTAL).getPortalDestination(axis, player.get(), upper);
             });
             assertNull(nowhere, "A Nether portal in a transition band must lead nowhere");
+            // S1 (core review): driven through vanilla's own portal processing, a transition-band portal still goes nowhere.
+            onServer(server, () -> axis.setBlock(lower, Blocks.NETHER_PORTAL.defaultBlockState(), 18));
+            for (BlockPos stray : new BlockPos[]{upper, lower}) {
+                onServer(server, () -> {
+                    player.get().setPortalCooldown(0);
+                    player.get().portalProcess = null;
+                    placeAt(player.get(), axis, Vec3.atBottomCenterOf(stray));
+                });
+                Vec3 still = Vec3.atBottomCenterOf(stray);
+                assertFalse(driveEntity(server, axis, player.get(), stray, e -> e.position().distanceToSqr(still) > 1.0, 100),
+                        "A player must stay put in a transition-band portal at " + stray);
+                assertEquals(AxisWorlds.WORLD, player.get().level().dimension());
+                Pig pig = spawnPig(server, axis, still);
+                assertFalse(driveEntity(server, axis, pig, stray, e -> e.isRemoved() || e.level() != axis || e.position().distanceToSqr(still) > 1.0, 20),
+                        "A mob must stay put in a transition-band portal at " + stray);
+                onServer(server, pig::discard);
+            }
             assertFalse(onServerGet(server, () -> AxisTrips.pending(player.get())));
 
             // ---- S9 + N9: Overworld portal at (0, 70, 0) -> Nether band at the same X, Z ----
+            assertSourcesUntouched(server, "before S9 + N9: Overworld portal at (0, 70, 0) -> Nether band at the same X, Z");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S9 + N9: Overworld portal at (0, 70, 0) -> Nether band at the same X, Z (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos a = new BlockPos(0, 70, 0);
             litFrame(server, axis, a, Direction.Axis.X, 2, 3);
@@ -179,6 +202,7 @@ class AxisPortalsIntegrationTest {
             assertClear(server, axis, player.get(), "Overworld return");
 
             // ---- S9 + N9: a second frame stacked at the same X, Z keeps its own link ----
+            assertSourcesUntouched(server, "before S9 + N9: a second frame stacked at the same X, Z keeps its own link");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S9 + N9: a second frame stacked at the same X, Z keeps its own link (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos b = new BlockPos(0, 90, 0);
             litFrame(server, axis, b, Direction.Axis.X, 2, 3);
@@ -197,6 +221,7 @@ class AxisPortalsIntegrationTest {
             assertTrue(Math.abs(againA.y - netherA.getY()) < 3, "First frame must still lead to its own exit, got " + againA);
 
             // ---- S9 + N9: an off-centre entry keeps X and Z exactly (Z-axis frame, cold column) ----
+            assertSourcesUntouched(server, "before S9 + N9: an off-centre entry keeps X and Z exactly (Z-axis frame, cold column)");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S9 + N9: an off-centre entry keeps X and Z exactly (Z-axis frame, cold column) (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos c = new BlockPos(40, 70, 40);
             litFrame(server, axis, c, Direction.Axis.Z, 2, 3);
@@ -220,7 +245,18 @@ class AxisPortalsIntegrationTest {
             assertTrue(AxisTrips.deferredTeleports() > deferredBefore, "The cold trip must finish itself once ready");
             assertClear(server, axis, player.get(), "off-centre arrival");
 
+            // ---- S1 (core review): mobs take the same shafts, never a source level ----
+            Pig shaftPig = spawnPig(server, axis, new Vec3(1.0, 70.0, 0.5));
+            assertTrue(driveEntity(server, axis, shaftPig, a, e -> AxisBands.ofY(e.getBlockY()) == AxisBands.Band.NETHER, 2400),
+                    "A pig in the Overworld frame must take the shaft down");
+            assertSame(axis, shaftPig.level(), "The pig must stay in axismundi:world");
+            assertFalse(shaftPig.isRemoved());
+            assertEquals(1.0, shaftPig.getX(), 1e-9);
+            assertEquals(0.5, shaftPig.getZ(), 1e-9);
+            onServer(server, shaftPig::discard);
+
             // ---- S10 + N7: End portal entry ----
+            assertSourcesUntouched(server, "before S10 + N7: End portal entry");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S10 + N7: End portal entry (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos endPortal = new BlockPos(8, 60, 8);
             ready(axis, endPortal, 1);
@@ -261,7 +297,21 @@ class AxisPortalsIntegrationTest {
                 }
             });
 
+            // S1 (core review): a mob through the stronghold portal lands on the Axis platform (vanilla's 690 for non-players).
+            Pig endPig = spawnPig(server, axis, new Vec3(8.5, 60.5, 8.5));
+            AtomicReference<Vec3> pigLanding = new AtomicReference<>();
+            assertTrue(driveEntity(server, axis, endPig, endPortal, e -> {
+                if (e.getY() < AxisBands.END_MIN_Y) return false;
+                pigLanding.compareAndSet(null, e.position());
+                return true;
+            }, 2400), "A pig must reach the End layer");
+            assertSame(axis, endPig.level());
+            assertEquals(new Vec3(100.5, AxisBands.END_RETURN_GATEWAY_Y, 0.5), pigLanding.get(),
+                    "Non-players arrive one block higher, at 690, as in vanilla");
+            onServer(server, endPig::discard);
+
             // ---- S10 + N7: exit fountain, real credits, AxisRespawn ----
+            assertSourcesUntouched(server, "before S10 + N7: exit fountain, real credits, AxisRespawn");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S10 + N7: exit fountain, real credits, AxisRespawn (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos fountain = new BlockPos(110, 700, 10);
             ready(axis, fountain, 1);
@@ -300,6 +350,7 @@ class AxisPortalsIntegrationTest {
             assertFalse(player.get().wonGame, "No second credits");
 
             // ---- S10 + N7: a natural return gateway targets 690 ----
+            assertSourcesUntouched(server, "before S10 + N7: a natural return gateway targets 690");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S10 + N7: a natural return gateway targets 690 (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos natural = findReturnGateway(gen);
             assertNotNull(natural, "Expected a natural outer return gateway near chunk (202, 108)");
@@ -320,6 +371,7 @@ class AxisPortalsIntegrationTest {
             assertEquals(new Vec3(100.5, AxisBands.END_RETURN_GATEWAY_Y, 0.5), returned);
 
             // ---- S10 + N7: a gateway without an exit searches End cubes only ----
+            assertSourcesUntouched(server, "before S10 + N7: a gateway without an exit searches End cubes only");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S10 + N7: a gateway without an exit searches End cubes only (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             BlockPos delayed = new BlockPos(96, 715, 0);
             ready(axis, delayed, 1);
@@ -356,7 +408,25 @@ class AxisPortalsIntegrationTest {
                 return ((Portal) Blocks.END_GATEWAY).getPortalDestination(axis, player.get(), strayGateway);
             }), "Gateways work in the End band only");
 
+            // ---- S1 (core review): the backstop refuses any dimension change into a source level ----
+            assertEquals(refusedBefore, AxisSourceGuard.refused(), "No portal path may even produce a transition into a source level");
+            for (ServerLevel source : new ServerLevel[]{AxisWorlds.sourceOverworld(server), AxisWorlds.sourceNether(server), AxisWorlds.sourceEnd(server)}) {
+                Entity moved = onServerGet(server, () -> player.get().changeDimension(
+                        new DimensionTransition(source, new Vec3(0.5, 80.0, 0.5), Vec3.ZERO, 0.0F, 0.0F, DimensionTransition.DO_NOTHING)));
+                assertNull(moved, "A dimension change into " + source.dimension().location() + " must be refused");
+                assertSame(axis, player.get().level());
+                Pig guardPig = spawnPig(server, axis, player.get().position());
+                Entity movedPig = onServerGet(server, () -> guardPig.changeDimension(
+                        new DimensionTransition(source, new Vec3(0.5, 80.0, 0.5), Vec3.ZERO, 0.0F, 0.0F, DimensionTransition.DO_NOTHING)));
+                assertNull(movedPig);
+                assertSame(axis, guardPig.level());
+                onServer(server, guardPig::discard);
+            }
+            assertEquals(refusedBefore + 6, AxisSourceGuard.refused());
+            assertSourcesUntouched(server, "after every portal path");
+
             // ---- Readiness summary ----
+            assertSourcesUntouched(server, "before Readiness summary");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: Readiness summary (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
             assertEquals(unreadyBefore, AxisTrips.unreadyRuns(), "No trip step may run with a cube missing");
             waitUntil(server, () -> AxisTrips.active(server) == 0, 30_000, "every trip finished");
@@ -406,6 +476,51 @@ class AxisPortalsIntegrationTest {
         }
         fail("Timed out driving " + what + "; player at " + player.get().position());
         return null;
+    }
+
+    /**
+     * S1 (core review): the hidden source levels never hold a player or an entity, never promote a chunk to FULL, and
+     * the chunks a vanilla portal would have used there (the End platform's, the Nether shaft's) were never made FULL.
+     */
+    private static void assertSourcesUntouched(AxisTestServer server, String phase) throws Exception {
+        onServer(server, () -> {
+            for (ServerLevel source : new ServerLevel[]{AxisWorlds.sourceOverworld(server), AxisWorlds.sourceNether(server), AxisWorlds.sourceEnd(server)}) {
+                String name = source.dimension().location() + " " + phase;
+                assertEquals(0, source.getChunkSource().getTickingGenerated(), "No FULL promotion in " + name);
+                assertTrue(source.players().isEmpty(), "No player in " + name);
+                assertFalse(source.getAllEntities().iterator().hasNext(), "No entity in " + name);
+            }
+            assertNull(AxisWorlds.sourceEnd(server).getChunkSource().getChunkNow(100 >> 4, 0), "Source End platform chunk must never be FULL " + phase);
+            assertNull(AxisWorlds.sourceNether(server).getChunkSource().getChunkNow(0, 0), "Source Nether chunk must never be FULL " + phase);
+            assertNull(AxisWorlds.sourceOverworld(server).getChunkSource().getChunkNow(0, 0), "Source Overworld chunk must never be FULL " + phase);
+        });
+    }
+
+    /** Runs an entity through a portal block for up to {@code ticks} ticks; true once {@code arrived}. */
+    private static boolean driveEntity(AxisTestServer server, ServerLevel axis, Entity entity, BlockPos portal,
+                                       java.util.function.Predicate<Entity> arrived, int ticks) throws Exception {
+        for (int i = 0; i < ticks; i++) {
+            Boolean done = onServerGet(server, () -> {
+                if (arrived.test(entity)) return true;
+                if (entity.position().distanceToSqr(Vec3.atCenterOf(portal)) < 9.0) axis.getBlockState(portal).entityInside(axis, portal, entity);
+                HANDLE_PORTAL.invoke(entity);
+                return arrived.test(entity);
+            });
+            if (done) return true;
+            tickServer(server, 1);
+        }
+        return onServerGet(server, () -> arrived.test(entity));
+    }
+
+    private static Pig spawnPig(AxisTestServer server, ServerLevel axis, Vec3 at) throws Exception {
+        return onServerGet(server, () -> {
+            Pig pig = EntityType.PIG.create(axis);
+            assertNotNull(pig);
+            pig.moveTo(at.x, at.y, at.z, 0.0F, 0.0F);
+            pig.setNoAi(true);
+            assertTrue(axis.addFreshEntity(pig));
+            return pig;
+        });
     }
 
     private static void assertClear(AxisTestServer server, ServerLevel axis, ServerPlayer player, String what) throws Exception {

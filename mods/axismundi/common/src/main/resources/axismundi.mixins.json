@@ -48,6 +48,8 @@
     "AxisNetherPortalMixin",
     "AxisPortalServerMixin",
     "AxisPortalShapeMixin",
+    "AxisSourceGuardMixin",
+    "AxisSourceGuardPlayerMixin",
     "EndGatewayAccess"
   ],
   "client": [
