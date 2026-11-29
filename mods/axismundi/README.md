@@ -58,10 +58,10 @@ Install [Chunks3](../chunks3) `0.1.0-beta.1` or newer next to Axis Mundi. On Fab
 
 ## How portals work
 
-<!-- [verify] Check each portal line against the shipped jar and cut it if the behaviour changed. -->
+<!-- [verify] Check the dragon line against the shipped jar and cut it if the behaviour changed. The portal lines are covered by AxisPortalsIntegrationTest. -->
 
-- A Nether portal lit in the Overworld takes you straight down to the same X and Z in the Nether, and back. **[verify]**
-- The End portal launches you up to the End, which starts at Y 640. **[verify]**
+- A Nether portal lit in the Overworld takes you straight down to the same X and Z in the Nether, and back.
+- The End portal launches you up to the End, which starts at Y 640.
 - The dragon fight happens in the End layer of the same world. **[verify]**
 
 There are no separate dimensions to travel to, so portals become shafts within the one world.
@@ -88,7 +88,7 @@ Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through t
 - Features whose placement depends on chunk generation order (such as chorus flowers at the outer End island borders) match vanilla only when chunks are requested in the same order.
 - The Nether's roof and the Overworld's floor are not vanilla. The transition bands replace them.
 - The advancement tab is English only for now.
-- Portal, dragon, transition and atmosphere behaviour is marked **[verify]** until it is checked against the released jar.
+- Dragon, transition and atmosphere behaviour is marked **[verify]** until it is checked against the released jar.
 
 ## Generation parity
 
