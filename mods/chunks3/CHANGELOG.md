@@ -1,5 +1,59 @@
 # Changelog
 
+## Unreleased
+
+The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Create fixes), from build 74. Nothing
+here changes how a world made with 0.1.0-beta.3 is saved, and client and server still speak `cubic-3`.
+
+- **Arriving somewhere.** `CubicEvents.arriveWhenReady` lands a player once the cubes about the spot are in and the
+  structures there are known, so the first lookups there answer right; the cubes stay loaded while the arrival waits,
+  it never lands in a cube not yet loaded (which only looks like air), and it gives up with a message after about six
+  minutes. A player who dies or goes to another dimension first is not moved. It can name its level now, not only the
+  home one. The server thread never makes those cubes, nor the ones for a first join or a respawn.
+- **Chunk loaders.** `/forceload`, Nether portal tickets and NeoForge chunk-loader mods keep their cubes loaded and
+  ticking with nobody near: a forced chunk about 96 blocks up and down from where `/forceload` was run (`/forceload
+  query` says which), kept through restarts, and crops and saplings grow there away from its edges. They share a cap,
+  first come, first served: `chunkLoaderCubeLimit` (8,192 cubes) in the new `config/chunks3-server.properties`, or
+  `-Dchunks3.chunkLoaderCubeLimit`. Operators are told when loaders go past it. Weather in a column held that way waits
+  for its height to be known instead of reading the terrain on the server thread.
+- **Structures.** YUNG's structures, Aquamirae and others that failed in cubic worlds generate; the Generate
+  Structures option is honored, and surface structures stay off steep walls. Structure work no longer runs on the
+  server thread or waits behind another structure's lock, so big ones (ancient cities, trial chambers) no longer
+  freeze a server. Water, lava and redstone in a new structure flow on first load (the ticks it scheduled are handed
+  over as `CubeExtras`). Deep Dark blocks get their block entities, passengers ride their vehicles, geodes are whole.
+- **Generation.** Ores and trees other mods add to biomes generate, under the local floor. `SurfaceGenerator` can grow
+  regional tree shapes (`customTrees`, `regionalTree`), leave coarse dirt out (`disableCoarseDirt`), knows biome mods'
+  blocks (`gen.ModdedBiomes`), and keeps cave lava below sea level by default. Tree and biome caches are safe across
+  workers. A failure whose data is missing or pending is never counted against a structure or column.
+- **Saving and loading.** Saved cubes are read on reader threads, with their columns' sky tops, so the server thread
+  never reads terrain to take a cube in or to light one. Cubes saved as generated are written from a queue that a save
+  never waits on and the last save finishes; a region read that hangs can't hold up shutdown past 30 seconds without
+  progress, and an interrupted shutdown keeps its edits. Pregeneration (Chunky) fails a column as the server stops
+  rather than counting it done.
+- **Memory.** Near a full heap only a few heavy pieces of work run at once, a collection that leaves less than a
+  512 MB reserve counts as short, and caches give memory back on a thread of their own.
+- **Far terrain.** No gap where near cubes meet far terrain looking downhill, and no holes at cave entrances. Without a
+  shader pack far terrain always draws in its own finer depth (no z-fighting through a spyglass); `FarRenderer.preciseDepth`
+  is no longer read. Near cubes sort camera-relative far from the origin. Shader packs with neither Voxy nor Distant
+  Horizons support draw far terrain through their own terrain program (`far.terrainPacks`, a new switch); Iris looks up a
+  cubic dimension's shaders as the Overworld's unless the pack maps it (`-Dchunks3.iris.overworld`); Voxy outputs go to
+  the targets a pack names, with legacy texture calls and the lightmap. The depth pre-pass is off on AMD by default. On
+  Fabric, far terrain draws on the OpenGL 3.2 context Fabric and Sodium open. When far terrain can't draw, a chat line
+  says why once. The far cache's log says why it was emptied.
+- **Near cubes.** Dynamic lights (with Sodium too) update cubic terrain as they move. Create's machines show after a
+  rejoin or reload, and relight, since Flywheel reads cubes from its own threads.
+- **Mods.** Vanilla filled maps draw the cubes, not the empty carrier chunk. Create's arms, pulleys, elevators,
+  scaffolding and schematics work at any height; Sable ships stay put far from the origin. Axiom on NeoForge through
+  Sinytra Connector. ProtoManly's Weather, Cold Sweat, Homeostatic and Tough as Nails work with cubic heights, and take
+  a generator's climate where it gives one (`CubeGenerator.latitude`, `climate`, `airTemperature`; a Web Mercator world
+  has latitudes by default). Ragdollified, Bloody Bits, Wakes and Immersive Vehicles.
+- `/cubes status` counts chunk-ticket holds. Generation failures go to the performance log as near generation.
+- A list of the engine's developer flags, [`FLAGS.md`](FLAGS.md).
+
+Left in Earth Platform, as its own: its map data, forest type map, projections (BTE Dymaxion), sun and seasons by
+place, travel, fares, the `reached_place` advancement, bug reports, and its world settings (forest types, coarse
+dirt, regional trees and biome mods for the Earth).
+
 ## 0.1.0-beta.3
 
 Near cubes for generators whose data is slow to come (downloads, a source level still making a column). All of it is

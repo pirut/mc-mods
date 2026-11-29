@@ -36,6 +36,35 @@ shows most of the Earth-side glue.
 - `EarthGenerator.missingData(failure)` returns true for `MissingTerrainException`, so the engine retries a
   cube instead of failing it.
 
+## Since build 74 (ported up to build 87)
+
+Earth's engine changes from builds 75 to 87 came over adapted to Chunks3's API. Earth's side of each, for the switch:
+
+- **Missing data.** Earth's `MissingTerrainException` checks in the engine (structures, mod ores, top priming, retries)
+  are `CubeGenerator.missingData(failure)` (and `CubePending`). `EarthGenerator.missingData` already answers it.
+- **Structure ticks.** Earth's pending structure ticks (`CubeCodec.PendingTicks`, the `block_ticks` and `fluid_ticks`
+  cube tags, `PendingTickDispatcher`) are Chunks3's `CubeExtras`: `SurfaceGenerator.generate(..., CubeExtras)` hands the
+  ticks over and the engine schedules them once the cube is ready. Cubes an Earth world saved with those top-level tags
+  before switching drop the ticks still owed; the structures there settle as soon as they are touched.
+- **Climate.** `EarthGenerator` overrides `latitude(x, z)` (its grid's), `longitude`, `climate(x, y, z)` (its
+  `climateIfLoaded`, as a `WeatherProfile.Climate`) and `airTemperature`. `compat.WeatherProfile` is Earth's
+  `EarthWeatherProfile`; `compat.CubicTemperature` is `EarthTemperature`.
+- **Projection.** The BTE Dymaxion projection stays Earth's: the wire's `FarScale` carries no projection id, so Earth
+  keeps sending it in a payload of its own (and `latitude` from its grid). Chunks3 speaks `cubic-3`; Earth's build 77+
+  `cubic-4` came from that id alone.
+- **Settings.** `chunkLoaderCubeLimit` is `Chunks3Config.CHUNK_LOADER_CUBES` (`config/chunks3-server.properties`); Earth
+  can set it from its own `earthplatform-common.toml` value. `far.terrainPacks` is a Chunks3 engine switch. Earth's
+  `earth.forests`, `earth.coarseDirt` (it calls `SurfaceGenerator.disableCoarseDirt`), `customTrees` (its
+  `SurfaceGenerator.customTrees`/`regionalTree` overrides), `moddedBiomes`, `localizedDayNight` and `defaultProjection` stay Earth's.
+- **Sun and seasons by place** (`EarthSolar` and its four mixins: client sky tick, daylight detector, local time, sun
+  burn) stay in Earth's mixin config.
+- **Travel.** `Trips` and `ArrivalWait` are in the engine; Earth's travel keeps its trip tokens and fares and calls
+  `CubicEvents.arriveWhenReady` (which now holds the cubes, waits on structures and gives up in time), `cancelArrival`
+  and `arrivalPending`.
+- **Saved names.** `ForcedHeights` keeps `earthplatform_forced_heights`, so forced heights survive the switch.
+- **Iris.** `CubicIrisDimensionMixin` maps every cubic dimension the pack doesn't name to the Overworld's programs, not
+  only `earthplatform:cubic`.
+
 ## Jet stream and travel
 
 - `Cubic.addTransit(JetStream::outrunsTerrain)`: entities it accepts get no generated cubes near them. Above
