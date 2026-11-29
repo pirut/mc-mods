@@ -226,6 +226,9 @@ final class FarColumnMesh {
                 continue;
             }
             int nx = x + direction.getStepX(), nz = z + direction.getStepZ(), wall = side(nx, nz);
+            // Beside a column not held at this level (e.g. a zoom patch's covered core or a LOD step),
+            // water carries on across the edge instead of ending in a vertical curtain (matching CubeMesher.View).
+            if (liquid && missingSide(wall)) continue;
             int neighbourDrop = FarMesher.drop(job.drops(), job.sides(), nx, nz);
             if (top <= bottom) continue;
             int nbAt = (nz + 1) * 18 + nx + 1;
@@ -297,6 +300,14 @@ final class FarColumnMesh {
             list.add(new Piece(from, to, look(ground ? cover(cell, state) : state, biome, ground ? Direction.UP : direction, sky, cell), group));
         }
         return biome;
+    }
+
+    /** Whether a cardinal side's same-level neighbour column is absent from this job. */
+    private boolean missingSide(int wall) {
+        if (wall < 0) return false;
+        Side[] sides = job.sides();
+        Side side = sides == null ? null : sides[wall];
+        return side == null || side.sections() == null && side.packet() == null;
     }
 
     private BlockState cover(int cell, BlockState own) {

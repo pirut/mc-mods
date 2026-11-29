@@ -286,6 +286,15 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     public CubeGenerator generator() { return generator; }
+
+    /** The save this world reads its cubes from, for read-only snapshots ({@link ZoomSource}). */
+    CubeStorage storage() { return storage; }
+
+    /** How this world's cubes are written and read, for read-only snapshots ({@link ZoomSource}). */
+    CubeCodec codec() { return codec; }
+
+    /** The level this world is the cubes of. */
+    ServerLevel serverLevel() { return server; }
     @Override public double mercatorMetresPerBlock() { return generator.mercatorMetresPerBlock(); }
     @Override public double latitude(double x, double z) { return generator.latitude(x, z); }
     public FarServer far() { return far; }

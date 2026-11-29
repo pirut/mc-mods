@@ -174,6 +174,8 @@ public final class FarRenderer {
      */
     private static final boolean PLAIN_DEPTH = !"false".equals(System.getProperty("chunks3.far.plainDepth"));
     @Nullable private FarPlainDepth plainDepth;
+    /** Zoom cubes (see {@link ZoomPatch}): null, and nothing of it made, unless {@code -Dchunks3.zoom.cubes=true}. */
+    @Nullable private final ZoomPatch patch;
     /** The level pass whose far terrain drew in {@link #plainDepth}, or -1. */
     private int plainDepthPass = -1;
     /** This frame's Earth curve (see {@link EarthView}), and the one the view was culled for: the most the camera's height can bring, or none. */
@@ -694,6 +696,7 @@ public final class FarRenderer {
 
     FarRenderer(ClientCubeWorld world) {
         this.world = world;
+        this.patch = ZoomCubes.ENABLED ? new ZoomPatch(world) : null;
         this.biomes = world.client().registryAccess().registryOrThrow(Registries.BIOME);
         requested.defaultReturnValue(Integer.MIN_VALUE / 2);
         previewsAsked.defaultReturnValue(Integer.MIN_VALUE / 2);
@@ -983,6 +986,7 @@ public final class FarRenderer {
         lookZ = Math.cos(yaw);
         int bx = player.getBlockX(), bz = player.getBlockZ();
         zoom(player);
+        if (patch != null) patch.tick(zoomView == null ? null : aim(player), player.getEyePosition(), FarLod.nearReach());
         submitDue(bx, bz);
         if (ticks % PLAN_TICKS == 0 || planNow || zoomPlans.due(ticks)) {
             planNow = false;
@@ -1026,6 +1030,13 @@ public final class FarRenderer {
                 zoomVersion++;
             }
         }
+    }
+
+    /** Where the player's look meets the far ground held, or null where it clears it all (see {@link FarZoom#target}). */
+    @Nullable private Vec3 aim(net.minecraft.world.entity.player.Player player) {
+        Vec3 eye = player.getEyePosition(), look = player.getLookAngle();
+        double t = FarZoom.target(this::held, outer, eye.x, eye.y, eye.z, look.x, look.y, look.z);
+        return t > 0 ? eye.add(look.scale(t)) : null;
     }
 
     /** Whether the zoom itself changed between two views: it began, ended, or counts another number of steps. */
@@ -1120,7 +1131,7 @@ public final class FarRenderer {
             float yaw = player == null ? 0 : player.getYRot(), pitch = player == null ? 0 : player.getXRot();
             var eye = player == null ? new net.minecraft.world.phys.Vec3(view.x, view.y, view.z) : player.getEyePosition();
             LongArrayList seen = view.plan(horizon, eye.x, eye.y, eye.z, yaw, pitch, Far.column(bx, Far.MAX_LEVEL), Far.column(bz, Far.MAX_LEVEL), outer, this::held,
-                    key -> Far.kept(key, bx, bz, finest, hole, outer), FarZoom.MAX_COLUMNS, split);
+                    key -> Far.kept(key, bx, bz, finest, hole, outer), FarZoom.MAX_COLUMNS, split, patch == null ? null : patch.ring());
             for (int i = 0; i < seen.size(); i++) {
                 long key = seen.getLong(i);
                 zoomed.add(key);
@@ -1837,11 +1848,18 @@ public final class FarRenderer {
     public void draw(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
         // Invalidate before fluid, closed/GPU-null, empty-view or failed-submit returns.
         drawCount.begin();
+        patchDraws = false;
         // Under water, lava or powder snow the near fog hides everything far terrain would draw;
         // drawn anyway, the sea's surface far above showed through it from the deep sea floor.
-        if (camera.getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE) return;
+        if (camera.getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE) {
+            if (patch != null) patch.drawsThisFrame("camera in a fluid");
+            return;
+        }
         FarGpu gpu = closed ? null : gpu();
-        if (gpu == null) return;
+        if (gpu == null) {
+            if (patch != null) patch.drawsThisFrame("far terrain not in its own depth this frame");
+            return;
+        }
         if (uploadedFrame != frame) {
             uploadedFrame = frame;
             long start = System.nanoTime();
@@ -1905,7 +1923,10 @@ public final class FarRenderer {
                 view(position, frustum);
             }
         }
-        if (shown == 0) return;
+        if (shown == 0) {
+            if (patch != null) patch.notDrawnThisFrame(pack ? "shader pack" : patch.shaderFailed() ? "its shader failed to build" : null);
+            return;
+        }
         // Where the view was worked out from: what the passes queue is placed from there (see VIEW_MARGIN).
         Vec3 seen = viewHeld ? viewPosition : position;
         // Under a pack with Voxy support far terrain keeps its own, finer depth (see FarLod).
@@ -1941,6 +1962,8 @@ public final class FarRenderer {
             FarLod.beginDraw(modelView, position.x, position.y, position.z, patch, gpu.voxyDrawBuffers(patch));
         }
         if (own && gpu.depthPrepass && FarLod.prepassReady() && gpu.prepassReady(ShaderBlocks.voxyPatch())) {
+            // No zoom patch under a shader pack (see ZoomPatch).
+            if (patch != null) patch.drawsThisFrame("shader pack");
             // Depth first, then shading only the faces it kept (see FarGpu#DEPTH_PREPASS).
             long setting = Float.floatToIntBits(reach) & 0xFFFFFFFFL | PREPASSED;
             // The shading pass draws again what the pre-pass drew, so without that it needs the columns.
@@ -2007,6 +2030,9 @@ public final class FarRenderer {
                 gpu.plainDepth(plainDepth);
                 plainDepthPass = LevelPasses.current();
             }
+            // The zoom patch draws, and far terrain leaves its tiles to it, only in far terrain's own depth (see ZoomMask#gate).
+            patchDraws = patch != null && patchGate(patch, precise, pack, camera);
+            if (patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
             if (gpu.begin(pack, pack ? ShaderBlocks.voxyPatch() : null, modelView, farProjection, position, shade, frame, false, false)) {
                 long timer = FarGpuTimers.begin("far opaque");
                 // Under a pack's own depth, columns wholly inside the game's blocks' reach draw no pixel there.
@@ -2023,6 +2049,12 @@ public final class FarRenderer {
                 }
                 finally { FarGpuTimers.end(timer, gpu.ranges, -1); }
                 drawCount.submitted(ranges + gpu.ranges);
+            }
+            if (patchDraws) {
+                gpu.patchMask(null);
+                long timer = FarGpuTimers.begin("zoom patch");
+                try { patch.draw(modelView, plainDepth, position, curvature, gpu.atmosphere()); }
+                finally { FarGpuTimers.end(timer); }
             }
         }
         if (precise) {
@@ -3084,6 +3116,28 @@ public final class FarRenderer {
      */
     static boolean preciseDepth(boolean wanted, boolean standIns, boolean apart) { return wanted && (apart || !standIns); }
 
+    /** Whether the zoom patch drew in this frame's far pass, so far water leaves its tiles' water to it. */
+    private boolean patchDraws;
+
+    /**
+     * Whether the zoom patch draws this frame (see {@link ZoomMask#gate}), uploading its meshes first; otherwise it is
+     * told why not, for the debug screen.
+     */
+    private static boolean patchGate(ZoomPatch patch, boolean precise, boolean pack, Camera camera) {
+        boolean ready = !pack && patch.shaderReady();
+        if (ZoomMask.gate(true, precise, pack, ready)) {
+            patch.upload();
+            patch.drawsThisFrame(null);
+            return true;
+        }
+        patch.drawsThisFrame(pack ? "shader pack" : !ready ? "its shader failed to build"
+                : camera.getFluidInCamera() != FogType.NONE ? "camera in a fluid" : "far terrain not in its own depth this frame");
+        return false;
+    }
+
+    /** The zoom patch's line for the debug screen, or nothing with zoom cubes off. */
+    public String patchInfo() { return patch == null ? "" : patch.info(); }
+
     /** This frame's Earth curve, which the layered clouds follow too (see {@link EarthView}). */
     public float curvature() { return curvature; }
 
@@ -3180,29 +3234,42 @@ public final class FarRenderer {
         ShaderInstance shader = RenderSystem.getShader();
         // Under the Earth's curve far water bends with far terrain, and is drawn nearer in depth instead of shrunk (see FarWaterShader).
         ShaderInstance curved = curvature > 0 ? FarWaterShader.get() : null;
+        // With zoom cubes, far water leaves the tiles whose water the patch drew to it, through the same shader, flat
+        // when there is no curve; with none, the game's own shader as ever.
+        ZoomMask waterMask = patch != null && patchDraws ? patch.mask(position, curvature, true) : null;
+        ShaderInstance masked = curved == null && waterMask != null ? FarWaterShader.get() : null;
         if (curved != null) {
             shader = curved;
             shader.safeGetUniform("EarthCurvature").set(curvature);
             shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
             shader.safeGetUniform("EarthDepthBias").set((float) WATER_LIFT);
+        } else if (masked != null) {
+            shader = masked;
+            shader.safeGetUniform("EarthCurvature").set(0.0F);
+            shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
+            shader.safeGetUniform("EarthDepthBias").set(0.0F);
         }
         // A vertical view leaves out columns whose water mesh lies wholly outside it, and without a pack clips and
         // fades straddling water in colour and depth (using ViewShader when flat, or chunks3_water when curved).
         io.github.pirut.chunks3.VerticalView heights = ViewHeights.far(position.y);
         float[] waterView = ViewHeights.relative(heights, position.y, waterViewBounds);
-        ShaderInstance viewed = heights != null && curved == null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
+        ShaderInstance farWater = curved != null ? curved : masked;
+        ShaderInstance viewed = heights != null && farWater == null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
         boolean clipped = false;
         if (viewed != null) {
             shader = viewed;
             ViewShader.set(shader, waterView, 0.0F, true);
             clipped = true;
-        } else if (curved != null) {
+        } else if (farWater != null) {
             shader.safeGetUniform("VerticalView").set(waterView[0], waterView[1], waterView[2], waterView[3]);
             clipped = heights != null;
         }
         int clipWas = clipped ? ViewHeights.clip(true) : 0;
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
+        boolean waterMasked = waterMask != null && (curved != null || masked != null);
+        try {
+        if (waterMasked) FarWaterShader.mask(shader, waterMask);
         // With far terrain in its own depth, far hills hide the water behind them this way instead.
         boolean packWaterClip = ShaderBlocks.packInUse() && heights != null;
         boolean own = ShaderBlocks.packInUse() && FarLod.active() && FarLod.beginWater();
@@ -3295,6 +3362,9 @@ public final class FarRenderer {
             }
             waterBuffers.flush();
         });
+        } finally {
+            if (waterMasked) FarWaterShader.mask(shader, null);
+        }
         shader.clear();
         if (clipped) ViewHeights.restoreClip(clipWas);
         waterBuffers.end();
@@ -3580,6 +3650,7 @@ public final class FarRenderer {
 
     void close() {
         if (plainDepth != null) plainDepth.close();
+        if (patch != null) patch.close();
         FarGovernor.left();
         FarGpuTimers.close();
         closed = true;

@@ -69,10 +69,17 @@ class FarPlainDepthGlTest {
     }
 
     @Test void curvedWaterShaderBuilds() throws Exception {
-        int program = GlShaders.link(Files.readString(CORE.resolve("chunks3_water.vsh")), Files.readString(CORE.resolve("chunks3_water.fsh")), "curved water");
+        String vsh = Files.readString(CORE.resolve("chunks3_water.vsh")), fsh = Files.readString(CORE.resolve("chunks3_water.fsh"));
+        int program = GlShaders.link(vsh, fsh, "curved water");
         for (String uniform : new String[] {"EarthCurvature", "EarthFlat", "EarthDepthBias", "ChunkOffset", "ModelViewMat", "Sampler0", "Sampler2"})
             assertNotEquals(-1, GL20C.glGetUniformLocation(program, uniform), uniform);
+        assertEquals(-1, GL20C.glGetUniformLocation(program, "EarthPatchCount"), "flag-off water shader has no patch uniforms");
         GL20C.glDeleteProgram(program);
+        int masked = GlShaders.link(FarWaterShader.injectDefine(vsh, FarShaders.PATCH_MASK),
+                FarWaterShader.injectDefine(fsh, FarShaders.PATCH_MASK), "curved water with zoom patch mask");
+        for (String uniform : new String[] {"EarthPatchCount", "EarthPatchBounds", "EarthPatchTiles"})
+            assertNotEquals(-1, GL20C.glGetUniformLocation(masked, uniform), uniform);
+        GL20C.glDeleteProgram(masked);
         assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
     }
 

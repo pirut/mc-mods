@@ -137,6 +137,7 @@
     "compat.PMWeatherWeatherHandlerMixin"
   ],
   "client": [
+    "ByteBufferBuilderCapacityMixin",
     "FrustumAccess",
     "CubicCreateWorldMixin",
     "CubicPredictionMixin",
