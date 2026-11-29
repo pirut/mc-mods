@@ -310,8 +310,18 @@ final class Scenario extends Harness implements Runnable {
         frames(5);
         c.put("midnight", atmosphere());
         around(c, "1.2-midnight", -25, 0, 90, 180, 270);
+        // The same from 30 blocks up, flying, so the sky is not hidden by trees round the spawn.
         cmd("time set noon");
-        c.status(Report.NEEDS_EYES, "noon and midnight screenshots in four directions");
+        go("1.2 open sky", spawn.getX() + 0.5, spawn.getY() + 30, spawn.getZ() + 0.5, 0, -10, true, RH, RV, STATION_TIMEOUT);
+        c.put("noonAbove", atmosphere());
+        around(c, "1.2-above-noon", -10, 0, 90, 180, 270);
+        cmd("time set midnight");
+        frames(5);
+        c.put("midnightAbove", atmosphere());
+        around(c, "1.2-above-midnight", -20, 0, 90, 180, 270);
+        cmd("time set noon");
+        setFlying(false);
+        c.status(Report.NEEDS_EYES, "noon and midnight screenshots in four directions, on the ground and 30 blocks up");
     }
 
     // ---- 1.4 / 6.1 world spawn ------------------------------------------------------------------------------------
