@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "bloodfeud_gametest",
+  "version": "0",
+  "name": "Blood Feud game tests",
+  "description": "In-game tests for Blood Feud. Only in the gametest run, never in a released jar.",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-gametest": ["io.github.pirut.bloodfeud.game.FeudGameTests"]
+  },
+  "depends": {
+    "bloodfeud": "*",
+    "fabric-gametest-api-v1": "*"
+  }
+}

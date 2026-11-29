@@ -2,6 +2,7 @@
 build/
 run/
 run-server/
+run-bridge/
 run-floatcheck/
 runs/
 out/
@@ -10,3 +11,4 @@ out/
 .vscode/
 .DS_Store
 logs/
+tools/bridge/out/

@@ -15,6 +15,11 @@
   `tuning.*`. With `strategy=false` the feud plays exactly as in beta.3 (tested night by night against it).
 - Save format 3: worlds from earlier versions load as they were, and their packs get a character the first time it is
   needed.
+- The ground round pack homes is read on one thread of its own, started with the world: on small machines the first
+  reads no longer start a pool of threads on the server thread, and reading never takes more than one core.
+- For developers: a test bridge (`tools/bridge`) that runs a headless dedicated server with the mod and drives it over
+  RCON (`/bloodfeud bridge …` commands exist only with `-Dbloodfeud.bridge=true`), and Fabric game tests
+  (`./gradlew :bloodfeud:fabric:runGametest`).
 
 ## 0.1.0-beta.3
 
