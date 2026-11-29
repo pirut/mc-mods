@@ -196,6 +196,7 @@ public final class AxisFarColumn {
                 MutablePointContext ctx = new MutablePointContext();
                 endMasks = new short[256];
                 for (int lz = 0; lz < 16; lz += 2) {
+                    if (cancelled.getAsBoolean()) return;
                     long wz = baseZ + (long) (lz + 1) * step;
                     long wz2 = wz * wz;
                     int row0 = lz << 4;
@@ -254,6 +255,7 @@ public final class AxisFarColumn {
         int endMaxSec = hasEnd ? Math.floorDiv(maxEndWorldY, width) - bottom : Integer.MIN_VALUE;
 
         for (int s = 0; s < sectionCount; s++) {
+            if (cancelled.getAsBoolean()) return;
             boolean inOw = s <= owMaxSec;
             boolean inEnd = hasEnd && s >= endMinSec && s <= endMaxSec;
             if (!inOw && !inEnd) {

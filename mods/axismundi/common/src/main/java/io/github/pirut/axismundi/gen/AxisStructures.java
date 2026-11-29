@@ -229,7 +229,8 @@ public final class AxisStructures {
             if (ringPositions != null) {
                 for (ChunkPos cand : ringPositions) {
                     if (Math.abs(cand.x - chunkX) <= REFERENCE_REACH
-                            && Math.abs(cand.z - chunkZ) <= REFERENCE_REACH) {
+                            && Math.abs(cand.z - chunkZ) <= REFERENCE_REACH
+                            && placement.isStructureChunk(state, cand.x, cand.z)) {
                         maybeAddReachingStart(band, src, gen, state, setHolder, cand.x, cand.z,
                                 minBlockX, minBlockZ, maxBlockX, maxBlockZ, out);
                     }

@@ -271,12 +271,16 @@ class AxisTransitionsIntegrationTest {
         int seamCubeY = band == AxisBands.Band.NETHER
                 ? AxisBands.NETHER_MAX_CUBE_Y
                 : AxisBands.OVERWORLD_MIN_CUBE_Y;
+        // Compare against the unmodified 3x3-FEATURES-complete vanilla source snapshot captured before
+        // seam substitution (re-fetching a fresh ProtoChunk after AxisChunkMapMixin skips ProtoChunk
+        // saves can omit neighbor-chunk ore/gravel FEATURES spills on chunk borders).
+        SourceColumnSnapshot rawSnap = gen.extractor().getSnapshot(band, cx, cz);
+        assertNotNull(rawSnap, "Vanilla source snapshot must exist for " + band + " (" + cx + "," + cz + ")");
         LevelChunkSection axisSec = gen.generate(cx, seamCubeY, cz, new ArrayList<>(), new ArrayList<>(), new CubeExtras());
-        ChunkAccess sourceProto = onServerGet(server, () -> sourceLevel.getChunk(cx, cz, ChunkStatus.FEATURES, true));
-        assertNotNull(sourceProto);
 
         int nativeSecY = band.toNativeSectionY(seamCubeY);
-        LevelChunkSection vanillaSec = sourceProto.getSection(sourceProto.getSectionIndexFromSectionY(nativeSecY));
+        SourceColumnSnapshot.SectionCopy vanillaSec = rawSnap.sectionForNativeY(nativeSecY);
+        assertNotNull(vanillaSec, "Vanilla seam section must exist for " + band + " (" + cx + "," + cz + ")");
         int baseWorldY = seamCubeY << 4;
         int replaced = 0;
 
@@ -287,12 +291,12 @@ class AxisTransitionsIntegrationTest {
                     : AxisBands.isOverworldFloorSeamY(worldY);
             for (int lz = 0; lz < 16; lz++) {
                 for (int lx = 0; lx < 16; lx++) {
-                    BlockState expected = vanillaSec.getBlockState(lx, ly, lz);
+                    BlockState expected = vanillaSec.states().get(lx, ly, lz);
                     BlockState actual = axisSec.getBlockState(lx, ly, lz);
                     if (inSeam && expected.is(Blocks.BEDROCK)) {
                         BlockState expectedSub;
                         if (band == AxisBands.Band.NETHER) {
-                            Holder<Biome> b = vanillaSec.getNoiseBiome(lx >> 2, ly >> 2, lz >> 2);
+                            Holder<Biome> b = vanillaSec.biomes().get(lx >> 2, ly >> 2, lz >> 2);
                             expectedSub = b.is(Biomes.BASALT_DELTAS)
                                     ? Blocks.BASALT.defaultBlockState()
                                     : Blocks.NETHERRACK.defaultBlockState();
