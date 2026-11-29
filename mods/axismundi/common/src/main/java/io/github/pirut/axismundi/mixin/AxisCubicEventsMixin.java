@@ -30,6 +30,6 @@ abstract class AxisCubicEventsMixin {
     @Inject(method = "arrive", at = @At("RETURN"), remap = false)
     private static void axismundi$endCubicArrive(
             ServerLevel level, ServerCubeWorld cubes, CallbackInfo ci) {
-        AxisRespawn.endCubicArrive();
+        AxisRespawn.endCubicArrive(level, ARRIVALS);
     }
 }

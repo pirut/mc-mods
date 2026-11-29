@@ -212,9 +212,32 @@ public final class AxisRespawn {
         IN_CUBIC_ARRIVE_LEVEL.set(level);
     }
 
-    /** Marks exit from {@code CubicEvents.arrive} on the owning server thread. */
-    public static void endCubicArrive() {
+    /**
+     * Marks exit from {@code CubicEvents.arrive} on the owning server thread and drops any tracked handoffs
+     * for {@code level} whose entry Chunks3 already removed (e.g. {@code GIVE_UP}, {@code whyCalledOff}, or
+     * a landing teleport blocked before {@code Cubic.arrived}).
+     */
+    public static void endCubicArrive(ServerLevel level, List<?> arrivals) {
         IN_CUBIC_ARRIVE_LEVEL.remove();
+        if (ACTIVE_HANDOFFS.isEmpty()) {
+            return;
+        }
+        synchronized (ACTIVE_HANDOFFS) {
+            ACTIVE_HANDOFFS.entrySet().removeIf(entry -> {
+                RespawnHandoff handoff = entry.getValue();
+                if (handoff.axis != level) {
+                    return false;
+                }
+                ServerPlayer player = entry.getKey();
+                for (int i = 0; i < arrivals.size(); i++) {
+                    Object queued = arrivals.get(i);
+                    if (extractArrivalPlayer(queued) == player && extractArrivalSource(queued) == handoff.source) {
+                        return false;
+                    }
+                }
+                return true;
+            });
+        }
     }
 
     /**

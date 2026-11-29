@@ -986,7 +986,11 @@ public final class FarRenderer {
         lookZ = Math.cos(yaw);
         int bx = player.getBlockX(), bz = player.getBlockZ();
         zoom(player);
-        if (patch != null) patch.tick(zoomView == null ? null : aim(player), player.getEyePosition(), FarLod.nearReach());
+        if (patch != null) {
+            Vec3 eye = player.getEyePosition();
+            if (ViewHeights.far(eye.y) != null) patch.drawsThisFrame("vertical view");
+            else patch.tick(zoomView == null ? null : aim(player), eye, FarLod.nearReach());
+        }
         submitDue(bx, bz);
         if (ticks % PLAN_TICKS == 0 || planNow || zoomPlans.due(ticks)) {
             planNow = false;
@@ -1924,7 +1928,7 @@ public final class FarRenderer {
             }
         }
         if (shown == 0) {
-            if (patch != null) patch.notDrawnThisFrame(pack ? "shader pack" : patch.shaderFailed() ? "its shader failed to build" : null);
+            if (patch != null) patch.notDrawnThisFrame(pack ? "shader pack" : ViewHeights.far(position.y) != null ? "vertical view" : patch.shaderFailed() ? "its shader failed to build" : null);
             return;
         }
         // Where the view was worked out from: what the passes queue is placed from there (see VIEW_MARGIN).
@@ -2030,8 +2034,8 @@ public final class FarRenderer {
                 gpu.plainDepth(plainDepth);
                 plainDepthPass = LevelPasses.current();
             }
-            // The zoom patch draws, and far terrain leaves its tiles to it, only in far terrain's own depth (see ZoomMask#gate).
-            patchDraws = patch != null && patchGate(patch, precise, pack, camera);
+            // The zoom patch draws, and far terrain leaves its tiles to it, only in far terrain's own depth and with an unrestricted vertical view (see ZoomMask#gate).
+            patchDraws = patch != null && patchGate(patch, precise, pack, camera, ViewHeights.far(position.y) == null);
             if (patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
             if (gpu.begin(pack, pack ? ShaderBlocks.voxyPatch() : null, modelView, farProjection, position, shade, frame, false, false)) {
                 long timer = FarGpuTimers.begin("far opaque");
@@ -3123,7 +3127,11 @@ public final class FarRenderer {
      * Whether the zoom patch draws this frame (see {@link ZoomMask#gate}), uploading its meshes first; otherwise it is
      * told why not, for the debug screen.
      */
-    private static boolean patchGate(ZoomPatch patch, boolean precise, boolean pack, Camera camera) {
+    private static boolean patchGate(ZoomPatch patch, boolean precise, boolean pack, Camera camera, boolean unrestrictedView) {
+        if (!unrestrictedView) {
+            patch.drawsThisFrame("vertical view");
+            return false;
+        }
         boolean ready = !pack && patch.shaderReady();
         if (ZoomMask.gate(true, precise, pack, ready)) {
             patch.upload();
@@ -3232,11 +3240,14 @@ public final class FarRenderer {
         RenderType type = RenderType.translucent();
         type.setupRenderState();
         ShaderInstance shader = RenderSystem.getShader();
+        // A vertical view leaves out columns whose water mesh lies wholly outside it, and without a pack clips and
+        // fades straddling water in colour and depth (using ViewShader when flat, or chunks3_water when curved).
+        io.github.pirut.chunks3.VerticalView heights = ViewHeights.far(position.y);
         // Under the Earth's curve far water bends with far terrain, and is drawn nearer in depth instead of shrunk (see FarWaterShader).
         ShaderInstance curved = curvature > 0 ? FarWaterShader.get() : null;
-        // With zoom cubes, far water leaves the tiles whose water the patch drew to it, through the same shader, flat
-        // when there is no curve; with none, the game's own shader as ever.
-        ZoomMask waterMask = patch != null && patchDraws ? patch.mask(position, curvature, true) : null;
+        // With zoom cubes (only when vertical view is unrestricted), far water leaves the tiles whose water the patch drew to it,
+        // through the same shader, flat when there is no curve; with none, the game's own shader as ever.
+        ZoomMask waterMask = patch != null && patchDraws && heights == null ? patch.mask(position, curvature, true) : null;
         ShaderInstance masked = curved == null && waterMask != null ? FarWaterShader.get() : null;
         if (curved != null) {
             shader = curved;
@@ -3249,9 +3260,6 @@ public final class FarRenderer {
             shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
             shader.safeGetUniform("EarthDepthBias").set(0.0F);
         }
-        // A vertical view leaves out columns whose water mesh lies wholly outside it, and without a pack clips and
-        // fades straddling water in colour and depth (using ViewShader when flat, or chunks3_water when curved).
-        io.github.pirut.chunks3.VerticalView heights = ViewHeights.far(position.y);
         float[] waterView = ViewHeights.relative(heights, position.y, waterViewBounds);
         ShaderInstance farWater = curved != null ? curved : masked;
         ShaderInstance viewed = heights != null && farWater == null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;

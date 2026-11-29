@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.compat;
 
 import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.VerticalView;
 import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeKey;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -9,7 +10,12 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
+import java.util.Collections;
+import java.util.IdentityHashMap;
+import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.Level;
@@ -55,8 +61,8 @@ public final class FlywheelCompat {
 
     private FlywheelCompat() {}
 
-    private record Handles(MethodHandle get, MethodHandle blockEntities, MethodHandle queueAdd, MethodHandle skipVanillaRender,
-            @Nullable MethodHandle onLightUpdate) {
+    private record Handles(MethodHandle get, MethodHandle blockEntities, MethodHandle queueAdd, @Nullable MethodHandle queueRemove,
+            MethodHandle skipVanillaRender, @Nullable MethodHandle onLightUpdate) {
         @Nullable static Handles find() {
             try {
                 ClassLoader loader = FlywheelCompat.class.getClassLoader();
@@ -68,12 +74,22 @@ public final class FlywheelCompat {
                         lookup.findStatic(manager, "get", MethodType.methodType(manager, LevelAccessor.class)),
                         lookup.findVirtual(manager, "blockEntities", MethodType.methodType(visuals)),
                         lookup.findVirtual(visuals, "queueAdd", MethodType.methodType(void.class, Object.class)),
+                        queueRemoves(lookup, visuals),
                         lookup.findStatic(helper, "skipVanillaRender", MethodType.methodType(boolean.class, BlockEntity.class)),
                         lightUpdates(lookup, loader));
             } catch (ClassNotFoundException | LinkageError absent) {
                 return null;
             } catch (ReflectiveOperationException changed) {
                 Cubic.LOGGER.warn("Flywheel is installed but its API changed; machines it draws may not show in Earth", changed);
+                return null;
+            }
+        }
+
+        @Nullable private static MethodHandle queueRemoves(MethodHandles.Lookup lookup, Class<?> visuals) {
+            try {
+                return lookup.findVirtual(visuals, "queueRemove", MethodType.methodType(void.class, Object.class));
+            } catch (ReflectiveOperationException | LinkageError changed) {
+                Cubic.LOGGER.warn("Flywheel's visual removal changed; hidden layers' machines may still show", changed);
                 return null;
             }
         }
@@ -112,6 +128,18 @@ public final class FlywheelCompat {
         };
     }
 
+    private static Consumer<BlockEntity> remover(Object manager) {
+        return entity -> {
+            if (failed || HANDLES.queueRemove == null) return;
+            try {
+                Object visuals = HANDLES.blockEntities.invoke(manager);
+                HANDLES.queueRemove.invoke(visuals, (Object) entity);
+            } catch (Throwable failure) {
+                fail(failure);
+            }
+        };
+    }
+
     private static void fail(Throwable failure) {
         if (failed) return;
         failed = true;
@@ -122,13 +150,26 @@ public final class FlywheelCompat {
     /** A cube stored a block entity on the client: new, arrived with its cube, or replacing another in the same block. */
     public static void blockEntityStored(Level level, BlockEntity entity) {
         Object manager = manager(level);
-        if (manager != null) SYNC.stored(manager, entity, adder(manager));
+        if (manager != null) {
+            VerticalView view = SYNC.view();
+            boolean visible = view == null || view.anySeen(entity.getBlockPos().getY(), entity.getBlockPos().getY() + 1.0);
+            SYNC.stored(manager, entity, visible, adder(manager), remover(manager));
+        }
     }
 
     /** Once a frame: queues every block entity again when Flywheel's manager for the level is a new one. */
     public static void sync(Level level, Iterable<Cube> cubes) {
+        sync(level, cubes, null, entity -> true);
+    }
+
+    /**
+     * Once a frame: reconciles Flywheel's block-entity visuals with both manager resets and the active
+     * {@link VerticalView}, removing visuals outside the vertical window and re-adding them when they return to view.
+     */
+    public static void sync(Level level, Iterable<Cube> cubes, @Nullable VerticalView view, Predicate<BlockEntity> visible) {
         Object manager = manager(level);
-        SYNC.frame(manager, () -> blockEntities(cubes), manager == null ? null : adder(manager));
+        SYNC.frame(manager, view, () -> blockEntities(cubes), visible,
+                manager == null ? null : adder(manager), manager == null ? null : remover(manager));
     }
 
     /** A cube's light changed or went: queued until the next {@link #flushLight}. */
@@ -218,22 +259,83 @@ public final class FlywheelCompat {
      */
     static final class Sync {
         private WeakReference<Object> current = new WeakReference<>(null);
+        @Nullable private VerticalView lastView;
+        private final Set<Object> hidden = Collections.newSetFromMap(new IdentityHashMap<>());
 
         @Nullable Object current() { return current.get(); }
 
+        @Nullable VerticalView view() { return lastView; }
+
         /** Forgets the manager; the next frame with one queues everything again. */
-        void clear() { current = new WeakReference<>(null); }
+        void clear() {
+            current = new WeakReference<>(null);
+            lastView = null;
+            hidden.clear();
+        }
 
         <T> void stored(Object manager, T entity, Consumer<T> add) {
-            if (manager == current.get()) add.accept(entity); // otherwise the next frame queues everything for it
+            stored(manager, entity, true, add, ignored -> {});
+        }
+
+        <T> void stored(Object manager, T entity, boolean visible, Consumer<T> add, Consumer<T> remove) {
+            if (manager != current.get()) return; // otherwise the next frame queues everything for it
+            if (visible) {
+                hidden.remove(entity);
+                add.accept(entity);
+            } else {
+                hidden.add(entity);
+                remove.accept(entity);
+            }
         }
 
         /** {@code all} is only walked when the manager changed. */
         <T> void frame(@Nullable Object manager, java.util.function.Supplier<Iterable<T>> all, @Nullable Consumer<T> add) {
-            if (manager == current.get()) return;
-            current = new WeakReference<>(manager);
-            if (manager == null || add == null) return;
-            for (T entity : all.get()) add.accept(entity);
+            frame(manager, null, all, entity -> true, add, ignored -> {});
+        }
+
+        /**
+         * {@code all} is walked only when Flywheel's manager changed or the active {@link VerticalView} changed; when
+         * neither changed (including every frame without a vertical view), no cubes are walked.
+         */
+        <T> void frame(@Nullable Object manager, @Nullable VerticalView view, java.util.function.Supplier<Iterable<T>> all,
+                       Predicate<T> visible, @Nullable Consumer<T> add, @Nullable Consumer<T> remove) {
+            boolean managerChanged = manager != current.get();
+            if (managerChanged) {
+                current = new WeakReference<>(manager);
+                lastView = view;
+                hidden.clear();
+                if (manager == null || add == null) return;
+                for (T entity : all.get()) {
+                    if (view == null || visible.test(entity)) {
+                        add.accept(entity);
+                    } else {
+                        hidden.add(entity);
+                        if (remove != null) remove.accept(entity);
+                    }
+                }
+                return;
+            }
+            if (manager == null || add == null || Objects.equals(view, lastView)) return;
+            lastView = view;
+            if (view == null) {
+                if (hidden.isEmpty()) return;
+                for (T entity : all.get()) {
+                    if (hidden.remove(entity)) add.accept(entity);
+                }
+                hidden.clear();
+                return;
+            }
+            Set<Object> nextHidden = Collections.newSetFromMap(new IdentityHashMap<>());
+            for (T entity : all.get()) {
+                if (visible.test(entity)) {
+                    if (hidden.remove(entity)) add.accept(entity);
+                } else {
+                    nextHidden.add(entity);
+                    if (!hidden.contains(entity) && remove != null) remove.accept(entity);
+                }
+            }
+            hidden.clear();
+            hidden.addAll(nextHidden);
         }
     }
 }
