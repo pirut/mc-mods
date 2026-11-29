@@ -1,0 +1,256 @@
+package io.github.pirut.chunks3.client;
+
+import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.zoom.ZoomTileData;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongList;
+import java.util.ArrayList;
+import java.util.List;
+import javax.annotation.Nullable;
+
+/**
+ * The zoom patch's own store of tiles, apart from the near cubes (nothing that walks those, a Level getter, animateTick,
+ * the minimap or cave search, sees it): which tiles the aim wants, which are being made, which are drawn, and the memory
+ * they hold. No GL here; {@code M} is one cube's meshes, freed through {@link Freer}.
+ *
+ * <p>A tile is drawn ({@linkplain #active active}) only once every cube of its range has its mesh, and its halo came
+ * with its cubes, so it is never half there. A tile the aim leaves is no longer drawn but is kept, so zooming out and
+ * back draws it at once; unwanted tiles go, longest unwanted first, only when a new one needs their memory. A tile
+ * being made counts as in flight until its last mesh is in and is never asked for twice; each ask has its own revision,
+ * so a result for an ask since replaced or dropped is thrown away.
+ */
+final class ZoomTileStore<M> {
+    interface Freer<M> { void free(M mesh); }
+
+    /** One making of a tile: its revision, range and meshes so far. */
+    static final class Build<M> {
+        final long revision;
+        boolean sourced;
+        int minY, maxY;
+        List<M> meshes = List.of();
+        int left;
+        long bytes, reserved;
+        boolean water;
+        /** The tick its last mesh came in. */
+        long doneAt;
+
+        Build(long revision, long reserved) { this.revision = revision; this.reserved = reserved; }
+
+        int height() { return maxY - minY + 1; }
+    }
+
+    /** A tile: a cube column. */
+    static final class Tile<M> {
+        final long column;
+        final int cx, cz;
+        /** Drawn while wanted; null until a first making is done. */
+        @Nullable Build<M> live;
+        /** Being made; null when nothing is. */
+        @Nullable Build<M> building;
+        boolean wanted;
+        long lastWanted;
+        /** When a tile with no blocks (too tall, data pending, failed) may be asked for again. */
+        long retryAt;
+        @Nullable ZoomTileData.Status outcome;
+        /** Drawn, but to be made again (its blocks may have changed): made while the old making draws on. */
+        boolean stale;
+
+        Tile(long column) { this.column = column; cx = CubeKey.columnX(column); cz = CubeKey.columnZ(column); }
+    }
+
+    /** An ask to make: the tile and the revision its result must carry. */
+    record Ask(long column, long revision) {}
+
+    /** Ticks a tile too tall waits before it is asked for again, and one whose data is pending or that failed. */
+    static final long TALL_RETRY = 20 * 60, PENDING_RETRY = 40, FAILED_RETRY = 20 * 10;
+
+    private final Long2ObjectOpenHashMap<Tile<M>> tiles = new Long2ObjectOpenHashMap<>();
+    private final List<Tile<M>> wantedOrder = new ArrayList<>();
+    private final ZoomMemory memory;
+    private final Freer<M> freer;
+    private final int inFlightCap;
+    private final long sectionBytes, meshBytes, cap;
+    private long revisions;
+    private int inFlight;
+
+    /**
+     * {@code cap} cubes a tile is at most; each of its cubes reserves {@code sectionBytes} for each of the nine decoded
+     * cubes it is meshed from and {@code meshBytes} for its mesh until that is in.
+     */
+    ZoomTileStore(ZoomMemory memory, Freer<M> freer, int inFlightCap, int cap, long sectionBytes, long meshBytes) {
+        this.memory = memory;
+        this.freer = freer;
+        this.inFlightCap = inFlightCap;
+        this.cap = cap;
+        this.sectionBytes = sectionBytes;
+        this.meshBytes = meshBytes;
+    }
+
+    /** What a tile of {@code cubes} cubes reserves while it is made. */
+    long estimate(long cubes) { return cubes * (9 * sectionBytes + meshBytes); }
+
+    /**
+     * Sets the tiles wanted now, nearest first, and returns those to ask for: wanted ones neither drawn, nor being made,
+     * nor waiting to be asked again, while fewer than the cap are in flight and the memory has room (made, if need be,
+     * by letting unwanted tiles go).
+     */
+    List<Ask> want(LongList wanted, long now) {
+        for (Tile<M> tile : wantedOrder) tile.wanted = false;
+        wantedOrder.clear();
+        for (int i = 0; i < wanted.size(); i++) {
+            long column = wanted.getLong(i);
+            Tile<M> tile = tiles.computeIfAbsent(column, Tile::new);
+            if (tile.wanted) continue;
+            tile.wanted = true;
+            tile.lastWanted = now;
+            wantedOrder.add(tile);
+        }
+        // Unwanted tiles that hold nothing are forgotten once they may be asked for again.
+        tiles.values().removeIf(tile -> !tile.wanted && tile.live == null && tile.building == null && now >= tile.retryAt);
+        List<Ask> asks = new ArrayList<>();
+        long estimate = estimate(cap);
+        for (Tile<M> tile : wantedOrder) {
+            if (inFlight >= inFlightCap) break;
+            if (tile.live != null && !tile.stale || tile.building != null || now < tile.retryAt) continue;
+            if (!memory.fits(estimate)) evictUnwanted(estimate);
+            if (!memory.reserve(estimate)) break;
+            tile.building = new Build<>(++revisions, estimate);
+            inFlight++;
+            asks.add(new Ask(tile.column, tile.building.revision));
+        }
+        return asks;
+    }
+
+    /**
+     * A tile's source answered. True when it brought blocks for the ask still standing, to be meshed: the reservation is
+     * cut to the range that came. False for a result no longer wanted (to be dropped) or with no blocks.
+     */
+    boolean sourced(long column, long revision, ZoomTileData.Status status, int minY, int maxY, boolean water, long now) {
+        Tile<M> tile = tiles.get(column);
+        Build<M> build = tile == null ? null : tile.building;
+        if (build == null || build.revision != revision || build.sourced) return false;
+        if (status != ZoomTileData.Status.READY || maxY < minY) {
+            cancel(tile);
+            tile.outcome = status;
+            tile.retryAt = now + switch (status) {
+                case TALL -> TALL_RETRY;
+                case PENDING -> PENDING_RETRY;
+                default -> FAILED_RETRY;
+            };
+            return false;
+        }
+        build.sourced = true;
+        build.minY = minY;
+        build.maxY = maxY;
+        build.water = water;
+        build.left = build.height();
+        build.meshes = new ArrayList<>(java.util.Collections.nCopies(build.height(), null));
+        long fits = estimate(build.height());
+        if (fits < build.reserved) {
+            memory.release(build.reserved - fits);
+            build.reserved = fits;
+        }
+        tile.outcome = status;
+        return true;
+    }
+
+    /**
+     * One cube's mesh is in. True when it was the tile's last, which then draws (its earlier making, if any, freed).
+     * A mesh for an ask no longer standing is freed here, and false returned.
+     */
+    boolean meshed(long column, long revision, int cubeY, M mesh, long bytes, long now) {
+        Tile<M> tile = tiles.get(column);
+        Build<M> build = tile == null ? null : tile.building;
+        if (build == null || build.revision != revision || !build.sourced || cubeY < build.minY || cubeY > build.maxY
+                || build.meshes.get(cubeY - build.minY) != null) {
+            freer.free(mesh);
+            return false;
+        }
+        build.meshes.set(cubeY - build.minY, mesh);
+        build.bytes += bytes;
+        memory.hold(bytes);
+        if (--build.left > 0) return false;
+        memory.release(build.reserved);
+        build.reserved = 0;
+        if (tile.live != null) free(tile.live);
+        build.doneAt = now;
+        tile.live = build;
+        tile.building = null;
+        tile.stale = false;
+        inFlight--;
+        return true;
+    }
+
+    /** Has a drawn tile made again, as its blocks may have changed; it draws as it was until the new making is in. */
+    void refresh(long column) {
+        Tile<M> tile = tiles.get(column);
+        if (tile != null && tile.live != null) tile.stale = true;
+    }
+
+    /** Has every drawn tile wanted now whose making is older than {@code ticks} made again. */
+    void refreshOlder(long now, long ticks) {
+        for (Tile<M> tile : wantedOrder) if (tile.live != null && now - tile.live.doneAt >= ticks) tile.stale = true;
+    }
+
+    /** Whether a tile's ask {@code revision} still stands, so its work is worth doing. */
+    boolean stands(long column, long revision) {
+        Tile<M> tile = tiles.get(column);
+        return tile != null && tile.building != null && tile.building.revision == revision;
+    }
+
+    /** The tiles drawn now: wanted and wholly made, nearest first. */
+    List<Tile<M>> active() {
+        List<Tile<M>> out = new ArrayList<>();
+        for (Tile<M> tile : wantedOrder) if (tile.live != null) out.add(tile);
+        return out;
+    }
+
+    /** The tiles wanted now, nearest first. */
+    List<Tile<M>> wanted() { return wantedOrder; }
+
+    int inFlight() { return inFlight; }
+
+    int size() { return tiles.size(); }
+
+    @Nullable Tile<M> tile(long column) { return tiles.get(column); }
+
+    /** Lets unwanted tiles go, longest unwanted first, until {@code bytes} more fit or none is left. */
+    void evictUnwanted(long bytes) {
+        List<Tile<M>> unwanted = new ArrayList<>();
+        for (Tile<M> tile : tiles.values()) if (!tile.wanted) unwanted.add(tile);
+        unwanted.sort((a, b) -> Long.compare(a.lastWanted, b.lastWanted));
+        for (Tile<M> tile : unwanted) {
+            if (memory.fits(bytes)) return;
+            drop(tile);
+        }
+    }
+
+    /** Lets every tile go. */
+    void clear() {
+        for (Tile<M> tile : new ArrayList<>(tiles.values())) drop(tile);
+        wantedOrder.clear();
+    }
+
+    private void drop(Tile<M> tile) {
+        cancel(tile);
+        if (tile.live != null) free(tile.live);
+        tile.live = null;
+        tiles.remove(tile.column);
+    }
+
+    private void cancel(Tile<M> tile) {
+        Build<M> build = tile.building;
+        if (build == null) return;
+        memory.release(build.reserved);
+        free(build);
+        tile.building = null;
+        inFlight--;
+    }
+
+    private void free(Build<M> build) {
+        for (M mesh : build.meshes) if (mesh != null) freer.free(mesh);
+        memory.free(build.bytes);
+        build.bytes = 0;
+        build.meshes = List.of();
+    }
+}

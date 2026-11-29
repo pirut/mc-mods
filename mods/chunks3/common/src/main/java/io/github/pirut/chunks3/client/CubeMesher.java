@@ -129,6 +129,12 @@ final class CubeMesher {
         return built;
     }
 
+    /**
+     * A cube's meshes with their vertices kept from the cube's own corner, never moved into a shared region's buffers
+     * (see {@link CubeRegions}): for meshes drawn on their own, the zoom patch's ({@link ZoomPatch}).
+     */
+    static Built buildLocal(Snapshot s) { return build(s, WORK.get(), FLAGS); }
+
     private static Built build(Snapshot s, Work work, Mode mode) {
         if (mode.skipInterior && s.blockEntities.isEmpty() && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
             INTERIOR_SKIPPED.increment();
