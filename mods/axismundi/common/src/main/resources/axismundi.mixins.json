@@ -41,7 +41,19 @@
     "rules.AxisVoidDamageMixin",
     "rules.AxisWaterEvaporationMixin",
     "rules.AxisWeatherMixin",
-    "rules.AxisWetSpongeMixin"
+    "rules.AxisWetSpongeMixin",
+    "AxisBandRespawnMixin",
+    "AxisBandTransferMixin",
+    "AxisCreditsRespawnMixin",
+    "AxisEndGatewayMixin",
+    "AxisEndPortalMixin",
+    "AxisNetherPortalMixin",
+    "AxisPortalServerMixin",
+    "AxisPortalShapeMixin",
+    "AxisSourceGuardMixin",
+    "AxisSourceGuardPlayerMixin",
+    "EndGatewayAccess",
+    "PortalShapeAccess"
   ],
   "client": [
     "client.AxisClientLevelMixin",

@@ -407,6 +407,9 @@ class AxisCoreIntegrationTest {
             try {
                 player = onServerGet(server, () -> server.getPlayerList().respawn(pTall, false, Entity.RemovalReason.KILLED));
                 ServerPlayer landed = player;
+                // If the spawn's cubes unloaded meanwhile, AxisRespawn holds the player and arriveWhenReady lands them:
+                // check the landing, not the hold (a cancelled handoff stays at the hold and still fails below).
+                waitUntil(server, () -> !AxisRespawn.hasActiveHandoff(landed), 120_000, "S7: the respawn handoff to land");
                 onServer(server, () -> {
                     BlockPos feet = landed.blockPosition();
                     BlockPos below = feet.below();
