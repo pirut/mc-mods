@@ -54,6 +54,16 @@ abstract class AxisFogMixin {
         return new Vec3(c[0], c[1], c[2]);
     }
 
+    /** The sunrise tint fades out toward the End, which has none, so dawn and dusk fog don't jump at Y 640. */
+    @WrapOperation(method = "setupColor", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/DimensionSpecialEffects;getSunriseColor(FF)[F"))
+    private static float[] axismundi$sunriseTowardEnd(DimensionSpecialEffects effects, float timeOfDay, float partialTick,
+            Operation<float[]> original, @Local(argsOnly = true) Camera camera, @Local(argsOnly = true) ClientLevel level) {
+        float[] tint = original.call(effects, timeOfDay, partialTick);
+        if (!AxisWorlds.isAxisWorld(level)) return tint;
+        return AxisAtmosphere.sunriseTint(tint, camera.getPosition().y);
+    }
+
     @ModifyArg(method = "setupFog", at = @At(value = "INVOKE",
             target = "Lcom/mojang/blaze3d/systems/RenderSystem;setShaderFogStart(F)V"))
     private static float axismundi$fogStartByBand(float start, @Local(argsOnly = true) Camera camera,

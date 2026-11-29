@@ -198,4 +198,32 @@ class AxisAtmosphereTest {
         assertEquals((0.28F + 1.0F) / 2.0F, half[1], 1.0E-5F);
         assertArrayEquals(new float[]{1.0F, 0.5F, 0.5F}, AxisAtmosphere.nightVision(new float[]{1.0F, 0.5F, 0.5F}, 1.0F), 1.0E-6F);
     }
+
+    /** Vanilla FogRenderer.setupColor's sunrise step on one channel. */
+    private static double withSunrise(double fog, float[] tint, int channel, float lookFactor) {
+        if (tint == null) return fog;
+        float f = lookFactor * tint[3];
+        return fog * (1.0F - f) + tint[channel] * f;
+    }
+
+    @Test
+    void dawnFogIsContinuousAcrossTheEndFloor() {
+        float[] sunrise = {0.9F, 0.45F, 0.2F, 0.8F}; // an Overworld sunrise tint
+        double[] ow = {0.75, 0.85, 1.0};
+        double[] end = {0.09, 0.07, 0.09};
+        for (float look : new float[]{0.3F, 1.0F}) {
+            // Just below Y 640: Overworld look with the faded tint. At Y 640: End look, no tint (null).
+            double[] below = AxisAtmosphere.fogBlend(ow, end, 639.999);
+            float[] belowTint = AxisAtmosphere.sunriseTint(sunrise, 639.999);
+            double[] at = AxisAtmosphere.fogBlend(end, ow, 640.0);
+            for (int c = 0; c < 3; c++) {
+                assertEquals(withSunrise(at[c], null, c, look), withSunrise(below[c], belowTint, c, look), 1.0E-3,
+                        "channel " + c + " at look " + look);
+            }
+        }
+        assertSame(sunrise, AxisAtmosphere.sunriseTint(sunrise, 64), "full tint in the Overworld band");
+        assertNull(AxisAtmosphere.sunriseTint(null, 480));
+        assertEquals(0.8F * (1.0F - AxisAtmosphere.endWeight(480)), AxisAtmosphere.sunriseTint(sunrise, 480)[3], 1.0E-6F);
+        assertEquals(0.8F, sunrise[3], 0.0F, "vanilla's shared array untouched");
+    }
 }

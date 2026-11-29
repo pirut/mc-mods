@@ -41,7 +41,8 @@ abstract class AxisRainRenderMixin {
             target = "Lnet/minecraft/world/level/Level;getBiome(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;"))
     private Holder<Biome> axismundi$rainBiomeInColumn(Level reader, BlockPos pos, Operation<Holder<Biome>> original) {
         if (!AxisClientLook.active(level)) return original.call(reader, pos);
-        int y = Math.max(AxisBands.OVERWORLD_MIN_Y, Math.min(AxisBands.OVERWORLD_MAX_Y, pos.getY()));
+        // Two blocks inside the band, so biome zoom's candidate quart layers both stay in the Overworld.
+        int y = Math.max(AxisBands.OVERWORLD_MIN_Y + 2, Math.min(AxisBands.OVERWORLD_MAX_Y - 2, pos.getY()));
         return original.call(reader, y == pos.getY() ? pos : new BlockPos(pos.getX(), y, pos.getZ()));
     }
 

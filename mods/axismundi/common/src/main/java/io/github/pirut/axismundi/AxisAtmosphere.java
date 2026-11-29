@@ -88,6 +88,18 @@ public final class AxisAtmosphere {
         return new double[]{local[0] + (far[0] - local[0]) * w, local[1] + (far[1] - local[1]) * w, local[2] + (far[2] - local[2]) * w};
     }
 
+    /**
+     * The Overworld look's sunrise tint on the fog, faded out through the upper transition: the End look has
+     * none ({@code EndEffects.getSunriseColor} is null), so at Y 640 the tint must already be gone. Returns a
+     * new array (vanilla's is shared) or the input when nothing changes.
+     */
+    public static float[] sunriseTint(float[] tint, double y) {
+        if (tint == null || look(y) != Look.OVERWORLD) return tint;
+        float keep = 1.0F - endWeight(y);
+        if (keep >= 1.0F) return tint;
+        return new float[]{tint[0], tint[1], tint[2], tint[3] * keep};
+    }
+
     /** Vanilla's thick-fog start for a foggy dimension (the Nether). */
     public static float netherFogStart(float renderDistance) {
         return renderDistance * 0.05F;
