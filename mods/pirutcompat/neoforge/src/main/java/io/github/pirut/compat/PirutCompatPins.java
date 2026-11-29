@@ -77,6 +77,7 @@ public final class PirutCompatPins {
         Map.entry("WorldEditStateMapMixin", "7.3.8+6939-7d32b45"),
         Map.entry("RadarCompassReequipMixin", "5.1.2-1.21.1"),
         Map.entry("EmfFarPositionMixin", "3.3.12"),
-        Map.entry("NeruinaConditionalRunnableMixin", "3.3.5")
+        Map.entry("NeruinaConditionalRunnableMixin", "3.3.5"),
+        Map.entry("QuarkTotemOfHoldingMixin", "4.1-488")
     );
 }

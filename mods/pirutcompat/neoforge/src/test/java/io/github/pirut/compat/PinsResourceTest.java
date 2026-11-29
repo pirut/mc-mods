@@ -2,12 +2,17 @@ package io.github.pirut.compat;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Reader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.TreeMap;
@@ -29,13 +34,40 @@ class PinsResourceTest {
                 "mixins for " + modId + " are pinned to two versions: " + other + " and " + version);
         });
 
-        Map<String, String> actual = new TreeMap<>();
+        Map<String, String> actual;
         try (InputStream in = getClass().getResourceAsStream("/pirutcompat-pins.json")) {
             assertNotNull(in, "pirutcompat-pins.json is missing from the jar's resources");
-            JsonObject json = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
-            json.entrySet().forEach(e -> actual.put(e.getKey(), e.getValue().getAsString()));
+            actual = readPins(new InputStreamReader(in, StandardCharsets.UTF_8));
         }
 
         assertEquals(expected, actual, "pirutcompat-pins.json is out of date with PirutCompatPins.PINNED_VERSIONS");
+    }
+
+    @Test
+    void duplicateKeysAreRejected() {
+        IOException e = assertThrows(IOException.class,
+            () -> readPins(new StringReader("{\"quark\": \"1\", \"quark\": \"2\"}")));
+        assertTrue(e.getMessage().contains("quark"), e.getMessage());
+    }
+
+    /** A flat object of string values. Gson's tree parser keeps the last of two equal keys, so read it by hand. */
+    private static Map<String, String> readPins(Reader source) throws IOException {
+        Map<String, String> pins = new TreeMap<>();
+        try (JsonReader reader = new JsonReader(source)) {
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String key = reader.nextName();
+                if (reader.peek() != JsonToken.STRING) {
+                    throw new IOException("pin for " + key + " is not a string");
+                }
+                String previous = pins.put(key, reader.nextString());
+                if (previous != null) {
+                    throw new IOException("duplicate key " + key + " in pirutcompat-pins.json");
+                }
+            }
+            reader.endObject();
+            assertNull(reader.peek() == JsonToken.END_DOCUMENT ? null : reader.peek(), "trailing data after pins");
+        }
+        return pins;
     }
 }
