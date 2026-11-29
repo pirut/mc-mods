@@ -427,6 +427,7 @@ abstract class Harness {
             float pt = mc.getTimer().getGameTimeDeltaPartialTick(true);
             Vec3 sky = mc.level.getSkyColor(cam, pt);
             a.addProperty("cameraY", Math.round(cam.y * 100) / 100.0);
+            a.addProperty("feetY", Math.round(mc.player.getY() * 100) / 100.0);
             a.addProperty("band", AxisBands.ofY((int) Math.floor(cam.y)).name());
             a.addProperty("dayTime", mc.level.getDayTime() % 24000);
             a.add("skyColor", Report.json(new double[]{sky.x, sky.y, sky.z}));

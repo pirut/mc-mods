@@ -70,8 +70,6 @@ final class Scenario extends Harness implements Runnable {
     static final double COLOUR_STEP = 0.06;
     /** Sky-region luma change allowed per 2-block step. */
     static final double LUMA_STEP = 0.08;
-    /** Relative fog-distance change allowed per 2-block step. */
-    static final double FOG_DISTANCE_STEP = 0.10;
 
     private final long deadline;
     private String folder;
@@ -240,9 +238,27 @@ final class Scenario extends Harness implements Runnable {
         report.meta("worldFolder", folder);
         type.result(dim.equals(AxisWorlds.WORLD_ID.toString()), "picked '" + chosen + "', loaded in " + (System.currentTimeMillis() - start) / 1000 + " s into " + dim);
 
-        // The player falls to the ground in creative; wait for it to land.
+        // The player falls to the ground in creative; wait for it to land, then follow the client and server
+        // positions until they agree and the player stands clear of blocks (or 60 s pass).
         long landed = waitFor("player on the ground", 120_000, () -> client(() -> mc.player.onGround()));
         spawnCheck.put("landedMs", landed);
+        List<String> timeline = new ArrayList<>();
+        long settledAt = -1, t0 = System.currentTimeMillis();
+        int insideSamples = 0;
+        for (int i = 0; i < 60; i++) {
+            Vec3 cp = clientPos();
+            Object[] sp = server(() -> new Object[]{player().position(), axis().noCollision(player())});
+            Vec3 spos = (Vec3) sp[0];
+            boolean clear = (boolean) sp[1];
+            if (!clear) insideSamples++;
+            timeline.add((System.currentTimeMillis() - t0) / 1000 + "s client " + f(cp.y) + " server " + f(spos.x) + " " + f(spos.y) + " " + f(spos.z) + " clear=" + clear);
+            if (clear && cp.distanceTo(spos) < 0.5) {
+                settledAt = System.currentTimeMillis() - t0;
+                break;
+            }
+            sleep(1000);
+        }
+        spawnCheck.put("positionTimeline", timeline).put("serverInsideBlocksSamples", insideSamples).put("agreedAndClearAfterMs", settledAt);
         Map<String, Object> facts = server(() -> {
             ServerPlayer p = player();
             Map<String, Object> m = new LinkedHashMap<>();
@@ -266,7 +282,9 @@ final class Scenario extends Harness implements Runnable {
                 && Boolean.TRUE.equals(facts.get("belowSolid")) && landed >= 0;
         spawnCheck.put("render", waitRendered(RH, RV, STATION_TIMEOUT));
         around(spawnCheck, "1.1-spawn", 10, 0, 90, 180, 270);
-        spawnCheck.result(ok, "spawned at " + facts.get("pos") + " (" + facts.get("band") + "), standing on " + facts.get("blockBelow"));
+        spawnCheck.result(ok, "spawned at " + facts.get("pos") + " (" + facts.get("band") + "), standing on " + facts.get("blockBelow")
+                + (insideSamples > 0 ? "; the server had the player inside blocks for " + insideSamples + " s after landing" : "")
+                + (settledAt < 0 ? "; client and server positions never agreed with the player clear of blocks within 60 s" : ""));
     }
 
     private void setup() throws Exception {
@@ -535,6 +553,9 @@ final class Scenario extends Harness implements Runnable {
         JsonArray rows = new JsonArray();
         double[] prevFog = null, prevSky = null;
         double prevLuma = -1, prevEnd = -1;
+        List<Double> endSteps = new ArrayList<>();
+        List<String> endStepAt = new ArrayList<>();
+        double endMin = Double.MAX_VALUE, endMax = -Double.MAX_VALUE;
         double maxFog = 0, maxSky = 0, maxLuma = 0, maxEnd = 0;
         String atFog = "", atSky = "", atLuma = "", atEnd = "";
         int step = fromY < toY ? 2 : -2;
@@ -564,17 +585,28 @@ final class Scenario extends Harness implements Runnable {
                 double d = Math.abs(stats[1] - prevLuma);
                 if (d > maxLuma) { maxLuma = d; atLuma = (y - step) + "->" + y; }
             }
+            if (end > 0) { endMin = Math.min(endMin, end); endMax = Math.max(endMax, end); }
             if (prevEnd > 0 && end > 0) {
-                double d = Math.abs(end - prevEnd) / Math.max(prevEnd, end);
-                if (d > maxEnd) { maxEnd = d; atEnd = (y - step) + "->" + y; }
+                endSteps.add(Math.abs(end - prevEnd));
+                endStepAt.add((y - step) + "->" + y);
             }
             prevFog = fog;
             prevSky = sky;
             prevLuma = stats[1];
             prevEnd = end;
         }
+        // Fog distance: a pop is one step more than twice both of its neighbours and more than 5% of the sweep's
+        // range. A smoothstep fade changes gradually, so neighbouring steps stay within a small factor of each other.
+        double range = Math.max(1e-6, endMax - endMin);
+        for (int i = 0; i < endSteps.size(); i++) {
+            double d = endSteps.get(i);
+            double before = i > 0 ? endSteps.get(i - 1) : 0, after = i + 1 < endSteps.size() ? endSteps.get(i + 1) : 0;
+            double pop = d / range;
+            if (d > 2 * Math.max(before, after) && pop > 0.05 && pop > maxEnd) { maxEnd = pop; atEnd = endStepAt.get(i); }
+        }
         JsonObject o = new JsonObject();
         o.addProperty("label", label);
+        o.addProperty("fogEndRange", (endMin == Double.MAX_VALUE ? "n/a" : f(endMin) + ".." + f(endMax)));
         o.addProperty("maxFogColourStep", maxFog);
         o.addProperty("maxFogColourStepAt", atFog);
         o.addProperty("maxSkyColourStep", maxSky);
@@ -583,7 +615,7 @@ final class Scenario extends Harness implements Runnable {
         o.addProperty("maxSkyLumaStepAt", atLuma);
         o.addProperty("maxFogEndRelStep", maxEnd);
         o.addProperty("maxFogEndRelStepAt", atEnd);
-        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && maxLuma <= LUMA_STEP && maxEnd <= FOG_DISTANCE_STEP);
+        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && maxLuma <= LUMA_STEP && maxEnd == 0);
         o.add("rows", rows);
         return o;
     }
@@ -657,7 +689,8 @@ final class Scenario extends Harness implements Runnable {
         seam.result(s.get("continuous").getAsBoolean(), "max per-2-block step: fog colour " + f(s.get("maxFogColourStep").getAsDouble())
                 + " at " + s.get("maxFogColourStepAt").getAsString() + ", sky colour " + f(s.get("maxSkyColourStep").getAsDouble())
                 + ", sky luma " + f(s.get("maxSkyLumaStep").getAsDouble()) + " at " + s.get("maxSkyLumaStepAt").getAsString()
-                + ", fog end " + f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "%");
+                + ", fog end pops " + (s.get("maxFogEndRelStep").getAsDouble() == 0 ? "none" : f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "% of range at " + s.get("maxFogEndRelStepAt").getAsString())
+                + " (fog end " + s.get("fogEndRange").getAsString() + ")");
         cmd("gamemode creative");
         setFlying(true);
     }
@@ -706,36 +739,54 @@ final class Scenario extends Harness implements Runnable {
 
     // ---- 4.6 rules ---------------------------------------------------------------------------------------------------
 
-    /** Clears an air pocket with an obsidian floor; returns the floor-top (first air) position at its centre. */
-    private BlockPos pocket(int x, int y, int z) throws Exception {
-        ready(x, y, z, 1, 1, STATION_TIMEOUT);
-        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", x - 9, y, z - 9, x + 9, y + 4, z + 9));
-        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:obsidian", x - 9, y - 1, z - 9, x + 9, y - 1, z + 9));
+    /**
+     * Stands the player at a rule site, then clears an air pocket with an obsidian floor there; the floor-top (first
+     * air) position at its centre. The player stays, so the cubes stay loaded and ticking while the tests run.
+     */
+    private BlockPos site(String label, int x, int y, int z, Report.Check... checks) throws Exception {
+        setFlying(true);
+        go("4.6 " + label, x + 0.5, y + 2, z + 7.5, 180, 30, true, 1, 1, STATION_TIMEOUT);
+        List<String> out = new ArrayList<>();
+        out.addAll(cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", x - 9, y, z - 9, x + 9, y + 4, z + 9)));
+        out.addAll(cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:obsidian", x - 9, y - 1, z - 9, x + 9, y - 1, z + 9)));
+        for (Report.Check c : checks) c.put("site." + label, x + " " + y + " " + z + " " + out);
+        report.meta("ruleSite." + label, x + " " + y + " " + z);
         return new BlockPos(x, y, z);
     }
 
-    private int lavaReach(BlockPos source) throws Exception {
-        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:lava", source.getX(), source.getY(), source.getZ()));
+    /** Places a lava source on the pocket floor, waits 240 ticks, and measures how far it spread on the floor. */
+    private Map<String, Object> lavaReach(BlockPos source) throws Exception {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("before", block(source).toString());
+        m.put("setblock", cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:lava", source.getX(), source.getY(), source.getZ())));
         ticks(240);
-        int reach = server(() -> {
-            int r = 0;
+        int[] r = server(() -> {
+            int reach = 0, blocks = 0;
             for (BlockPos q : BlockPos.betweenClosed(source.offset(-9, 0, -9), source.offset(9, 0, 9))) {
-                if (axis().getFluidState(q).is(net.minecraft.tags.FluidTags.LAVA)) r = Math.max(r, Math.max(Math.abs(q.getX() - source.getX()), Math.abs(q.getZ() - source.getZ())));
+                if (axis().getFluidState(q).is(net.minecraft.tags.FluidTags.LAVA)) {
+                    blocks++;
+                    reach = Math.max(reach, Math.max(Math.abs(q.getX() - source.getX()), Math.abs(q.getZ() - source.getZ())));
+                }
             }
-            return r;
+            return new int[]{reach, blocks};
         });
+        m.put("reach", r[0]);
+        m.put("lavaBlocksOnFloor", r[1]);
         cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air replace minecraft:lava", source.getX() - 9, source.getY(), source.getZ() - 9, source.getX() + 9, source.getY() + 1, source.getZ() + 9));
-        return reach;
+        return m;
     }
 
     private Map<String, Object> waterAt(BlockPos pos) throws Exception {
         Map<String, Object> m = new LinkedHashMap<>();
+        BlockState before = block(pos);
+        m.put("before", before.toString());
+        m.put("targetWasAir", before.isAir());
         m.put("placedReturned", server(() -> ((BucketItem) Items.WATER_BUCKET).emptyContents(player(), axis(), pos, null, new ItemStack(Items.WATER_BUCKET))));
         ticks(2);
         BlockState s = block(pos);
         m.put("blockAfter", s.toString());
         m.put("water", !s.getFluidState().isEmpty());
-        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:air", pos.getX(), pos.getY(), pos.getZ()));
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air replace minecraft:water", pos.getX() - 8, pos.getY(), pos.getZ() - 8, pos.getX() + 8, pos.getY(), pos.getZ() + 8));
         return m;
     }
 
@@ -743,8 +794,14 @@ final class Scenario extends Harness implements Runnable {
     private Map<String, Object> bedAt(BlockPos head) throws Exception {
         Map<String, Object> m = new LinkedHashMap<>();
         BlockPos foot = head.south();
-        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:red_bed[facing=north,part=foot]", foot.getX(), foot.getY(), foot.getZ()));
-        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:red_bed[facing=north,part=head]", head.getX(), head.getY(), head.getZ()));
+        m.put("place", cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:red_bed[facing=north,part=foot]", foot.getX(), foot.getY(), foot.getZ()))
+                + " " + cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:red_bed[facing=north,part=head]", head.getX(), head.getY(), head.getZ())));
+        BlockState placed = block(head);
+        m.put("placed", placed.toString());
+        if (!placed.is(net.minecraft.tags.BlockTags.BEDS)) {
+            m.put("error", "the bed was not placed");
+            return m;
+        }
         tp(head.getX() + 1.5, head.getY(), head.getZ() + 0.5, 90, 30);
         BlockPos respawnBefore = server(() -> player().getRespawnPosition());
         m.put("use", server(() -> axis().getBlockState(head).useWithoutItem(axis(), player(),
@@ -764,7 +821,13 @@ final class Scenario extends Harness implements Runnable {
 
     private Map<String, Object> anchorAt(BlockPos pos) throws Exception {
         Map<String, Object> m = new LinkedHashMap<>();
-        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:respawn_anchor[charges=4]", pos.getX(), pos.getY(), pos.getZ()));
+        m.put("place", cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:respawn_anchor[charges=4]", pos.getX(), pos.getY(), pos.getZ())));
+        BlockState placed = block(pos);
+        m.put("placed", placed.toString());
+        if (!placed.is(Blocks.RESPAWN_ANCHOR)) {
+            m.put("error", "the anchor was not placed");
+            return m;
+        }
         tp(pos.getX() + 1.5, pos.getY(), pos.getZ() + 0.5, 90, 30);
         m.put("use", server(() -> axis().getBlockState(pos).useWithoutItem(axis(), player(),
                 new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false)).toString()));
@@ -782,100 +845,105 @@ final class Scenario extends Harness implements Runnable {
         server(() -> { player().setRespawnPosition(axis().dimension(), null, 0, false, false); return null; });
     }
 
+    private static boolean yes(Map<String, Object> m, String key) {
+        return Boolean.TRUE.equals(m.get(key));
+    }
+
+    /** Summons a piglin in the pocket, stays beside it 360 ticks (vanilla converts after 300), returns its type then. */
+    private String piglinAfter(BlockPos at) throws Exception {
+        UUID id = summon(EntityType.PIGLIN, at.offset(0, 0, -4));
+        ticks(360);
+        String type = entityType(id, at);
+        cmd(String.format(Locale.ROOT, "kill @e[type=minecraft:piglin,distance=..30]"));
+        cmd(String.format(Locale.ROOT, "kill @e[type=minecraft:zombified_piglin,distance=..30]"));
+        return type;
+    }
+
     private void rules() throws Exception {
         Report.Check water = report.check("4.6-water", "Water evaporates in the Nether band (and not in the Overworld)");
         Report.Check lava = report.check("4.6-lava", "Lava flows fast and far in the Nether band");
-        Report.Check beds = report.check("4.6-beds", "Beds explode in the Nether and End bands and work in the Overworld");
+        Report.Check beds = report.check("4.6-beds", "Beds explode in the Nether and End bands and work in the Overworld and transitions");
         Report.Check anchor = report.check("4.6-anchor", "Respawn anchors work only in the Nether band");
         Report.Check piglins = report.check("4.6-piglins", "Piglins zombify outside the Nether band");
         Report.Check respawns = report.check("6.2-bed-anchor-respawn", "Respawn works at an Overworld bed and at a charged Nether anchor");
-        setFlying(true);
+        Report.Check[] all = {water, lava, beds, anchor, piglins, respawns};
         int x = spawn.getX() + 40, z = spawn.getZ();
-        BlockPos nether = pocket(x, -330, z);
-        BlockPos over = pocket(x, 250, z);
-        BlockPos lower = pocket(x, -150, z);
-        BlockPos endSite = pocket(x + 300, 700, z);
-        for (BlockPos p : new BlockPos[]{nether, over, lower, endSite}) report.meta("ruleSite." + AxisBands.ofY(p.getY()).name(), p.toShortString());
-
-        tp(nether.getX() + 0.5, nether.getY(), nether.getZ() + 4.5, 180, 30);
-        Map<String, Object> wn = waterAt(nether.offset(3, 0, 3));
-        tp(over.getX() + 0.5, over.getY(), over.getZ() + 4.5, 180, 30);
-        Map<String, Object> wo = waterAt(over.offset(3, 0, 3));
-        water.put("nether", wn).put("overworld", wo);
-        water.result(!Boolean.TRUE.equals(wn.get("water")) && Boolean.TRUE.equals(wo.get("water")),
-                "Nether band: " + wn.get("blockAfter") + "; Overworld band: " + wo.get("blockAfter"));
-
-        tp(nether.getX() + 0.5, nether.getY() + 2, nether.getZ() + 8.5, 180, 40);
-        int ln = lavaReach(nether.offset(-4, 0, -4));
-        tp(over.getX() + 0.5, over.getY() + 2, over.getZ() + 8.5, 180, 40);
-        int lo = lavaReach(over.offset(-4, 0, -4));
-        lava.put("netherReachBlocks", ln).put("overworldReachBlocks", lo).put("waitedTicks", 240);
-        lava.result(ln > lo && ln >= 6, "lava spread " + ln + " blocks in the Nether band vs " + lo + " in the Overworld band after 240 ticks");
-
-        Map<String, Object> bn = bedAt(nether.offset(-3, 0, 3));
-        Map<String, Object> be = bedAt(endSite.offset(-3, 0, 3));
         clearRespawn();
-        Map<String, Object> bo = bedAt(over.offset(-3, 0, 3));
-        beds.put("nether", bn).put("end", be).put("overworld", bo);
-        boolean bedsOk = Boolean.TRUE.equals(bn.get("exploded")) && Boolean.TRUE.equals(be.get("exploded"))
-                && !Boolean.TRUE.equals(bo.get("exploded")) && Boolean.TRUE.equals(bo.get("setSpawn"));
-        beds.result(bedsOk, "Nether exploded=" + bn.get("exploded") + ", End exploded=" + be.get("exploded")
-                + ", Overworld exploded=" + bo.get("exploded") + " setSpawn=" + bo.get("setSpawn"));
 
-        // 6.2: respawn at the Overworld bed.
+        // Overworld band, high in the air above the terrain.
+        BlockPos over = site("overworld", x, 250, z, all);
+        Map<String, Object> wo = waterAt(over.offset(3, 0, 3));
+        Map<String, Object> lo = lavaReach(over.offset(-4, 0, -4));
+        Map<String, Object> bo = bedAt(over.offset(-3, 0, 3));
         Map<String, Object> atBed = new LinkedHashMap<>();
-        if (Boolean.TRUE.equals(bo.get("setSpawn"))) {
-            tp(spawn.getX() + 0.5, spawn.getY() + 1, spawn.getZ() + 0.5, 0, 0);
+        if (yes(bo, "setSpawn")) {
+            tp(spawn.getX() + 0.5, spawn.getY() + 2, spawn.getZ() + 0.5, 0, 0);
             atBed = die();
             Vec3 p = serverPos();
-            BlockPos bed = over.offset(-3, 0, 3);
-            atBed.put("distanceFromBed", Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(bed))));
+            atBed.put("distanceFromBed", Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(over.offset(-3, 0, 3)))));
+            site("overworld", x, 250, z);
         }
-
-        Map<String, Object> an = anchorAt(nether.offset(5, 0, -3));
+        clearRespawn();
         Map<String, Object> ao = anchorAt(over.offset(5, 0, -3));
-        Map<String, Object> al = anchorAt(lower.offset(5, 0, -3));
-        anchor.put("nether", an).put("overworld", ao).put("lowerTransition", al);
-        // The Overworld anchor exploding must not have stolen the spawn; re-arm the Nether one for 6.2.
-        Map<String, Object> an2 = anchorAt(nether.offset(5, 0, -6));
-        anchor.put("netherForRespawn", an2);
-        anchor.result(Boolean.TRUE.equals(an.get("setSpawn")) && !Boolean.TRUE.equals(an.get("exploded"))
-                        && Boolean.TRUE.equals(ao.get("exploded")) && Boolean.TRUE.equals(al.get("exploded")),
-                "Nether setSpawn=" + an.get("setSpawn") + " exploded=" + an.get("exploded") + "; Overworld exploded=" + ao.get("exploded")
-                        + "; lower transition exploded=" + al.get("exploded"));
+        String po = piglinAfter(over);
 
+        // Lower transition band.
+        BlockPos lower = site("lower-transition", x, -150, z, all);
+        Map<String, Object> bl = bedAt(lower.offset(-3, 0, 3));
+        clearRespawn();
+        Map<String, Object> al = anchorAt(lower.offset(5, 0, -3));
+
+        // Nether band.
+        BlockPos nether = site("nether", x, -330, z, all);
+        Map<String, Object> wn = waterAt(nether.offset(3, 0, 3));
+        Map<String, Object> ln = lavaReach(nether.offset(-4, 0, -4));
+        Map<String, Object> bn = bedAt(nether.offset(-3, 0, 3));
+        Map<String, Object> an = anchorAt(nether.offset(5, 0, -3));
         Map<String, Object> atAnchor = new LinkedHashMap<>();
-        if (Boolean.TRUE.equals(an2.get("setSpawn"))) {
-            tp(spawn.getX() + 0.5, spawn.getY() + 1, spawn.getZ() + 0.5, 0, 0);
+        if (yes(an, "setSpawn")) {
+            tp(spawn.getX() + 0.5, spawn.getY() + 2, spawn.getZ() + 0.5, 0, 0);
             atAnchor = die();
             Vec3 p = serverPos();
-            BlockPos a = nether.offset(5, 0, -6);
-            atAnchor.put("distanceFromAnchor", Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(a))));
-            atAnchor.put("anchorAfter", block(a).toString());
+            atAnchor.put("distanceFromAnchor", Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(nether.offset(5, 0, -3)))));
+            atAnchor.put("anchorAfter", block(nether.offset(5, 0, -3)).toString());
+            site("nether", x, -330, z);
         }
-        respawns.put("bed", atBed).put("anchor", atAnchor);
-        double dBed = atBed.containsKey("distanceFromBed") ? (double) atBed.get("distanceFromBed") : 1e9;
-        double dAnchor = atAnchor.containsKey("distanceFromAnchor") ? (double) atAnchor.get("distanceFromAnchor") : 1e9;
-        respawns.result(dBed <= 3 && dAnchor <= 3 && Boolean.TRUE.equals(atBed.get("noCollision")) && Boolean.TRUE.equals(atAnchor.get("noCollision")),
-                "respawned " + f(dBed) + " blocks from the bed and " + f(dAnchor) + " from the anchor");
+        clearRespawn();
+        String pn = piglinAfter(nether);
+
+        // End band, out in the void off the main island.
+        BlockPos end = site("end", x + 300, 700, z, all);
+        Map<String, Object> be = bedAt(end.offset(-3, 0, 3));
+        clearRespawn();
+        Map<String, Object> ae = anchorAt(end.offset(5, 0, -3));
         clearRespawn();
 
-        // Piglins: one in the Overworld band, one in the Nether band, 20 s (vanilla converts after 300 ticks).
-        // Each one with the player beside it, so its cube keeps ticking.
-        setFlying(true);
-        tp(over.getX() + 0.5, over.getY() + 1, over.getZ() + 6.5, 180, 20);
-        UUID po = summon(EntityType.PIGLIN, over.offset(0, 0, -4));
-        ticks(360);
-        String overType = entityType(po, over);
-        tp(nether.getX() + 0.5, nether.getY() + 1, nether.getZ() + 6.5, 180, 20);
-        UUID pn = summon(EntityType.PIGLIN, nether.offset(0, 0, -4));
-        ticks(360);
-        String netherType = entityType(pn, nether);
-        piglins.put("overworldPiglinAfter360Ticks", overType).put("netherPiglinAfter360Ticks", netherType);
-        piglins.result(!"minecraft:piglin".equals(overType) && "minecraft:piglin".equals(netherType),
-                "Overworld band piglin became " + overType + "; Nether band piglin is " + netherType);
-        cmd("kill @e[type=minecraft:zombified_piglin]");
-        cmd("kill @e[type=minecraft:piglin]");
+        water.put("nether", wn).put("overworld", wo);
+        water.result(yes(wn, "targetWasAir") && !yes(wn, "water") && yes(wo, "water"),
+                "Nether band: " + wn.get("before") + " -> " + wn.get("blockAfter") + "; Overworld band: " + wo.get("before") + " -> " + wo.get("blockAfter"));
+        lava.put("nether", ln).put("overworld", lo).put("waitedTicks", 240);
+        int rn = (int) ln.getOrDefault("reach", 0), ro = (int) lo.getOrDefault("reach", 0);
+        lava.result(rn > ro && rn >= 6, "lava spread " + rn + " blocks in the Nether band vs " + ro + " in the Overworld band after 240 ticks");
+        beds.put("nether", bn).put("end", be).put("overworld", bo).put("lowerTransition", bl);
+        beds.result(yes(bn, "exploded") && yes(be, "exploded") && !yes(bo, "exploded") && yes(bo, "setSpawn") && !yes(bl, "exploded") && yes(bl, "setSpawn"),
+                "Nether exploded=" + bn.get("exploded") + ", End exploded=" + be.get("exploded") + ", Overworld exploded=" + bo.get("exploded")
+                        + " setSpawn=" + bo.get("setSpawn") + ", lower transition exploded=" + bl.get("exploded") + " setSpawn=" + bl.get("setSpawn"));
+        anchor.put("nether", an).put("overworld", ao).put("lowerTransition", al).put("end", ae);
+        anchor.result(yes(an, "setSpawn") && !yes(an, "exploded") && yes(ao, "exploded") && yes(al, "exploded") && yes(ae, "exploded"),
+                "Nether setSpawn=" + an.get("setSpawn") + " exploded=" + an.get("exploded") + "; Overworld exploded=" + ao.get("exploded")
+                        + "; lower transition exploded=" + al.get("exploded") + "; End exploded=" + ae.get("exploded"));
+        respawns.put("bed", atBed).put("anchor", atAnchor);
+        double dBed = atBed.containsKey("distanceFromBed") ? (double) atBed.get("distanceFromBed") : -1;
+        double dAnchor = atAnchor.containsKey("distanceFromAnchor") ? (double) atAnchor.get("distanceFromAnchor") : -1;
+        if (dBed < 0 || dAnchor < 0) {
+            respawns.status(Report.INCONCLUSIVE, "not tried: " + (dBed < 0 ? "the bed did not set a spawn " : "") + (dAnchor < 0 ? "the anchor did not set a spawn" : ""));
+        } else {
+            respawns.result(dBed <= 3 && dAnchor <= 3 && yes(atBed, "noCollision") && yes(atAnchor, "noCollision"),
+                    "respawned " + f(dBed) + " blocks from the bed and " + f(dAnchor) + " from the anchor (" + atAnchor.get("anchorAfter") + ")");
+        }
+        piglins.put("overworldPiglinAfter360Ticks", po).put("netherPiglinAfter360Ticks", pn);
+        piglins.result(!"minecraft:piglin".equals(po) && !"gone".equals(po) && "minecraft:piglin".equals(pn),
+                "Overworld band piglin became " + po + "; Nether band piglin is " + pn);
     }
 
     private UUID summon(EntityType<?> type, BlockPos pos) throws Exception {
@@ -1267,7 +1335,7 @@ final class Scenario extends Harness implements Runnable {
                 + ", lowest Y over 10 s " + f(minY));
 
         // 6.3: the marker build and the Nether portal frame survived.
-        ready(build.getX(), build.getY(), build.getZ(), 1, 1, STATION_TIMEOUT);
+        go("6.3 marker build", build.getX() + 1.5, build.getY() + 6, build.getZ() - 3.5, 0, 45, true, 1, 1, STATION_TIMEOUT);
         boolean gold = true;
         for (BlockPos q : BlockPos.betweenClosed(build, build.offset(2, 2, 2))) gold &= block(q.immutable()).is(Blocks.GOLD_BLOCK);
         boolean diamond = block(build.offset(1, 3, 1)).is(Blocks.DIAMOND_BLOCK);
@@ -1454,6 +1522,9 @@ final class Scenario extends Harness implements Runnable {
 
     // ---- 2 the climb -------------------------------------------------------------------------------------------------
 
+    private final java.util.Set<Long> scannedIslets = new java.util.HashSet<>();
+    private final Map<Integer, Integer> isletCubes = new java.util.TreeMap<>();
+
     private double climbX() { return spawn.getX() + 300.5; }
 
     private double climbZ() { return spawn.getZ() + 0.5; }
@@ -1463,7 +1534,7 @@ final class Scenario extends Harness implements Runnable {
         Report.Check islets = report.check("2.2-islets", "End-stone islets float by, thicker toward 600");
         setFlying(true);
         JsonArray noon = new JsonArray();
-        Map<Integer, Integer> endStone = new LinkedHashMap<>();
+        Map<Integer, Integer> endStone = new java.util.TreeMap<>();
         for (int y : new int[]{320, 400, 500, 600, 620, 639, 640, 700}) {
             cmd("time set noon");
             JsonObject st = go("2 climb " + y, climbX(), y, climbZ(), 180, -10, true, RH, RV, STATION_TIMEOUT);
@@ -1477,16 +1548,21 @@ final class Scenario extends Harness implements Runnable {
             st.add("sunset", atmosphere());
             shot(dark, "2-y" + y + "-sunset-W", true);
             if (y < AxisBands.END_MIN_Y) {
-                int cy = y >> 4, cx = (int) climbX() >> 4, cz = (int) climbZ() >> 4;
-                endStone.put(y, server(() -> {
-                    int n = 0;
-                    for (int dx = -RH; dx <= RH; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -RH; dz <= RH; dz++) {
-                        Cube cube = cubes().cube(io.github.pirut.chunks3.CubeKey.pack(cx + dx, cy + dy, cz + dz));
-                        if (cube == null || !cube.section.maybeHas(s -> s.is(Blocks.END_STONE))) continue;
+                // End stone in every loaded upper-transition cube, by 64-block layer (accumulated over the climb).
+                server(() -> {
+                    for (var it = cubes().loaded(); it.hasNext(); ) {
+                        Cube cube = it.next();
+                        if (AxisBands.ofCubeY(cube.y) != AxisBands.Band.UPPER_TRANSITION) continue;
+                        if (!scannedIslets.add(cube.key)) continue;
+                        int layer = AxisBands.UPPER_TRANSITION_MIN_Y + ((cube.y << 4) - AxisBands.UPPER_TRANSITION_MIN_Y) / 64 * 64;
+                        isletCubes.merge(layer, 1, Integer::sum);
+                        if (!cube.section.maybeHas(s -> s.is(Blocks.END_STONE))) continue;
+                        int n = 0;
                         for (int i = 0; i < 4096; i++) if (cube.section.getBlockState(i & 15, i >> 8, i >> 4 & 15).is(Blocks.END_STONE)) n++;
+                        endStone.merge(layer, n, Integer::sum);
                     }
-                    return n;
-                }));
+                    return null;
+                });
             }
             report.station(st);
         }
@@ -1495,7 +1571,7 @@ final class Scenario extends Harness implements Runnable {
         double stars320 = -1, stars500 = -1, sky320 = -1, sky600 = -1;
         for (var e : noon) {
             JsonObject a = e.getAsJsonObject();
-            double y = a.get("cameraY").getAsDouble();
+            double y = a.get("feetY").getAsDouble();
             double[] sky = arr(a.getAsJsonArray("skyColor"), 3);
             double l = 0.2126 * sky[0] + 0.7152 * sky[1] + 0.0722 * sky[2];
             if (Math.abs(y - 320) < 1) { stars320 = a.get("starBrightness").getAsDouble(); sky320 = l; }
@@ -1505,10 +1581,17 @@ final class Scenario extends Harness implements Runnable {
         boolean ok = stars500 > 0.2 && sky600 < sky320 * 0.5;
         dark.status(ok ? Report.NEEDS_EYES : Report.FAIL, "noon star brightness " + f(stars320) + " at 320, " + f(stars500) + " at 500; sky luma "
                 + f(sky320) + " at 320 -> " + f(sky600) + " at 600" + (ok ? "; screenshots need eyes" : ""));
-        islets.put("endStoneBlocksNearColumn", endStone);
+        Map<String, String> density = new LinkedHashMap<>();
+        for (var e : isletCubes.entrySet()) {
+            int n = endStone.getOrDefault(e.getKey(), 0);
+            density.put(e.getKey() + ".." + (e.getKey() + 63), n + " end stone in " + e.getValue() + " cubes (" + f(n / (double) e.getValue()) + "/cube)");
+        }
+        islets.put("endStoneByLayer", endStone).put("cubesScannedByLayer", isletCubes).put("density", density);
         int total = endStone.values().stream().mapToInt(Integer::intValue).sum();
-        islets.status(total > 0 ? Report.NEEDS_EYES : Report.INCONCLUSIVE, "end stone in a 5x3x5-cube box at each Y: " + endStone
-                + (total > 0 ? "" : " (none near this column; look at the screenshots)"));
+        double low = endStone.getOrDefault(320, 0) / (double) Math.max(1, isletCubes.getOrDefault(320, 1));
+        double high = endStone.getOrDefault(576, 0) / (double) Math.max(1, isletCubes.getOrDefault(576, 1));
+        islets.status(total > 0 && high >= low ? Report.NEEDS_EYES : Report.FAIL, "end stone per loaded cube by layer " + density
+                + (total == 0 ? " (no end stone at all in the loaded upper transition)" : high >= low ? "; denser toward 600, screenshots need eyes" : "; not denser toward 600"));
     }
 
     private void endFade() throws Exception {
@@ -1519,7 +1602,8 @@ final class Scenario extends Harness implements Runnable {
         JsonObject sunset = sweep("sunset", 600, 648, climbX(), climbZ(), 90, -3);
         cmd("time set noon");
         c.put("noon", noon).put("sunset", sunset);
-        c.put("thresholds", "per 2-block step: fog/sky colour <= " + COLOUR_STEP + ", sky luma <= " + LUMA_STEP + ", fog end <= " + (int) (FOG_DISTANCE_STEP * 100) + "%");
+        c.put("thresholds", "per 2-block step: fog/sky colour <= " + COLOUR_STEP + ", sky luma <= " + LUMA_STEP
+                + "; fog end: no step over twice both neighbours and over 5% of the sweep range");
         boolean ok = noon.get("continuous").getAsBoolean() && sunset.get("continuous").getAsBoolean();
         c.result(ok, "noon " + describe(noon) + "; sunset " + describe(sunset));
     }
@@ -1528,7 +1612,7 @@ final class Scenario extends Harness implements Runnable {
         return "fog " + f(s.get("maxFogColourStep").getAsDouble()) + "@" + s.get("maxFogColourStepAt").getAsString()
                 + ", sky " + f(s.get("maxSkyColourStep").getAsDouble()) + "@" + s.get("maxSkyColourStepAt").getAsString()
                 + ", sky luma " + f(s.get("maxSkyLumaStep").getAsDouble()) + "@" + s.get("maxSkyLumaStepAt").getAsString()
-                + ", fog end " + f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "%@" + s.get("maxFogEndRelStepAt").getAsString();
+                + ", fog end pops " + (s.get("maxFogEndRelStep").getAsDouble() == 0 ? "none" : f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "%@" + s.get("maxFogEndRelStepAt").getAsString());
     }
 
     private void nightVision() throws Exception {

@@ -62,6 +62,8 @@ def scan_logs(paths):
     """Lines at ERROR level, or exceptions, that mention axismundi, chunks3 or mixin."""
     hits = []
     pattern = re.compile(r"axismundi|chunks3|mixin", re.IGNORECASE)
+    # Known runner noise that names no mod: the narrator's missing text-to-speech library.
+    noise = re.compile(r"flite|Narrator|libflite", re.IGNORECASE)
     for path in paths:
         if not path.is_file():
             continue
@@ -69,10 +71,12 @@ def scan_logs(paths):
         for i, line in enumerate(lines):
             error = "/ERROR]" in line or "[ERROR]" in line or " ERROR " in line
             exception = re.search(r"\b[\w.$]+(Exception|Error)\b(:|$)", line) and not line.lstrip().startswith("at ")
-            if not (error or exception):
+            if not (error or exception) or noise.search(line):
                 continue
-            # The line itself, or the stack frames right after it, must point at our code.
+            # The line itself, or the stack frames right after it, must point at our code. File paths (a
+            # classpath in a native-library message) and the dev source folders do not count.
             window = "\n".join(lines[i:i + 12])
+            window = re.sub(r"(/[\w.+-]+)+(\.jar|/main)?", "<path>", window)
             if pattern.search(window):
                 hits.append({"file": path.name, "line": i + 1, "text": line.strip()[:400]})
     # The same message repeats a lot; keep the first of each.
