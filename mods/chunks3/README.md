@@ -115,7 +115,15 @@ NeoForge project as NeoForge unit tests, so the mixins they check are applied.
 
 ## Following Earth Platform
 
-Until Earth Platform depends on this library, its engine keeps changing in Earth's tree.
+Chunks3 is the home of the cubic engine. Any change to the cubic engine that Earth Platform needs (cube storage,
+generation pipeline, far terrain/LOD renderer, lighting, networking, engine mixins, engine flags and settings) is
+made in Chunks3 first, in a Chunks3 PR. Earth Platform then takes the same change in its own copy of the engine
+(until it depends on Chunks3), and its PR links the Chunks3 PR. Earth Platform must never have an engine feature
+that Chunks3 lacks. Earth-only work (Earth data and terrain look, jet stream, Earth travel, Earth's own compat)
+stays in Earth.
+
+If an engine change somehow lands in Earth first, port it to Chunks3 in the same session — the port tool is only
+the catch-up path.
 `tools/port_from_earth.py` turns the engine part of an Earth commit range into a patch here (renamed, Earth-only
 files left out) and applies it; hunks that no longer fit are left in `.rej` files. 0.1.0-alpha.1 was made from
 Earth Platform build 69 (`59fdd45`); the engine now follows Earth up to build 87 (`9960621f`, which also has build
