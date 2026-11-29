@@ -32,6 +32,10 @@ abstract class AxisNetherPortalMixin {
     private void axismundi$shaft(ServerLevel level, Entity entity, BlockPos pos, CallbackInfoReturnable<DimensionTransition> cir) {
         if (AxisWorlds.isAxisWorld(level)) {
             cir.setReturnValue(AxisNetherPortals.destination(level, entity, pos));
+        } else if (AxisWorlds.isAxis(level.getServer())) {
+            // S9: anywhere else in an Axis save (a datapack dimension, say) vanilla's exit is the hidden source
+            // Nether or Overworld; refuse before vanilla searches or builds there.
+            cir.setReturnValue(null);
         }
     }
 }

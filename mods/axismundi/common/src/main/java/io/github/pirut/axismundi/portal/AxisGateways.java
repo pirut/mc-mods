@@ -61,7 +61,23 @@ public final class AxisGateways {
     @Nullable
     public static DimensionTransition destination(ServerLevel axis, Entity entity, BlockPos pos) {
         if (AxisBands.ofY(pos.getY()) != AxisBands.Band.END) return null;
-        return AxisTrips.destination(axis, entity, AxisTrips.Kind.GATEWAY, pos, true, AxisGateways::first);
+        return AxisTrips.destination(axis, entity, AxisTrips.Kind.GATEWAY, pos, true, AxisGateways::source);
+    }
+
+    @Nullable
+    private static AxisTrips.Source source(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos entry) {
+        AxisTrips.Step first = first(axis, cubes, entity, entry);
+        return first == null ? null : new Gateway(entry.immutable(), first);
+    }
+
+    /** A gateway trip's source: that gateway, which must still stand, with its block entity, until the trip ends (S4). */
+    private record Gateway(BlockPos entry, AxisTrips.Step first) implements AxisTrips.Source {
+        @Override public Object key() { return entry; }
+
+        @Override
+        public boolean holds(ServerLevel axis, ServerCubeWorld cubes, Entity entity) {
+            return cubes.getBlockState(entry).is(Blocks.END_GATEWAY) && axis.getBlockEntity(entry) instanceof TheEndGatewayBlockEntity;
+        }
     }
 
     @Nullable
@@ -135,9 +151,9 @@ public final class AxisGateways {
                         .ifPresent(feature -> feature.value().place(axis, axis.getChunkSource().getGenerator(), random, island));
                 spawn = island;
             }
-            BlockPos tallest = tallest(axis, cubes, spawn, 16, true);
+            BlockPos tallest = tallest(axis, cubes, spawn, 16, true, GATEWAY_TOP);
             if (tallest == null) return new AxisTrips.Next(new Retry(this, around(spawn, 16)));
-            return new AxisTrips.Next(new Open(entry, tallest.above(10)));
+            return new AxisTrips.Next(new Open(entry, newExit(tallest)));
         }
     }
 
@@ -178,9 +194,11 @@ public final class AxisGateways {
             BlockPos target = exit;
             if (!exact) {
                 // findExitPosition: the tallest non-bedrock block within 5 of the exit, beside it, and one up.
-                BlockPos tallest = tallest(axis, cubes, exit.offset(0, 2, 0), 5, false);
+                BlockPos tallest = tallest(axis, cubes, exit.offset(0, 2, 0), 5, false, LANDING_TOP);
                 if (tallest == null) return new AxisTrips.Next(new Retry(this, around(exit, 5)));
                 target = tallest.above();
+                // S7: feet stay in the End band even when nothing near the exit was low enough to stand on.
+                if (target.getY() > AxisBands.END_MAX_Y) target = target.atY(AxisBands.END_MAX_Y);
             }
             Vec3 landing = target.getBottomCenter();
             return new AxisTrips.Arrive(e -> new DimensionTransition((ServerLevel) e.level(), landing, exitMovement(e),
@@ -216,10 +234,35 @@ public final class AxisGateways {
                 (pos.getZ() - radius) >> 4, (pos.getZ() + radius) >> 4);
     }
 
+    /** Highest block a landing may stand on: feet at 895 at most (S7). */
+    public static final int LANDING_TOP = AxisBands.END_MAX_Y - 1;
+    /** Highest block a new exit gateway may be raised from: the gateway sits 10 above, its bedrock 2 above that (S7). */
+    public static final int GATEWAY_TOP = AxisBands.END_MAX_Y - 12;
+
+    /**
+     * Where vanilla puts a new exit gateway, 10 above the tallest block, kept low enough that the gateway and its
+     * bedrock stay in the End band, so its stored exit is accepted when it is used (S7).
+     */
+    public static BlockPos newExit(BlockPos tallest) {
+        return new BlockPos(tallest.getX(), Math.min(tallest.getY() + 10, AxisBands.END_MAX_Y - 2), tallest.getZ());
+    }
+
     private static void probed(int minY, int maxY) {
         PROBES.incrementAndGet();
         PROBE_MIN_Y.accumulateAndGet(minY, Math::min);
         PROBE_MAX_Y.accumulateAndGet(maxY, Math::max);
+    }
+
+    /** Reads one block for a probe, recording its height (the tests check every read stays in the End band). */
+    private static BlockState read(ServerCubeWorld cubes, BlockPos pos) {
+        PROBE_MIN_Y.accumulateAndGet(pos.getY(), Math::min);
+        PROBE_MAX_Y.accumulateAndGet(pos.getY(), Math::max);
+        return cubes.getBlockState(pos);
+    }
+
+    /** Above the End band is above the End's build height: open, as vanilla reads air there, and never read (S7). */
+    private static boolean fullBlock(ServerLevel axis, ServerCubeWorld cubes, BlockPos pos) {
+        return pos.getY() <= AxisBands.END_MAX_Y && read(cubes, pos).isCollisionShapeFullBlock(axis, pos);
     }
 
     /**
@@ -248,7 +291,7 @@ public final class AxisGateways {
      * the top of the highest cube holding blocks, nearest the End origin {@code (0, 640, 0)}; first found wins a tie.
      */
     @Nullable
-    private static BlockPos validSpawn(ServerLevel axis, ServerCubeWorld cubes, int cx, int cz) {
+    public static BlockPos validSpawn(ServerLevel axis, ServerCubeWorld cubes, int cx, int cz) {
         int highest = Integer.MIN_VALUE;
         for (int cy = AxisBands.END_MAX_CUBE_Y; cy >= AxisBands.END_MIN_CUBE_Y; cy--) {
             Cube cube = cubes.cube(CubeKey.pack(cx, cy, cz));
@@ -264,7 +307,7 @@ public final class AxisGateways {
         if (highest == Integer.MIN_VALUE) return null;
         int topNative = (highest << 4) + 15 - AxisBands.END_OFFSET;
         int lowY = Math.min(30, topNative), highY = Math.max(30, topNative);
-        probed(lowY + AxisBands.END_OFFSET, highY + AxisBands.END_OFFSET);
+        PROBES.incrementAndGet();
         int minX = cx << 4, minZ = cz << 4;
         BlockPos best = null;
         double bestDistance = 0.0;
@@ -275,11 +318,10 @@ public final class AxisGateways {
                 int y = nativeY + AxisBands.END_OFFSET;
                 for (int x = minX; x <= minX + 15; x++) {
                     BlockPos pos = new BlockPos(x, y, z);
-                    if (!cubes.getBlockState(pos).is(Blocks.END_STONE)) continue;
+                    if (!read(cubes, pos).is(Blocks.END_STONE)) continue;
                     up1.set(x, y + 1, z);
                     up2.set(x, y + 2, z);
-                    if (cubes.getBlockState(up1).isCollisionShapeFullBlock(axis, up1)
-                            || cubes.getBlockState(up2).isCollisionShapeFullBlock(axis, up2)) continue;
+                    if (fullBlock(axis, cubes, up1) || fullBlock(axis, cubes, up2)) continue;
                     double distance = new BlockPos(x, nativeY, z).distToCenterSqr(0.0, 0.0, 0.0);
                     if (best == null || distance < bestDistance) {
                         best = pos;
@@ -294,12 +336,13 @@ public final class AxisGateways {
     /**
      * {@code findTallestBlock} in the End band: for each column within {@code radius} (the centre only with
      * {@code allowBedrock}), the highest full block from 895 down, above the best so far and above 640. Empty cubes are
-     * skipped whole. Null when a cube it needs isn't loaded.
+     * skipped whole. A column whose highest block is above {@code maxTop} has no room left in the band for what goes on
+     * it (S7) and is passed over. Null when a cube it needs isn't loaded.
      */
     @Nullable
-    private static BlockPos tallest(ServerLevel axis, ServerCubeWorld cubes, BlockPos pos, int radius, boolean allowBedrock) {
+    public static BlockPos tallest(ServerLevel axis, ServerCubeWorld cubes, BlockPos pos, int radius, boolean allowBedrock, int maxTop) {
         BlockPos best = null;
-        probed(AxisBands.END_MIN_Y + 1, AxisBands.END_MAX_Y);
+        PROBES.incrementAndGet();
         BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
         for (int i = -radius; i <= radius; i++) {
             for (int j = -radius; j <= radius; j++) {
@@ -320,9 +363,9 @@ public final class AxisGateways {
                     boolean found = false;
                     for (; k >= cubeBottom && k > floor; k--) {
                         probe.set(x, k, z);
-                        BlockState state = cubes.getBlockState(probe);
+                        BlockState state = read(cubes, probe);
                         if (state.isCollisionShapeFullBlock(axis, probe) && (allowBedrock || !state.is(Blocks.BEDROCK))) {
-                            best = probe.immutable();
+                            if (k <= maxTop) best = probe.immutable();
                             found = true;
                             break;
                         }

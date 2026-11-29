@@ -43,6 +43,10 @@ abstract class AxisEndPortalMixin {
     private void axismundi$destination(ServerLevel level, Entity entity, BlockPos pos, CallbackInfoReturnable<DimensionTransition> cir) {
         if (AxisWorlds.isAxisWorld(level)) {
             cir.setReturnValue(AxisEndPortals.destination(level, entity, pos));
+        } else if (AxisWorlds.isAxis(level.getServer())) {
+            // S9: anywhere else in an Axis save vanilla's exit is the hidden source End (and its platform) or
+            // Overworld; refuse before vanilla builds there.
+            cir.setReturnValue(null);
         }
     }
 }

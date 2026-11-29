@@ -14,16 +14,20 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Fire lights Nether portals in the Overworld and Nether bands only: in the transition bands, the End band and beyond
- * a frame stays unlit, as one does in vanilla's End. Runs on both sides, so client and server agree.
+ * Fire lights a Nether portal in {@code axismundi:world} only when the whole frame, obsidian ring included, lies in the
+ * Overworld band or the Nether band (S10): not in a transition band, the End band or beyond, as in vanilla's End, and
+ * not a frame lit just under a seam that reaches across it. Runs on both sides, so client and server agree.
  */
 @Mixin(PortalShape.class)
 abstract class AxisPortalShapeMixin {
-    @Inject(method = "findEmptyPortalShape", at = @At("HEAD"), cancellable = true)
-    private static void axismundi$onlyInPortalBands(LevelAccessor level, BlockPos bottomLeft, Direction.Axis axis,
-                                                    CallbackInfoReturnable<Optional<PortalShape>> cir) {
-        if (level instanceof Level real && AxisWorlds.isAxisWorld(real) && !AxisNetherPortals.canLight(bottomLeft.getY())) {
-            cir.setReturnValue(Optional.empty());
-        }
+    @Inject(method = "findEmptyPortalShape", at = @At("RETURN"), cancellable = true)
+    private static void axismundi$wholeFrameInOneBand(LevelAccessor level, BlockPos bottomLeft, Direction.Axis axis,
+                                                      CallbackInfoReturnable<Optional<PortalShape>> cir) {
+        if (!(level instanceof Level real) || !AxisWorlds.isAxisWorld(real)) return;
+        cir.setReturnValue(cir.getReturnValue().filter(shape -> {
+            PortalShapeAccess access = (PortalShapeAccess) shape;
+            return access.axismundi$bottomLeft() != null
+                    && AxisNetherPortals.band(access.axismundi$bottomLeft().getY(), access.axismundi$height()) != null;
+        }));
     }
 }

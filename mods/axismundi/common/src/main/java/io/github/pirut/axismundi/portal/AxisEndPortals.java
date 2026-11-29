@@ -63,9 +63,9 @@ public final class AxisEndPortals {
     /** An entity touched an End portal block: start readying where it leads. */
     public static void touch(ServerLevel axis, Entity entity, BlockPos pos) {
         if (isExit(pos.getY())) {
-            AxisTrips.touch(axis, entity, AxisTrips.Kind.END_EXIT, pos, AxisEndPortals::exit);
+            AxisTrips.touch(axis, entity, AxisTrips.Kind.END_EXIT, pos, AxisEndPortals::exitSource);
         } else {
-            AxisTrips.touch(axis, entity, AxisTrips.Kind.END_ENTRY, pos, AxisEndPortals::entry);
+            AxisTrips.touch(axis, entity, AxisTrips.Kind.END_ENTRY, pos, AxisEndPortals::entrySource);
         }
     }
 
@@ -73,8 +73,30 @@ public final class AxisEndPortals {
     @Nullable
     public static DimensionTransition destination(ServerLevel axis, Entity entity, BlockPos pos) {
         return isExit(pos.getY())
-                ? AxisTrips.destination(axis, entity, AxisTrips.Kind.END_EXIT, pos, true, AxisEndPortals::exit)
-                : AxisTrips.destination(axis, entity, AxisTrips.Kind.END_ENTRY, pos, true, AxisEndPortals::entry);
+                ? AxisTrips.destination(axis, entity, AxisTrips.Kind.END_EXIT, pos, true, AxisEndPortals::exitSource)
+                : AxisTrips.destination(axis, entity, AxisTrips.Kind.END_ENTRY, pos, true, AxisEndPortals::entrySource);
+    }
+
+    /**
+     * An End portal trip's source: every End portal of a kind (way in, or exit) leads to the same place, so one trip;
+     * it holds while the block the entity entered by is still an End portal of that kind (S4).
+     */
+    private record Portal(AxisTrips.Kind kind, BlockPos entry, AxisTrips.Step first) implements AxisTrips.Source {
+        @Override public Object key() { return kind; }
+
+        @Override
+        public boolean holds(ServerLevel axis, ServerCubeWorld cubes, Entity entity) {
+            return cubes.getBlockState(entry).is(net.minecraft.world.level.block.Blocks.END_PORTAL)
+                    && isExit(entry.getY()) == (kind == AxisTrips.Kind.END_EXIT);
+        }
+    }
+
+    private static AxisTrips.Source entrySource(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos portal) {
+        return new Portal(AxisTrips.Kind.END_ENTRY, portal.immutable(), entry(axis, cubes, entity, portal));
+    }
+
+    private static AxisTrips.Source exitSource(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos portal) {
+        return new Portal(AxisTrips.Kind.END_EXIT, portal.immutable(), exit(axis, cubes, entity, portal));
     }
 
     private static AxisTrips.Step entry(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos portal) {
@@ -138,27 +160,32 @@ public final class AxisEndPortals {
     }
 
     /**
-     * A player who saw the credits asked to respawn. True when the respawn may go ahead now; false when its cubes are
-     * still loading, in which case {@code retry} runs on the server thread once they are (or the lease fails).
+     * A player who saw the credits asked to respawn: null when the respawn may go ahead now, else what to wait for
+     * before asking again (its cubes loading). A lease that lapsed during long credits is taken again (S5).
      */
-    public static boolean respawnReady(ServerPlayer player, Runnable retry) {
+    @Nullable
+    public static java.util.concurrent.CompletableFuture<?> respawnWait(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         ServerLevel axis = AxisWorlds.world(server);
-        Map<UUID, Credits> credits = CREDITS.get(server);
-        Credits pending = credits == null ? null : credits.get(player.getUUID());
-        if (axis == null || pending == null || !(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) return true;
+        if (axis == null || !(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) return null;
+        Map<UUID, Credits> credits = CREDITS.computeIfAbsent(server, s -> new HashMap<>());
+        Credits pending = credits.get(player.getUUID());
+        if (pending == null || pending.lease().isReleased()) {
+            long[] keys = respawnCubes(axis, player);
+            pending = new Credits(cubes.lease(keys), keys, server.getTickCount());
+            credits.put(player.getUUID(), pending);
+        }
         for (long key : pending.keys()) {
             if (cubes.cube(key) == null) {
                 if (pending.lease().ready().isDone()) {
                     // Failed (the server stopping): don't wait on it again.
                     credits.remove(player.getUUID());
-                    return true;
+                    return null;
                 }
-                pending.lease().ready().whenComplete((ready, failure) -> server.execute(retry));
-                return false;
+                return pending.lease().ready();
             }
         }
-        return true;
+        return null;
     }
 
     /** The respawn after the credits went ahead: let go of its cubes. */

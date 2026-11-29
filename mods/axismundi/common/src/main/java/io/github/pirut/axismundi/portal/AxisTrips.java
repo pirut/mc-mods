@@ -106,15 +106,32 @@ public final class AxisTrips {
      * Starts readying a trip when an entity touches a portal, without changing the world. Does nothing if the entity
      * already has a trip through the same portal.
      */
-    public static void touch(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, StepFactory first) {
-        Trip trip = trip(axis, entity, kind, entry, first);
+    public static void touch(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, SourceFactory sources) {
+        Trip trip = trip(axis, entity, kind, entry, sources);
         if (trip != null) trip.lastTouch = axis.getServer().getTickCount();
     }
 
-    /** Builds the first step of a trip from the entity and the portal block it stands in, or null when there is no trip. */
+    /**
+     * Where a trip starts: the portal an entity is in, named exactly (a Nether frame by its full anchor), whether the
+     * entity may still go through it, and the trip's first step.
+     */
+    public interface Source {
+        /** The portal's identity; touching a portal with another identity starts another trip. */
+        Object key();
+
+        /**
+         * Server thread, every tick until the trip ends: the portal still stands as it was and the entity can still go
+         * through it (for a Nether frame, it still overlaps the frame). A trip whose source no longer holds is dropped.
+         */
+        boolean holds(ServerLevel axis, ServerCubeWorld cubes, Entity entity);
+
+        Step first();
+    }
+
+    /** The source of a trip through the portal block {@code entry}, or null when that portal leads nowhere. */
     @FunctionalInterface
-    public interface StepFactory {
-        @Nullable Step first(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos entry);
+    public interface SourceFactory {
+        @Nullable Source source(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockPos entry);
     }
 
     /**
@@ -122,8 +139,8 @@ public final class AxisTrips {
      * (the trip then teleports the entity itself when they do). {@code hold} keeps the entity in place meanwhile.
      */
     @Nullable
-    public static DimensionTransition destination(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, boolean hold, StepFactory first) {
-        Trip trip = trip(axis, entity, kind, entry, first);
+    public static DimensionTransition destination(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, boolean hold, SourceFactory sources) {
+        Trip trip = trip(axis, entity, kind, entry, sources);
         if (trip == null) return null;
         int now = axis.getServer().getTickCount();
         trip.lastTouch = now;
@@ -142,22 +159,16 @@ public final class AxisTrips {
     }
 
     @Nullable
-    private static Trip trip(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, StepFactory first) {
+    private static Trip trip(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, SourceFactory sources) {
         if (!AxisWorlds.isAxisWorld(axis) || !(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) return null;
         MinecraftServer server = axis.getServer();
+        Source source = sources.source(axis, cubes, entity, entry);
+        if (source == null || !source.holds(axis, cubes, entity)) return null;
         Map<UUID, Trip> trips = TRIPS.computeIfAbsent(server, s -> new HashMap<>());
         Trip trip = trips.get(entity.getUUID());
-        if (trip != null && (trip.entity != entity || trip.kind != kind || !trip.sameEntry(entry))) {
-            trip.close();
-            trip = null;
-        }
-        if (trip != null) {
-            trip.entry = entry.immutable();
-            return trip;
-        }
-        Step step = first.first(axis, cubes, entity, entry);
-        if (step == null) return null;
-        trip = new Trip(axis, cubes, entity, kind, entry.immutable(), step, server.getTickCount());
+        if (trip != null && trip.entity == entity && trip.kind == kind && trip.source.key().equals(source.key())) return trip;
+        if (trip != null) trip.close();
+        trip = new Trip(axis, cubes, entity, kind, source, server.getTickCount());
         trips.put(entity.getUUID(), trip);
         trip.lease();
         return trip;
@@ -219,7 +230,8 @@ public final class AxisTrips {
         for (Trip trip : new ArrayList<>(trips.values())) {
             if (trip.closed) continue;
             Entity entity = trip.entity;
-            if (entity.isRemoved() || entity.level() != trip.axis) {
+            if (entity.isRemoved() || entity.level() != trip.axis || !trip.source.holds(trip.axis, trip.cubes, entity)) {
+                // Gone, or out of the portal, or the portal is gone: no trip, as in vanilla.
                 trip.close();
                 continue;
             }
@@ -229,11 +241,6 @@ public final class AxisTrips {
             }
             if (now - trip.requestedAt > WAIT_TICKS) {
                 AxisMundi.LOGGER.warn("Axis Mundi {} trip for {} gave up after {} ticks waiting for cubes", trip.kind, entity, WAIT_TICKS);
-                trip.close();
-                continue;
-            }
-            if (trip.hold == null && entity.position().distanceToSqr(Vec3.atCenterOf(trip.entry)) > 9.0) {
-                // Walked out of a Nether portal before its exit was ready: no trip, as in vanilla.
                 trip.close();
                 continue;
             }
@@ -274,7 +281,7 @@ public final class AxisTrips {
         final Entity entity;
         final Kind kind;
         final List<CubeLease> leases = new ArrayList<>();
-        BlockPos entry;
+        final Source source;
         Step step;
         long[] stepKeys;
         @Nullable Exit exit;
@@ -284,19 +291,14 @@ public final class AxisTrips {
         int requestedAt;
         int lastTouch;
 
-        Trip(ServerLevel axis, ServerCubeWorld cubes, Entity entity, Kind kind, BlockPos entry, Step step, int now) {
+        Trip(ServerLevel axis, ServerCubeWorld cubes, Entity entity, Kind kind, Source source, int now) {
             this.axis = axis;
             this.cubes = cubes;
             this.entity = entity;
             this.kind = kind;
-            this.entry = entry;
-            this.step = step;
+            this.source = source;
+            this.step = source.first();
             this.lastTouch = now;
-        }
-
-        boolean sameEntry(BlockPos pos) {
-            // A frame is many blocks; touching another block of it is the same trip.
-            return entry.distManhattan(pos) <= 2 * io.github.pirut.chunks3.portal.CubicPortals.MAX_FRAME;
         }
 
         void lease() {
