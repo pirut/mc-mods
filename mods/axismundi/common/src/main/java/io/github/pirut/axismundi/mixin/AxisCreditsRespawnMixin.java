@@ -9,6 +9,7 @@ import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.TickTask;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import org.spongepowered.asm.mixin.Mixin;
@@ -46,17 +47,19 @@ abstract class AxisCreditsRespawnMixin {
         ServerGamePacketListenerImpl self = (ServerGamePacketListenerImpl) (Object) this;
         ServerPlayer original = this.player;
         MinecraftServer server = original.getServer();
-        wait.whenComplete((ready, failure) -> server.execute(() -> {
+        // N5: replayed from the queue on a later task, never inline from whatever completed the wait.
+        wait.whenComplete((ready, failure) -> server.tell(new TickTask(server.getTickCount(), () -> {
             this.axismundi$retryQueued = false;
             // S6: only for the same player, still on this connection, still in the player list, still after credits;
             // a player who disconnected meanwhile must not be respawned into the world.
-            if (this.player != original || original.connection != self || !original.wonGame
+            // N6: and the connection still open, as a closed socket can outlive its player's removal for a while.
+            if (this.player != original || original.connection != self || !self.isAcceptingMessages() || !original.wonGame
                     || server.getPlayerList().getPlayer(original.getUUID()) != original) {
                 AxisEndPortals.respawned(original);
                 return;
             }
             this.handleClientCommand(packet);
-        }));
+        })));
     }
 
     /**

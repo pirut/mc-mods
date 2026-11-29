@@ -169,8 +169,13 @@ public final class AxisNetherPortals {
                     }
                 }
             }
-            if (exit == null) exit = build(axis, cubes);
-            if (exit == null) return new AxisTrips.Stop("no room for an exit frame");
+            // N2: a built exit is linked only once its landing is verified clear; else the search goes on.
+            for (int attempt = 0; exit == null && attempt < 3; attempt++) {
+                BlockUtil.FoundRectangle built = build(axis, cubes, entity, from);
+                if (built == null) break;
+                if (landing(axis, entity, from, built) != null) exit = built;
+            }
+            if (exit == null) return new AxisTrips.Stop("no clear exit frame");
             index.link(anchor, CubicPortals.anchor(exit));
             BlockUtil.FoundRectangle frame = exit;
             return new AxisTrips.Arrive(e -> arrive(axis, cubes, e, frame));
@@ -200,7 +205,10 @@ public final class AxisNetherPortals {
             BlockState exitState = axis.getBlockState(exit.minCorner);
             if (!exitState.is(Blocks.NETHER_PORTAL) || exitState.getValue(NetherPortalBlock.AXIS) != frameAxis) return null;
             net.minecraft.world.entity.EntityDimensions size = entity.getDimensions(entity.getPose());
-            net.minecraft.world.phys.Vec3 point = CubicPortals.exitPoint(from, exit, frameAxis, entity.position(), size);
+            // N1: the entity's own X and Z, literally; only its height comes from its place in the frame (a frame resized
+            // at the same anchor would otherwise scale the offset sideways).
+            double own = CubicPortals.exitPoint(from, exit, frameAxis, entity.position(), size).y;
+            net.minecraft.world.phys.Vec3 point = new net.minecraft.world.phys.Vec3(entity.getX(), own, entity.getZ());
             if (axis.noCollision(entity, size.makeBoundingBox(point))) return point;
             int floor = exit.minCorner.getY();
             int top = floor + (int) Math.floor(exit.axis2Size - size.height());
@@ -250,7 +258,7 @@ public final class AxisNetherPortals {
          * frame (same lowest X and Z, same size and axis) and to the target band.
          */
         @Nullable
-        private BlockUtil.FoundRectangle build(ServerLevel axis, ServerCubeWorld cubes) {
+        private BlockUtil.FoundRectangle build(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockUtil.FoundRectangle from) {
             Direction along = Direction.get(Direction.AxisDirection.POSITIVE, frameAxis);
             Direction across = along.getClockWise();
             int top = target.maxY();
@@ -272,7 +280,8 @@ public final class AxisNetherPortals {
                 int j1 = i1 - l;
                 if (j1 > 0 && j1 < height) continue;
                 m.setY(l);
-                if (!canHostFrame(cubes, m, probe, along, across, 0) || !clearOfPortals(cubes, m, along, across)) continue;
+                if (!canHostFrame(cubes, m, probe, along, across, 0) || !clearOfPortals(cubes, m, along, across)
+                        || !roomForEntity(axis, entity, from, m)) continue;
                 double d2 = (double) (l - preferredY) * (l - preferredY);
                 if (canHostFrame(cubes, m, probe, along, across, -1) && canHostFrame(cubes, m, probe, along, across, 1)
                         && (d0 == -1.0 || d0 > d2)) {
@@ -317,7 +326,7 @@ public final class AxisNetherPortals {
                     for (int y : new int[]{start - d, start + d}) {
                         if (y < low || y > high) continue;
                         BlockPos candidate = new BlockPos(x, y, z);
-                        if (clearOfPortals(cubes, candidate, along, across)) {
+                        if (clearOfPortals(cubes, candidate, along, across) && roomForEntity(axis, entity, from, candidate)) {
                             best = candidate;
                             break;
                         }
@@ -363,6 +372,22 @@ public final class AxisNetherPortals {
                 }
             }
             return true;
+        }
+
+        /**
+         * Whether an entity coming through {@code from} would find no collidable entity (a boat, say) at some height of
+         * its landing in a frame built at {@code origin}; the blocks there are portal and carved air once it is built (N2).
+         */
+        private boolean roomForEntity(ServerLevel axis, Entity entity, BlockUtil.FoundRectangle from, BlockPos origin) {
+            net.minecraft.world.entity.EntityDimensions size = entity.getDimensions(entity.getPose());
+            BlockUtil.FoundRectangle at = new BlockUtil.FoundRectangle(origin.immutable(), width, height);
+            double own = CubicPortals.exitPoint(from, at, frameAxis, entity.position(), size).y;
+            if (axis.getEntityCollisions(entity, size.makeBoundingBox(entity.getX(), own, entity.getZ())).isEmpty()) return true;
+            int top = origin.getY() + (int) Math.floor(height - size.height());
+            for (int y = origin.getY(); y <= top; y++) {
+                if (axis.getEntityCollisions(entity, size.makeBoundingBox(entity.getX(), y, entity.getZ())).isEmpty()) return true;
+            }
+            return false;
         }
 
         /**

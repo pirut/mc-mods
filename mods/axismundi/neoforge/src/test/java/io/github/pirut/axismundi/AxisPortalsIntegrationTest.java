@@ -10,6 +10,7 @@ import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceColumnSnapshot;
 import io.github.pirut.axismundi.mixin.EndGatewayAccess;
 import io.github.pirut.axismundi.portal.AxisBandTracker;
+import io.github.pirut.axismundi.portal.AxisEndPortals;
 import io.github.pirut.axismundi.portal.AxisGateways;
 import io.github.pirut.axismundi.portal.AxisSourceGuard;
 import io.github.pirut.axismundi.portal.AxisTrips;
@@ -330,6 +331,48 @@ class AxisPortalsIntegrationTest {
             Vec3 home2 = travel(server, axis, player, exit2, new Vec3(81.0, exit2.getY(), 80.5), AxisBands.Band.OVERWORLD);
             assertTrue(Math.abs(home2.y - 230) < 3, "The second exit leads back to the second frame, got " + home2);
 
+            // Sol round 2 N1: widening a linked frame at the same anchor must not scale an arrival sideways.
+            onServer(server, () -> {
+                buildFrame(axis, exit1, Direction.Axis.X, 4, 3);
+                for (int i = 0; i < 4; i++) for (int k = 0; k < 3; k++) {
+                    axis.setBlock(exit1.east(i).above(k), Blocks.NETHER_PORTAL.defaultBlockState(), 18);
+                }
+                for (int i = -1; i <= 4; i++) for (int k = 0; k < 3; k++) for (int side = -1; side <= 1; side += 2) {
+                    axis.setBlock(exit1.east(i).above(k).south(side), Blocks.AIR.defaultBlockState(), 3);
+                }
+            });
+            assertEquals(exit1, onServerGet(server, () -> CubicPortals.index(axis).linked(high1)), "The widened frame keeps its anchor and link");
+            Vec3 widened = travel(server, axis, player, high1, new Vec3(81.3, 200.0, 80.5), AxisBands.Band.NETHER);
+            assertEquals(81.3, widened.x, 1e-9, "A resized exit must keep the literal X");
+            assertEquals(80.5, widened.z, 1e-9, "A resized exit must keep the literal Z");
+
+            // Sol round 2 N2: a boat where a built exit would land: the build moves on, linked only once clear.
+            BlockPos boatFrame = new BlockPos(160, 250, 160);
+            AxisReadiness.pinBox(axis, new Object(), 9, 10, AxisBands.NETHER_MIN_CUBE_Y - 1, AxisBands.NETHER_MAX_CUBE_Y + 1, 9, 10)
+                    .get(300, TimeUnit.SECONDS);
+            Vec3 boatEntry = new Vec3(161.0, 250.0, 160.8);
+            Vec3 predicted = new Vec3(161.0, AxisBands.NETHER_MAX_Y - 9, 160.8); // the clamped platform height, -282
+            onServer(server, () -> {
+                for (int x = 156; x <= 165; x++) for (int z = 156; z <= 164; z++) for (int y = AxisBands.NETHER_MIN_Y + 1; y < AxisBands.NETHER_MAX_Y; y++) {
+                    axis.setBlock(new BlockPos(x, y, z), Blocks.NETHERRACK.defaultBlockState(), 18);
+                }
+                // A live boat: its carrier chunk loaded, so its entity section is accessible (as near a player).
+                axis.setChunkForced(160 >> 4, 160 >> 4, true);
+                net.minecraft.world.entity.vehicle.Boat boat = EntityType.BOAT.create(axis);
+                assertNotNull(boat);
+                boat.moveTo(predicted.x, predicted.y, predicted.z, 0.0F, 0.0F);
+                assertTrue(axis.addFreshEntity(boat));
+            });
+            litFrame(server, axis, boatFrame, Direction.Axis.X, 2, 3);
+            waitUntil(server, () -> !axis.getEntities(EntityType.BOAT, new net.minecraft.world.phys.AABB(BlockPos.containing(predicted)).inflate(2.0), e -> true).isEmpty(),
+                    60_000, "the boat to be live at the predicted landing");
+            Vec3 pastBoat = travel(server, axis, player, boatFrame, boatEntry, AxisBands.Band.NETHER);
+            assertEquals(boatEntry.x, pastBoat.x, 1e-9, "The arrival must not go through vanilla's fallback, X");
+            assertEquals(boatEntry.z, pastBoat.z, 1e-9, "The arrival must not go through vanilla's fallback (it would re-centre Z), landed " + pastBoat);
+            assertClear(server, axis, player.get(), "arrival beside a boat");
+            assertTrue(Math.abs(pastBoat.y - predicted.y) >= 1.0, "The exit must not be built on the boat, landed " + pastBoat);
+            onServer(server, () -> axis.setChunkForced(160 >> 4, 160 >> 4, false));
+
             // ---- Sol round 1 S4: stepping out of a cold Nether portal cancels the trip ----
             BlockPos d = new BlockPos(120, 70, -40);
             litFrame(server, axis, d, Direction.Axis.X, 2, 3);
@@ -356,6 +399,10 @@ class AxisPortalsIntegrationTest {
                     "A Nether portal outside axismundi:world must not resolve its hidden Nether exit");
             assertNull(onServerGet(server, () -> ((Portal) Blocks.END_PORTAL).getPortalDestination(otherLevel, strayPig, new BlockPos(0, 70, 0))),
                     "An End portal outside axismundi:world must not build the hidden End platform");
+            // Sol round 2 N10: an unpaired gateway lookup in the hidden End never runs vanilla's exit search there.
+            ServerLevel hiddenEnd = AxisWorlds.sourceEnd(server);
+            assertNull(onServerGet(server, () -> ((Portal) Blocks.END_GATEWAY).getPortalDestination(hiddenEnd, strayPig, new BlockPos(0, 75, -96))),
+                    "A gateway outside axismundi:world must lead nowhere");
             onServer(server, strayPig::discard);
             assertSourcesUntouched(server, "after portals outside axismundi:world");
 
@@ -380,21 +427,30 @@ class AxisPortalsIntegrationTest {
                     for (int dy = 0; dy <= 3; dy++) axis.setBlock(endPortal.offset(dx, dy, dz), Blocks.AIR.defaultBlockState(), 3);
                 }
                 axis.setBlock(endPortal, Blocks.END_PORTAL.defaultBlockState(), 3);
+                axis.setBlock(endPortal.east(), Blocks.END_PORTAL.defaultBlockState(), 3);
                 player.get().setPortalCooldown(0);
                 player.get().portalProcess = null;
-                placeAt(player.get(), axis, new Vec3(8.5, 60.5, 8.5));
+                placeAt(player.get(), axis, new Vec3(9.0, 60.5, 8.5)); // over both tiles
             });
+            BlockPos tileB = endPortal.east();
             long platformCube = CubeKey.pack(100 >> 4, 688 >> 4, 0);
             boolean[] coldEnd = onServerGet(server, () -> {
                 boolean before = cubes.cube(platformCube) == null;
-                DimensionTransition t = ((Portal) Blocks.END_PORTAL).getPortalDestination(axis, player.get(), endPortal);
+                // Sol round 2 N4: touch A, then B, then vanilla asks through B.
+                axis.getBlockState(endPortal).entityInside(axis, endPortal, player.get());
+                axis.getBlockState(tileB).entityInside(axis, tileB, player.get());
+                DimensionTransition t = ((Portal) Blocks.END_PORTAL).getPortalDestination(axis, player.get(), tileB);
                 return new boolean[]{before, t == null, cubes.cube(platformCube) == null};
             });
-            if (coldEnd[0]) {
-                assertTrue(coldEnd[1], "A cold End entry must answer null instead of loading");
-                assertTrue(coldEnd[2], "Asking must not load the platform cube on the server thread");
-            }
-            Vec3 arrived = drive(server, axis, player, endPortal, p -> p.getY() >= AxisBands.END_MIN_Y, "End entry");
+            assertTrue(coldEnd[0], "The End platform must start cold");
+            assertTrue(coldEnd[1], "A cold End entry must answer null instead of loading");
+            assertTrue(coldEnd[2], "Asking must not load the platform cube on the server thread");
+            onServer(server, () -> axis.setBlock(endPortal, Blocks.AIR.defaultBlockState(), 3));
+            tickServer(server, 3);
+            assertTrue(onServerGet(server, () -> AxisTrips.pending(player.get())) || player.get().getY() >= AxisBands.END_MIN_Y,
+                    "Breaking tile A must not cancel a trip requested through tile B");
+            Vec3 arrived = drive(server, axis, player, tileB, p -> p.getY() >= AxisBands.END_MIN_Y, "End entry");
+            onServer(server, () -> axis.setBlock(endPortal, Blocks.END_PORTAL.defaultBlockState(), 3));
             assertEquals(100.5, arrived.x, 1e-9);
             assertEquals(AxisBands.END_ENTRY_FEET_Y, arrived.y, 1e-9, "Feet must land at 689");
             assertEquals(0.5, arrived.z, 1e-9);
@@ -573,6 +629,26 @@ class AxisPortalsIntegrationTest {
             assertTrue(AxisGateways.probeMaxY() <= AxisBands.END_MAX_Y, "No gateway probe may read above 895, got " + AxisGateways.probeMaxY());
             assertTrue(AxisGateways.probeMinY() >= AxisBands.END_MIN_Y, "No gateway probe may read below 640");
 
+            // Sol round 2 N7: an exit gateway at 893 with nothing to stand on near it: no landing in its bedrock cap.
+            BlockPos capGateway = new BlockPos(330, 800, 300), capExit = new BlockPos(330, 893, 300);
+            AxisReadiness.pinBox(axis, new Object(), (330 - 6) >> 4, (330 + 6) >> 4, AxisBands.END_MIN_CUBE_Y, AxisBands.END_MAX_CUBE_Y,
+                    (300 - 6) >> 4, (300 + 6) >> 4).get(300, TimeUnit.SECONDS);
+            onServer(server, () -> {
+                net.minecraft.world.level.levelgen.feature.Feature.END_GATEWAY.place(
+                        net.minecraft.world.level.levelgen.feature.configurations.EndGatewayConfiguration.knownExit(capGateway, false),
+                        axis, axis.getChunkSource().getGenerator(), net.minecraft.util.RandomSource.create(), capExit);
+                assertTrue(axis.getBlockState(capExit.above(2)).is(Blocks.BEDROCK), "The exit gateway's bedrock cap is at 895");
+                axis.setBlock(capGateway, Blocks.END_GATEWAY.defaultBlockState(), 3);
+                ((TheEndGatewayBlockEntity) axis.getBlockEntity(capGateway)).setExitPosition(capExit, false);
+                player.get().setPortalCooldown(0);
+                player.get().portalProcess = null;
+                placeAt(player.get(), axis, Vec3.atBottomCenterOf(capGateway));
+            });
+            Vec3 capStart = Vec3.atBottomCenterOf(capGateway);
+            assertFalse(driveEntity(server, axis, player.get(), capGateway, e -> e.position().distanceToSqr(capStart) > 1.0, 40),
+                    "With no clear landing the trip must end, not put the player in the bedrock cap; now at " + player.get().position());
+            assertFalse(onServerGet(server, () -> AxisTrips.pending(player.get())));
+
             // ---- Sol round 1 S4: a held gateway trip ends when its gateway is gone ----
             BlockPos lostGateway = new BlockPos(0, 715, -96);
             ready(axis, lostGateway, 1);
@@ -611,6 +687,69 @@ class AxisPortalsIntegrationTest {
             assertNull(server.getPlayerList().getPlayer(leaverId), "A disconnected player must not be respawned into the player list");
             assertTrue(onServerGet(server, () -> axis.players().stream().noneMatch(p -> p.getUUID().equals(leaverId))),
                     "A disconnected player must not be respawned into the world");
+
+            // Sol round 2 N5: a waiting credits lease that expires is replaced, tracked, and replayed on a later task.
+            ServerPlayer waiter = coldCredits(server, axis, cubes, UUID.fromString("77777777-2222-3333-4444-555555555555"), "CreditsWaiter",
+                    new BlockPos(-3000, 90, 3000), fountain);
+            onServer(server, () -> AxisEndPortals.expireCredits(server, -1));
+            tickServer(server, 3);
+            var waitLease = onServerGet(server, () -> AxisEndPortals.creditsLease(waiter));
+            assertNotNull(waitLease, "An expired credits lease must be replaced and kept");
+            assertFalse(waitLease.isReleased(), "The replacement lease must still be held");
+            assertTrue(waiter.wonGame, "The respawn still waits for its cubes");
+            onServer(server, () -> server.getPlayerList().remove(waiter));
+
+            // Sol round 2 N6: a closed connection still in the player list is not respawned.
+            UUID closerId = UUID.fromString("88888888-2222-3333-4444-555555555555");
+            BlockPos closerSpawn = new BlockPos(3000, 90, -3000);
+            ServerPlayer closer = coldCredits(server, axis, cubes, closerId, "CreditsCloser", closerSpawn, fountain);
+            onServer(server, () -> closer.connection.getConnection().disconnect(net.minecraft.network.chat.Component.literal("closed")));
+            waitUntil(server, () -> cubes.cube(CubeKey.pack(closerSpawn.getX() >> 4, closerSpawn.getY() >> 4, closerSpawn.getZ() >> 4)) != null,
+                    300_000, "the closer's respawn cubes");
+            tickServer(server, 5);
+            assertSame(closer, server.getPlayerList().getPlayer(closerId), "A closed connection must not be respawned");
+            assertTrue(closer.wonGame);
+            onServer(server, () -> server.getPlayerList().remove(closer));
+
+            // Sol round 2 N8: the last full band survives a relog in a transition band.
+            UUID reloggerId = UUID.fromString("99999999-2222-3333-4444-555555555555");
+            ServerPlayer relogger = loginMockPlayer(server, reloggerId, "Relogger");
+            waitUntil(server, () -> relogger.getTags().contains(AxisWorlds.ARRIVED_TAG), 180_000, "relogger arrival");
+            onServer(server, () -> placeAt(relogger, axis, new Vec3(100.5, 700.0, 0.5)));
+            tickServer(server, 2);
+            onServer(server, () -> placeAt(relogger, axis, new Vec3(100.5, 600.0, 0.5)));
+            tickServer(server, 2);
+            onServer(server, () -> server.getPlayerList().remove(relogger));
+            tickServer(server, 2);
+            ServerPlayer relogged = loginMockPlayer(server, reloggerId, "Relogger");
+            tickServer(server, 2);
+            assertTrue(relogged.getTags().contains(AxisBandTracker.BAND_TAG + "END"), "The End band must be saved with the player");
+            long firedBeforeDescent = AxisBandTracker.fired();
+            onServer(server, () -> placeAt(relogged, axis, expectedSpawn));
+            tickServer(server, 2);
+            assertEquals(firedBeforeDescent + 1, AxisBandTracker.fired(), "Coming down from the End after a relog is one crossing");
+            onServer(server, () -> server.getPlayerList().remove(relogged));
+
+            // Sol round 2 N9: a criterion reward that removes a player mid-tick doesn't break the tracker.
+            UUID rewardedId = UUID.fromString("aaaaaaaa-2222-3333-4444-555555555555");
+            ServerPlayer rewarded = loginMockPlayer(server, rewardedId, "Rewarded");
+            waitUntil(server, () -> rewarded.getTags().contains(AxisWorlds.ARRIVED_TAG), 180_000, "rewarded arrival");
+            java.util.concurrent.atomic.AtomicBoolean removedByReward = new java.util.concurrent.atomic.AtomicBoolean();
+            net.neoforged.neoforge.common.NeoForge.EVENT_BUS.addListener(
+                    (net.neoforged.neoforge.event.entity.player.AdvancementEvent.AdvancementEarnEvent event) -> {
+                        if (event.getEntity() == rewarded && !removedByReward.getAndSet(true)) {
+                            server.getPlayerList().remove(rewarded);
+                        }
+                    });
+            onServer(server, () -> {
+                // The rewarded player ticks after the main player, so a live list would be changed mid-iteration.
+                assertTrue(axis.players().indexOf(rewarded) > axis.players().indexOf(player.get()));
+                placeAt(rewarded, axis, new Vec3(0.5, -330.0, 0.5));
+            });
+            tickServer(server, 3);
+            assertTrue(removedByReward.get(), "The reward must have run");
+            assertTrue(server.isRunning(), "The server must survive a reward that removes a player");
+            assertNull(server.getPlayerList().getPlayer(rewardedId));
 
             // ---- S1 (core review): the backstop refuses any dimension change into a source level ----
             assertEquals(refusedBefore, AxisSourceGuard.refused(), "No portal path may even produce a transition into a source level");
@@ -698,6 +837,24 @@ class AxisPortalsIntegrationTest {
             assertNull(AxisWorlds.sourceNether(server).getChunkSource().getChunkNow(0, 0), "Source Nether chunk must never be FULL " + phase);
             assertNull(AxisWorlds.sourceOverworld(server).getChunkSource().getChunkNow(0, 0), "Source Overworld chunk must never be FULL " + phase);
         });
+    }
+
+    /** Logs a player in, sets a forced respawn at a cold spot, runs the credits and asks to respawn: the respawn waits. */
+    private static ServerPlayer coldCredits(AxisTestServer server, ServerLevel axis, ServerCubeWorld cubes, UUID id, String name,
+                                            BlockPos spawn, BlockPos fountain) throws Exception {
+        ServerPlayer p = loginMockPlayer(server, id, name);
+        waitUntil(server, () -> p.getTags().contains(AxisWorlds.ARRIVED_TAG), 180_000, name + " arrival");
+        long spawnCube = CubeKey.pack(spawn.getX() >> 4, spawn.getY() >> 4, spawn.getZ() >> 4);
+        boolean waiting = onServerGet(server, () -> {
+            p.setRespawnPosition(AxisWorlds.WORLD, spawn, 0.0F, true, false);
+            placeAt(p, axis, new Vec3(fountain.getX() + 0.5, fountain.getY() + 0.5, fountain.getZ() + 0.5));
+            axis.getBlockState(fountain).entityInside(axis, fountain, p);
+            if (!p.wonGame || cubes.cube(spawnCube) != null) return false;
+            p.connection.handleClientCommand(new ServerboundClientCommandPacket(ServerboundClientCommandPacket.Action.PERFORM_RESPAWN));
+            return server.getPlayerList().getPlayer(id) == p && p.wonGame;
+        });
+        assertTrue(waiting, name + "'s credits respawn must wait for its cold cubes");
+        return p;
     }
 
     private static boolean advancement(AxisTestServer server, ServerPlayer player, String path) throws Exception {

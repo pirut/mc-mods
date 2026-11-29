@@ -142,6 +142,9 @@ public final class AxisTrips {
     public static DimensionTransition destination(ServerLevel axis, Entity entity, Kind kind, BlockPos entry, boolean hold, SourceFactory sources) {
         Trip trip = trip(axis, entity, kind, entry, sources);
         if (trip == null) return null;
+        // N4: from now on the trip stands or falls with the portal block vanilla chose for this request.
+        AxisTrips.Source chosen = sources.source(axis, trip.cubes, entity, entry);
+        if (chosen != null && chosen.key().equals(trip.source.key())) trip.source = chosen;
         int now = axis.getServer().getTickCount();
         trip.lastTouch = now;
         if (!trip.requested) {
@@ -281,7 +284,7 @@ public final class AxisTrips {
         final Entity entity;
         final Kind kind;
         final List<CubeLease> leases = new ArrayList<>();
-        final Source source;
+        Source source;
         Step step;
         long[] stepKeys;
         @Nullable Exit exit;

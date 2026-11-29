@@ -171,6 +171,7 @@ public final class AxisEndPortals {
         Map<UUID, Credits> credits = CREDITS.computeIfAbsent(server, s -> new HashMap<>());
         Credits pending = credits.get(player.getUUID());
         if (pending == null || pending.lease().isReleased()) {
+            if (pending != null) credits.remove(player.getUUID(), pending);
             long[] keys = respawnCubes(axis, player);
             pending = new Credits(cubes.lease(keys), keys, server.getTickCount());
             credits.put(player.getUUID(), pending);
@@ -196,14 +197,32 @@ public final class AxisEndPortals {
     }
 
     public static void tick(MinecraftServer server) {
+        expireCredits(server, CREDITS_TICKS);
+    }
+
+    /**
+     * Lets go of credits leases older than {@code maxAge} ticks (any age below 0). N5: each is out of the map before
+     * it is closed, since closing a waiting lease runs its waiters, and a waiter may take a new lease for the same player.
+     */
+    public static void expireCredits(MinecraftServer server, int maxAge) {
         Map<UUID, Credits> credits = CREDITS.get(server);
         if (credits == null || credits.isEmpty()) return;
         int now = server.getTickCount();
-        credits.values().removeIf(c -> {
-            if (now - c.started() <= CREDITS_TICKS) return false;
-            c.lease().close();
-            return true;
-        });
+        java.util.List<Credits> expired = new java.util.ArrayList<>();
+        for (Map.Entry<UUID, Credits> entry : new java.util.ArrayList<>(credits.entrySet())) {
+            if (maxAge >= 0 && now - entry.getValue().started() <= maxAge) continue;
+            credits.remove(entry.getKey(), entry.getValue());
+            expired.add(entry.getValue());
+        }
+        for (Credits c : expired) c.lease().close();
+    }
+
+    /** The lease a credits respawn is waiting on, or null (for the tests). */
+    @Nullable
+    public static CubeLease creditsLease(ServerPlayer player) {
+        Map<UUID, Credits> credits = CREDITS.get(player.getServer());
+        Credits pending = credits == null ? null : credits.get(player.getUUID());
+        return pending == null ? null : pending.lease();
     }
 
     public static void clear(MinecraftServer server) {

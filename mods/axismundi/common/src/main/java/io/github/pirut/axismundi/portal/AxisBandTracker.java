@@ -72,17 +72,24 @@ public final class AxisBandTracker {
         return state == null ? Level.OVERWORLD : dimension(state.last);
     }
 
+    /** Player tag prefix holding the last full band, so a relog in a transition band keeps it (N8). */
+    public static final String BAND_TAG = "axismundi.band.";
+
     public static void tick(MinecraftServer server) {
         ServerLevel axis = AxisWorlds.world(server);
         if (axis == null) return;
         Map<UUID, State> states = STATES.computeIfAbsent(server, s -> new HashMap<>());
-        for (ServerPlayer player : axis.players()) {
+        // N9: a snapshot, each player checked again before its turn: a criterion's reward can move or remove players.
+        for (ServerPlayer player : new java.util.ArrayList<>(axis.players())) {
+            if (player.isRemoved() || player.level() != axis) continue;
             AxisBands.Band band = AxisBands.ofY(player.getBlockY());
             State state = states.get(player.getUUID());
             if (state == null) {
-                // First sight (login): where they are, no trigger.
-                if (dimension(band) == null) band = AxisBands.Band.OVERWORLD;
-                states.put(player.getUUID(), state = new State(band));
+                // First sight (login): the last full band saved with the player, else where they are; no trigger.
+                AxisBands.Band saved = saved(player);
+                AxisBands.Band start = saved != null ? saved : dimension(band) != null ? band : AxisBands.Band.OVERWORLD;
+                states.put(player.getUUID(), state = new State(start));
+                save(player, start);
             }
             if (dimension(band) == null || band == state.last) {
                 if (band == AxisBands.Band.OVERWORLD) state.lastOverworld = player.position();
@@ -90,18 +97,55 @@ public final class AxisBandTracker {
             }
             AxisBands.Band from = state.last;
             state.last = band;
-            FIRED.incrementAndGet();
-            CriteriaTriggers.CHANGED_DIMENSION.trigger(player, dimension(from), dimension(band));
+            save(player, band);
             if (from == AxisBands.Band.OVERWORLD && band == AxisBands.Band.NETHER) {
                 state.enteredNether = state.lastOverworld != null ? state.lastOverworld : player.position();
             }
-            if (from == AxisBands.Band.NETHER && band == AxisBands.Band.OVERWORLD && state.enteredNether != null) {
-                CriteriaTriggers.NETHER_TRAVEL.trigger(player, state.enteredNether);
-            }
+            Vec3 entered = from == AxisBands.Band.NETHER && band == AxisBands.Band.OVERWORLD ? state.enteredNether : null;
             if (band != AxisBands.Band.NETHER) state.enteredNether = null;
             if (band == AxisBands.Band.OVERWORLD) state.lastOverworld = player.position();
+            FIRED.incrementAndGet();
+            CriteriaTriggers.CHANGED_DIMENSION.trigger(player, dimension(from), dimension(band));
+            if (entered != null) CriteriaTriggers.NETHER_TRAVEL.trigger(player, entered);
         }
-        states.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+        // N8: a real move to another dimension (vanilla's own criteria cover it) ends the tracking; on the way back the
+        // player starts fresh where they arrive. A logout keeps the saved band; so do the credits (out of every level).
+        states.entrySet().removeIf(entry -> {
+            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+            if (player == null) return true;
+            if (!player.isRemoved() && player.level() != axis) {
+                clearSaved(player);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    @Nullable
+    private static AxisBands.Band saved(ServerPlayer player) {
+        for (String tag : player.getTags()) {
+            if (!tag.startsWith(BAND_TAG)) continue;
+            try {
+                AxisBands.Band band = AxisBands.Band.valueOf(tag.substring(BAND_TAG.length()));
+                if (dimension(band) != null) return band;
+            } catch (IllegalArgumentException ignored) {
+                // An unknown name: no saved band.
+            }
+        }
+        return null;
+    }
+
+    private static void save(ServerPlayer player, AxisBands.Band band) {
+        String keep = BAND_TAG + band.name();
+        if (player.getTags().contains(keep)) return;
+        clearSaved(player);
+        player.addTag(keep);
+    }
+
+    private static void clearSaved(ServerPlayer player) {
+        for (String tag : new java.util.ArrayList<>(player.getTags())) {
+            if (tag.startsWith(BAND_TAG)) player.removeTag(tag);
+        }
     }
 
     /** A respawn (death or after the credits) puts a player in a band without a crossing, as in vanilla. */
@@ -112,6 +156,7 @@ public final class AxisBandTracker {
         State state = new State(band);
         if (band == AxisBands.Band.OVERWORLD) state.lastOverworld = player.position();
         STATES.computeIfAbsent(player.getServer(), s -> new HashMap<>()).put(player.getUUID(), state);
+        save(player, band);
     }
 
     public static void clear(MinecraftServer server) {

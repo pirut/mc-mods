@@ -22,6 +22,10 @@ abstract class AxisEndGatewayMixin {
     private void axismundi$destination(ServerLevel level, Entity entity, BlockPos pos, CallbackInfoReturnable<DimensionTransition> cir) {
         if (AxisWorlds.isAxisWorld(level)) {
             cir.setReturnValue(AxisGateways.destination(level, entity, pos));
+        } else if (AxisWorlds.isAxis(level.getServer())) {
+            // N10 (with S9): anywhere else in an Axis save, the hidden source End included, vanilla's gateway lookup
+            // would read or generate an exit there; it leads nowhere instead.
+            cir.setReturnValue(null);
         }
     }
 }

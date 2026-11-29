@@ -201,6 +201,11 @@ public final class AxisGateways {
                 if (target.getY() > AxisBands.END_MAX_Y) target = target.atY(AxisBands.END_MAX_Y);
             }
             Vec3 landing = target.getBottomCenter();
+            // N7: a searched landing must have room for the entity (a clamp under the gateway's bedrock cap does not);
+            // with none, the trip ends rather than put it in a block.
+            if (!exact && !axis.noCollision(entity, entity.getDimensions(entity.getPose()).makeBoundingBox(landing))) {
+                return new AxisTrips.Stop("no clear landing near the exit gateway");
+            }
             return new AxisTrips.Arrive(e -> new DimensionTransition((ServerLevel) e.level(), landing, exitMovement(e),
                     e.getYRot(), e.getXRot(), DimensionTransition.PLACE_PORTAL_TICKET));
         }
