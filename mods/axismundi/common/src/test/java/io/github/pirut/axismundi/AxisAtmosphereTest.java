@@ -143,4 +143,46 @@ class AxisAtmosphereTest {
         assertEquals(0.0F, AxisAtmosphere.weatherScale(-350), EPS);
         assertEquals(0.5F, AxisAtmosphere.weatherScale(319 + 32), EPS);
     }
+
+    @Test
+    void chunks3TerrainFogClosesInToTheNethersAtTheRoof() {
+        float rd = 192.0F, start = 2000.0F, end = 4000.0F;
+        assertArrayEquals(new float[]{start, end}, AxisAtmosphere.terrainFog(start, end, rd, 64), 1.0E-3F);
+        assertArrayEquals(new float[]{start, end}, AxisAtmosphere.terrainFog(start, end, rd, 480), 1.0E-3F);
+        float[] nether = {AxisAtmosphere.netherFogStart(rd), AxisAtmosphere.netherFogEnd(rd)};
+        assertArrayEquals(nether, AxisAtmosphere.terrainFog(start, end, rd, -273), 1.0E-3F, "vanilla Nether fog at the seam");
+        assertArrayEquals(nether, AxisAtmosphere.terrainFog(start, end, rd, -350), 1.0E-3F, "and inside the Nether layer");
+        float[] mid = AxisAtmosphere.terrainFog(start, end, rd, -150);
+        assertTrue(mid[1] < end && mid[1] > nether[1]);
+        // Continuous across the roof.
+        float[] above = AxisAtmosphere.terrainFog(start, end, rd, -272.0);
+        assertEquals(nether[1], above[1], 1.0F);
+    }
+
+    @Test
+    void endSkyboxFadesInBelowTheEndFloor() {
+        assertEquals(0.0F, AxisAtmosphere.endSkyFade(480), EPS);
+        assertEquals(0.0F, AxisAtmosphere.endSkyFade(608), EPS);
+        assertEquals(0.5F, AxisAtmosphere.endSkyFade(624), EPS);
+        assertEquals(1.0F, AxisAtmosphere.endSkyFade(639.999), 1.0E-4);
+        assertEquals(0.0F, AxisAtmosphere.endSkyFade(700), EPS, "inside the End the End look draws the skybox itself");
+        float prev = 0.0F;
+        for (double y = 600; y < 640; y += 0.25) {
+            float a = AxisAtmosphere.endSkyFade(y);
+            assertTrue(a >= prev && a - prev < 0.02F, "smooth at " + y);
+            prev = a;
+        }
+    }
+
+    @Test
+    void nightVisionMatchesVanillasLightmapStep() {
+        float[] dim = {0.25F, 0.28F, 0.25F};
+        assertArrayEquals(dim, AxisAtmosphere.nightVision(dim, 0.0F), 1.0E-6F);
+        float[] full = AxisAtmosphere.nightVision(dim, 1.0F);
+        assertEquals(1.0F, full[1], 1.0E-5F, "brightest channel scaled to 1");
+        assertEquals(0.25F / 0.28F, full[0], 1.0E-5F);
+        float[] half = AxisAtmosphere.nightVision(dim, 0.5F);
+        assertEquals((0.28F + 1.0F) / 2.0F, half[1], 1.0E-5F);
+        assertArrayEquals(new float[]{1.0F, 0.5F, 0.5F}, AxisAtmosphere.nightVision(new float[]{1.0F, 0.5F, 0.5F}, 1.0F), 1.0E-6F);
+    }
 }

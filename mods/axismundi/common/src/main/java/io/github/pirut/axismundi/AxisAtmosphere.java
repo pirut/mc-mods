@@ -145,6 +145,37 @@ public final class AxisAtmosphere {
         return look(y) == Look.OVERWORLD ? endWeight(y) : 0.0F;
     }
 
+    /**
+     * Chunks3's terrain fog (pushed out to the far terrain's reach) through the lower transition and in the
+     * Nether layer: it closes in to vanilla's Nether fog, which it reaches at the Nether roof and keeps below.
+     */
+    public static float[] terrainFog(float start, float end, float renderDistance, double y) {
+        float w = netherWeight(y);
+        if (w <= 0.0F) return new float[]{start, end};
+        return new float[]{lerp(w, start, netherFogStart(renderDistance)), lerp(w, end, netherFogEnd(renderDistance))};
+    }
+
+    /** Blocks below the End floor over which the End skybox fades in over the normal sky. */
+    public static final int END_SKY_FADE_BLOCKS = 32;
+
+    /**
+     * Opacity of the End skybox drawn over the normal sky just below the End floor: 0 until 32 blocks below it,
+     * 1 at the floor, where the End look (the End skybox alone) takes over. 0 inside the End band itself.
+     */
+    public static float endSkyFade(double y) {
+        if (look(y) != Look.OVERWORLD) return 0.0F;
+        return smoothstep((float) ((y - (AxisBands.END_MIN_Y - END_SKY_FADE_BLOCKS)) / END_SKY_FADE_BLOCKS));
+    }
+
+    /** Vanilla's lightmap night-vision step: scale the colour up toward full brightness by {@code scale}. */
+    public static float[] nightVision(float[] color, float scale) {
+        if (scale <= 0.0F) return color;
+        float max = Math.max(color[0], Math.max(color[1], color[2]));
+        if (max >= 1.0F || max <= 0.0F) return color;
+        float k = 1.0F / max;
+        return new float[]{lerp(scale, color[0], color[0] * k), lerp(scale, color[1], color[1] * k), lerp(scale, color[2], color[2] * k)};
+    }
+
     /** Scale on the client's rain and thunder level: 1 in the Overworld band, 0 once well into another band. */
     public static float weatherScale(double y) {
         float up = smoothstep((float) ((y - AxisBands.OVERWORLD_MAX_Y) / WEATHER_FADE_BLOCKS));

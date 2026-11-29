@@ -18,9 +18,12 @@
     "rules.AxisLiquidBlockMixin",
     "rules.AxisMonsterSpawnLightMixin",
     "rules.AxisPhantomMixin",
+    "rules.AxisPhantomSpawnerMixin",
     "rules.AxisPiglinMixin",
     "rules.AxisPrecipitationMixin",
     "rules.AxisRespawnAnchorMixin",
+    "rules.AxisSnowMixin",
+    "rules.AxisVoidDamageMixin",
     "rules.AxisWaterEvaporationMixin",
     "rules.AxisWeatherMixin",
     "rules.AxisWetSpongeMixin"
@@ -30,7 +33,9 @@
     "client.AxisClientWeatherMixin",
     "client.AxisFogMixin",
     "client.AxisLightmapMixin",
-    "client.AxisRainRenderMixin"
+    "client.AxisRainRenderMixin",
+    "client.AxisSkyCrossfadeMixin",
+    "client.AxisTerrainFogMixin"
   ],
   "injectors": {
     "defaultRequire": 1

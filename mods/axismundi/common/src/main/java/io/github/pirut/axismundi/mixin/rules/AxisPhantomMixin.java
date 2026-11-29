@@ -16,8 +16,9 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * No phantoms for players in the Nether band or the lower transition. Elsewhere vanilla's own night, insomnia
- * and open-sky checks decide (the carrier has skylight, so the Overworld rule applies to the End band too).
+ * Phantoms only for players in the Overworld band or the upper transition, and only into those bands (never the
+ * End, as in vanilla). Vanilla's own night, insomnia and open-sky checks still decide; the sky check reads the
+ * Overworld sky tops. The Axis world runs its own spawner ({@link AxisPhantomSpawnerMixin}).
  */
 @Mixin(PhantomSpawner.class)
 abstract class AxisPhantomMixin {
@@ -26,7 +27,7 @@ abstract class AxisPhantomMixin {
     private boolean axismundi$phantomsByBand(BlockGetter getter, BlockPos pos, BlockState state, FluidState fluid,
             EntityType<?> type, Operation<Boolean> original,
             @Local(argsOnly = true) ServerLevel level, @Local ServerPlayer player) {
-        if (AxisRules.applies(level) && !AxisRules.phantomsSpawn(player.getBlockY())) return false;
+        if (AxisRules.applies(level) && !AxisRules.phantomsSpawn(player.getBlockY(), pos.getY())) return false;
         return original.call(getter, pos, state, fluid, type);
     }
 }

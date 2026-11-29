@@ -17,7 +17,7 @@ class AxisRulesTest {
         boolean[] weather = {false, false, true, false, false};
         boolean[] piglinSafe = {true, false, false, false, false};
         boolean[] netherLight = {true, false, false, false, false};
-        boolean[] phantoms = {false, false, true, true, true};
+        boolean[] phantoms = {false, false, true, true, false};
         for (int i = 0; i < SAMPLE_YS.length; i++) {
             int y = SAMPLE_YS[i];
             assertEquals(ultrawarm[i], AxisRules.ultrawarm(y), "ultrawarm y=" + y);
@@ -38,6 +38,10 @@ class AxisRulesTest {
         assertFalse(AxisRules.piglinSafe(-272));
         assertFalse(AxisRules.phantomsSpawn(-65));
         assertTrue(AxisRules.phantomsSpawn(-64));
+        assertTrue(AxisRules.phantomsSpawn(639));
+        assertFalse(AxisRules.phantomsSpawn(640));
+        assertFalse(AxisRules.phantomsSpawn(630, 655), "a phantom above a player near the End floor would land in the End");
+        assertTrue(AxisRules.phantomsSpawn(64, 90));
     }
 
     @Test

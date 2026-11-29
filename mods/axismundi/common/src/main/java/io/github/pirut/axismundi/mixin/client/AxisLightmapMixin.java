@@ -2,9 +2,13 @@ package io.github.pirut.axismundi.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import io.github.pirut.axismundi.AxisAtmosphere;
 import io.github.pirut.axismundi.client.AxisClientLook;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.GameRenderer;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.world.level.dimension.DimensionType;
 import org.joml.Vector3f;
@@ -41,12 +45,25 @@ abstract class AxisLightmapMixin {
     /** The clamp that ends vanilla's normal (not forced-bright) branch for each texel. */
     @WrapOperation(method = "updateLightTexture", at = @At(value = "INVOKE", ordinal = 1,
             target = "Lnet/minecraft/client/renderer/LightTexture;clampColor(Lorg/joml/Vector3f;)V"))
-    private void axismundi$towardEndLightmap(Vector3f color, Operation<Void> original) {
+    private void axismundi$towardEndLightmap(Vector3f color, Operation<Void> original,
+            @Local(argsOnly = true) float partialTick) {
         original.call(color);
         if (!AxisClientLook.active(Minecraft.getInstance().level)) return;
         float weight = AxisAtmosphere.endLightmapWeight(AxisClientLook.cameraY());
         if (weight <= 0.0F) return;
         float[] end = AxisAtmosphere.endLightmapColor(axismundi$blockBrightness * (blockLightRedFlicker + 1.5F));
+        // Vanilla's End branch applies night vision before this point, as the normal branch already has.
+        end = AxisAtmosphere.nightVision(end, axismundi$nightVisionScale(partialTick));
         color.lerp(new Vector3f(end[0], end[1], end[2]), weight);
+    }
+
+    /** Vanilla's night-vision factor for the lightmap (night vision, or conduit power under water). */
+    @Unique
+    private static float axismundi$nightVisionScale(float partialTick) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) return 0.0F;
+        if (player.hasEffect(MobEffects.NIGHT_VISION)) return GameRenderer.getNightVisionScale(player, partialTick);
+        float water = player.getWaterVision();
+        return water > 0.0F && player.hasEffect(MobEffects.CONDUIT_POWER) ? water : 0.0F;
     }
 }

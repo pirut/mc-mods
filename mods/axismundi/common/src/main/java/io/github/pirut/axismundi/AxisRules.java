@@ -19,8 +19,8 @@ import net.minecraft.world.level.LevelReader;
  *   <li>Piglins and hoglins zombify outside the Nether band ({@link #piglinSafe}).</li>
  *   <li>Monsters in the Nether band spawn by the Nether's light rule (block light up to 15, light level 7);
  *       everywhere else by the Overworld's ({@link #netherSpawnLight}).</li>
- *   <li>Phantoms never spawn for players in the Nether band or the lower transition; elsewhere vanilla's
- *       night and open-sky rules apply ({@link #phantomsSpawn}).</li>
+ *   <li>Phantoms spawn only in the Overworld band and the upper transition, never in the Nether, lower transition
+ *       or End, with vanilla's night and open-sky checks ({@link #phantomsSpawn}).</li>
  * </ul>
  * Everything is gated on {@link AxisWorlds#isAxisWorld}: other levels keep their own dimension type.
  */
@@ -48,8 +48,13 @@ public final class AxisRules {
         return y <= AxisBands.NETHER_MAX_Y;
     }
 
+    /** Phantoms come only to players in the Overworld band or the upper transition, and only into those bands. */
     public static boolean phantomsSpawn(int playerY) {
-        return playerY >= AxisBands.OVERWORLD_MIN_Y;
+        return playerY >= AxisBands.OVERWORLD_MIN_Y && playerY <= AxisBands.UPPER_TRANSITION_MAX_Y;
+    }
+
+    public static boolean phantomsSpawn(int playerY, int spawnY) {
+        return phantomsSpawn(playerY) && phantomsSpawn(spawnY);
     }
 
     /**
