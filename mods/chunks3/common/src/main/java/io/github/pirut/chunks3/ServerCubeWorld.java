@@ -114,6 +114,8 @@ public final class ServerCubeWorld extends CubeWorld {
     /** The server is stopping: no new requests, every lease waiting has failed. */
     private volatile boolean stopping;
     private final CubeLeases leases = new CubeLeases();
+    /** Lease cubes this world may still ask for this tick (see {@link LeaseAllowance}). */
+    private final LeaseAllowance leaseAllowance = new LeaseAllowance(MAX_PENDING);
     /** Extras fresh cubes still owe the world (see {@link CubeExtras}), until their carrier chunk and neighbors load. */
     private final Long2ObjectOpenHashMap<CubeExtras> owedExtras = new Long2ObjectOpenHashMap<>();
     /** Tasks generators post for the server thread ({@link #serverExecutor}), run each tick and while {@link #loadNow} waits. */
@@ -395,10 +397,13 @@ public final class ServerCubeWorld extends CubeWorld {
         FreshBatch<LevelChunkSection> batch = new FreshBatch<>(keys,
                 key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
                 this::admitting).start(nearThreads, syncWorkers);
-        if (server.getServer().isSameThread()) ServerTasks.await(server.getServer(), this::pollChunkSources, batch::isOver, () -> !admitting());
-        else batch.await();
-        // Over, or the wait ended for the stop: nothing more is attempted.
-        batch.cancel();
+        try {
+            if (server.getServer().isSameThread()) ServerTasks.await(server.getServer(), this::pollChunkSources, batch::isOver, () -> !admitting());
+            else batch.await();
+        } finally {
+            // Over, or the wait ended (for the stop, or a task run during it threw): nothing more is attempted.
+            batch.cancel();
+        }
         return batch.result();
     }
 
@@ -522,8 +527,8 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Server thread. Leases the cubes of a box (cube coordinates, inclusive): they are requested from the workers,
-     * whether or not a player is near (up to {@link #LEASE_REQUESTS_PER_TICK} a tick, leaving room for the players' own
-     * cubes, so a big lease comes over several ticks), and kept loaded until the lease is released (see {@link CubeLease}). For
+     * whether or not a player is near (from one allowance a tick that all leases share, see
+     * {@link LeaseAllowance}, so a big lease comes over several ticks), and kept loaded until the lease is released (see {@link CubeLease}). For
      * readying a place before something arrives there, such as a portal's exit or a boss arena, without the server
      * thread ever generating. At most 65,536 cubes.
      */
@@ -540,22 +545,17 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeLease lease(long... keys) {
         CubeLease lease = leases.add(keys.clone(), cubes::containsKey);
         if (!admitting()) leases.failWaiting(new java.util.concurrent.CancellationException("The cubic world is closing"));
-        else {
-            // The rest follow on later ticks, within the lease budget.
-            int[] budget = {leaseBudget(pending.size())};
-            for (long key : keys) if (budget[0] > 0 && !cubes.containsKey(key) && request(key, true)) budget[0]--;
-        }
+        // From this tick's allowance, shared with every other lease; the rest follow on later ticks.
+        else requestLeased(keys);
         return lease;
     }
 
-    /** Most lease cubes asked for in one tick. */
-    static final int LEASE_REQUESTS_PER_TICK = 64;
-    /** Pending requests kept free for the players' pass: leases ask for none while fewer are left. */
-    static final int PLAYER_RESERVE = MAX_PENDING / 2;
-
-    /** How many lease cubes may be asked for this tick with {@code pending} requests out. */
-    static int leaseBudget(int pending) {
-        return Math.max(0, Math.min(LEASE_REQUESTS_PER_TICK, MAX_PENDING - PLAYER_RESERVE - pending));
+    /** Asks for lease cubes while this tick's lease allowance lasts. */
+    private void requestLeased(long[] keys) {
+        for (long key : keys) {
+            if (leaseAllowance.left() <= 0) return;
+            if (!cubes.containsKey(key) && request(key, true)) leaseAllowance.take();
+        }
     }
 
     /** Whether a lease holds a cube loaded. */
@@ -934,11 +934,10 @@ public final class ServerCubeWorld extends CubeWorld {
         // Cubes whose data came in are let go, for this tick's request passes (players' budgeted, nearest-first pass,
         // leases, arrivals) to ask for again if they are still wanted.
         parked.wake();
-        if (!leases.isEmpty()) {
-            // Budgeted, with room left for the players' pass that follows: a big lease's cubes come over several ticks.
-            int[] budget = {leaseBudget(pending.size())};
-            leases.tick(cubes::containsKey, key -> { if (budget[0] > 0 && request(key, true)) budget[0]--; });
-        }
+        // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
+        // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
+        leaseAllowance.reset(pending.size());
+        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.left() > 0 && request(key, true)) leaseAllowance.take(); });
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);

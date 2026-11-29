@@ -16,9 +16,11 @@ opt-in: a generator that uses none of it behaves as before, but for the retry ti
   exception counts too.
 - `ServerCubeWorld.generateFresh(keys)`: cubes generated as unvisited ones are, neither loaded nor saved, for tools
   that remake terrain in place. As many at once as there are near workers, on Chunks3's own threads; the first
-  failure ends the batch, and the stop ends it too, with nothing entering the generator after.
-- Leases ask for at most 64 cubes a tick, and none while fewer than half the pending requests are free, so the
-  players' own cubes go first; a big lease comes over several ticks.
+  failure ends the batch, and the stop ends it too, with nothing entering the generator after. A cube still being
+  generated when the batch ends is dropped when it comes back.
+- Leases share one allowance a tick per world, new and waiting leases alike: at most 64 cubes, fewer as the pending
+  requests fill, but never under 16, so a lease keeps moving however busy players keep the workers. Players' cubes
+  take the rest, up to the pending cap. A big lease comes over several ticks.
 - `CubeGenerator.prepareAround(PlayerMotion)`: every `prepareAroundTicks()` ticks (5 by default), on the server
   thread, for each player near the cubes: their cube and position (a rider's vehicle's), velocity in blocks per tick,
   look vector, and the horizontal and vertical reach cubes are made in, so the generator can fetch ahead of them and

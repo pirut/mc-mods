@@ -109,6 +109,24 @@ class FreshBatchTest {
         assertEquals(1, calls.get());
     }
 
+    /** N3: a generate() already running when the batch ends can't be stopped; what it makes is dropped, never kept. */
+    @Test void aCubeThatComesBackAfterTheBatchEndedIsDropped() throws Exception {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        java.util.concurrent.CountDownLatch entered = new java.util.concurrent.CountDownLatch(1), release = new java.util.concurrent.CountDownLatch(1);
+        FreshBatch<String> batch = new FreshBatch<String>(keys(2), key -> {
+            entered.countDown();
+            try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return "late";
+        }, () -> true).start(1, pool);
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
+        batch.cancel();
+        assertTrue(batch.result().isEmpty());
+        release.countDown();
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        assertTrue(batch.result().isEmpty(), "the late cube was dropped, and the next one never started");
+    }
+
     @Test void aClosedPoolEndsTheBatch() {
         FreshBatch<String> batch = new FreshBatch<String>(keys(3), key -> "made", () -> true)
                 .start(2, command -> { throw new RejectedExecutionException("closing"); });

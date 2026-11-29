@@ -16,7 +16,8 @@ import java.util.function.LongFunction;
  * A batch of cubes made on request for {@link ServerCubeWorld#generateFresh}: at most {@code parallel} attempts at once,
  * each run through {@link ServerCubeWorld#untilReady} (pending data waited out, admission checked before every attempt).
  * The batch is over when every cube is made, at the first failure (the rest are cancelled), or once {@link #cancel}led;
- * nothing new starts after that, and an attempt waiting on pending data gives up.
+ * nothing new starts after that, an attempt waiting on pending data gives up, and a cube still being generated then is
+ * dropped when it comes back: {@link #result} holds only what was made while the batch was open.
  */
 final class FreshBatch<T> {
     private final long[] keys;
@@ -57,16 +58,24 @@ final class FreshBatch<T> {
             }
             // Null: the batch ended, or the server is stopping, while this one waited.
             if (cube == null) { if (!admitting.getAsBoolean()) cancel(); return; }
-            made.put(key, cube);
-            if (left.decrementAndGet() == 0) over.complete(null);
+            // A cube that comes back after the batch ended (a generate() already running can't be stopped) is dropped.
+            if (!keep(key, cube)) return;
         }
+    }
+
+    /** Keeps a made cube while the batch is open; false (the cube dropped) once it is over. */
+    private synchronized boolean keep(long key, T cube) {
+        if (over.isDone()) return false;
+        made.put(key, cube);
+        if (left.decrementAndGet() == 0) over.complete(null);
+        return true;
     }
 
     /** Whether the batch is over: all made, failed or cancelled. */
     boolean isOver() { return over.isDone(); }
 
     /** Ends the batch: no attempt starts after this, and attempts waiting on pending data give up. */
-    void cancel() { over.complete(null); }
+    synchronized void cancel() { over.complete(null); }
 
     /** Off the server thread: waits until the batch is over or {@code admitting} ends. */
     void await() {
