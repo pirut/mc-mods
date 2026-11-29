@@ -11,9 +11,12 @@ import io.github.pirut.chunks3.far.FarCurve;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import io.github.pirut.chunks3.platform.Platform;
+import io.github.pirut.chunks3.zoom.ZoomReducedHalo;
+import io.github.pirut.chunks3.zoom.ZoomTileAssembler;
 import io.github.pirut.chunks3.zoom.ZoomTileData;
 import io.github.pirut.chunks3.zoom.ZoomTiles;
 import io.github.pirut.chunks3.zoom.ZoomWire;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -25,6 +28,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
@@ -49,33 +53,37 @@ import org.lwjgl.opengl.GL30C;
 import org.lwjgl.system.MemoryStack;
 
 /**
- * Real-cube zoom patch (default ON, see {@link ZoomCubes#ENABLED}): zoomed in on far ground, a bounded patch around
- * where the look meets terrain is drawn in real block models rather than far terrain voxels, so it ends wholly sharp.
- * Works identically in singleplayer and multiplayer through optional zoom channels ({@link CubePayloads.ZoomCaps},
- * {@link CubePayloads.ZoomAim}, {@link CubePayloads.ZoomPlan}, {@link CubePayloads.ZoomTile}). Connecting to an older
- * server without optional zoom channels stays cleanly on far terrain LOD without sending any zoom packets.
+ * Draws a bounded patch of real block meshes where a zoomed view looks at distant terrain:
+ * {@link ZoomMask} opens the patch in far terrain's shaders, {@link ZoomTileStore} tracks which tiles are wanted and
+ * keeps their GPU bytes under one budget, {@link CubeMesher} meshes their cubes on background threads from server-pushed
+ * anti-xray'd snapshots (with lossless reduced outside-range vertical halos), and this class uploads and draws them into
+ * the same depth target without a shader pack.
  *
- * <p>Tiles are kept in this patch's own store ({@link ZoomTileStore}), completely isolated from
- * {@link ClientCubeWorld#cubes} and {@link CubeRenderer}. Far terrain is never removed under the patch: once a tile's
- * cubes are all in, the far shaders discard far fragments inside its range ({@link ZoomMask}), and when the aim leaves
- * the tile the mask simply clears so nothing ever shows a hole.
+ * <p>Works identically in singleplayer and multiplayer through optional zoom channels ({@link CubePayloads.ZoomCaps},
+ * {@link CubePayloads.ZoomAim}, {@link CubePayloads.ZoomRetry}, {@link CubePayloads.ZoomPlan}, and framed
+ * {@link CubePayloads.ZoomTile}). An older server that does not advertise zoom channels stays LOD cleanly without the
+ * client sending any zoom packets. The patch never inserts into {@link ClientCubeWorld#cubes} or {@link CubeRenderer}.
  */
 final class ZoomPatch {
     /** Blocks round the aim the patch reaches (16 to 64, fitting within {@link ZoomMask#MAX} tiles). */
     static final int RADIUS = parseInt(System.getProperty("chunks3.zoom.cubes.radius"), 48, 16, 64);
-    /** The most cubes a tile is tall; a taller one stays far terrain (1 to 32). */
-    static final int CAP = parseInt(System.getProperty("chunks3.zoom.cubes.cap"), 12, 1, 32);
+    /** Default client tile-height reservation ceiling (server controls actual tile height via ZoomCaps). */
+    static final int CAP = 12;
     /** MiB the patch's meshes, decoded cubes and meshes to come may hold (8 to 2048). */
     static final long BUDGET = parseLong(System.getProperty("chunks3.zoom.cubes.memoryMb"), 64L, 8L, 2048L) << 20;
     /** Tiles being made at once (1 to 32). */
     static final int IN_FLIGHT = parseInt(System.getProperty("chunks3.zoom.cubes.inFlight"), 4, 1, 32);
-    /** Kept for compatibility with existing flag documentation; server pushes live-edit refreshes immediately. */
-    static final int REFRESH_SECONDS = parseInt(System.getProperty("chunks3.zoom.cubes.refreshSeconds"), 60, 0, Integer.MAX_VALUE);
     /** Milliseconds a frame may spend uploading the patch's meshes (the first always goes). */
     static final double UPLOAD_MS = parseDouble(System.getProperty("chunks3.zoom.cubes.uploadMs"), 2.0, 0.1, 50.0);
 
     /** What a decoded cube, and a cube's meshes, reserve until they are in (see {@link ZoomMemory}). */
     static final long SECTION_BYTES = 10 << 10, MESH_BYTES = 96 << 10;
+    /** Max concurrent worker tile decodes queued on Shared.MESHERS. */
+    private static final int MAX_PENDING_DECODES = 8;
+    /** Minimum ticks between outbound C2S ZoomRetry batches. */
+    private static final long RETRY_BATCH_INTERVAL_TICKS = 10L;
+    private static final long INITIAL_RETRY_BACKOFF_TICKS = 20L;
+    private static final long MAX_RETRY_BACKOFF_TICKS = 100L;
 
     static int parseInt(@Nullable String raw, int fallback, int min, int max) {
         if (raw == null) return fallback;
@@ -125,10 +133,16 @@ final class ZoomPatch {
         void close() { for (CubeBuffer buffer : layers) if (buffer != null) buffer.close(); }
     }
 
-    private record Sourced(long column, long serverRevision, ZoomTileData data, long receivedAt) {}
-    record Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed, long queuedBytes) {
+    private record Sourced(long column, long serverRevision, long generation, byte wireStatus,
+                           @Nullable ZoomTileData data, long receivedAt, boolean decodeFailed) {}
+
+    record Meshed(long column, long revision, long generation, int cubeY,
+                  @Nullable CubeMesher.Built built, boolean failed, long queuedBytes) {
+        Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed, long queuedBytes) {
+            this(column, revision, 0L, cubeY, built, failed, queuedBytes);
+        }
         Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed) {
-            this(column, revision, cubeY, built, failed, 0L);
+            this(column, revision, 0L, cubeY, built, failed, 0L);
         }
     }
 
@@ -142,17 +156,27 @@ final class ZoomPatch {
     private final ZoomTileStore<CubeMeshes> store;
     private final ZoomPatchShader shader = new ZoomPatchShader();
     private final Consumer<CubePayloads.ZoomAim> aimSender;
+    private final Consumer<CubePayloads.ZoomRetry> retrySender;
+    private final ZoomTileAssembler assembler = new ZoomTileAssembler();
     private final ConcurrentLinkedQueue<Sourced> sourced = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Meshed> meshed = new ConcurrentLinkedQueue<>();
     /** Guards publishing to {@link #meshed} against {@link #close()} / {@link #purge()} so late builds are always freed. */
     private final Object queueLock = new Object();
+    /** Monotonic generation bumped on caps change, purge, or close so stale worker decode/mesh completions are discarded. */
+    private final AtomicLong generation = new AtomicLong();
+    /** Active decode tasks currently executing on {@link Shared#MESHERS}. */
+    private final AtomicInteger pendingDecodes = new AtomicInteger();
     /** Tiles whose water the patch draws, so far water leaves them to it. */
     private final LongOpenHashSet water = new LongOpenHashSet();
     /** When each tile's payload arrived, for {@link Timings#ZOOM_ACTIVATION}. */
     private final Long2LongOpenHashMap tileReceivedAt = new Long2LongOpenHashMap();
+    /** Columns in the active plan that dropped/failed and are scheduled for rate-limited C2S ZoomRetry. */
+    private final Long2LongOpenHashMap retryDueTick = new Long2LongOpenHashMap();
+    private final Long2IntOpenHashMap retryAttempts = new Long2IntOpenHashMap();
     /** One bounded tile set for this frame's mask, opaque draw, translucent draw and water mask (at most {@link ZoomMask#MAX}). */
     private List<ZoomTileStore.Tile<CubeMeshes>> frameTiles = List.of();
     private long ticks;
+    private long lastRetrySentTick = -RETRY_BATCH_INTERVAL_TICKS;
     private volatile boolean closed;
     /** True while the patch is gated off (shader pack, shader failed, camera in a fluid, not precise depth). */
     private volatile boolean gated;
@@ -164,6 +188,7 @@ final class ZoomPatch {
     // Protocol state
     @Nullable private volatile CubePayloads.ZoomCaps caps;
     private int aimSequence;
+    private int lastPlanSequence;
     private boolean sentActiveAim;
     private double lastAimEyeX, lastAimEyeY, lastAimEyeZ, lastAimLookX, lastAimLookY, lastAimLookZ, lastNearReach;
     private float lastCurvature;
@@ -173,31 +198,45 @@ final class ZoomPatch {
 
     /** The tiles wanted, as last set by {@link CubePayloads.ZoomPlan}, and when the aim last changed them. */
     private LongArrayList wantedNow = new LongArrayList();
+    private final LongOpenHashSet wantedSet = new LongOpenHashSet();
     private long aimedAt, firstAt, wholeAt;
     /** The aim's tile, first of the wanted. */
     private long aimTile = Long.MIN_VALUE;
 
     ZoomPatch(ClientCubeWorld world) {
-        this(world, new ZoomMemory(BUDGET), ZoomPatch::sendAimIfSupported);
+        this(world, new ZoomMemory(BUDGET), ZoomPatch::sendAimIfSupported, ZoomPatch::sendRetryIfSupported);
         chainPreciseHook();
     }
 
     /** Package-private for tests. */
     ZoomPatch(@Nullable ClientCubeWorld world, ZoomMemory memory) {
-        this(world, memory, aim -> {});
+        this(world, memory, aim -> {}, retry -> {});
     }
 
     /** Package-private for protocol tests. */
     ZoomPatch(@Nullable ClientCubeWorld world, ZoomMemory memory, Consumer<CubePayloads.ZoomAim> aimSender) {
+        this(world, memory, aimSender, retry -> {});
+    }
+
+    /** Package-private for protocol + retry tests. */
+    ZoomPatch(@Nullable ClientCubeWorld world, ZoomMemory memory,
+              Consumer<CubePayloads.ZoomAim> aimSender, Consumer<CubePayloads.ZoomRetry> retrySender) {
         this.world = world;
         this.memory = memory;
         this.aimSender = aimSender;
+        this.retrySender = retrySender;
         this.store = new ZoomTileStore<>(memory, CubeMeshes::close, IN_FLIGHT, CAP, SECTION_BYTES, MESH_BYTES, ZoomMask.MAX);
     }
 
     private static void sendAimIfSupported(CubePayloads.ZoomAim aim) {
         if (ClientPlatform.INSTANCE.canSendToServer(CubePayloads.ZoomAim.TYPE)) {
             Platform.INSTANCE.sendToServer(aim);
+        }
+    }
+
+    private static void sendRetryIfSupported(CubePayloads.ZoomRetry retry) {
+        if (ClientPlatform.INSTANCE.canSendToServer(CubePayloads.ZoomRetry.TYPE)) {
+            Platform.INSTANCE.sendToServer(retry);
         }
     }
 
@@ -226,17 +265,19 @@ final class ZoomPatch {
         if (closed) return;
         CubePayloads.ZoomCaps previous = this.caps;
         this.caps = payload;
-        if (!payload.enabled()) {
+        if (!payload.enabled() || !payload.offThreadSupported()) {
             sentActiveAim = false;
             lastRequestedRadius = -1;
             purge(false);
             return;
         }
-        if (previous == null || previous.revision() != payload.revision()) {
-            // Force a fresh aim send on the next zoomed tick and clear any tiles from an old dimension/revision.
+        if (previous == null || previous.revision() != payload.revision() || !previous.enabled()) {
+            // Force a fresh aim send on the next zoomed tick and invalidate any work from an older caps generation.
             lastRequestedRadius = -1;
-            if (previous != null && previous.revision() != payload.revision()) {
+            if (previous != null) {
                 purge(false);
+            } else {
+                generation.incrementAndGet();
             }
         }
     }
@@ -244,44 +285,84 @@ final class ZoomPatch {
     /** Server resolved the validated aim into a hit point and spiral-ordered wanted tiles. */
     void receivePlan(CubePayloads.ZoomPlan payload) {
         CubePayloads.ZoomCaps current = this.caps;
-        if (closed || gated || current == null || !current.enabled() || payload.capsRevision() != current.revision()) return;
-        if (!payload.hit() || payload.keys().length == 0) {
+        if (closed || gated || current == null || !current.enabled() || !current.offThreadSupported()
+                || payload.capsRevision() != current.revision()) return;
+        lastPlanSequence = payload.sequence();
+        if (!payload.active() || payload.columns().length == 0) {
             setWanted(new LongArrayList());
             store.wantServerDriven(wantedNow, ticks);
+            assembler.clear();
+            retryDueTick.clear();
+            retryAttempts.clear();
+            refreshWater();
             return;
         }
         effectiveRadius = Math.clamp(payload.effectiveRadius(), 16, 64);
-        LongArrayList wanted = new LongArrayList(payload.keys());
+        LongArrayList wanted = new LongArrayList(payload.columns());
         setWanted(wanted);
         store.wantServerDriven(wanted, ticks);
+        assembler.prune(wantedSet, System.nanoTime());
+        retryDueTick.keySet().removeIf(col -> !wantedSet.contains(col));
+        retryAttempts.keySet().removeIf(col -> !wantedSet.contains(col));
+        refreshWater();
     }
 
-    /** Server sent one tile's anti-xray-filtered sections, reduced halos, and 3x3 sky tops. */
+    /** Server sent one framed tile part (or status-only notification). */
     void receiveTile(CubePayloads.ZoomTile payload) {
         CubePayloads.ZoomCaps current = this.caps;
-        if (closed || gated || current == null || !current.enabled()) return;
+        if (closed || gated || current == null || !current.enabled() || !current.offThreadSupported()) return;
         long receivedAt = System.nanoTime();
-        if (lastAimSentAt != 0) Timings.ZOOM_SOURCE.add(Math.max(0L, receivedAt - lastAimSentAt));
         long column = CubeKey.column(payload.cx(), payload.cz());
+        if (!wantedSet.contains(column)) return;
+        long gen = generation.get();
         if (payload.status() != CubePayloads.ZoomTile.STATUS_READY) {
+            assembler.remove(column);
+            if (lastAimSentAt != 0) Timings.ZOOM_SOURCE.add(Math.max(0L, receivedAt - lastAimSentAt));
             ZoomTileData.Status status = payload.status() == CubePayloads.ZoomTile.STATUS_TALL
                     ? ZoomTileData.Status.TALL : ZoomTileData.Status.FAILED;
-            sourced.add(new Sourced(column, payload.revision(), ZoomTileData.empty(payload.cx(), payload.cz(), payload.minY(), payload.maxY(), status, 0L), receivedAt));
+            sourced.add(new Sourced(column, payload.revision(), gen, payload.status(),
+                    ZoomTileData.empty(payload.cx(), payload.cz(), 0, -1, status, 0L), receivedAt, false));
             return;
         }
+        byte[] assembled = assembler.accept(payload, receivedAt);
+        if (assembled == null) return; // Waiting for remaining frames (or invalid/duplicate frame).
+        if (lastAimSentAt != 0) Timings.ZOOM_SOURCE.add(Math.max(0L, receivedAt - lastAimSentAt));
+
+        // Bounded admission BEFORE queuing decode on Shared.MESHERS: if full/pressured, schedule a rate-limited retry.
+        if (pendingDecodes.get() >= MAX_PENDING_DECODES
+                || store.inFlight() + pendingDecodes.get() >= Math.max(IN_FLIGHT * 2, MAX_PENDING_DECODES)
+                || !memory.fits(store.estimate(2))) {
+            scheduleRetry(column);
+            return;
+        }
+
         Registry<Biome> biomes = world == null ? null : world.client().registryAccess().registryOrThrow(Registries.BIOME);
         if (biomes == null) return;
-        Shared.MESHERS.execute(() -> {
-            if (closed || gated) return;
-            long haloStart = System.nanoTime();
-            try {
-                ZoomTileData data = ZoomWire.decode(payload, biomes);
-                Timings.ZOOM_HALO.since(haloStart);
-                if (!closed && !gated) sourced.add(new Sourced(column, payload.revision(), data, receivedAt));
-            } catch (Throwable failure) {
-                Cubic.LOGGER.warn("Zoom patch decode failed for {}, {}", payload.cx(), payload.cz(), failure);
-            }
-        });
+
+        pendingDecodes.incrementAndGet();
+        try {
+            Shared.MESHERS.execute(() -> {
+                try {
+                    if (closed || gated || gen != generation.get()) return;
+                    long haloStart = System.nanoTime();
+                    ZoomTileData data = ZoomWire.decodeBody(payload.cx(), payload.cz(), assembled, biomes);
+                    Timings.ZOOM_HALO.since(haloStart);
+                    if (!closed && !gated && gen == generation.get()) {
+                        sourced.add(new Sourced(column, payload.revision(), gen, payload.status(), data, receivedAt, false));
+                    }
+                } catch (Throwable failure) {
+                    Cubic.LOGGER.warn("Zoom patch decode failed for {}, {}", payload.cx(), payload.cz(), failure);
+                    if (!closed && !gated && gen == generation.get()) {
+                        sourced.add(new Sourced(column, payload.revision(), gen, CubePayloads.ZoomTile.STATUS_FAILED, null, receivedAt, true));
+                    }
+                } finally {
+                    pendingDecodes.decrementAndGet();
+                }
+            });
+        } catch (Throwable rejected) {
+            pendingDecodes.decrementAndGet();
+            scheduleRetry(column);
+        }
     }
 
     // Ticking ----------------------------------------------------------------------------------------
@@ -294,39 +375,52 @@ final class ZoomPatch {
         if (closed) return;
         ticks++;
         if (world != null && ShaderBlocks.packInUse()) {
-            clearServerAimIfSent();
             drawsThisFrame("shader pack");
             return;
         }
         if (shader.failed()) {
-            clearServerAimIfSent();
             drawsThisFrame("its shader failed to build");
             return;
         }
         if (gated) {
-            clearServerAimIfSent();
             purge(true);
             return;
         }
         CubePayloads.ZoomCaps current = this.caps;
-        if (current == null || !current.enabled()) {
+        if (current == null || !current.enabled() || !current.offThreadSupported()) {
             // Never send ZoomAim before S2C ZoomCaps enables zoom (old server compatibility).
+            sourced.clear();
             if (!wantedNow.isEmpty()) {
                 setWanted(new LongArrayList());
                 store.wantServerDriven(wantedNow, ticks);
+                refreshWater();
             }
             return;
         }
-        for (Sourced result; (result = sourced.poll()) != null; ) take(result, eye);
-
         if (!zoomed) {
+            // Discard queued decoded tiles immediately when unzoomed so nothing stale starts meshing.
+            sourced.clear();
+            assembler.clear();
+            retryDueTick.clear();
+            retryAttempts.clear();
+            tileReceivedAt.clear();
             clearServerAimIfSent();
             if (!wantedNow.isEmpty()) {
                 setWanted(new LongArrayList());
                 store.wantServerDriven(wantedNow, ticks);
+                refreshWater();
             }
             return;
         }
+
+        boolean drainedAny = false;
+        for (Sourced result; (result = sourced.poll()) != null; ) {
+            drainedAny = true;
+            take(result, eye);
+        }
+        if (drainedAny) refreshWater();
+
+        if (ticks % 20 == 0) assembler.prune(wantedSet, System.nanoTime());
 
         int requestedRadius = Math.clamp(Math.min(Chunks3Config.ZOOM_PATCH_RADIUS.get(), current.maxPatchRadius()), 16, 64);
         if (!sentActiveAim || aimChanged(eye, look, requestedRadius, curvature, nearReach)) {
@@ -342,14 +436,55 @@ final class ZoomPatch {
                     true, eye.x, eye.y, eye.z, look.x, look.y, look.z,
                     fovFactor, requestedRadius, curvature, nearReach, seq));
         }
+
+        flushRetries();
     }
 
     private void clearServerAimIfSent() {
         if (!sentActiveAim) return;
         sentActiveAim = false;
         CubePayloads.ZoomCaps current = this.caps;
-        if (current != null && current.enabled()) {
+        if (current != null && current.enabled() && current.offThreadSupported()) {
             aimSender.accept(CubePayloads.ZoomAim.clear(++aimSequence));
+        }
+    }
+
+    private void scheduleRetry(long column) {
+        if (!wantedSet.contains(column)) return;
+        int attempts = Math.min(4, retryAttempts.get(column));
+        long backoff = Math.min(MAX_RETRY_BACKOFF_TICKS, INITIAL_RETRY_BACKOFF_TICKS << attempts);
+        retryAttempts.put(column, attempts + 1);
+        long due = ticks + backoff;
+        long existing = retryDueTick.get(column);
+        if (existing == 0L || due < existing) retryDueTick.put(column, due);
+    }
+
+    private void flushRetries() {
+        if (retryDueTick.isEmpty() || ticks - lastRetrySentTick < RETRY_BATCH_INTERVAL_TICKS) return;
+        LongArrayList due = new LongArrayList(8);
+        var it = retryDueTick.long2LongEntrySet().iterator();
+        while (it.hasNext() && due.size() < 8) {
+            var e = it.next();
+            long col = e.getLongKey();
+            if (!wantedSet.contains(col)) {
+                it.remove();
+                retryAttempts.remove(col);
+                continue;
+            }
+            ZoomTileStore.Tile<CubeMeshes> tile = store.tile(col);
+            if (tile != null && (tile.live != null || tile.building != null || tile.outcome == ZoomTileData.Status.TALL)) {
+                it.remove();
+                retryAttempts.remove(col);
+                continue;
+            }
+            if (ticks >= e.getLongValue()) {
+                due.add(col);
+                it.remove();
+            }
+        }
+        if (!due.isEmpty()) {
+            lastRetrySentTick = ticks;
+            retrySender.accept(new CubePayloads.ZoomRetry(lastPlanSequence, due.toLongArray()));
         }
     }
 
@@ -380,38 +515,75 @@ final class ZoomPatch {
     private void setWanted(LongArrayList wanted) {
         if (!wanted.equals(wantedNow)) {
             wantedNow = wanted;
+            wantedSet.clear();
+            wantedSet.addAll(wanted);
             aimTile = wanted.isEmpty() ? Long.MIN_VALUE : wanted.getLong(0);
             aimedAt = System.nanoTime();
             firstAt = wholeAt = 0;
         }
     }
 
-    /** A decoded server tile arrived: its cubes go to the meshers if wanted and newer than any live/in-flight revision. */
+    private void refreshWater() {
+        water.clear();
+        for (ZoomTileStore.Tile<CubeMeshes> tile : store.active()) {
+            if (tile.live.water) water.add(tile.column);
+        }
+    }
+
+    /** A decoded server tile arrived: its cubes go to the meshers if wanted, current generation, and newer than live/in-flight. */
     private void take(Sourced result, Vec3 eye) {
+        if (result.generation != generation.get()) return;
+        if (result.decodeFailed || result.data == null) {
+            tileReceivedAt.remove(result.column);
+            scheduleRetry(result.column);
+            return;
+        }
+        if (result.wireStatus == CubePayloads.ZoomTile.STATUS_INVALIDATED) {
+            tileReceivedAt.remove(result.column);
+            store.retireServerTile(result.column, result.serverRevision, ticks);
+            scheduleRetry(result.column);
+            return;
+        }
         ZoomTileData data = result.data;
         boolean hasWater = false;
         if (data.status() == ZoomTileData.Status.READY && data.states() != null) {
             for (int y = data.minY(); y <= data.maxY() && !hasWater; y++) {
                 PalettedContainer<BlockState> cube = data.states()[ZoomTileData.index(data.minY(), y, 0, 0)];
-                hasWater = cube != null && cube.maybeHas(state -> !state.getFluidState().isEmpty());
+                if (cube != null && cube.maybeHas(state -> !state.getFluidState().isEmpty())) hasWater = true;
             }
         }
         long localRevision = store.acceptServerTile(result.column, result.serverRevision, data.status(), data.minY(), data.maxY(), hasWater, ticks);
         if (localRevision == 0L) {
+            tileReceivedAt.remove(result.column);
+            if (data.status() == ZoomTileData.Status.READY) {
+                ZoomTileStore.Tile<CubeMeshes> existing = store.tile(result.column);
+                boolean alreadyCurrent = existing != null
+                        && ((existing.live != null && existing.live.serverRevision >= result.serverRevision)
+                        || (existing.building != null && existing.building.serverRevision >= result.serverRevision));
+                if (!alreadyCurrent) scheduleRetry(result.column);
+            } else if (data.status() == ZoomTileData.Status.TALL) {
+                retryDueTick.remove(result.column);
+                retryAttempts.remove(result.column);
+            } else if (data.status() == ZoomTileData.Status.FAILED) {
+                scheduleRetry(result.column);
+            }
             if (wholeAt == 0 && store.wholeReady()) wholeAt = System.nanoTime();
             return;
         }
+        retryDueTick.remove(result.column);
+        retryAttempts.remove(result.column);
         tileReceivedAt.put(result.column, result.receivedAt);
         if (world == null) return;
         boolean constant = world.client().effects().constantAmbientLight();
         var skylight = world.skylight();
+        long gen = result.generation;
         for (int y = data.minY(); y <= data.maxY(); y++) {
             long haloStart = System.nanoTime();
             CubeMesher.Snapshot snapshot = snapshot(data, y, eye, constant, skylight);
             Timings.ZOOM_HALO.since(haloStart);
             int cubeY = y;
             Shared.MESHERS.execute(() -> {
-                if (closed || gated) return;
+                if (closed || gated || gen != generation.get()) return;
                 CubeMesher.Built built = null;
                 boolean failed = false;
                 long meshStart = System.nanoTime();
@@ -422,32 +594,31 @@ final class ZoomPatch {
                 } finally {
                     Timings.ZOOM_MESH.since(meshStart);
                 }
-                publish(new Meshed(result.column, localRevision, cubeY, built, failed));
+                publish(new Meshed(result.column, localRevision, gen, cubeY, built, failed, 0L));
             });
         }
     }
 
     /**
-     * Publishes a finished mesher result if the patch is still open, ungated and within {@link ZoomMemory#budget()}
-     * (combining live GPU bytes, active store reservations and queued native CPU bytes). If closed/gated, frees its
-     * native buffers immediately. If accepting the mesh would exceed the budget, frees its native buffers outside the
-     * lock and enqueues a 0-byte failure marker so the render thread cancels the build cleanly and retries later.
+     * Publishes a finished mesher result if the patch is still open, ungated, matching the current generation, and within
+     * {@link ZoomMemory#budget()}. Otherwise frees its native buffers immediately.
      */
     boolean publish(Meshed item) {
         long queuedBytes = !item.failed && item.built != null ? nativeBytes(item.built) : 0L;
         boolean accepted = false;
         boolean keepBuilt = false;
         synchronized (queueLock) {
-            if (!closed && !gated) {
+            boolean currentGen = item.generation == 0L || item.generation == generation.get();
+            if (!closed && !gated && currentGen) {
                 if (item.failed || item.built == null) {
-                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, null, true, 0L));
+                    meshed.add(new Meshed(item.column, item.revision, item.generation, item.cubeY, null, true, 0L));
                     accepted = true;
                 } else if (memory.reserveQueued(queuedBytes)) {
-                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, item.built, false, queuedBytes));
+                    meshed.add(new Meshed(item.column, item.revision, item.generation, item.cubeY, item.built, false, queuedBytes));
                     accepted = true;
                     keepBuilt = true;
                 } else {
-                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, null, true, 0L));
+                    meshed.add(new Meshed(item.column, item.revision, item.generation, item.cubeY, null, true, 0L));
                 }
             }
         }
@@ -456,20 +627,25 @@ final class ZoomPatch {
     }
 
     /**
-     * The mesher's input for one cube of a tile: the tile's cubes round it, reduced outside-range halo sections at
-     * {@code minY - 1} and {@code maxY + 1} (opacity and block light only, never real block ids), and solid stone
-     * fallback under {@code minY} when no reduced bottom halo is attached.
+     * The mesher's input for one cube of a tile: the tile's cubes round it, lossless reduced outside-range vertical halo
+     * sections at {@code minY - 1} and {@code maxY + 1} (exact 4-bit opacity + 4-bit block light, never real block IDs),
+     * and solid stone fallback under {@code minY} when no reduced bottom halo is attached.
      */
     @SuppressWarnings("unchecked")
     static CubeMesher.Snapshot snapshot(ZoomTileData data, int y, Vec3 eye, boolean constantAmbient, io.github.pirut.chunks3.SkylightPolicy skylight) {
         PalettedContainer<BlockState>[] states = new PalettedContainer[27];
         PalettedContainerRO<Holder<Biome>>[] biomes = new PalettedContainerRO[27];
+        byte[][] reducedHalos = null;
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int i = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1), at = y + dy;
             int col = (dz + 1) * 3 + (dx + 1);
             if (at < data.minY()) {
                 if (at == data.minY() - 1 && data.bottomHalo() != null && col < data.bottomHalo().length) {
-                    states[i] = data.bottomHalo()[col];
+                    byte[] enc = data.bottomHalo()[col];
+                    if (enc != null && enc.length > 0) {
+                        if (reducedHalos == null) reducedHalos = new byte[27][];
+                        reducedHalos[i] = ZoomReducedHalo.decode(enc);
+                    }
                 } else {
                     states[i] = Shared.STONE;
                 }
@@ -478,12 +654,16 @@ final class ZoomPatch {
                 states[i] = data.states()[ZoomTileData.index(data.minY(), at, dx, dz)];
                 biomes[i] = data.biomes()[ZoomTileData.index(data.minY(), at, dx, dz)];
             } else if (at == data.maxY() + 1 && data.topHalo() != null && col < data.topHalo().length) {
-                states[i] = data.topHalo()[col];
+                byte[] enc = data.topHalo()[col];
+                if (enc != null && enc.length > 0) {
+                    if (reducedHalos == null) reducedHalos = new byte[27][];
+                    reducedHalos[i] = ZoomReducedHalo.decode(enc);
+                }
             }
         }
         float[] from = CameraSpace.cubeCamera(eye.x, eye.y, eye.z, data.cx(), y, data.cz());
         return new CubeMesher.Snapshot(CubeKey.pack(data.cx(), y, data.cz()), 0, data.cx(), y, data.cz(), states, biomes, data.tops(),
-                from[0], from[1], from[2], constantAmbient, null, Map.of(), Map.of(), skylight);
+                from[0], from[1], from[2], constantAmbient, null, Map.of(), Map.of(), skylight, reducedHalos);
     }
 
     // Uploading and drawing --------------------------------------------------------------------------
@@ -524,57 +704,61 @@ final class ZoomPatch {
                 try {
                     out[layer.index()] = uploader.upload(layer);
                 } finally {
-                    closedCount = i + 1;
                     layer.memory().close();
+                    closedCount = i + 1;
                 }
             }
             ok = true;
             return out;
         } finally {
             if (!ok) {
-                for (B buffer : out) if (buffer != null) closer.accept(buffer);
                 for (int i = closedCount; i < builtLayers.size(); i++) {
-                    CubeMesher.Layer layer = builtLayers.get(i);
-                    layer.mesh().close();
-                    layer.memory().close();
+                    CubeMesher.Layer remaining = builtLayers.get(i);
+                    remaining.mesh().close();
+                    remaining.memory().close();
                 }
+                for (B buffer : out) if (buffer != null) closer.accept(buffer);
             }
         }
     }
 
-    /** Render thread. Puts finished meshes on the GPU while the frame's share lasts; the first always goes. */
+    /** Render thread, per frame: uploads finished cubes up to {@link #UPLOAD_MS} and installs complete tiles. */
     void upload() {
-        long start = System.nanoTime(), until = start + (long) (UPLOAD_MS * 1e6);
-        boolean first = true, uploadedAny = false;
-        for (Meshed result; (first || System.nanoTime() < until) && (result = meshed.poll()) != null; first = false) {
+        long start = System.nanoTime(), budget = (long) (UPLOAD_MS * 1_000_000.0);
+        boolean uploadedAny = false;
+        for (int done = 0; ; done++) {
+            if (done > 0 && System.nanoTime() - start >= budget) break;
+            Meshed result = meshed.poll();
+            if (result == null) break;
+            if (result.generation != 0L && result.generation != generation.get()) {
+                if (result.built != null) result.built.free();
+                if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+                continue;
+            }
             if (result.failed || result.built == null) {
                 if (result.built != null) result.built.free();
                 if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+                tileReceivedAt.remove(result.column);
                 store.fail(result.column, result.revision, ticks);
+                scheduleRetry(result.column);
                 continue;
             }
             if (!store.stands(result.column, result.revision)) {
                 result.built.free();
                 if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+                tileReceivedAt.remove(result.column);
                 continue;
             }
             long bytes = meshBytes(result.built);
-            if (!store.admit(result.column, result.revision, result.cubeY, bytes, result.queuedBytes, ticks)) {
-                result.built.free();
-                if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
-                continue;
-            }
             CubeBuffer[] layers = null;
             try {
                 layers = uploadLayers(result.built.layers(), new CubeBuffer[CubeMesher.LAYERS.size()], ZoomPatch::uploadLayer, CubeBuffer::close);
-            } catch (RuntimeException failure) {
-                Cubic.LOGGER.warn("Zoom patch upload failed for {}, {} cube {}",
-                        CubeKey.columnX(result.column), CubeKey.columnZ(result.column), result.cubeY, failure);
-            } finally {
-                if (layers == null) {
-                    if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
-                    store.fail(result.column, result.revision, ticks);
-                }
+            } catch (RuntimeException | Error failure) {
+                Cubic.LOGGER.warn("Zoom patch upload failed for {}, cube Y {}", CubeKey.columnX(result.column) + "," + CubeKey.columnZ(result.column), result.cubeY, failure);
+                if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+                tileReceivedAt.remove(result.column);
+                store.fail(result.column, result.revision, ticks);
+                scheduleRetry(result.column);
             }
             if (layers == null) continue;
             uploadedAny = true;
@@ -587,8 +771,7 @@ final class ZoomPatch {
             if (wholeAt == 0 && store.wholeReady()) wholeAt = now;
         }
         if (uploadedAny) Timings.ZOOM_UPLOAD.since(start);
-        water.clear();
-        for (ZoomTileStore.Tile<CubeMeshes> tile : store.active()) if (tile.live.water) water.add(tile.column);
+        refreshWater();
     }
 
     /** Whether the patch can draw: its shader built. Building it the first time this is asked. */
@@ -598,7 +781,8 @@ final class ZoomPatch {
 
     /**
      * Notes why the patch does not draw this frame (null: it does), for the debug screen, the old hook, and the gate.
-     * When gated off ({@code why != null}), stops sourcing and meshing and frees everything already meshed.
+     * When gated off ({@code why != null}), stops sourcing/meshing, clears server aim so server resets sentRevision,
+     * and frees everything already meshed.
      */
     void drawsThisFrame(@Nullable String why) {
         off = why;
@@ -827,10 +1011,11 @@ final class ZoomPatch {
         };
     }
 
-    /** Frees every tile, queued source and finished mesh without closing the shader (for when gated off). */
+    /** Frees every tile, queued source, partial assembly and finished mesh without closing the shader (for when gated off). */
     private void purge(boolean gateOff) {
         List<Meshed> leftover = new ArrayList<>();
         synchronized (queueLock) {
+            generation.incrementAndGet();
             if (gateOff) gated = true;
             for (Meshed result; (result = meshed.poll()) != null; ) leftover.add(result);
         }
@@ -838,10 +1023,14 @@ final class ZoomPatch {
             if (result.built != null) result.built.free();
             if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
         }
+        clearServerAimIfSent();
         store.clear();
         sourced.clear();
+        assembler.clear();
         water.clear();
         tileReceivedAt.clear();
+        retryDueTick.clear();
+        retryAttempts.clear();
         frameTiles = List.of();
         setWanted(new LongArrayList());
     }
@@ -849,6 +1038,7 @@ final class ZoomPatch {
     void close() {
         List<Meshed> leftover = new ArrayList<>();
         synchronized (queueLock) {
+            generation.incrementAndGet();
             closed = true;
             for (Meshed result; (result = meshed.poll()) != null; ) leftover.add(result);
         }
@@ -860,8 +1050,11 @@ final class ZoomPatch {
         drewLastFrame = false;
         store.clear();
         sourced.clear();
+        assembler.clear();
         water.clear();
         tileReceivedAt.clear();
+        retryDueTick.clear();
+        retryAttempts.clear();
         frameTiles = List.of();
         shader.close();
     }
@@ -871,5 +1064,9 @@ final class ZoomPatch {
     ZoomMemory memory() { return memory; }
     boolean isGated() { return gated; }
     int queuedMeshes() { return meshed.size(); }
+    int queuedSourced() { return sourced.size(); }
+    long generation() { return generation.get(); }
+    boolean hasSentActiveAim() { return sentActiveAim; }
+    ZoomTileAssembler assembler() { return assembler; }
     @Nullable CubePayloads.ZoomCaps caps() { return caps; }
 }

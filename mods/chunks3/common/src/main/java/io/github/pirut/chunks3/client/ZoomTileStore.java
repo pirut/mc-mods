@@ -54,6 +54,8 @@ final class ZoomTileStore<M> {
         /** When a tile with no blocks (too tall, data pending, failed) may be asked for again. */
         long retryAt;
         @Nullable ZoomTileData.Status outcome;
+        /** Server revision at which this tile was retired (e.g. TALL / INVALIDATED), to suppress duplicate notices. */
+        long retiredServerRevision;
         /** Drawn, but to be made again (its blocks may have changed): made while the old making draws on. */
         boolean stale;
 
@@ -313,10 +315,17 @@ final class ZoomTileStore<M> {
         if (tile == null || !tile.wanted) return 0L;
         if (status != ZoomTileData.Status.READY || maxY < minY) {
             cancel(tile);
+            // Retire any live mesh and mask immediately when the tile becomes TALL or INVALIDATED so far LOD resumes.
+            if (tile.live != null && (status == ZoomTileData.Status.TALL || status == ZoomTileData.Status.FAILED)) {
+                free(tile.live);
+                tile.live = null;
+            }
             tile.outcome = status;
+            tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision);
             tile.retryAt = now + (status == ZoomTileData.Status.TALL ? TALL_RETRY : FAILED_RETRY);
             return 0L;
         }
+        if (tile.retiredServerRevision >= serverRevision) return 0L;
         if (tile.live != null && tile.live.serverRevision >= serverRevision && tile.building == null) return 0L;
         if (tile.building != null && tile.building.serverRevision >= serverRevision) return 0L;
         if (tile.building != null) cancel(tile);
@@ -353,6 +362,20 @@ final class ZoomTileStore<M> {
     int size() { return tiles.size(); }
 
     @Nullable Tile<M> tile(long column) { return tiles.get(column); }
+
+    /** Retires a tile's live mesh and cancels any in-flight build (e.g. server sent STATUS_INVALIDATED). */
+    void retireServerTile(long column, long serverRevision, long now) {
+        Tile<M> tile = tiles.get(column);
+        if (tile == null) return;
+        cancel(tile);
+        if (tile.live != null) {
+            free(tile.live);
+            tile.live = null;
+        }
+        tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision);
+        tile.outcome = null;
+        tile.retryAt = now;
+    }
 
     /** Lets unwanted tiles go, longest unwanted first, until {@code bytes} more fit or none is left. */
     void evictUnwanted(long bytes) {

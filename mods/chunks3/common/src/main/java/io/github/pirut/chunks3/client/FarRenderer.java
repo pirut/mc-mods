@@ -173,7 +173,7 @@ public final class FarRenderer {
      */
     private static final boolean PLAIN_DEPTH = !"false".equals(System.getProperty("chunks3.far.plainDepth"));
     @Nullable private FarPlainDepth plainDepth;
-    /** Zoom cubes (see {@link ZoomPatch}): null, and nothing of it made, unless {@code -Dchunks3.zoom.cubes=true}. */
+    /** Zoom cubes (see {@link ZoomPatch}): enabled by default unless {@code -Dchunks3.zoom.cubes=false}. */
     @Nullable private final ZoomPatch patch;
     /** The level pass whose far terrain drew in {@link #plainDepth}, or -1. */
     private int plainDepthPass = -1;
@@ -3094,7 +3094,7 @@ public final class FarRenderer {
 
     /** Whether the zoom patch drew in this frame's far pass, so far water leaves its tiles' water to it. */
     private boolean patchDraws;
-    /** Latest zoomed FOV scale (normal / focal, <= 1 when zoomed) for server aim validation. */
+    /** Latest zoomed FOV scale (focal / normal, <= 1 when zoomed) for server aim validation. */
     private float zoomFovFactor = 1.0f;
 
     /**

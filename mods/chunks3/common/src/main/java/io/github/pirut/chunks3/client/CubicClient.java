@@ -193,7 +193,7 @@ public final class CubicClient {
         if (held > 0) left.add(at + 2, "Far sharpness held " + held + " lower to hold " + io.github.pirut.chunks3.config.Chunks3Config.FAR_TARGET_FPS.get() + " fps");
         String zoom = world.far().zoomInfo();
         if (!zoom.isEmpty()) left.add(at + (held > 0 ? 3 : 2), zoom);
-        // Only with -Dchunks3.zoom.cubes=true.
+        // Enabled by default; empty when -Dchunks3.zoom.cubes=false.
         String patch = world.far().patchInfo();
         if (!patch.isEmpty()) left.add(at + (held > 0 ? 3 : 2) + (zoom.isEmpty() ? 0 : 1), patch);
         // The debug screen redraws every frame; read the timings about twice a second so they can be read.

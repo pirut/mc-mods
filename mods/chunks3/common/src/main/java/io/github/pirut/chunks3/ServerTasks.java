@@ -42,17 +42,31 @@ final class ServerTasks implements Executor {
 
     /** Server thread. Runs queued tasks within {@code budgetNanos} measured by {@code clock} (always at least one). */
     boolean drain(long budgetNanos, LongSupplier clock) {
+        return drainWithBudget(budgetNanos, clock, true) >= 0L;
+    }
+
+    /**
+     * Server thread. Runs queued tasks while remaining budget {@code > 0}; returns elapsed nanoseconds ({@code >= 0})
+     * when at least one task ran, or {@code -1L} when nothing ran (empty queue or exhausted budget with
+     * {@code !runAtLeastOne}). Re-wakes if tasks remain when the budget expires.
+     */
+    long drainWithBudget(long remainingNanos, LongSupplier clock, boolean runAtLeastOne) {
+        if (!runAtLeastOne && remainingNanos <= 0L) return -1L;
         long start = clock.getAsLong();
         boolean ran = false;
         while (true) {
+            if (ran && remainingNanos < Long.MAX_VALUE && clock.getAsLong() - start >= remainingNanos) {
+                if (hasMore()) wake.run();
+                return Math.max(0L, clock.getAsLong() - start);
+            }
             Runnable task = poll();
-            if (task == null) return ran;
+            if (task == null) return ran ? Math.max(0L, clock.getAsLong() - start) : -1L;
             ran = true;
             try { task.run(); }
             catch (RuntimeException failure) { Cubic.LOGGER.error("A cube generator's server task failed", failure); }
-            if (budgetNanos < Long.MAX_VALUE && clock.getAsLong() - start >= budgetNanos) {
+            if (remainingNanos < Long.MAX_VALUE && clock.getAsLong() - start >= remainingNanos) {
                 if (hasMore()) wake.run();
-                return true;
+                return Math.max(0L, clock.getAsLong() - start);
             }
         }
     }

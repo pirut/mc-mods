@@ -286,4 +286,42 @@ class ZoomTileStoreTest {
         assertEquals("rev2", store.active().get(0).live.meshes.get(0));
         assertTrue(freed.contains("rev1"), "superseded mesh freed after swap");
     }
+
+    @Test void serverTallOrInvalidatedTileImmediatelyRetiresStaleLiveMeshAndFreesGpuMemory() {
+        ZoomMemory memory = new ZoomMemory(1 << 20);
+        ZoomTileStore<String> store = new ZoomTileStore<>(memory, freed::add, 4, 12, SECTION, MESH);
+        long col = CubeKey.column(11, 22);
+        store.wantServerDriven(new LongArrayList(new long[] {col}), 1);
+
+        // Revision 1 becomes live.
+        long local1 = store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 4, false, 1);
+        assertTrue(store.meshed(col, local1, 4, "live-rev1", 200, 1));
+        assertEquals(1, store.active().size());
+        assertEquals(200, memory.used());
+
+        // Server sends STATUS_TALL at revision 2 (e.g. tall build placed): stale live mesh MUST retire immediately!
+        assertEquals(0L, store.acceptServerTile(col, 2L, ZoomTileData.Status.TALL, 0, -1, false, 2));
+        assertTrue(store.active().isEmpty(), "TALL must immediately retire stale live mesh so LOD shows");
+        assertEquals(0, memory.used(), "retired live mesh GPU bytes freed");
+        assertTrue(freed.contains("live-rev1"));
+        // Stale duplicate revision 2 ignored
+        assertEquals(0L, store.acceptServerTile(col, 2L, ZoomTileData.Status.READY, 4, 4, false, 3));
+
+        // Revision 3 becomes live, then STATUS_INVALIDATED at revision 4 retires it immediately.
+        freed.clear();
+        long local3 = store.acceptServerTile(col, 3L, ZoomTileData.Status.READY, 4, 4, false, 4);
+        assertTrue(store.meshed(col, local3, 4, "live-rev3", 200, 4));
+        assertEquals(1, store.active().size());
+
+        store.retireServerTile(col, 4L, 5);
+        assertTrue(store.active().isEmpty(), "STATUS_INVALIDATED immediately retires stale live mesh");
+        assertEquals(0, memory.used());
+        assertTrue(freed.contains("live-rev3"));
+
+        // Higher revision 5 rebuilds cleanly afterwards.
+        long local5 = store.acceptServerTile(col, 5L, ZoomTileData.Status.READY, 4, 4, false, 6);
+        assertTrue(local5 > local3);
+        assertTrue(store.meshed(col, local5, 4, "live-rev5", 200, 6));
+        assertEquals(1, store.active().size());
+    }
 }

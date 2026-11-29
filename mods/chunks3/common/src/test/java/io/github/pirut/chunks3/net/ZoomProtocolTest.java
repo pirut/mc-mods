@@ -5,18 +5,28 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.serialization.Lifecycle;
+import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.CubeLight;
+import io.github.pirut.chunks3.SkylightPolicy;
 import io.github.pirut.chunks3.platform.Payloads;
 import io.github.pirut.chunks3.zoom.ZoomAntiXray;
 import io.github.pirut.chunks3.zoom.ZoomReducedHalo;
+import io.github.pirut.chunks3.zoom.ZoomTileAssembler;
 import io.github.pirut.chunks3.zoom.ZoomTileData;
 import io.github.pirut.chunks3.zoom.ZoomWire;
+import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import net.minecraft.SharedConstants;
@@ -28,6 +38,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
@@ -46,8 +57,9 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Verifies optional channel registration, byte-identical backward compatibility of {@link CubePayloads.FarScale}
- * and {@link CubePayloads#VERSION}, round-trip codecs for all zoom payloads, and anti-xray / reduced-halo / zero-NBT
- * invariants on the wire.
+ * and {@link CubePayloads#VERSION}, round-trip codecs for all zoom payloads (including framed {@link CubePayloads.ZoomTile}
+ * and {@link CubePayloads.ZoomRetry}), raw wire palette absence of hidden ores, lossless reduced halos into
+ * {@link CubeLight}, bounded {@link ZoomTileAssembler} reassembly, and malformed packet rejection.
  */
 class ZoomProtocolTest {
     private static Registry<Biome> biomes;
@@ -65,6 +77,36 @@ class ZoomProtocolTest {
 
     private static RegistryFriendlyByteBuf buf() {
         return new RegistryFriendlyByteBuf(Unpooled.buffer(), registryAccess);
+    }
+
+    /** Parses the raw wire block-state palette IDs written by {@link net.minecraft.world.level.chunk.LevelChunkSection#write}. */
+    private static Set<Integer> readRawSectionPaletteIds(byte[] sectionBytes) {
+        Set<Integer> ids = new HashSet<>();
+        if (sectionBytes.length == 0) return ids;
+        ByteBuf raw = Unpooled.wrappedBuffer(sectionBytes);
+        try {
+            FriendlyByteBuf f = new FriendlyByteBuf(raw);
+            f.readShort(); // nonEmptyBlockCount
+            int bits = f.readByte() & 0xFF;
+            if (bits == 0) {
+                ids.add(f.readVarInt());
+            } else if (bits <= 8) {
+                int paletteLen = f.readVarInt();
+                for (int i = 0; i < paletteLen; i++) ids.add(f.readVarInt());
+            } else {
+                long[] data = f.readLongArray();
+                int perLong = 64 / bits;
+                long mask = (1L << bits) - 1L;
+                for (int i = 0; i < 4096; i++) {
+                    int li = i / perLong;
+                    int shift = (i % perLong) * bits;
+                    ids.add((int) ((data[li] >>> shift) & mask));
+                }
+            }
+            return ids;
+        } finally {
+            raw.release();
+        }
     }
 
     @Test void farScaleAndProtocolVersionRemainByteIdentical() {
@@ -123,14 +165,15 @@ class ZoomProtocolTest {
         assertFalse(reqS2C.contains(CubePayloads.ZoomPlan.TYPE));
         assertFalse(reqS2C.contains(CubePayloads.ZoomTile.TYPE));
         assertFalse(reqC2S.contains(CubePayloads.ZoomAim.TYPE));
+        assertFalse(reqC2S.contains(CubePayloads.ZoomRetry.TYPE));
 
         assertEquals(List.of(CubePayloads.ZoomCaps.TYPE, CubePayloads.ZoomPlan.TYPE, CubePayloads.ZoomTile.TYPE), optS2C);
-        assertEquals(List.of(CubePayloads.ZoomAim.TYPE), optC2S);
+        assertEquals(List.of(CubePayloads.ZoomAim.TYPE, CubePayloads.ZoomRetry.TYPE), optC2S);
     }
 
-    @Test void zoomCapsAimAndPlanRoundTripAndClampBounds() {
+    @Test void zoomCapsAimRetryAndPlanRoundTripAndValidateBounds() {
         RegistryFriendlyByteBuf b = buf();
-        CubePayloads.ZoomCaps caps = new CubePayloads.ZoomCaps(true, true, 48, 12, 7);
+        CubePayloads.ZoomCaps caps = new CubePayloads.ZoomCaps(true, true, 64, 12, 7);
         CubePayloads.ZoomCaps.CODEC.encode(b, caps);
         assertEquals(caps, CubePayloads.ZoomCaps.CODEC.decode(b));
 
@@ -149,26 +192,48 @@ class ZoomProtocolTest {
         assertFalse(decodedClear.active());
         assertEquals(43, decodedClear.sequence());
 
-        // Plan hit & empty
+        // ZoomRetry round-trip and bounds
+        b = buf();
+        CubePayloads.ZoomRetry retry = new CubePayloads.ZoomRetry(42, new long[] {CubeKey.column(1, 2), CubeKey.column(-3, 4)});
+        CubePayloads.ZoomRetry.CODEC.encode(b, retry);
+        CubePayloads.ZoomRetry decodedRetry = CubePayloads.ZoomRetry.CODEC.decode(b);
+        assertEquals(42, decodedRetry.planSequence());
+        assertArrayEquals(retry.columns(), decodedRetry.columns());
+
+        RegistryFriendlyByteBuf badRetry = buf();
+        badRetry.writeVarInt(1);
+        badRetry.writeVarInt(CubePayloads.ZoomRetry.MAX_COLUMNS + 1);
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomRetry.CODEC.decode(badRetry));
+
+        // Plan hit & empty + exact wireSize
         b = buf();
         CubePayloads.ZoomPlan plan = new CubePayloads.ZoomPlan(42, 7, true, 1234.5, 70.0, -567.25, 48, new long[] {10L, 20L, 30L});
         CubePayloads.ZoomPlan.CODEC.encode(b, plan);
+        assertEquals(b.readableBytes() + CubePayloads.ZoomPlan.PACKET_OVERHEAD, plan.wireSize(), "ZoomPlan.wireSize matches payload + packet framing overhead");
         CubePayloads.ZoomPlan decodedPlan = CubePayloads.ZoomPlan.CODEC.decode(b);
         assertEquals(42, decodedPlan.sequence());
         assertEquals(7, decodedPlan.capsRevision());
-        assertTrue(decodedPlan.hit());
+        assertTrue(decodedPlan.active());
         assertEquals(1234.5, decodedPlan.hitX());
-        assertArrayEquals(new long[] {10L, 20L, 30L}, decodedPlan.keys());
+        assertArrayEquals(new long[] {10L, 20L, 30L}, decodedPlan.columns());
 
         b = buf();
         CubePayloads.ZoomPlan emptyPlan = CubePayloads.ZoomPlan.empty(43, 7);
         CubePayloads.ZoomPlan.CODEC.encode(b, emptyPlan);
+        assertEquals(b.readableBytes() + CubePayloads.ZoomPlan.PACKET_OVERHEAD, emptyPlan.wireSize());
         CubePayloads.ZoomPlan decodedEmpty = CubePayloads.ZoomPlan.CODEC.decode(b);
-        assertFalse(decodedEmpty.hit());
-        assertEquals(0, decodedEmpty.keys().length);
+        assertFalse(decodedEmpty.active());
+        assertEquals(0, decodedEmpty.columns().length);
+
+        // Non-finite hit coordinates rejected on decode
+        RegistryFriendlyByteBuf nanPlan = buf();
+        nanPlan.writeVarInt(1); nanPlan.writeVarInt(1); nanPlan.writeBoolean(true);
+        nanPlan.writeDouble(Double.NaN); nanPlan.writeDouble(0); nanPlan.writeDouble(0);
+        nanPlan.writeVarInt(48); nanPlan.writeVarInt(0);
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomPlan.CODEC.decode(nanPlan));
     }
 
-    @Test void zoomTileWireEnforcesAntiXrayReducedHalosAndZeroBlockEntityNbt() {
+    @Test void zoomTileWireHasZeroHiddenOreIdsInRawSerializedPaletteAndLosslessReducedHalosInCubeLight() {
         @SuppressWarnings("unchecked")
         PalettedContainer<BlockState>[] states = new PalettedContainer[9];
         @SuppressWarnings("unchecked")
@@ -178,76 +243,203 @@ class ZoomProtocolTest {
             states[i] = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
             biomeArr[i] = new PalettedContainer<>(biomes.asHolderIdMap(), plains, PalettedContainer.Strategy.SECTION_BIOMES);
         }
-        // Center cube (index 4): expose top layer y=15 to air, bury diamond ore at (5,5,5) inside stone, expose coal ore at (5,14,5).
-        PalettedContainer<BlockState> center = states[4];
-        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) center.set(x, 15, z, Blocks.AIR.defaultBlockState());
-        center.set(5, 5, 5, Blocks.DIAMOND_ORE.defaultBlockState());
-        center.set(5, 14, 5, Blocks.COAL_ORE.defaultBlockState());
-        center.set(6, 14, 6, Blocks.WATER.defaultBlockState());
+        // Center cube (index 4): expose top layer y=15 to air, bury DIAMOND_ORE at (5,5,5) inside stone, expose COAL_ORE at (5,14,5).
+        BlockState[] centerVoxels = new BlockState[4096];
+        Arrays.fill(centerVoxels, Blocks.STONE.defaultBlockState());
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) centerVoxels[(15 << 8) | (z << 4) | x] = Blocks.AIR.defaultBlockState();
+        centerVoxels[(5 << 8) | (5 << 4) | 5] = Blocks.DIAMOND_ORE.defaultBlockState();
+        centerVoxels[(14 << 8) | (5 << 4) | 5] = Blocks.COAL_ORE.defaultBlockState();
+        centerVoxels[(14 << 8) | (6 << 4) | 6] = Blocks.WATER.defaultBlockState();
 
-        // Apply worker anti-xray before wire encode (same contract as ZoomSource.finish).
+        // Filter off-array (same contract as ZoomSource.hide) and materialize a BRAND-NEW PalettedContainer from post-filter voxels!
         int hidden = ZoomAntiXray.filter(new ZoomAntiXray.Box<BlockState>() {
-            @Override public int width() { return 48; }
+            @Override public int width() { return 16; }
             @Override public int height() { return 16; }
-            @Override public int depth() { return 48; }
-            @Override public BlockState get(int x, int y, int z) {
-                return states[((z >> 4) * 3) + (x >> 4)].get(x & 15, y & 15, z & 15);
-            }
-            @Override public void set(int x, int y, int z, BlockState value) {
-                states[((z >> 4) * 3) + (x >> 4)].set(x & 15, y & 15, z & 15, value);
-            }
+            @Override public int depth() { return 16; }
+            @Override public BlockState get(int x, int y, int z) { return centerVoxels[(y << 8) | (z << 4) | x]; }
+            @Override public void set(int x, int y, int z, BlockState value) { centerVoxels[(y << 8) | (z << 4) | x] = value; }
         }, s -> s.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO), s -> !s.isAir(), y -> Blocks.STONE.defaultBlockState());
-        assertTrue(hidden >= 1);
+        assertEquals(1, hidden);
 
-        // Outside-range topHalo and bottomHalo containing diamond ore + glowstone: must be reduced on wire!
-        @SuppressWarnings("unchecked")
-        PalettedContainer<BlockState>[] topHalo = new PalettedContainer[9];
-        topHalo[4] = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
-        topHalo[4].set(2, 0, 2, Blocks.DIAMOND_ORE.defaultBlockState());
-        topHalo[4].set(3, 0, 3, Blocks.GLOWSTONE.defaultBlockState());
+        PalettedContainer<BlockState> freshCenter = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            BlockState st = centerVoxels[(y << 8) | (z << 4) | x];
+            if (st != Blocks.STONE.defaultBlockState()) freshCenter.set(x, y, z, st);
+        }
+        states[4] = freshCenter;
+
+        // Reduced topHalo: (8,0,8) has BOTH opacity=15 AND emission=10; (9,0,8) has opacity=0 AND emission=10.
+        byte[][] topHalo = new byte[9][];
+        byte[] topRaw = new byte[ZoomReducedHalo.VOLUME];
+        topRaw[(0 << 8) | (8 << 4) | 8] = ZoomReducedHalo.pack(15, 10);
+        topRaw[(0 << 8) | (9 << 4) | 8] = ZoomReducedHalo.pack(0, 10);
+        topHalo[4] = ZoomReducedHalo.encodeRaw(topRaw);
 
         int[][] tops = new int[9][256];
         for (int c = 0; c < 9; c++) for (int b = 0; b < 256; b++) tops[c][b] = 64 + (b & 7) - (b >> 5);
 
         ZoomTileData raw = new ZoomTileData(10, -20, 4, 4, ZoomTileData.Status.READY, states, biomeArr, tops, 1234L, hidden, topHalo, null);
-        CubePayloads.ZoomTile wire = ZoomWire.encode(raw, 99L);
+        ZoomWire.EncodedTile encoded = ZoomWire.encodeTile(raw, 99L);
+        byte[] body = encoded.body();
 
-        // Verify wire payload round-trips cleanly and carries zero NBT.
-        RegistryFriendlyByteBuf buffer = buf();
-        CubePayloads.ZoomTile.CODEC.encode(buffer, wire);
-        CubePayloads.ZoomTile received = CubePayloads.ZoomTile.CODEC.decode(buffer);
-        assertEquals(10, received.cx());
-        assertEquals(-20, received.cz());
-        assertEquals(99L, received.revision());
-        assertEquals(CubePayloads.ZoomTile.STATUS_READY, received.status());
-        assertTrue(received.size() > 0);
+        // 1. Inspect the RAW serialized wire palette bytes directly: hidden DIAMOND_ORE ID MUST BE COMPLETELY ABSENT!
+        int diamondOreId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.DIAMOND_ORE.defaultBlockState());
+        int coalOreId = Block.BLOCK_STATE_REGISTRY.getId(Blocks.COAL_ORE.defaultBlockState());
+        ByteBuf inspectBuf = Unpooled.wrappedBuffer(body);
+        try {
+            FriendlyByteBuf f = new FriendlyByteBuf(inspectBuf);
+            assertEquals(4, f.readVarInt()); // minY
+            assertEquals(4, f.readVarInt()); // maxY
+            int secCount = f.readVarInt();
+            assertEquals(9, secCount);
+            boolean sawCoalInCenterPalette = false;
+            for (int i = 0; i < secCount; i++) {
+                byte[] secBytes = f.readByteArray();
+                Set<Integer> paletteIds = readRawSectionPaletteIds(secBytes);
+                assertFalse(paletteIds.contains(diamondOreId),
+                        "raw serialized wire palette for section " + i + " must NOT contain hidden DIAMOND_ORE id " + diamondOreId);
+                if (i == 4 && paletteIds.contains(coalOreId)) sawCoalInCenterPalette = true;
+            }
+            assertTrue(sawCoalInCenterPalette, "exposed COAL_ORE id must be present in center palette");
+        } finally {
+            inspectBuf.release();
+        }
 
-        ZoomTileData decoded = ZoomWire.decode(received, biomes);
+        // 2. Round-trip framed wire payload through CODEC and ZoomTileAssembler.
+        List<CubePayloads.ZoomTile> frames = encoded.frames(ZoomWire.DEFAULT_MAX_FRAME_WIRE_BYTES);
+        assertFalse(frames.isEmpty());
+        ZoomTileAssembler assembler = new ZoomTileAssembler();
+        byte[] reassembled = null;
+        for (CubePayloads.ZoomTile frame : frames) {
+            RegistryFriendlyByteBuf wireBuf = buf();
+            CubePayloads.ZoomTile.CODEC.encode(wireBuf, frame);
+            assertEquals(wireBuf.readableBytes() + CubePayloads.ZoomTile.FRAME_OVERHEAD, frame.wireSize(), "ZoomTile.wireSize matches payload + frame overhead");
+            assertTrue(frame.wireSize() <= ZoomWire.DEFAULT_MAX_FRAME_WIRE_BYTES, "frame respects wire cap");
+            CubePayloads.ZoomTile received = CubePayloads.ZoomTile.CODEC.decode(wireBuf);
+            assertEquals(10, received.cx());
+            assertEquals(-20, received.cz());
+            assertEquals(99L, received.revision());
+            reassembled = assembler.accept(received, 1_000L);
+        }
+        assertNotNull(reassembled);
+        ZoomTileData decoded = ZoomWire.decodeBody(10, -20, reassembled, biomes);
         assertEquals(ZoomTileData.Status.READY, decoded.status());
-        assertEquals(Blocks.STONE.defaultBlockState(), decoded.states()[4].get(5, 5, 5), "buried diamond ore stays hidden on wire");
-        assertEquals(Blocks.COAL_ORE.defaultBlockState(), decoded.states()[4].get(5, 14, 5), "exposed block preserved");
-        assertEquals(Blocks.WATER.defaultBlockState(), decoded.states()[4].get(6, 14, 6), "fluid state preserved");
-        assertArrayEquals(tops[4], decoded.tops()[4], "delta-varint column tops exact round-trip");
+        assertEquals(Blocks.STONE.defaultBlockState(), decoded.states()[4].get(5, 5, 5));
+        assertEquals(Blocks.COAL_ORE.defaultBlockState(), decoded.states()[4].get(5, 14, 5));
+        assertEquals(Blocks.WATER.defaultBlockState(), decoded.states()[4].get(6, 14, 6));
+        assertArrayEquals(tops[4], decoded.tops()[4]);
 
-        // Reduced outside-range topHalo: NO diamond ore id, opacity + block light preserved!
-        assertNotNull(decoded.topHalo());
-        assertNotNull(decoded.topHalo()[4]);
-        assertNotEquals(Blocks.DIAMOND_ORE.defaultBlockState(), decoded.topHalo()[4].get(2, 0, 2), "reduced halo never leaks real block ids");
-        assertTrue(decoded.topHalo()[4].get(2, 0, 2).isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
-        assertEquals(15, decoded.topHalo()[4].get(3, 0, 3).getLightEmission());
-
-        // Reduced outside-range bottomHalo defaults to uniform opaque stone (1 byte per column)
-        assertNotNull(decoded.bottomHalo());
-        assertEquals(1, received.bottomHalo().get(4).length);
-        assertTrue(decoded.bottomHalo()[4].get(0, 0, 0).isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+        // 3. Feed decoded lossless reduced topHalo into CubeLight and verify BOTH opacity=15 AND emission=10 take effect!
+        @SuppressWarnings("unchecked")
+        PalettedContainer<BlockState>[] neighStates = new PalettedContainer[27];
+        byte[][] reducedHalos = new byte[27][];
+        for (int i = 0; i < 9; i++) neighStates[9 + i] = decoded.states()[i];
+        reducedHalos[18 + 4] = ZoomReducedHalo.decode(decoded.topHalo()[4]); // directly above center cube
+        // Set tops to 80 (topHalo y=0 is world y=80, so sky=15 sits at y >= 81 directly above topHalo y=0).
+        int[][] roofTops = new int[9][256];
+        for (int c = 0; c < 9; c++) Arrays.fill(roofTops[c], 80);
+        CubeLight.Field field = CubeLight.light(neighStates, roofTops, 4, true, SkylightPolicy.DEFAULT, reducedHalos);
+        byte[] centerLight = CubeLight.centre(field);
+        // 1. At (8,15,8) directly beneath topHalo's (8,0,8) packed(op=15, em=10): block light spreads from 10 to 9.
+        int underOpaque = centerLight[(15 << 8) | (8 << 4) | 8] & 0xFF;
+        assertEquals(9, underOpaque & 0xF, "block light 10 from opaque reduced halo spreads to 9 in air below");
+        // 2. Inside topHalo y=0 (field y=32): opaque (op=15, em=10) at (24,32,24) blocks skylight (sky=0),
+        //    whereas transparent (op=0, em=10) at (25,32,24) lets skylight spread from y=33 (sky=14)!
+        assertEquals(0, field.sky[CubeLight.index(24, 32, 24)] & 0xFF, "op=15 reduced halo voxel blocks skylight while emitting block light");
+        assertEquals(14, field.sky[CubeLight.index(25, 32, 24)] & 0xFF, "op=0 reduced halo voxel passes skylight");
+        assertEquals(10, field.block[CubeLight.index(24, 32, 24)] & 0xFF, "op=15 reduced halo voxel retains exact emission 10");
     }
 
-    @Test void zoomTileRejectsMalformedHeightsOnDecode() {
-        RegistryFriendlyByteBuf bad = buf();
-        bad.writeVarInt(0); bad.writeVarInt(0);
-        bad.writeVarInt(0); bad.writeVarInt(100); // height = 101 > MAX_HEIGHT
-        bad.writeVarLong(1L);
-        bad.writeByte(CubePayloads.ZoomTile.STATUS_READY);
-        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(bad));
+    @Test void framedZoomTileMultiPartReassemblyBoundsStaleRevisionAndTimeout() {
+        byte[] bigBody = new byte[15_000];
+        for (int i = 0; i < bigBody.length; i++) bigBody[i] = (byte) (i * 31 + 7);
+        int cap = 4096;
+        List<CubePayloads.ZoomTile> frames = ZoomWire.frame(5, -7, 10L, CubePayloads.ZoomTile.STATUS_READY, bigBody, cap);
+        assertTrue(frames.size() >= 4, "15 KiB body splits into >= 4 bounded frames");
+        for (CubePayloads.ZoomTile f : frames) {
+            assertTrue(f.wireSize() <= cap, "every frame wireSize <= cap: " + f.wireSize());
+        }
+
+        ZoomTileAssembler assembler = new ZoomTileAssembler();
+        // Deliver out of order + duplicate part + stale lower revision -> must still assemble cleanly!
+        assertNull(assembler.accept(frames.get(2), 1_000L));
+        assertNull(assembler.accept(frames.get(2), 1_001L), "duplicate part ignored");
+        // Stale revision 9 ignored while revision 10 is pending
+        CubePayloads.ZoomTile stale = new CubePayloads.ZoomTile(5, -7, 9L, CubePayloads.ZoomTile.STATUS_READY, 0, frames.size(), new byte[] {1});
+        assertNull(assembler.accept(stale, 1_002L));
+        assertEquals(1, assembler.pendingCount());
+
+        for (int i = 0; i < frames.size(); i++) {
+            if (i == 2) continue;
+            byte[] res = assembler.accept(frames.get(i), 1_003L + i);
+            if (i == frames.size() - 1) {
+                assertArrayEquals(bigBody, res, "reassembled bytes match exact body");
+            } else {
+                assertNull(res);
+            }
+        }
+        assertEquals(0, assembler.pendingCount());
+        assertEquals(0L, assembler.bufferedBytes());
+
+        // Timeout pruning removes abandoned partial assemblies
+        assertNull(assembler.accept(frames.get(0), 10_000L));
+        assertEquals(1, assembler.pendingCount());
+        assembler.prune(new LongOpenHashSet(new long[] {CubeKey.column(5, -7)}), 10_000L + ZoomTileAssembler.TIMEOUT_NANOS + 1L);
+        assertEquals(0, assembler.pendingCount(), "expired partial pruned");
+        assertEquals(0L, assembler.bufferedBytes());
+
+        // Unwanted pruning removes partials no longer in wanted set
+        assertNull(assembler.accept(frames.get(0), 20_000L));
+        assembler.prune(new LongOpenHashSet(new long[] {CubeKey.column(99, 99)}), 20_001L);
+        assertEquals(0, assembler.pendingCount(), "unwanted partial pruned");
+        assertEquals(0L, assembler.bufferedBytes());
+    }
+
+    @Test void zoomWireAndCodecRejectMalformedHeightsIntOverflowCoordsAndParts() {
+        // 1. 32-bit int overflow in maxY - minY + 1 (minY=MIN_VALUE, maxY=MAX_VALUE -> wraps to 0 in 32-bit int!)
+        ByteBuf overflowRaw = Unpooled.buffer();
+        try {
+            FriendlyByteBuf f = new FriendlyByteBuf(overflowRaw);
+            f.writeVarInt(Integer.MIN_VALUE);
+            f.writeVarInt(Integer.MAX_VALUE);
+            f.writeVarInt(0);
+            byte[] overflowBytes = new byte[overflowRaw.readableBytes()];
+            overflowRaw.getBytes(0, overflowBytes);
+            assertThrows(IllegalArgumentException.class, () -> ZoomWire.decodeBody(0, 0, overflowBytes, biomes),
+                    "32-bit height overflow must be rejected");
+        } finally {
+            overflowRaw.release();
+        }
+
+        // 2. Height > MAX_HEIGHT rejected
+        ByteBuf tallRaw = Unpooled.buffer();
+        try {
+            FriendlyByteBuf f = new FriendlyByteBuf(tallRaw);
+            f.writeVarInt(0);
+            f.writeVarInt(CubePayloads.ZoomTile.MAX_HEIGHT + 5);
+            byte[] tallBytes = new byte[tallRaw.readableBytes()];
+            tallRaw.getBytes(0, tallBytes);
+            assertThrows(IllegalArgumentException.class, () -> ZoomWire.decodeBody(0, 0, tallBytes, biomes));
+        } finally {
+            tallRaw.release();
+        }
+
+        // 3. Out-of-bounds coords and bad partIndex/partCount rejected on wire codec
+        RegistryFriendlyByteBuf badCoords = buf();
+        badCoords.writeVarInt(CubePayloads.ZoomTile.MAX_COORD + 1);
+        badCoords.writeVarInt(0);
+        badCoords.writeVarLong(1L);
+        badCoords.writeByte(CubePayloads.ZoomTile.STATUS_TALL);
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(badCoords));
+
+        RegistryFriendlyByteBuf badParts = buf();
+        badParts.writeVarInt(0);
+        badParts.writeVarInt(0);
+        badParts.writeVarLong(1L);
+        badParts.writeByte(CubePayloads.ZoomTile.STATUS_READY);
+        badParts.writeVarInt(3); // partIndex == partCount -> invalid!
+        badParts.writeVarInt(3);
+        badParts.writeByteArray(new byte[] {1});
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(badParts));
     }
 }

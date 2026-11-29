@@ -127,7 +127,7 @@ public final class Chunks3Config {
     /** Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64, clamped by server ceiling). Applies at once. */
     public static final IntValue ZOOM_PATCH_RADIUS = new IntValue("zoomPatchRadius", 48, 16, 64);
 
-    public static final int DEFAULT_ZOOM_MAX_RADIUS = 48;
+    public static final int DEFAULT_ZOOM_MAX_RADIUS = 64;
     public static final int DEFAULT_ZOOM_MAX_HEIGHT = 12;
     public static final int DEFAULT_ZOOM_BYTES_PER_PLAYER = 48 * 1024;
     public static final int DEFAULT_ZOOM_BYTES_PER_WORLD = 192 * 1024;

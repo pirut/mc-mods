@@ -2,15 +2,25 @@ package io.github.pirut.chunks3.zoom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.pirut.chunks3.far.FarCurve;
+import io.github.pirut.chunks3.gen.HighlandsGenerator;
+import io.github.pirut.chunks3.gen.OverworldGenerator;
+import io.github.pirut.chunks3.gen.SurfaceGenerator;
 import io.github.pirut.chunks3.net.CubePayloads;
+import java.util.Arrays;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -18,11 +28,17 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-/** Unit tests for {@link ZoomAimValidator}, {@link ZoomRay}, {@link FarCurve#clamp}, and {@link ZoomReducedHalo}. */
+/** Unit tests for {@link ZoomAimValidator}, {@link ZoomRay}, {@link FarCurve#clamp}, {@link ZoomReducedHalo}, and generator opt-in. */
 class ZoomAimAndRayTest {
+    private static Registry<Biome> biomes;
+
     @BeforeAll static void boot() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
+        MappedRegistry<Biome> r = new MappedRegistry<>(Registries.BIOME, com.mojang.serialization.Lifecycle.stable());
+        net.minecraft.data.registries.VanillaRegistries.createLookup().lookupOrThrow(Registries.BIOME).listElements()
+                .forEach(h -> r.register(h.key(), h.value(), net.minecraft.core.RegistrationInfo.BUILT_IN));
+        biomes = r.freeze();
     }
 
     private static ZoomAimValidator.ServerPose pose(double speed, double height, double bpm) {
@@ -63,7 +79,7 @@ class ZoomAimAndRayTest {
         assertEquals(ZoomAimValidator.RejectReason.LOOK_DIVERGENCE, ZoomAimValidator.validate(backLook, pose(0, 50, 0), 48).rejected());
     }
 
-    @Test void validatorClampsRadiusCurvatureAndNearReach() {
+    @Test void validatorClampsRadiusCurvatureAndServerAuthoritativeNearReachFloor() {
         var extreme = new CubePayloads.ZoomAim(true, 0, 100, 0, 0, -0.1, 1.0, 20.0F, 999, 1.0F, 99999.0, 1);
 
         // Flat world (blocksPerMetre == 0): curvature always clamped to 0.
@@ -73,6 +89,13 @@ class ZoomAimAndRayTest {
         assertEquals(0.0F, flat.aim().curvature());
         assertEquals(ZoomAimValidator.MAX_NEAR_REACH, flat.aim().nearReach());
 
+        // Server-authoritative nearReach floor: spoofed client nearReach=0 is raised to server view-distance floor!
+        var spoofedNear = new CubePayloads.ZoomAim(true, 0, 100, 0, 0, -0.1, 1.0, 10.0F, 48, 0.0F, 0.0, 2);
+        var serverPoseWithFloor = new ZoomAimValidator.ServerPose(true, true, 0, 100, 0, 0, -0.1, 1.0, 0, 50, 0, 192.0);
+        var clampedNear = ZoomAimValidator.validate(spoofedNear, serverPoseWithFloor, 48);
+        assertTrue(clampedNear.ok());
+        assertEquals(192.0, clampedNear.aim().nearReach(), "server floor overrides client nearReach=0");
+
         // Earth world high altitude: curvature clamped to legitimate FarCurve ceiling.
         double bpm = FarCurve.blocksPerMetre(1.0, 0.0);
         var high = ZoomAimValidator.validate(extreme, pose(0, 2000, bpm), 64);
@@ -81,7 +104,7 @@ class ZoomAimAndRayTest {
         assertEquals(FarCurve.clamp(1.0F, 2016.0, bpm), high.aim().curvature());
 
         // Below MIN_FOV_FACTOR turns into inactive clear
-        var unzoomed = new CubePayloads.ZoomAim(true, 0, 100, 0, 0, -0.1, 1.0, 1.01F, 48, 0.0F, 64.0, 2);
+        var unzoomed = new CubePayloads.ZoomAim(true, 0, 100, 0, 0, -0.1, 1.0, 1.01F, 48, 0.0F, 64.0, 3);
         var res = ZoomAimValidator.validate(unzoomed, pose(0, 50, 0), 48);
         assertTrue(res.ok());
         assertFalse(res.aim().active());
@@ -97,9 +120,7 @@ class ZoomAimAndRayTest {
         assertEquals(1000.0, flatHit.x(), 12.0);
         assertEquals(64.0, flatHit.y(), 2.0);
 
-        // Looking horizontally with Earth curvature drop still intersects ground at the horizon.
         float curve = FarCurve.full(1.0);
-        // Wait: curvature drops terrain down, so looking slightly downward hits farther with curvature > 0!
         ZoomRay.Hit curvedHit = ZoomRay.march(flat64, 0, 164, 0, 1.0 / len, -0.1 / len, 0, curve, 4000, 320);
         assertNotNull(curvedHit);
         assertTrue(curvedHit.x() >= flatHit.x(), "Earth curve drop pushes ray-terrain intersection farther out");
@@ -108,26 +129,75 @@ class ZoomAimAndRayTest {
         assertNull(ZoomRay.march(flat64, 0, 400, 0, 0, 0.5, 0.866, 0.0F, 4000, 320));
     }
 
-    @Test void reducedHaloPreservesOpacityAndEmissionOnly() {
+    @Test void reducedHaloLosslesslyPreservesOpacityAndEmissionSimultaneously() {
         PalettedContainer<BlockState> empty = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
         assertEquals(0, ZoomReducedHalo.encode(empty).length, "all-air encodes to 0 bytes");
-        assertNull(ZoomReducedHalo.toSection(ZoomReducedHalo.encode(empty)));
+        assertTrue(ZoomReducedHalo.isValid(ZoomReducedHalo.EMPTY));
 
         PalettedContainer<BlockState> uniformOre = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.DIAMOND_ORE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
         byte[] encUniform = ZoomReducedHalo.encode(uniformOre);
         assertEquals(1, encUniform.length, "uniform opaque encodes to 1 byte");
-        PalettedContainer<BlockState> decUniform = ZoomReducedHalo.toSection(encUniform);
-        assertNotNull(decUniform);
-        assertNotEquals(Blocks.DIAMOND_ORE.defaultBlockState(), decUniform.get(0, 0, 0));
+        assertTrue(ZoomReducedHalo.isValid(encUniform));
+        byte[] decUniform = ZoomReducedHalo.decode(encUniform);
+        assertEquals(15, ZoomReducedHalo.opacity(decUniform[0]));
+        assertEquals(0, ZoomReducedHalo.emission(decUniform[0]));
 
+        // Mixed section with opaque non-emitter, transparent emitter, and opaque emitter (simultaneous opacity=15 & emission=15!).
         PalettedContainer<BlockState> mixed = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
         mixed.set(1, 2, 3, Blocks.ANCIENT_DEBRIS.defaultBlockState());
         mixed.set(4, 5, 6, Blocks.TORCH.defaultBlockState());
         mixed.set(7, 8, 9, Blocks.GLOWSTONE.defaultBlockState());
-        PalettedContainer<BlockState> decMixed = ZoomReducedHalo.toSection(ZoomReducedHalo.encode(mixed));
-        assertNotNull(decMixed);
-        assertNotEquals(Blocks.ANCIENT_DEBRIS.defaultBlockState(), decMixed.get(1, 2, 3));
-        assertEquals(14, decMixed.get(4, 5, 6).getLightEmission(), "torch emission preserved");
-        assertEquals(15, decMixed.get(7, 8, 9).getLightEmission(), "glowstone emission preserved");
+        mixed.set(10, 11, 12, Blocks.MAGMA_BLOCK.defaultBlockState()); // opaque (15) AND emitting (3)
+        byte[] encMixed = ZoomReducedHalo.encode(mixed);
+        assertTrue(ZoomReducedHalo.isValid(encMixed));
+        byte[] decMixed = ZoomReducedHalo.decode(encMixed);
+
+        int idxDebris = (2 << 8) | (3 << 4) | 1;
+        assertEquals(15, ZoomReducedHalo.opacity(decMixed[idxDebris]));
+        assertEquals(0, ZoomReducedHalo.emission(decMixed[idxDebris]));
+
+        int idxTorch = (5 << 8) | (6 << 4) | 4;
+        assertEquals(0, ZoomReducedHalo.opacity(decMixed[idxTorch]));
+        assertEquals(14, ZoomReducedHalo.emission(decMixed[idxTorch]));
+
+        int idxGlowstone = (8 << 8) | (9 << 4) | 7;
+        assertEquals(15, ZoomReducedHalo.opacity(decMixed[idxGlowstone]), "glowstone opacity 15 preserved alongside emission");
+        assertEquals(15, ZoomReducedHalo.emission(decMixed[idxGlowstone]), "glowstone emission 15 preserved alongside opacity");
+
+        int idxMagma = (11 << 8) | (12 << 4) | 10;
+        assertEquals(15, ZoomReducedHalo.opacity(decMixed[idxMagma]), "magma opacity 15 preserved");
+        assertEquals(3, ZoomReducedHalo.emission(decMixed[idxMagma]), "magma emission 3 preserved");
+
+        // Arbitrary packed (op=15, em=10) round-trips losslessly.
+        byte[] custom = new byte[ZoomReducedHalo.VOLUME];
+        Arrays.fill(custom, ZoomReducedHalo.pack(0, 0));
+        custom[123] = ZoomReducedHalo.pack(15, 10);
+        byte[] decCustom = ZoomReducedHalo.decode(ZoomReducedHalo.encodeRaw(custom));
+        assertEquals(15, ZoomReducedHalo.opacity(decCustom[123]));
+        assertEquals(10, ZoomReducedHalo.emission(decCustom[123]));
+
+        // Malformed RLE rejected by isValid
+        assertFalse(ZoomReducedHalo.isValid(new byte[] {0, 1, 2})); // odd length
+        assertFalse(ZoomReducedHalo.isValid(new byte[] {10, 0})); // sums to 11 != 4096
+    }
+
+    @Test void onlyConcreteAuditedGeneratorsOptIntoOffThreadZoomSnapshots() {
+        HighlandsGenerator highlands = new HighlandsGenerator(42L, biomes);
+        assertTrue(highlands.zoomSnapshotsOffThread(), "HighlandsGenerator explicitly opts in");
+
+        // OverworldGenerator's full runtime opt-in is also asserted in OverworldGeneratorTest (full vanilla registries).
+
+        // A custom SurfaceGenerator subclass does NOT silently inherit off-thread opt-in!
+        SurfaceGenerator custom = new SurfaceGenerator(42L, biomes, RandomSource.create(42L)) {
+            @Override public String id() { return "custom_test"; }
+            @Override public int seaLevel() { return 62; }
+            @Override protected void ground(int x, int z, int[] out) { out[0] = 64; out[1] = 62; }
+            @Override protected Surface surface(int x, int z, int ground, int water, int slope) {
+                return new Surface(biomes.getHolderOrThrow(Biomes.PLAINS), Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState(), 3, 0, 0, 0, 0, false);
+            }
+            @Override protected int shoreLevel() { return 62; }
+            @Override protected boolean emeralds(int maxGround) { return false; }
+        };
+        assertFalse(custom.zoomSnapshotsOffThread(), "abstract SurfaceGenerator must not opt unknown subclasses into off-thread zoom");
     }
 }

@@ -108,7 +108,6 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     protected boolean vanillaCaves() { return false; }
 
     /** Built-in surface generators run purely off-thread and serve zoom patch snapshots cleanly. */
-    @Override public boolean zoomSnapshotsOffThread() { return true; }
 
     /** Pinned in a new Earth world's settings when it is made with vanilla's caves. */
     public static final String VANILLA_CAVES = "vanilla-1.21";

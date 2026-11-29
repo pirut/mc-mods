@@ -6,8 +6,8 @@ The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Cr
 here changes how a world made with 0.1.0-beta.3 is saved, and client and server still speak `cubic-3`.
 
 - **Real-cube zoom patches (default on, multiplayer-ready).** Zooming in on distant terrain now streams a bounded
-  patch of real blocks around the crosshair over optional play channels (`zoom_caps`, `zoom_aim`, `zoom_plan`,
-  `zoom_tile`), keeping `FarScale` and protocol version `cubic-3` byte-identical for mixed-version servers and
+  patch of real blocks around the crosshair over optional play channels (`zoom_caps`, `zoom_aim`, `zoom_retry`, `zoom_plan`,
+  framed `zoom_tile`), keeping `FarScale` and protocol version `cubic-3` byte-identical for mixed-version servers and
   clients. Clients send only their aim after receiving server caps; the server validates aim, marches the terrain ray
   off-thread (with clamped curvature), reads live cubes -> `CubeStorage` -> read-only generation without adoption,
   applies anti-xray filtering and reduced opacity/light-only outside-range halos, sends zero block-entity NBT, refreshes

@@ -64,7 +64,16 @@ final class CubeMesher {
                     @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
                     @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
                     @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
-                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {}
+                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight,
+                    @Nullable byte[][] reducedHalos) {
+        Snapshot(long key, int version, int cx, int cy, int cz,
+                 PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
+                 @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
+                 @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
+                 Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {
+            this(key, version, cx, cy, cz, states, biomes, tops, camX, camY, camZ, constantAmbient, shaderIds, modelData, blockEntities, skylight, null);
+        }
+    }
 
     private static final @Nullable Field BYTE_BUFFER_BUILDER_CAPACITY = byteBufferBuilderCapacityField();
 
@@ -208,13 +217,13 @@ final class CubeMesher {
     static Built buildLocal(Snapshot s) { return build(s, WORK.get(), FLAGS); }
 
     private static Built build(Snapshot s, Work work, Mode mode) {
-        if (mode.skipInterior && s.blockEntities.isEmpty() && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
+        if (mode.skipInterior && s.blockEntities.isEmpty() && s.reducedHalos == null && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
             INTERIOR_SKIPPED.increment();
             // All blocks opaque: vanilla's graph joins no face to another.
             return new Built(s.key, s.version, List.of(), new byte[4096], 0L);
         }
         long lightStart = System.nanoTime();
-        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight);
+        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight, s.reducedHalos);
         Timings.CUBE_LIGHT.since(lightStart);
         View view = new View(s, field);
         List<Layer> layers = mesh(s, work, field, view, mode);

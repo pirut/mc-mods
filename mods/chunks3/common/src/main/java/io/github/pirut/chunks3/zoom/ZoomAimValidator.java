@@ -28,7 +28,17 @@ public final class ZoomAimValidator {
                              double eyeX, double eyeY, double eyeZ,
                              double lookX, double lookY, double lookZ,
                              double speedBlocksPerTick, double heightAboveGround,
-                             double blocksPerMetre) {}
+                             double blocksPerMetre, double minNearReachBlocks) {
+        /** Convenience overload defaulting {@code minNearReachBlocks} to 0. */
+        public ServerPose(boolean alive, boolean sameDimension,
+                          double eyeX, double eyeY, double eyeZ,
+                          double lookX, double lookY, double lookZ,
+                          double speedBlocksPerTick, double heightAboveGround,
+                          double blocksPerMetre) {
+            this(alive, sameDimension, eyeX, eyeY, eyeZ, lookX, lookY, lookZ,
+                    speedBlocksPerTick, heightAboveGround, blocksPerMetre, 0.0);
+        }
+    }
 
     /** Validated, clamped aim ready for the worker ray march. */
     public record Validated(boolean active, int sequence,
@@ -92,7 +102,9 @@ public final class ZoomAimValidator {
         int radius = Math.clamp(raw.requestedRadius(), MIN_RADIUS, ceil);
         // Allow small +16 block height headroom for client vs server ground estimate differences.
         float curvature = FarCurve.clamp(raw.curvature(), pose.heightAboveGround() + 16.0, pose.blocksPerMetre());
-        double nearReach = Math.clamp(raw.nearReach(), 0.0, MAX_NEAR_REACH);
+        double minNear = Double.isFinite(pose.minNearReachBlocks())
+                ? Math.clamp(pose.minNearReachBlocks(), 0.0, MAX_NEAR_REACH) : 0.0;
+        double nearReach = Math.max(minNear, Math.clamp(raw.nearReach(), 0.0, MAX_NEAR_REACH));
         return Result.accept(new Validated(true, raw.sequence(), raw.eyeX(), raw.eyeY(), raw.eyeZ(),
                 lx, ly, lz, fov, radius, curvature, nearReach));
     }

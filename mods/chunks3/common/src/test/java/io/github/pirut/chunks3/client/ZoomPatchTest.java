@@ -501,4 +501,69 @@ class ZoomPatchTest {
         assertEquals(2, sent.size(), "clear sent only once");
         patch.close();
     }
+
+    @Test void oneFrameGateBlinkClearsServerAimAndResendsOnUngate() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, retries::add);
+        Vec3 eye = new Vec3(0, 80, 0), look = new Vec3(1, -0.05, 0).normalize();
+
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(true, true, 64, 12, 1));
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        assertEquals(1, aims.size());
+        assertTrue(aims.get(0).active());
+
+        // 1-frame gate blink -> purge(true) MUST clear server aim immediately so server resets sentRevision!
+        long genBefore = patch.generation();
+        patch.drawsThisFrame("temporary gate");
+        assertTrue(patch.generation() > genBefore, "purge bumps generation");
+        assertEquals(2, aims.size(), "gate-off immediately sends clear ZoomAim");
+        assertFalse(aims.get(1).active());
+
+        // Ungate on next frame -> next tick MUST re-send active ZoomAim (never stuck blind)!
+        patch.drawsThisFrame(null);
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        assertEquals(3, aims.size(), "ungate re-sends active ZoomAim");
+        assertTrue(aims.get(2).active());
+        assertTrue(aims.get(2).sequence() > aims.get(0).sequence());
+        patch.close();
+    }
+
+    @Test void capsGenerationDiscardsStaleWorkAndFailedTileSchedulesRateLimitedRetry() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, retries::add);
+        Vec3 eye = new Vec3(0, 80, 0), look = new Vec3(1, -0.05, 0).normalize();
+
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(true, true, 64, 12, 1));
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        long col = CubeKey.column(12, 34);
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(1, 1, true, 200, 64, 550, 48, new long[] {col}));
+
+        // Stale Meshed built under an older generation is rejected & freed cleanly on publish!
+        long oldGen = patch.generation();
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(true, true, 48, 12, 2)); // caps change bumps generation!
+        assertTrue(patch.generation() > oldGen);
+        CubeMesher.Layer staleLayer = sampleLayerWithCapacity(0, 1024);
+        CubeMesher.Built staleBuilt = new CubeMesher.Built(0L, 0, List.of(staleLayer), new byte[0], 0L);
+        assertFalse(patch.publish(new ZoomPatch.Meshed(col, 1L, oldGen, 4, staleBuilt, false, 0L)),
+                "stale generation Meshed rejected by publish");
+        assertEquals(1, closes(staleLayer), "rejected stale-generation Built freed immediately");
+
+        // Receive fresh plan for capsRevision 2 and deliver a malformed/corrupt single-part tile -> schedules ZoomRetry!
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(2, 2, true, 200, 64, 550, 48, new long[] {col}));
+        // STATUS_FAILED on wire schedules rate-limited client retry for the active plan column.
+        patch.receiveTile(io.github.pirut.chunks3.net.CubePayloads.ZoomTile.statusOnly(12, 34, 1L, io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_FAILED));
+        for (int t = 0; t < 35; t++) {
+            patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        }
+        assertFalse(retries.isEmpty(), "client self-heals dropped/failed active-plan tile via rate-limited ZoomRetry");
+        assertEquals(2, retries.get(0).planSequence());
+        assertEquals(col, retries.get(0).columns()[0]);
+
+        // Unzooming clears retries & pending assembler state cleanly.
+        patch.tick(false, eye, look, 1.0F, 0.0F, 64.0);
+        assertEquals(0, patch.assembler().pendingCount());
+        patch.close();
+    }
 }

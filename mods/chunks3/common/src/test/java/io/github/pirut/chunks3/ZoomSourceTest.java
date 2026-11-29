@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -91,6 +92,13 @@ class ZoomSourceTest {
             LongArrayList keys = new LongArrayList();
             for (long key : saved.keySet()) {
                 if (CubeKey.x(key) >= minX && CubeKey.x(key) <= maxX && CubeKey.z(key) >= minZ && CubeKey.z(key) <= maxZ) keys.add(key);
+            }
+            return keys;
+        }
+        @Override public LongList liveEditedIn(int minX, int maxX, int minZ, int maxZ) {
+            LongArrayList keys = new LongArrayList();
+            for (Cube cube : live.values()) {
+                if (cube.edited && cube.x >= minX && cube.x <= maxX && cube.z >= minZ && cube.z <= maxZ) keys.add(cube.key);
             }
             return keys;
         }
@@ -316,17 +324,23 @@ class ZoomSourceTest {
         assertNotNull(data.topHalo());
         assertNotNull(data.bottomHalo());
 
-        // Center column index in 3x3 is 4.
-        var topCenter = data.topHalo()[4];
+        // Center column index in 3x3 is 4: reduced halos are lossless packed (opacity<<4 | emission) byte arrays.
+        byte[] topCenter = data.topHalo()[4];
         assertNotNull(topCenter);
-        assertNotEquals(Blocks.DIAMOND_ORE.defaultBlockState(), topCenter.get(4, 0, 4), "no real ore id in reduced topHalo");
-        assertTrue(topCenter.get(4, 0, 4).isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO), "opacity preserved");
-        assertEquals(15, topCenter.get(5, 0, 5).getLightEmission(), "block light preserved");
+        assertTrue(io.github.pirut.chunks3.zoom.ZoomReducedHalo.isValid(topCenter));
+        byte[] topDecoded = io.github.pirut.chunks3.zoom.ZoomReducedHalo.decode(topCenter);
+        int idxOre = (0 << 8) | (4 << 4) | 4;
+        int idxGlow = (0 << 8) | (5 << 4) | 5;
+        assertEquals(15, io.github.pirut.chunks3.zoom.ZoomReducedHalo.opacity(topDecoded[idxOre]), "opacity preserved");
+        assertEquals(0, io.github.pirut.chunks3.zoom.ZoomReducedHalo.emission(topDecoded[idxOre]));
+        assertEquals(15, io.github.pirut.chunks3.zoom.ZoomReducedHalo.opacity(topDecoded[idxGlow]), "glowstone opacity preserved alongside emission");
+        assertEquals(15, io.github.pirut.chunks3.zoom.ZoomReducedHalo.emission(topDecoded[idxGlow]), "block light preserved");
 
-        var bottomCenter = data.bottomHalo()[4];
+        byte[] bottomCenter = data.bottomHalo()[4];
         assertNotNull(bottomCenter);
-        assertNotEquals(Blocks.DIAMOND_ORE.defaultBlockState(), bottomCenter.get(4, 15, 4), "no real ore id in reduced bottomHalo");
-        assertTrue(bottomCenter.get(4, 15, 4).isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO));
+        byte[] bottomDecoded = io.github.pirut.chunks3.zoom.ZoomReducedHalo.decode(bottomCenter);
+        int idxBottomOre = (15 << 8) | (4 << 4) | 4;
+        assertEquals(15, io.github.pirut.chunks3.zoom.ZoomReducedHalo.opacity(bottomDecoded[idxBottomOre]));
     }
 
     @Test void cancelledSnapshotSkipsLiveCopyAndGeneration() throws Exception {
@@ -337,5 +351,137 @@ class ZoomSourceTest {
         assertEquals(ZoomTileData.Status.FAILED, result.data().status());
         assertEquals(0, copies[0], "cancelled snapshot must not consume server-thread copy budget");
         assertEquals(0, world.generated, "cancelled snapshot must not generate cubes");
+    }
+
+    @Test void liveCubeWithUniformOrFullPaletteGrowthDuringAntiXrayLeavesLiveContainerUntouched() throws Exception {
+        Fake world = new Fake();
+        // Cube 4 (lower): uniform single-value palette filled entirely with DIAMOND_ORE!
+        // Replacing buried ore with STONE forces palette growth (single-value -> linear -> ...) if mutated in place.
+        PalettedContainer<BlockState> uniformOre = new PalettedContainer<>(
+                net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY,
+                Blocks.DIAMOND_ORE.defaultBlockState(),
+                PalettedContainer.Strategy.SECTION_STATES);
+        LevelChunkSection lower = new LevelChunkSection(uniformOre, new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES));
+        Cube liveLower = new Cube(0, 4, 0, lower);
+        world.live.put(liveLower.key, liveLower);
+        // Surround center column (0,0) with solid stone cubes at y=4,5 so outer faces of liveLower are genuinely buried.
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dz == 0) continue;
+            for (int cy = 4; cy <= 5; cy++) {
+                PalettedContainer<BlockState> solid = new PalettedContainer<>(
+                        net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY,
+                        Blocks.STONE.defaultBlockState(),
+                        PalettedContainer.Strategy.SECTION_STATES);
+                LevelChunkSection sec = new LevelChunkSection(solid, new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES));
+                world.live.put(CubeKey.pack(dx, cy, dz), new Cube(dx, cy, dz, sec));
+            }
+        }
+
+        // Cube 5 (upper): 16 distinct solid blocks (full 4-bit linear palette!) + buried DIAMOND_ORE so adding STONE would resize to 5-bit HashMapPalette!
+        BlockState[] sixteen = {
+                Blocks.GRANITE.defaultBlockState(), Blocks.DIORITE.defaultBlockState(), Blocks.ANDESITE.defaultBlockState(),
+                Blocks.DEEPSLATE.defaultBlockState(), Blocks.COBBLED_DEEPSLATE.defaultBlockState(), Blocks.POLISHED_GRANITE.defaultBlockState(),
+                Blocks.POLISHED_DIORITE.defaultBlockState(), Blocks.POLISHED_ANDESITE.defaultBlockState(), Blocks.COBBLESTONE.defaultBlockState(),
+                Blocks.OAK_PLANKS.defaultBlockState(), Blocks.SPRUCE_PLANKS.defaultBlockState(), Blocks.BIRCH_PLANKS.defaultBlockState(),
+                Blocks.JUNGLE_PLANKS.defaultBlockState(), Blocks.ACACIA_PLANKS.defaultBlockState(), Blocks.DARK_OAK_PLANKS.defaultBlockState(),
+                Blocks.DIAMOND_ORE.defaultBlockState()
+        };
+        LevelChunkSection upper = new LevelChunkSection(biomes);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            upper.setBlockState(x, y, z, sixteen[(x + z) & 15], false);
+        }
+        upper.setBlockState(8, 8, 8, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        Cube liveUpper = new Cube(0, 5, 0, upper);
+        world.live.put(liveUpper.key, liveUpper);
+
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, data.status());
+
+        // Live containers MUST be completely untouched and uncorrupted!
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), liveLower.section.getBlockState(x, y, z),
+                    "uniform live cube untouched at " + x + "," + y + "," + z);
+        }
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), liveUpper.section.getBlockState(8, 8, 8),
+                "full-palette live cube untouched");
+
+        // Filtered output containers must hide the sealed diamond ore AND must not retain DIAMOND_ORE in the fresh palette!
+        PalettedContainer<BlockState> outLower = data.states()[ZoomTileData.index(4, 4, 0, 0)];
+        PalettedContainer<BlockState> outUpper = data.states()[ZoomTileData.index(4, 5, 0, 0)];
+        assertEquals(Blocks.STONE.defaultBlockState(), outLower.get(8, 8, 8));
+        assertEquals(Blocks.STONE.defaultBlockState(), outUpper.get(8, 8, 8));
+        assertFalse(outLower.maybeHas(st -> st.is(Blocks.DIAMOND_ORE)),
+                "freshly built output palette must not retain unused hidden DIAMOND_ORE entries");
+    }
+
+    @Test void unsavedLiveHighBuildMatchesSavedHighBuildTallParity() throws Exception {
+        Fake world = new Fake();
+        // Unsaved live edited cube at y=30 (well above minY=4 + cap=12).
+        Cube highLive = new Cube(0, 30, 0, marked(LIVE));
+        highLive.edited = true;
+        world.live.put(highLive.key, highLive);
+
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.TALL, data.status(), "unsaved live high build produces TALL just like saved high build");
+        assertEquals(0, world.generated, "nothing generated for TALL tile");
+    }
+
+    @Test void solidOverhangAboveMaxYOccludesRoofOreWhileOpenSkyExposesIt() throws Exception {
+        Fake world = new Fake();
+        LevelChunkSection lower = new LevelChunkSection(biomes);
+        LevelChunkSection upper = new LevelChunkSection(biomes);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            lower.setBlockState(x, y, z, Blocks.STONE.defaultBlockState(), false);
+            upper.setBlockState(x, y, z, Blocks.STONE.defaultBlockState(), false);
+        }
+        // Two ores at localY=15 of top cube (y=5): (4,15,4) under a solid overhang at y=6 localY=0, (8,15,8) under open sky!
+        upper.setBlockState(4, 15, 4, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        upper.setBlockState(8, 15, 8, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        world.live.put(CubeKey.pack(0, 4, 0), new Cube(0, 4, 0, lower));
+        world.live.put(CubeKey.pack(0, 5, 0), new Cube(0, 5, 0, upper));
+
+        LevelChunkSection overhang = new LevelChunkSection(biomes);
+        overhang.setBlockState(4, 0, 4, Blocks.STONE.defaultBlockState(), false);
+        // Leave overhang.edited = false so it stays as topHalo above maxY=5!
+        world.live.put(CubeKey.pack(0, 6, 0), new Cube(0, 6, 0, overhang));
+
+        ZoomTileData data = tile(world, 12);
+        var topCube = data.states()[ZoomTileData.index(4, 5, 0, 0)];
+        assertEquals(Blocks.STONE.defaultBlockState(), topCube.get(4, 15, 4), "solid overhang in topHalo occludes roof ore");
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), topCube.get(8, 15, 8), "open sky above topHalo exposes roof ore");
+    }
+
+    @Test void slicedLiveCopyYieldsOnBudgetExpiryAndAbortsOnMidCopyEdit() throws Exception {
+        Fake world = new Fake();
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            world.live.put(CubeKey.pack(dx, 4, dz), new Cube(dx, 4, dz, marked(LIVE)));
+            world.live.put(CubeKey.pack(dx, 5, dz), new Cube(dx, 5, dz, marked(LIVE)));
+        }
+
+        // Part 1: budget expires after 1 cube per call -> requires multiple ticks, then succeeds!
+        java.util.concurrent.BlockingQueue<ZoomSource.LiveCopyTask> q = new java.util.concurrent.LinkedBlockingQueue<>();
+        var future1 = ZoomSource.tile(world, 0, 0, 12, 5L, () -> false, () -> 5L, q::add);
+        ZoomSource.LiveCopyTask task1 = q.poll(5, TimeUnit.SECONDS);
+        assertNotNull(task1);
+        int steps = 0;
+        while (!task1.step(() -> false)) {
+            steps++;
+            assertTrue(steps < 200, "bounded number of slices");
+        }
+        assertTrue(steps > 1, "sliced live copy yielded across multiple budget windows: steps=" + steps);
+        var res1 = future1.get(5, TimeUnit.SECONDS);
+        assertEquals(ZoomTileData.Status.READY, res1.data().status());
+        assertEquals(5L, res1.revision());
+
+        // Part 2: edit fires mid-copy (revision bumps 5 -> 6 between slices) -> aborts without torn snapshot!
+        long[] rev = {5L};
+        var future2 = ZoomSource.tile(world, 0, 0, 12, 5L, () -> false, () -> rev[0], q::add);
+        ZoomSource.LiveCopyTask task2 = q.poll(5, TimeUnit.SECONDS);
+        assertNotNull(task2);
+        assertFalse(task2.step(() -> false), "first slice yields before finishing");
+        rev[0] = 6L; // live edit fires mid-copy!
+        assertTrue(task2.step(() -> true), "mid-copy revision change aborts immediately");
+        var res2 = future2.get(5, TimeUnit.SECONDS);
+        assertEquals(ZoomTileData.Status.FAILED, res2.data().status(), "torn mid-copy snapshot rejected cleanly");
     }
 }

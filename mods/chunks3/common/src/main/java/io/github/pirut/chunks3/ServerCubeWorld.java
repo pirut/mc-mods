@@ -14,6 +14,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -350,6 +351,7 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     @Override protected void onStateStored(Cube cube, BlockPos pos, BlockState old, BlockState state) {
+        trackLiveEdited(cube);
         zoom.noteEdit(cube.x, cube.z);
         if (cube.y >= SKY_CUBE && !state.isAir()) skyBuilds.add(cube.key);
         if (old.getLightEmission() != state.getLightEmission() || CubeLight.opacity(old) != CubeLight.opacity(state)) staleLightAround(cube.x, cube.y, cube.z);
@@ -357,6 +359,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /** Light is recomputed and every watcher holding the cube is sent it again whole. */
     @Override protected void onRewritten(Cube cube) {
+        trackLiveEdited(cube);
         zoom.noteEdit(cube.x, cube.z);
         staleLightAround(cube.x, cube.y, cube.z);
         long column = CubeKey.column(cube.x, cube.z);
@@ -367,6 +370,9 @@ public final class ServerCubeWorld extends CubeWorld {
 
     @Override protected void forget(Cube cube) {
         super.forget(cube);
+        long col = CubeKey.column(cube.x, cube.z);
+        LongOpenHashSet editedSet = liveEditedByColumn.get(col);
+        if (editedSet != null) { editedSet.remove(cube.key); if (editedSet.isEmpty()) liveEditedByColumn.remove(col); }
         owedExtras.remove(cube.key);
         light.remove(cube.key);
         lightStamps.remove(cube.key);
@@ -793,9 +799,39 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /** Per-tick time budget for generator tasks posted to the server thread; shutdown drains without limit. */
     private static final long SERVER_TASKS_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
+    private long serverTasksBudgetTick = -1L;
+    private long serverTasksSpentNanos = 0L;
+    /** Live edited cube keys grouped by column, so zoom snapshots scan unsaved high builds with saved parity. */
+    private final Long2ObjectOpenHashMap<LongOpenHashSet> liveEditedByColumn = new Long2ObjectOpenHashMap<>();
 
     private void runServerTasks() {
-        if (server.getServer().isSameThread()) serverTasks.drain(SERVER_TASKS_BUDGET_NANOS);
+        if (!server.getServer().isSameThread()) return;
+        boolean freshTick = ticks != serverTasksBudgetTick;
+        if (freshTick) {
+            serverTasksBudgetTick = ticks;
+            serverTasksSpentNanos = 0L;
+        }
+        long remaining = SERVER_TASKS_BUDGET_NANOS - serverTasksSpentNanos;
+        long spent = serverTasks.drainWithBudget(remaining, System::nanoTime, freshTick);
+        if (spent >= 0L) serverTasksSpentNanos += spent;
+    }
+
+    private void trackLiveEdited(Cube cube) {
+        if (!cube.edited) return;
+        long col = CubeKey.column(cube.x, cube.z);
+        LongOpenHashSet set = liveEditedByColumn.get(col);
+        if (set == null) { set = new LongOpenHashSet(); liveEditedByColumn.put(col, set); }
+        set.add(cube.key);
+    }
+
+    /** Server thread. Every live edited cube key in columns {@code [minX, maxX] x [minZ, maxZ]}. */
+    LongList liveEditedIn(int minX, int maxX, int minZ, int maxZ) {
+        LongArrayList out = new LongArrayList();
+        for (int cz = minZ; cz <= maxZ; cz++) for (int cx = minX; cx <= maxX; cx++) {
+            LongOpenHashSet set = liveEditedByColumn.get(CubeKey.column(cx, cz));
+            if (set != null && !set.isEmpty()) out.addAll(set);
+        }
+        return out;
     }
 
     /**
@@ -1412,6 +1448,7 @@ public final class ServerCubeWorld extends CubeWorld {
         cube.modified = true;
         cube.dirty = !result.saved && result.kept;
         cube.edited = result.edited;
+        trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
         for (CompoundTag tag : result.blockEntities) {
@@ -1533,7 +1570,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     // Ticking ------------------------------------------------------------------------------------
 
-    private int horizontalRadius() {
+    int horizontalRadius() {
         return Math.max(2, Math.min(Cubic.MAX_HORIZONTAL_RADIUS, server.getServer().getPlayerList().getViewDistance()));
     }
 
@@ -2327,6 +2364,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 catch (InterruptedException interrupt) { interrupted = true; }
             }
             topPrimer.cancelAll();
+            zoom.close();
             tickets.close();
             resident.clear();
             for (Cube cube : cubes.values()) store(cube, true);
@@ -2338,7 +2376,6 @@ public final class ServerCubeWorld extends CubeWorld {
             workers.shutdownNow();
             syncWorkers.shutdownNow();
             far.close();
-            zoom.close();
             for (Cube cube : new ArrayList<>(cubes.values())) forget(cube);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();

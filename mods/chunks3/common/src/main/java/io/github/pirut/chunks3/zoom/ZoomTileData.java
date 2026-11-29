@@ -8,29 +8,25 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
- * A zoom patch tile as its source gave it: the cubes of the tile's column and its eight neighbours (the lateral halo)
- * from cube Y {@code minY} to {@code maxY}, optional reduced outside-range halo sections at {@code maxY + 1}
- * ({@code topHalo}) and {@code minY - 1} ({@code bottomHalo}) carrying opacity and block light only (never real block
- * ids), the nine columns' sky tops, and how long it took.
- * Read-only copies: they were never in the world's cubes and are never saved. Only {@link Status#READY} carries blocks.
+ * The cubes and sky tops of one zoom patch tile, read-only copies ready for the mesher or wire: every cube Y from
+ * {@link #minY} to {@link #maxY} across the tile's 3x3 column neighbourhood, so each cube of the centre column has all
+ * 26 neighbours without touching the world's own cubes.
+ *
+ * <p>{@link #topHalo} and {@link #bottomHalo} optionally carry the 9 outside-served-range vertical halo sections at
+ * {@code maxY + 1} and {@code minY - 1} in {@link ZoomReducedHalo} compact byte format (4-bit opacity + 4-bit block
+ * light only — never real block IDs, and lossless through wire and lighting).
  */
 public record ZoomTileData(int cx, int cz, int minY, int maxY, Status status,
-                           @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
+                           @Nullable PalettedContainer<BlockState>[] states,
+                           @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
                            @Nullable int[][] tops, long sourceNanos, int hidden,
-                           @Nullable PalettedContainer<BlockState>[] topHalo,
-                           @Nullable PalettedContainer<BlockState>[] bottomHalo) {
+                           @Nullable byte[][] topHalo,
+                           @Nullable byte[][] bottomHalo) {
 
     public ZoomTileData(int cx, int cz, int minY, int maxY, Status status,
                         @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
                         @Nullable int[][] tops, long sourceNanos, int hidden) {
         this(cx, cz, minY, maxY, status, states, biomes, tops, sourceNanos, hidden, null, null);
-    }
-
-    public ZoomTileData(int cx, int cz, int minY, int maxY, Status status,
-                        @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
-                        @Nullable int[][] tops, long sourceNanos, int hidden,
-                        @Nullable PalettedContainer<BlockState>[] topHalo) {
-        this(cx, cz, minY, maxY, status, states, biomes, tops, sourceNanos, hidden, topHalo, null);
     }
 
     /** What came of asking for a tile. */

@@ -144,4 +144,35 @@ class ServerTasksTest {
         assertEquals(List.of(0, 1, 2, 3, 4), ran);
         assertEquals(0, tasks.queued());
     }
+
+    @Test void drainWithBudgetSharesOneTickBudgetAcrossMultipleWakes() {
+        long[] now = {10_000L};
+        int[] wakes = {0};
+        List<Integer> ran = new ArrayList<>();
+        ServerTasks tasks = new ServerTasks(() -> wakes[0]++);
+        for (int i = 0; i < 6; i++) {
+            int id = i;
+            tasks.execute(() -> {
+                ran.add(id);
+                now[0] += 1_000L;
+            });
+        }
+        long tickBudget = 2_500L;
+        // First wake in tick: runs tasks 0, 1, 2 (3000ns >= 2500ns) -> uses up tick budget.
+        long elapsed1 = tasks.drainWithBudget(tickBudget, () -> now[0], true);
+        assertEquals(3_000L, elapsed1);
+        assertEquals(List.of(0, 1, 2), ran);
+        long remaining = Math.max(0L, tickBudget - elapsed1);
+        assertEquals(0L, remaining);
+
+        // Second wake in the SAME tick with runAtLeastOne=false and 0 remaining budget: runs 0 extra tasks!
+        long elapsed2 = tasks.drainWithBudget(remaining, () -> now[0], false);
+        assertEquals(-1L, elapsed2, "exhausted tick budget must not run additional tasks on same-tick re-wake");
+        assertEquals(List.of(0, 1, 2), ran);
+
+        // Next tick resets budget -> finishes remaining tasks.
+        long elapsed3 = tasks.drainWithBudget(10_000L, () -> now[0], true);
+        assertEquals(3_000L, elapsed3);
+        assertEquals(List.of(0, 1, 2, 3, 4, 5), ran);
+    }
 }
