@@ -167,6 +167,26 @@ public final class AxisGenerator implements CubeGenerator {
         };
     }
 
+    /**
+     * Non-blocking marker thrown by async near cube workers when a source column snapshot is not yet
+     * cached. {@link #missingData(Throwable)} returns {@code true} for this exception so Chunks3 frees
+     * the worker immediately and retries the cube instead of stalling worker threads on cold columns (S10).
+     */
+    public static final class SourcePendingException extends RuntimeException {
+        public SourcePendingException(AxisBands.Band band, int cubeX, int cubeZ) {
+            super("Source snapshot pending for " + band + " (" + cubeX + "," + cubeZ + ")", null, false, false);
+        }
+    }
+
+    private static boolean isAsyncNearCubeWorker() {
+        return Thread.currentThread().getName().startsWith("Cube worker");
+    }
+
+    @Override
+    public boolean missingData(Throwable failure) {
+        return failure instanceof SourcePendingException;
+    }
+
     private LevelChunkSection generateFromSource(
             AxisBands.Band band,
             int cubeX, int cubeY, int cubeZ,
@@ -175,12 +195,25 @@ public final class AxisGenerator implements CubeGenerator {
             @Nullable List<SavedTick<Block>> blockTicksOut,
             @Nullable List<SavedTick<Fluid>> fluidTicksOut,
             @Nullable short[][] postProcessOut) {
-        SourceColumnSnapshot snapshot = extractor.getSnapshot(band, cubeX, cubeZ);
+        SourceColumnSnapshot snapshot = extractor.getCached(band, cubeX, cubeZ);
         if (snapshot == null) {
             if (extractor.isClosed()) {
                 return emptySection(plainsBiome);
             }
-            throw new CancellationException("Source snapshot unavailable for " + band + " (" + cubeX + "," + cubeZ + ")");
+            if (isAsyncNearCubeWorker()) {
+                // Never block Chunks3's fixed near cube worker pool on cold source generation (S10):
+                // enqueue coalesced on-demand extraction and let the worker move on to ready cubes.
+                extractor.requestSnapshot(band, cubeX, cubeZ);
+                throw new SourcePendingException(band, cubeX, cubeZ);
+            }
+            // Synchronous loadNow/loadAllNow ("Cube sync worker") and direct server/test callers block with priority.
+            snapshot = extractor.getSnapshot(band, cubeX, cubeZ);
+            if (snapshot == null) {
+                if (extractor.isClosed()) {
+                    return emptySection(plainsBiome);
+                }
+                throw new CancellationException("Source snapshot unavailable for " + band + " (" + cubeX + "," + cubeZ + ")");
+            }
         }
 
         int nativeSecY = band.toNativeSectionY(cubeY);
@@ -355,39 +388,33 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     @Override
+    public void prepare(int x, int z) {
+        prepareNear(x, z);
+    }
+
+    @Override
     public void prepareNear(int x, int z) {
         if (extractor.isClosed()) return;
         int cx = x >> 4;
         int cz = z >> 4;
-        List<ChunkPos> cols = new ArrayList<>(9);
+        // Non-blocking prefetch of a ~12-column ring (center + 12 surrounding columns, r^2 <= 4)
+        // in Overworld arrival band, ordered from center outward (S10).
+        List<ChunkPos> cols = new ArrayList<>(13);
         cols.add(new ChunkPos(cx, cz));
-        for (int dz = -1; dz <= 1; dz++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                if (dx != 0 || dz != 0) {
-                    cols.add(new ChunkPos(cx + dx, cz + dz));
-                }
-            }
+        int[][] ring = {
+            {1, 0}, {-1, 0}, {0, 1}, {0, -1},
+            {1, 1}, {1, -1}, {-1, 1}, {-1, -1},
+            {2, 0}, {-2, 0}, {0, 2}, {0, -2}
+        };
+        for (int[] off : ring) {
+            cols.add(new ChunkPos(cx + off[0], cz + off[1]));
         }
         extractor.prefetchBatch(AxisBands.Band.OVERWORLD, cols);
-        extractor.getSnapshot(AxisBands.Band.OVERWORLD, cx, cz);
     }
 
     @Override
     public void prepareFar(int x, int z) {
-        if (extractor.isClosed()) return;
-        int cx = x >> 4;
-        int cz = z >> 4;
-        List<ChunkPos> cols = new ArrayList<>(9);
-        for (int r = 0; r <= 1; r++) {
-            for (int dz = -r; dz <= r; dz++) {
-                for (int dx = -r; dx <= r; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) == r) {
-                        cols.add(new ChunkPos(cx + dx, cz + dz));
-                    }
-                }
-            }
-        }
-        extractor.prefetchBatch(AxisBands.Band.OVERWORLD, cols);
+        // Near/far split (S10): farColumn uses purely noise-based preliminarySurfaceY and never extracts source chunks.
     }
 
     @Override

@@ -2,14 +2,16 @@ package io.github.pirut.axismundi;
 
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceLayerExtractor;
+import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.world.level.ChunkPos;
@@ -49,8 +51,13 @@ public final class AxisWorlds {
 
     private static final Map<MinecraftServer, SourceLayerExtractor> EXTRACTORS =
             Collections.synchronizedMap(new IdentityHashMap<>());
-    /** Last observed (x, z) per player per server for S10 directional frontier prefetching. */
-    private static final Map<MinecraftServer, Map<UUID, double[]>> PLAYER_LAST_XZ =
+    /** Vertical proximity (2 cubes = 32 blocks) to a band boundary that triggers next-band prefetching (S10). */
+    private static final int BAND_BOUNDARY_PREFETCH_BLOCKS = 32;
+    private static final AxisBands.Band[] SOURCE_BANDS = {
+        AxisBands.Band.NETHER, AxisBands.Band.OVERWORLD, AxisBands.Band.END
+    };
+    /** Last observed (x, y, z) per player per server for S10 directional & vertical frontier prefetching. */
+    private static final Map<MinecraftServer, Map<UUID, double[]>> PLAYER_LAST_POS =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
     private AxisWorlds() {}
@@ -210,9 +217,11 @@ public final class AxisWorlds {
     }
 
     /**
-     * S10: Server-tick directional frontier prefetching for players exploring {@code axismundi:world}.
-     * Schedules low-priority source column snapshots ahead along each player's travel heading and
-     * expires idle rolling level-34 leases.
+     * S10: Server-tick directional and vertical-boundary frontier prefetching for players exploring
+     * {@code axismundi:world}. Requests the forward centerline and the ring just past Chunks3's
+     * {@code horizontalRadius()}, biased along velocity and look direction, plus the adjacent source
+     * band when within ~2 cubes of a band boundary or moving vertically toward one. All requests use
+     * prefetch priority and stale prefetches outside active player areas are dropped automatically.
      */
     public static void tickPrefetch(MinecraftServer server) {
         if (!isAxis(server)) return;
@@ -223,63 +232,157 @@ public final class AxisWorlds {
         if ((tick % 20) == 0) {
             extractor.tickIdleRetention();
         }
-        if ((tick & 1) != 0) return;
 
         ServerLevel axis = world(server);
         if (axis == null) return;
         List<ServerPlayer> players = axis.players();
         if (players.isEmpty()) return;
 
-        Map<UUID, double[]> lastPositions = PLAYER_LAST_XZ.computeIfAbsent(server, s -> new ConcurrentHashMap<>());
-        int viewDist = Math.max(4, server.getPlayerList().getViewDistance());
+        Map<UUID, double[]> lastPositions = PLAYER_LAST_POS.computeIfAbsent(server, s -> new ConcurrentHashMap<>());
+        int hRadius = Math.max(2, Math.min(Cubic.MAX_HORIZONTAL_RADIUS, server.getPlayerList().getViewDistance()));
+
+        EnumMap<AxisBands.Band, LinkedHashSet<ChunkPos>> plan = new EnumMap<>(AxisBands.Band.class);
+        for (AxisBands.Band b : SOURCE_BANDS) {
+            plan.put(b, new LinkedHashSet<>());
+        }
 
         for (ServerPlayer player : players) {
-            AxisBands.Band band = AxisBands.ofY(player.getBlockY());
-            if (!band.isSourceLayer()) continue;
-
             double px = player.getX();
+            double py = player.getY();
             double pz = player.getZ();
-            double[] prev = lastPositions.put(player.getUUID(), new double[]{px, pz});
-            double vx = prev != null ? (px - prev[0]) * 0.5 : player.getDeltaMovement().x;
-            double vz = prev != null ? (pz - prev[1]) * 0.5 : player.getDeltaMovement().z;
-            double speed = Math.hypot(vx, vz);
+            double[] prev = lastPositions.put(player.getUUID(), new double[]{px, py, pz});
+            double vx = prev != null ? (px - prev[0]) : player.getDeltaMovement().x;
+            double vy = prev != null ? (py - prev[1]) : player.getDeltaMovement().y;
+            double vz = prev != null ? (pz - prev[2]) : player.getDeltaMovement().z;
+            double hSpeed = Math.hypot(vx, vz);
 
-            double hx;
-            double hz;
-            if (speed > 0.05) {
-                hx = vx / speed;
-                hz = vz / speed;
-            } else {
-                Vec3 look = player.getLookAngle();
-                double lh = Math.hypot(look.x, look.z);
-                if (lh < 1.0E-4) continue;
-                hx = look.x / lh;
-                hz = look.z / lh;
-            }
+            Vec3 look = player.getLookAngle();
+            double lh = Math.hypot(look.x, look.z);
+            double lx = lh > 1.0E-4 ? (look.x / lh) : 0.0;
+            double lz = lh > 1.0E-4 ? (look.z / lh) : 0.0;
 
-            // Surgical centerline lookahead: prioritize the player's immediate travel ray ahead of
-            // peripheral view-radius columns, and warm farther centerline columns opportunistically.
-            boolean fast = speed >= 0.45 || player.isFallFlying();
-            int urgentSteps = fast ? 5 : 3;
-            int maxAhead = fast ? (viewDist + 4) : Math.min(viewDist + 2, 6);
+            // Blend velocity and look direction for forward bias (velocity dominates when moving).
+            double bx = hSpeed > 0.05 ? (vx / hSpeed) * 0.75 + lx * 0.25 : lx;
+            double bz = hSpeed > 0.05 ? (vz / hSpeed) * 0.75 + lz * 0.25 : lz;
+            double bLen = Math.hypot(bx, bz);
+            double hx = bLen > 1.0E-4 ? (bx / bLen) : 0.0;
+            double hz = bLen > 1.0E-4 ? (bz / bLen) : 0.0;
+
             int baseCx = player.getBlockX() >> 4;
             int baseCz = player.getBlockZ() >> 4;
+            int blockY = player.getBlockY();
+            boolean fast = hSpeed >= 0.45 || player.isFallFlying();
 
-            Set<ChunkPos> urgent = new LinkedHashSet<>();
-            Set<ChunkPos> far = new LinkedHashSet<>();
-            urgent.add(new ChunkPos(baseCx, baseCz));
-            for (int step = 1; step <= maxAhead; step++) {
-                ChunkPos col = new ChunkPos(
-                        baseCx + (int) Math.round(hx * step),
-                        baseCz + (int) Math.round(hz * step));
-                if (step <= urgentSteps) {
-                    urgent.add(col);
-                } else if (!urgent.contains(col)) {
-                    far.add(col);
+            AxisBands.Band currentBand = AxisBands.ofY(blockY);
+            if (currentBand.isSourceLayer()) {
+                LinkedHashSet<ChunkPos> bandCols = plan.get(currentBand);
+                bandCols.add(new ChunkPos(baseCx, baseCz));
+                if (bLen > 1.0E-4) {
+                    // 1. Immediate forward centerline ahead of the player so the direct travel path hits cache first.
+                    int centerlineMax = fast ? (hRadius + 5) : (hRadius + 3);
+                    for (int step = 1; step <= centerlineMax; step++) {
+                        bandCols.add(new ChunkPos(
+                                baseCx + (int) Math.round(hx * step),
+                                baseCz + (int) Math.round(hz * step)));
+                    }
+                    // 2. Leading arc of the ring just past horizontalRadius(), biased by velocity & look.
+                    int ringMin = hRadius;
+                    int ringMax = hRadius + (fast ? 2 : 1);
+                    List<int[]> ringCandidates = new ArrayList<>();
+                    for (int dz = -ringMax; dz <= ringMax; dz++) {
+                        for (int dx = -ringMax; dx <= ringMax; dx++) {
+                            int distSq = dx * dx + dz * dz;
+                            if (distSq < ringMin * ringMin || distSq > ringMax * ringMax) continue;
+                            double dist = Math.sqrt(distSq);
+                            double dot = (dx * hx + dz * hz) / dist;
+                            if (dot >= 0.35) {
+                                int score = (int) Math.round(dot * 1000.0) - distSq * 10;
+                                ringCandidates.add(new int[]{baseCx + dx, baseCz + dz, score});
+                            }
+                        }
+                    }
+                    ringCandidates.sort(Comparator.comparingInt((int[] a) -> a[2]).reversed());
+                    for (int[] c : ringCandidates) {
+                        bandCols.add(new ChunkPos(c[0], c[1]));
+                    }
                 }
             }
-            extractor.prefetchPath(band, new ArrayList<>(urgent), new ArrayList<>(far));
+
+            // 3. Vertical boundary prefetch: when within ~2 cubes of a band edge or moving vertically toward one,
+            // pre-warm the next source band's columns at prefetch priority.
+            for (AxisBands.Band nextBand : adjacentSourceBandsForPrefetch(blockY, vy)) {
+                LinkedHashSet<ChunkPos> nextCols = plan.get(nextBand);
+                nextCols.add(new ChunkPos(baseCx, baseCz));
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        if (dx != 0 || dz != 0) {
+                            nextCols.add(new ChunkPos(baseCx + dx, baseCz + dz));
+                        }
+                    }
+                }
+                if (bLen > 1.0E-4) {
+                    nextCols.add(new ChunkPos(baseCx + (int) Math.round(hx * 2), baseCz + (int) Math.round(hz * 2)));
+                }
+            }
         }
+
+        // Sync every source band: replaces unstarted prefetch queues and drops bands/columns no player is near.
+        for (AxisBands.Band b : SOURCE_BANDS) {
+            LinkedHashSet<ChunkPos> cols = plan.get(b);
+            extractor.syncPrefetch(b, cols.isEmpty() ? List.of() : new ArrayList<>(cols));
+        }
+    }
+
+    /**
+     * Returns adjacent source band(s) to pre-warm when a player at {@code blockY} with vertical velocity
+     * {@code vy} (blocks/tick) is within ~2 cubes ({@value #BAND_BOUNDARY_PREFETCH_BLOCKS} blocks) of a
+     * band boundary or climbing/descending toward one (S10).
+     */
+    static List<AxisBands.Band> adjacentSourceBandsForPrefetch(int blockY, double vy) {
+        AxisBands.Band band = AxisBands.ofY(blockY);
+        List<AxisBands.Band> next = new ArrayList<>(2);
+        switch (band) {
+            case NETHER -> {
+                if (blockY >= AxisBands.NETHER_MAX_Y - BAND_BOUNDARY_PREFETCH_BLOCKS
+                        || (blockY >= AxisBands.NETHER_MAX_Y - 64 && vy > 0.08)) {
+                    next.add(AxisBands.Band.OVERWORLD);
+                }
+            }
+            case LOWER_TRANSITION -> {
+                if (blockY >= AxisBands.OVERWORLD_MIN_Y - BAND_BOUNDARY_PREFETCH_BLOCKS || vy > 0.05) {
+                    next.add(AxisBands.Band.OVERWORLD);
+                }
+                if (blockY <= AxisBands.NETHER_MAX_Y + BAND_BOUNDARY_PREFETCH_BLOCKS || vy < -0.05) {
+                    next.add(AxisBands.Band.NETHER);
+                }
+            }
+            case OVERWORLD -> {
+                if (blockY <= AxisBands.OVERWORLD_MIN_Y + BAND_BOUNDARY_PREFETCH_BLOCKS
+                        || (blockY <= AxisBands.OVERWORLD_MIN_Y + 64 && vy < -0.08)) {
+                    next.add(AxisBands.Band.NETHER);
+                }
+                if (blockY >= AxisBands.OVERWORLD_MAX_Y - BAND_BOUNDARY_PREFETCH_BLOCKS
+                        || (blockY >= AxisBands.OVERWORLD_MAX_Y - 64 && vy > 0.08)) {
+                    next.add(AxisBands.Band.END);
+                }
+            }
+            case UPPER_TRANSITION -> {
+                if (blockY >= AxisBands.END_MIN_Y - BAND_BOUNDARY_PREFETCH_BLOCKS || vy > 0.05) {
+                    next.add(AxisBands.Band.END);
+                }
+                if (blockY <= AxisBands.OVERWORLD_MAX_Y + BAND_BOUNDARY_PREFETCH_BLOCKS || vy < -0.05) {
+                    next.add(AxisBands.Band.OVERWORLD);
+                }
+            }
+            case END -> {
+                if (blockY <= AxisBands.END_MIN_Y + BAND_BOUNDARY_PREFETCH_BLOCKS
+                        || (blockY <= AxisBands.END_MIN_Y + 64 && vy < -0.08)) {
+                    next.add(AxisBands.Band.OVERWORLD);
+                }
+            }
+            default -> {}
+        }
+        return next;
     }
 
     /** Callback from {@link Cubic#onArrival} when {@code arriveWhenReady} lands a player. */
@@ -299,12 +402,12 @@ public final class AxisWorlds {
         if (extractor != null) {
             extractor.close();
         }
-        PLAYER_LAST_XZ.remove(server);
+        PLAYER_LAST_POS.remove(server);
         AxisReadiness.clear(server);
     }
 
     public static void onServerStopped(MinecraftServer server) {
-        PLAYER_LAST_XZ.remove(server);
+        PLAYER_LAST_POS.remove(server);
         SourceLayerExtractor extractor = EXTRACTORS.remove(server);
         if (extractor != null) {
             extractor.close();

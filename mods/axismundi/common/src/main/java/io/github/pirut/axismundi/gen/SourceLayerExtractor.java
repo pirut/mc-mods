@@ -92,18 +92,16 @@ public final class SourceLayerExtractor {
 
     /** Max concurrent in-flight 3x3 column extractions per source level (S10). */
     private static final int MAX_ACTIVE_PER_LEVEL = 8;
-    /** Max concurrent slots usable by low-priority background prefetch (reserves headroom for on-demand requests). */
-    private static final int MAX_ACTIVE_PREFETCH = 2;
-    /** Max urgent centerline prefetch requests active/queued per source level (keeps player path ahead of peripheral chunks). */
-    private static final int MAX_URGENT_PREFETCH = 4;
-    /** Cap on queued low-priority prefetch entries per source level. */
-    private static final int MAX_PREFETCH_QUEUE_PER_LEVEL = 12;
+    /** Max concurrent slots usable by background prefetch when demandQueue is empty (reserves headroom for demand). */
+    private static final int MAX_ACTIVE_PREFETCH = 6;
+    /** Cap on queued low-priority prefetch entries per source level (dropped automatically when players move away). */
+    private static final int MAX_PREFETCH_QUEUE_PER_LEVEL = 48;
     /** Bounded rolling LRU cache of level-34 source tickets per level so adjacent columns reuse neighbors (S10). */
-    private static final int RETAINED_LEASE_CAPACITY = 96;
+    private static final int RETAINED_LEASE_CAPACITY = 128;
     /** Idle duration after which retained level-34 leases are released automatically. */
     private static final long IDLE_RETENTION_NANOS = TimeUnit.SECONDS.toNanos(5);
-    /** Bounded LRU snapshot cache shared across all vertical cubes of a column. */
-    private static final int CACHE_CAPACITY = 512;
+    /** Bounded LRU snapshot cache shared across all vertical cubes of a column (>=1024 avoids radius-12 band thrash). */
+    private static final int CACHE_CAPACITY = 1024;
 
     static {
         if (FEATURE_TICKET_LEVEL <= 33) {
@@ -182,7 +180,8 @@ public final class SourceLayerExtractor {
         if (cached != null) return cached;
 
         boolean onServerThread = server.isSameThread();
-        CompletableFuture<SourceColumnSnapshot> future = requestSnapshot(band, chunkX, chunkZ, onServerThread);
+        boolean priority = onServerThread || isSyncCubeWorker();
+        CompletableFuture<SourceColumnSnapshot> future = requestSnapshot(band, chunkX, chunkZ, priority);
         if (onServerThread) {
             LevelChannel channel = channelFor(band);
             if (channel == null) return null;
@@ -207,8 +206,12 @@ public final class SourceLayerExtractor {
      * Always returns a caller-owned {@link CompletableFuture} copy so cancelling it never cancels
      * other callers' futures or strands entries in {@code inFlight} (S4).
      */
+    private static boolean isSyncCubeWorker() {
+        return Thread.currentThread().getName().startsWith("Cube sync worker");
+    }
+
     public CompletableFuture<SourceColumnSnapshot> requestSnapshot(AxisBands.Band band, int chunkX, int chunkZ) {
-        return requestSnapshot(band, chunkX, chunkZ, server.isSameThread());
+        return requestSnapshot(band, chunkX, chunkZ, server.isSameThread() || isSyncCubeWorker());
     }
 
     private CompletableFuture<SourceColumnSnapshot> requestSnapshot(
@@ -250,22 +253,32 @@ public final class SourceLayerExtractor {
      * level-34 lease window ahead of moving players or arrival points (S10).
      */
     public void prefetchBatch(AxisBands.Band band, List<ChunkPos> columns) {
-        prefetchPath(band, List.of(), columns);
+        syncPrefetch(band, columns);
     }
 
     /**
-     * Directional frontier prefetch along a player's travel centerline (S10):
-     * {@code urgentAhead} columns directly in the player's path are promoted to the head of
-     * {@code demandQueue} (or admitted up to {@link #MAX_URGENT_PREFETCH}) so they generate before
-     * peripheral view-radius side/rear columns, while {@code farAhead} columns warm opportunistically.
+     * Replaces the unstarted prefetch queue for {@code band} with {@code desiredColumns} (in priority
+     * order), strictly keeping prefetches separate from {@code demandQueue} so on-demand requests
+     * always run first, and automatically dropping any previously queued prefetches that no player
+     * is near any more (S10).
      */
-    public void prefetchPath(AxisBands.Band band, List<ChunkPos> urgentAhead, List<ChunkPos> farAhead) {
-        if (closed || !band.isSourceLayer() || (urgentAhead.isEmpty() && farAhead.isEmpty())) return;
+    public void syncPrefetch(AxisBands.Band band, List<ChunkPos> desiredColumns) {
+        if (closed || !band.isSourceLayer()) return;
+        if (desiredColumns.isEmpty()) {
+            LevelChannel existing = channels.get(band);
+            if (existing == null) return;
+            Runnable clearTask = existing::clearPrefetchOnServerThread;
+            if (server.isSameThread()) {
+                clearTask.run();
+            } else {
+                existing.mainLoop.execute(clearTask);
+            }
+            return;
+        }
         LevelChannel channel = channelFor(band);
         if (channel == null) return;
-        List<ChunkPos> urgentCopy = urgentAhead.isEmpty() ? List.of() : new ArrayList<>(urgentAhead);
-        List<ChunkPos> farCopy = farAhead.isEmpty() ? List.of() : new ArrayList<>(farAhead);
-        Runnable task = () -> channel.enqueuePrefetchPathOnServerThread(urgentCopy, farCopy);
+        List<ChunkPos> copy = new ArrayList<>(desiredColumns);
+        Runnable task = () -> channel.replacePrefetchOnServerThread(copy);
         if (server.isSameThread()) {
             task.run();
         } else {
@@ -421,65 +434,24 @@ public final class SourceLayerExtractor {
             }
         }
 
-        void enqueuePrefetchPathOnServerThread(List<ChunkPos> urgentAhead, List<ChunkPos> farAhead) {
-            if (closed) return;
-            boolean changed = false;
-
-            if (!urgentAhead.isEmpty()) {
-                int currentUrgent = 0;
-                for (ExtractionRequest r : activeRequests) {
-                    if (r.prefetch) currentUrgent++;
-                }
-                for (ExtractionRequest r : demandQueue) {
-                    if (r.prefetch) currentUrgent++;
-                }
-                // Iterate in reverse so urgentAhead.get(0) lands at the very front of demandQueue.
-                for (int i = urgentAhead.size() - 1; i >= 0; i--) {
-                    ChunkPos pos = urgentAhead.get(i);
-                    ColumnKey key = new ColumnKey(band, pos.x, pos.z);
-                    if (cache.containsKey(key)) continue;
-
-                    // If already queued on demandQueue, promote to front ahead of peripheral view chunks.
-                    ExtractionRequest queued = null;
-                    for (Iterator<ExtractionRequest> it = demandQueue.iterator(); it.hasNext(); ) {
-                        ExtractionRequest r = it.next();
-                        if (r.key.equals(key)) {
-                            queued = r;
-                            it.remove();
-                            break;
-                        }
-                    }
-                    if (queued != null) {
-                        demandQueue.addFirst(queued);
-                        changed = true;
-                        continue;
-                    }
-                    if (inFlight.containsKey(key)) continue;
-                    if (currentUrgent >= MAX_URGENT_PREFETCH) continue;
-
-                    CompletableFuture<SourceColumnSnapshot> created = new CompletableFuture<>();
-                    if (inFlight.putIfAbsent(key, created) != null) continue;
-                    if (closed) {
-                        inFlight.remove(key, created);
-                        created.completeExceptionally(new CancellationException("SourceLayerExtractor closed"));
-                        return;
-                    }
-                    demandQueue.addFirst(new ExtractionRequest(key, created, false, true));
-                    currentUrgent++;
-                    changed = true;
-                }
-            }
-
-            // Replace unstarted far prefetch coordinates without touching inFlight promises.
+        void clearPrefetchOnServerThread() {
             prefetchQueue.clear();
-            for (ChunkPos pos : farAhead) {
+        }
+
+        void replacePrefetchOnServerThread(List<ChunkPos> desiredColumns) {
+            if (closed) return;
+            // Replace unstarted prefetch coordinates without touching demandQueue or inFlight promises,
+            // automatically dropping any stale prefetches that no player is near any more.
+            prefetchQueue.clear();
+            boolean added = false;
+            for (ChunkPos pos : desiredColumns) {
                 if (prefetchQueue.size() >= MAX_PREFETCH_QUEUE_PER_LEVEL) break;
                 ColumnKey key = new ColumnKey(band, pos.x, pos.z);
                 if (cache.containsKey(key) || inFlight.containsKey(key)) continue;
                 prefetchQueue.addLast(pos);
-                changed = true;
+                added = true;
             }
-            if (changed) {
+            if (added) {
                 lastActivityNanos = System.nanoTime();
                 pumpQueue();
             }

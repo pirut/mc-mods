@@ -49,4 +49,34 @@ class AxisBandsTest {
         assertTrue(AxisBands.isOverworldFloorSeamY(-60));
         assertFalse(AxisBands.isOverworldFloorSeamY(-59));
     }
+
+    @Test
+    void verticalBoundaryPrefetchTargetsNextBand() {
+        // Middle of Overworld with no vertical velocity: no adjacent band needed.
+        assertTrue(AxisWorlds.adjacentSourceBandsForPrefetch(64, 0.0).isEmpty());
+        // Within 2 cubes of Overworld floor -> pre-warm Nether.
+        assertEquals(java.util.List.of(AxisBands.Band.NETHER),
+                AxisWorlds.adjacentSourceBandsForPrefetch(-40, 0.0));
+        // Overworld descending near lower seam -> pre-warm Nether.
+        assertEquals(java.util.List.of(AxisBands.Band.NETHER),
+                AxisWorlds.adjacentSourceBandsForPrefetch(-10, -0.2));
+        // Within 2 cubes of Overworld ceiling -> pre-warm End.
+        assertEquals(java.util.List.of(AxisBands.Band.END),
+                AxisWorlds.adjacentSourceBandsForPrefetch(300, 0.0));
+        // Nether near roof -> pre-warm Overworld.
+        assertEquals(java.util.List.of(AxisBands.Band.OVERWORLD),
+                AxisWorlds.adjacentSourceBandsForPrefetch(-290, 0.0));
+        // Lower transition climbing upward -> pre-warm Overworld.
+        assertEquals(java.util.List.of(AxisBands.Band.OVERWORLD),
+                AxisWorlds.adjacentSourceBandsForPrefetch(-160, 0.2));
+        // Lower transition digging downward -> pre-warm Nether.
+        assertEquals(java.util.List.of(AxisBands.Band.NETHER),
+                AxisWorlds.adjacentSourceBandsForPrefetch(-160, -0.2));
+        // Upper transition flying upward -> pre-warm End.
+        assertEquals(java.util.List.of(AxisBands.Band.END),
+                AxisWorlds.adjacentSourceBandsForPrefetch(480, 0.3));
+        // End near floor -> pre-warm Overworld.
+        assertEquals(java.util.List.of(AxisBands.Band.OVERWORLD),
+                AxisWorlds.adjacentSourceBandsForPrefetch(660, 0.0));
+    }
 }
