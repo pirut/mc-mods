@@ -53,7 +53,7 @@ final class FreshBatch<T> {
             T cube;
             try { cube = ServerCubeWorld.untilReady(() -> make.apply(key), going); }
             catch (Throwable failure) {
-                over.completeExceptionally(failure);
+                fail(failure);
                 return;
             }
             // Null: the batch ended, or the server is stopping, while this one waited.
@@ -76,6 +76,12 @@ final class FreshBatch<T> {
 
     /** Ends the batch: no attempt starts after this, and attempts waiting on pending data give up. */
     synchronized void cancel() { over.complete(null); }
+
+    /** Ends the batch at a failure: under the same lock as {@link #keep}, so no cube is kept once it has failed. */
+    private synchronized void fail(Throwable failure) { over.completeExceptionally(failure); }
+
+    /** How many cubes were kept. */
+    synchronized int kept() { return made.size(); }
 
     /** Off the server thread: waits until the batch is over or {@code admitting} ends. */
     void await() {

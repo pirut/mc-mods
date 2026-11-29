@@ -127,6 +127,29 @@ class FreshBatchTest {
         assertTrue(batch.result().isEmpty(), "the late cube was dropped, and the next one never started");
     }
 
+    /** N7: once a failure has ended the batch, a cube still being made is not kept (the failure and keep share a lock). */
+    @Test void noCubeIsKeptAfterAFailure() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        long[] keys = keys(2);
+        java.util.concurrent.CountDownLatch slowEntered = new java.util.concurrent.CountDownLatch(1), failed = new java.util.concurrent.CountDownLatch(1);
+        FreshBatch<String> batch = new FreshBatch<String>(keys, key -> {
+            if (key == keys[0]) {
+                slowEntered.countDown();
+                try { failed.await(5, TimeUnit.SECONDS); Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return "late";
+            }
+            try { slowEntered.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            failed.countDown();
+            throw new ArithmeticException("broken generator");
+        }, () -> true).start(2, pool);
+        batch.await();
+        assertTrue(batch.isOver());
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
+        assertEquals(0, batch.kept(), "the slow cube came back after the failure and was dropped");
+        assertThrows(ArithmeticException.class, batch::result);
+    }
+
     @Test void aClosedPoolEndsTheBatch() {
         FreshBatch<String> batch = new FreshBatch<String>(keys(3), key -> "made", () -> true)
                 .start(2, command -> { throw new RejectedExecutionException("closing"); });

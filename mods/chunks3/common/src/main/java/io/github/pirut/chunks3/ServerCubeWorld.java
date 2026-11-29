@@ -116,6 +116,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private final CubeLeases leases = new CubeLeases();
     /** Lease cubes this world may still ask for this tick (see {@link LeaseAllowance}). */
     private final LeaseAllowance leaseAllowance = new LeaseAllowance(MAX_PENDING);
+    /** The players' pass stops this short of {@link #MAX_PENDING}: the rest is the leases' (see {@link LeaseAllowance}). */
+    private static final int PLAYER_PENDING = LeaseAllowance.playerCap(MAX_PENDING);
     /** Extras fresh cubes still owe the world (see {@link CubeExtras}), until their carrier chunk and neighbors load. */
     private final Long2ObjectOpenHashMap<CubeExtras> owedExtras = new Long2ObjectOpenHashMap<>();
     /** Tasks generators post for the server thread ({@link #serverExecutor}), run each tick and while {@link #loadNow} waits. */
@@ -553,7 +555,7 @@ public final class ServerCubeWorld extends CubeWorld {
     /** Asks for lease cubes while this tick's lease allowance lasts. */
     private void requestLeased(long[] keys) {
         for (long key : keys) {
-            if (leaseAllowance.left() <= 0) return;
+            if (!leaseAllowance.mayAsk(pending.size())) return;
             if (!cubes.containsKey(key) && request(key, true)) leaseAllowance.take();
         }
     }
@@ -937,7 +939,7 @@ public final class ServerCubeWorld extends CubeWorld {
         // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
         // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
         leaseAllowance.reset(pending.size());
-        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.left() > 0 && request(key, true)) leaseAllowance.take(); });
+        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); });
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
@@ -965,7 +967,7 @@ public final class ServerCubeWorld extends CubeWorld {
         // Each player gets an equal share of the free generation slots, starting with a different
         // player each tick, so one player's backlog never starves another's.
         if (order.size() > 1) Collections.rotate(order, ticks % order.size());
-        int share = Math.max(8, (MAX_PENDING - pending.size()) / Math.max(1, order.size()));
+        int share = Math.max(8, (PLAYER_PENDING - pending.size()) / Math.max(1, order.size()));
         for (Watcher watcher : order) {
             int cx = watcher.player.getBlockX() >> 4, cy = watcher.player.getBlockY() >> 4, cz = watcher.player.getBlockZ() >> 4;
             // A glider high above all terrain sees only far terrain and may be crossing a cube a tick: it gets
@@ -1085,7 +1087,7 @@ public final class ServerCubeWorld extends CubeWorld {
     private void requestAround(Watcher watcher, int cx, int cz, int limit, int cap) {
         SurfaceFlight.Plan plan = watcher.plan;
         boolean flying = watcher.flying;
-        for (int i = 0; i < plan.size() && limit > 0 && pending.size() < MAX_PENDING; i++) {
+        for (int i = 0; i < plan.size() && limit > 0 && pending.size() < PLAYER_PENDING; i++) {
             long key = plan.key(i);
             int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key), dx = x - cx, dz = z - cz;
             if (cubes.containsKey(key) || pending.contains(key)) continue;

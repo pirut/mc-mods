@@ -19,8 +19,8 @@ opt-in: a generator that uses none of it behaves as before, but for the retry ti
   failure ends the batch, and the stop ends it too, with nothing entering the generator after. A cube still being
   generated when the batch ends is dropped when it comes back.
 - Leases share one allowance a tick per world, new and waiting leases alike: at most 64 cubes, fewer as the pending
-  requests fill, but never under 16, so a lease keeps moving however busy players keep the workers. Players' cubes
-  take the rest, up to the pending cap. A big lease comes over several ticks.
+  requests fill, and never past the pending cap. Players' cubes stop 16 short of the cap, so those slots stay the
+  leases' however busy players keep the workers. A big lease comes over several ticks.
 - `CubeGenerator.prepareAround(PlayerMotion)`: every `prepareAroundTicks()` ticks (5 by default), on the server
   thread, for each player near the cubes: their cube and position (a rider's vehicle's), velocity in blocks per tick,
   look vector, and the horizontal and vertical reach cubes are made in, so the generator can fetch ahead of them and
