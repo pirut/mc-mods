@@ -128,8 +128,9 @@ public final class FarRenderer {
     private static final int JET_LEVEL = 6;
     private static final long UPLOAD_NANOS = 3_000_000L;
     /**
-     * Bytes of far meshes a frame uploads after its first (see {@link FarUploadBudget}), in KiB with
-     * {@code -Dchunks3.far.uploadKb}: one big result can no longer run a frame's uploads past their deadline.
+     * Bytes of far meshes a frame at 60 frames a second uploads after its first (see {@link FarUploadBudget}), in KiB
+     * with {@code -Dchunks3.far.uploadKb}, and as many more as a frame is longer (see {@link FarFramePace#uploadBytes}):
+     * one big result can no longer run a frame's uploads past their deadline.
      */
     static final long UPLOAD_BYTES = Math.max(64, Integer.getInteger("chunks3.far.uploadKb", 2048)) * 1024L;
     /**
@@ -988,8 +989,9 @@ public final class FarRenderer {
         // A view that zooms in is planned for at once, not at the next half second: what it looks at is asked for first.
         // One that only turns or moves is planned for at most every few ticks while it keeps on (see FarPlanDebounce).
         if (zoomView != null && zoomView != before) zoomPlans.changed(before == null || zoomView.steps() > before.steps());
-        // Zooming in, out or turning brings a burst of columns; the frames slow while they come, which is no reason to blur the far view.
-        if (zoomView != before && ZOOM_SETTLE_MS > 0) FarGovernor.hold(ZOOM_SETTLE_MS);
+        // Zooming in or out brings a burst of columns; the frames slow while they come, which is no reason to blur the far view.
+        // Only the zoom itself counts, not a turn or a move while zoomed: flying zoomed in would hold it for good.
+        if (ZOOM_SETTLE_MS > 0 && zoomChanged(before, zoomView)) FarGovernor.hold(ZOOM_SETTLE_MS);
         // The plan works out how much of the zoom counts; unzoomed, the walk drops it at once.
         if (zoomView == null) {
             zoomPlans.cancel();
@@ -999,6 +1001,12 @@ public final class FarRenderer {
                 zoomVersion++;
             }
         }
+    }
+
+    /** Whether the zoom itself changed between two views: it began, ended, or counts another number of steps. */
+    static boolean zoomChanged(@Nullable FarZoom before, @Nullable FarZoom after) {
+        if (before == null || after == null) return before != after;
+        return before.steps() != after.steps();
     }
 
     /**
@@ -1117,17 +1125,13 @@ public final class FarRenderer {
         settledInView = counts[3];
         // A request the server dropped (its player had moved on) or one for a place left behind
         // frees its place for the columns wanted now; one still wanted is asked for again later.
-        requested.long2IntEntrySet().removeIf(entry -> !Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
-                && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey())
-                || ticks - entry.getIntValue() > RETRY_TICKS);
-        Long2LongOpenHashMap order = new Long2LongOpenHashMap(missing.size());
-        for (int i = 0; i < missing.size(); i++) order.put(missing.getLong(i), priority(missing.getLong(i), bx, bz));
-        missing.unstableSort((a, b) -> Long.compare(order.get(a), order.get(b)));
+        // One whose real column came and waits to be read stays, so the 192 asked for still count it (see FarDecodeQueue).
+        requested.long2IntEntrySet().removeIf(entry -> FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
+                && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
+                ticks - entry.getIntValue() > RETRY_TICKS, decodes.waitingReal(entry.getLongKey())));
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
         // everything else it sharpened only once the whole far view had loaded.
-        plan.clear();
-        plan.addAll(zoomMissing);
-        plan.addAll(missing);
+        FarRequests.order(plan, zoomMissing, missing, key -> priority(key, bx, bz));
         planned = 0;
         if (previews) {
             askPreviews(zoomBare, bx, bz);
@@ -1202,14 +1206,10 @@ public final class FarRenderer {
     private void request() {
         if (planned >= plan.size() || requested.size() >= IN_FLIGHT) return;
         LongArrayList keys = new LongArrayList();
-        while (planned < plan.size() && requested.size() < IN_FLIGHT && keys.size() < CubePayloads.FarRequest.MAX_KEYS) {
-            long key = plan.getLong(planned++);
-            Column have = held(key);
-            // One received and not read yet is on its way as much as one asked for.
-            if (have != null && !have.preview || requested.containsKey(key) || decodes.contains(key)) continue;
-            requested.put(key, ticks);
-            keys.add(key);
-        }
+        // A real column received and not read yet is on its way as much as one asked for; a stand-in waiting is not.
+        planned = FarRequests.next(plan, planned, Math.min(IN_FLIGHT - requested.size(), CubePayloads.FarRequest.MAX_KEYS),
+                FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, decodes), keys);
+        for (int i = 0; i < keys.size(); i++) requested.put(keys.getLong(i), ticks);
         if (!keys.isEmpty()) Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(keys.toLongArray()));
     }
 
@@ -1703,64 +1703,69 @@ public final class FarRenderer {
 
     private void upload(FarGpu gpu, boolean all) {
         long begin = System.nanoTime();
-        FarUploadBudget budget = new FarUploadBudget(begin, Math.max(UPLOAD_NANOS, pace.smoothed() / 8), UPLOAD_BYTES);
-        while (true) {
-            FarMesher.Built result = built.peek();
-            if (result == null) return;
-            Column column = held(result.key());
-            boolean stale = closed || column == null || Math.abs(result.version()) != column.version;
-            // Thrown away costs nothing; a real upload waits for the next frame once this one's share is spent.
-            long bytes = !stale && result.version() > 0 ? result.bytes() : 0;
-            if (!all && bytes > 0 && !budget.mayStart(System.nanoTime(), bytes)) return;
-            // Only the render thread takes results, so the one looked at is the one taken.
-            built.poll();
-            meshing--;
-            if (stale) { result.free(); continue; }
-            column.building = false;
-            if (result.version() > 0) {
-                long start = System.nanoTime();
-                pickVersion++;
-                noteWalk(column);
-                // A column the walk draws is drawn as before, from its new mesh; one it does not, it may draw now.
-                boolean listed = listed(column), first = !column.meshed;
-                // Which way the walk goes toward it is worked out before it counts as meshed, and again
-                // after; for a patch, even when the walk is due already, as the patch walks again only where it changes.
-                boolean ask = QUIET_MESHES && walked && !listed && (PARTIAL_WALKS || !walkBehind) && first;
-                int before = ask ? walkPath(column) : 0;
-                column.meshed = true;
-                places.meshed(column);
-                // Meshed again it changes nothing the walk sees: whether it is meshed is all the walk reads of its mesh.
-                if (!listed && (PARTIAL_WALKS || !walkBehind) && (ask ? changesWalk(column, before) : !QUIET_MESHES || !walked)) {
-                    walkBehind = true;
-                    if (PARTIAL_WALKS && ask) meshRoots.add(meshRoot(column, before));
-                }
-                vertexBytes += result.bytes() - column.bytes;
-                column.bytes = result.bytes();
-                gpu.free(column.faces);
-                column.faces = gpu.upload(result.quads(), result.counts(), result.grid());
-                column.meshedCubes = column.buildingCubes;
-                column.water = waterBuffers.upload(column.water, result.water(), column.x0, column.baseY(), column.z0);
-                column.wallSides = 0;
-                for (int side = 0; side < 4; side++) {
-                    column.waterWalls[side] = waterBuffers.upload(column.waterWalls[side], result.waterWalls()[side], column.x0, column.baseY(), column.z0);
-                    if (column.waterWalls[side] != null) column.wallSides |= 1 << side;
-                }
-                column.freeOldSlots(gpu);
-                if (listed) {
-                    // What the view noted of its faces and water is worked out again, and the view looked at again.
-                    drawnInfo[column.drawnAt] = -1;
-                    drawnAny[column.drawnAt] = column.faces != null || column.water != null;
-                    pick.invalidate();
-                }
-                long spent = System.nanoTime() - start;
-                budget.spend(bytes);
-                uploadCount++;
-                uploadBytes += bytes;
-                if (bytes > largestUploadBytes) largestUploadBytes = bytes;
-                if (spent > largestUploadNanos) largestUploadNanos = spent;
+        // Every result taken counts against the time, thrown away and empty ones too (see FarUploadBudget).
+        FarUploadBudget budget = all ? null : new FarUploadBudget(begin, Math.max(UPLOAD_NANOS, pace.smoothed() / 8),
+                FarFramePace.uploadBytes(UPLOAD_BYTES, pace.smoothed()));
+        FarUploadBudget.drain(built, budget, System::nanoTime, this::uploadSize, result -> take(gpu, result));
+    }
+
+    /** The column a finished mesh is for, or null if it is to be thrown away: its column went, or was meshed or sent again since. */
+    @Nullable private Column owner(FarMesher.Built result) {
+        Column column = held(result.key());
+        return closed || column == null || Math.abs(result.version()) != column.version ? null : column;
+    }
+
+    /** The bytes a finished mesh uploads: none for one thrown away or failed. */
+    private long uploadSize(FarMesher.Built result) { return result.version() > 0 && owner(result) != null ? result.bytes() : 0; }
+
+    /** Puts up one finished mesh taken off the queue, or throws it away. */
+    private void take(FarGpu gpu, FarMesher.Built result) {
+        meshing--;
+        Column column = owner(result);
+        if (column == null) { result.free(); return; }
+        column.building = false;
+        if (result.version() > 0) {
+            long bytes = result.bytes(), start = System.nanoTime();
+            pickVersion++;
+            noteWalk(column);
+            // A column the walk draws is drawn as before, from its new mesh; one it does not, it may draw now.
+            boolean listed = listed(column), first = !column.meshed;
+            // Which way the walk goes toward it is worked out before it counts as meshed, and again
+            // after; for a patch, even when the walk is due already, as the patch walks again only where it changes.
+            boolean ask = QUIET_MESHES && walked && !listed && (PARTIAL_WALKS || !walkBehind) && first;
+            int before = ask ? walkPath(column) : 0;
+            column.meshed = true;
+            places.meshed(column);
+            // Meshed again it changes nothing the walk sees: whether it is meshed is all the walk reads of its mesh.
+            if (!listed && (PARTIAL_WALKS || !walkBehind) && (ask ? changesWalk(column, before) : !QUIET_MESHES || !walked)) {
+                walkBehind = true;
+                if (PARTIAL_WALKS && ask) meshRoots.add(meshRoot(column, before));
             }
-            if (column.stale) schedule(column);
+            vertexBytes += result.bytes() - column.bytes;
+            column.bytes = result.bytes();
+            gpu.free(column.faces);
+            column.faces = gpu.upload(result.quads(), result.counts(), result.grid());
+            column.meshedCubes = column.buildingCubes;
+            column.water = waterBuffers.upload(column.water, result.water(), column.x0, column.baseY(), column.z0);
+            column.wallSides = 0;
+            for (int side = 0; side < 4; side++) {
+                column.waterWalls[side] = waterBuffers.upload(column.waterWalls[side], result.waterWalls()[side], column.x0, column.baseY(), column.z0);
+                if (column.waterWalls[side] != null) column.wallSides |= 1 << side;
+            }
+            column.freeOldSlots(gpu);
+            if (listed) {
+                // What the view noted of its faces and water is worked out again, and the view looked at again.
+                drawnInfo[column.drawnAt] = -1;
+                drawnAny[column.drawnAt] = column.faces != null || column.water != null;
+                pick.invalidate();
+            }
+            long spent = System.nanoTime() - start;
+            uploadCount++;
+            uploadBytes += bytes;
+            if (bytes > largestUploadBytes) largestUploadBytes = bytes;
+            if (spent > largestUploadNanos) largestUploadNanos = spent;
         }
+        if (column.stale) schedule(column);
     }
 
     /**

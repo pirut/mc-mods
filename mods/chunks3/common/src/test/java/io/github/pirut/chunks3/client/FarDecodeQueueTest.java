@@ -46,15 +46,64 @@ class FarDecodeQueueTest {
 
     @Test void oneSentAgainTakesThePlaceOfTheOneWaiting() {
         FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        queue.offer(1, "column 1", false);
+        queue.offer(2, "column 2", false);
+        queue.offer(3, "stand-in 3", true);
+        queue.offer(4, "stand-in 4", true);
+        // A second copy takes the first one's place, where it stood.
+        assertTrue(queue.offer(1, "column 1 again", false));
+        assertTrue(queue.offer(3, "stand-in 3 again", true));
+        // A stand-in never takes the place of a real column.
+        assertFalse(queue.offer(2, "late stand-in 2", true));
+        assertEquals(4, queue.size());
+        assertEquals(List.of("column 1 again", "column 2", "stand-in 3 again", "stand-in 4"), drain(queue, Long.MAX_VALUE, 0));
+    }
+
+    @Test void realColumnsAreReadBeforeTheStandInsTheyCameBehind() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        // A zoom: a thousand stand-ins, then the real columns in the crosshair.
+        for (int i = 0; i < 1000; i++) queue.offer(i, "s" + i, true);
+        for (int i = 1000; i < 1010; i++) queue.offer(i, "c" + i, false);
+        List<String> first = drain(queue, 4 * MS, MS / 10);
+        assertEquals(40, first.size());
+        for (int i = 0; i < 10; i++) assertEquals("c" + (1000 + i), first.get(i));
+        assertEquals("s0", first.get(10));
+        assertEquals(970, queue.size());
+    }
+
+    @Test void aRealColumnTakesItsStandInOutOfTheQueue() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        queue.offer(1, "stand-in 1", true);
+        queue.offer(2, "stand-in 2", true);
+        queue.offer(1, "column 1", false);
+        assertEquals(2, queue.size());
+        // Read once, as the real column; its stand-in is gone, not read after it.
+        assertEquals(List.of("column 1", "stand-in 2"), drain(queue, Long.MAX_VALUE, 0));
+    }
+
+    @Test void onlyARealColumnWaitingCountsAsOnItsWay() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
         queue.offer(1, "stand-in 1", true);
         queue.offer(2, "column 2", false);
-        // The real column replaces its stand-in where the stand-in stood; a second copy of column 2 replaces the first.
-        assertTrue(queue.offer(1, "column 1", false));
-        assertTrue(queue.offer(2, "column 2 again", false));
-        // A stand-in never takes the place of a real column.
-        assertFalse(queue.offer(1, "late stand-in 1", true));
-        assertEquals(2, queue.size());
-        assertEquals(List.of("column 1", "column 2 again"), drain(queue, Long.MAX_VALUE, 0));
+        assertTrue(queue.contains(1));
+        assertFalse(queue.waitingReal(1));
+        assertTrue(queue.contains(2));
+        assertTrue(queue.waitingReal(2));
+        assertFalse(queue.contains(3) || queue.waitingReal(3));
+    }
+
+    @Test void standInsWaitWhileRealColumnsUseTheWholeShare() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        queue.offer(1, "stand-in", true);
+        for (int i = 2; i < 100; i++) queue.offer(i, "c" + i, false);
+        List<String> read = drain(queue, 4 * MS, MS);
+        assertEquals(4, read.size());
+        assertFalse(read.contains("stand-in"));
+        // Nothing dropped: every one is read in the end, the stand-in last.
+        List<String> all = new java.util.ArrayList<>(read);
+        while (queue.size() > 0) all.addAll(drain(queue, 4 * MS, MS));
+        assertEquals(99, all.size());
+        assertEquals("stand-in", all.get(98));
     }
 
     @Test void aKeyCountsAsWaitingUntilItIsRead() {

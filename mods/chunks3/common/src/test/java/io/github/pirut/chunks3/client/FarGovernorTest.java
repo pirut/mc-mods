@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -84,9 +85,9 @@ class FarGovernorTest {
     @Test void aZoomSettlingHoldsTheSharpness() {
         FarGovernor governor = new FarGovernor();
         now = 0;
-        // Zoomed in: the frames slow for twenty seconds while its columns come in, and the hold keeps being renewed.
+        // Zoomed in, and further every second for twenty seconds: the frames slow while its columns come in.
         for (int second = 0; second < 20; second++) {
-            governor.holdUntil(now + 8_000);
+            governor.hold(now, 8_000);
             assertEquals(0, run(governor, 1, 30, 60, false, 0, 3));
         }
         // Still slow just after the hold: two slow windows are needed again, counted from the hold's end.
@@ -100,7 +101,7 @@ class FarGovernorTest {
         now = 0;
         // One slow window, then a zoom: the window before it never pairs with one after it.
         assertEquals(0, run(governor, 3, 30, 60, false, 0, 3));
-        governor.holdUntil(now + 1_000);
+        governor.hold(now, 1_000);
         assertEquals(0, run(governor, 1, 30, 60, false, 0, 3));
         assertEquals(0, run(governor, 3, 30, 60, false, 0, 3));
     }
@@ -108,8 +109,69 @@ class FarGovernorTest {
     @Test void aShorterHoldNeverCutsALongerOneShort() {
         FarGovernor governor = new FarGovernor();
         now = 0;
-        governor.holdUntil(10_000);
-        governor.holdUntil(1_000);
+        governor.hold(0, 10_000);
+        governor.hold(500, 1_000);
         assertEquals(0, run(governor, 9, 20, 60, false, 0, 3));
+        assertTrue(governor.held(now));
+    }
+
+    @Test void aHoldRenewedForeverStillEndsAtItsLimit() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        int steps = 0;
+        // Zooming every second, at 30 frames a second, for a minute.
+        for (int second = 0; second < 60; second++) {
+            governor.hold(now, 8_000);
+            steps = run(governor, 1, 30, 60, false, steps, 3);
+            if (now < FarGovernor.MOST_HOLD) assertEquals(0, steps, "held at " + now);
+        }
+        assertFalse(governor.held(now));
+        assertTrue(steps > 0, "the hold ended and the slow frames counted");
+    }
+
+    @Test void aNewHoldCanStartOnceTheLastWouldHaveEnded() {
+        FarGovernor governor = new FarGovernor();
+        governor.hold(0, 8_000);
+        assertTrue(governor.held(7_999));
+        assertFalse(governor.held(8_000));
+        governor.hold(20_000, 8_000);
+        assertTrue(governor.held(27_999));
+    }
+
+    @Test void forgettingClearsAHold() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        governor.hold(0, 60_000);
+        // As when the target or the choice changes, or the world is left.
+        governor.forget();
+        assertFalse(governor.held(1));
+        assertEquals(1, run(governor, 6, 30, 60, false, 0, 3));
+    }
+
+    @Test void aHoldKeepsTheRunOfFastWindowsTowardAStepUp() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        // Ten seconds of headroom, half the twenty a step up waits for.
+        assertEquals(1, run(governor, 12, 90, 60, false, 1, 3));
+        governor.hold(now, 4_000);
+        assertEquals(1, run(governor, 4, 30, 60, false, 1, 3));
+        // The other half after the hold is enough.
+        assertEquals(0, run(governor, 12, 90, 60, false, 1, 3));
+    }
+
+    @Test void aHoldCallsOffATrialWithoutCountingItTakenBack() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        int steps = run(governor, 22, 90, 60, false, 1, 3);
+        assertEquals(0, steps);
+        assertTrue(governor.trying());
+        governor.hold(now, 4_000);
+        assertFalse(governor.trying());
+        steps = run(governor, 4, 30, 60, false, steps, 3);
+        // After the hold the zoom's ground is in but the frames stay slow a while: a step down, not a trial that failed.
+        steps = run(governor, 6, 40, 60, false, steps, 3);
+        assertEquals(1, steps);
+        // So the next trial waits twenty seconds, not forty.
+        assertEquals(0, run(governor, 30, 90, 60, false, steps, 3));
     }
 }

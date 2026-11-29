@@ -28,8 +28,17 @@ final class FarFramePace {
     /** The smoothed frame time, in nanoseconds. */
     long smoothed() { return smoothed; }
 
-    /** The last frame's own time, for what wants it as it was (nothing that sets a budget). */
-    long last() { return last; }
+    /** The frame time the far upload bytes are given for, 60 frames a second (see {@link #uploadBytes}). */
+    static final long FRAME_60 = 16_666_667L;
+
+    /**
+     * A frame's far upload bytes after its first: {@code per60} for a frame at 60 frames a second, as many more as the
+     * smoothed frame time is longer, so the bytes a second stay the same at a lower frame rate (a fixed share was
+     * a third as many at 20 frames a second as at 60); never under a sixteenth of {@code per60}.
+     */
+    static long uploadBytes(long per60, long smoothed) {
+        return Math.max(per60 / 16, (long) (per60 * (double) smoothed / FRAME_60));
+    }
 
     /**
      * The meshes kept queued at the far meshers: {@code target}, but up from {@code previous} by at most

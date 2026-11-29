@@ -21,12 +21,18 @@ import net.minecraft.client.Minecraft;
  * <p>It also looks away while a zoomed view settles (see {@link #hold}): zooming in asks for thousands of columns at
  * once, and the frames slow while they come in. Counted, those frames stepped the sharpness down, and the step back
  * up then waited {@value #FIRST_WAIT} to {@value #LONGEST_WAIT} ms, so a zoom left the far view blurrier for minutes.
+ * A hold that keeps being renewed ends {@link #MOST_HOLD} ms after it began all the same. While held, windows are not
+ * counted and a slow one seen before is forgotten, but a run of fast ones toward the next step up is kept; a trial
+ * step up under way is called off (it can't be judged on frames a zoom slowed) without counting as taken back.
  */
 final class FarGovernor {
     static final int WINDOW = 2_000, SETTLE = 6_000, FIRST_WAIT = 20_000, LONGEST_WAIT = 320_000, TRIAL = 30_000;
     static final double SLOW = 0.9, HELD = 0.97, HEADROOM = 1.15;
+    /** The longest one hold lasts however often it is renewed, in ms: {@code -Dchunks3.far.zoomHoldMaxMs}. */
+    static final long MOST_HOLD = Math.max(0, Integer.getInteger("chunks3.far.zoomHoldMaxMs", 30_000));
 
-    private long windowStart = Long.MIN_VALUE, quietUntil = Long.MIN_VALUE, raisedAt = Long.MIN_VALUE, heldUntil = Long.MIN_VALUE;
+    private long windowStart = Long.MIN_VALUE, quietUntil = Long.MIN_VALUE, raisedAt = Long.MIN_VALUE,
+            heldUntil = Long.MIN_VALUE, holdStart = Long.MIN_VALUE, wantedUntil = Long.MIN_VALUE;
     private int frames, slow, fast, wait = FIRST_WAIT;
 
     /** Forgets what it has seen, as when the setting, the choice or the world changes, or the game was paused. */
@@ -35,14 +41,26 @@ final class FarGovernor {
         slow = fast = 0;
     }
 
+    /** Forgets everything, trials and holds too, as when the setting or the choice changes or the world is left. */
+    void forget() {
+        reset();
+        wait = FIRST_WAIT;
+        raisedAt = Long.MIN_VALUE;
+        heldUntil = holdStart = wantedUntil = Long.MIN_VALUE;
+    }
+
     /**
      * Counts a frame drawn at {@code now} (ms) and, at the end of a window, says how many choices
      * below the player's own the sharpness should be held: {@code steps} as it is, one more or one
      * less, from 0 to {@code most}.
      */
     int frame(long now, int target, boolean capped, int steps, int most) {
-        // Held: the frames count for nothing, and a slow window seen before the hold is forgotten too.
-        if (now < heldUntil) { reset(); return steps; }
+        // Held: the frames count for nothing, and a slow window seen before the hold is forgotten too; fast ones are kept.
+        if (held(now)) {
+            windowStart = Long.MIN_VALUE;
+            slow = 0;
+            return steps;
+        }
         if (windowStart == Long.MIN_VALUE) { windowStart = now; frames = 0; return steps; }
         frames++;
         long elapsed = now - windowStart;
@@ -73,13 +91,30 @@ final class FarGovernor {
         return steps;
     }
 
-    /** Holds the sharpness where it is until {@code until} (ms, as {@link #frame} is given), or later if held so already. */
-    void holdUntil(long until) { heldUntil = Math.max(heldUntil, until); }
+    /**
+     * Holds the sharpness where it is from {@code now} (ms, as {@link #frame} is given) for {@code millis}, or longer
+     * if held so already, but never past {@link #MOST_HOLD} from when the hold began. A hold asked for before the last
+     * would have ended, had it no limit, goes on the same hold: asking again and again never holds it for good.
+     */
+    void hold(long now, long millis) {
+        if (now >= wantedUntil) {
+            holdStart = now;
+            // A trial under way can't be judged on frames a zoom slows: called off, and not counted as taken back.
+            raisedAt = Long.MIN_VALUE;
+        }
+        wantedUntil = Math.max(wantedUntil, now + millis);
+        heldUntil = Math.min(wantedUntil, holdStart + MOST_HOLD);
+    }
+
+    boolean held(long now) { return now < heldUntil; }
+
+    /** Whether a step-up trial is under way, for tests. */
+    boolean trying() { return raisedAt != Long.MIN_VALUE; }
 
     private static final FarGovernor INSTANCE = new FarGovernor();
 
     /** Holds the sharpness for {@code millis} from now, on the render thread: while a zoomed view settles. */
-    static void hold(long millis) { INSTANCE.holdUntil(net.minecraft.Util.getMillis() + millis); }
+    static void hold(long millis) { INSTANCE.hold(net.minecraft.Util.getMillis(), millis); }
     private static int lastTarget;
     private static Chunks3Config.Sharpness lastChoice;
 
@@ -90,9 +125,7 @@ final class FarGovernor {
         if (target != lastTarget || choice != lastChoice) {
             lastTarget = target;
             lastChoice = choice;
-            INSTANCE.reset();
-            INSTANCE.wait = FIRST_WAIT;
-            INSTANCE.raisedAt = Long.MIN_VALUE;
+            INSTANCE.forget();
             if (target <= 0) Chunks3Config.sharpnessSteps(0);
         }
         if (target <= 0) return;
@@ -107,9 +140,7 @@ final class FarGovernor {
 
     /** Lets go of the sharpness when the world is left, so the next one starts from the player's choice. */
     static void left() {
-        INSTANCE.reset();
-        INSTANCE.wait = FIRST_WAIT;
-        INSTANCE.raisedAt = Long.MIN_VALUE;
+        INSTANCE.forget();
         Chunks3Config.sharpnessSteps(0);
     }
 }
