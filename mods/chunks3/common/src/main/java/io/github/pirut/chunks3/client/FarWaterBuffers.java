@@ -58,7 +58,7 @@ final class FarWaterBuffers {
         @Nullable private final FarArenaRanges.Allocation range;
         private final int indexCount, baseVertex;
         /** Region-local quad vertices retained only when a vertical view is active, for pack-water vertical clipping. */
-        @Nullable private final byte[] cpuVertices;
+        @Nullable private byte[] cpuVertices;
 
         private Mesh(@Nullable Buffer buffer, @Nullable FarArenaRanges.Allocation range, int indexCount, @Nullable byte[] cpuVertices) {
             this.buffer = buffer;
@@ -253,8 +253,20 @@ final class FarWaterBuffers {
     void drawClipped(Mesh mesh, float minLocalY, float maxLocalY) {
         if (mesh.indexCount == 0 || mesh.buffer == null) return;
         if (mesh.cpuVertices == null) {
-            draw(mesh);
-            return;
+            if (mesh.range == null) return;
+            int byteCount = (mesh.indexCount / 6) * 4 * mesh.buffer.stride;
+            if (byteCount <= 0) return;
+            byte[] read = new byte[byteCount];
+            ByteBuffer tmp = MemoryUtil.memAlloc(byteCount);
+            try {
+                GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, mesh.buffer.vertices);
+                GL15C.glGetBufferSubData(GL31C.GL_COPY_READ_BUFFER, mesh.buffer.bytes(mesh.range.start()), tmp);
+                GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, 0);
+                tmp.get(read);
+            } finally {
+                MemoryUtil.memFree(tmp);
+            }
+            mesh.cpuVertices = read;
         }
         VertexFormat format = mesh.buffer.format;
         byte[] clipped = clipQuads(mesh.cpuVertices, format, minLocalY, maxLocalY);

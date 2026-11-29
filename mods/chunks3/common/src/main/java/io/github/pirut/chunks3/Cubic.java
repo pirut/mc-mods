@@ -107,6 +107,7 @@ public final class Cubic {
             CubicDimension dimension = DIMENSIONS.get(key);
             if (dimension.adopted() && !keys.contains(key)) { DIMENSIONS.remove(key); ORDER.remove(key); }
         }
+        refreshVerticalViewFlag();
         for (ResourceKey<Level> key : keys) {
             if (DIMENSIONS.containsKey(key)) continue;
             DIMENSIONS.put(key, new CubicDimension(key, WORLD_TYPE, true));
@@ -141,6 +142,7 @@ public final class Cubic {
                 DIMENSIONS.remove(key);
                 ORDER.remove(key);
                 CLIENT_ADOPTED.remove(key);
+                refreshVerticalViewFlag();
             }
         }
     }
@@ -156,6 +158,7 @@ public final class Cubic {
             if (dimension != null && dimension.adopted()) { DIMENSIONS.remove(key); ORDER.remove(key); }
         }
         CLIENT_ADOPTED.clear();
+        refreshVerticalViewFlag();
     }
 
     /**

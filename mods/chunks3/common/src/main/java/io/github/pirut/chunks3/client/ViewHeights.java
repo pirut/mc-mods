@@ -3,9 +3,11 @@ package io.github.pirut.chunks3.client;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicDimension;
 import io.github.pirut.chunks3.VerticalView;
+import io.github.pirut.chunks3.mixin.ParticlePositionAccess;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
+import net.minecraft.util.Mth;
 import java.util.List;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.particle.SingleQuadParticle;
@@ -126,16 +128,20 @@ public final class ViewHeights {
     /** Whether a particle's render-time bounds at {@code partialTick} overlap the active vertical view. */
     public static boolean particleVisible(@Nullable VerticalView view, Particle particle, float partialTick) {
         if (view == null) return true;
+        AABB box = particle.getBoundingBox();
+        double renderY = particle instanceof ParticlePositionAccess acc
+                ? Mth.lerp(partialTick, acc.chunks3$yo(), acc.chunks3$y())
+                : box.getCenter().y;
         float quadSize = particle instanceof SingleQuadParticle quad ? Math.max(0.0F, quad.getQuadSize(partialTick)) : 1.0F;
-        return particleVisible(view, particle.getBoundingBox(), quadSize);
+        return particleVisible(view, box, renderY, quadSize);
     }
 
     /** Package-private helper for unit testing render-time particle Y-extent culling. */
-    static boolean particleVisible(@Nullable VerticalView view, AABB box, float quadSize) {
+    static boolean particleVisible(@Nullable VerticalView view, AABB box, double renderY, float quadSize) {
         if (view == null) return true;
         // A rotated camera-facing billboard of half-size quadSize can reach sqrt(2) * quadSize vertically from center.
         double pad = Math.max(0.0, quadSize) * 1.5;
-        return view.anySeen(box.minY - pad, box.maxY + pad);
+        return view.anySeen(Math.min(box.minY, renderY) - pad, Math.max(box.maxY, renderY) + pad);
     }
 
     /**

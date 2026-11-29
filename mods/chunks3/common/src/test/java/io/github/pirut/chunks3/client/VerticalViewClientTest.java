@@ -4,7 +4,11 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
+import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.VerticalView;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import net.minecraft.client.renderer.RenderType;
@@ -96,12 +100,32 @@ class VerticalViewClientTest {
         assertEquals(0.1F, ViewShader.cutout(RenderType.tripwire()));
     }
 
-    @Test void particleRenderBoundsIncludeQuadExtent() {
-        // Particle collision box sits just below the hidden cut (Y 98..99), while its billboard radius (2.0) overlaps Y >= 100.
+    @Test void particleRenderBoundsIncludeQuadExtentAndInterpolatedY() {
+        // Particle collision box sits below hidden cut (Y 98..99), while its billboard radius (2.0) overlaps Y >= 100.
         VerticalView view = VerticalView.between(120.0, 300.0, 20.0); // hidden below 100
         AABB below = new AABB(0, 98.0, 0, 0.2, 99.0, 0.2);
-        assertFalse(ViewHeights.particleVisible(view, below, 0.1F));
-        assertTrue(ViewHeights.particleVisible(view, below, 2.0F));
+        assertFalse(ViewHeights.particleVisible(view, below, 98.5, 0.1F));
+        assertTrue(ViewHeights.particleVisible(view, below, 98.5, 2.0F));
+        // Fast particle already ticked below the cut (box 96..97) whose interpolated renderY (101) is still visible.
+        AABB fastBelow = new AABB(0, 96.0, 0, 0.2, 97.0, 0.2);
+        assertFalse(ViewHeights.particleVisible(view, fastBelow, 96.5, 0.1F));
+        assertTrue(ViewHeights.particleVisible(view, fastBelow, 101.0, 0.1F));
+    }
+
+    @Test void droppingAdoptedDimensionClearsVerticalViewFastPathFlag() {
+        var key = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("chunks3", "test_adopted_view"));
+        try {
+            Cubic.adoptLevel(key, true);
+            var dim = Cubic.dimension(key);
+            assertNotNull(dim);
+            dim.verticalView(y -> VerticalView.between(0, 100, 10));
+            assertTrue(Cubic.hasAnyVerticalView());
+            Cubic.dropClientAdopted();
+            assertNull(Cubic.dimension(key));
+            assertFalse(Cubic.hasAnyVerticalView());
+        } finally {
+            Cubic.dropClientAdopted();
+        }
     }
 
     @Test void farWaterPackClipDropsHiddenQuadsAndClampsStraddlingWalls() {

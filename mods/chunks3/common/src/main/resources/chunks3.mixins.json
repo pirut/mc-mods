@@ -132,7 +132,8 @@
     "GuiOverlayAccess",
     "CubicAnimateTickMixin",
     "CubicEntityViewMixin",
-    "CubicBlockEntityViewMixin"
+    "CubicBlockEntityViewMixin",
+    "ParticlePositionAccess"
   ],
   "injectors": {
     "defaultRequire": 1
