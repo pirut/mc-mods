@@ -585,11 +585,13 @@ final class Scenario extends Harness implements Runnable {
         JsonArray rows = new JsonArray();
         double[] prevFog = null, prevSky = null;
         double prevLuma = -1, prevEnd = -1;
+        String prevShape = null;
         List<Double> endSteps = new ArrayList<>();
         List<String> endStepAt = new ArrayList<>();
         double endMin = Double.MAX_VALUE, endMax = -Double.MAX_VALUE;
         double maxFog = 0, maxSky = 0, maxLuma = 0, maxEnd = 0;
-        String atFog = "", atSky = "", atLuma = "", atEnd = "";
+        int shapeChanges = 0;
+        String atFog = "", atSky = "", atLuma = "", atEnd = "", atShape = "";
         int step = fromY < toY ? 2 : -2;
         for (int y = fromY; step > 0 ? y <= toY : y >= toY; y += step) {
             tp(x, y, z, yaw, pitch);
@@ -605,6 +607,11 @@ final class Scenario extends Harness implements Runnable {
             double[] fog = a.has("skyFog") ? arr(a.getAsJsonArray("skyFog"), 3) : null;
             double[] sky = arr(a.getAsJsonArray("skyColor"), 3);
             double end = a.has("terrainFog") ? a.getAsJsonArray("terrainFog").get(5).getAsDouble() : -1;
+            String shape = a.has("fogShape") ? a.get("fogShape").getAsString() : null;
+            if (prevShape != null && shape != null && !prevShape.equals(shape)) {
+                shapeChanges++;
+                if (atShape.isEmpty()) atShape = prevShape + "->" + shape + "@" + (y - step) + "->" + y;
+            }
             if (prevFog != null && fog != null) {
                 double d = maxDelta(prevFog, fog);
                 if (d > maxFog) { maxFog = d; atFog = (y - step) + "->" + y; }
@@ -626,6 +633,7 @@ final class Scenario extends Harness implements Runnable {
             prevSky = sky;
             prevLuma = stats[1];
             prevEnd = end;
+            prevShape = shape;
         }
         // Fog distance: a pop is one step more than twice both of its neighbours and more than 5% of the sweep's
         // range. A smoothstep fade changes gradually, so neighbouring steps stay within a small factor of each other.
@@ -647,7 +655,9 @@ final class Scenario extends Harness implements Runnable {
         o.addProperty("maxSkyLumaStepAt", atLuma);
         o.addProperty("maxFogEndRelStep", maxEnd);
         o.addProperty("maxFogEndRelStepAt", atEnd);
-        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && maxLuma <= LUMA_STEP && maxEnd == 0);
+        o.addProperty("fogShapeChanges", shapeChanges);
+        o.addProperty("fogShapeChangeAt", atShape);
+        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && maxLuma <= LUMA_STEP && maxEnd == 0 && shapeChanges == 0);
         o.add("rows", rows);
         return o;
     }
@@ -717,12 +727,13 @@ final class Scenario extends Harness implements Runnable {
                 "dominant by Y " + dominants + (upper && middle && bottom ? "; layer order matches, screenshots need eyes" : "; expected layer missing"));
 
         JsonObject s = sweep("seam -273", -260, -290, x, z, 180, 0);
-        seam.put("sweep", s);
-        seam.result(s.get("continuous").getAsBoolean(), "max per-2-block step: fog colour " + f(s.get("maxFogColourStep").getAsDouble())
-                + " at " + s.get("maxFogColourStepAt").getAsString() + ", sky colour " + f(s.get("maxSkyColourStep").getAsDouble())
-                + ", sky luma " + f(s.get("maxSkyLumaStep").getAsDouble()) + " at " + s.get("maxSkyLumaStepAt").getAsString()
-                + ", fog end pops " + (s.get("maxFogEndRelStep").getAsDouble() == 0 ? "none" : f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "% of range at " + s.get("maxFogEndRelStepAt").getAsString())
-                + " (fog end " + s.get("fogEndRange").getAsString() + ")");
+        JsonObject oblique = sweep("seam -273 oblique", -260, -290, x, z, 180, 45);
+        seam.put("sweep", s).put("obliqueSweep", oblique);
+        boolean okSeam = s.get("continuous").getAsBoolean() && oblique.get("continuous").getAsBoolean();
+        seam.result(okSeam, "horizontal [" + describe(s) + ", shape flips " + s.get("fogShapeChanges").getAsInt()
+                + (s.get("fogShapeChanges").getAsInt() > 0 ? " (" + s.get("fogShapeChangeAt").getAsString() + ")" : "")
+                + "]; oblique pitch 45 [" + describe(oblique) + ", shape flips " + oblique.get("fogShapeChanges").getAsInt()
+                + (oblique.get("fogShapeChanges").getAsInt() > 0 ? " (" + oblique.get("fogShapeChangeAt").getAsString() + ")" : "") + "]");
         cmd("gamemode creative");
         setFlying(true);
     }
@@ -1712,6 +1723,7 @@ final class Scenario extends Harness implements Runnable {
 
     static final String VANILLA_WORLD = "Vanilla Reference";
     private List<References.View> referenceViews;
+    private final Map<String, String> axisRefInvalid = new LinkedHashMap<>();
 
     /**
      * A column of open water near spawn where the camera can stand at Y 64 with only sky overhead: the Overworld's own
@@ -1751,24 +1763,41 @@ final class Scenario extends Harness implements Runnable {
         cmd("gamemode spectator");
         cmd("weather clear");
         int shots = 0;
+        axisRefInvalid.clear();
         JsonArray stations = new JsonArray();
         for (References.View v : referenceViews) {
             renderDistance(v.renderDistance());
             cmd("time set " + v.time());
             if (v.renderDistance() > RH * 2) ready(v.x(), v.y(), v.z(), v.renderDistance() / 2, RV, STATION_TIMEOUT);
             JsonObject st = go("ref " + v.name(), v.x(), v.y(), v.z(), v.yaw(), v.pitch(), true, RH, RV, STATION_TIMEOUT);
+            boolean arrived = st.has("tpMs") && st.get("tpMs").getAsLong() >= 0;
+            boolean settled = st.has("render") && st.getAsJsonObject("render").get("settled").getAsBoolean();
+            boolean valid = arrived && settled;
+            st.addProperty("valid", valid);
+            if (!valid) {
+                String reason = !arrived ? "teleport timed out" : "render did not settle";
+                st.addProperty("invalidReason", reason);
+                axisRefInvalid.put(v.name(), reason);
+            }
             frames(5);
             st.add("atmosphere", atmosphere());
             stations.add(st);
-            shot(c, References.axisShot(v), true);
-            shots++;
+            if (valid) {
+                shot(c, References.axisShot(v), true);
+                shots++;
+            }
         }
         renderDistance(5);
         cmd("time set noon");
         cmd("gamemode creative");
         setFlying(true);
         c.put("stations", stations);
-        c.status(Report.NEEDS_EYES, shots + " views shot; compared with the vanilla world's in 7.4");
+        if (!axisRefInvalid.isEmpty()) {
+            c.put("invalid", axisRefInvalid);
+            c.status(Report.FAIL, shots + "/" + referenceViews.size() + " valid Axis views; invalid: " + axisRefInvalid);
+        } else {
+            c.status(Report.NEEDS_EYES, shots + " views shot; compared with the vanilla world's in 7.4");
+        }
     }
 
     /** Sets the render distance in chunks (the integrated server follows it). */
@@ -1833,30 +1862,57 @@ final class Scenario extends Harness implements Runnable {
             cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:diamond_block", b.getX() + 1, b.getY() + 3, b.getZ() + 1));
         }
         JsonArray stations = new JsonArray();
+        Map<String, String> vanillaRefInvalid = new LinkedHashMap<>();
         int shots = 0;
         for (References.View v : referenceViews) {
             renderDistance(v.renderDistance());
             cmd("time set " + v.time());
             JsonObject st = vanillaGo(v);
             stations.add(st);
+            if (!st.get("valid").getAsBoolean()) {
+                vanillaRefInvalid.put(v.name(), st.get("invalidReason").getAsString());
+                continue;
+            }
             frames(5);
             shot(c, References.vanillaShot(v), true);
             shots++;
         }
         renderDistance(5);
         c.put("stations", stations);
-        c.status(Report.NEEDS_EYES, shots + " views shot in '" + picked + "' (seed " + SEED + ")");
+        if (!vanillaRefInvalid.isEmpty()) {
+            c.put("invalid", vanillaRefInvalid);
+            c.status(Report.FAIL, shots + "/" + referenceViews.size() + " valid vanilla views in '" + picked
+                    + "' (seed " + SEED + "); invalid: " + vanillaRefInvalid);
+        } else {
+            c.status(Report.NEEDS_EYES, shots + " views shot in '" + picked + "' (seed " + SEED + ")");
+        }
 
         // Composites and sky coverage.
         Map<String, Object> differences = new LinkedHashMap<>();
         Map<String, Object> coverages = new LinkedHashMap<>();
+        Map<String, String> invalidPairs = new LinkedHashMap<>();
         double worst = 0;
         String worstAt = "";
         boolean allCovered = true;
+        int scoredCoverage = 0;
         Path shotsDir = mod.out.resolve("screenshots");
         for (References.View v : referenceViews) {
+            String axisErr = axisRefInvalid.get(v.name());
+            String vanillaErr = vanillaRefInvalid.get(v.name());
+            if (axisErr != null || vanillaErr != null) {
+                String reason = axisErr != null && vanillaErr != null ? "axis: " + axisErr + "; vanilla: " + vanillaErr
+                        : axisErr != null ? "axis: " + axisErr : "vanilla: " + vanillaErr;
+                invalidPairs.put(v.name(), reason);
+                differences.put(v.name(), "invalid (" + reason + ")");
+                if (v.coverage()) {
+                    coverages.put(v.name(), Map.of("invalid", reason));
+                    allCovered = false;
+                }
+                continue;
+            }
             Path axisFile = shotsDir.resolve(References.axisShot(v) + ".png"), vanillaFile = shotsDir.resolve(References.vanillaShot(v) + ".png");
             if (!Files.isRegularFile(axisFile) || !Files.isRegularFile(vanillaFile)) {
+                invalidPairs.put(v.name(), "missing shot");
                 differences.put(v.name(), "missing shot");
                 allCovered &= !v.coverage();
                 continue;
@@ -1869,17 +1925,26 @@ final class Scenario extends Harness implements Runnable {
             if (v.coverage()) {
                 double a = References.skyCoverage(axisImage), n = References.skyCoverage(vanillaImage);
                 coverages.put(v.name(), Map.of("axis", Math.round(a * 10000) / 10000.0, "vanilla", Math.round(n * 10000) / 10000.0));
+                scoredCoverage++;
                 if (Math.abs(a - n) > worst) { worst = Math.abs(a - n); worstAt = v.name(); }
             }
         }
         compare.put("meanAbsDifference", differences);
-        compare.status(Report.NEEDS_EYES, differences.size() + " composites (Axis left, vanilla right) in screenshots/compare/");
+        if (!invalidPairs.isEmpty()) {
+            compare.put("invalid", invalidPairs);
+            compare.status(Report.FAIL, (referenceViews.size() - invalidPairs.size()) + "/" + referenceViews.size()
+                    + " valid composites; invalid pairs: " + invalidPairs);
+        } else {
+            compare.status(Report.NEEDS_EYES, differences.size() + " composites (Axis left, vanilla right) in screenshots/compare/");
+        }
         coverage.put("nonSkyShare", coverages).put("tolerance", References.COVERAGE_TOLERANCE)
                 .put("method", "share of the frame neither sky blue nor cloud white/grey, pitch " + References.UP + " (the whole frame above the horizon)");
-        if (coverages.isEmpty()) {
+        if (!allCovered) {
+            coverage.status(Report.FAIL, "one or more sky-coverage reference views failed to arrive/settle: " + invalidPairs);
+        } else if (scoredCoverage == 0) {
             coverage.status(Report.INCONCLUSIVE, "no coverage views were compared");
         } else {
-            coverage.result(allCovered && worst <= References.COVERAGE_TOLERANCE, "largest difference in non-sky share "
+            coverage.result(worst <= References.COVERAGE_TOLERANCE, "largest difference in non-sky share "
                     + f(worst * 100) + "% at " + worstAt + " (limit " + f(References.COVERAGE_TOLERANCE * 100) + "%)");
         }
     }
@@ -1896,9 +1961,22 @@ final class Scenario extends Harness implements Runnable {
         long arrived = waitFor("client at " + v.name(), 120_000, () -> client(() -> mc.level != null && mc.player != null && mc.screen == null
                 && mc.level.dimension().location().toString().equals(v.layer().dimension) && mc.player.position().distanceTo(target) < 1.5));
         st.addProperty("arrivedMs", arrived);
+        if (arrived < 0) {
+            JsonObject render = new JsonObject();
+            render.addProperty("settled", false);
+            st.add("render", render);
+            st.addProperty("valid", false);
+            st.addProperty("invalidReason", "arrival timed out");
+            st.addProperty("totalMs", System.currentTimeMillis() - start);
+            return st;
+        }
         setFlying(true);
         look(v.yaw(), v.pitch());
-        st.add("render", waitVanillaRendered(STATION_TIMEOUT));
+        JsonObject render = waitVanillaRendered(STATION_TIMEOUT);
+        st.add("render", render);
+        boolean settled = render.get("settled").getAsBoolean();
+        st.addProperty("valid", settled);
+        if (!settled) st.addProperty("invalidReason", "render did not settle");
         st.addProperty("totalMs", System.currentTimeMillis() - start);
         look(v.yaw(), v.pitch());
         return st;

@@ -437,6 +437,7 @@ abstract class Harness {
             float[] sf = mod.skyFog, tf = mod.terrainFog;
             if (sf != null) a.add("skyFog", Report.json(sf));
             if (tf != null) a.add("terrainFog", Report.json(tf));
+            if (mod.terrainFogShape != null) a.addProperty("fogShape", mod.terrainFogShape);
             a.addProperty("modelEndWeight", AxisAtmosphere.endWeight(cam.y));
             a.addProperty("modelNetherWeight", AxisAtmosphere.netherWeight(cam.y));
             a.addProperty("modelEndSkyFade", AxisAtmosphere.endSkyFade(cam.y));

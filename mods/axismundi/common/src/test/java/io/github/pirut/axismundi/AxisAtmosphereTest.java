@@ -262,4 +262,38 @@ class AxisAtmosphereTest {
         assertEquals(0.8F * (1.0F - AxisAtmosphere.endWeight(480)), AxisAtmosphere.sunriseTint(sunrise, 480)[3], 1.0E-6F);
         assertEquals(0.8F, sunrise[3], 0.0F, "vanilla's shared array untouched");
     }
+
+    @Test
+    void fogShapeAndObliqueFogFactorStayContinuousAcrossTheNetherRoof() {
+        assertFalse(AxisAtmosphere.useSphericalFog(64));
+        assertFalse(AxisAtmosphere.useSphericalFog(-64));
+        assertFalse(AxisAtmosphere.useSphericalFog(700));
+        assertTrue(AxisAtmosphere.useSphericalFog(-65));
+        assertTrue(AxisAtmosphere.useSphericalFog(-272));
+        assertTrue(AxisAtmosphere.useSphericalFog(-273));
+        assertTrue(AxisAtmosphere.useSphericalFog(-350));
+
+        // Check oblique sightlines (including (48, -48, 0), where cylinder distance = 48 vs sphere = 67.88).
+        float rd = 192.0F;
+        float owStart = 2000.0F, owEnd = 4000.0F;
+        double[][] offsets = {{48, -48, 0}, {48, 48, 0}, {64, -32, 0}, {0, -64, 0}};
+        float[] above = AxisAtmosphere.terrainFog(owStart, owEnd, rd, -272.0);
+        float[] below = AxisAtmosphere.terrainFog(owStart, owEnd, rd, -273.0);
+        boolean shapeAbove = AxisAtmosphere.useSphericalFog(-272.0);
+        boolean shapeBelow = AxisAtmosphere.useSphericalFog(-273.0);
+        assertEquals(shapeBelow, shapeAbove, "fog shape must not flip across Y -272/-273");
+        for (double[] off : offsets) {
+            float fAbove = AxisAtmosphere.fogFactor(off[0], off[1], off[2], above[0], above[1], shapeAbove);
+            float fBelow = AxisAtmosphere.fogFactor(off[0], off[1], off[2], below[0], below[1], shapeBelow);
+            assertEquals(fBelow, fAbove, 0.01F, "oblique terrain fog factor at " + java.util.Arrays.toString(off));
+
+            float vAboveStart = AxisAtmosphere.fogStart(rd - 19.2F, rd, -272.0);
+            float vAboveEnd = AxisAtmosphere.fogEnd(rd, rd, -272.0);
+            float vBelowStart = AxisAtmosphere.fogStart(AxisAtmosphere.netherFogStart(rd), rd, -273.0);
+            float vBelowEnd = AxisAtmosphere.fogEnd(AxisAtmosphere.netherFogEnd(rd), rd, -273.0);
+            float vfAbove = AxisAtmosphere.fogFactor(off[0], off[1], off[2], vAboveStart, vAboveEnd, shapeAbove);
+            float vfBelow = AxisAtmosphere.fogFactor(off[0], off[1], off[2], vBelowStart, vBelowEnd, shapeBelow);
+            assertEquals(vfBelow, vfAbove, 0.01F, "oblique vanilla fog factor at " + java.util.Arrays.toString(off));
+        }
+    }
 }

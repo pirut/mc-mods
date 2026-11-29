@@ -232,6 +232,27 @@ public final class AxisAtmosphere {
         return new float[]{lerp(scale, color[0], color[0] * k), lerp(scale, color[1], color[1] * k), lerp(scale, color[2], color[2] * k)};
     }
 
+    /**
+     * Whether terrain fog should use {@code FogShape.SPHERE} instead of {@code FogShape.CYLINDER}. The Nether uses
+     * spherical fog; switching to spherical as soon as the lower transition begins (below Y -64, where Overworld fog
+     * has not yet closed in on underground sightlines) keeps both the fog shape and oblique fog distance completely
+     * continuous across the Nether roof at Y -272/-273.
+     */
+    public static boolean useSphericalFog(double y) {
+        return netherWeight(y) > 0.0F;
+    }
+
+    /**
+     * Vanilla's linear terrain fog factor in {@code [0, 1]} for a fragment offset {@code (dx, dy, dz)} from the camera
+     * (matching {@code fog.glsl}'s {@code fog_distance} and {@code linear_fog}).
+     */
+    public static float fogFactor(double dx, double dy, double dz, float start, float end, boolean spherical) {
+        double dist = spherical ? Math.sqrt(dx * dx + dy * dy + dz * dz) : Math.max(Math.hypot(dx, dz), Math.abs(dy));
+        if (dist <= start) return 0.0F;
+        if (dist >= end || end <= start) return 1.0F;
+        return (float) ((dist - start) / (end - start));
+    }
+
     /** Scale on the client's rain and thunder level: 1 in the Overworld band, 0 once well into another band. */
     public static float weatherScale(double y) {
         float up = smoothstep((float) ((y - AxisBands.OVERWORLD_MAX_Y) / WEATHER_FADE_BLOCKS));

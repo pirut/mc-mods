@@ -102,4 +102,42 @@ class AxisViewTest {
             }
         }
     }
+
+    @Test
+    void tallBuildsAbove896AndDeepBuildsBelowMinus400StayContinuousAcrossLayerSeams() {
+        // Just below Y 640, heights far above 896 are already smoothly brought into full view before the seam.
+        VerticalView justBelowEnd = VIEW.near(639.9);
+        VerticalView atEnd = VIEW.near(640.0);
+        for (double height : new double[]{900, 1024, 4096, 16000}) {
+            assertEquals(atEnd.seen(height), justBelowEnd.seen(height), 1e-9, "upper seam at build height " + height);
+            assertEquals(1.0, justBelowEnd.seen(height), "visible before Y 640 at " + height);
+        }
+        // Monotonic and C1-smooth across the ramp start at Y 560.
+        double prevTop = AxisView.range(320.0)[1];
+        for (double y = 321.0; y < 640.0; y += 1.0) {
+            double top = AxisView.range(y)[1];
+            assertTrue(top > prevTop, "upper bound increases at " + y);
+            prevTop = top;
+        }
+        double leftSlope = (AxisView.range(560.0)[1] - AxisView.range(559.99)[1]) / 0.01;
+        double rightSlope = (AxisView.range(560.01)[1] - AxisView.range(560.0)[1]) / 0.01;
+        assertEquals(leftSlope, rightSlope, 0.02, "C1 continuity of upper ramp at Y 560");
+
+        // Just above Y -272, depths far below -400 are already smoothly brought into full view before the seam.
+        VerticalView justAboveNether = VIEW.near(-271.9);
+        VerticalView atNether = VIEW.near(-272.0);
+        for (double depth : new double[]{-404, -512, -4096, -16000}) {
+            assertEquals(atNether.seen(depth), justAboveNether.seen(depth), 1e-9, "lower seam at build depth " + depth);
+            assertEquals(1.0, justAboveNether.seen(depth), "visible before Y -272 at " + depth);
+        }
+        double prevBottom = AxisView.range(-64.0)[0];
+        for (double y = -65.0; y > -272.0; y -= 1.0) {
+            double bottom = AxisView.range(y)[0];
+            assertTrue(bottom < prevBottom, "lower bound decreases at " + y);
+            prevBottom = bottom;
+        }
+        double lowerLeftSlope = (AxisView.range(-220.0)[0] - AxisView.range(-219.99)[0]) / -0.01;
+        double lowerRightSlope = (AxisView.range(-220.01)[0] - AxisView.range(-220.0)[0]) / -0.01;
+        assertEquals(lowerLeftSlope, lowerRightSlope, 0.02, "C1 continuity of lower ramp at Y -220");
+    }
 }

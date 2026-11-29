@@ -1,6 +1,8 @@
 package io.github.pirut.axismundi.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.mojang.blaze3d.shaders.FogShape;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import io.github.pirut.axismundi.client.AxisClientLook;
@@ -20,7 +22,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.material.FogType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Fog through the transitions: its colour moves toward the Nether's below and the End's above,
@@ -79,6 +83,28 @@ abstract class AxisFogMixin {
     private static float axismundi$fogEndByBand(float end, @Local(argsOnly = true) Camera camera,
             @Local(argsOnly = true, ordinal = 0) float renderDistance) {
         return openAir(camera) ? AxisAtmosphere.fogEnd(end, renderDistance, camera.getPosition().y) : end;
+    }
+
+    /**
+     * Switches terrain fog to spherical throughout the lower transition so the shape matches vanilla's Nether fog
+     * before reaching Y -273 and never pops on oblique sightlines across the seam.
+     */
+    @ModifyArg(method = "setupFog", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/systems/RenderSystem;setShaderFogShape(Lcom/mojang/blaze3d/shaders/FogShape;)V"))
+    private static FogShape axismundi$fogShapeByBand(FogShape shape, @Local(argsOnly = true) Camera camera) {
+        return openAir(camera) && AxisAtmosphere.useSphericalFog(camera.getPosition().y) ? FogShape.SPHERE : shape;
+    }
+
+    /**
+     * Re-asserts spherical fog after NeoForge's {@code ClientHooks.onFogRender} hook (when a listener such as Chunks3
+     * cancels {@code ViewportEvent.RenderFog}, NeoForge writes {@code event.getFogShape()} back to {@code RenderSystem}).
+     */
+    @Inject(method = "setupFog", at = @At("TAIL"))
+    private static void axismundi$keepSphericalFogAtTail(Camera camera, FogRenderer.FogMode fogMode,
+            float renderDistance, boolean thickFog, float partialTick, CallbackInfo ci) {
+        if (openAir(camera) && AxisAtmosphere.useSphericalFog(camera.getPosition().y)) {
+            RenderSystem.setShaderFogShape(FogShape.SPHERE);
+        }
     }
 
     private static boolean openAir(Camera camera) {

@@ -53,6 +53,14 @@ public final class AxisView implements VerticalView.Policy {
         return new VerticalView(Math.min(r[0] - FADE, shownFrom), shownFrom, shownTo, hiddenAbove);
     }
 
+    /**
+     * Camera heights in the upper / lower transitions where the far bound reaches the natural End top (896) or Nether
+     * floor (-400), after which it ramps C1-continuously to +/-Infinity by the layer seam so player builds above 896
+     * or below -400 never pop in when crossing Y 640 or Y -272.
+     */
+    private static final double UPPER_RAMP_Y = 560.0;
+    private static final double LOWER_RAMP_Y = -220.0;
+
     /** The heights fully shown to a camera at {@code y}: {bottom, top}. */
     static double[] range(double y) {
         if (y >= END_BOTTOM) return new double[]{END_BOTTOM, Double.POSITIVE_INFINITY};
@@ -60,14 +68,32 @@ public final class AxisView implements VerticalView.Policy {
         if (y > OVERWORLD_TOP) {
             // 0 at the Overworld's top, 1 at the End floor.
             double t = (y - OVERWORLD_TOP) / (END_BOTTOM - OVERWORLD_TOP);
-            return new double[]{OVERWORLD_BOTTOM + (END_BOTTOM - OVERWORLD_BOTTOM) * t * t,
-                    OVERWORLD_TOP + (END_TOP - OVERWORLD_TOP) * t};
+            double bottom = OVERWORLD_BOTTOM + (END_BOTTOM - OVERWORLD_BOTTOM) * t * t;
+            double top;
+            if (y <= UPPER_RAMP_Y) {
+                top = OVERWORLD_TOP + (END_TOP - OVERWORLD_TOP) * ((y - OVERWORLD_TOP) / (UPPER_RAMP_Y - OVERWORLD_TOP));
+            } else {
+                double slope = (END_TOP - OVERWORLD_TOP) / (UPPER_RAMP_Y - OVERWORLD_TOP);
+                double span = END_BOTTOM - UPPER_RAMP_Y;
+                double u = (y - UPPER_RAMP_Y) / span;
+                top = END_TOP + slope * span * u / (1.0 - u);
+            }
+            return new double[]{bottom, top};
         }
         if (y < OVERWORLD_BOTTOM) {
             // 0 at the Overworld's floor, 1 at the Nether roof.
             double s = (OVERWORLD_BOTTOM - y) / (OVERWORLD_BOTTOM - NETHER_TOP);
-            return new double[]{OVERWORLD_BOTTOM + (NETHER_BOTTOM - OVERWORLD_BOTTOM) * s,
-                    OVERWORLD_TOP + (NETHER_TOP - OVERWORLD_TOP) * s};
+            double top = OVERWORLD_TOP + (NETHER_TOP - OVERWORLD_TOP) * s;
+            double bottom;
+            if (y >= LOWER_RAMP_Y) {
+                bottom = OVERWORLD_BOTTOM + (NETHER_BOTTOM - OVERWORLD_BOTTOM) * ((OVERWORLD_BOTTOM - y) / (OVERWORLD_BOTTOM - LOWER_RAMP_Y));
+            } else {
+                double slope = (OVERWORLD_BOTTOM - NETHER_BOTTOM) / (OVERWORLD_BOTTOM - LOWER_RAMP_Y);
+                double span = LOWER_RAMP_Y - NETHER_TOP;
+                double u = (LOWER_RAMP_Y - y) / span;
+                bottom = NETHER_BOTTOM - slope * span * u / (1.0 - u);
+            }
+            return new double[]{bottom, top};
         }
         return new double[]{OVERWORLD_BOTTOM, OVERWORLD_TOP};
     }

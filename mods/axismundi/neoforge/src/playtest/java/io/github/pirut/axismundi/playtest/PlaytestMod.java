@@ -38,6 +38,8 @@ public final class PlaytestMod {
     final AtomicLong frames = new AtomicLong();
     /** Fog colour (rgba), start and end, and camera Y as set for the sky and for the terrain in the last frame drawn. */
     volatile float[] skyFog, terrainFog;
+    /** Fog shape active during terrain rendering in the last frame drawn (e.g. SPHERE or CYLINDER). */
+    volatile String terrainFogShape;
     /** System and chat messages received, as {timeMillis, translationKey or "", text}. */
     final List<String[]> chat = new CopyOnWriteArrayList<>();
 
@@ -175,6 +177,7 @@ public final class PlaytestMod {
             skyFog = fog(event);
         } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
             terrainFog = fog(event);
+            terrainFogShape = RenderSystem.getShaderFogShape().name();
         }
     }
 
