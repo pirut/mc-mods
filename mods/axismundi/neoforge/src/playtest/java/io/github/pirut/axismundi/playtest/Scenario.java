@@ -8,6 +8,7 @@ import io.github.pirut.axismundi.dragon.AxisDragon;
 import io.github.pirut.chunks3.Cube;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -94,8 +95,26 @@ final class Scenario extends Harness implements Runnable {
 
     interface Step { void run() throws Exception; }
 
+    /**
+     * {@code AXIS_PLAYTEST_SECTIONS}: a comma-separated list of the sections to run (creating the world and its setup
+     * always run), for a quicker run while working on part of the mod; unset or empty runs them all.
+     */
+    private static final java.util.Set<String> ONLY = only(System.getenv("AXIS_PLAYTEST_SECTIONS"));
+
+    @javax.annotation.Nullable
+    private static java.util.Set<String> only(@javax.annotation.Nullable String list) {
+        if (list == null || list.isBlank()) return null;
+        java.util.Set<String> names = new java.util.HashSet<>();
+        for (String name : list.split(",")) if (!name.isBlank()) names.add(name.trim());
+        return names;
+    }
+
     /** Runs a section; an exception marks every check it left unresolved as inconclusive with the error. */
     private void section(String name, Step step, String... checkIds) {
+        if (ONLY != null && !ONLY.contains(name) && !name.equals("create") && !name.equals("setup")) {
+            for (String id : checkIds) report.check(id, id).status(Report.INCONCLUSIVE, "skipped: section not selected");
+            return;
+        }
         if (!time(name)) {
             for (String id : checkIds) report.check(id, id).put("skipped", "time budget").status(Report.INCONCLUSIVE, "skipped: time budget");
             return;
@@ -133,6 +152,7 @@ final class Scenario extends Harness implements Runnable {
     public void run() {
         try {
             report.meta("settings", settings());
+            if (ONLY != null) report.meta("sectionsSelected", new ArrayList<>(ONLY));
             Files.writeString(mod.out.resolve("started"), Long.toString(System.currentTimeMillis()));
             section("create", this::create, "1.1-world-type", "1.1-spawn");
             if (!inWorld()) throw new IllegalStateException("never got into the world");
@@ -157,8 +177,10 @@ final class Scenario extends Harness implements Runnable {
             section("end-fade", this::endFade, "2.3-end-fade");
             section("night-vision", this::nightVision, "2.4-night-vision");
             section("rain", this::rain, "2.5-rain");
+            section("reference-axis", this::referenceAxis, "7.1-reference-axis");
             advancementsSummary();
             notAutomated();
+            section("reference-vanilla", this::referenceVanilla, "7.2-reference-vanilla", "7.3-sky-coverage", "7.4-compare");
         } catch (Throwable t) {
             PlaytestMod.LOG.error("[playtest] scenario aborted", t);
             report.meta("aborted", t.toString());
@@ -1686,6 +1708,234 @@ final class Scenario extends Harness implements Runnable {
                 + ", 330: " + f(r330) + "; look for rain drawn above 319 in the screenshots");
     }
 
+    // ---- 7 vanilla reference -------------------------------------------------------------------------------------
+
+    static final String VANILLA_WORLD = "Vanilla Reference";
+    private List<References.View> referenceViews;
+
+    /**
+     * A column of open water near spawn where the camera can stand at Y 64 with only sky overhead: the Overworld's own
+     * noise (the hidden source level's generator, which is vanilla's), so it is the same column in both worlds.
+     */
+    private double[] waterColumn() throws Exception {
+        var source = server(() -> AxisWorlds.sourceOverworld(srv()));
+        if (source == null) return new double[]{spawn.getX() + 0.5, spawn.getZ() + 0.5, 0};
+        var generator = source.getChunkSource().getGenerator();
+        var random = source.getChunkSource().randomState();
+        java.util.function.BiPredicate<Integer, Integer> open = (x, z) ->
+                generator.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.OCEAN_FLOOR_WG, source, random) <= 52
+                        && generator.getBaseHeight(x, z, net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE_WG, source, random) >= 62;
+        int sx = spawn.getX(), sz = spawn.getZ();
+        for (int d = 0; d <= 256; d += 8) {
+            for (int i = -d; i <= d; i += 8) {
+                int[][] ring = {{sx + i, sz - d}, {sx + i, sz + d}, {sx - d, sz + i}, {sx + d, sz + i}};
+                for (int[] p : ring) {
+                    int x = p[0], z = p[1];
+                    // Open water all round, so no tree or shore reaches into the view overhead.
+                    if (open.test(x, z) && open.test(x + 24, z) && open.test(x - 24, z) && open.test(x, z + 24) && open.test(x, z - 24)) {
+                        return new double[]{x + 0.5, z + 0.5, 1};
+                    }
+                }
+            }
+        }
+        return new double[]{sx + 0.5, sz + 0.5, 0};
+    }
+
+    /** Shoots every reference view (see {@link References}) in the Axis Mundi world. */
+    private void referenceAxis() throws Exception {
+        Report.Check c = report.check("7.1-reference-axis", "Reference views shot in the Axis Mundi world");
+        Files.createDirectories(mod.out.resolve("screenshots/ref"));
+        double[] water = waterColumn();
+        c.put("waterColumn", f(water[0]) + " " + f(water[1]) + (water[2] > 0 ? "" : " (no open water found; spawn used)"));
+        referenceViews = References.views(spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5, water[0], water[1], climbX(), climbZ());
+        cmd("gamemode spectator");
+        cmd("weather clear");
+        int shots = 0;
+        JsonArray stations = new JsonArray();
+        for (References.View v : referenceViews) {
+            renderDistance(v.renderDistance());
+            cmd("time set " + v.time());
+            if (v.renderDistance() > RH * 2) ready(v.x(), v.y(), v.z(), v.renderDistance() / 2, RV, STATION_TIMEOUT);
+            JsonObject st = go("ref " + v.name(), v.x(), v.y(), v.z(), v.yaw(), v.pitch(), true, RH, RV, STATION_TIMEOUT);
+            frames(5);
+            st.add("atmosphere", atmosphere());
+            stations.add(st);
+            shot(c, References.axisShot(v), true);
+            shots++;
+        }
+        renderDistance(5);
+        cmd("time set noon");
+        cmd("gamemode creative");
+        setFlying(true);
+        c.put("stations", stations);
+        c.status(Report.NEEDS_EYES, shots + " views shot; compared with the vanilla world's in 7.4");
+    }
+
+    /** Sets the render distance in chunks (the integrated server follows it). */
+    void renderDistance(int chunks) throws Exception {
+        clientRun(() -> {
+            if (mc.options.renderDistance().get() != chunks) mc.options.renderDistance().set(chunks);
+        });
+        frames(2);
+    }
+
+    /**
+     * Quits the Axis Mundi world for good (timed for 6.4), makes a Default world with the same seed, shoots the same
+     * views there (the Nether 400 blocks up, the End 640 down), and compares: side-by-side composites, and the sky
+     * coverage of the views looking up.
+     */
+    private void referenceVanilla() throws Exception {
+        Report.Check c = report.check("7.2-reference-vanilla", "Reference views shot in a Default world with the same seed");
+        Report.Check coverage = report.check("7.3-sky-coverage", "The Overworld sky looking up from Y 64, 100 and 200 is as clear as vanilla's");
+        Report.Check compare = report.check("7.4-compare", "Each layer looks like its vanilla dimension (Axis | vanilla composites)");
+        if (referenceViews == null) {
+            c.status(Report.INCONCLUSIVE, "the Axis reference views were not shot");
+            return;
+        }
+        quitAxis();
+        clientRun(() -> CreateWorldScreen.openFresh(mc, mc.screen));
+        if (waitFor("create world screen", 60_000, () -> client(() -> mc.screen instanceof CreateWorldScreen)) < 0) {
+            c.status(Report.FAIL, "Create World screen never opened");
+            return;
+        }
+        String picked = client(() -> {
+            CreateWorldScreen screen = (CreateWorldScreen) mc.screen;
+            WorldCreationUiState state = screen.getUiState();
+            WorldCreationUiState.WorldTypeEntry normal = null;
+            for (WorldCreationUiState.WorldTypeEntry entry : state.getNormalPresetList()) {
+                if (entry.preset() != null && entry.preset().is(net.minecraft.world.level.levelgen.presets.WorldPresets.NORMAL)) normal = entry;
+            }
+            if (normal == null) return null;
+            state.setWorldType(normal);
+            state.setName(VANILLA_WORLD);
+            state.setSeed(SEED);
+            state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
+            state.setAllowCommands(true);
+            if (!press(screen, "selectWorld.create")) throw new IllegalStateException("no Create New World button");
+            return normal.describePreset().getString();
+        });
+        if (picked == null) {
+            c.status(Report.FAIL, "the Default world type is not listed");
+            return;
+        }
+        long start = System.currentTimeMillis();
+        if (waitFor("vanilla world to load", 600_000, () -> { dismissPrompts(); return inWorld(); }) < 0) {
+            c.status(Report.FAIL, "the vanilla world did not load within 10 minutes");
+            return;
+        }
+        c.put("worldType", picked).put("loadMs", System.currentTimeMillis() - start);
+        for (String command : new String[]{"gamerule doDaylightCycle false", "gamerule doWeatherCycle false", "gamerule doMobSpawning false",
+                "gamerule doInsomnia false", "weather clear", "gamemode spectator"}) cmd(command);
+        // The marker build the Axis world has next to spawn (see setup), so the ground views match.
+        BlockPos b = build;
+        if (b != null) {
+            cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:gold_block", b.getX(), b.getY(), b.getZ(), b.getX() + 2, b.getY() + 2, b.getZ() + 2));
+            cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:diamond_block", b.getX() + 1, b.getY() + 3, b.getZ() + 1));
+        }
+        JsonArray stations = new JsonArray();
+        int shots = 0;
+        for (References.View v : referenceViews) {
+            renderDistance(v.renderDistance());
+            cmd("time set " + v.time());
+            JsonObject st = vanillaGo(v);
+            stations.add(st);
+            frames(5);
+            shot(c, References.vanillaShot(v), true);
+            shots++;
+        }
+        renderDistance(5);
+        c.put("stations", stations);
+        c.status(Report.NEEDS_EYES, shots + " views shot in '" + picked + "' (seed " + SEED + ")");
+
+        // Composites and sky coverage.
+        Map<String, Object> differences = new LinkedHashMap<>();
+        Map<String, Object> coverages = new LinkedHashMap<>();
+        double worst = 0;
+        String worstAt = "";
+        boolean allCovered = true;
+        Path shotsDir = mod.out.resolve("screenshots");
+        for (References.View v : referenceViews) {
+            Path axisFile = shotsDir.resolve(References.axisShot(v) + ".png"), vanillaFile = shotsDir.resolve(References.vanillaShot(v) + ".png");
+            if (!Files.isRegularFile(axisFile) || !Files.isRegularFile(vanillaFile)) {
+                differences.put(v.name(), "missing shot");
+                allCovered &= !v.coverage();
+                continue;
+            }
+            var axisImage = References.read(axisFile);
+            var vanillaImage = References.read(vanillaFile);
+            References.sideBySide(axisImage, vanillaImage, shotsDir.resolve(References.composite(v) + ".png"));
+            compare.shot("screenshots/" + References.composite(v) + ".png");
+            differences.put(v.name(), Math.round(References.meanDifference(axisImage, vanillaImage) * 10000) / 10000.0);
+            if (v.coverage()) {
+                double a = References.skyCoverage(axisImage), n = References.skyCoverage(vanillaImage);
+                coverages.put(v.name(), Map.of("axis", Math.round(a * 10000) / 10000.0, "vanilla", Math.round(n * 10000) / 10000.0));
+                if (Math.abs(a - n) > worst) { worst = Math.abs(a - n); worstAt = v.name(); }
+            }
+        }
+        compare.put("meanAbsDifference", differences);
+        compare.status(Report.NEEDS_EYES, differences.size() + " composites (Axis left, vanilla right) in screenshots/compare/");
+        coverage.put("nonSkyShare", coverages).put("tolerance", References.COVERAGE_TOLERANCE)
+                .put("method", "share of the frame neither sky blue nor cloud white/grey, pitch " + References.UP + " (the whole frame above the horizon)");
+        if (coverages.isEmpty()) {
+            coverage.status(Report.INCONCLUSIVE, "no coverage views were compared");
+        } else {
+            coverage.result(allCovered && worst <= References.COVERAGE_TOLERANCE, "largest difference in non-sky share "
+                    + f(worst * 100) + "% at " + worstAt + " (limit " + f(References.COVERAGE_TOLERANCE * 100) + "%)");
+        }
+    }
+
+    /** Moves to a view in the vanilla world, in its layer's dimension, and waits until the sections round it are drawn. */
+    private JsonObject vanillaGo(References.View v) throws Exception {
+        JsonObject st = new JsonObject();
+        st.addProperty("view", v.name());
+        double y = v.vanillaY();
+        st.addProperty("target", v.layer().dimension + " " + f(v.x()) + " " + f(y) + " " + f(v.z()));
+        long start = System.currentTimeMillis();
+        cmd(String.format(Locale.ROOT, "execute in %s run tp @s %.3f %.3f %.3f %.2f %.2f", v.layer().dimension, v.x(), y, v.z(), v.yaw(), v.pitch()));
+        Vec3 target = new Vec3(v.x(), y, v.z());
+        long arrived = waitFor("client at " + v.name(), 120_000, () -> client(() -> mc.level != null && mc.player != null && mc.screen == null
+                && mc.level.dimension().location().toString().equals(v.layer().dimension) && mc.player.position().distanceTo(target) < 1.5));
+        st.addProperty("arrivedMs", arrived);
+        setFlying(true);
+        look(v.yaw(), v.pitch());
+        st.add("render", waitVanillaRendered(STATION_TIMEOUT));
+        st.addProperty("totalMs", System.currentTimeMillis() - start);
+        look(v.yaw(), v.pitch());
+        return st;
+    }
+
+    /**
+     * Waits until vanilla's section renderer has nothing left to build or upload and the loaded chunks and drawn
+     * sections have held steady for two seconds.
+     */
+    private JsonObject waitVanillaRendered(long timeoutMs) throws Exception {
+        long start = System.currentTimeMillis();
+        sleep(1500);
+        int[] last = null;
+        int steady = 0;
+        JsonObject o = new JsonObject();
+        while (System.currentTimeMillis() - start < timeoutMs) {
+            int[] now = client(() -> {
+                var dispatcher = mc.levelRenderer.getSectionRenderDispatcher();
+                if (dispatcher == null || mc.level == null) return new int[]{0, -1, -1, -1};
+                return new int[]{dispatcher.isQueueEmpty() && dispatcher.getToUpload() == 0 ? 1 : 0, dispatcher.getToBatchCount(),
+                        mc.levelRenderer.countRenderedSections(), mc.level.getChunkSource().getLoadedChunksCount()};
+            });
+            if (now[0] == 1 && last != null && now[2] == last[2] && now[3] == last[3]) steady++;
+            else steady = 0;
+            last = now;
+            if (steady >= 8) break;
+            sleep(250);
+        }
+        o.addProperty("settled", steady >= 8);
+        o.addProperty("waitedMs", System.currentTimeMillis() - start);
+        if (last != null) {
+            o.addProperty("renderedSections", last[2]);
+            o.addProperty("loadedChunks", last[3]);
+        }
+        return o;
+    }
+
     // ---- wrap-up -------------------------------------------------------------------------------------------------
 
     private void advancementsSummary() throws Exception {
@@ -1712,7 +1962,12 @@ final class Scenario extends Harness implements Runnable {
         }
     }
 
-    private void finish() {
+    /** Whether the Axis Mundi world has been saved and quit for good (check 6.4), before the vanilla reference world. */
+    private boolean axisQuit;
+
+    /** Saves and quits the Axis Mundi world for the last time, timing it for check 6.4. */
+    private void quitAxis() {
+        axisQuit = true;
         try {
             Report.Check quit = report.check("6.4-quit", "Quitting the world doesn't hang");
             if (inWorld()) {
@@ -1727,6 +1982,18 @@ final class Scenario extends Harness implements Runnable {
         } catch (Throwable t) {
             PlaytestMod.LOG.error("[playtest] final save and quit failed", t);
             report.check("6.4-quit", "Quitting the world doesn't hang").put("error", t.toString()).status(Report.FAIL, "final save and quit threw " + t);
+        }
+    }
+
+    private void finish() {
+        if (!axisQuit) {
+            quitAxis();
+        } else {
+            try {
+                if (inWorld()) saveAndQuit(report.check("7.2-reference-vanilla", "7.2-reference-vanilla"), "vanillaFinal");
+            } catch (Throwable t) {
+                PlaytestMod.LOG.error("[playtest] quitting the vanilla reference world failed", t);
+            }
         }
         report.meta("finished", java.time.Instant.now().toString());
         report.save();

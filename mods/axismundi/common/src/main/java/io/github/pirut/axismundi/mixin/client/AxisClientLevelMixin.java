@@ -47,6 +47,22 @@ abstract class AxisClientLevelMixin {
         return new Vec3(c[0], c[1], c[2]);
     }
 
+    /**
+     * The clouds fade into the fog as the vertical view leaves them ({@link io.github.pirut.axismundi.AxisView}). The
+     * game builds the cloud mesh again whenever its colour changes, so this needs no shader of its own.
+     */
+    @ModifyReturnValue(method = "getCloudColor", at = @At("RETURN"))
+    private Vec3 axismundi$cloudsFadeOutOfView(Vec3 colour) {
+        ClientLevel level = (ClientLevel) (Object) this;
+        if (!AxisWorlds.isAxisWorld(level) || !RenderSystem.isOnRenderThread()) return colour;
+        float height = level.effects().getCloudHeight();
+        if (Float.isNaN(height)) return colour;
+        double seen = io.github.pirut.axismundi.AxisView.INSTANCE.near(AxisClientLook.cameraY()).seen(height + 2.0);
+        if (seen >= 1.0) return colour;
+        float[] fog = RenderSystem.getShaderFogColor();
+        return new Vec3(fog[0] + (colour.x - fog[0]) * seen, fog[1] + (colour.y - fog[1]) * seen, fog[2] + (colour.z - fog[2]) * seen);
+    }
+
     @ModifyReturnValue(method = "getStarBrightness", at = @At("RETURN"))
     private float axismundi$starsByBand(float brightness) {
         if (!AxisWorlds.isAxisWorld((ClientLevel) (Object) this)) return brightness;

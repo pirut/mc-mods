@@ -32,9 +32,11 @@ abstract class AxisFogMixin {
 
     /**
      * The open-air branch's biome fog sample. In a transition it is blended toward the same sample taken through
-     * the far layer's look (Nether or End {@code getBrightnessDependentFogColor}), which is exactly what that
-     * layer samples at its seam. Sunrise, sky and rain mixing then run on both sides alike, so the colour is
-     * continuous at Y -273 and Y 640.
+     * the far layer's look (Nether or End {@code getBrightnessDependentFogColor}) at the far layer's nearest height
+     * (see {@link AxisAtmosphere#farFogY}), which is exactly what that layer samples at its seam. Sampled at the
+     * camera's own height instead, the far colour came from the transition's own biomes, so the fog only reddened
+     * in the last few blocks above the Nether. Sunrise, sky and rain mixing then run on both sides alike, so the
+     * colour is continuous at Y -273 and Y 640.
      */
     @WrapOperation(method = "setupColor", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/util/CubicSampler;gaussianSampleVec3(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/util/CubicSampler$Vec3Fetcher;)Lnet/minecraft/world/phys/Vec3;"))
@@ -48,7 +50,8 @@ abstract class AxisFogMixin {
         if (far == null) return local;
         BiomeManager biomes = level.getBiomeManager();
         float brightness = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTick) * (float) (Math.PI * 2)) * 2.0F + 0.5F, 0.0F, 1.0F);
-        Vec3 farFog = original.call(quartPos, (CubicSampler.Vec3Fetcher) (x, qy, z) -> far.getBrightnessDependentFogColor(
+        Vec3 farQuart = new Vec3(quartPos.x, quartPos.y + (AxisAtmosphere.farFogY(y) - y) * 0.25, quartPos.z);
+        Vec3 farFog = original.call(farQuart, (CubicSampler.Vec3Fetcher) (x, qy, z) -> far.getBrightnessDependentFogColor(
                 Vec3.fromRGB24(biomes.getNoiseBiomeAtQuart(x, qy, z).value().getFogColor()), brightness));
         double[] c = AxisAtmosphere.fogBlend(new double[]{local.x, local.y, local.z}, new double[]{farFog.x, farFog.y, farFog.z}, y);
         return new Vec3(c[0], c[1], c[2]);

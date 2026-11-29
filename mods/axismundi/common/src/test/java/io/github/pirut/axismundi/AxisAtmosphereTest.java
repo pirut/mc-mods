@@ -173,6 +173,42 @@ class AxisAtmosphereTest {
     }
 
     @Test
+    void chunks3TerrainFogClosesInToTheEndsAtTheFloor() {
+        float rd = 160.0F, start = 2000.0F, end = 4000.0F;
+        float[] end0 = {AxisAtmosphere.clearFogStart(rd), rd};
+        assertArrayEquals(new float[]{144.0F, 160.0F}, end0, 1.0E-3F, "vanilla's fog for a clear dimension");
+        assertArrayEquals(end0, AxisAtmosphere.terrainFog(start, end, rd, 640), 1.0E-3F, "vanilla End fog at the floor");
+        assertArrayEquals(end0, AxisAtmosphere.terrainFog(start, end, rd, 700), 1.0E-3F, "and inside the End layer");
+        float[] mid = AxisAtmosphere.terrainFog(start, end, rd, 560);
+        assertTrue(mid[1] < end && mid[1] > rd);
+        // Smooth across the floor and from 480 up: no step over 2% of the range per 2 blocks.
+        float[] prev = AxisAtmosphere.terrainFog(start, end, rd, 470);
+        for (double y = 472; y <= 660; y += 2) {
+            float[] now = AxisAtmosphere.terrainFog(start, end, rd, y);
+            assertTrue(Math.abs(now[1] - prev[1]) <= 0.02F * (end - rd), "fog end step at " + y);
+            prev = now;
+        }
+    }
+
+    @Test
+    void farFogIsSampledAtTheFarLayersNearestHeight() {
+        assertEquals(-273.0, AxisAtmosphere.farFogY(-150), EPS);
+        assertEquals(-273.0, AxisAtmosphere.farFogY(-272.0), EPS);
+        assertEquals(640.0, AxisAtmosphere.farFogY(500), EPS);
+        assertEquals(64.0, AxisAtmosphere.farFogY(64), EPS);
+        assertEquals(-300.0, AxisAtmosphere.farFogY(-300), EPS);
+    }
+
+    @Test
+    void netherVeilCoversTheSkyByTheRoof() {
+        assertEquals(0.0F, AxisAtmosphere.netherSkyVeil(-64), EPS);
+        assertEquals(0.5F, AxisAtmosphere.netherSkyVeil((-64 + -273) / 2.0), EPS);
+        assertEquals(1.0F, AxisAtmosphere.netherSkyVeil(-272.0), 1.0E-3);
+        assertEquals(0.0F, AxisAtmosphere.netherSkyVeil(-300), EPS);
+        assertEquals(0.0F, AxisAtmosphere.netherSkyVeil(500), EPS);
+    }
+
+    @Test
     void endSkyboxFadesInBelowTheEndFloor() {
         assertEquals(0.0F, AxisAtmosphere.endSkyFade(480), EPS);
         assertEquals(0.0F, AxisAtmosphere.endSkyFade(608), EPS);

@@ -73,6 +73,18 @@ public final class AxisAtmosphere {
     }
 
     /**
+     * The camera height whose biomes the far layer's fog colour is sampled at: the nearest height of that layer
+     * (the Nether's roof, the End's floor), or the camera's own once inside it. At the seam both are the same.
+     */
+    public static double farFogY(double y) {
+        return switch (farFogLook(y)) {
+            case NETHER -> Math.min(y, AxisBands.NETHER_MAX_Y);
+            case END -> Math.max(y, AxisBands.END_MIN_Y);
+            case OVERWORLD -> y;
+        };
+    }
+
+    /**
      * Base fog colour in the transitions: the biome fog sampled round the camera through the Overworld's look,
      * blended toward the same sample through the far layer's look ({@code far}), as the far layer computes it.
      * At each seam the weight reaches 1, so the colour meets what the layer itself draws there. Inside a layer
@@ -162,14 +174,33 @@ public final class AxisAtmosphere {
         return look(y) == Look.OVERWORLD ? endWeight(y) : 0.0F;
     }
 
+    /** Camera height from which the terrain fog starts closing in to the End's, which it reaches at the End floor. */
+    public static final double END_FOG_FROM_Y = 480.0;
+
+    /** Vanilla's terrain fog start for a dimension without thick fog (the End). */
+    public static float clearFogStart(float renderDistance) {
+        return renderDistance - Math.max(4.0F, Math.min(64.0F, renderDistance / 10.0F));
+    }
+
     /**
-     * Chunks3's terrain fog (pushed out to the far terrain's reach) through the lower transition and in the
-     * Nether layer: it closes in to vanilla's Nether fog, which it reaches at the Nether roof and keeps below.
+     * How far the terrain fog has closed in to the End's: 0 up to {@link #END_FOG_FROM_Y}, 1 from the End floor up. By
+     * then the vertical view ({@link AxisView}) shows no far terrain any more, so the fog need not reach it.
+     */
+    public static float endFogWeight(double y) {
+        return smoothstep((float) ((y - END_FOG_FROM_Y) / (AxisBands.END_MIN_Y - END_FOG_FROM_Y)));
+    }
+
+    /**
+     * Chunks3's terrain fog (pushed out to the far terrain's reach) through the transitions and in the Nether and
+     * End layers: it closes in to vanilla's fog for those dimensions, which it reaches at the Nether roof and the End
+     * floor and keeps past them. The End has no far view, so the loaded terrain's edge is fogged as vanilla's is.
      */
     public static float[] terrainFog(float start, float end, float renderDistance, double y) {
         float w = netherWeight(y);
-        if (w <= 0.0F) return new float[]{start, end};
-        return new float[]{lerp(w, start, netherFogStart(renderDistance)), lerp(w, end, netherFogEnd(renderDistance))};
+        if (w > 0.0F) return new float[]{lerp(w, start, netherFogStart(renderDistance)), lerp(w, end, netherFogEnd(renderDistance))};
+        float e = endFogWeight(y);
+        if (e > 0.0F) return new float[]{lerp(e, start, clearFogStart(renderDistance)), lerp(e, end, renderDistance)};
+        return new float[]{start, end};
     }
 
     /** Blocks below the End floor over which the End skybox fades in over the normal sky. */
@@ -182,6 +213,14 @@ public final class AxisAtmosphere {
     public static float endSkyFade(double y) {
         if (look(y) != Look.OVERWORLD) return 0.0F;
         return smoothstep((float) ((y - (AxisBands.END_MIN_Y - END_SKY_FADE_BLOCKS)) / END_SKY_FADE_BLOCKS));
+    }
+
+    /**
+     * Opacity of the fog-coloured veil drawn over the sky through the lower transition: 0 at the Overworld floor, 1 at
+     * the Nether roof, where the Nether look (no sky; the background is the fog colour) takes over.
+     */
+    public static float netherSkyVeil(double y) {
+        return look(y) == Look.OVERWORLD ? netherWeight(y) : 0.0F;
     }
 
     /** Vanilla's lightmap night-vision step: scale the colour up toward full brightness by {@code scale}. */
