@@ -59,6 +59,14 @@ public final class BloodFeud {
         if (live != null) live.onBuildCampsChanged(enabled);
     }
 
+    /** Turns the strategic layer on or off live and persists it to config/bloodfeud.properties. */
+    public static void setStrategy(boolean enabled) {
+        config.strategy = enabled;
+        config.save();
+        Live live = Live.current();
+        if (live != null) live.onStrategyChanged();
+    }
+
     public static ResourceLocation id(String path) {
         return ResourceLocation.fromNamespaceAndPath(MOD_ID, path);
     }

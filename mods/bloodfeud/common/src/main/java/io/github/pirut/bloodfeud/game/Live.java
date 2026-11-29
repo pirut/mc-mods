@@ -157,6 +157,12 @@ public final class Live {
     private final Map<String, Long> introduced = new HashMap<>();
     /** Recent critical blade hits on Brutes, for final kills. */
     final Map<UUID, Long> lastCrit = new HashMap<>();
+    /** Reads the ground round pack homes for the strategic layer, off the server thread. */
+    private final BiomeTerrain terrain = new BiomeTerrain(this::level);
+    /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
+    private io.github.pirut.bloodfeud.feud.strategy.StrategyRunner strategyJob;
+    /** Longest the server waits for off-thread decisions when a new night starts before deciding them itself. */
+    private static final long STRATEGY_TIMEOUT_MS = 2000;
     private long lastNightIndex = Long.MIN_VALUE;
     private long lastDeathNight = Long.MIN_VALUE;
 
@@ -165,6 +171,7 @@ public final class Live {
         this.data = FeudData.get(server);
         this.data.feud.campsEnabled = BloodFeud.config().buildCamps;
         configure(this.data.feud);
+        this.data.feud.terrain = terrain;
         campBuilder.setHiring(this::hireBuilder);
     }
 
@@ -174,6 +181,33 @@ public final class Live {
         f.retreatMin = cfg.retreatMinDistance;
         f.retreatMax = cfg.retreatMaxDistance;
         f.patrolRange = cfg.patrolRange;
+        // The strategic layer: on, packs weigh their nights; off, the original feud plays (blueprint INV-3).
+        if (!cfg.strategy) f.strategist = null;
+        else if (f.strategist == null) f.strategist = new io.github.pirut.bloodfeud.feud.strategy.UtilityStrategist();
+        f.tuning = cfg.tuning;
+        f.deferStrategy = cfg.strategy && cfg.strategyAsync;
+    }
+
+    /**
+     * Applies the decisions worked out off the server thread for the last night. With {@code wait} it waits for them
+     * (a new night is starting); without, it only applies them once they are ready. If the job failed, the decisions
+     * are worked out here instead, so a night is never lost.
+     */
+    private void settleStrategy(boolean wait) {
+        if (strategyJob == null) return;
+        if (!wait && !strategyJob.ready()) return;
+        Feud f = data.feud;
+        io.github.pirut.bloodfeud.feud.strategy.StrategyRunner runner = strategyJob;
+        strategyJob = null;
+        if (f.pendingStrategy() != runner.job()) return; // the feud already settled it (a night ran in between)
+        List<io.github.pirut.bloodfeud.feud.strategy.Strategist.Decision> decisions = runner.result(wait ? STRATEGY_TIMEOUT_MS : 0);
+        if (runner.fellBack() != null) {
+            BloodFeud.LOG.warn("Blood Feud: the packs' decisions were worked out on the server thread ({})", runner.fellBack());
+        }
+        f.applyStrategy(runner.job(), decisions, now());
+        announce(f.drainNews());
+        flushDirtyBanners();
+        data.changed();
     }
 
     /** One builder for a pack's settlement: a grunt of its kind, standing near the site. */
@@ -216,6 +250,13 @@ public final class Live {
         }
         Earth.stopped();
         instance = null;
+    }
+
+    /** Called live when the strategic layer is turned on or off. */
+    public void onStrategyChanged() {
+        settleStrategy(true);
+        configure(data.feud);
+        data.changed();
     }
 
     /** Called live when buildCamps is toggled on or off. */
@@ -467,6 +508,7 @@ public final class Live {
 
     public void tick() {
         long gt = gameTime();
+        if (strategyJob != null) settleStrategy(false);
         campBuilder.tick(server, data, gt);
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
@@ -501,6 +543,7 @@ public final class Live {
     }
 
     public void runNight() {
+        settleStrategy(true);
         Feud f = data.feud;
         long now = now();
         if (now < f.lastNight) f.lastNight = now; // time was turned back
@@ -511,6 +554,9 @@ public final class Live {
         f.campsEnabled = BloodFeud.config().buildCamps;
         configure(f);
         f.night(now, spots, this::placeName);
+        if (f.pendingStrategy() != null && f.strategist != null) {
+            strategyJob = io.github.pirut.bloodfeud.feud.strategy.StrategyRunner.start(f.pendingStrategy(), f.strategist);
+        }
         passOnLoot();
         for (Active a : new ArrayList<>(active.values())) {
             Brute b = f.brute(a.brute);
@@ -594,6 +640,7 @@ public final class Live {
         if (!BloodFeud.config().announceNews) return;
         for (News n : news) {
             if (n.dimension().isEmpty()) continue;
+            if (n.kind() == News.Kind.TRADE) continue; // too common for chat: the Ledger tells it
             for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                 if (!dim(p.level()).equals(n.dimension())) continue;
                 if (Math.hypot(p.getX() - n.x(), p.getZ() - n.z()) > Feud.AWAKE_RANGE) continue;

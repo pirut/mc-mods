@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Packs that scheme** (the strategic layer, `strategy=true` by default). Packs near players weigh each night what to
+  do by their own character instead of raiding by chance: raid, swear a pact (and maybe break it), kneel to a stronger
+  pack of their kind, trade, or keep to themselves, and they hold to a plan for a few nights. They remember other packs
+  and players (grudge, trust, fear) and size each other up with imperfect information.
+- **Packs live off their ground**: food, water, stone, ore and rare ore, read from the biomes round their homes
+  (caves included) off the server thread. Upkeep, tribute to Kings, and settlement upgrades that cost stone, ore and a
+  food surplus. Rare ore makes a Boss stronger.
+- **Splits**: a Brute bound to a player it hunts can walk out of an ambitious, bitter pack and found its own.
+- Every choice goes in the pack's story with its reason; the Ledger (book and screen) shows each pack's mind.
+- New commands `/bloodfeud mind` and `/bloodfeud strategy [on|off]`; new settings `strategy`, `strategyAsync` and
+  `tuning.*`. With `strategy=false` the feud plays exactly as in beta.3 (tested night by night against it).
+- Save format 3: worlds from earlier versions load as they were, and their packs get a character the first time it is
+  needed.
+
 ## 0.1.0-beta.3
 
 - **Packs don't settle where you fought them.** A pack that forms withdraws 150 to 400 blocks first, to dry, level
