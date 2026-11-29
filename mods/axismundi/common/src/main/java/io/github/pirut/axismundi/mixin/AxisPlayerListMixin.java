@@ -99,17 +99,25 @@ abstract class AxisPlayerListMixin {
         }
     }
 
-    @Inject(method = "respawn", at = @At("RETURN"))
-    private void axismundi$attachDeferredRespawn(
+    @Inject(method = "respawn", at = @At("HEAD"))
+    private void axismundi$beginRespawn(
             ServerPlayer oldPlayer,
             boolean keepInventory,
             Entity.RemovalReason reason,
             CallbackInfoReturnable<ServerPlayer> cir) {
         if (AxisWorlds.isAxis(this.server)) {
-            ServerPlayer respawned = cir.getReturnValue();
-            if (respawned != null) {
-                AxisRespawn.attachPendingIfPresent(respawned);
-            }
+            AxisRespawn.beginRespawn();
+        }
+    }
+
+    @Inject(method = "respawn", at = @At("RETURN"))
+    private void axismundi$finishDeferredRespawn(
+            ServerPlayer oldPlayer,
+            boolean keepInventory,
+            Entity.RemovalReason reason,
+            CallbackInfoReturnable<ServerPlayer> cir) {
+        if (AxisWorlds.isAxis(this.server)) {
+            AxisRespawn.finishDeferredRespawn(cir.getReturnValue());
         }
     }
 }

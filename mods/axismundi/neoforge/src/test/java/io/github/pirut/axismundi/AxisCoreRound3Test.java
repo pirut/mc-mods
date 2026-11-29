@@ -5,137 +5,184 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceLayerExtractor;
+import io.github.pirut.axismundi.mixin.ServerChunkCacheAccessor;
+import net.minecraft.server.level.TicketType;
 import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeLease;
+import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ChunkGenerationTask;
+import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ChunkResult;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SlabBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.SlabType;
+import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Focused regression tests for Sol Round-3 findings X1 and N2+X3.
+ * Round-3 / Round-5 regression tests for PR #38 ({@code axis-mundi/core}):
+ * <ul>
+ *   <li><b>X1 + Y1</b>: Real failed chunk generation future stranding {@code generationRefCount > 0} +
+ *       recorded {@code MinecraftServer.fatalException}; shutdown flushes cubic edits BEFORE drain,
+ *       abandons stranded claims within one overall 10s deadline so {@code hasWork()} goes false,
+ *       never clears {@code fatalException}, and Boot 2 reloads the edited cube from disk.</li>
+ *   <li><b>N2 + X3 + Y2-Y5</b>: Bounded loaded-only sync scan (zero {@code loadNow}, <= 250ms) returns
+ *       {@code null} on obstructed spawn and hands off via {@code AxisWorlds.computeHoldingPosition} +
+ *       {@code CubicEvents.arriveWhenReady} with ZERO {@code NoGravity}/{@code Invulnerable} flags,
+ *       terminates finitely, lands on a collision-verified spot, and cleans up on death/disconnect.</li>
+ *   <li><b>Y6</b>: Collision-shape + player AABB ({@code 0.6 x 1.8}) verifier: wall signs are not support;
+ *       carpet, snow layers, and bottom/top slabs use their exact collision top height and ceiling clearance.</li>
+ * </ul>
  */
 class AxisCoreRound3Test {
     private static final long SEED = 424242L;
 
-    /**
-     * X1 [blocker, data loss]: Real server shutdown with pending carrier work AND
-     * {@code MinecraftServer.fatalException} STILL SET (not cleared before shutdown!) must finish
-     * draining cleanly without entering {@code waitUntilNextTick -> managedBlock} to rethrow before
-     * {@code saveAllChunks} / {@code level.close()}, and must persist unsaved edited cubes to disk.
-     */
     @Test
-    void x1RealShutdownPersistsEditedCubeWithPendingCarrierWorkAndFatalFlag(@TempDir Path tempDir) throws Exception {
+    @SuppressWarnings("unchecked")
+    void x1y1RealShutdownWithFailedGenerationFuturePersistsEditedCube(@TempDir Path tempDir) throws Exception {
         Field fatalField = MinecraftServer.class.getDeclaredField("fatalException");
         fatalField.setAccessible(true);
-        @SuppressWarnings("unchecked")
         AtomicReference<RuntimeException> fatalRef = (AtomicReference<RuntimeException>) fatalField.get(null);
 
-        BlockPos editPos = new BlockPos(48, 80, 48);
+        Field scheduledLayerField = ChunkGenerationTask.class.getDeclaredField("scheduledLayer");
+        scheduledLayerField.setAccessible(true);
 
-        // Boot 1: edit a cube, keep a player & carrier work active, set fatalException, do NOT clear it, run REAL shutdown.
-        AxisTestServer server = AxisTestServer.boot(tempDir, SEED);
+        BlockPos editedPos = new BlockPos(160, 72, 160);
+        RuntimeException realGenCrash = new RuntimeException("Simulated real chunk generation future failure (Y1+X1)");
+
+        // --- Boot 1: edit a cube, strand a REAL ChunkGenerationTask with a failed future + fatalException, then stop ---
+        AxisTestServer server1 = AxisTestServer.boot(tempDir, SEED, 2);
         try {
-            ServerLevel axis = AxisWorlds.world(server);
+            ServerLevel axis = AxisWorlds.world(server1);
             assertNotNull(axis);
-            ServerPlayer player = loginMockPlayer(server, UUID.fromString("00000000-0000-0000-0000-000000000301"), "X1Tester");
-            tickServer(server, 5);
+            ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
+            assertNotNull(cubes);
 
-            // Warm source extractor + edit a cube in axismundi:world + verify carrier chunkMap has pending work.
-            SourceLayerExtractor extractor = AxisWorlds.extractor(server);
-            assertNotNull(extractor);
-            assertNotNull(extractor.getSnapshot(AxisBands.Band.OVERWORLD, 3, 3));
+            onServer(server1, () -> {
+                cubes.loadNow(editedPos.getX() >> 4, editedPos.getY() >> 4, editedPos.getZ() >> 4);
+                axis.setBlockAndUpdate(editedPos, Blocks.DIAMOND_BLOCK.defaultBlockState());
+                assertTrue(cubes.getBlockState(editedPos).is(Blocks.DIAMOND_BLOCK));
 
-            Boolean carrierHasWork = onServerGet(server, () -> {
-                AxisReadiness.ensureLoadedSync(axis, editPos, 1);
-                axis.setBlockAndUpdate(editPos, Blocks.DIAMOND_BLOCK.defaultBlockState());
-                assertEquals(Blocks.DIAMOND_BLOCK, axis.getBlockState(editPos).getBlock());
-                axis.getChunkSource().move(player);
-                return axis.getChunkSource().chunkMap.hasWork();
+                // Schedule a REAL ChunkGenerationTask on the hidden source Overworld and inject a REAL
+                // exceptionally-completed CompletableFuture into its scheduledLayer so runUntilWait() throws
+                // CompletionException and leaves generationRefCount > 0 + ChunkMap.hasWork() == true!
+                ServerLevel sourceOverworld = server1.overworld();
+                var sourceCs = sourceOverworld.getChunkSource();
+                ChunkMap chunkMap = sourceCs.chunkMap;
+                ChunkPos failedChunk = new ChunkPos(25, 25);
+                sourceCs.addRegionTicket(TicketType.FORCED, failedChunk, 2, failedChunk);
+                ((ServerChunkCacheAccessor) sourceCs).axismundi$runDistanceManagerUpdates();
+                ChunkGenerationTask realTask = chunkMap.scheduleGenerationTask(ChunkStatus.BIOMES, failedChunk);
+                List<CompletableFuture<ChunkResult<ChunkAccess>>> scheduledLayer;
+                try {
+                    scheduledLayer = (List<CompletableFuture<ChunkResult<ChunkAccess>>>) scheduledLayerField.get(realTask);
+                } catch (IllegalAccessException e) {
+                    throw new RuntimeException(e);
+                }
+                CompletableFuture<ChunkResult<ChunkAccess>> failedFuture = new CompletableFuture<>();
+                failedFuture.completeExceptionally(realGenCrash);
+                scheduledLayer.add(failedFuture);
+
+                ChunkHolder strandedHolder = (ChunkHolder) realTask.getCenter();
+                assertTrue(strandedHolder.getGenerationRefCount() > 0,
+                        "Y1 precondition: real ChunkGenerationTask must hold generationRefCount > 0");
+                assertTrue(chunkMap.hasWork(), "Y1 precondition: source ChunkMap must have pending work");
+
+                // Also keep carrier chunk work pending and set fatalException (as Minecraft's worker handler does).
+                axis.getChunkSource().getChunk(0, 0, ChunkStatus.FULL, true);
+                MinecraftServer.setFatalException(realGenCrash);
             });
-            assertTrue(carrierHasWork, "X1 precondition: axismundi:world carrier ChunkMap must have pending work");
 
-            // Set fatalException and DO NOT clear it before real shutdown!
-            RuntimeException fatal = new RuntimeException("Simulated fatal generation error (X1)");
-            MinecraftServer.setFatalException(fatal);
+            long stopStartMs = System.currentTimeMillis();
+            server1.stopAndJoinAllowingFatalCrash();
+            long stopElapsedMs = System.currentTimeMillis() - stopStartMs;
 
-            // Real shutdown with fatal flag set — asserts stopServer() itself never threw!
-            server.stopAndJoinAllowingFatalCrash();
+            assertTrue(stopElapsedMs < 15_000L,
+                    "Y1: Shutdown with stranded failed generation future must finish within the 10s drain budget, took "
+                            + stopElapsedMs + "ms");
 
-            // Verify fatal flag was kept recorded (not silently wiped by production code).
-            assertSame(fatal, fatalRef.get(), "X1: Production shutdown must keep fatal error recorded");
+            assertSame(realGenCrash, fatalRef.get(),
+                    "X1: Fatal generation error must remain recorded (never silently cleared)");
         } finally {
-            // Reset JVM-static fatalException ONLY after Boot 1 has completely exited so Boot 2 & other tests can boot.
             fatalRef.set(null);
+            if (server1.isRunning()) {
+                server1.stopAndJoinAllowingFatalCrash();
+            }
         }
 
-        // Boot 2: Reload the exact same save and verify the edited cube persisted to disk!
-        AxisTestServer reloaded = AxisTestServer.boot(tempDir, SEED);
+        // --- Boot 2: reload the same world and verify the edited cube persisted to disk ---
+        AxisTestServer server2 = AxisTestServer.boot(tempDir, SEED, 2);
         try {
-            ServerLevel axis2 = AxisWorlds.world(reloaded);
+            ServerLevel axis2 = AxisWorlds.world(server2);
             assertNotNull(axis2);
-            BlockState persisted = onServerGet(reloaded, () -> {
-                AxisReadiness.ensureLoadedSync(axis2, editPos, 1);
-                return axis2.getBlockState(editPos);
+            ServerCubeWorld cubes2 = (ServerCubeWorld) CubicLevel.of(axis2);
+            assertNotNull(cubes2);
+
+            BlockState reloaded = onServerGet(server2, () -> {
+                cubes2.loadNow(editedPos.getX() >> 4, editedPos.getY() >> 4, editedPos.getZ() >> 4);
+                return cubes2.getBlockState(editedPos);
             });
-            assertEquals(Blocks.DIAMOND_BLOCK, persisted.getBlock(),
-                    "X1: Edited cube must persist across real shutdown even with pending carrier work and fatal flag set");
+            assertTrue(reloaded.is(Blocks.DIAMOND_BLOCK),
+                    "X1+Y1: Edited cube must persist across real shutdown with failed generation future, got " + reloaded);
         } finally {
-            reloaded.stopAndJoin();
+            server2.stopAndJoin();
         }
     }
 
-    /**
-     * N2 + X3 [should]: When spawn is completely obstructed across the initial r<=16 box AND upward
-     * through Y=335, synchronous respawn stays strictly bounded (<= 250ms, never stalling ticks on
-     * cold outer cubes) and hands off to async holding/CubeLease until the player lands on verified
-     * loaded solid support, open feet, and open head.
-     */
     @Test
-    void n2x3FullyObstructedRespawnBoundsTickAndLandsOnVerifiedSupportFeetAndHead(@TempDir Path tempDir) throws Exception {
-        AxisTestServer server = AxisTestServer.boot(tempDir, SEED);
+    void n2x3y2y5ObstructedRespawnUsesArriveWhenReadyWithoutFlagsAndLandsSafely(@TempDir Path tempDir) throws Exception {
+        AxisTestServer server = AxisTestServer.boot(tempDir, SEED, 2);
         try {
             ServerLevel axis = AxisWorlds.world(server);
             assertNotNull(axis);
             ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
             assertNotNull(cubes);
             AxisGenerator gen = (AxisGenerator) cubes.generator();
-
-            BlockPos spawn = axis.getSharedSpawnPos();
-            int obsX = spawn.getX();
-            int obsZ = spawn.getZ();
-            int estY = Math.max(gen.surfaceY(obsX, obsZ), gen.waterY(obsX, obsZ));
-            int clampedEstY = Math.min(AxisBands.OVERWORLD_MAX_Y - 2, Math.max(AxisBands.OVERWORLD_MIN_Y + 1, estY));
-            int estCy = clampedEstY >> 4;
-            int obsCx = obsX >> 4;
-            int obsCz = obsZ >> 4;
-            int loadedMinY = (estCy - 1) << 4;
-            int loadedMaxY = ((estCy + 2) << 4) - 1;
-
-            // Pre-warm the 3x3 setup source columns so test setup completes quickly (no 100-tick retries),
-            // while keeping outer ring columns (e.g. obsCx+2) genuinely cold for async respawn expansion.
             SourceLayerExtractor extractor = AxisWorlds.extractor(server);
             assertNotNull(extractor);
+
+            BlockPos spawn = onServerGet(server, axis::getSharedSpawnPos);
+            int obsX = spawn.getX();
+            int obsZ = spawn.getZ();
+            int obsCx = obsX >> 4;
+            int obsCz = obsZ >> 4;
+
             for (int dz = -1; dz <= 1; dz++) {
                 for (int dx = -1; dx <= 1; dx++) {
                     assertNotNull(extractor.getSnapshot(AxisBands.Band.OVERWORLD, obsCx + dx, obsCz + dz));
                 }
             }
 
-            // Lease and load the spawn surface box + center column up to Y=335 in parallel, keeping them
-            // pinned during respawn so the obstructed stone stays loaded while outer rings remain cold.
+            int estY = Math.max(gen.surfaceY(obsX, obsZ), gen.waterY(obsX, obsZ));
+            int clampedEstY = Math.min(AxisBands.OVERWORLD_MAX_Y - 2, Math.max(AxisBands.OVERWORLD_MIN_Y + 1, estY));
+            int estCy = clampedEstY >> 4;
+            int loadedMinY = (estCy - 1) << 4;
+            int loadedMaxY = ((estCy + 2) << 4) - 1;
+
             CubeLease setupSurface = onServerGet(server, () ->
                     cubes.lease(obsCx - 1, estCy - 1, obsCz - 1, obsCx + 1, estCy + 1, obsCz + 1));
             CubeLease setupColumn = onServerGet(server, () ->
@@ -144,68 +191,90 @@ class AxisCoreRound3Test {
                 setupSurface.ready().get(60, TimeUnit.SECONDS);
                 setupColumn.ready().get(60, TimeUnit.SECONDS);
 
+                // Obstruct r<=16 around spawn surface AND the entire center cube column up to Y=335.
                 onServer(server, () -> {
                     fillSolidFast(cubes, obsX - 16, loadedMinY, obsZ - 16, obsX + 16, loadedMaxY, obsZ + 16);
-                    fillSolidFast(cubes, obsCx << 4, (estCy + 2) << 4, obsCz << 4, (obsCx << 4) + 15, ((AxisBands.OVERWORLD_MAX_CUBE_Y + 2) << 4) - 1, (obsCz << 4) + 15);
+                    fillSolidFast(cubes, obsCx << 4, (estCy + 2) << 4, obsCz << 4,
+                            (obsCx << 4) + 15, ((AxisBands.OVERWORLD_MAX_CUBE_Y + 2) << 4) - 1, (obsCz << 4) + 15);
                 });
 
-                ServerPlayer player = loginMockPlayer(server, UUID.fromString("00000000-0000-0000-0000-000000000302"), "N2X3Tester");
-                onServer(server, () -> player.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false));
+                ServerPlayer player = loginMockPlayer(
+                        server, UUID.fromString("00000000-0000-0000-0000-000000000302"), "R5RespawnTester");
 
-                // Measure synchronous AxisRespawn.resolve + PlayerList.respawn duration on the server thread:
-                // must stay strictly bounded (<= 250ms), never stalling on cold outer rings!
                 long[] resolveMs = new long[1];
                 boolean[] pendingRightAfter = new boolean[1];
+                boolean[] hadNoGravity = new boolean[1];
+                boolean[] hadInvulnerable = new boolean[1];
+                int[] loadedBefore = new int[1];
+                int[] loadedAfter = new int[1];
+
                 ServerPlayer respawned = onServerGet(server, () -> {
+                    loadedBefore[0] = countLoadedCubes(cubes);
                     long t0 = System.nanoTime();
-                    assertNull(AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ),
-                            "N2+X3: Exhausted bounded sync search must return null, never an unchecked obstructed spot");
+                    Vec3 syncResult = AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
                     resolveMs[0] = (System.nanoTime() - t0) / 1_000_000L;
+                    loadedAfter[0] = countLoadedCubes(cubes);
+                    assertNull(syncResult, "N2+X3: Fully obstructed loaded search must return null");
+
                     ServerPlayer sp = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
                     sp.connection.player = sp;
-                    pendingRightAfter[0] = AxisRespawn.hasPendingRespawn(server, sp.getUUID());
+                    pendingRightAfter[0] = CubicEvents.hasPendingArrival(sp);
+                    hadNoGravity[0] = sp.isNoGravity();
+                    hadInvulnerable[0] = sp.isInvulnerable();
                     return sp;
                 });
 
+                assertEquals(loadedBefore[0], loadedAfter[0],
+                        "X3: resolveSafeOverworldSpawn must check ONLY already-loaded cubes (zero loadNow calls)");
                 assertTrue(resolveMs[0] <= 250L,
-                        "X3: Synchronous respawn search on fully obstructed spawn must be bounded (<= 250ms), took "
-                                + resolveMs[0] + "ms");
+                        "X3: Bounded loaded-only sync search must complete <= 250ms, took " + resolveMs[0] + "ms");
                 assertTrue(pendingRightAfter[0],
-                        "N2+X3: Exhausted sync respawn must hand off to async CubeLease holding rather than returning an unchecked obstructed spot");
+                        "N2+X3: Exhausted sync respawn must hand off to CubicEvents.arriveWhenReady");
+                assertFalse(hadNoGravity[0], "Y2/Y3/Y5: Respawn holding must NOT set NoGravity");
+                assertFalse(hadInvulnerable[0], "Y2/Y3/Y5: Respawn holding must NOT set Invulnerable");
 
-                // Tick server normally until deferred safe respawn lands, asserting individual ticks do NOT stall!
-                long maxTickMs = 0L;
+                // Confirm disconnect/removal while waiting in arriveWhenReady cleans up cleanly with zero stuck flags (Y2/Y3).
+                ServerPlayer second = loginMockPlayer(
+                        server, UUID.fromString("00000000-0000-0000-0000-000000000303"), "R5DisconnectTester");
+                ServerPlayer sp2 = onServerGet(server, () -> {
+                    ServerPlayer r = server.getPlayerList().respawn(second, false, Entity.RemovalReason.KILLED);
+                    r.connection.player = r;
+                    assertTrue(CubicEvents.hasPendingArrival(r));
+                    assertFalse(r.isNoGravity());
+                    assertFalse(r.isInvulnerable());
+                    r.remove(Entity.RemovalReason.DISCARDED);
+                    return r;
+                });
+                tickServer(server, 1);
+                assertFalse(onServerGet(server, () -> CubicEvents.hasPendingArrival(sp2)),
+                        "Y2/Y3: Removed/disconnected player must be dropped cleanly from arriveWhenReady");
+
+                // Tick until arriveWhenReady finishes landing the player (Y4: bounded, finite, no loop).
                 long deadline = System.currentTimeMillis() + 60_000L;
                 while (System.currentTimeMillis() < deadline) {
-                    Boolean stillPending = onServerGet(server, () -> AxisRespawn.hasPendingRespawn(server, respawned.getUUID()));
+                    Boolean stillPending = onServerGet(server, () -> CubicEvents.hasPendingArrival(respawned));
                     if (!stillPending) break;
-                    long tickStart = System.nanoTime();
                     tickServer(server, 1);
-                    long tickMs = (System.nanoTime() - tickStart) / 1_000_000L;
-                    if (tickMs > maxTickMs) maxTickMs = tickMs;
                 }
 
-                Boolean stillPendingAtEnd = onServerGet(server, () -> AxisRespawn.hasPendingRespawn(server, respawned.getUUID()));
-                assertFalse(stillPendingAtEnd, "N2+X3: Deferred async safe respawn must complete and land the player");
+                Boolean stillPendingAtEnd = onServerGet(server, () -> CubicEvents.hasPendingArrival(respawned));
+                assertFalse(stillPendingAtEnd, "Y4: arriveWhenReady must complete finitely and land the player");
 
                 onServer(server, () -> {
-                    BlockPos feet = respawned.blockPosition();
-                    BlockPos below = feet.below();
-                    BlockPos head = feet.above();
-                    assertTrue(cubes.isLoaded(below) && cubes.isLoaded(feet) && cubes.isLoaded(head),
-                            "N2+X3: Final respawn landing must have loaded support/feet/head cubes, got " + feet);
-                    BlockState belowState = cubes.getBlockState(below);
-                    BlockState feetState = cubes.getBlockState(feet);
-                    BlockState headState = cubes.getBlockState(head);
-                    assertFalse(belowState.isAir() || belowState.canBeReplaced() || belowState.is(Blocks.VOID_AIR),
-                            "N2+X3: Support below landing must be solid loaded block, got " + belowState + " at " + below);
-                    assertFalse(feetState.is(Blocks.VOID_AIR) || feetState.blocksMotion(),
-                            "N2+X3: Feet at landing must be open (not obstructed), got " + feetState + " at " + feet);
-                    assertFalse(headState.is(Blocks.VOID_AIR) || headState.blocksMotion(),
-                            "N2+X3: Head at landing must be open (not obstructed), got " + headState + " at " + head);
-                    assertFalse(respawned.isNoGravity(), "N2+X3: Holding noGravity must be restored after landing");
-                    assertFalse(respawned.isInvulnerable(), "N2+X3: Holding invulnerable must be restored after landing");
+                    assertSame(axis, respawned.level());
+                    Vec3 pos = respawned.position();
+                    int bx = Mth.floor(pos.x);
+                    int bz = Mth.floor(pos.z);
+                    int supportY = Mth.floor(pos.y - 1.0E-3);
+                    assertTrue(CubicEvents.isPlayerBoxClear(cubes, pos.x, pos.y, pos.z),
+                            "Y6: Landed player 0.6x1.8 AABB must be completely collision-free at " + pos);
+                    assertNotNull(CubicEvents.verifySafeStanding(cubes, bx, supportY, bz),
+                            "N2+Y6: Landed position must have collision-verified support + clearance at " + pos);
+                    assertFalse(respawned.isNoGravity(), "Y2/Y5: NoGravity must remain false");
+                    assertFalse(respawned.isInvulnerable(), "Y2/Y5: Invulnerable must remain false");
                 });
+
+
             } finally {
                 onServer(server, () -> {
                     setupSurface.close();
@@ -215,6 +284,136 @@ class AxisCoreRound3Test {
         } finally {
             server.stopAndJoin();
         }
+    }
+
+    @Test
+    void y6CollisionShapeVerifierSignCarpetSnowSlab(@TempDir Path tempDir) throws Exception {
+        AxisTestServer server = AxisTestServer.boot(tempDir, SEED, 2);
+        try {
+            ServerLevel axis = AxisWorlds.world(server);
+            assertNotNull(axis);
+            ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
+            assertNotNull(cubes);
+
+            // Use a clean cube in the upper transition (pure air, instant generation, zero source extraction).
+            int cx = 5, cy = 22, cz = 5;
+            int baseX = cx << 4;
+            int baseY = cy << 4; // Y = 352..367
+            int baseZ = cz << 4;
+
+            CubeLease lease = onServerGet(server, () -> cubes.lease(cx, cy - 1, cz, cx, cy + 1, cz));
+            try {
+                lease.ready().get(30, TimeUnit.SECONDS);
+
+                onServer(server, () -> {
+                    BlockState air = Blocks.AIR.defaultBlockState();
+                    BlockState stone = Blocks.STONE.defaultBlockState();
+                    BlockState wallSign = Blocks.OAK_WALL_SIGN.defaultBlockState()
+                            .setValue(WallSignBlock.FACING, Direction.NORTH);
+                    BlockState carpet = Blocks.WHITE_CARPET.defaultBlockState();
+                    BlockState snow1 = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 1);
+                    BlockState snow5 = Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 5);
+                    BlockState bottomSlab = Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
+                    BlockState topSlab = Blocks.STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+
+                    // 1. Wall sign over air: NOT support (empty collision shape).
+                    int x1 = baseX + 1, z1 = baseZ + 1, y0 = baseY + 4;
+                    setBlockFast(cubes, x1, y0 - 1, z1, air);
+                    setBlockFast(cubes, x1, y0, z1, wallSign);
+                    assertNull(AxisRespawn.verifySafeLanding(cubes, x1, y0, z1),
+                            "Y6: Wall sign has empty collision shape and must NOT count as support");
+
+                    // Wall sign at feet above solid stone: stone IS support, wall sign does not collide with player AABB.
+                    setBlockFast(cubes, x1, y0 - 1, z1, stone);
+                    Vec3 onStoneWithSign = AxisRespawn.verifySafeLanding(cubes, x1, y0 - 1, z1);
+                    assertNotNull(onStoneWithSign, "Y6: Solid stone beneath a wall sign is valid support");
+                    assertEquals(y0, onStoneWithSign.y, 1.0E-6);
+
+                    // 2. Carpet (real collision height = 1/16 = 0.0625):
+                    //    With solid ceiling at y0 + 2, 0.0625 + 1.8 = 1.8625 <= 2.0 -> VALID at y0 + 0.0625!
+                    int x2 = baseX + 3, z2 = baseZ + 1;
+                    setBlockFast(cubes, x2, y0 - 1, z2, stone);
+                    setBlockFast(cubes, x2, y0, z2, carpet);
+                    setBlockFast(cubes, x2, y0 + 1, z2, air);
+                    setBlockFast(cubes, x2, y0 + 2, z2, stone);
+                    Vec3 onCarpet = AxisRespawn.verifySafeLanding(cubes, x2, y0, z2);
+                    assertNotNull(onCarpet, "Y6: Carpet with 1.9375 blocks headroom must be valid");
+                    assertEquals(y0 + 0.0625, onCarpet.y, 1.0E-6, "Y6: Carpet standing Y must reflect real 1/16 height");
+
+                    //    With a top-slab ceiling at y0 + 1 ([+1.5, +2.0]), 1.8625 > 1.5 -> COLLIDES -> REJECTED!
+                    setBlockFast(cubes, x2, y0 + 1, z2, topSlab);
+                    assertNull(AxisRespawn.verifySafeLanding(cubes, x2, y0, z2),
+                            "Y6: Carpet under a top-slab ceiling at y+1 must fail 1.8-block AABB clearance");
+
+                    // 3. Snow layers:
+                    //    layers=1 has empty collision shape -> NOT support over air, passable over stone.
+                    int x3 = baseX + 5, z3 = baseZ + 1;
+                    setBlockFast(cubes, x3, y0 - 1, z3, air);
+                    setBlockFast(cubes, x3, y0, z3, snow1);
+                    assertNull(AxisRespawn.verifySafeLanding(cubes, x3, y0, z3),
+                            "Y6: 1-layer snow has empty collision and must NOT count as support");
+                    setBlockFast(cubes, x3, y0 - 1, z3, stone);
+                    Vec3 onStoneUnderSnow1 = AxisRespawn.verifySafeLanding(cubes, x3, y0 - 1, z3);
+                    assertNotNull(onStoneUnderSnow1, "Y6: 1-layer snow over stone leaves stone support + clear AABB");
+                    assertEquals(y0, onStoneUnderSnow1.y, 1.0E-6);
+
+                    //    layers=5 has collision height 0.5 -> rejected under solid ceiling at y0 + 2 (0.5+1.8=2.3 > 2.0),
+                    //    accepted at y0 + 0.5 when headroom is clear!
+                    setBlockFast(cubes, x3, y0, z3, snow5);
+                    setBlockFast(cubes, x3, y0 + 1, z3, air);
+                    setBlockFast(cubes, x3, y0 + 2, z3, stone);
+                    assertNull(AxisRespawn.verifySafeLanding(cubes, x3, y0, z3),
+                            "Y6: 5-layer snow (height 0.5) under ceiling at y+2 has only 1.5 clearance and must fail");
+                    setBlockFast(cubes, x3, y0 + 2, z3, air);
+                    Vec3 onSnow5 = AxisRespawn.verifySafeLanding(cubes, x3, y0, z3);
+                    assertNotNull(onSnow5, "Y6: 5-layer snow with open headroom must succeed");
+                    assertEquals(y0 + 0.5, onSnow5.y, 1.0E-6, "Y6: 5-layer snow standing Y must be y + 0.5");
+
+                    // 4. Slabs (BOTTOM = 0.5, TOP = 1.0):
+                    int x4 = baseX + 7, z4 = baseZ + 1;
+                    setBlockFast(cubes, x4, y0, z4, bottomSlab);
+                    setBlockFast(cubes, x4, y0 + 1, z4, air);
+                    setBlockFast(cubes, x4, y0 + 2, z4, stone);
+                    assertNull(AxisRespawn.verifySafeLanding(cubes, x4, y0, z4),
+                            "Y6: Bottom slab (height 0.5) under ceiling at y+2 has only 1.5 clearance and must fail");
+
+                    setBlockFast(cubes, x4, y0 + 2, z4, air);
+                    Vec3 onBottomSlab = AxisRespawn.verifySafeLanding(cubes, x4, y0, z4);
+                    assertNotNull(onBottomSlab, "Y6: Bottom slab with open headroom must succeed");
+                    assertEquals(y0 + 0.5, onBottomSlab.y, 1.0E-6, "Y6: Bottom slab standing Y must be y + 0.5");
+
+                    // Top slab (height 1.0): valid at y0 + 1.0 with open headroom, rejected if ceiling top-slab at y0 + 2 ([+2.5, +3.0]).
+                    setBlockFast(cubes, x4, y0, z4, topSlab);
+                    setBlockFast(cubes, x4, y0 + 2, z4, topSlab);
+                    assertNull(AxisRespawn.verifySafeLanding(cubes, x4, y0, z4),
+                            "Y6: Top slab (y+1.0) under top-slab ceiling at y+2 ([+2.5,+3.0]) must fail 1.8 clearance");
+                    setBlockFast(cubes, x4, y0 + 2, z4, air);
+                    Vec3 onTopSlab = AxisRespawn.verifySafeLanding(cubes, x4, y0, z4);
+                    assertNotNull(onTopSlab, "Y6: Top slab with open headroom must succeed");
+                    assertEquals(y0 + 1.0, onTopSlab.y, 1.0E-6, "Y6: Top slab standing Y must be y + 1.0");
+                });
+            } finally {
+                onServer(server, lease::close);
+            }
+        } finally {
+            server.stopAndJoin();
+        }
+    }
+
+    private static int countLoadedCubes(ServerCubeWorld cubes) {
+        int count = 0;
+        for (var it = cubes.loaded(); it.hasNext(); ) {
+            it.next();
+            count++;
+        }
+        return count;
+    }
+
+    private static void setBlockFast(ServerCubeWorld cubes, int x, int y, int z, BlockState state) {
+        Cube cube = cubes.cubeAtBlock(x, y, z);
+        assertNotNull(cube, "Cube must be loaded for test block write at " + x + "," + y + "," + z);
+        cube.section.setBlockState(x & 15, y & 15, z & 15, state, false);
+        cube.markModified();
     }
 
     private static void fillSolidFast(

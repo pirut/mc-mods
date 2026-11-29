@@ -11,6 +11,7 @@ import io.github.pirut.axismundi.mixin.ChunkMapInvoker;
 import io.github.pirut.axismundi.mixin.ServerChunkCacheAccessor;
 import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeLease;
+import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.lang.reflect.Field;
@@ -39,6 +40,7 @@ import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -289,8 +291,10 @@ class AxisCoreRound2Test {
                 ServerPlayer player = loginMockPlayer(
                         server, UUID.fromString("00000000-0000-0000-0000-000000000202"), "N2HoldTester");
                 onServer(server, () -> {
-                    int capCy = AxisBands.OVERWORLD_MAX_CUBE_Y + 1;
-                    fillSolidFast(cubes, obsX, capCy << 4, obsZ, obsX, ((capCy + 1) << 4) - 1, obsZ);
+                    // Fill full 16x16 center cube column from estCy+2 through OVERWORLD_MAX_CUBE_Y+1 (Y=335)
+                    // so no block inside loaded columnLease cubes (e.g. obsX+1 at Y=(estCy+2)<<4) remains open.
+                    fillSolidFast(cubes, obsCx << 4, (estCy + 2) << 4, obsCz << 4,
+                            (obsCx << 4) + 15, ((AxisBands.OVERWORLD_MAX_CUBE_Y + 2) << 4) - 1, (obsCz << 4) + 15);
 
                     Vec3 exhaustedSync = AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
                     assertNull(exhaustedSync,
@@ -299,11 +303,12 @@ class AxisCoreRound2Test {
                     server.overworld().setDefaultSpawnPos(new BlockPos(obsX, clampedEstY, obsZ), 0.0F);
                     assertEquals(obsX, axis.getSharedSpawnPos().getX());
                     assertEquals(obsZ, axis.getSharedSpawnPos().getZ());
-                    DimensionTransition transition = AxisRespawn.worldSpawnTransition(
-                            player, axis, false, DimensionTransition.DO_NOTHING);
-                    assertNotNull(transition);
-                    assertTrue(AxisRespawn.hasPendingRespawn(server, player.getUUID()),
-                            "N2+X3: Exhausted sync search must register async pending-hold respawn");
+                    ServerPlayer respawned = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
+                    respawned.connection.player = respawned;
+                    assertTrue(CubicEvents.hasPendingArrival(respawned),
+                            "N2+X3: Exhausted sync search must hand off to CubicEvents.arriveWhenReady (same path as first login)");
+                    assertFalse(respawned.isNoGravity(), "Y2/Y5: Deferred respawn must NOT set NoGravity");
+                    assertFalse(respawned.isInvulnerable(), "Y2/Y5: Deferred respawn must NOT set Invulnerable");
                 });
             } finally {
                 onServer(server, () -> {

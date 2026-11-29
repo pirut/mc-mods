@@ -378,6 +378,11 @@ public final class SourceLayerExtractor {
      * saves the source levels (N2, N3, S3).
      */
     public void close() {
+        close(System.nanoTime() + TimeUnit.SECONDS.toNanos(10));
+    }
+
+    /** Closes extraction within a single shared shutdown deadline ({@code overallDeadlineNanos}). */
+    public void close(long overallDeadlineNanos) {
         boolean firstClose = !closed;
         closed = true;
 
@@ -394,7 +399,7 @@ public final class SourceLayerExtractor {
             channelsClosedOnServerThread = true;
             for (LevelChannel channel : channels.values()) {
                 try {
-                    channel.closeOnServerThread(stopEx);
+                    channel.closeOnServerThread(stopEx, overallDeadlineNanos);
                 } catch (Throwable t) {
                     AxisMundi.LOGGER.error("Error closing SourceLayerExtractor channel {}", channel.band, t);
                 }
@@ -821,7 +826,7 @@ public final class SourceLayerExtractor {
             request.promise.completeExceptionally(cause);
         }
 
-        void closeOnServerThread(CancellationException stopEx) {
+        void closeOnServerThread(CancellationException stopEx, long overallDeadlineNanos) {
             while (!demandQueue.isEmpty()) {
                 ExtractionRequest req = demandQueue.pollFirst();
                 if (req != null) {
@@ -844,17 +849,14 @@ public final class SourceLayerExtractor {
 
             ServerChunkCache chunkSource = level.getChunkSource();
             ChunkMapInvoker chunkMapInvoker = (ChunkMapInvoker) chunkSource.chunkMap;
-            // N3: Always release all SOURCE_GEN level-34 tickets in finally and never let a fatal
-            // chunk-generation exception thrown from MainThreadExecutor.managedBlock escape the
-            // stopServer() HEAD hook before vanilla saves players and worlds.
+            // N3/X1/Y1: Always release all SOURCE_GEN level-34 tickets in finally, share ONE overall
+            // shutdown deadline across all channels, and drain strictly via pollTask() (never managedBlock).
             try {
                 if (!pendingWork.isEmpty()) {
-                    // Drain in-flight ChunkGenerationTasks and worldgenMailbox captures while SOURCE_GEN tickets
-                    // are still held so active tasks complete cleanly.
                     chunkSource.chunkMap.runGenerationTasks();
                     CompletableFuture<Void> all = CompletableFuture.allOf(
                             pendingWork.toArray(new CompletableFuture<?>[0]));
-                    drainUntilDoneOrFatal(chunkSource, chunkMapInvoker, all::isDone, TimeUnit.SECONDS.toNanos(15));
+                    drainUntilDeadlineWithoutManagedBlock(chunkSource, chunkMapInvoker, all::isDone, overallDeadlineNanos);
                 }
             } catch (Throwable t) {
                 AxisMundi.LOGGER.error("Shutdown pending-work drain failed on {} (continuing to release tickets)",
@@ -863,24 +865,22 @@ public final class SourceLayerExtractor {
                 releaseAllSourceGenTicketsOnServerThread(chunkSource);
             }
 
-            // N3: Pump chunkMap.runGenerationTasks() + mainLoop until EVERY ChunkHolder's generationRefCount
-            // returns to 0 (releaseClaim() runs asynchronously on worldgenMailbox AFTER FEATURES futures complete,
-            // and pending scheduleChunkLoad steps require mainLoop). Never leave generationRefCount > 0 when
-            // stopServer() enters ChunkMap.processUnloads(() -> true).
             try {
                 chunkSource.chunkMap.runGenerationTasks();
-                drainUntilDoneOrFatal(chunkSource, chunkMapInvoker,
-                        () -> !hasPendingGenerationClaims(chunkMapInvoker), TimeUnit.SECONDS.toNanos(15));
+                drainUntilDeadlineWithoutManagedBlock(
+                        chunkSource, chunkMapInvoker, () -> !hasPendingGenerationClaims(chunkMapInvoker), overallDeadlineNanos);
                 while (mainLoop.pollTask()) {
                     // Drain trailing mainLoop callbacks before vanilla stopServer() begins processUnloads.
                 }
                 if (hasPendingGenerationClaims(chunkMapInvoker)) {
-                    AxisMundi.LOGGER.warn("Timed out draining generationRefCount claims on {} during shutdown",
+                    AxisMundi.LOGGER.warn("Abandoning stranded generationRefCount claims on {} during shutdown",
                             level.dimension().location());
+                    io.github.pirut.axismundi.AxisWorlds.abandonStrandedGenerationClaims(level);
                 }
             } catch (Throwable t) {
-                AxisMundi.LOGGER.error("Shutdown generation-claim drain failed on {} (swallowed to allow vanilla save)",
+                AxisMundi.LOGGER.error("Shutdown generation-claim drain failed on {}; abandoning stranded claims",
                         level.dimension().location(), t);
+                io.github.pirut.axismundi.AxisWorlds.abandonStrandedGenerationClaims(level);
             }
         }
 
@@ -903,37 +903,43 @@ public final class SourceLayerExtractor {
             }
         }
 
-        private void drainUntilDoneOrFatal(
+        private void drainUntilDeadlineWithoutManagedBlock(
                 ServerChunkCache chunkSource,
                 ChunkMapInvoker chunkMapInvoker,
                 java.util.function.BooleanSupplier done,
-                long timeoutNanos) {
-            long deadline = System.nanoTime() + timeoutNanos;
-            try {
-                mainLoop.managedBlock(() -> {
-                    if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
+                long overallDeadlineNanos) {
+            long lastProgressNanos = System.nanoTime();
+            long stallCutoffNanos = TimeUnit.SECONDS.toNanos(2);
+            while (!done.getAsBoolean() && System.nanoTime() < overallDeadlineNanos) {
+                boolean progressed = false;
+                if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
+                    try {
                         chunkSource.chunkMap.runGenerationTasks();
+                        progressed = true;
+                    } catch (Throwable t) {
+                        AxisMundi.LOGGER.error("runGenerationTasks threw during shutdown on {}; abandoning claims",
+                                level.dimension().location(), t);
+                        return;
                     }
-                    return done.getAsBoolean() || System.nanoTime() >= deadline;
-                });
-            } catch (Throwable t) {
-                // ServerChunkCache.MainThreadExecutor.managedBlock calls MinecraftServer.throwIfFatalException().
-                // Log once and fall back to polling mainLoop tasks directly so shutdown cleanup still completes
-                // without escaping the stopServer() HEAD hook (N3).
-                AxisMundi.LOGGER.error("MainThreadExecutor.managedBlock threw during shutdown drain on {}; falling back to pollTask",
-                        level.dimension().location(), t);
-                while (!done.getAsBoolean() && System.nanoTime() < deadline) {
-                    if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
-                        chunkSource.chunkMap.runGenerationTasks();
+                }
+                while (mainLoop.pollTask()) {
+                    progressed = true;
+                }
+                if (done.getAsBoolean()) {
+                    return;
+                }
+                long now = System.nanoTime();
+                if (progressed) {
+                    lastProgressNanos = now;
+                } else {
+                    if ((now - lastProgressNanos) >= stallCutoffNanos) {
+                        return;
                     }
-                    if (!mainLoop.pollTask()) {
-                        Thread.onSpinWait();
-                        try {
-                            Thread.sleep(1);
-                        } catch (InterruptedException ie) {
-                            Thread.currentThread().interrupt();
-                            break;
-                        }
+                    try {
+                        Thread.sleep(1);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        return;
                     }
                 }
             }

@@ -141,7 +141,7 @@ public final class AxisGenerator implements CubeGenerator {
 
     @Override
     public void serverStopping() {
-        close();
+        io.github.pirut.axismundi.AxisWorlds.onServerStopping(server);
     }
 
     /**

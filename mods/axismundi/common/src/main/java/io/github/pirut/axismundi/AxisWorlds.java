@@ -4,7 +4,14 @@ import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceLayerExtractor;
 import java.util.concurrent.TimeUnit;
 import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.axismundi.mixin.ChunkGenerationTaskInvoker;
+import io.github.pirut.axismundi.mixin.ChunkMapInvoker;
+import io.github.pirut.axismundi.mixin.GenerationChunkHolderInvoker;
 import io.github.pirut.chunks3.CubicEvents;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import net.minecraft.server.level.ChunkGenerationTask;
+import net.minecraft.server.level.ChunkHolder;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.util.ArrayList;
@@ -19,6 +26,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 import java.util.IdentityHashMap;
 import java.util.Map;
+import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
@@ -62,6 +70,17 @@ public final class AxisWorlds {
     /** Last observed (x, y, z) per player per server for S10 directional & vertical frontier prefetching. */
     private static final Map<MinecraftServer, Map<UUID, double[]>> PLAYER_LAST_POS =
             Collections.synchronizedMap(new IdentityHashMap<>());
+    /** Overall shutdown drain deadline (nanotime) shared across extractor close + level drain (10s total). */
+    private static final Map<MinecraftServer, Long> SHUTDOWN_DEADLINES =
+            Collections.synchronizedMap(new IdentityHashMap<>());
+    /** Marks servers whose one-shot Axis shutdown drain has already completed (never restarted on retry). */
+    private static final Set<MinecraftServer> SHUTDOWN_DRAIN_DONE =
+            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    /** Levels whose stranded shutdown generation claims have been abandoned so ChunkMap.hasWork() returns false (Y1). */
+    private static final Set<ServerLevel> ABANDONED_SHUTDOWN_LEVELS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
+    private static final long SHUTDOWN_TOTAL_BUDGET_NANOS = TimeUnit.SECONDS.toNanos(10);
+    private static final long SHUTDOWN_STALL_ABANDON_NANOS = TimeUnit.SECONDS.toNanos(2);
 
     private AxisWorlds() {}
 
@@ -171,15 +190,35 @@ public final class AxisWorlds {
                 spawn.getX(), spawn.getZ());
     }
 
-    /** Computes the initial holding position above Overworld ground for first-time / unarrived players. */
-    private static Vec3 computeHoldingPosition(MinecraftServer server, ServerLevel axis) {
+    /**
+     * Computes the holding position for first-time login and deferred respawn (shared single path).
+     * When the cubes at {@code (spawnX, ground + 1, spawnZ)} are unloaded (normal cold login), returns
+     * {@code (spawnX + 0.5, ground + 1.0, spawnZ + 0.5)}. If already-loaded blocks obstruct that spot,
+     * steps up above the loaded obstruction (up to {@code UPPER_TRANSITION_MIN_Y + 2}) so holding never
+     * suffocates inside solid blocks.
+     */
+    static Vec3 computeHoldingPosition(MinecraftServer server, ServerLevel axis) {
         BlockPos spawn = axis.getSharedSpawnPos();
+        int sx = spawn.getX();
+        int sz = spawn.getZ();
         int ground = 64;
         AxisGenerator gen = generator(server);
         if (gen != null) {
-            ground = Math.max(gen.surfaceY(spawn.getX(), spawn.getZ()), gen.waterY(spawn.getX(), spawn.getZ()));
+            ground = Math.max(gen.surfaceY(sx, sz), gen.waterY(sx, sz));
         }
-        return new Vec3(spawn.getX() + 0.5, ground + 1.0, spawn.getZ() + 0.5);
+        double holdY = ground + 1.0;
+        if (CubicLevel.of(axis) instanceof ServerCubeWorld cubes && cubes.isLoaded(new BlockPos(sx, ground + 1, sz))) {
+            if (!CubicEvents.isPlayerBoxClear(cubes, sx + 0.5, holdY, sz + 0.5)) {
+                int maxHoldY = AxisBands.UPPER_TRANSITION_MIN_Y + 2;
+                int y = ground + 2;
+                while (y < maxHoldY && cubes.isLoaded(new BlockPos(sx, y, sz))
+                        && !CubicEvents.isPlayerBoxClear(cubes, sx + 0.5, y, sz + 0.5)) {
+                    y++;
+                }
+                holdY = y;
+            }
+        }
+        return new Vec3(sx + 0.5, holdY, sz + 0.5);
     }
 
     /**
@@ -232,7 +271,6 @@ public final class AxisWorlds {
      */
     public static void tickPrefetch(MinecraftServer server) {
         if (!isAxis(server)) return;
-        AxisRespawn.tickPending(server);
         SourceLayerExtractor extractor = extractor(server);
         if (extractor == null || extractor.isClosed()) return;
 
@@ -456,48 +494,94 @@ public final class AxisWorlds {
         }
     }
 
+    /** Flushes all dirty/edited cubic saves synchronously to disk BEFORE any shutdown drain (Y1/X1). */
+    public static void flushCubicSaves(MinecraftServer server) {
+        ServerLevel axis = world(server);
+        if (axis != null && CubicLevel.of(axis) instanceof ServerCubeWorld cubes) {
+            try {
+                cubes.save();
+            } catch (Throwable t) {
+                AxisMundi.LOGGER.error("Error flushing Axis Mundi cubic saves during shutdown", t);
+            }
+        }
+    }
+
+    /** Returns the single overall shutdown deadline (10s total) for {@code server}, creating it once. */
+    private static long shutdownDeadline(MinecraftServer server) {
+        return SHUTDOWN_DEADLINES.computeIfAbsent(server, s -> System.nanoTime() + SHUTDOWN_TOTAL_BUDGET_NANOS);
+    }
+
+    /** Whether the one-shot Axis shutdown drain has already finished for {@code server}. */
+    public static boolean isShutdownDrainDone(MinecraftServer server) {
+        return SHUTDOWN_DRAIN_DONE.contains(server);
+    }
+
+    /** Whether stranded shutdown work on {@code level} has been abandoned so {@code ChunkMap.hasWork()} returns false. */
+    public static boolean isShutdownAbandoned(ServerLevel level) {
+        return ABANDONED_SHUTDOWN_LEVELS.contains(level);
+    }
+
     /**
      * Called at the very start of {@code MinecraftServer.stopServer()} BEFORE vanilla drains and saves levels.
-     * Closes source extraction admission, wakes all waiting workers, and releases all SOURCE_GEN tickets.
+     * Flushes cubic edits first, closes source extraction within the single shared 10s shutdown deadline,
+     * wakes all waiting workers, and releases all SOURCE_GEN tickets.
      */
     public static void onServerStopping(MinecraftServer server) {
         if (!isAxis(server)) return;
-        AxisRespawn.clear(server);
+        // Y1/X1: Flush edited cubes to disk BEFORE any drain can stall or fail.
+        flushCubicSaves(server);
+        long overallDeadline = shutdownDeadline(server);
         SourceLayerExtractor extractor = EXTRACTORS.get(server);
         if (extractor != null) {
-            extractor.close();
+            extractor.close(overallDeadline);
         }
         PLAYER_LAST_POS.remove(server);
         AxisReadiness.clear(server);
     }
 
     /**
-     * X1: Drains all carrier ({@code axismundi:world}) and hidden source-level chunk/ticket/unload work
-     * on the server thread WITHOUT calling {@code MinecraftServer.managedBlock()} (which rethrows
-     * {@code MinecraftServer.fatalException}). Keeps any recorded fatal error intact while leaving
-     * zero pending {@code ChunkMap.hasWork()} so vanilla {@code stopServer()} skips
-     * {@code waitUntilNextTick()} and always reaches {@code saveAllChunks()} and {@code level.close()}.
+     * X1 + Y1: One-shot shutdown drain across carrier ({@code axismundi:world}) and hidden source levels
+     * within a single overall 10-second deadline (shared with {@link #onServerStopping}):
+     * <ul>
+     *   <li>Flushes cubic saves BEFORE draining.</li>
+     *   <li>Drains via {@code pollTask()} without {@code managedBlock()} so a recorded
+     *       {@code MinecraftServer.fatalException} stays intact and never aborts {@code saveAllChunks()}.</li>
+     *   <li>If a generation claim is stranded (task throws, drain stalls, or the overall deadline expires),
+     *       releases/abandons the stranded claims so vanilla {@code ChunkMap.hasWork()} goes {@code false}.</li>
+     *   <li>Runs at most once per server — never restarts on subsequent passes through vanilla's loop.</li>
+     * </ul>
      */
     public static void drainLevelsForShutdown(MinecraftServer server) {
         if (!isAxis(server)) return;
+        flushCubicSaves(server);
+        if (!SHUTDOWN_DRAIN_DONE.add(server)) {
+            abandonRemainingShutdownWork(server);
+            return;
+        }
         onServerStopping(server);
         for (ServerLevel level : server.getAllLevels()) {
             level.noSave = false;
         }
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-        while (anyLevelHasWork(server) && System.nanoTime() < deadline) {
+
+        long overallDeadline = shutdownDeadline(server);
+        long lastProgressNanos = System.nanoTime();
+        boolean sawGenerationError = false;
+
+        while (anyLevelHasWork(server) && System.nanoTime() < overallDeadline) {
             boolean progressed = false;
             for (ServerLevel level : server.getAllLevels()) {
                 try {
                     var cs = level.getChunkSource();
                     cs.removeTicketsOnClosing();
                     cs.chunkMap.runGenerationTasks();
-                    cs.tick(() -> true, false);
+                    long tickEnd = Math.min(overallDeadline, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50));
+                    cs.tick(() -> System.nanoTime() < tickEnd, false);
                     while (cs.pollTask()) {
                         progressed = true;
                     }
                 } catch (Throwable t) {
-                    AxisMundi.LOGGER.error("Error draining level {} during Axis Mundi shutdown",
+                    sawGenerationError = true;
+                    AxisMundi.LOGGER.error("Error draining level {} during Axis Mundi shutdown; will abandon stranded claims",
                             level.dimension().location(), t);
                 }
             }
@@ -507,15 +591,129 @@ public final class AxisWorlds {
             if (!anyLevelHasWork(server)) {
                 break;
             }
-            if (!progressed) {
-                try {
-                    Thread.sleep(1);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
+            long now = System.nanoTime();
+            if (progressed && !sawGenerationError) {
+                lastProgressNanos = now;
+            } else if (sawGenerationError || (now - lastProgressNanos) >= SHUTDOWN_STALL_ABANDON_NANOS) {
+                // Stranded generation claim or stalled unload: release/abandon claims immediately
+                // instead of spinning until the full 10s deadline.
+                abandonRemainingShutdownWork(server);
+                break;
+            }
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                break;
             }
         }
+
+        if (anyLevelHasWork(server)) {
+            abandonRemainingShutdownWork(server);
+        }
+    }
+
+    /**
+     * Releases/abandons any stranded generation claims and stuck shutdown queues across all levels
+     * so vanilla {@code ChunkMap.hasWork()} goes {@code false} and {@code stopServer()} proceeds
+     * cleanly to {@code saveAllChunks()} and {@code level.close()}. Never restarts a timed drain loop.
+     */
+    public static void abandonRemainingShutdownWork(MinecraftServer server) {
+        if (!isAxis(server)) return;
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.getChunkSource().chunkMap.hasWork()) {
+                abandonStrandedGenerationClaims(level);
+            }
+        }
+        while (server.pollTask()) {
+            // Drain any trailing server tasks queued by claim abandonment.
+        }
+    }
+
+    /**
+     * Releases stranded {@link ChunkGenerationTask} claims and incomplete chunk futures on {@code level}
+     * (e.g. after a real generation future failed exceptionally without calling {@code releaseClaim()}),
+     * then runs one non-blocking unload pass and clears any remaining stranded shutdown maps so
+     * {@code ChunkMap.hasWork()} becomes {@code false}.
+     */
+    public static void abandonStrandedGenerationClaims(ServerLevel level) {
+        var cs = level.getChunkSource();
+        var chunkMap = cs.chunkMap;
+        ChunkMapInvoker invoker = (ChunkMapInvoker) chunkMap;
+        try {
+            List<ChunkGenerationTask> pendingTasks = new ArrayList<>(invoker.axismundi$pendingGenerationTasks());
+            invoker.axismundi$pendingGenerationTasks().clear();
+            for (ChunkGenerationTask task : pendingTasks) {
+                try {
+                    task.markForCancellation();
+                    ((ChunkGenerationTaskInvoker) task).axismundi$releaseClaim();
+                } catch (Throwable ignored) {
+                }
+            }
+
+            releaseHolders(chunkMap, invoker.axismundi$updatingChunkMap().values());
+            releaseHolders(chunkMap, invoker.axismundi$pendingUnloads().values());
+
+            // Give ChunkMap one bounded non-managedBlock unload pass now that stranded claims are released
+            // (NEVER pass () -> true: scheduleUnload can re-enqueue itself infinitely on abandoned holders).
+            cs.removeTicketsOnClosing();
+            long cleanupEnd = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(50);
+            cs.tick(() -> System.nanoTime() < cleanupEnd, false);
+            while (cs.pollTask()) {
+                // drain
+            }
+
+            // If failed/corrupted holders still refuse to unload, abandon the remaining stranded
+            // shutdown map entries so vanilla stopServer() does not hang in waitUntilNextTick().
+            if (chunkMap.hasWork()) {
+                AxisMundi.LOGGER.warn("Abandoning remaining stranded shutdown ChunkMap work on {} so saves can finish",
+                        level.dimension().location());
+                invoker.axismundi$updatingChunkMap().clear();
+                invoker.axismundi$setVisibleChunkMap(new Long2ObjectLinkedOpenHashMap<>());
+                invoker.axismundi$pendingUnloads().clear();
+                invoker.axismundi$toDrop().clear();
+                invoker.axismundi$unloadQueue().clear();
+                while (cs.pollTask()) {
+                    // drain
+                }
+                ABANDONED_SHUTDOWN_LEVELS.add(level);
+            }
+        } catch (Throwable t) {
+            AxisMundi.LOGGER.error("Error abandoning stranded generation claims on {}",
+                    level.dimension().location(), t);
+        }
+    }
+
+    private static void releaseHolders(
+            net.minecraft.server.level.ChunkMap chunkMap,
+            Iterable<ChunkHolder> holders) {
+        for (ChunkHolder holder : new ArrayList<>(toList(holders))) {
+            try {
+                GenerationChunkHolderInvoker gh = (GenerationChunkHolderInvoker) (Object) holder;
+                ChunkGenerationTask task = gh.axismundi$task().getAndSet(null);
+                if (task != null) {
+                    task.markForCancellation();
+                    try {
+                        ((ChunkGenerationTaskInvoker) task).axismundi$releaseClaim();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                int guard = 64;
+                while (holder.getGenerationRefCount() > 0 && guard-- > 0) {
+                    chunkMap.releaseGeneration(holder);
+                }
+                gh.axismundi$failAndClearPendingFuturesBetween(null, ChunkStatus.FULL);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static List<ChunkHolder> toList(Iterable<ChunkHolder> holders) {
+        List<ChunkHolder> copy = new ArrayList<>();
+        for (ChunkHolder h : holders) {
+            copy.add(h);
+        }
+        return copy;
     }
 
     private static boolean anyLevelHasWork(MinecraftServer server) {
@@ -528,9 +726,13 @@ public final class AxisWorlds {
     }
 
     public static void onServerStopped(MinecraftServer server) {
-        AxisRespawn.clear(server);
         AXIS_SERVER_CACHE.remove(server);
         PLAYER_LAST_POS.remove(server);
+        SHUTDOWN_DEADLINES.remove(server);
+        SHUTDOWN_DRAIN_DONE.remove(server);
+        for (ServerLevel level : server.getAllLevels()) {
+            ABANDONED_SHUTDOWN_LEVELS.remove(level);
+        }
         SourceLayerExtractor extractor = EXTRACTORS.remove(server);
         if (extractor != null) {
             extractor.close();

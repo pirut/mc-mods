@@ -74,13 +74,12 @@ abstract class MinecraftServerMixin {
             this.waitUntilNextTick();
             return;
         }
-        try {
-            this.waitUntilNextTick();
-        } catch (Throwable t) {
-            // X1: Keep the fatal error recorded, drain remaining carrier/source work via pollTask without
-            // managedBlock, and allow stopServer() to proceed to saveAllChunks() and level.close().
-            AxisMundi.LOGGER.error("waitUntilNextTick threw during Axis Mundi stopServer; draining cleanly so saves still run", t);
-            AxisWorlds.drainLevelsForShutdown(self);
+        // Y1/X1: If our one-shot shutdown drain already ran, NEVER restart a fresh drain pass or
+        // call managedBlock/waitUntilNextTick (which would rethrow fatalException or loop forever).
+        if (AxisWorlds.isShutdownDrainDone(self)) {
+            AxisWorlds.abandonRemainingShutdownWork(self);
+            return;
         }
+        AxisWorlds.drainLevelsForShutdown(self);
     }
 }
