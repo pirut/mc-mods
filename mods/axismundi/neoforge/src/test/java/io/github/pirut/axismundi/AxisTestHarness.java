@@ -18,6 +18,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import net.minecraft.CrashReport;
 import net.minecraft.SystemReport;
 import net.minecraft.Util;
 import net.minecraft.commands.Commands;
@@ -143,6 +144,7 @@ final class AxisTestHarness {
         private final LocalSampleLogger sampleLogger = new LocalSampleLogger(4);
         private final LevelStorageSource.LevelStorageAccess access;
         private final int viewDistance;
+        private final AtomicReference<Throwable> serverError;
         private volatile boolean ready;
 
         static AxisTestServer boot(Path saveRoot, long seed) throws Exception {
@@ -199,8 +201,8 @@ final class AxisTestHarness {
 
             AtomicReference<Throwable> bootError = new AtomicReference<>();
             AxisTestServer server = MinecraftServer.spin(thread -> {
-                thread.setUncaughtExceptionHandler((t, e) -> bootError.set(e));
-                return new AxisTestServer(thread, access, packs, stem, viewDistance);
+                thread.setUncaughtExceptionHandler((t, e) -> bootError.compareAndSet(null, e));
+                return new AxisTestServer(thread, access, packs, stem, viewDistance, bootError);
             });
             long deadline = System.currentTimeMillis() + 120_000;
             while (!server.ready && server.isRunning() && bootError.get() == null) {
@@ -222,12 +224,26 @@ final class AxisTestHarness {
                 LevelStorageSource.LevelStorageAccess access,
                 PackRepository packs,
                 WorldStem stem,
-                int viewDistance) {
+                int viewDistance,
+                AtomicReference<Throwable> serverError) {
             super(thread, access, packs, stem, Proxy.NO_PROXY, DataFixers.getDataFixer(),
                     new Services(null, ServicesKeySet.EMPTY, null, null),
                     LoggerChunkProgressListener::createFromGameruleRadius);
             this.access = access;
             this.viewDistance = viewDistance;
+            this.serverError = serverError;
+        }
+
+        @Override
+        public void onServerCrash(CrashReport report) {
+            if (report != null && report.getException() != null) {
+                this.serverError.compareAndSet(null, report.getException());
+            }
+            super.onServerCrash(report);
+        }
+
+        void recordServerErrorForTest(Throwable t) {
+            this.serverError.compareAndSet(null, t);
         }
 
         @Override
@@ -249,17 +265,20 @@ final class AxisTestHarness {
             if (thread != null) {
                 thread.join(20_000);
                 if (thread.isAlive()) {
-                    StringBuilder dump = new StringBuilder("[AxisCoreStopDump] Server thread still alive after 20s stop; dumping all threads:\n");
+                    AxisMundi.LOGGER.error("[AxisCoreStopDump] Server thread still alive after 20s stop; dumping threads:");
                     for (var entry : Thread.getAllStackTraces().entrySet()) {
                         Thread t = entry.getKey();
-                        dump.append("Thread \"").append(t.getName()).append("\" state=").append(t.getState()).append('\n');
-                        for (StackTraceElement el : entry.getValue()) {
-                            dump.append("    at ").append(el).append('\n');
+                        String name = t.getName();
+                        if (!name.equals("Server thread") && !name.contains("Worker") && !name.contains("Cube")
+                                && !name.contains("IO") && t.getState() != Thread.State.RUNNABLE) {
+                            continue;
+                        }
+                        AxisMundi.LOGGER.error("[AxisCoreStopDump] Thread \"{}\" state={}", name, t.getState());
+                        StackTraceElement[] frames = entry.getValue();
+                        for (int i = 0; i < Math.min(frames.length, 20); i++) {
+                            AxisMundi.LOGGER.error("[AxisCoreStopDump]     at {}", frames[i]);
                         }
                     }
-                    AxisMundi.LOGGER.error("{}", dump);
-                    System.out.println(dump);
-                    System.out.flush();
                     thread.join(40_000);
                 }
                 if (thread.isAlive()) {
@@ -271,6 +290,11 @@ final class AxisTestHarness {
                 }
             }
             this.access.close();
+            // N3: Detect any uncaught server crash or shutdown exception as well as hangs.
+            Throwable err = this.serverError.get();
+            if (err != null) {
+                throw new AssertionError("AxisTestServer threw an exception during run/shutdown", err);
+            }
         }
 
         @Override public int getOperatorUserPermissionLevel() { return 4; }

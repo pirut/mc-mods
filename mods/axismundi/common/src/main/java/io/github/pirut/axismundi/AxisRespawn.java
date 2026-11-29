@@ -27,6 +27,7 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class AxisRespawn {
     private static final int NEARBY_SEARCH_RADIUS = 16;
+    private static final int EXPANDED_SEARCH_RADIUS = 32;
 
     private AxisRespawn() {}
 
@@ -155,14 +156,71 @@ public final class AxisRespawn {
                 }
             }
 
-            // Entire nearby box obstructed: load upward at (x, z) cube-by-cube until open loaded headroom is found.
-            for (int cy = estCy + 2; cy <= AxisBands.OVERWORLD_MAX_CUBE_Y; cy++) {
+            // N2 (S7): Center & initial nearby box obstructed — load upward at (x, z) through Overworld ceiling
+            // and the first upper-transition cube (Y=320) so a roof at Y=319 lands cleanly on top with verified support/feet/head.
+            int ceilingCubeY = AxisBands.OVERWORLD_MAX_CUBE_Y + 1;
+            for (int cy = estCy + 2; cy <= ceilingCubeY; cy++) {
                 AxisReadiness.ensureLoadedSync(axis, new BlockPos(x, cy << 4, z), 0);
                 int minY = Math.max(AxisBands.OVERWORLD_MIN_Y + 1, (cy << 4) - 1);
-                int maxY = Math.min(AxisBands.OVERWORLD_MAX_Y - 2, ((cy + 1) << 4) - 2);
+                int maxY = Math.min(AxisBands.UPPER_TRANSITION_MAX_Y - 2, ((cy + 1) << 4) - 2);
                 Vec3 above = findSafeLoadedInColumn(cubes, x, z, minY, maxY);
                 if (above != null) {
                     return above;
+                }
+            }
+
+            // N2 (S7): Still obstructed — expand loaded horizontal search outward in rings, loading cubes as needed
+            // and strictly requiring verified loaded support, open feet, and open head.
+            for (int r = NEARBY_SEARCH_RADIUS + 1; r <= EXPANDED_SEARCH_RADIUS; r++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    for (int dx = -r; dx <= r; dx++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                        int cx = x + dx;
+                        int cz = z + dz;
+                        if (!cubes.isLoaded(new BlockPos(cx, clampedEstY, cz))) {
+                            for (int dy = -1; dy <= 1; dy++) {
+                                AxisReadiness.ensureLoadedSync(axis, new BlockPos(cx, (estCy + dy) << 4, cz), 0);
+                            }
+                        }
+                        Vec3 nearby = findSafeLoadedInColumn(cubes, cx, cz, scanStart, loadedMaxY);
+                        if (nearby == null && scanStart > loadedMinY) {
+                            nearby = findSafeLoadedInColumn(cubes, cx, cz, loadedMinY, scanStart - 1);
+                        }
+                        if (nearby != null) {
+                            return nearby;
+                        }
+                    }
+                }
+            }
+
+            // N2 (S7): Entire expanded horizontal surface box obstructed — step upward through upper transition
+            // at (x, z) until verified loaded solid support with open feet and head is found.
+            int maxUpperCubeY = (AxisBands.UPPER_TRANSITION_MAX_Y - 1) >> 4;
+            for (int cy = ceilingCubeY + 1; cy <= maxUpperCubeY; cy++) {
+                AxisReadiness.ensureLoadedSync(axis, new BlockPos(x, cy << 4, z), 0);
+                int minY = (cy << 4) - 1;
+                int maxY = Math.min(AxisBands.UPPER_TRANSITION_MAX_Y - 2, ((cy + 1) << 4) - 2);
+                Vec3 above = findSafeLoadedInColumn(cubes, x, z, minY, maxY);
+                if (above != null) {
+                    return above;
+                }
+            }
+
+            // Last resort: check top of Overworld across the expanded ring with loaded cubes at Y=319..335.
+            for (int r = 1; r <= EXPANDED_SEARCH_RADIUS; r++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    for (int dx = -r; dx <= r; dx++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
+                        int cx = x + dx;
+                        int cz = z + dz;
+                        AxisReadiness.ensureLoadedSync(axis, new BlockPos(cx, AxisBands.OVERWORLD_MAX_Y, cz), 0);
+                        AxisReadiness.ensureLoadedSync(axis, new BlockPos(cx, AxisBands.UPPER_TRANSITION_MIN_Y, cz), 0);
+                        Vec3 roof = findSafeLoadedInColumn(cubes, cx, cz,
+                                AxisBands.OVERWORLD_MAX_Y - 14, AxisBands.UPPER_TRANSITION_MIN_Y + 14);
+                        if (roof != null) {
+                            return roof;
+                        }
+                    }
                 }
             }
 

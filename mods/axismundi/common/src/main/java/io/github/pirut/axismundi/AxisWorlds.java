@@ -49,6 +49,8 @@ public final class AxisWorlds {
     /** Player tag persisted once a player has completed first arrival in {@code axismundi:world}. */
     public static final String ARRIVED_TAG = "axismundi.arrived";
 
+    private static final Map<MinecraftServer, Boolean> AXIS_SERVER_CACHE =
+            Collections.synchronizedMap(new IdentityHashMap<>());
     private static final Map<MinecraftServer, SourceLayerExtractor> EXTRACTORS =
             Collections.synchronizedMap(new IdentityHashMap<>());
     /** Vertical proximity (2 cubes = 32 blocks) to a band boundary that triggers next-band prefetching (S10). */
@@ -65,7 +67,11 @@ public final class AxisWorlds {
     /** True iff this server's save was created with the Axis Mundi world preset. */
     public static boolean isAxis(@Nullable MinecraftServer server) {
         if (server == null) return false;
-        return server.registryAccess().registryOrThrow(Registries.LEVEL_STEM).containsKey(STEM);
+        Boolean cached = AXIS_SERVER_CACHE.get(server);
+        if (cached != null) return cached;
+        boolean axis = server.registryAccess().registryOrThrow(Registries.LEVEL_STEM).containsKey(STEM);
+        AXIS_SERVER_CACHE.put(server, axis);
+        return axis;
     }
 
     /** True iff {@code level} is the {@code axismundi:world} cubic dimension. */
@@ -241,9 +247,12 @@ public final class AxisWorlds {
         Map<UUID, double[]> lastPositions = PLAYER_LAST_POS.computeIfAbsent(server, s -> new ConcurrentHashMap<>());
         int hRadius = Math.max(2, Math.min(Cubic.MAX_HORIZONTAL_RADIUS, server.getPlayerList().getViewDistance()));
 
-        EnumMap<AxisBands.Band, LinkedHashSet<ChunkPos>> plan = new EnumMap<>(AxisBands.Band.class);
+        // N4: Collect per-player nearest-first paths per layer, then merge once per layer per tick
+        // by interleaving nearest steps across all players so no player overwrites another and nearest
+        // columns across all players are admitted first.
+        EnumMap<AxisBands.Band, List<List<ChunkPos>>> perBandPaths = new EnumMap<>(AxisBands.Band.class);
         for (AxisBands.Band b : SOURCE_BANDS) {
-            plan.put(b, new LinkedHashSet<>());
+            perBandPaths.put(b, new ArrayList<>(players.size()));
         }
 
         for (ServerPlayer player : players) {
@@ -275,13 +284,13 @@ public final class AxisWorlds {
 
             AxisBands.Band currentBand = AxisBands.ofY(blockY);
             if (currentBand.isSourceLayer()) {
-                LinkedHashSet<ChunkPos> bandCols = plan.get(currentBand);
-                bandCols.add(new ChunkPos(baseCx, baseCz));
+                LinkedHashSet<ChunkPos> playerCols = new LinkedHashSet<>();
+                playerCols.add(new ChunkPos(baseCx, baseCz));
                 if (bLen > 1.0E-4) {
-                    // 1. Immediate forward centerline ahead of the player so the direct travel path hits cache first.
+                    // 1. Immediate forward centerline ahead of the player (nearest-first).
                     int centerlineMax = fast ? (hRadius + 5) : (hRadius + 3);
                     for (int step = 1; step <= centerlineMax; step++) {
-                        bandCols.add(new ChunkPos(
+                        playerCols.add(new ChunkPos(
                                 baseCx + (int) Math.round(hx * step),
                                 baseCz + (int) Math.round(hz * step)));
                     }
@@ -303,15 +312,16 @@ public final class AxisWorlds {
                     }
                     ringCandidates.sort(Comparator.comparingInt((int[] a) -> a[2]).reversed());
                     for (int[] c : ringCandidates) {
-                        bandCols.add(new ChunkPos(c[0], c[1]));
+                        playerCols.add(new ChunkPos(c[0], c[1]));
                     }
                 }
+                perBandPaths.get(currentBand).add(new ArrayList<>(playerCols));
             }
 
             // 3. Vertical boundary prefetch: when within ~2 cubes of a band edge or moving vertically toward one,
-            // pre-warm the next source band's columns at prefetch priority.
+            // pre-warm the next source band's columns at prefetch priority (nearest-first).
             for (AxisBands.Band nextBand : adjacentSourceBandsForPrefetch(blockY, vy)) {
-                LinkedHashSet<ChunkPos> nextCols = plan.get(nextBand);
+                LinkedHashSet<ChunkPos> nextCols = new LinkedHashSet<>();
                 nextCols.add(new ChunkPos(baseCx, baseCz));
                 for (int dz = -1; dz <= 1; dz++) {
                     for (int dx = -1; dx <= 1; dx++) {
@@ -323,14 +333,38 @@ public final class AxisWorlds {
                 if (bLen > 1.0E-4) {
                     nextCols.add(new ChunkPos(baseCx + (int) Math.round(hx * 2), baseCz + (int) Math.round(hz * 2)));
                 }
+                perBandPaths.get(nextBand).add(new ArrayList<>(nextCols));
             }
         }
 
-        // Sync every source band: replaces unstarted prefetch queues and drops bands/columns no player is near.
+        // Sync every source band once per tick: replaces unstarted prefetch queues and drops stale bands/columns.
         for (AxisBands.Band b : SOURCE_BANDS) {
-            LinkedHashSet<ChunkPos> cols = plan.get(b);
-            extractor.syncPrefetch(b, cols.isEmpty() ? List.of() : new ArrayList<>(cols));
+            List<ChunkPos> merged = mergePrefetchPaths(perBandPaths.get(b));
+            extractor.syncPrefetch(b, merged);
         }
+    }
+
+    /**
+     * N4: Interleaves per-player nearest-first column lists into a single deduplicated nearest-first
+     * list per layer per tick so every player's closest columns precede farther columns and players
+     * sharing a layer never overwrite each other's prefetch queues.
+     */
+    static List<ChunkPos> mergePrefetchPaths(List<List<ChunkPos>> perPlayerPaths) {
+        if (perPlayerPaths.isEmpty()) return List.of();
+        if (perPlayerPaths.size() == 1) return perPlayerPaths.get(0);
+        int maxLen = 0;
+        for (List<ChunkPos> path : perPlayerPaths) {
+            if (path.size() > maxLen) maxLen = path.size();
+        }
+        LinkedHashSet<ChunkPos> merged = new LinkedHashSet<>(maxLen * perPlayerPaths.size());
+        for (int i = 0; i < maxLen; i++) {
+            for (List<ChunkPos> path : perPlayerPaths) {
+                if (i < path.size()) {
+                    merged.add(path.get(i));
+                }
+            }
+        }
+        return new ArrayList<>(merged);
     }
 
     /**
@@ -407,6 +441,7 @@ public final class AxisWorlds {
     }
 
     public static void onServerStopped(MinecraftServer server) {
+        AXIS_SERVER_CACHE.remove(server);
         PLAYER_LAST_POS.remove(server);
         SourceLayerExtractor extractor = EXTRACTORS.remove(server);
         if (extractor != null) {

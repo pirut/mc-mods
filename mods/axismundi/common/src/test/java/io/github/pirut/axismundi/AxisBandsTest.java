@@ -79,4 +79,28 @@ class AxisBandsTest {
         assertEquals(java.util.List.of(AxisBands.Band.OVERWORLD),
                 AxisWorlds.adjacentSourceBandsForPrefetch(660, 0.0));
     }
+
+    @Test
+    void mergePrefetchPathsInterleavesNearestFirstAcrossPlayers() {
+        var p1 = java.util.List.of(
+                new net.minecraft.world.level.ChunkPos(0, 0),
+                new net.minecraft.world.level.ChunkPos(1, 0),
+                new net.minecraft.world.level.ChunkPos(2, 0),
+                new net.minecraft.world.level.ChunkPos(3, 0));
+        var p2 = java.util.List.of(
+                new net.minecraft.world.level.ChunkPos(10, 0),
+                new net.minecraft.world.level.ChunkPos(11, 0),
+                new net.minecraft.world.level.ChunkPos(1, 0)); // overlaps p1[1]
+
+        var merged = AxisWorlds.mergePrefetchPaths(java.util.List.of(p1, p2));
+        // Both players' nearest columns precede farther columns, neither player overwrites the other,
+        // and overlapping columns keep their earliest (nearest) slot.
+        assertEquals(java.util.List.of(
+                new net.minecraft.world.level.ChunkPos(0, 0),
+                new net.minecraft.world.level.ChunkPos(10, 0),
+                new net.minecraft.world.level.ChunkPos(1, 0),
+                new net.minecraft.world.level.ChunkPos(11, 0),
+                new net.minecraft.world.level.ChunkPos(2, 0),
+                new net.minecraft.world.level.ChunkPos(3, 0)), merged);
+    }
 }

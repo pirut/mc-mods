@@ -348,7 +348,11 @@ public final class SourceLayerExtractor {
             if (channelsClosedOnServerThread) return;
             channelsClosedOnServerThread = true;
             for (LevelChannel channel : channels.values()) {
-                channel.closeOnServerThread(stopEx);
+                try {
+                    channel.closeOnServerThread(stopEx);
+                } catch (Throwable t) {
+                    AxisMundi.LOGGER.error("Error closing SourceLayerExtractor channel {}", channel.band, t);
+                }
             }
         };
         if (server.isSameThread()) {
@@ -440,18 +444,46 @@ public final class SourceLayerExtractor {
 
         void replacePrefetchOnServerThread(List<ChunkPos> desiredColumns) {
             if (closed) return;
-            // Replace unstarted prefetch coordinates without touching demandQueue or inFlight promises,
+            // N4: Admit nearest columns first. First promote any nearest desired columns already sitting
+            // in demandQueue (keeping nearest-first order at the front of demandQueue without adding
+            // new demand items), then populate prefetchQueue strictly nearest-first up to the cap.
+            boolean changed = false;
+            if (!demandQueue.isEmpty() && !desiredColumns.isEmpty()) {
+                int scanLimit = Math.min(desiredColumns.size(), 8);
+                List<ExtractionRequest> promoted = null;
+                for (int i = 0; i < scanLimit; i++) {
+                    ChunkPos pos = desiredColumns.get(i);
+                    ColumnKey key = new ColumnKey(band, pos.x, pos.z);
+                    for (Iterator<ExtractionRequest> it = demandQueue.iterator(); it.hasNext(); ) {
+                        ExtractionRequest r = it.next();
+                        if (r.key.equals(key)) {
+                            it.remove();
+                            if (promoted == null) promoted = new ArrayList<>(scanLimit);
+                            promoted.add(r);
+                            break;
+                        }
+                    }
+                }
+                if (promoted != null) {
+                    // Push in reverse of the already-capped nearest-first list so index 0 (nearest) is head.
+                    for (int i = promoted.size() - 1; i >= 0; i--) {
+                        demandQueue.addFirst(promoted.get(i));
+                    }
+                    changed = true;
+                }
+            }
+
+            // Replace unstarted prefetch coordinates without touching inFlight promises,
             // automatically dropping any stale prefetches that no player is near any more.
             prefetchQueue.clear();
-            boolean added = false;
             for (ChunkPos pos : desiredColumns) {
                 if (prefetchQueue.size() >= MAX_PREFETCH_QUEUE_PER_LEVEL) break;
                 ColumnKey key = new ColumnKey(band, pos.x, pos.z);
                 if (cache.containsKey(key) || inFlight.containsKey(key)) continue;
                 prefetchQueue.addLast(pos);
-                added = true;
+                changed = true;
             }
-            if (added) {
+            if (changed) {
                 lastActivityNanos = System.nanoTime();
                 pumpQueue();
             }
@@ -790,26 +822,51 @@ public final class SourceLayerExtractor {
 
             ServerChunkCache chunkSource = level.getChunkSource();
             ChunkMapInvoker chunkMapInvoker = (ChunkMapInvoker) chunkSource.chunkMap;
-            if (!pendingWork.isEmpty()) {
-                // Drain in-flight ChunkGenerationTasks and worldgenMailbox captures while SOURCE_GEN tickets
-                // are still held so active tasks complete cleanly.
-                chunkSource.chunkMap.runGenerationTasks();
-                CompletableFuture<Void> all = CompletableFuture.allOf(
-                        pendingWork.toArray(new CompletableFuture<?>[0]));
-                long pendingDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-                mainLoop.managedBlock(() -> {
-                    if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
-                        chunkSource.chunkMap.runGenerationTasks();
-                    }
-                    return all.isDone() || System.nanoTime() >= pendingDeadline;
-                });
+            // N3: Always release all SOURCE_GEN level-34 tickets in finally and never let a fatal
+            // chunk-generation exception thrown from MainThreadExecutor.managedBlock escape the
+            // stopServer() HEAD hook before vanilla saves players and worlds.
+            try {
+                if (!pendingWork.isEmpty()) {
+                    // Drain in-flight ChunkGenerationTasks and worldgenMailbox captures while SOURCE_GEN tickets
+                    // are still held so active tasks complete cleanly.
+                    chunkSource.chunkMap.runGenerationTasks();
+                    CompletableFuture<Void> all = CompletableFuture.allOf(
+                            pendingWork.toArray(new CompletableFuture<?>[0]));
+                    drainUntilDoneOrFatal(chunkSource, chunkMapInvoker, all::isDone, TimeUnit.SECONDS.toNanos(15));
+                }
+            } catch (Throwable t) {
+                AxisMundi.LOGGER.error("Shutdown pending-work drain failed on {} (continuing to release tickets)",
+                        level.dimension().location(), t);
+            } finally {
+                releaseAllSourceGenTicketsOnServerThread(chunkSource);
             }
 
-            // Release all SOURCE_GEN level-34 tickets before vanilla stopServer() drains and unloads.
-            // Dropping tickets marks any remaining ChunkGenerationTasks for cancellation via updateHighestAllowedStatus.
+            // N3: Pump chunkMap.runGenerationTasks() + mainLoop until EVERY ChunkHolder's generationRefCount
+            // returns to 0 (releaseClaim() runs asynchronously on worldgenMailbox AFTER FEATURES futures complete,
+            // and pending scheduleChunkLoad steps require mainLoop). Never leave generationRefCount > 0 when
+            // stopServer() enters ChunkMap.processUnloads(() -> true).
+            try {
+                chunkSource.chunkMap.runGenerationTasks();
+                drainUntilDoneOrFatal(chunkSource, chunkMapInvoker,
+                        () -> !hasPendingGenerationClaims(chunkMapInvoker), TimeUnit.SECONDS.toNanos(15));
+                while (mainLoop.pollTask()) {
+                    // Drain trailing mainLoop callbacks before vanilla stopServer() begins processUnloads.
+                }
+                if (hasPendingGenerationClaims(chunkMapInvoker)) {
+                    AxisMundi.LOGGER.warn("Timed out draining generationRefCount claims on {} during shutdown",
+                            level.dimension().location());
+                }
+            } catch (Throwable t) {
+                AxisMundi.LOGGER.error("Shutdown generation-claim drain failed on {} (swallowed to allow vanilla save)",
+                        level.dimension().location(), t);
+            }
+        }
+
+        private void releaseAllSourceGenTicketsOnServerThread(ServerChunkCache chunkSource) {
             retainedLeases.clear();
             activeLeaseRefCounts.clear();
-            if (!leaseRefCounts.isEmpty()) {
+            if (leaseRefCounts.isEmpty()) return;
+            try {
                 DistanceManager dm = ((ServerChunkCacheAccessor) chunkSource).axismundi$distanceManager();
                 for (Long2IntMap.Entry entry : leaseRefCounts.long2IntEntrySet()) {
                     ChunkPos pos = new ChunkPos(entry.getLongKey());
@@ -817,26 +874,46 @@ public final class SourceLayerExtractor {
                 }
                 leaseRefCounts.clear();
                 ((ServerChunkCacheAccessor) chunkSource).axismundi$runDistanceManagerUpdates();
+            } catch (Throwable t) {
+                leaseRefCounts.clear();
+                AxisMundi.LOGGER.error("Error releasing SOURCE_GEN tickets on {} during shutdown",
+                        level.dimension().location(), t);
             }
+        }
 
-            // N3: Pump chunkMap.runGenerationTasks() + mainLoop until EVERY ChunkHolder's generationRefCount
-            // returns to 0 (releaseClaim() runs asynchronously on worldgenMailbox AFTER FEATURES futures complete,
-            // and pending scheduleChunkLoad steps require mainLoop). Never leave generationRefCount > 0 when
-            // stopServer() enters ChunkMap.processUnloads(() -> true).
-            chunkSource.chunkMap.runGenerationTasks();
-            long drainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-            mainLoop.managedBlock(() -> {
-                if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
-                    chunkSource.chunkMap.runGenerationTasks();
+        private void drainUntilDoneOrFatal(
+                ServerChunkCache chunkSource,
+                ChunkMapInvoker chunkMapInvoker,
+                java.util.function.BooleanSupplier done,
+                long timeoutNanos) {
+            long deadline = System.nanoTime() + timeoutNanos;
+            try {
+                mainLoop.managedBlock(() -> {
+                    if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
+                        chunkSource.chunkMap.runGenerationTasks();
+                    }
+                    return done.getAsBoolean() || System.nanoTime() >= deadline;
+                });
+            } catch (Throwable t) {
+                // ServerChunkCache.MainThreadExecutor.managedBlock calls MinecraftServer.throwIfFatalException().
+                // Log once and fall back to polling mainLoop tasks directly so shutdown cleanup still completes
+                // without escaping the stopServer() HEAD hook (N3).
+                AxisMundi.LOGGER.error("MainThreadExecutor.managedBlock threw during shutdown drain on {}; falling back to pollTask",
+                        level.dimension().location(), t);
+                while (!done.getAsBoolean() && System.nanoTime() < deadline) {
+                    if (!chunkMapInvoker.axismundi$pendingGenerationTasks().isEmpty()) {
+                        chunkSource.chunkMap.runGenerationTasks();
+                    }
+                    if (!mainLoop.pollTask()) {
+                        Thread.onSpinWait();
+                        try {
+                            Thread.sleep(1);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            break;
+                        }
+                    }
                 }
-                return !hasPendingGenerationClaims(chunkMapInvoker) || System.nanoTime() >= drainDeadline;
-            });
-            while (mainLoop.pollTask()) {
-                // Drain trailing mainLoop callbacks before vanilla stopServer() begins processUnloads.
-            }
-            if (hasPendingGenerationClaims(chunkMapInvoker)) {
-                AxisMundi.LOGGER.warn("Timed out draining generationRefCount claims on {} during shutdown",
-                        level.dimension().location());
             }
         }
 
