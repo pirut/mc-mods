@@ -35,7 +35,7 @@ import java.util.UUID;
 
 /** Every Brute and pack, saved with the world (data/bloodfeud.dat in the overworld's folder). */
 public final class FeudData extends SavedData {
-    private static final String NAME = "bloodfeud";
+    static final String NAME = "bloodfeud";
     /**
      * 2: settlements on the Earth are only recorded once their blocks were really written. 3: packs keep their strategic
      * state (character, feelings about packs and players, stores, plan, fame, founder) under "strategy"; packs saved

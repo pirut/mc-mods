@@ -29,16 +29,100 @@ final class BiomeTerrain implements Terrain {
     static final int RADIUS = 192, STEP = 64;
     private static final int MAX_CACHED = 4096;
 
+    /**
+     * What reading the ground has cost, for the test bridge ({@code /bloodfeud bridge perf}): how many reads were asked
+     * for and finished, the time spent in {@link #yields} on the calling (server) thread, the time the reads took where
+     * they ran, and how many of them ran on the server thread (should stay 0).
+     */
+    static final class Stats {
+        final java.util.concurrent.atomic.AtomicLong asked = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong done = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong callerNanos = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong callerMaxNanos = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong readNanos = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong readMaxNanos = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong readsOnCaller = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong failed = new java.util.concurrent.atomic.AtomicLong();
+        /** Calls into {@link #yields}, and those that held the caller 1 ms or more. */
+        final java.util.concurrent.atomic.AtomicLong calls = new java.util.concurrent.atomic.AtomicLong();
+        final java.util.concurrent.atomic.AtomicLong slowCalls = new java.util.concurrent.atomic.AtomicLong();
+        /** Of the slow calls: those during which the JVM collected garbage (the pause isn't this code's). */
+        final java.util.concurrent.atomic.AtomicLong slowCallsInGc = new java.util.concurrent.atomic.AtomicLong();
+        /** The most CPU time the caller's thread itself spent in one call (excludes JVM pauses). */
+        final java.util.concurrent.atomic.AtomicLong callerMaxCpuNanos = new java.util.concurrent.atomic.AtomicLong();
+
+        void reset() {
+            for (java.util.concurrent.atomic.AtomicLong a : new java.util.concurrent.atomic.AtomicLong[]{asked, done,
+                    callerNanos, callerMaxNanos, readNanos, readMaxNanos, readsOnCaller, failed, calls, slowCalls,
+                    slowCallsInGc, callerMaxCpuNanos}) a.set(0);
+        }
+    }
+
+    final Stats stats = new Stats();
     private final Function<String, ServerLevel> levels;
     private final Map<String, double[]> cache = new ConcurrentHashMap<>();
     private final Set<String> working = ConcurrentHashMap.newKeySet();
 
+    /**
+     * One reader thread for all of it, started when the first world loads. Measured on the test bridge (DECISIONS.md,
+     * D-23): with the shared pool, the first reads paid for starting the pool's threads on the server thread, and up to
+     * three readers at once took cores from the server thread on a small machine. One thread costs that once, at start.
+     */
+    private static final java.util.concurrent.ExecutorService READER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "Blood Feud terrain");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        return t;
+    });
+
     BiomeTerrain(Function<String, ServerLevel> levels) {
         this.levels = levels;
+        CompletableFuture.runAsync(() -> {
+        }, READER); // start the thread (and load what deciding needs) now, not in the first night
+    }
+
+    private static final java.lang.management.ThreadMXBean THREADS = java.lang.management.ManagementFactory.getThreadMXBean();
+
+    private static long gcCount() {
+        long n = 0;
+        for (java.lang.management.GarbageCollectorMXBean gc : java.lang.management.ManagementFactory.getGarbageCollectorMXBeans()) {
+            n += Math.max(0, gc.getCollectionCount());
+        }
+        return n;
     }
 
     @Override
     public double[] yields(String dimension, int x, int z) {
+        long gcBefore = gcCount();
+        long cpu = THREADS.isCurrentThreadCpuTimeSupported() ? THREADS.getCurrentThreadCpuTime() : 0;
+        long start = System.nanoTime();
+        try {
+            return lookUp(dimension, x, z);
+        } finally {
+            long spent = System.nanoTime() - start;
+            if (THREADS.isCurrentThreadCpuTimeSupported()) {
+                stats.callerMaxCpuNanos.accumulateAndGet(THREADS.getCurrentThreadCpuTime() - cpu, Math::max);
+            }
+            stats.callerNanos.addAndGet(spent);
+            stats.callerMaxNanos.accumulateAndGet(spent, Math::max);
+            stats.calls.incrementAndGet();
+            if (spent >= 1_000_000) {
+                stats.slowCalls.incrementAndGet();
+                if (gcCount() != gcBefore) stats.slowCallsInGc.incrementAndGet();
+            }
+        }
+    }
+
+    /** Forgets every reading (the test bridge uses it to make the ground be read again). */
+    void clear() {
+        cache.clear();
+    }
+
+    int pending() {
+        return working.size();
+    }
+
+    private double[] lookUp(String dimension, int x, int z) {
         String key = dimension + "@" + (x >> 4) + "," + (z >> 4);
         double[] got = cache.get(key);
         if (got != null) return got.clone();
@@ -53,11 +137,23 @@ final class BiomeTerrain implements Terrain {
         Climate.Sampler sampler = level.getChunkSource().randomState().sampler();
         int surface = level.getSeaLevel();
         int deep = level.getMinBuildHeight() < 0 ? Math.max(level.getMinBuildHeight() + 16, -40) : Integer.MIN_VALUE;
-        CompletableFuture.supplyAsync(() -> read(source, sampler, x, z, surface, deep)).whenComplete((yields, e) -> {
+        Thread caller = Thread.currentThread();
+        stats.asked.incrementAndGet();
+        CompletableFuture.supplyAsync(() -> {
+            long t0 = System.nanoTime();
+            if (Thread.currentThread() == caller) stats.readsOnCaller.incrementAndGet();
+            double[] y = read(source, sampler, x, z, surface, deep);
+            long took = System.nanoTime() - t0;
+            stats.readNanos.addAndGet(took);
+            stats.readMaxNanos.accumulateAndGet(took, Math::max);
+            return y;
+        }, READER).whenComplete((yields, e) -> {
+            if (e != null) stats.failed.incrementAndGet();
             if (e != null) BloodFeud.LOG.debug("Blood Feud: couldn't read the ground at {}: {}", key, e.toString());
             if (cache.size() > MAX_CACHED) cache.clear();
             cache.put(key, e == null ? yields : Terrain.AVERAGE.clone());
             working.remove(key);
+            stats.done.incrementAndGet();
         });
         return null;
     }

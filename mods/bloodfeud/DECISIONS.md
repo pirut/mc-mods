@@ -35,8 +35,8 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-21 | `strategy/StaleDecisionTest` | passa |
 | AC-22 | `strategy/TradeTest.groundShapesTrade` | passa (ver D-8) |
 | AC-23 | `strategy/TradeTest` | passa (ver D-16) |
-| AC-24 | — | já coberto pelo mod: `Pack.Works` grava o progresso das obras desde a beta.2 (D-15) |
-| AC-25 | `strategy/TerrainCacheTest` (lado do motor) | passa; o lado do jogo não foi medido num servidor (D-15) |
+| AC-24 | GameTest `FeudGameTests.worksSurviveLosingTheCrewAndARestart` (Fabric) e `tools/bridge` cenário `restart` | passa nos dois, incluindo um reinício real do servidor (D-25) |
+| AC-25 | `strategy/TerrainCacheTest` (motor) e `tools/bridge` cenário `terrain` (jogo) | passa nos dois (D-23) |
 | AC-26 | `strategy/ScalingTest` | o mesmo orçamento do AC-13 |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
@@ -106,7 +106,7 @@ original 0,092 (margem 0,053), camada ligada 0,269, sem softmax nem ruído 0,274
 o que separa os mundos são os dados dos próprios combates (`Feud.raid`), e escolhas deterministas (sempre a melhor
 opção) atacam mais e amplificam esses dados. Com 5 execuções a parte (ii) passava por 0,0005, ou seja, por acaso. (d)
 Manter a parte (ii) obrigava a mexer no combate (fora de âmbito) ou a escolher sementes que a fizessem passar, o que a
-cláusula proíbe. **Decisão em aberto para o utilizador:** aceitar a nova formulação ou redefinir a hipótese.
+cláusula proíbe. **Aceite pelo utilizador** (2026-11-29): a nova formulação é o contrato do AC-09.
 
 ### D-7 AC-06: a manutenção limita as povoações
 
@@ -187,7 +187,7 @@ Os papéis animados (mineiros, construtores a interromper) não foram feitos: pe
 mobs, e não há aqui um cliente de Minecraft para os ver. O AC-24 (o progresso sobrevive a interrupções e reinícios) já é
 cumprido pelas obras de povoação desde a beta.2 (`Pack.Works`, gravado). O lado do jogo do AC-25 (`BiomeTerrain`) não
 bloqueia a thread principal por construção (só junta referências no tick e amostra num `CompletableFuture`), mas não foi
-medido num servidor a correr. O A15 (o jogador interceta caravanas) continua aberto.
+medido num servidor a correr (medido depois, com a ponte de testes: D-23 e D-25). O A15 (o jogador interceta caravanas) continua aberto.
 
 ### D-16 Pactos quebrados (AC-23)
 
@@ -223,6 +223,102 @@ primeiras unidades contam mais), e o laboratório passou a simular os níveis de
 `SaveCompatTest` usa classes NBT do Minecraft. Só o classpath de teste do Fabric as tem, por isso vive em
 `fabric/src/test`. Os testes do motor ficam em `common/src/test` e correm nos dois loaders.
 
+## Ponte de testes no jogo (tools/bridge e GameTest)
+
+Tudo o que se segue correu num contentor de nuvem Ubuntu (4 CPUs, JDK 21), não numa máquina Guix (D-28).
+
+### D-21 Como a ponte fala com o servidor
+
+(a) O pedido era um script que arrancasse o servidor do Fabric, aceitasse o EULA só na pasta de teste e mandasse
+comandos "por RCON ou pela consola". (b) `tools/bridge/bridge.py`, só com a biblioteca padrão do Python, fala RCON. O
+servidor é uma configuração de execução própria do Loom, `runBridge`, na pasta `fabric/run-bridge/` (ignorada pelo git),
+com `-Dbloodfeud.bridge=true`. É só nessa pasta que o EULA é aceite e que o `server.properties` é escrito (modo offline,
+RCON numa porta própria, palavra-passe aleatória). (c) A RCON devolve a resposta de cada comando, coisa que a consola só
+dá misturada com o registo. Uma pasta própria não toca na `run-server/` que já se usa para jogar em desenvolvimento.
+`runServer` foi rejeitado por partilhar essa pasta. (d) Um processo Gradle por servidor (`--no-daemon`), para a
+paragem e o kill apanharem o processo certo.
+
+### D-22 Comandos `/bloodfeud bridge` e vigias
+
+(a) Num servidor sem jogadores, nenhum pack acorda (é preciso um jogador a 2000 blocos), e `/bloodfeud mind`, `rise` e
+`camp` exigem um jogador. (b) Há uma árvore de comandos `/bloodfeud bridge …` que só é registada quando a JVM arranca com
+`-Dbloodfeud.bridge=true`; um servidor normal nunca a tem. Os "vigias" (`watch x z`) entram na lista de posições de
+jogadores da noite; `pack` e `camp` criam packs e obras por coordenadas; `minds` mostra o que `/bloodfeud mind` mostraria
+para cada pack, e `sight watchers` usa o ponto de substituição de testes do `CampBuilder` (`Sight`) para que uma obra
+perto de um vigia conte como vista. As noites avançam com `/time add 24000` e não com `/time set`, para o relógio nunca
+andar para trás (o mod trata isso como um recuo). (c) Assim o motor e o `game/` correm como com um jogador, sem mexer no
+`feud/`. (d) O bot (Fase 3) seria um jogador verdadeiro, mas dá mais peças a manter para o que estas fases mediram (D-27).
+`/bloodfeud mind` pela consola responde "A player is required": está registado em `*-mind-from-console.txt`.
+
+### D-23 AC-25 no jogo: critério, medição e uma correção
+
+(a) O AC-25 diz que ler o terreno "nunca bloqueia o tick principal (medido)", mas não dá um limiar. (b) Contam-se, no
+`BiomeTerrain`, as leituras que correram na thread do servidor e o tempo de cada chamada a `yields` (relógio, CPU da
+própria thread e se houve GC durante a chamada). O critério passa se nenhuma leitura correr na thread do servidor e se no
+máximo uma chamada (a primeira da vida do servidor) a ocupar 1 ms ou mais, e nenhuma 50 ms. (c) Na primeira medição, 60
+packs a ler de uma vez deram 0 leituras na thread do servidor, mas 2 ou 3 chamadas lentas, até 8,6 ms, sem GC e com até
+2,2 ms de CPU. A causa era o pool comum do Java: a primeira submissão custava ~3,9 ms (arranque do pool), as seguintes
+~0,3 ms enquanto o pool criava threads, e três leitores ao mesmo tempo tiravam núcleos à thread do servidor numa máquina
+de 4 CPUs. Mudança no `game/` (não no motor): uma única thread de leitura dedicada, arrancada quando o primeiro mundo
+carrega. Depois disso, em três execuções seguidas: 1 chamada de 1,6 a 2,2 ms (a primeira) e as outras 119 somam 1 a 2
+ms; as 60 leituras custam 94 a 136 ms no total, todas fora da thread do servidor. (d) Exigir 0 chamadas acima de 1 ms
+falharia sempre por causa do aquecimento; aquecer a thread mais cedo só o desloca para o arranque.
+
+### D-24 O tempo de tick do jogo não inclui o mod
+
+(a) Ao medir, o tick máximo (50,7 ms) saiu menor do que a noite (64,9 ms). (b) No bytecode do 1.21.1 o
+`MinecraftServer.tickServer` grava o tempo do tick antes do `return`, e o fim de tick do Fabric (`END_SERVER_TICK`, onde
+o Pirut Lib chama o mod) corre depois. O tempo de tick do jogo, e por isso o `/tick query`, deixa de fora todo o trabalho
+do mod no fim do tick. A ponte soma o tempo registado pelo jogo e o do `Live.tick` do mod nesse tick. (c) Com a soma, o
+tick máximo bate certo com a noite (70,5 contra 69,4 ms). (d) Medir só com as ferramentas do jogo esconderia o custo do
+mod.
+
+### D-25 AC-24: obras vistas e fora de vista, e o reinício real
+
+(a) O AC-24 pede que o progresso de uma obra sobreviva a interrupções e a reinícios. Num servidor sem ninguém a ver, o
+`CampBuilder` constrói a obra "fora de vista" (até 400 passos por tick, sem equipa): um acampamento ficou pronto em menos
+de 90 s, mesmo com `campBlocksPerMinute=6`, e a meio dela não há nada para interromper. (b) Os dois testes põem a obra
+"à vista", com o ponto de substituição `Sight` do próprio `CampBuilder`. No GameTest, o subagente descobriu ainda que uma
+equipa só anda onde as entidades fazem tick: o vigia do teste força o carregamento de 5 × 5 chunks à volta do sítio. Os
+passos adiados só se põem quando ninguém está a ver (é de propósito), por isso os vigias desviam o olhar quando todos os
+passos à vista estão feitos. (c) GameTest (3 execuções seguidas a passar): a equipa chega ao passo 1312, perde 2
+construtores no 1317 de 1593; outra equipa leva a obra ao 1321; gravar, descartar e voltar a carregar deixa-a no 1321; a
+obra retoma ("picked up building its camp at 82%") e termina. Reinício real do processo (cenário `restart`): a obra
+estava no passo 532 de 1593 antes do `stop`, e no 532 depois do arranque; retomou e chegou a 1593/1593. Na primeira
+execução não acabou porque os vigias nunca desviavam o olhar (corrigido no cenário). Na execução corrigida: 532 antes e
+532 depois do reinício, e o acampamento ficou pronto 787 s depois (`builtTier=1`, sem `works`). Os vigias da ponte não
+carregam chunks, por isso aqui a obra avançou ao ritmo da equipa mas sem mobs (`placed=0` antes do `stop`): a perda da
+equipa só está coberta pelo GameTest. (d) Fazer a obra fora de vista mais lenta mudaria o comportamento do mod, que não estava em
+causa.
+
+### D-26 Outros resultados medidos no jogo (não são critérios)
+
+- **Custo da noite.** Com 60 packs acordados, a primeira noite custou 65 a 78 ms (acima de um tick de 50 ms) e as
+  seguintes 13 a 34 ms. O laboratório previa ~7 ms para 64 packs: no jogo a noite custa 2 a 10 vezes mais (a primeira
+  noite inclui o aquecimento do JIT).
+- **Ticks lentos fora da noite.** Na janela sem leituras de terreno e com a noite a custar 13 ms, houve ticks de 52 a 87
+  ms, com o mod a gastar no máximo 13 ms neles: o resto é trabalho do próprio jogo. Hipótese não verificada: carregar e
+  gerar chunks para as procuras de sítio de dezenas de packs ao mesmo tempo.
+- **Cenário base** (12 packs, 10 noites, mesma semente): com a estratégia ligada, 12 packs, 157 grunts, 11 Camps e 1
+  Outpost, 17 ataques, 16 pactos e 2 trocas; desligada, 13 packs, 89 grunts, 1 Camp, 8 Outposts e 4 Towns (sem custo de
+  materiais, sobem de nível depressa). O jogo usa `new Random()`, por isso estes números não se repetem entre execuções.
+- **Sítios para obras.** Em 6 pontos à volta do spawn da semente 20261129, só 3 tinham chão para um acampamento, e
+  nenhum tinha para uma Town (as procuras ficam à espera de vez e falham). Fica como dado, não como defeito.
+
+### D-27 Fase 3 (bot observador)
+
+Não foi feita. As fases 1 e 2 cobriram o que estava por medir (o AC-24, o AC-25 e o comportamento das noites no jogo)
+com vigias e o ponto `Sight`. O que um bot traria e a ponte não tem: um jogador verdadeiro, com a sua distância de
+simulação, encontros, patrulhas e a equipa a trabalhar à frente dele. Faz sentido quando se começar o trabalho visível
+(mineiros e construtores animados).
+
+### D-28 Ambiente
+
+O utilizador trabalha em Guix System, mas esta sessão corre num contentor de nuvem Ubuntu. `tools/bridge/bridge` usa
+`guix shell -m tools/bridge/manifest.scm` quando encontra o `guix` e o `python3` do sistema quando não. Aqui só o segundo
+caminho correu; o manifesto e o caminho Guix não foram testados. O servidor corre sem janela (`nogui`) e não precisa de
+bibliotecas gráficas.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -234,7 +330,7 @@ primeiras unidades contam mais), e o laboratório passou a simular os níveis de
 | A5 | Resolvido | Divergência = pares de packs em estados diferentes entre execuções (D-6) |
 | A6 | Resolvido | Lido `Live`, `FeudData`, `Screens`, `Ledger`, `FeudCommand`; a camada liga-se por `Live.configure` e `runNight` |
 | A7 | Em aberto | O README raiz diz LGPL-3.0-only salvo indicação; a pasta do mod não tem licença própria. Não é aconselhamento jurídico |
-| A8 | Em aberto | Fork ou pull request ao original: decisão do utilizador |
+| A8 | Resolvido | Pull request feito pelo utilizador |
 | A9 | Resolvido | O conhecimento cresce com o contacto (`Tie.lastNight`); estranhos são vistos com mais erro |
 | A10 | Resolvido | Local por omissão, thread própria com `strategyAsync`; remoto não feito (D-14) |
 | A11 | Em aberto | Painel web fora de âmbito |
@@ -242,4 +338,4 @@ primeiras unidades contam mais), e o laboratório passou a simular os níveis de
 | A13 | Resolvido | Economia abstrata substituída por recursos tipados (D-5) |
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
 | A15 | Em aberto | Intercetar caravanas: não feito |
-| A16 | Em aberto | A hipótese "o softmax e o ruído causam a divergência" foi falsificada (D-6) |
+| A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
