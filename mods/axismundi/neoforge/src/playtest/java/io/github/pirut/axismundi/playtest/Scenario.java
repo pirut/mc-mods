@@ -3,6 +3,7 @@ package io.github.pirut.axismundi.playtest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.pirut.axismundi.AxisBands;
+import io.github.pirut.axismundi.AxisHold;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.axismundi.dragon.AxisDragon;
 import io.github.pirut.chunks3.Cube;
@@ -260,11 +261,37 @@ final class Scenario extends Harness implements Runnable {
         report.meta("worldFolder", folder);
         type.result(dim.equals(AxisWorlds.WORLD_ID.toString()), "picked '" + chosen + "', loaded in " + (System.currentTimeMillis() - start) / 1000 + " s into " + dim);
 
-        // The player falls to the ground in creative; wait for it to land, then follow the client and server
-        // positions until they agree and the player stands clear of blocks (or 60 s pass).
-        long landed = waitFor("player on the ground", 120_000, () -> client(() -> mc.player.onGround()));
+        // From the first moment of the join to the landing, follow the player on the server every 250 ms: where it
+        // is, whether it is held (no gravity, invulnerable) and its health. The arrival is what lands it on the
+        // ground, so "landed" means arrived on the server and standing on the ground on the client.
+        List<Object[]> joinSamples = new ArrayList<>();
+        long joinT0 = System.currentTimeMillis();
+        long landed = waitFor("player on the ground", 120_000, () -> {
+            Object[] j = server(() -> {
+                ServerPlayer p = player();
+                return new Object[]{System.currentTimeMillis() - joinT0, p.position(), p.getBoundingBox(), AxisHold.isHeld(p),
+                        p.isNoGravity(), p.isInvulnerable(), p.getHealth(), p.getTags().contains(AxisWorlds.ARRIVED_TAG)};
+            });
+            joinSamples.add(j);
+            return Boolean.TRUE.equals(j[7]) && client(() -> mc.player.onGround());
+        });
         spawnCheck.put("landedMs", landed);
+        // Judge every sampled position against the terrain as it is loaded now, that the arrival has generated: the
+        // player must never have stood inside blocks, nor lost health, on the way down.
         List<String> timeline = new ArrayList<>();
+        int joinInside = 0;
+        float lowestHealth = 20.0F;
+        for (Object[] j : joinSamples) {
+            AABB box = (AABB) j[2];
+            boolean clear = server(() -> axis().noCollision(box));
+            if (!clear) joinInside++;
+            lowestHealth = Math.min(lowestHealth, (float) j[6]);
+            Vec3 jp = (Vec3) j[1];
+            timeline.add("join+" + String.format(Locale.ROOT, "%.2f", (long) j[0] / 1000.0) + "s server " + f(jp.x) + " " + f(jp.y) + " " + f(jp.z)
+                    + " clear=" + clear + (Boolean.TRUE.equals(j[3]) ? " held" : "") + (Boolean.TRUE.equals(j[4]) ? " noGravity" : "")
+                    + (Boolean.TRUE.equals(j[5]) ? " invulnerable" : "") + " health=" + j[6]);
+        }
+        spawnCheck.put("joinSamples", joinSamples.size()).put("insideBlocksBeforeLanding", joinInside).put("lowestHealthBeforeLanding", lowestHealth);
         long settledAt = -1, t0 = System.currentTimeMillis();
         int insideSamples = 0;
         for (int i = 0; i < 60; i++) {
@@ -301,10 +328,12 @@ final class Scenario extends Harness implements Runnable {
         spawn = BlockPos.containing(pos);
         report.meta("spawn", spawn.toShortString());
         boolean ok = "OVERWORLD".equals(facts.get("band")) && Boolean.TRUE.equals(facts.get("noCollision"))
-                && Boolean.TRUE.equals(facts.get("belowSolid")) && landed >= 0;
+                && Boolean.TRUE.equals(facts.get("belowSolid")) && landed >= 0 && joinInside == 0 && lowestHealth >= 20.0F;
         spawnCheck.put("render", waitRendered(RH, RV, STATION_TIMEOUT));
         around(spawnCheck, "1.1-spawn", 10, 0, 90, 180, 270);
         spawnCheck.result(ok, "spawned at " + facts.get("pos") + " (" + facts.get("band") + "), standing on " + facts.get("blockBelow")
+                + (joinInside > 0 ? "; the player was inside blocks in " + joinInside + " of " + joinSamples.size() + " samples between the join and the landing" : "; never inside blocks between the join and the landing (" + joinSamples.size() + " samples over " + landed / 1000 + " s)")
+                + (lowestHealth < 20.0F ? "; health dropped to " + lowestHealth + " on the way" : "")
                 + (insideSamples > 0 ? "; the server had the player inside blocks for " + insideSamples + " s after landing" : "")
                 + (settledAt < 0 ? "; client and server positions never agreed with the player clear of blocks within 60 s" : ""));
     }

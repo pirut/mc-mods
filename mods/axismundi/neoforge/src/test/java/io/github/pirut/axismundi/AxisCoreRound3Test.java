@@ -216,8 +216,8 @@ class AxisCoreRound3Test {
                     ServerPlayer sp = server.getPlayerList().respawn(tpUser, false, Entity.RemovalReason.KILLED);
                     sp.connection.player = sp;
                     assertTrue(AxisRespawn.hasActiveHandoff(sp), "Respawn must queue arriveWhenReady handoff");
-                    assertFalse(sp.isNoGravity(), "No custom NoGravity flag on respawn handoff");
-                    assertFalse(sp.isInvulnerable(), "No custom Invulnerable flag on respawn handoff");
+                    assertTrue(sp.isNoGravity() && sp.isInvulnerable() && AxisHold.isHeld(sp),
+                            "A waiting respawn handoff is held (no gravity, invulnerable) until its arrival lands it");
                     // Same-world /tp while arrival is still queued
                     sp.teleportTo(axis, tpX, tpY, tpZ, Set.of(), 0.0F, 0.0F);
                     return sp;
@@ -226,6 +226,8 @@ class AxisCoreRound3Test {
                 onServer(server, () -> {
                     assertFalse(AxisRespawn.hasActiveHandoff(tpRespawned),
                             "Y3: Same-world /tp must cancel pending respawn handoff");
+                    assertFalse(tpRespawned.isNoGravity() || tpRespawned.isInvulnerable() || AxisHold.isHeld(tpRespawned),
+                            "Y3: A cancelled handoff must release the hold flags, not leave the player floating or invulnerable");
                     assertEquals(tpX, tpRespawned.getX(), 1.0,
                             "Y3: Cancelled handoff must NOT pull /tp'd player back to spawn X");
                     assertEquals(tpZ, tpRespawned.getZ(), 1.0,

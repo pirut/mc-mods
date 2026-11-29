@@ -56,13 +56,16 @@ public final class AxisRespawn {
     public static final double PLAYER_HALF_WIDTH = 0.3;
     public static final double PLAYER_HEIGHT = 1.8;
 
-    /** Transient single-call handoff from {@code findRespawnPositionAndUseSpawnBlock} to {@code PlayerList.respawn} RETURN. */
+    /**
+     * Transient single-call handoff from {@code findRespawnPositionAndUseSpawnBlock} to {@code PlayerList.respawn} RETURN:
+     * {@code {spawnX, spawnZ}}, the respawn column to arrive at.
+     */
     private static final ThreadLocal<int[]> DEFERRED_RESPAWN_XZ = new ThreadLocal<>();
 
     /** Non-null only while {@code CubicEvents.arrive(level, cubes)} is executing on the server thread (F3). */
     private static final ThreadLocal<ServerLevel> IN_CUBIC_ARRIVE_LEVEL = new ThreadLocal<>();
 
-    /** Tracks active Axis respawn handoffs in {@code CubicEvents.ARRIVALS} for Y3/F2 cancellation (zero flags on player). */
+    /** Tracks active Axis respawn handoffs in {@code CubicEvents.ARRIVALS} for Y3/F2 cancellation. */
     private static final Map<ServerPlayer, RespawnHandoff> ACTIVE_HANDOFFS =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
@@ -158,7 +161,12 @@ public final class AxisRespawn {
         }
     }
 
+    /**
+     * Queues the unchanged {@link CubicEvents#arriveWhenReady} for a respawn that waits at the sky hold, and starts
+     * the {@linkplain AxisHold safe wait} (no gravity, invulnerable) that lasts until the arrival completes or is cancelled.
+     */
     private static void queueHandoff(ServerPlayer player, ServerLevel axis, int sx, int sz) {
+        AxisHold.begin(player);
         CommandSourceStack source = player.createCommandSourceStack();
         ACTIVE_HANDOFFS.put(player, new RespawnHandoff(axis, source, player.getX(), player.getZ()));
         CubicEvents.arriveWhenReady(source, player, sx, sz, null);
@@ -267,6 +275,8 @@ public final class AxisRespawn {
             if (isHandoffCancelled(player, handoff)) {
                 arrivals.remove(i);
                 ACTIVE_HANDOFFS.remove(player, handoff);
+                // The wait is over without an arrival (teleported away, died, left): nothing may keep the hold flags.
+                AxisHold.release(player);
             }
         }
     }
@@ -422,9 +432,10 @@ public final class AxisRespawn {
             return new DimensionTransition(axis, landing, Vec3.ZERO, yaw, 0.0F, missingRespawnBlock, postTransition);
         }
 
-        // N2 + X3 + Y3: Bounded loaded-only scan found no verified spot. Reuse the exact same
-        // holding position + unchanged CubicEvents.arriveWhenReady path as first login (zero player flags).
-        Vec3 holdPos = AxisWorlds.computeHoldingPosition(axis.getServer(), axis);
+        // N2 + X3 + Y3: Bounded loaded-only scan found no verified spot, so the real surface is not known yet. Reuse the
+        // exact same sky hold + unchanged CubicEvents.arriveWhenReady path as a first login: the player waits in clear air
+        // above the Overworld band (never inside blocks), held without gravity and invulnerable until the arrival lands them.
+        Vec3 holdPos = AxisWorlds.skyHoldPosition(axis, sx, sz);
         DEFERRED_RESPAWN_XZ.set(new int[]{sx, sz});
         DimensionTransition.PostDimensionTransition wrapped = postTransition.then(entity -> {
             if (entity instanceof ServerPlayer sp && sp.level() instanceof ServerLevel sl && AxisWorlds.isAxisWorld(sl)) {

@@ -528,6 +528,10 @@ class AxisPortalsIntegrationTest {
                     && (home.distanceToSqr(expectedSpawn) < 4.0 || onServerGet(server, () -> AxisRespawn.hasActiveHandoff(player.get()))),
                     "Second End exit must use AxisRespawn, got " + home);
             assertFalse(player.get().wonGame, "No second credits");
+            // The exit's one crossing (End to Overworld) is counted when the arrival lands the player in the Overworld band,
+            // after any wait in the sky hold; let it land before counting the digging crossings below.
+            waitUntil(server, () -> !AxisRespawn.hasActiveHandoff(player.get()), 120_000, "second End exit arrival");
+            tickServer(server, 3);
 
             // Sol round 1 S8: digging down and flying up cross bands too; the transitions count as the last full band.
             long firedBeforeDig = AxisBandTracker.fired();

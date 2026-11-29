@@ -306,8 +306,8 @@ class AxisCoreRound2Test {
                     respawned.connection.player = respawned;
                     assertTrue(AxisRespawn.hasActiveHandoff(respawned),
                             "N2+X3: Exhausted sync search must hand off to CubicEvents.arriveWhenReady (same path as first login)");
-                    assertFalse(respawned.isNoGravity(), "Y2/Y5: Deferred respawn must NOT set NoGravity");
-                    assertFalse(respawned.isInvulnerable(), "Y2/Y5: Deferred respawn must NOT set Invulnerable");
+                    assertTrue(respawned.isNoGravity() && respawned.isInvulnerable() && AxisHold.isHeld(respawned),
+                            "A waiting deferred respawn is held (no gravity, invulnerable) in clear sky until its arrival lands it");
                 });
             } finally {
                 onServer(server, () -> {

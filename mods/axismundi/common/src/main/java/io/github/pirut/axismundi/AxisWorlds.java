@@ -191,74 +191,101 @@ public final class AxisWorlds {
                 spawn.getX(), spawn.getZ());
     }
 
+    /** Y of the sky hold: just above the Overworld band, where the source terrain ends at {@code 319}. */
+    public static final int SKY_HOLD_Y = AxisBands.UPPER_TRANSITION_MIN_Y + 2;
+
+    /** Where a waiting player is put, and whether that spot is the airborne {@linkplain AxisHold safe wait}. */
+    record Hold(Vec3 pos, boolean sky) {}
+
     /**
-     * Computes the holding position for first-time login and deferred respawn (shared single path).
-     * When the cubes at {@code (spawnX, ground + 1, spawnZ)} are unloaded (normal cold login), returns
-     * {@code (spawnX + 0.5, ground + 1.0, spawnZ + 0.5)}. If already-loaded blocks obstruct that spot,
-     * steps up above the loaded obstruction (up to {@code UPPER_TRANSITION_MIN_Y + 2}) so holding never
-     * suffocates inside solid blocks.
+     * Computes where a first-time login (or a rejoin before the first arrival) waits for its landing. The real
+     * surface is used when it is already known: when {@link AxisRespawn#resolveSafeOverworldSpawn} verifies a
+     * landing in cubes that are already loaded (zero loads, bounded), the player is placed right there. Otherwise
+     * (the normal cold login) the surface Y is not known: {@link AxisGenerator#surfaceY} falls back to a coarse
+     * height estimate that can sit well inside the terrain, so the player waits in the sky hold instead.
      */
-    static Vec3 computeHoldingPosition(MinecraftServer server, ServerLevel axis) {
+    static Hold computeHold(ServerLevel axis) {
         BlockPos spawn = axis.getSharedSpawnPos();
-        int sx = spawn.getX();
-        int sz = spawn.getZ();
-        int ground = 64;
-        AxisGenerator gen = generator(server);
-        if (gen != null) {
-            ground = Math.max(gen.surfaceY(sx, sz), gen.waterY(sx, sz));
+        Vec3 landing = AxisRespawn.resolveSafeOverworldSpawn(axis, spawn.getX(), spawn.getZ());
+        if (landing != null) {
+            return new Hold(landing, false);
         }
-        double holdY = ground + 1.0;
-        if (CubicLevel.of(axis) instanceof ServerCubeWorld cubes && cubes.isLoaded(new BlockPos(sx, ground + 1, sz))) {
-            if (!AxisRespawn.isPlayerBoxClear(cubes, sx + 0.5, holdY, sz + 0.5)) {
-                int maxHoldY = AxisBands.UPPER_TRANSITION_MIN_Y + 2;
-                int y = ground + 2;
-                while (y < maxHoldY && cubes.isLoaded(new BlockPos(sx, y, sz))
-                        && !AxisRespawn.isPlayerBoxClear(cubes, sx + 0.5, y, sz + 0.5)) {
-                    y++;
-                }
-                holdY = y;
+        return new Hold(skyHoldPosition(axis, spawn.getX(), spawn.getZ()), true);
+    }
+
+    /**
+     * The sky hold above block column {@code (sx, sz)}: {@link #SKY_HOLD_Y}, above the whole Overworld band
+     * and under the first end-stone islet of the upper transition (which starts at {@code 336}), so nothing is
+     * generated there. If the cubes there are already loaded and something built obstructs the spot, it steps
+     * up past the obstruction, so the hold never suffocates inside blocks.
+     */
+    static Vec3 skyHoldPosition(ServerLevel axis, int sx, int sz) {
+        int y = SKY_HOLD_Y;
+        if (CubicLevel.of(axis) instanceof ServerCubeWorld cubes) {
+            int maxHoldY = AxisBands.UPPER_TRANSITION_MAX_Y - 3;
+            while (y < maxHoldY && cubes.isLoaded(new BlockPos(sx, y, sz))
+                    && !AxisRespawn.isPlayerBoxClear(cubes, sx + 0.5, y, sz + 0.5)) {
+                y++;
             }
         }
-        return new Vec3(sx + 0.5, holdY, sz + 0.5);
+        return new Vec3(sx + 0.5, y, sz + 0.5);
+    }
+
+    /** Whether a joining player still needs a safe wait and an arrival: new, never arrived, or left mid-wait. */
+    private static boolean needsHold(ServerPlayer player, boolean firstLogin) {
+        return firstLogin || !player.getTags().contains(ARRIVED_TAG) || AxisHold.isHeld(player);
     }
 
     /**
      * S5: Sets the first-login holding position in {@code axismundi:world} BEFORE {@code PlayerList.placeNewPlayer}
-     * logs the login coordinates and sends the initial {@code ClientboundPlayerPositionPacket}, so a real
-     * client's teleport acknowledgement confirms the holding Y instead of snapping back to Y=64.
+     * logs the login coordinates and sends the initial {@code ClientboundPlayerPositionPacket}, so the very first
+     * position the client is told is already safe (never inside blocks) and a real client's teleport
+     * acknowledgement confirms it. An airborne spot also starts the {@linkplain AxisHold safe wait}.
      */
     public static void prepareHoldingPosition(ServerPlayer player, boolean firstLogin) {
         MinecraftServer server = player.getServer();
         if (!isAxis(server)) return;
-        if (firstLogin || !player.getTags().contains(ARRIVED_TAG)) {
+        if (needsHold(player, firstLogin)) {
             ServerLevel axis = world(server);
             if (axis == null) return;
-            Vec3 hold = computeHoldingPosition(server, axis);
-            player.moveTo(hold.x, hold.y, hold.z, player.getYRot(), 0.0F);
+            Hold hold = computeHold(axis);
+            player.moveTo(hold.pos().x, hold.pos().y, hold.pos().z, player.getYRot(), 0.0F);
+            applyHold(player, hold);
+        }
+    }
+
+    private static void applyHold(ServerPlayer player, Hold hold) {
+        if (hold.sky()) {
+            AxisHold.begin(player);
+        } else {
+            // A hold saved with a player who left mid-wait is no longer needed when the real surface is known.
+            AxisHold.release(player);
         }
     }
 
     /**
      * Invoked at the end of {@code PlayerList.placeNewPlayer} when the server is running an Axis Mundi world.
-     * First-time players are already positioned at the holding Y in {@code axismundi:world} and are
+     * First-time players are already positioned at their hold in {@code axismundi:world} and are
      * queued onto {@link CubicEvents#arriveWhenReady} to land on solid Overworld-band ground.
      */
     public static void onPlayerJoined(ServerPlayer player, boolean firstLogin) {
         MinecraftServer server = player.getServer();
         if (!isAxis(server)) return;
-        if (firstLogin || !player.getTags().contains(ARRIVED_TAG)) {
+        if (needsHold(player, firstLogin)) {
             ServerLevel axis = world(server);
             if (axis == null) return;
             BlockPos spawn = axis.getSharedSpawnPos();
-            Vec3 hold = computeHoldingPosition(server, axis);
-            if (player.distanceToSqr(hold.x, hold.y, hold.z) > 0.01) {
+            Hold hold = computeHold(axis);
+            Vec3 pos = hold.pos();
+            if (player.distanceToSqr(pos.x, pos.y, pos.z) > 0.01) {
                 // S5 fallback: if invoked outside placeNewPlayer or moved before TAIL, sync through connection.
                 if (player.connection != null) {
-                    player.connection.teleport(hold.x, hold.y, hold.z, player.getYRot(), 0.0F);
+                    player.connection.teleport(pos.x, pos.y, pos.z, player.getYRot(), 0.0F);
                 } else {
-                    player.moveTo(hold.x, hold.y, hold.z, player.getYRot(), 0.0F);
+                    player.moveTo(pos.x, pos.y, pos.z, player.getYRot(), 0.0F);
                 }
             }
+            applyHold(player, hold);
             CubicEvents.arriveWhenReady(player.createCommandSourceStack(), player, spawn.getX(), spawn.getZ(), null);
         }
     }
@@ -421,6 +448,7 @@ public final class AxisWorlds {
     /** Callback from {@link Cubic#onArrival} when {@code arriveWhenReady} lands a player. */
     static void onCubicArrival(ServerPlayer player) {
         AxisRespawn.onCubicArrival(player);
+        AxisHold.release(player);
         if (isAxisWorld(player.level())) {
             player.addTag(ARRIVED_TAG);
         }
