@@ -31,7 +31,9 @@ here changes how a world made with 0.1.0-beta.3 is saved, and client and server 
   progress, and an interrupted shutdown keeps its edits. Pregeneration (Chunky) fails a column as the server stops
   rather than counting it done.
 - **Memory.** Near a full heap only a few heavy pieces of work run at once, a collection that leaves less than a
-  512 MB reserve counts as short, and caches give memory back on a thread of their own.
+  512 MB reserve counts as short, and caches give memory back on a thread of their own. `MemoryPressure` keeps that
+  512 MiB reserve (an eighth of the heap on heaps over 4 GB), so a 2 to 4 GB heap counts as tight much of the time and
+  runs with the limit on; give a big modpack more heap.
 - **Far terrain.** No gap where near cubes meet far terrain looking downhill, and no holes at cave entrances. Without a
   shader pack far terrain always draws in its own finer depth (no z-fighting through a spyglass); `FarRenderer.preciseDepth`
   is no longer read. Near cubes sort camera-relative far from the origin. Shader packs with neither Voxy nor Distant
@@ -47,6 +49,9 @@ here changes how a world made with 0.1.0-beta.3 is saved, and client and server 
   Sinytra Connector. ProtoManly's Weather, Cold Sweat, Homeostatic and Tough as Nails work with cubic heights, and take
   a generator's climate where it gives one (`CubeGenerator.latitude`, `climate`, `airTemperature`; a Web Mercator world
   has latitudes by default). Ragdollified, Bloody Bits, Wakes and Immersive Vehicles.
+- API note for stacked-world mods: end an arrival with `CubicEvents.cancelArrival(player)` (or let it land or give
+  up), never by removing it from the queue yourself. The engine now also releases an `arrival:` hold that has no
+  queued arrival, but only on the next tick of that world.
 - `/cubes status` counts chunk-ticket holds. Generation failures go to the performance log as near generation.
 - A list of the engine's developer flags, [`FLAGS.md`](FLAGS.md).
 

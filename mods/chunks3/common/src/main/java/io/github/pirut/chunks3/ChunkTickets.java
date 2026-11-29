@@ -324,7 +324,7 @@ public final class ChunkTickets {
         int out = full ? waiting.size() : 0;
         if (out != leftOut) {
             if (out > 0) host.tell(Component.literal("Chunks3: " + out + " chunk loaders here are past chunkLoaderCubeLimit (" + cap
-                    + " cubes, in earthplatform-common.toml) and keep only their vanilla chunk until earlier ones are removed or the limit is raised. "
+                    + " cubes, in config/chunks3-server.properties) and keep only their vanilla chunk until earlier ones are removed or the limit is raised. "
                     + cubeRefs.size() + " cubes are kept.").withStyle(ChatFormatting.GOLD));
             else if (leftOut > 0) host.tell(Component.literal("Chunks3: every chunk loader's area fits under chunkLoaderCubeLimit again.").withStyle(ChatFormatting.GREEN));
             leftOut = out;

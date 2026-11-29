@@ -463,7 +463,7 @@ public abstract class CubeWorld {
     public void blockEntityChanged(BlockPos pos) {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
         if (cube != null) cube.markModified();
-        carrierChanged(level.getChunkSource(), pos);
+        carrierChanged(level == null ? null : level.getChunkSource(), pos);
     }
 
     /** Marks the carrier chunk at a block unsaved, if it is loaded; never loads one. */

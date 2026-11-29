@@ -44,7 +44,7 @@ import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
  * been audited.
  */
 public final class CreateHeightMixins implements IMixinConfigPlugin {
-    private static final Logger LOG = LoggerFactory.getLogger("earthplatform/CreateHeights");
+    private static final Logger LOG = LoggerFactory.getLogger("chunks3/CreateHeights");
     static final String BRIDGE = "io/github/pirut/chunks3/compat/create/CreateHeights";
     private static final String HEIGHT = "net/minecraft/world/level/LevelHeightAccessor";
     private static final String MERGED = "Lorg/spongepowered/asm/mixin/transformer/meta/MixinMerged;";
