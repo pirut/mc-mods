@@ -32,12 +32,27 @@ PATHS = [
     ('minecraft/src/main/resources/assets/earthplatform/shaders/core/earthplatform_water.', 'mods/chunks3/common/src/main/resources/assets/chunks3/shaders/core/chunks3_water.'),
     ('geography/src/main/java/io/earthplatform/geography/globe/MemoryPressure.java', 'mods/chunks3/common/src/main/java/io/github/pirut/chunks3/util/MemoryPressure.java'),
     ('minecraft/src/test/java/io/earthplatform/geography/globe/MemoryPressureTest.java', 'mods/chunks3/common/src/test/java/io/github/pirut/chunks3/util/MemoryPressureTest.java'),
+    ('minecraft/src/test/java/io/earthplatform/geography/globe/MemoryPressureTestBridge.java', 'mods/chunks3/common/src/test/java/io/github/pirut/chunks3/util/MemoryPressureTestBridge.java'),
+    ('minecraft/src/main/resources/earthplatform.axiom.mixins.json', 'mods/chunks3/common/src/main/resources/chunks3.axiom.mixins.json'),
+    ('minecraft/src/main/resources/earthplatform.create.mixins.json', 'mods/chunks3/common/src/main/resources/chunks3.create.mixins.json'),
+    ('fabric/src/main/resources/earthplatform.axiom.mixins.json', 'mods/chunks3/fabric/src/main/resources/chunks3.axiom.mixins.json'),
+    ('minecraft/src/neoforge/resources/earthplatform.neoforge.mixins.json', 'mods/chunks3/neoforge/src/main/resources/chunks3.neoforge.mixins.json'),
+]
+# Files under Earth's own packages that the engine uses: mapped first, ahead of EARTH_ONLY.
+ENGINE_FILES = [
+    ('minecraft/src/main/java/io/earthplatform/minecraft/cubic/earth/ModdedBiomes.java', 'mods/chunks3/common/src/main/java/io/github/pirut/chunks3/gen/ModdedBiomes.java'),
+    ('minecraft/src/main/java/io/earthplatform/minecraft/cubic/compat/EarthTemperature.java', 'mods/chunks3/common/src/main/java/io/github/pirut/chunks3/compat/CubicTemperature.java'),
+    ('minecraft/src/main/java/io/earthplatform/minecraft/cubic/compat/EarthWeatherProfile.java', 'mods/chunks3/common/src/main/java/io/github/pirut/chunks3/compat/WeatherProfile.java'),
 ]
 # Earth's own parts of the engine package, and loader glue that only wires Earth's features.
 EARTH_ONLY = re.compile(r'/cubic/(earth|play|jet)/|/mixin/(CubicJet\w*|Earth\w*|CubicBoat|CubicCurrentMove|GliderTurn|CubicWaterTint)Mixin\.java$'
                         r'|/compat/(SableWind|CreateSkyCompat)\.java$|/mixin/compat/CreateSky\w*Mixin\.java$|/cubic/CubicSettings\.java$|EarthPlatform(NeoForge|Fabric|FabricClient)\.java$'
                         r'|NeoForgeBuildCheck\.java$|/neoforge/mixin/(ElytraFlight|GliderChunkLoad)Mixin\.java$'
-                        r'|/fabric/mixin/(ElytraWear|PresetEditor)Mixin\.java$|(FirstVisit|Cubic)Bench\.java$')
+                        r'|/fabric/mixin/(ElytraWear|PresetEditor)Mixin\.java$|(FirstVisit|Cubic)Bench\.java$'
+                        # Sun and seasons by longitude and latitude, the Earth's own advancements, Earth bug reports,
+                        # and tests of Earth's world settings.
+                        r'|/mixin/(CubicClientSkyTick|CubicDaylightDetector|CubicLocalTime|CubicSunBurn)Mixin\.java$'
+                        r'|/neoforge/(BugReport|PlaceTrigger)GameTests\.java$|/CubicSettings\w*Test\.java$')
 # Names saved in worlds and player data: kept as Earth Platform wrote them, so its worlds load unchanged.
 SAVED = ['"earthplatform.cubic_home"', '"earthplatform_cubic_portals"', '"earthplatform:twilight_return"', '"earthplatform:aether_return"']
 
@@ -48,7 +63,8 @@ def rename(text):
         token = '\0SAVED%d\0' % i
         kept[token] = name
         text = text.replace(name, token)
-    for old, new in [('io.earthplatform.minecraft.cubic', 'io.github.pirut.chunks3'),
+    for old, new in [('io.earthplatform.minecraft.cubic.earth.ModdedBiomes', 'io.github.pirut.chunks3.gen.ModdedBiomes'),
+                     ('io.earthplatform.minecraft.cubic', 'io.github.pirut.chunks3'),
                      ('io.earthplatform.minecraft.diagnostics', 'io.github.pirut.chunks3.diagnostics'),
                      ('io.earthplatform.minecraft.platform', 'io.github.pirut.chunks3.platform'),
                      ('io.earthplatform.minecraft.neoforge', 'io.github.pirut.chunks3.neoforge'),
@@ -62,6 +78,9 @@ def rename(text):
                      ('earthplatform$', 'chunks3$'), ('earthplatform.cubic.mixins.json', 'chunks3.mixins.json'),
                      ('"earthplatform.', '"chunks3.'), ('earthplatform_water', 'chunks3_water'), ('assets/earthplatform/', 'assets/chunks3/'), ('-Dearthplatform.', '-Dchunks3.')]:
         text = text.replace(old, new)
+    text = re.sub(r'earthplatform\.(\w+)\.mixins\.json', r'chunks3.\1.mixins.json', text)
+    text = re.sub(r'\bEarthTemperature\b', 'CubicTemperature', text)
+    text = re.sub(r'\bEarthWeatherProfile\b', 'WeatherProfile', text)
     # Earth's settings class: the engine's part of it is Chunks3's own config.
     text = text.replace('io.github.pirut.chunks3.play.EarthConfig', 'io.github.pirut.chunks3.config.Chunks3Config').replace('EarthConfig', 'Chunks3Config')
     for token, name in kept.items():
@@ -72,6 +91,9 @@ def rename(text):
 def map_path(path):
     if path == '/dev/null':
         return path
+    for old, new in ENGINE_FILES:
+        if path == old:
+            return new
     for old, new in PATHS:
         if path.startswith(old) and not EARTH_ONLY.search(path):
             return new + path[len(old):]
