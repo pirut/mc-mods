@@ -1,6 +1,8 @@
 package io.github.pirut.axismundi.mixin.client;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.mojang.blaze3d.shaders.FogShape;
+import com.mojang.blaze3d.systems.RenderSystem;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
 import io.github.pirut.axismundi.client.AxisClientLook;
@@ -20,7 +22,9 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.material.FogType;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Fog through the transitions: its colour moves toward the Nether's below and the End's above,
@@ -32,9 +36,11 @@ abstract class AxisFogMixin {
 
     /**
      * The open-air branch's biome fog sample. In a transition it is blended toward the same sample taken through
-     * the far layer's look (Nether or End {@code getBrightnessDependentFogColor}), which is exactly what that
-     * layer samples at its seam. Sunrise, sky and rain mixing then run on both sides alike, so the colour is
-     * continuous at Y -273 and Y 640.
+     * the far layer's look (Nether or End {@code getBrightnessDependentFogColor}) at the far layer's nearest height
+     * (see {@link AxisAtmosphere#farFogY}), which is exactly what that layer samples at its seam. Sampled at the
+     * camera's own height instead, the far colour came from the transition's own biomes, so the fog only reddened
+     * in the last few blocks above the Nether. Sunrise, sky and rain mixing then run on both sides alike, so the
+     * colour is continuous at Y -273 and Y 640.
      */
     @WrapOperation(method = "setupColor", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/util/CubicSampler;gaussianSampleVec3(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/util/CubicSampler$Vec3Fetcher;)Lnet/minecraft/world/phys/Vec3;"))
@@ -48,7 +54,8 @@ abstract class AxisFogMixin {
         if (far == null) return local;
         BiomeManager biomes = level.getBiomeManager();
         float brightness = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTick) * (float) (Math.PI * 2)) * 2.0F + 0.5F, 0.0F, 1.0F);
-        Vec3 farFog = original.call(quartPos, (CubicSampler.Vec3Fetcher) (x, qy, z) -> far.getBrightnessDependentFogColor(
+        Vec3 farQuart = new Vec3(quartPos.x, quartPos.y + (AxisAtmosphere.farFogY(y) - y) * 0.25, quartPos.z);
+        Vec3 farFog = original.call(farQuart, (CubicSampler.Vec3Fetcher) (x, qy, z) -> far.getBrightnessDependentFogColor(
                 Vec3.fromRGB24(biomes.getNoiseBiomeAtQuart(x, qy, z).value().getFogColor()), brightness));
         double[] c = AxisAtmosphere.fogBlend(new double[]{local.x, local.y, local.z}, new double[]{farFog.x, farFog.y, farFog.z}, y);
         return new Vec3(c[0], c[1], c[2]);
@@ -76,6 +83,28 @@ abstract class AxisFogMixin {
     private static float axismundi$fogEndByBand(float end, @Local(argsOnly = true) Camera camera,
             @Local(argsOnly = true, ordinal = 0) float renderDistance) {
         return openAir(camera) ? AxisAtmosphere.fogEnd(end, renderDistance, camera.getPosition().y) : end;
+    }
+
+    /**
+     * Switches terrain fog to spherical throughout the lower transition so the shape matches vanilla's Nether fog
+     * before reaching Y -273 and never pops on oblique sightlines across the seam.
+     */
+    @ModifyArg(method = "setupFog", at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/systems/RenderSystem;setShaderFogShape(Lcom/mojang/blaze3d/shaders/FogShape;)V"))
+    private static FogShape axismundi$fogShapeByBand(FogShape shape, @Local(argsOnly = true) Camera camera) {
+        return openAir(camera) && AxisAtmosphere.useSphericalFog(camera.getPosition().y) ? FogShape.SPHERE : shape;
+    }
+
+    /**
+     * Re-asserts spherical fog after NeoForge's {@code ClientHooks.onFogRender} hook (when a listener such as Chunks3
+     * cancels {@code ViewportEvent.RenderFog}, NeoForge writes {@code event.getFogShape()} back to {@code RenderSystem}).
+     */
+    @Inject(method = "setupFog", at = @At("TAIL"))
+    private static void axismundi$keepSphericalFogAtTail(Camera camera, FogRenderer.FogMode fogMode,
+            float renderDistance, boolean thickFog, float partialTick, CallbackInfo ci) {
+        if (openAir(camera) && AxisAtmosphere.useSphericalFog(camera.getPosition().y)) {
+            RenderSystem.setShaderFogShape(FogShape.SPHERE);
+        }
     }
 
     private static boolean openAir(Camera camera) {

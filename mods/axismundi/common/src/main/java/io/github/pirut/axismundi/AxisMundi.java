@@ -25,7 +25,8 @@ public final class AxisMundi {
                             AxisBands.SKY_MIN_Y,
                             AxisBands.SKY_MAX_Y,
                             AxisBands.SKY_TOP_MAX_Y))
-                    .spawnBands(AxisBands.SPAWN_BAND_BOUNDARIES);
+                    .spawnBands(AxisBands.SPAWN_BAND_BOUNDARIES)
+                    .verticalView(AxisView.INSTANCE);
             Cubic.onArrival(AxisWorlds::onCubicArrival);
         }
         LOGGER.info("Axis Mundi initialized on {}", loader);

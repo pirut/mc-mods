@@ -61,6 +61,7 @@
   ],
   "client": [
     "client.AxisClientLevelMixin",
+    "client.AxisCloudMixin",
     "client.AxisClientWeatherMixin",
     "client.AxisFogMixin",
     "client.AxisLightmapMixin",

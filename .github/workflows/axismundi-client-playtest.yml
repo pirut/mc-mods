@@ -7,6 +7,11 @@ name: Axis Mundi client play-test
 
 on:
   workflow_dispatch:
+    inputs:
+      sections:
+        description: Comma-separated play-test sections to run (empty runs them all)
+        required: false
+        default: ''
   pull_request:
     paths:
       - 'mods/axismundi/**'
@@ -23,7 +28,7 @@ permissions:
 jobs:
   neoforge:
     runs-on: ubuntu-24.04
-    timeout-minutes: 55
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,6 +57,11 @@ jobs:
             echo "clean: $jar"
           done
       - name: Play-test in the client
+        env:
+          # The Axis world's checklist, then the reference views in it and in a Default world of the same seed.
+          AXIS_PLAYTEST_BUDGET_MIN: '42'
+          AXIS_PLAYTEST_WALL_MIN: '60'
+          AXIS_PLAYTEST_SECTIONS: ${{ inputs.sections }}
         run: python3 mods/axismundi/neoforge/src/playtest/supervisor.py "${{ runner.temp }}/axis-playtest"
       - name: Upload screenshots, report and logs
         if: always()

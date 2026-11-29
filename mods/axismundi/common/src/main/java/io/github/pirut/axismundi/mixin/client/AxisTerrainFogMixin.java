@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.At;
 /**
  * Chunks3 sets the final terrain fog range on both loaders (after vanilla's and our setupFog hooks), pushing it
  * out to the far terrain. Through the lower transition and in the Nether layer that range closes in to vanilla's
- * Nether fog.
+ * Nether fog; through the top of the upper transition and in the End layer, to vanilla's End fog.
  */
 @Mixin(value = CubicClient.class, remap = false)
 abstract class AxisTerrainFogMixin {
