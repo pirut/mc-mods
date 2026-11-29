@@ -1,14 +1,40 @@
 # Chunks3
 
-Cubic chunks for Minecraft 1.21.1, on NeoForge and Fabric. Chunks3 is a library mod: another mod registers a
-dimension with it, and that dimension's blocks then live in 16-block cubes from Y -16,384 to 16,383 (32,768
-blocks of height), with vanilla gameplay working on top (mining, building, light, mobs, redstone, structures,
-portals) and a distant terrain renderer that draws to the horizon. It adds nothing to the game by itself.
+Cubic chunks for Minecraft 1.21.1, on NeoForge and Fabric. A dimension's blocks live in 16-block cubes from
+Y -16,384 to 16,383 (32,768 blocks of height), with vanilla gameplay working on top (mining, building, light, mobs,
+redstone, structures, portals) and a distant terrain renderer that draws to the horizon.
+
+## The Cubic world type
+
+Make a world, press **World Type** on the World tab until it says **Cubic**, and create it. The overworld is then
+cubic: vanilla's terrain, sea level and biomes at vanilla's heights, from the world's seed, but with no floor at
+Y -64. The rock, caves and ores go on down for thousands of blocks to a bedrock floor at Y -4,096. Vanilla's lava
+still fills the caves from Y -54 to -64, a few blocks of rock seal it from below, the caves under that are open,
+and lava lakes lie just above the bedrock. The Nether and the End are vanilla's. The far terrain draws the land
+out to the horizon (about 94 km at the default detail).
+
+- The ground's shape and the biomes are vanilla's for the seed. The cover (grass, sand, snow, trees, plants),
+  the caves and the ores are Chunks3's own, made to look vanilla, so a Cubic world is not block for block the
+  vanilla world of the same seed. Vanilla structures generate through the engine as in other cubic dimensions (none with Generate Structures
+  off).
+- `-Dchunks3.cubic.bedrockY=<y>` moves the bedrock floor (default -4096) for new ground; set it before making a
+  world and keep it, since ground made with another value will not match.
+- A Cubic world opened without Chunks3 is an empty world: its blocks live in Chunks3's cube files.
+- The world type only adopts dimensions no mod registered. A mod's own cubic dimension (`Cubic.register`) works
+  the same in a Cubic world as in any other.
+
+## Settings
+
+Mods > Chunks3 > Config (NeoForge), Mod Menu's config button (Fabric, with Mod Menu installed), or the Chunks3
+page in Sodium's Video Settings: the far terrain's distance (37 to 397 km, default 94 km) and sharpness, which
+apply at once while playing, a frame rate to hold, and the engine's switches. In a cubic world the distance and
+sharpness are on the pause menu too. Zoomed in (a spyglass, a zoom mod, a narrow field of view), the far terrain
+where you look sharpens down to single blocks. The settings are kept in `config/chunks3-client.properties`.
+
+## Using it from another mod
 
 It is the engine of [Earth Platform](https://github.com/pirut/earth-platform), split out so other mods can build
-on it. It is early: the API below can still change between alpha versions.
-
-## Using it
+on it. It is early: the API below can still change between beta versions.
 
 1. Depend on it: the `chunks3` jar for your loader on your build's classpath, and a dependency on `chunks3` in
    your `neoforge.mods.toml` or `fabric.mod.json` (or bundle it jar-in-jar).
@@ -27,19 +53,32 @@ never released.
 A generator implements `io.github.pirut.chunks3.gen.CubeGenerator`. The required part is small: `id`, `generate`
 (one 16³ cube), `surfaceY`, `farColumn` (the distant terrain at a level of detail) and `seaLevel`. Everything
 else (structures, biome lookup, data prefetching, landing spots, the far renderer's map scale) has a default.
+A generator whose data is slow to come throws `CubePending` rather than block a worker, and fetches ahead in
+`prepareAround`.
 `gen.SurfaceGenerator` and `gen.HighlandsGenerator` show a complete heightmap world with caves, ores, trees and
-vanilla structures.
+vanilla structures; `gen.OverworldGenerator` (the Cubic world type's) reads vanilla's own terrain noise and biomes.
 
 The rest of the API:
 
 | Call | What it does |
 | --- | --- |
-| `Cubic.register(key, generators)` | Makes a dimension cubic. The first one registered is the "home" that vanilla's Nether and End portals lead back to |
+| `Cubic.register(key, generators)` | Makes a dimension cubic. The first one registered is the "home" that vanilla's Nether and End portals lead back to (a Cubic world's overworld when none is) |
+| `Cubic.CUBIC_TYPE`, `Cubic.adopt(...)` | Any dimension of type `chunks3:cubic` that no mod registered is cubic, made by `gen.OverworldGenerator`, for as long as its world is played. A registered dimension is never adopted or dropped, and keeps its options |
 | `CubicDimension.cloudHeight(...)` | Where shader packs' clouds float in that dimension |
 | `Cubic.addTransit(test)` | Entities passing far above the terrain (a glider on a jet stream, a fast boat) get no generated cubes loaded around them; above `Cubic.CLEAR_SKY` they still get what players built |
 | `Cubic.onArrival(listener)` | Told when a player sent with `CubicEvents.arriveWhenReady` has landed |
 | `CubicLevel.of(level)` | The level's `CubeWorld` (null for vanilla levels): read and write blocks and light; on the server a `ServerCubeWorld`, with `loadAround` to make the cubes about a spot now |
 | `CubicEvents.arriveWhenReady(...)` | Moves a player to a column once its cubes are made, landing on the ground |
+| `CubicDimension.skylight(...)`, `spawnBands(...)` | For a world stacked from bands: skylight only within a band of heights, and natural spawning sampled per band |
+| `CubeWorld.heightTop(type, x, z, minY, maxY)` | A heightmap query within one band |
+| `ServerCubeWorld.lease(...)` | Readies cubes on the workers and holds them loaded until released (`CubeLease`) |
+| `CubeGenerator.generate(..., CubeExtras)` | Scheduled ticks and post-processing a fresh cube owes the world, applied once; `DUMMY` block entities |
+| `ServerCubeWorld.serverExecutor()` | Server-thread work a generator may wait on, run even while `loadNow` waits |
+| `gen.CubePending` | Thrown from `generate` with a future when the cube's data is on its way: the cube is parked off the workers and made again once the future completes, with no failure, log or fixed wait |
+| `ServerCubeWorld.generateFresh(keys)` | Cubes as the generator makes them unvisited, neither loaded nor saved (WorldEdit's `//regen` uses it), waiting out pending data |
+| `CubeGenerator.prepareAround(PlayerMotion)` | Called on the server thread every `prepareAroundTicks()` ticks for each player, with their cube, velocity, look and the reach cubes are made in, so data can be fetched ahead of them in 3D. Must not block; costs nothing when left out |
+| `CubeGenerator.missingData(...)` | Failures it claims are retried sooner (5 s doubling to 60 s) than other failures (30 s to 5 min) |
+| `portal.CubicPortals`, `portal.PortalIndex` | The cubic world's portal blocks, frames and reciprocal frame links |
 | `util.DataWaits` | A generator that downloads its data marks the waits, so the far workers start other columns meanwhile |
 | `/cubes enter`, `leave`, `where`, `status`, `light`, `find`, `locate`, `structures` | Debug commands |
 
@@ -74,7 +113,8 @@ NeoForge project as NeoForge unit tests, so the mixins they check are applied.
 Until Earth Platform depends on this library, its engine keeps changing in Earth's tree.
 `tools/port_from_earth.py` turns the engine part of an Earth commit range into a patch here (renamed, Earth-only
 files left out) and applies it; hunks that no longer fit are left in `.rej` files. 0.1.0-alpha.1 was made from
-Earth Platform build 69 (`59fdd45`). [`MIGRATING-EARTH.md`](MIGRATING-EARTH.md) lists what Earth needs to do to
+Earth Platform build 69 (`59fdd45`); the engine now follows Earth up to build 74 (`4e639cc5`), so the next port
+starts there. [`MIGRATING-EARTH.md`](MIGRATING-EARTH.md) lists what Earth needs to do to
 switch over.
 
 ## License

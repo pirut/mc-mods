@@ -1,0 +1,30 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+repositories {
+    // WorldEdit's API, for compiling the WorldEdit 7.3.8 mixins only. It is not bundled.
+    maven {
+        url = 'https://maven.enginehub.org/repo/'
+        content { includeGroup 'com.sk89q.worldedit' }
+    }
+}
+
+dependencies {
+    compileOnly('com.sk89q.worldedit:worldedit-core:7.3.8') { transitive = false }
+
+    // Plain-JVM unit tests for the Minecraft-free helpers and the pins resource (no game launch).
+    testImplementation 'org.slf4j:slf4j-api:2.0.9'
+    testImplementation 'com.google.code.gson:gson:2.11.0'
+    testRuntimeOnly 'org.slf4j:slf4j-nop:2.0.9'
+}
+
+tasks.named('test', Test) {
+    testLogging { events 'passed', 'failed', 'skipped'; exceptionFormat 'full' }
+}
+
+tasks.named('jar', Jar) {
+    // Reproducible archive timestamps and order.
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
