@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.pirut.axismundi.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ServerChunkCacheAccessor",
+    "ChunkMapInvoker",
+    "AxisChunkMapMixin",
+    "AxisCubicEventsMixin",
+    "MinecraftServerMixin",
+    "AxisPlayerListMixin",
+    "AxisServerPlayerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

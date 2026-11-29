@@ -1,0 +1,36 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+evaluationDependsOn(':chunks3:neoforge')
+def chunks3Project = project(':chunks3:neoforge')
+
+dependencies {
+    implementation chunks3Project
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}
+
+neoForge {
+    mods {
+        chunks3 { sourceSet chunks3Project.sourceSets.main }
+    }
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+        loadedMods = [mods."${mod_id}", mods.chunks3]
+    }
+}
+
+tasks.named('test', Test) {
+    maxHeapSize = '2G'
+    testLogging {
+        exceptionFormat = 'full'
+        showCauses = true
+        showStackTraces = true
+    }
+    onOutput { descriptor, event ->
+        if (event.message.contains('[AxisStream') || event.message.contains('[AxisCore') || event.message.contains('/ERROR]')) {
+            logger.lifecycle(event.message.trim())
+        }
+    }
+}
