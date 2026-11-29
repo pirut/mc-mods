@@ -308,7 +308,7 @@ final class ZoomPatch {
      * lock and enqueues a 0-byte failure marker so the render thread cancels the build cleanly and retries later.
      */
     boolean publish(Meshed item) {
-        long bytes = !item.failed && item.built != null ? meshBytes(item.built) : 0L;
+        long queuedBytes = !item.failed && item.built != null ? nativeBytes(item.built) : 0L;
         boolean accepted = false;
         boolean keepBuilt = false;
         synchronized (queueLock) {
@@ -316,8 +316,8 @@ final class ZoomPatch {
                 if (item.failed || item.built == null) {
                     meshed.add(new Meshed(item.column, item.revision, item.cubeY, null, true, 0L));
                     accepted = true;
-                } else if (memory.reserveQueued(bytes)) {
-                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, item.built, false, bytes));
+                } else if (memory.reserveQueued(queuedBytes)) {
+                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, item.built, false, queuedBytes));
                     accepted = true;
                     keepBuilt = true;
                 } else {
@@ -352,16 +352,10 @@ final class ZoomPatch {
     // Uploading and drawing --------------------------------------------------------------------------
 
     /** Total GPU bytes a built cube will hold: every layer's vertex buffer plus its index buffer, if sorted. */
-    static long meshBytes(CubeMesher.Built built) {
-        long bytes = 0;
-        for (CubeMesher.Layer layer : built.layers()) {
-            var vertices = layer.mesh().vertexBuffer();
-            if (vertices != null) bytes += vertices.remaining();
-            var indices = layer.mesh().indexBuffer();
-            if (indices != null) bytes += indices.remaining();
-        }
-        return bytes;
-    }
+    static long meshBytes(CubeMesher.Built built) { return built.gpuBytes(); }
+
+    /** Total retained CPU native allocation bytes across a built cube's {@link com.mojang.blaze3d.vertex.ByteBufferBuilder}s. */
+    static long nativeBytes(CubeMesher.Built built) { return built.nativeBytes(); }
 
     /** Uploads one layer to a new GPU buffer, closing its mesh or buffer if anything throws. */
     private static CubeBuffer uploadLayer(CubeMesher.Layer layer) {

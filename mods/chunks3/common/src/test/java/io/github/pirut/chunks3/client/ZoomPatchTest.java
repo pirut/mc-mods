@@ -23,7 +23,8 @@ class ZoomPatchTest {
     /** Tracks close() calls on a ByteBufferBuilder without leaking native memory. */
     private static final class TrackedMemory extends ByteBufferBuilder {
         int closes;
-        TrackedMemory() { super(4096); }
+        TrackedMemory() { this(4096); }
+        TrackedMemory(int initialCapacity) { super(initialCapacity); }
         @Override public void close() {
             closes++;
             super.close();
@@ -73,9 +74,10 @@ class ZoomPatchTest {
         ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(16 << 20));
         CubeMesher.Layer layer = sampleLayer(0, false);
         CubeMesher.Built built = new CubeMesher.Built(0L, 0, List.of(layer), new byte[0], 0L);
-        long bytes = ZoomPatch.meshBytes(built);
+        long bytes = ZoomPatch.nativeBytes(built);
+        assertTrue(bytes >= ZoomPatch.meshBytes(built));
         assertTrue(patch.publish(new ZoomPatch.Meshed(CubeKey.column(5, 5), 99L, 4, built, false)));
-        assertEquals(bytes, patch.memory().queued(), "queued native bytes charged until freed");
+        assertEquals(bytes, patch.memory().queued(), "queued native capacity charged until freed");
         // Revision 99 does not stand in the store -> upload() drops and frees it without allocating CubeBuffers.
         patch.upload();
         assertEquals(0, patch.queuedMeshes());
@@ -269,9 +271,10 @@ class ZoomPatchTest {
         CubeMesher.Built b1 = new CubeMesher.Built(0L, 0, List.of(l1), new byte[0], 0L);
         CubeMesher.Layer l2 = sampleLayer(0, heavyQuads);
         CubeMesher.Built b2 = new CubeMesher.Built(0L, 0, List.of(l2), new byte[0], 0L);
-        long b1Bytes = ZoomPatch.meshBytes(b1);
-        long b2Bytes = ZoomPatch.meshBytes(b2);
+        long b1Bytes = ZoomPatch.nativeBytes(b1);
+        long b2Bytes = ZoomPatch.nativeBytes(b2);
         assertEquals(b1Bytes, b2Bytes);
+        assertTrue(b1Bytes > ZoomPatch.meshBytes(b1), "retained ByteBufferBuilder capacity exceeds vertex payload");
 
         // Budget fits wantReserve and fits reserve2 + b1Bytes, but NOT reserve2 + b1Bytes + b2Bytes.
         long budget = reserve2 + b1Bytes + b2Bytes - 1;
@@ -336,7 +339,7 @@ class ZoomPatchTest {
         // Publish a heavy ~512 KiB mesh for col1; total stays <= budget.
         CubeMesher.Layer heavy = sampleLayer(0, 4096); // 4096 * 128 = 524_288 bytes
         CubeMesher.Built built = new CubeMesher.Built(0L, 0, List.of(heavy), new byte[0], 0L);
-        long queuedBytes = ZoomPatch.meshBytes(built);
+        long queuedBytes = ZoomPatch.nativeBytes(built);
         assertTrue(queuedBytes > 400_000L);
         assertTrue(patch.publish(new ZoomPatch.Meshed(col1, ask1.revision(), 4, built, false)));
         assertEquals(queuedBytes, patch.memory().queued());
@@ -378,5 +381,82 @@ class ZoomPatchTest {
         assertEquals(3500, memory.used());
         assertEquals(0, memory.reserved());
         assertEquals(0, memory.queued());
+    }
+
+    private static CubeMesher.Layer sampleLayerWithCapacity(int index, int initialCapacity) {
+        TrackedMemory memory = new TrackedMemory(initialCapacity);
+        BufferBuilder builder = new BufferBuilder(memory, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+        emitQuad(builder);
+        MeshData mesh = builder.buildOrThrow();
+        return new CubeMesher.Layer(index, mesh, memory);
+    }
+
+    @Test void publishRejectsSmallPayloadWithLargeBackingCapacityNearCapAndCommitsGpuBytes() {
+        int backingCapacity = 2 << 20; // 2 MiB native allocation backing a single 128-byte quad
+        CubeMesher.Layer overLayer = sampleLayerWithCapacity(0, backingCapacity);
+        CubeMesher.Built overBuilt = new CubeMesher.Built(0L, 0, List.of(overLayer), new byte[0], 0L);
+        long gpuBytes = ZoomPatch.meshBytes(overBuilt);
+        long nativeBytes = ZoomPatch.nativeBytes(overBuilt);
+        assertEquals(128L, gpuBytes, "single BLOCK quad payload is 4 * 32 = 128 bytes");
+        assertEquals((long) backingCapacity, nativeBytes, "retained native capacity reflects full ByteBufferBuilder allocation");
+
+        ZoomPatch probePatch = new ZoomPatch(null, new ZoomMemory(64L << 20));
+        long wantReserve = probePatch.store().estimate(12);
+        long reserve1 = probePatch.store().estimate(1);
+        probePatch.close();
+
+        // Near the cap: payload (128 B) would easily fit, but retained 2 MiB backing capacity exceeds budget.
+        long nearCapBudget = Math.max(wantReserve, reserve1 + gpuBytes + 64_000L);
+        assertTrue(reserve1 + nativeBytes > nearCapBudget, "retained native allocation must exceed near-cap budget");
+
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(nearCapBudget));
+        long col = CubeKey.column(7, 7);
+        ZoomTileStore.Ask ask = patch.store().want(new LongArrayList(new long[] {col}), 0).get(0);
+        assertTrue(patch.store().sourced(col, ask.revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+        assertFalse(patch.publish(new ZoomPatch.Meshed(col, ask.revision(), 4, overBuilt, false)),
+                "publication must reject when retained ByteBufferBuilder capacity exceeds budget");
+        assertEquals(1, closes(overLayer), "rejected large-capacity Built freed immediately");
+        assertEquals(0L, patch.memory().queued(), "rejected Built leaves zero queued bytes");
+        patch.upload();
+        assertEquals(0L, patch.memory().queued());
+        assertEquals(0L, patch.memory().reserved());
+        assertEquals(0L, patch.memory().used());
+        assertEquals(ZoomTileData.Status.FAILED, patch.store().tile(col).outcome);
+        patch.close();
+
+        // Within cap: publication charges full 2 MiB retained native capacity, and close() frees & releases exact capacity.
+        long roomyBudget = Math.max(wantReserve, reserve1 + nativeBytes);
+        ZoomPatch patch2 = new ZoomPatch(null, new ZoomMemory(roomyBudget));
+        long col2 = CubeKey.column(8, 8);
+        ZoomTileStore.Ask ask2 = patch2.store().want(new LongArrayList(new long[] {col2}), 0).get(0);
+        assertTrue(patch2.store().sourced(col2, ask2.revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+
+        CubeMesher.Layer fitLayer = sampleLayerWithCapacity(0, backingCapacity);
+        CubeMesher.Built fitBuilt = new CubeMesher.Built(0L, 0, List.of(fitLayer), new byte[0], 0L);
+        assertTrue(patch2.publish(new ZoomPatch.Meshed(col2, ask2.revision(), 4, fitBuilt, false)));
+        assertEquals(nativeBytes, patch2.memory().queued(), "queued memory charges full backing native capacity");
+        assertTrue(patch2.memory().total() <= roomyBudget);
+        patch2.close();
+        assertEquals(0L, patch2.memory().queued(), "close releases exact queued backing capacity with zero drift");
+        assertEquals(1, closes(fitLayer));
+
+        // Upload handoff within cap: full 2 MiB queued capacity is released atomically while only the 128-byte GPU payload
+        // remains charged to used().
+        ZoomMemory uploadMem = new ZoomMemory(roomyBudget);
+        ZoomTileStore<String> uploadStore = new ZoomTileStore<>(uploadMem, m -> {}, 12, 12, 4096, 8192, 64);
+        long col3 = CubeKey.column(9, 9);
+        ZoomTileStore.Ask ask3 = uploadStore.want(new LongArrayList(new long[] {col3}), 0).get(0);
+        assertTrue(uploadStore.sourced(col3, ask3.revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+        CubeMesher.Layer uploadLayer = sampleLayerWithCapacity(0, backingCapacity);
+        CubeMesher.Built uploadBuilt = new CubeMesher.Built(0L, 0, List.of(uploadLayer), new byte[0], 0L);
+        assertTrue(uploadMem.reserveQueued(ZoomPatch.nativeBytes(uploadBuilt)));
+        assertEquals(nativeBytes, uploadMem.queued());
+        assertTrue(uploadStore.admit(col3, ask3.revision(), 4, gpuBytes, nativeBytes, 1));
+        uploadBuilt.free();
+        assertTrue(uploadStore.meshed(col3, ask3.revision(), 4, "uploaded", gpuBytes, nativeBytes, 1));
+        assertEquals(0L, uploadMem.queued(), "full queued backing capacity released on commit");
+        assertEquals(0L, uploadMem.reserved(), "tile reservation released on commit");
+        assertEquals(gpuBytes, uploadMem.used(), "only actual GPU payload bytes remain charged after upload");
+        assertEquals(1, closes(uploadLayer));
     }
 }

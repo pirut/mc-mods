@@ -11,6 +11,7 @@ import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeLight;
 import io.github.pirut.chunks3.CubeWorld;
+import java.lang.reflect.Field;
 import io.github.pirut.chunks3.Timings;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
@@ -65,9 +66,73 @@ final class CubeMesher {
                     @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
                     Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {}
 
-    record Layer(int index, MeshData mesh, ByteBufferBuilder memory) {}
+    private static final @Nullable Field BYTE_BUFFER_BUILDER_CAPACITY = byteBufferBuilderCapacityField();
+
+    private static @Nullable Field byteBufferBuilderCapacityField() {
+        try {
+            Field field = ByteBufferBuilder.class.getDeclaredField("capacity");
+            field.setAccessible(true);
+            return field;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /** Native allocation capacity currently retained by a {@link ByteBufferBuilder} until {@link ByteBufferBuilder#close()}. */
+    static long nativeCapacity(ByteBufferBuilder memory) {
+        if (memory instanceof NativeCapacity cap) return Math.max(0L, cap.chunks3$capacity());
+        if (BYTE_BUFFER_BUILDER_CAPACITY != null) {
+            try {
+                return Math.max(0L, BYTE_BUFFER_BUILDER_CAPACITY.getInt(memory));
+            } catch (IllegalAccessException ignored) {}
+        }
+        return 0L;
+    }
+
+    /** GPU payload bytes a single {@link MeshData} holds: its vertex buffer plus its index buffer, if sorted. */
+    static long gpuBytes(@Nullable MeshData mesh) {
+        if (mesh == null) return 0L;
+        long bytes = 0;
+        var vertices = mesh.vertexBuffer();
+        if (vertices != null) bytes += vertices.remaining();
+        var indices = mesh.indexBuffer();
+        if (indices != null) bytes += indices.remaining();
+        return bytes;
+    }
+
+    /**
+     * One rendered layer and its backing {@link ByteBufferBuilder}. {@code nativeBytes} captures the builder's full
+     * retained native allocation capacity at layer creation (always {@code >= gpuBytes()}), which stays allocated in
+     * native memory until {@code memory.close()} runs.
+     */
+    record Layer(int index, MeshData mesh, ByteBufferBuilder memory, long nativeBytes) {
+        Layer {
+            nativeBytes = Math.max(CubeMesher.gpuBytes(mesh), nativeBytes);
+        }
+
+        Layer(int index, MeshData mesh, ByteBufferBuilder memory) {
+            this(index, mesh, memory, Math.max(CubeMesher.gpuBytes(mesh), nativeCapacity(memory)));
+        }
+
+        long gpuBytes() { return CubeMesher.gpuBytes(mesh); }
+    }
+
     /** {@code visibility}: which faces the cube's air joins ({@link CubeCaves#of}). */
     record Built(long key, int version, List<Layer> layers, byte[] light, long visibility) {
+        /** Total GPU payload bytes (vertex + sorted index buffers) across all layers. */
+        long gpuBytes() {
+            long bytes = 0;
+            for (Layer layer : layers) bytes += layer.gpuBytes();
+            return bytes;
+        }
+
+        /** Total retained CPU native allocation bytes across all layers' {@link ByteBufferBuilder}s. */
+        long nativeBytes() {
+            long bytes = 0;
+            for (Layer layer : layers) bytes += layer.nativeBytes();
+            return bytes;
+        }
+
         void free() { for (Layer layer : layers) { layer.mesh.close(); layer.memory.close(); } }
     }
 
@@ -126,11 +191,7 @@ final class CubeMesher {
         Work work = WORK.get();
         Built built = build(s, work, FLAGS);
         try {
-            if (CHECK_MESH) {
-                Built plain = build(s, work, PLAIN);
-                try { check(s, work, built, plain); }
-                finally { plain.free(); }
-            }
+            if (CHECK_MESH) check(s, work, built, build(s, work, PLAIN));
             // Last, once the translucent quads are sorted and the check has compared the meshes as built.
             if (CubeRegions.ON) for (Layer layer : built.layers) CubeRegions.shift(layer.mesh, s.cx, s.cy, s.cz);
             return built;
@@ -216,8 +277,11 @@ final class CubeMesher {
                 String[] names = {"skipBuried", "reusePose", "plainRandom", "fastLight", "skipInterior"};
                 for (int i = 0; i < alone.length; i++) {
                     Built one = build(s, work, alone[i]);
-                    if (differ(one, plain, false) != null) culprits.append(' ').append(names[i]);
-                    one.free();
+                    try {
+                        if (differ(one, plain, false) != null) culprits.append(' ').append(names[i]);
+                    } finally {
+                        one.free();
+                    }
                 }
                 Cubic.LOGGER.warn("Cube mesh check: cube {} differs from the plain mesh in its {}, with{} alone ({} of {} differ)",
                         CubeKey.toString(built.key), differ, culprits, DIFFERENT.incrementAndGet(), checked);
