@@ -9,8 +9,20 @@ library changed those lines (its loader wiring, for one), are left in .rej files
     python3 mods/chunks3/tools/port_from_earth.py ../earth-platform 59fdd45..main
 
 Run it from the root of mc-mods with a clean work tree. Chunks3 0.1.0-alpha.1 was made from Earth
-Platform at 59fdd45 (build 69), so the first port starts there; afterwards start from the last Earth
-commit ported (write it in the commit message).
+Platform at 59fdd45 (build 69). Ports since: 59fdd45..4e639cc5 (build 74), then 4e639cc5..9960621f
+(build 87 and #335). The last Earth commit ported is 9960621f, so the next port starts there:
+
+    python3 mods/chunks3/tools/port_from_earth.py ../earth-platform 9960621f..origin/main
+
+Write the range in the commit message. What the tool leaves to do by hand:
+- .rej files: a three-way merge (Earth's file at both ends of the range, renamed, against Chunks3's) is
+  easier to resolve than the hunks; then delete the .rej and .orig files.
+- Files it does not map are listed as left out. Check each: Earth's lang file (en_us.json) and
+  docs/FLAGS.md carry engine keys and flags among Earth's own (copy the engine ones to Chunks3's
+  en_us.json and FLAGS.md), and the loaders' mods.toml and fabric.mod.json name any new mixin config.
+- Where Earth and Chunks3 do the same thing two ways, Chunks3's API stays and Earth's change is
+  adapted to it (Earth's pending structure ticks became CubeExtras, its MissingTerrainException is
+  CubeGenerator.missingData or CubePending, its climate comes through CubeGenerator's climate hooks).
 """
 import re
 import subprocess
@@ -54,7 +66,8 @@ EARTH_ONLY = re.compile(r'/cubic/(earth|play|jet)/|/mixin/(CubicJet\w*|Earth\w*|
                         r'|/mixin/(CubicClientSkyTick|CubicDaylightDetector|CubicLocalTime|CubicSunBurn)Mixin\.java$'
                         r'|/neoforge/(BugReport|PlaceTrigger)GameTests\.java$|/CubicSettings\w*Test\.java$')
 # Names saved in worlds and player data: kept as Earth Platform wrote them, so its worlds load unchanged.
-SAVED = ['"earthplatform.cubic_home"', '"earthplatform_cubic_portals"', '"earthplatform:twilight_return"', '"earthplatform:aether_return"']
+SAVED = ['"earthplatform.cubic_home"', '"earthplatform_cubic_portals"', '"earthplatform:twilight_return"', '"earthplatform:aether_return"',
+         '"earthplatform_forced_heights"']
 
 
 def rename(text):
@@ -74,7 +87,10 @@ def rename(text):
                      ('io.earthplatform.geography.globe.DataWaits', 'io.github.pirut.chunks3.util.DataWaits'),
                      ('io.earthplatform.geography.globe.MemoryPressure', 'io.github.pirut.chunks3.util.MemoryPressure'),
                      ('package io.earthplatform.geography.globe;', 'package io.github.pirut.chunks3.util;'),
+                     ('io.earthplatform.minecraft.EarthPlatformMod.LOGGER', 'io.github.pirut.chunks3.Cubic.LOGGER'),
+                     ('io.earthplatform.minecraft.EarthPlatformMod.MOD_ID', 'io.github.pirut.chunks3.Cubic.MOD_ID'),
                      ('import io.earthplatform.minecraft.EarthPlatformMod;', 'import io.github.pirut.chunks3.Cubic;'), ('EarthPlatformMod.LOGGER', 'Cubic.LOGGER'), ('EarthPlatformMod.MOD_ID', 'Cubic.MOD_ID'),
+                     ('io/earthplatform/minecraft/cubic/', 'io/github/pirut/chunks3/'),
                      ('earthplatform$', 'chunks3$'), ('earthplatform.cubic.mixins.json', 'chunks3.mixins.json'),
                      ('"earthplatform.', '"chunks3.'), ('earthplatform_water', 'chunks3_water'), ('assets/earthplatform/', 'assets/chunks3/'), ('-Dearthplatform.', '-Dchunks3.')]:
         text = text.replace(old, new)
@@ -116,7 +132,11 @@ def main():
             skipped.append(b)
             continue
         chunk = chunk.replace('a/' + a, 'a/' + target).replace('b/' + b, 'b/' + target)
-        out.append(rename(chunk))
+        chunk = rename(chunk)
+        # A file moved to another package (ENGINE_FILES) declares the package it lands in.
+        package = 'package ' + '.'.join(target.split('/java/', 1)[1].split('/')[:-1]) + ';'
+        chunk = re.sub(r'(?m)^([ +-])package io\.github\.pirut\.chunks3[\w.]*;$', lambda m: m.group(1) + package, chunk)
+        out.append(chunk)
     if not out:
         print('No engine changes in', commits)
         return
