@@ -6,11 +6,13 @@ import io.github.pirut.axismundi.AxisWorlds;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletionException;
 import java.util.function.Predicate;
@@ -20,6 +22,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
@@ -37,6 +40,7 @@ import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement;
@@ -45,12 +49,14 @@ import net.minecraft.world.level.levelgen.structure.placement.StructurePlacement
  * Structure queries, {@code /locate structure}, and {@code /locate biome} for Axis Mundi (S7, design §1.5).
  *
  * <ul>
- *   <li>{@link #structureStarts(int, int)} returns all valid {@link StructureStart}s whose bounding boxes
- *       reach chunk {@code (chunkX, chunkZ)} across Nether, Overworld, and End (resolving cross-chunk
- *       starts within vanilla's 8-chunk reference radius), as freshly generated, detached, Y-shifted copies
- *       so source level chunks are never loaded, promoted, or mutated.</li>
- *   <li>{@link #structureStart(Structure, int, int)} returns the detached, Y-shifted start originating in
- *       {@code (chunkX, chunkZ)}.</li>
+ *   <li>{@link #structureStarts(int, int)} returns all valid, post-{@code FEATURES} placed
+ *       {@link StructureStart}s whose bounding boxes reach chunk {@code (chunkX, chunkZ)} across
+ *       Nether, Overworld, and End, deserialized from {@link SourceColumnSnapshot#structureStartTags()}
+ *       (captured on each source level's {@code worldgenMailbox}) as detached, Y-shifted copies so
+ *       placement-time piece Y moves (such as swamp huts snapping to terrain height) are preserved
+ *       without ever promoting source chunks to {@code FULL} or sharing live mutable state.</li>
+ *   <li>{@link #structureStart(Structure, int, int)} returns the placed, detached, Y-shifted start
+ *       originating in {@code (chunkX, chunkZ)}.</li>
  *   <li>{@link #locate(Predicate, int, int, int)} delegates to the owning hidden source level(s) and shifts
  *       the returned Y by {@link AxisBands.Band#offsetY()}.</li>
  *   <li>{@link #findBiome(Predicate, BlockPos, int, int)} delegates to the backing source levels' noise
@@ -67,20 +73,32 @@ public final class AxisStructures {
     /** Vanilla structure reference reach radius in chunks (ChunkGenerator.createReferences uses 8). */
     private static final int REFERENCE_REACH = 8;
     private static final int MOVED_START_CACHE_CAPACITY = 4096;
+    private static final int PREFILTER_CACHE_CAPACITY = 4096;
     private static final int COLUMN_CACHE_CAPACITY = 2048;
 
+    private record OriginStructureKey(AxisBands.Band band, Structure structure, long originChunkLong) {}
     private record OriginSetKey(AxisBands.Band band, StructureSet set, long originChunkLong) {}
+    private record PrefilterHit(Structure structure, BoundingBox xzBox) {}
     private record StructureOwner(AxisBands.Band band, Holder<StructureSet> setHolder) {}
 
     private final MinecraftServer server;
     private final SourceLayerExtractor extractor;
 
-    /** Bounded LRU cache of detached, Y-shifted StructureStarts by (band, structureSet, originChunk) (4096 entries). */
-    private final Map<OriginSetKey, Optional<StructureStart>> originSetCache = Collections.synchronizedMap(
+    /** Bounded LRU cache of post-placement, detached, Y-shifted StructureStarts by (band, structure, originChunk). */
+    private final Map<OriginStructureKey, Optional<StructureStart>> originStartCache = Collections.synchronizedMap(
             new LinkedHashMap<>(MOVED_START_CACHE_CAPACITY + 1, 0.75F, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<OriginSetKey, Optional<StructureStart>> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<OriginStructureKey, Optional<StructureStart>> eldest) {
                     return size() > MOVED_START_CACHE_CAPACITY;
+                }
+            });
+
+    /** Bounded LRU cache of pure-math XZ reachability pre-filter results for uncached columns. */
+    private final Map<OriginSetKey, Optional<PrefilterHit>> prefilterCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(PREFILTER_CACHE_CAPACITY + 1, 0.75F, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<OriginSetKey, Optional<PrefilterHit>> eldest) {
+                    return size() > PREFILTER_CACHE_CAPACITY;
                 }
             });
 
@@ -104,7 +122,8 @@ public final class AxisStructures {
     }
 
     public void clearCache() {
-        originSetCache.clear();
+        originStartCache.clear();
+        prefilterCache.clear();
         columnStartsCache.clear();
     }
 
@@ -150,12 +169,15 @@ public final class AxisStructures {
     }
 
     /**
-     * Returns all valid, detached, Y-shifted {@link StructureStart}s whose bounding boxes reach chunk
-     * {@code (chunkX, chunkZ)} across Nether, Overworld, and End (S7).
+     * Returns all valid, post-placement, detached, Y-shifted {@link StructureStart}s whose bounding
+     * boxes reach chunk {@code (chunkX, chunkZ)} across Nether, Overworld, and End (S2/S7).
      *
-     * <p>Evaluates vanilla's own {@link StructurePlacement} and {@link Structure#generate} directly
-     * against each hidden source level's generator and noise state — zero source chunk loads, zero
-     * {@code ChunkStatus.FEATURES} stalls on the server thread, and zero shared mutable state.
+     * <p>When a column snapshot is already cached in {@link SourceLayerExtractor}, resolves its
+     * captured {@link SourceColumnSnapshot#structureReferences()} and {@link SourceColumnSnapshot#structureStartTags()}
+     * directly. Otherwise uses vanilla {@link StructurePlacement} + {@link Structure#generate} strictly
+     * as an XZ reachability pre-filter and resolves any reaching origin chunk through
+     * {@link SourceLayerExtractor#getSnapshot}, capturing post-{@code FEATURES} placed piece bounds
+     * on the source executor without promoting source chunks to {@code FULL}.
      */
     public List<StructureStart> structureStarts(int chunkX, int chunkZ) {
         if (extractor.isClosed()) return List.of();
@@ -173,13 +195,21 @@ public final class AxisStructures {
             if (extractor.isClosed()) return List.of();
             ServerLevel src = AxisWorlds.sourceLevel(server, band);
             if (src == null) continue;
+
+            SourceColumnSnapshot colSnap = extractor.getCached(band, chunkX, chunkZ);
+            if (colSnap != null) {
+                collectReachingStartsFromSnapshot(
+                        band, src, colSnap, chunkX, chunkZ, minBlockX, minBlockZ, maxBlockX, maxBlockZ, result);
+                continue;
+            }
+
             ChunkGenerator gen = src.getChunkSource().getGenerator();
             ChunkGeneratorStructureState state = src.getChunkSource().getGeneratorState();
-
+            Set<OriginStructureKey> seen = new HashSet<>();
             for (Holder<StructureSet> setHolder : state.possibleStructureSets()) {
                 collectReachingStartsForSet(
                         band, src, gen, state, setHolder,
-                        chunkX, chunkZ, minBlockX, minBlockZ, maxBlockX, maxBlockZ, result);
+                        chunkX, chunkZ, minBlockX, minBlockZ, maxBlockX, maxBlockZ, seen, result);
             }
         }
 
@@ -188,6 +218,48 @@ public final class AxisStructures {
             columnStartsCache.put(colKey, frozen);
         }
         return frozen;
+    }
+
+    private void collectReachingStartsFromSnapshot(
+            AxisBands.Band band,
+            ServerLevel src,
+            SourceColumnSnapshot colSnap,
+            int chunkX,
+            int chunkZ,
+            int minBlockX,
+            int minBlockZ,
+            int maxBlockX,
+            int maxBlockZ,
+            List<StructureStart> out) {
+        long selfLong = ChunkPos.asLong(chunkX, chunkZ);
+        Set<OriginStructureKey> seen = new HashSet<>();
+
+        for (Map.Entry<Structure, long[]> entry : colSnap.structureReferences().entrySet()) {
+            Structure structure = entry.getKey();
+            for (long originLong : entry.getValue()) {
+                OriginStructureKey key = new OriginStructureKey(band, structure, originLong);
+                if (!seen.add(key)) continue;
+                int originCx = ChunkPos.getX(originLong);
+                int originCz = ChunkPos.getZ(originLong);
+                SourceColumnSnapshot preloaded = (originLong == selfLong) ? colSnap : null;
+                StructureStart start = resolvePlacedOriginStart(band, src, structure, originCx, originCz, preloaded);
+                if (start != null && start.isValid()
+                        && start.getBoundingBox().intersects(minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
+                    out.add(start);
+                }
+            }
+        }
+
+        // Also include any start originating directly in colSnap in case self-reference wasn't present.
+        for (Structure structure : colSnap.structureStartTags().keySet()) {
+            OriginStructureKey key = new OriginStructureKey(band, structure, selfLong);
+            if (!seen.add(key)) continue;
+            StructureStart start = resolvePlacedOriginStart(band, src, structure, chunkX, chunkZ, colSnap);
+            if (start != null && start.isValid()
+                    && start.getBoundingBox().intersects(minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
+                out.add(start);
+            }
+        }
     }
 
     private void collectReachingStartsForSet(
@@ -202,6 +274,7 @@ public final class AxisStructures {
             int minBlockZ,
             int maxBlockX,
             int maxBlockZ,
+            Set<OriginStructureKey> seen,
             List<StructureStart> out) {
         StructurePlacement placement = setHolder.value().placement();
         if (placement instanceof RandomSpreadStructurePlacement spread) {
@@ -220,7 +293,7 @@ public final class AxisStructures {
                             && Math.abs(cand.z - chunkZ) <= REFERENCE_REACH
                             && placement.isStructureChunk(state, cand.x, cand.z)) {
                         maybeAddReachingStart(band, src, gen, state, setHolder, cand.x, cand.z,
-                                minBlockX, minBlockZ, maxBlockX, maxBlockZ, out);
+                                minBlockX, minBlockZ, maxBlockX, maxBlockZ, seen, out);
                     }
                 }
             }
@@ -232,7 +305,7 @@ public final class AxisStructures {
                             && Math.abs(cand.z - chunkZ) <= REFERENCE_REACH
                             && placement.isStructureChunk(state, cand.x, cand.z)) {
                         maybeAddReachingStart(band, src, gen, state, setHolder, cand.x, cand.z,
-                                minBlockX, minBlockZ, maxBlockX, maxBlockZ, out);
+                                minBlockX, minBlockZ, maxBlockX, maxBlockZ, seen, out);
                     }
                 }
             }
@@ -241,7 +314,7 @@ public final class AxisStructures {
                 for (int oz = chunkZ - REFERENCE_REACH; oz <= chunkZ + REFERENCE_REACH; oz++) {
                     if (placement.isStructureChunk(state, ox, oz)) {
                         maybeAddReachingStart(band, src, gen, state, setHolder, ox, oz,
-                                minBlockX, minBlockZ, maxBlockX, maxBlockZ, out);
+                                minBlockX, minBlockZ, maxBlockX, maxBlockZ, seen, out);
                     }
                 }
             }
@@ -260,36 +333,87 @@ public final class AxisStructures {
             int minBlockZ,
             int maxBlockX,
             int maxBlockZ,
+            Set<OriginStructureKey> seen,
             List<StructureStart> out) {
-        StructureStart start = resolveOriginSetStart(band, src, gen, state, setHolder, originCx, originCz);
-        if (start != null && start.isValid()) {
-            BoundingBox box = start.getBoundingBox();
-            if (box.intersects(minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
-                out.add(start);
+        long originLong = ChunkPos.asLong(originCx, originCz);
+
+        // Fast path: if the origin column snapshot is already cached, inspect its captured starts directly.
+        SourceColumnSnapshot cachedOrigin = extractor.getCached(band, originCx, originCz);
+        if (cachedOrigin != null) {
+            for (StructureSet.StructureSelectionEntry entry : setHolder.value().structures()) {
+                Structure structure = entry.structure().value();
+                if (!cachedOrigin.structureStartTags().containsKey(structure)) continue;
+                OriginStructureKey key = new OriginStructureKey(band, structure, originLong);
+                if (!seen.add(key)) continue;
+                StructureStart start = resolvePlacedOriginStart(band, src, structure, originCx, originCz, cachedOrigin);
+                if (start != null && start.isValid()
+                        && start.getBoundingBox().intersects(minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
+                    out.add(start);
+                }
             }
+            return;
+        }
+
+        // Pure-math XZ reachability pre-filter (placement-time Y moves never change XZ bounds).
+        PrefilterHit hit = prefilterOriginSet(band, src, gen, state, setHolder.value(), originCx, originCz);
+        if (hit == null || !hit.xzBox().intersects(minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
+            return;
+        }
+
+        OriginStructureKey key = new OriginStructureKey(band, hit.structure(), originLong);
+        if (!seen.add(key)) return;
+
+        StructureStart start = resolvePlacedOriginStart(band, src, hit.structure(), originCx, originCz, null);
+        if (start != null && start.isValid()
+                && start.getBoundingBox().intersects(minBlockX, minBlockZ, maxBlockX, maxBlockZ)) {
+            out.add(start);
         }
     }
 
     /**
-     * Returns the detached, Y-shifted {@link StructureStart} for {@code structure} originating at
-     * {@code (chunkX, chunkZ)}, or {@code null} if none starts there.
+     * Returns the post-placement, detached, Y-shifted {@link StructureStart} for {@code structure}
+     * originating at {@code (chunkX, chunkZ)}, or {@code null} if none starts there.
      */
     @Nullable
     public StructureStart structureStart(Structure structure, int chunkX, int chunkZ) {
         if (extractor.isClosed() || structure == null) return null;
         List<StructureOwner> owners = structureOwnerIndex().get(structure);
         if (owners == null || owners.isEmpty()) return null;
+        long originLong = ChunkPos.asLong(chunkX, chunkZ);
+
         for (StructureOwner owner : owners) {
-            ServerLevel src = AxisWorlds.sourceLevel(server, owner.band());
+            AxisBands.Band band = owner.band();
+            OriginStructureKey key = new OriginStructureKey(band, structure, originLong);
+            Optional<StructureStart> cached = originStartCache.get(key);
+            if (cached != null) {
+                if (cached.isPresent()) return cached.get();
+                continue;
+            }
+
+            ServerLevel src = AxisWorlds.sourceLevel(server, band);
             if (src == null) continue;
+
+            SourceColumnSnapshot cachedOrigin = extractor.getCached(band, chunkX, chunkZ);
+            if (cachedOrigin != null) {
+                StructureStart start = resolvePlacedOriginStart(band, src, structure, chunkX, chunkZ, cachedOrigin);
+                if (start != null && start.isValid()) return start;
+                continue;
+            }
+
             ChunkGenerator gen = src.getChunkSource().getGenerator();
             ChunkGeneratorStructureState state = src.getChunkSource().getGeneratorState();
             if (!owner.setHolder().value().placement().isStructureChunk(state, chunkX, chunkZ)) {
                 continue;
             }
-            StructureStart start = resolveOriginSetStart(
-                    owner.band(), src, gen, state, owner.setHolder(), chunkX, chunkZ);
-            if (start != null && start.isValid() && start.getStructure() == structure) {
+
+            // Pre-filter before triggering a snapshot capture on empty placement cells (e.g. biome mismatch).
+            PrefilterHit hit = prefilterOriginSet(band, src, gen, state, owner.setHolder().value(), chunkX, chunkZ);
+            if (hit == null || hit.structure() != structure) {
+                continue;
+            }
+
+            StructureStart start = resolvePlacedOriginStart(band, src, structure, chunkX, chunkZ, null);
+            if (start != null && start.isValid()) {
                 return start;
             }
         }
@@ -297,33 +421,79 @@ public final class AxisStructures {
     }
 
     /**
-     * Generates and caches the detached, Y-shifted {@link StructureStart} for {@code setHolder} at
-     * origin chunk {@code (originCx, originCz)}, mirroring {@link ChunkGenerator#createStructures}.
+     * Resolves and caches the post-{@code FEATURES} placed {@link StructureStart} for
+     * {@code (band, structure, originCx, originCz)} from {@link SourceColumnSnapshot#structureStartTags()}
+     * (captured on the source level's {@code worldgenMailbox}), returning a detached, Y-shifted copy.
      */
     @Nullable
-    private StructureStart resolveOriginSetStart(
+    private StructureStart resolvePlacedOriginStart(
             AxisBands.Band band,
             ServerLevel src,
-            ChunkGenerator gen,
-            ChunkGeneratorStructureState state,
-            Holder<StructureSet> setHolder,
+            Structure structure,
             int originCx,
-            int originCz) {
-        OriginSetKey key = new OriginSetKey(band, setHolder.value(), ChunkPos.asLong(originCx, originCz));
-        Optional<StructureStart> cached = originSetCache.get(key);
+            int originCz,
+            @Nullable SourceColumnSnapshot preloadedOrigin) {
+        OriginStructureKey key = new OriginStructureKey(band, structure, ChunkPos.asLong(originCx, originCz));
+        Optional<StructureStart> cached = originStartCache.get(key);
         if (cached != null) {
             return cached.orElse(null);
         }
 
-        StructureStart generated = generateVanillaStartForSet(src, gen, state, setHolder.value(), new ChunkPos(originCx, originCz));
-        if (generated == null || !generated.isValid()) {
-            originSetCache.put(key, Optional.empty());
+        SourceColumnSnapshot originSnap = preloadedOrigin != null
+                ? preloadedOrigin
+                : extractor.getSnapshot(band, originCx, originCz);
+        if (originSnap == null) {
             return null;
         }
 
-        StructureStart shifted = shiftDetachedStart(generated, band.offsetY());
-        originSetCache.put(key, Optional.of(shifted));
+        CompoundTag tag = originSnap.structureStartTags().get(structure);
+        if (tag == null) {
+            if (!extractor.isClosed()) {
+                originStartCache.put(key, Optional.empty());
+            }
+            return null;
+        }
+
+        StructurePieceSerializationContext pieceCtx = StructurePieceSerializationContext.fromLevel(src);
+        StructureStart loaded = StructureStart.loadStaticStart(pieceCtx, tag.copy(), src.getSeed());
+        if (loaded == null || !loaded.isValid()) {
+            if (!extractor.isClosed()) {
+                originStartCache.put(key, Optional.empty());
+            }
+            return null;
+        }
+
+        StructureStart shifted = shiftDetachedStart(loaded, band.offsetY());
+        if (!extractor.isClosed()) {
+            originStartCache.put(key, Optional.of(shifted));
+        }
         return shifted;
+    }
+
+    @Nullable
+    private PrefilterHit prefilterOriginSet(
+            AxisBands.Band band,
+            ServerLevel src,
+            ChunkGenerator gen,
+            ChunkGeneratorStructureState state,
+            StructureSet set,
+            int originCx,
+            int originCz) {
+        OriginSetKey key = new OriginSetKey(band, set, ChunkPos.asLong(originCx, originCz));
+        Optional<PrefilterHit> cached = prefilterCache.get(key);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+
+        StructureStart generated = generateVanillaStartForSet(src, gen, state, set, new ChunkPos(originCx, originCz));
+        if (generated == null || !generated.isValid()) {
+            prefilterCache.put(key, Optional.empty());
+            return null;
+        }
+
+        PrefilterHit hit = new PrefilterHit(generated.getStructure(), generated.getBoundingBox());
+        prefilterCache.put(key, Optional.of(hit));
+        return hit;
     }
 
     @Nullable

@@ -496,5 +496,6 @@ public final class AxisGenerator implements CubeGenerator {
         extractor.close();
         transitions.clearCache();
         structures.clearCache();
+        farColumnBuilder.clearCache();
     }
 }

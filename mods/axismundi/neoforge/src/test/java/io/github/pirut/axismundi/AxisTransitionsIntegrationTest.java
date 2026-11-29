@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.Dynamic;
 import com.mojang.serialization.Lifecycle;
+import io.github.pirut.axismundi.gen.AxisFarColumn;
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.AxisTransitions;
 import io.github.pirut.axismundi.gen.SourceColumnSnapshot;
@@ -21,6 +22,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import javax.annotation.Nullable;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -77,6 +79,11 @@ import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
 import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.levelgen.NoiseBasedChunkGenerator;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.NoiseColumn;
+import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
 import net.minecraft.world.level.storage.WorldData;
@@ -103,6 +110,185 @@ class AxisTransitionsIntegrationTest {
     @TempDir
     Path tempDir;
 
+
+
+
+    private static void verifyS2SwampHutPlacedBounds(
+            AxisTestServer server, AxisGenerator gen, ServerLevel srcOverworld) throws Exception {
+        Registry<Structure> structureRegistry = server.registryAccess().registryOrThrow(Registries.STRUCTURE);
+        Structure swampHut = structureRegistry.getOrThrow(BuiltinStructures.SWAMP_HUT);
+
+        // Search from several origins to guarantee a real swamp hut whose placement-time ground move shifts minY.
+        int[][] searchOrigins = {{0, 0}, {3000, 0}, {-3000, 0}, {0, 3000}, {0, -3000}, {3000, 3000}};
+        BoundingBox expectedPlacedBox = null;
+        int hutCx = 0, hutCz = 0;
+        int rawGenMinY = 0;
+
+        for (int[] orig : searchOrigins) {
+            BlockPos loc = locateVanillaStructure(server, srcOverworld, BuiltinStructures.SWAMP_HUT,
+                    new BlockPos(orig[0], 0, orig[1]), 200);
+            if (loc == null) continue;
+            int cx = loc.getX() >> 4;
+            int cz = loc.getZ() >> 4;
+            SourceColumnSnapshot snap = gen.extractor().getSnapshot(AxisBands.Band.OVERWORLD, cx, cz);
+            if (snap == null) continue;
+            net.minecraft.nbt.CompoundTag tag = snap.structureStartTags().get(swampHut);
+            if (tag == null) continue;
+            StructureStart placed = onServerGet(server, () -> StructureStart.loadStaticStart(
+                    StructurePieceSerializationContext.fromLevel(srcOverworld), tag, srcOverworld.getSeed()));
+            if (placed == null || !placed.isValid()) continue;
+            StructureStart rawGen = onServerGet(server, () -> swampHut.generate(
+                    srcOverworld.registryAccess(),
+                    srcOverworld.getChunkSource().getGenerator(),
+                    srcOverworld.getChunkSource().getGenerator().getBiomeSource(),
+                    srcOverworld.getChunkSource().randomState(),
+                    srcOverworld.getStructureManager(),
+                    srcOverworld.getSeed(),
+                    new ChunkPos(cx, cz),
+                    0,
+                    srcOverworld,
+                    swampHut.biomes()::contains));
+            if (rawGen != null && rawGen.isValid() && placed.getBoundingBox().minY() != rawGen.getBoundingBox().minY()) {
+                expectedPlacedBox = placed.getBoundingBox();
+                hutCx = cx;
+                hutCz = cz;
+                rawGenMinY = rawGen.getBoundingBox().minY();
+                break;
+            }
+        }
+        assertNotNull(expectedPlacedBox, "Must find a vanilla swamp hut whose placement moves minY from raw generate()");
+
+        // Verify S2 on COLD caches (forces placement-aware snapshot resolution from scratch).
+        gen.structures().clearCache();
+        gen.extractor().clearCache();
+        List<StructureStart> coldStarts = gen.structureStarts(hutCx, hutCz);
+        StructureStart coldActual = coldStarts.stream()
+                .filter(st -> st.getStructure() == swampHut)
+                .findFirst()
+                .orElse(null);
+        assertNotNull(coldActual, "S2: Cold structureStarts must include swamp hut at (" + hutCx + "," + hutCz + ")");
+        assertEquals(expectedPlacedBox, coldActual.getBoundingBox(),
+                "S2: Cold swamp hut bounding box must reflect placement-time ground move (placed=" + expectedPlacedBox
+                        + ", rawGenMinY=" + rawGenMinY + ", actual=" + coldActual.getBoundingBox() + ")");
+
+        gen.structures().clearCache();
+        StructureStart byOrigin = gen.structureStart(swampHut, hutCx, hutCz);
+        assertNotNull(byOrigin, "S2: structureStart must return placed swamp hut");
+        assertEquals(expectedPlacedBox, byOrigin.getBoundingBox(),
+                "S2: structureStart must match placed swamp hut bounding box");
+        AxisMundi.LOGGER.info(
+                "[AxisPR2Test] S2 verified: swamp hut at ({},{}) rawGenMinY={} placedBox={} axisBox={}",
+                hutCx, hutCz, rawGenMinY, expectedPlacedBox, coldActual.getBoundingBox());
+    }
+
+    private static void verifyS8AllEightLodsEndPlacement(AxisGenerator gen) {
+        for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) {
+            int step = 1 << level;
+            int width = Far.SIZE * step;
+            int outerColX = Math.floorDiv(1024, width);
+            for (int[] colCoord : new int[][]{{0, 0}, {outerColX, 0}}) {
+                FarColumn col = new FarColumn();
+                gen.farColumn(level, colCoord[0], colCoord[1], col);
+                assertTrue(col.sections.size() > 0 && col.sections.size() <= Far.MAX_SECTIONS,
+                        "S8: LOD" + level + " section count must be in 1..64, got " + col.sections.size());
+                int endVoxels = 0;
+                int owVoxels = 0;
+                for (int s = 0; s < col.sections.size(); s++) {
+                    LevelChunkSection sec = col.sections.get(s);
+                    if (sec == null) continue;
+                    int sy0 = (col.bottom + s) * width;
+                    for (int ly = 0; ly < 16; ly++) {
+                        int y0 = sy0 + ly * step;
+                        for (int lz = 0; lz < 16; lz++) {
+                            for (int lx = 0; lx < 16; lx++) {
+                                BlockState st = sec.getBlockState(lx, ly, lz);
+                                if (st.isAir()) continue;
+                                if (st.is(Blocks.END_STONE)) {
+                                    endVoxels++;
+                                    double dropBlocks = (col.drops[(lz << 4) | lx] & 0xFFFF) / (double) Far.DROP_UNIT;
+                                    assertTrue(y0 >= AxisBands.END_MIN_Y,
+                                            "S8: LOD" + level + " END_STONE voxel base y0=" + y0
+                                                    + " dips below END_MIN_Y (640)");
+                                    assertTrue(y0 - dropBlocks >= AxisBands.END_MIN_Y - 1e-6,
+                                            "S8: LOD" + level + " END_STONE rendered bottom " + (y0 - dropBlocks)
+                                                    + " (y0=" + y0 + ", drop=" + dropBlocks + ") dips below END_MIN_Y (640)");
+                                } else {
+                                    owVoxels++;
+                                }
+                            }
+                        }
+                    }
+                }
+                assertTrue(owVoxels > 0, "S8: LOD" + level + " must contain Overworld terrain");
+                if (colCoord[0] == 0 && colCoord[1] == 0) {
+                    if (level <= AxisFarColumn.MAX_END_LOD_LEVEL) {
+                        assertTrue(endVoxels > 0, "S8: LOD" + level + " origin column must emit End island silhouette");
+                    } else {
+                        assertEquals(0, endVoxels, "S8: LOD" + level + " must omit coarse End voxels that bleed below 640");
+                    }
+                }
+            }
+        }
+        AxisMundi.LOGGER.info("[AxisPR2Test] S8 verified across all 8 LODs (level 1..8)");
+    }
+
+    private static void verifyS9OceanSeabedBelowWater(
+            AxisTestServer server, AxisGenerator gen, ServerLevel srcOverworld) throws Exception {
+        // Find a deep ocean column (solid floor at least 10 blocks below sea level 63) in vanilla Overworld.
+        int[] oceanXZ = onServerGet(server, () -> {
+            var owGen = srcOverworld.getChunkSource().getGenerator();
+            var random = srcOverworld.getChunkSource().randomState();
+            LevelHeightAccessor h = LevelHeightAccessor.create(0, 256);
+            int sea = owGen.getSeaLevel();
+            for (int r = 0; r <= 4096; r += 64) {
+                for (int[] p : new int[][]{{r, 0}, {-r, 0}, {0, r}, {0, -r}, {r, r}, {-r, r}}) {
+                    int solid = owGen.getBaseHeight(p[0], p[1], Heightmap.Types.OCEAN_FLOOR_WG, h, random) - 1;
+                    int surf = owGen.getBaseHeight(p[0], p[1], Heightmap.Types.WORLD_SURFACE_WG, h, random) - 1;
+                    if (surf >= sea - 1 && solid <= sea - 10) {
+                        return new int[]{p[0], p[1], solid, surf};
+                    }
+                }
+            }
+            return null;
+        });
+        assertNotNull(oceanXZ, "Must locate a deep vanilla Overworld ocean column (depth >= 10)");
+
+        int ox = oceanXZ[0];
+        int oz = oceanXZ[1];
+        int level = 1;
+        int step = 1 << level; // 2
+        int width = Far.SIZE * step; // 32
+        int colX = Math.floorDiv(ox, width);
+        int colZ = Math.floorDiv(oz, width);
+        FarColumn col = new FarColumn();
+        gen.farColumn(level, colX, colZ, col);
+
+        int lx = Math.floorDiv(ox - colX * width, step);
+        int lz = Math.floorDiv(oz - colZ * width, step);
+        int waterVoxels = 0;
+        int highestSolidY = Integer.MIN_VALUE;
+        int highestWaterY = Integer.MIN_VALUE;
+        for (int s = 0; s < col.sections.size(); s++) {
+            LevelChunkSection sec = col.sections.get(s);
+            if (sec == null) continue;
+            int sy0 = (col.bottom + s) * width;
+            for (int ly = 0; ly < 16; ly++) {
+                int y0 = sy0 + ly * step;
+                BlockState st = sec.getBlockState(lx, ly, lz);
+                if (st.is(Blocks.WATER) || st.is(Blocks.ICE)) {
+                    waterVoxels++;
+                    highestWaterY = Math.max(highestWaterY, y0);
+                } else if (!st.isAir() && y0 < 320) {
+                    highestSolidY = Math.max(highestSolidY, y0);
+                }
+            }
+        }
+        assertTrue(waterVoxels >= 3 && highestWaterY >= highestSolidY + 6,
+                "S9: Deep ocean at (" + ox + "," + oz + ", solid=" + oceanXZ[2] + ", surf=" + oceanXZ[3]
+                        + ") must render multi-voxel water over real seabed, got waterVoxels=" + waterVoxels
+                        + " highestWaterY=" + highestWaterY + " highestSolidY=" + highestSolidY);
+    }
+
     @Test
     void transitionsStructuresLocateAndFarColumnEndToEnd() throws Exception {
         Path saveRoot = tempDir.resolve("saves");
@@ -121,27 +307,27 @@ class AxisTransitionsIntegrationTest {
             assertNotNull(gen, "AxisGenerator must be attached to axismundi:world");
             assertZeroFullPromotions(server, "after fresh boot");
 
-            // 1. Exact seam substitutions & natural vents ONLY where both source endpoints are open (S15 + N11).
-            BlockPos openVentAnchor = verifyVentsAndSeamSubstitutions(server, gen, srcNether, srcOverworld);
+            // 1. Exact seam substitutions & S1 strict continuous-mouth vent probe (vanilla plugged seams -> mineable approaches).
+            BlockPos ventSliceAnchor = verifyVentsAndSeamSubstitutions(server, gen, srcNether, srcOverworld);
 
-            // 2. Mineable, portal-free crossing in each direction through Lower and Upper transitions (S15 + N11).
+            // 2. S10: Bidirectional mineable/traversable crossings between real usable positions in source layers.
             verifyMineableLowerCrossing(gen, 0, 0);
-            if (openVentAnchor != null) {
-                verifyMineableLowerCrossing(gen, openVentAnchor.getX() >> 4, openVentAnchor.getZ() >> 4);
-            }
             verifyUpperCrossing(gen, 0, 0);
-            verifyUpperCrossing(gen, 12, 12);
+            verifyOuterEndUpperCrossing(gen, srcEnd);
 
-            // 3. structureStarts(cx, cz) returning a reaching Nether fortress start in a neighbor column (S7).
+            // 3. S2 + S7: Placed swamp hut bounds (capturing placement-time Y move) & cross-chunk fortress start.
+            verifyS2SwampHutPlacedBounds(server, gen, srcOverworld);
             verifyCrossChunkFortressStructureStart(server, axis, gen, srcNether);
 
             // 4. /locate for stronghold, fortress, and End city returning vanilla XZ and shifted Y (S7).
             verifyLocateStructuresAndBiomes(server, axis, srcOverworld, srcNether, srcEnd);
 
-            // 5. farColumn output sanity across main island, void ring, and outer End (S15).
+            // 5. S8 + S9 + S15: farColumn sanity across all 8 LODs, main End, void ring, outer End, and deep ocean seabed.
             verifyFarColumnSanity(gen);
+            verifyS8AllEightLodsEndPlacement(gen);
+            verifyS9OceanSeabedBelowWater(server, gen, srcOverworld);
 
-            // 6. Measured farColumn benchmark (reported, NOT asserted).
+            // 6. S7: Measured farColumn benchmark (cold, frontier sweep, warm passes separately).
             runFarColumnBenchmark(gen);
 
             // 7. Zero FULL promotions in all three hidden source levels throughout.
@@ -150,7 +336,7 @@ class AxisTransitionsIntegrationTest {
             // 8. Optional headless cross-section PNG rendering when -Daxismundi.renderSlices=<dir> is set.
             String renderDir = System.getProperty("axismundi.renderSlices", System.getenv("AXISMUNDI_RENDER_SLICES"));
             if (renderDir != null && !renderDir.isBlank()) {
-                renderCrossSectionPngs(gen, Path.of(renderDir), openVentAnchor);
+                renderCrossSectionPngs(gen, srcEnd, Path.of(renderDir), ventSliceAnchor);
             }
         } finally {
             server.stopAndJoin();
@@ -168,97 +354,47 @@ class AxisTransitionsIntegrationTest {
             ServerLevel srcOverworld) throws Exception {
         AxisTransitions transitions = gen.transitions();
 
-        BlockPos closedOverworldCellAnchor = null;
-        BlockPos closedNetherCellAnchor = null;
-        BlockPos openBothCellAnchor = null;
+        // S1: On vanilla Overworld (-64 solid bedrock -> deepslate) and Nether (127 solid bedrock -> netherrack),
+        // no vent candidate has continuous dry openings through BOTH post-substitution mouths. Every candidate
+        // must therefore be rejected as an open vent and treated as a mineable approach with intact seam caps.
         int cellsChecked = 0;
+        int approachesChecked = 0;
+        BlockPos sliceAnchor = AxisTransitions.ventCandidateForCell(TEST_SEED, 0, 0);
 
-        // Spiral outward over 64x64 vent cells using the zero-chunk-load density pre-filter + live
-        // isVentOpenForCell() until we verify closed-Overworld, closed-Nether, AND open-both-ends cells.
-        outer:
-        for (int radius = 0; radius <= 24; radius++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                for (int dx = -radius; dx <= radius; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                    cellsChecked++;
-                    BlockPos anchor = AxisTransitions.ventCandidateForCell(TEST_SEED, dx, dz);
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                cellsChecked++;
+                BlockPos anchor = AxisTransitions.ventCandidateForCell(TEST_SEED, dx, dz);
+                assertFalse(transitions.isVentOpenForCell(dx, dz),
+                        "S1: Vanilla plugged seam candidate at " + anchor + " must NOT open a vent shaft");
+                if (approachesChecked < 3) {
                     int vx = anchor.getX();
                     int vz = anchor.getZ();
                     int cx = vx >> 4;
                     int cz = vz >> 4;
                     int lx = vx & 15;
                     int lz = vz & 15;
-
-                    boolean ventOpen = transitions.isVentOpenForCell(dx, dz);
-                    if (ventOpen) {
-                        if (openBothCellAnchor == null) {
-                            SourceColumnSnapshot owSnap = gen.extractor().getSnapshot(AxisBands.Band.OVERWORLD, cx, cz);
-                            SourceColumnSnapshot netherSnap = gen.extractor().getSnapshot(AxisBands.Band.NETHER, cx, cz);
-                            assertTrue(AxisTransitions.isOverworldEndpointOpen(owSnap, lx, lz),
-                                    "Open vent must have a genuinely open Overworld endpoint at " + anchor);
-                            assertTrue(AxisTransitions.isNetherEndpointOpen(netherSnap, lx, lz),
-                                    "Open vent must have a genuinely open Nether endpoint at " + anchor);
-
-                            LevelChunkSection topTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MAX_CUBE_Y, cz);
-                            LevelChunkSection botTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MIN_CUBE_Y, cz);
-                            assertTrue(topTrans.getBlockState(lx, 15, lz).isAir(),
-                                    "Open vent must reach -65 at anchor " + anchor);
-                            assertTrue(botTrans.getBlockState(lx, 0, lz).isAir(),
-                                    "Open vent must reach -272 at anchor " + anchor);
-
-                            // Critically: even right above/below an open vent, seam substitutions in Nether and Overworld
-                            // MUST remain strictly the approved bedrock-only set (zero vent carving into source layers!).
-                            assertExactSeamSubstitutions(server, gen, AxisBands.Band.NETHER, srcNether, cx, cz);
-                            assertExactSeamSubstitutions(server, gen, AxisBands.Band.OVERWORLD, srcOverworld, cx, cz);
-
-                            openBothCellAnchor = anchor;
-                        }
-                    } else {
-                        if (closedOverworldCellAnchor == null
-                                && !AxisTransitions.densityIndicatesOverworldOpen(srcOverworld, vx, vz)) {
-                            SourceColumnSnapshot owSnap = gen.extractor().getSnapshot(AxisBands.Band.OVERWORLD, cx, cz);
-                            if (!AxisTransitions.isOverworldEndpointOpen(owSnap, lx, lz)) {
-                                LevelChunkSection topTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MAX_CUBE_Y, cz);
-                                LevelChunkSection botTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MIN_CUBE_Y, cz);
-                                assertFalse(topTrans.getBlockState(lx, 15, lz).isAir(),
-                                        "Closed vent must not carve -65 at anchor " + anchor);
-                                assertFalse(botTrans.getBlockState(lx, 0, lz).isAir(),
-                                        "Closed vent must not carve -272 at anchor " + anchor);
-                                closedOverworldCellAnchor = anchor;
-                            }
-                        } else if (closedNetherCellAnchor == null
-                                && !AxisTransitions.densityIndicatesNetherOpen(srcNether, vx, vz)) {
-                            SourceColumnSnapshot netherSnap = gen.extractor().getSnapshot(AxisBands.Band.NETHER, cx, cz);
-                            if (!AxisTransitions.isNetherEndpointOpen(netherSnap, lx, lz)) {
-                                LevelChunkSection topTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MAX_CUBE_Y, cz);
-                                LevelChunkSection botTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MIN_CUBE_Y, cz);
-                                assertFalse(topTrans.getBlockState(lx, 15, lz).isAir(),
-                                        "Closed vent (Nether blocked) must not carve -65 at anchor " + anchor);
-                                assertFalse(botTrans.getBlockState(lx, 0, lz).isAir(),
-                                        "Closed vent (Nether blocked) must not carve -272 at anchor " + anchor);
-                                closedNetherCellAnchor = anchor;
-                            }
-                        }
-                    }
-
-                    if (closedOverworldCellAnchor != null && closedNetherCellAnchor != null && openBothCellAnchor != null) {
-                        break outer;
-                    }
+                    LevelChunkSection topTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MAX_CUBE_Y, cz);
+                    LevelChunkSection botTrans = gen.generate(cx, AxisBands.LOWER_TRANSITION_MIN_CUBE_Y, cz);
+                    assertFalse(topTrans.getBlockState(lx, 15, lz).isAir(),
+                            "S1: Mineable approach must leave -65 cap uncarved at " + anchor);
+                    assertFalse(botTrans.getBlockState(lx, 0, lz).isAir(),
+                            "S1: Mineable approach must leave -272 cap uncarved at " + anchor);
+                    approachesChecked++;
                 }
             }
         }
 
-        // Always verify exact seam substitutions at origin column too.
+        // Exact bedrock-only seam substitutions at origin AND at the candidate vent column.
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.NETHER, srcNether, 0, 0);
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.OVERWORLD, srcOverworld, 0, 0);
+        assertExactSeamSubstitutions(server, gen, AxisBands.Band.NETHER, srcNether, sliceAnchor.getX() >> 4, sliceAnchor.getZ() >> 4);
+        assertExactSeamSubstitutions(server, gen, AxisBands.Band.OVERWORLD, srcOverworld, sliceAnchor.getX() >> 4, sliceAnchor.getZ() >> 4);
 
-        assertNotNull(closedOverworldCellAnchor, "Expected at least one closed-Overworld candidate vent cell");
-        assertNotNull(closedNetherCellAnchor, "Expected at least one closed-Nether candidate vent cell");
-        assertNotNull(openBothCellAnchor, "Expected at least one naturally open-both-ends vent cell within radius 24 (checked " + cellsChecked + " cells)");
         AxisMundi.LOGGER.info(
-                "[AxisPR2Test] Vent endpoint gating verified across {} cells: openBoth={}, closedOw={}, closedNether={}",
-                cellsChecked, openBothCellAnchor, closedOverworldCellAnchor, closedNetherCellAnchor);
-        return openBothCellAnchor;
+                "[AxisPR2Test] S1 verified across {} vanilla vent cells (all rejected as mineable approaches); exact seam substitutions verified at origin and {}",
+                cellsChecked, sliceAnchor);
+        return sliceAnchor;
     }
 
     private static void assertExactSeamSubstitutions(
@@ -321,16 +457,19 @@ class AxisTransitionsIntegrationTest {
     // ---------------------------------------------------------------------------------------------
 
     private static void verifyMineableLowerCrossing(AxisGenerator gen, int cx, int cz) {
-        int minCy = AxisBands.NETHER_MAX_CUBE_Y;      // -18 (-288..-273)
-        int maxCy = AxisBands.OVERWORLD_MIN_CUBE_Y;   // -4  (-64..-49)
-        int cubeCount = maxCy - minCy + 1;            // 15 cubes = 240 blocks tall (-288..-49)
+        // S10: Traverse between real usable standing positions (solid floor + 2-high air) in the actual
+        // Nether layer (Y <= -278) and actual Overworld layer (surface Y >= 0).
+        int owSurfaceY = gen.surfaceY((cx << 4) + 8, (cz << 4) + 8);
+        int minCy = AxisBands.NETHER_MIN_CUBE_Y + 2; // -23 (-368..-353) well into Nether caverns
+        int maxCy = Math.floorDiv(Math.max(owSurfaceY + 16, 96), 16);
+        int cubeCount = maxCy - minCy + 1;
         LevelChunkSection[] sections = new LevelChunkSection[cubeCount];
         for (int cy = minCy; cy <= maxCy; cy++) {
             sections[cy - minCy] = gen.generate(cx, cy, cz);
         }
 
-        int minY = minCy << 4; // -288
-        int height = cubeCount * 16; // 240
+        int minY = minCy << 4;
+        int height = cubeCount * 16;
 
         // Verify ZERO unbreakable blocks anywhere in -277..-60 (both seams + full lower transition).
         for (int wy = AxisBands.NETHER_ROOF_SEAM_MIN_Y; wy <= AxisBands.OVERWORLD_FLOOR_SEAM_MAX_Y; wy++) {
@@ -348,14 +487,63 @@ class AxisTransitionsIntegrationTest {
             }
         }
 
-        // Prove a continuous 1x2 player-sized mineable (non-lava, breakable) path exists Nether -> Overworld
-        // AND Overworld -> Nether across Y = -280 .. -56 inside this 16x16 column.
-        int startRelY = -280 - minY;
-        int goalRelY = -56 - minY;
-        assertTrue(hasMineable2HighPath(sections, height, startRelY, goalRelY),
-                "Must have continuous mineable Nether -> Overworld dig path in column (" + cx + "," + cz + ")");
-        assertTrue(hasMineable2HighPath(sections, height, goalRelY, startRelY),
-                "Must have continuous mineable Overworld -> Nether dig path in column (" + cx + "," + cz + ")");
+        int[] netherStand = findUsableStandingPos(sections, minY, height, minY + 1, AxisBands.NETHER_ROOF_SEAM_MIN_Y - 1);
+        int[] owStand = findUsableStandingPos(sections, minY, height, AxisBands.OVERWORLD_FLOOR_SEAM_MAX_Y + 1, minY + height - 3);
+        assertNotNull(netherStand, "S10: Must find a real usable standing position inside Nether layer (Y <= -278)");
+        assertNotNull(owStand, "S10: Must find a real usable standing position inside Overworld layer (Y >= -59)");
+
+        assertTrue(hasMineable2HighPathBetween(sections, height, netherStand, owStand),
+                "S10: Must have continuous mineable path from Nether standing Y=" + (minY + netherStand[1])
+                        + " to Overworld standing Y=" + (minY + owStand[1]));
+        assertTrue(hasMineable2HighPathBetween(sections, height, owStand, netherStand),
+                "S10: Must have continuous mineable path from Overworld standing Y=" + (minY + owStand[1])
+                        + " to Nether standing Y=" + (minY + netherStand[1]));
+        AxisMundi.LOGGER.info(
+                "[AxisPR2Test] S10 lower crossing verified in column ({},{}): Nether stand Y={} <-> Overworld stand Y={}",
+                cx, cz, minY + netherStand[1], minY + owStand[1]);
+    }
+
+    @Nullable
+    private static int[] findUsableStandingPos(
+            LevelChunkSection[] sections, int minY, int height, int searchMinWorldY, int searchMaxWorldY) {
+        int relMin = Math.max(1, searchMinWorldY - minY);
+        int relMax = Math.min(height - 3, searchMaxWorldY - minY);
+        for (int ry = relMax; ry >= relMin; ry--) {
+            for (int lz = 0; lz < 16; lz++) {
+                for (int lx = 0; lx < 16; lx++) {
+                    BlockState floor = sections[(ry - 1) >> 4].getBlockState(lx, (ry - 1) & 15, lz);
+                    BlockState feet = sections[ry >> 4].getBlockState(lx, ry & 15, lz);
+                    BlockState head = sections[(ry + 1) >> 4].getBlockState(lx, (ry + 1) & 15, lz);
+                    if (!floor.isAir() && floor.getFluidState().isEmpty() && feet.isAir() && head.isAir()) {
+                        return new int[]{lx, ry, lz};
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasMineable2HighPathBetween(
+            LevelChunkSection[] sections, int height, int[] from, int[] to) {
+        boolean[][][] visited = new boolean[16][height][16];
+        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        visited[from[0]][from[1]][from[2]] = true;
+        queue.add(from);
+        int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, 1, 0}, {0, -1, 0}};
+        while (!queue.isEmpty()) {
+            int[] cur = queue.poll();
+            int x = cur[0], y = cur[1], z = cur[2];
+            if (x == to[0] && y == to[1] && z == to[2]) return true;
+            for (int[] d : dirs) {
+                int nx = x + d[0], ny = y + d[1], nz = z + d[2];
+                if (nx < 0 || nx >= 16 || nz < 0 || nz >= 16 || ny < 0 || ny >= height - 1) continue;
+                if (visited[nx][ny][nz]) continue;
+                if (!isMineable2High(sections, height, nx, ny, nz)) continue;
+                visited[nx][ny][nz] = true;
+                queue.add(new int[]{nx, ny, nz});
+            }
+        }
+        return false;
     }
 
     private static boolean hasMineable2HighPath(LevelChunkSection[] sections, int height, int fromRelY, int toRelY) {
@@ -401,27 +589,68 @@ class AxisTransitionsIntegrationTest {
     }
 
     private static void verifyUpperCrossing(AxisGenerator gen, int cx, int cz) {
-        int minCy = AxisBands.UPPER_TRANSITION_MIN_CUBE_Y; // 20 (320..335)
-        int maxCy = AxisBands.UPPER_TRANSITION_MAX_CUBE_Y; // 39 (624..639)
+        // S10: Traverse between real usable standing positions on Overworld terrain (Y < 320) and
+        // End island terrain (Y >= 640), crossing both seams (319/320 and 639/640) and full Upper Transition.
+        int owSurfaceY = gen.surfaceY((cx << 4) + 8, (cz << 4) + 8);
+        int minCy = Math.floorDiv(Math.max(AxisBands.OVERWORLD_MIN_Y, owSurfaceY - 16), 16);
+        int maxCy = 46; // Y 736..751 (well above End island top ~705)
         int cubeCount = maxCy - minCy + 1;
         LevelChunkSection[] sections = new LevelChunkSection[cubeCount];
         for (int cy = minCy; cy <= maxCy; cy++) {
             sections[cy - minCy] = gen.generate(cx, cy, cz);
-            for (int ly = 0; ly < 16; ly++) {
-                for (int lz = 0; lz < 16; lz++) {
-                    for (int lx = 0; lx < 16; lx++) {
-                        BlockState state = sections[cy - minCy].getBlockState(lx, ly, lz);
-                        assertTrue(state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) >= 0.0F,
-                                "Upper transition must have zero unbreakable blocks, got " + state);
+            if (cy >= AxisBands.UPPER_TRANSITION_MIN_CUBE_Y && cy <= AxisBands.UPPER_TRANSITION_MAX_CUBE_Y) {
+                for (int ly = 0; ly < 16; ly++) {
+                    for (int lz = 0; lz < 16; lz++) {
+                        for (int lx = 0; lx < 16; lx++) {
+                            BlockState state = sections[cy - minCy].getBlockState(lx, ly, lz);
+                            assertTrue(state.getDestroySpeed(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) >= 0.0F,
+                                    "Upper transition must have zero unbreakable blocks, got " + state);
+                        }
                     }
                 }
             }
         }
+        int minY = minCy << 4;
         int height = cubeCount * 16;
-        assertTrue(hasMineable2HighPath(sections, height, 0, height - 2),
-                "Must have continuous portal-free Overworld -> End crossing through upper transition");
-        assertTrue(hasMineable2HighPath(sections, height, height - 2, 0),
-                "Must have continuous portal-free End -> Overworld crossing through upper transition");
+        int[] owStand = findUsableStandingPos(sections, minY, height, minY + 1, AxisBands.OVERWORLD_MAX_Y);
+        int[] endStand = findUsableStandingPos(sections, minY, height, AxisBands.END_MIN_Y, minY + height - 3);
+        assertNotNull(owStand, "S10: Must find usable standing position in Overworld layer (< 320) at (" + cx + "," + cz + ")");
+        assertNotNull(endStand, "S10: Must find usable standing position in End layer (>= 640) at (" + cx + "," + cz + ")");
+
+        assertTrue(hasMineable2HighPathBetween(sections, height, owStand, endStand),
+                "S10: Must have continuous Overworld (Y=" + (minY + owStand[1]) + ") -> End (Y=" + (minY + endStand[1]) + ") crossing");
+        assertTrue(hasMineable2HighPathBetween(sections, height, endStand, owStand),
+                "S10: Must have continuous End (Y=" + (minY + endStand[1]) + ") -> Overworld (Y=" + (minY + owStand[1]) + ") crossing");
+        AxisMundi.LOGGER.info(
+                "[AxisPR2Test] S10 upper crossing verified in column ({},{}): Overworld stand Y={} <-> End stand Y={}",
+                cx, cz, minY + owStand[1], minY + endStand[1]);
+    }
+
+    private static void verifyOuterEndUpperCrossing(AxisGenerator gen, ServerLevel srcEnd) {
+        // Pick an outer End column (cx >= 64 -> x >= 1024) using pure-noise End density (zero wasted chunk loads).
+        var endDensity = srcEnd.getChunkSource().randomState().router().finalDensity();
+        for (int cx = 64; cx <= 84; cx++) {
+            for (int cz = -4; cz <= 4; cz++) {
+                int wx = (cx << 4) + 8;
+                int wz = (cz << 4) + 8;
+                boolean noiseSolid = false;
+                for (int ny = 36; ny <= 72 && !noiseSolid; ny += 4) {
+                    if (endDensity.compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(wx, ny, wz)) > 0.0) {
+                        noiseSolid = true;
+                    }
+                }
+                if (!noiseSolid) continue;
+                boolean hasEndFloor = false;
+                for (int cy = 41; cy <= 45 && !hasEndFloor; cy++) {
+                    if (!gen.generate(cx, cy, cz).hasOnlyAir()) hasEndFloor = true;
+                }
+                if (hasEndFloor) {
+                    verifyUpperCrossing(gen, cx, cz);
+                    return;
+                }
+            }
+        }
+        fail("S10: Must locate an outer End island column (cx=64..84) to verify islet-band upper crossing");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -663,7 +892,11 @@ class AxisTransitionsIntegrationTest {
             }
 
             assertTrue(owBlocks > 0, "farColumn(level=" + level + ", 0, 0) must contain Overworld terrain");
-            assertTrue(endBlocks > 0, "farColumn(level=" + level + ", 0, 0) must contain main End island END_STONE silhouette");
+            if (level <= AxisFarColumn.MAX_END_LOD_LEVEL) {
+                assertTrue(endBlocks > 0, "farColumn(level=" + level + ", 0, 0) must contain main End island END_STONE silhouette");
+            } else {
+                assertEquals(0, endBlocks, "farColumn(level=" + level + ", 0, 0) must omit coarse End geometry above MAX_END_LOD_LEVEL");
+            }
             assertEquals(0, netherBlocks, "farColumn must omit Nether blocks below Overworld");
             if (level <= 2) {
                 assertTrue(nullSections > 0,
@@ -718,77 +951,142 @@ class AxisTransitionsIntegrationTest {
     // ---------------------------------------------------------------------------------------------
 
     private static void runFarColumnBenchmark(AxisGenerator gen) {
-        // Warmup (2 representative columns).
-        gen.farColumn(1, 0, 0, new FarColumn());
-        gen.farColumn(2, 15, 0, new FarColumn());
+        AxisFarColumn builder = gen.farColumnBuilder();
+        // JIT warmup before measurement.
+        builder.clearCache();
+        gen.farColumn(1, 100, 100, new FarColumn());
+        gen.farColumn(2, 100, 100, new FarColumn());
 
-        for (int level : new int[]{1, 2, 3, 4}) {
-            int[][] coords = {
-                    {0, 0},    // Main End island + Overworld
-                    {15, 0},   // Void ring (Overworld only)
-                    {35, 0},   // Outer End + Overworld
-                    {2, 2}     // Mixed near-origin
-            };
-            long[] samplesNs = new long[coords.length];
+        for (int level : new int[]{1, 2, 3, 4, 8}) {
+            // 1. Cold single-column pass (disjoint columns, cleared cache).
+            builder.clearCache();
+            builder.resetExactSampleCount();
+            int[][] coldCoords = {{0, 0}, {15, 0}, {35, 0}, {2, 2}};
+            long[] coldNs = new long[coldCoords.length];
             int maxSections = 0;
-            for (int i = 0; i < coords.length; i++) {
+            for (int i = 0; i < coldCoords.length; i++) {
                 FarColumn out = new FarColumn();
                 long t0 = System.nanoTime();
-                gen.farColumn(level, coords[i][0], coords[i][1], out);
-                samplesNs[i] = System.nanoTime() - t0;
+                gen.farColumn(level, coldCoords[i][0], coldCoords[i][1], out);
+                coldNs[i] = System.nanoTime() - t0;
                 maxSections = Math.max(maxSections, out.sections.size());
             }
-            Arrays.sort(samplesNs);
-            double minMs = samplesNs[0] / 1_000_000.0;
-            double medMs = samplesNs[samplesNs.length / 2] / 1_000_000.0;
-            double p95Ms = samplesNs[(int) Math.ceil(samplesNs.length * 0.95) - 1] / 1_000_000.0;
-            double maxMs = samplesNs[samplesNs.length - 1] / 1_000_000.0;
-            AxisMundi.LOGGER.info(
-                    "[AxisFarColumnBenchmark] level={} n={} maxSections={} min={}ms median={}ms p95={}ms max={}ms",
-                    level, samplesNs.length, maxSections,
-                    String.format("%.2f", minMs),
-                    String.format("%.2f", medMs),
-                    String.format("%.2f", p95Ms),
-                    String.format("%.2f", maxMs));
+            long coldExactSamples = builder.exactSampleCount();
+            logBenchStats("COLD", level, coldNs, maxSections, coldExactSamples);
+
+            // 2. Contiguous 4x4 frontier sweep (16 adjacent columns sharing world-aligned corners).
+            builder.clearCache();
+            builder.resetExactSampleCount();
+            int n = 16;
+            long[] sweepNs = new long[n];
+            int idx = 0;
+            for (int cz = 0; cz < 4; cz++) {
+                for (int cx = 0; cx < 4; cx++) {
+                    FarColumn out = new FarColumn();
+                    long t0 = System.nanoTime();
+                    gen.farColumn(level, cx, cz, out);
+                    sweepNs[idx++] = System.nanoTime() - t0;
+                    maxSections = Math.max(maxSections, out.sections.size());
+                }
+            }
+            long sweepExactSamples = builder.exactSampleCount();
+            double sweepSamplesPerCol = (double) sweepExactSamples / n;
+            logBenchStats("FRONTIER_4x4", level, sweepNs, maxSections, sweepExactSamples);
+            if (level == 1) {
+                assertTrue(sweepSamplesPerCol <= 2.6,
+                        "S7: LOD1 4x4 frontier sweep must average <= 2.6 exact samples/col, got " + sweepSamplesPerCol);
+            } else {
+                assertTrue(sweepSamplesPerCol <= 1.6,
+                        "S7: LOD" + level + " 4x4 frontier sweep must average <= 1.6 exact samples/col, got " + sweepSamplesPerCol);
+            }
+
+            // 3. Warm pass over the same 4x4 grid (cache-resident corners -> 0 exact samples).
+            builder.resetExactSampleCount();
+            long[] warmNs = new long[n];
+            idx = 0;
+            for (int cz = 0; cz < 4; cz++) {
+                for (int cx = 0; cx < 4; cx++) {
+                    FarColumn out = new FarColumn();
+                    long t0 = System.nanoTime();
+                    gen.farColumn(level, cx, cz, out);
+                    warmNs[idx++] = System.nanoTime() - t0;
+                }
+            }
+            long warmExactSamples = builder.exactSampleCount();
+            assertEquals(0L, warmExactSamples, "S7: Warm farColumn pass must reuse cached world-aligned samples (0 new samples)");
+            logBenchStats("WARM_4x4", level, warmNs, maxSections, warmExactSamples);
         }
+    }
+
+    private static void logBenchStats(String pass, int level, long[] samplesNs, int maxSections, long exactSamples) {
+        Arrays.sort(samplesNs);
+        double minMs = samplesNs[0] / 1_000_000.0;
+        double medMs = samplesNs[samplesNs.length / 2] / 1_000_000.0;
+        double p95Ms = samplesNs[(int) Math.ceil(samplesNs.length * 0.95) - 1] / 1_000_000.0;
+        double maxMs = samplesNs[samplesNs.length - 1] / 1_000_000.0;
+        double avgMs = Arrays.stream(samplesNs).average().orElse(0.0) / 1_000_000.0;
+        AxisMundi.LOGGER.info(
+                "[AxisFarColumnBenchmark] pass={} level={} n={} maxSections={} exactSamples={} ({}/col) avg={}ms min={}ms median={}ms p95={}ms max={}ms",
+                pass, level, samplesNs.length, maxSections, exactSamples,
+                String.format("%.2f", (double) exactSamples / samplesNs.length),
+                String.format("%.2f", avgMs),
+                String.format("%.2f", minMs),
+                String.format("%.2f", medMs),
+                String.format("%.2f", p95Ms),
+                String.format("%.2f", maxMs));
     }
 
     // ---------------------------------------------------------------------------------------------
     // 7. Optional headless cross-section PNG renderer for PR screenshots
     // ---------------------------------------------------------------------------------------------
 
-    private static void renderCrossSectionPngs(AxisGenerator gen, Path outDir, BlockPos ventAnchor) throws IOException {
+    private static void renderCrossSectionPngs(
+            AxisGenerator gen, ServerLevel srcEnd, Path outDir, BlockPos ventAnchor) throws IOException {
         Files.createDirectories(outDir);
 
-        // Slice 1: Lower transition + seams through open natural vent (X: [vx-48..vx+47], Y: [-310..-40]).
+        // S10 Slice 1: Real Nether caverns (-330..-278) + Nether roof seam (-277..-273) + Lower Transition
+        // (-272..-65) + Overworld floor seam (-64..-60) + real Overworld deepslate/caverns (-59..-25).
         int centerX = ventAnchor != null ? ventAnchor.getX() : 0;
         int sliceZ = ventAnchor != null ? ventAnchor.getZ() : 0;
         renderSlice(gen, outDir.resolve("lower-transition-slice.png"),
-                centerX - 48, centerX + 47, -310, -40, sliceZ, 4,
-                "Axis Mundi Lower Transition (Y -310..-40, Z=" + sliceZ + ")",
+                centerX - 64, centerX + 63, -330, -25, sliceZ, 3,
+                "Axis Mundi Lower Transition (Y -330..-25, Z=" + sliceZ + ")",
                 new int[]{-277, -273, -272, -65, -64, -60},
                 new String[]{"Nether roof seam (-277..-273)", "", "Lower transition (-272..-65)", "", "Overworld floor seam (-64..-60)", ""});
 
-        // Slice 2: Upper transition with sparse end-stone islets + outer End islands above (X: [1008..1135], Y: [300..735]).
+        // S10 Slice 2: Real Overworld surface terrain (Y 55..319) + 319/320 seam + ramping End-stone islets
+        // (Y 336..607) + 639/640 seam + real outer End island (Y 656..735) in one continuous vertical slice.
+        var endDensity = srcEnd.getChunkSource().randomState().router().finalDensity();
+        int bestXStart = 1008;
         int bestZ = 0;
-        int bestHits = -1;
+        int bestScore = -1;
         for (int z = -96; z <= 160; z += 4) {
-            int hits = 0;
-            for (int x = 1008; x < 1136; x += 2) {
-                for (int y = AxisTransitions.ISLET_MIN_Y; y <= AxisTransitions.ISLET_MAX_Y; y += 2) {
-                    if (!gen.transitions().sampleUpperBlock(x, y, z).isAir()) hits++;
+            int endHits = 0;
+            for (int x = bestXStart; x < bestXStart + 256; x += 8) {
+                for (int ny = 32; ny <= 76; ny += 8) {
+                    if (endDensity.compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(x, ny, z)) > 0.0) {
+                        endHits++;
+                    }
                 }
             }
-            if (hits > bestHits) {
-                bestHits = hits;
+            if (endHits < 6) continue;
+            int isletHits = 0;
+            for (int x = bestXStart; x < bestXStart + 256; x += 4) {
+                for (int y = AxisTransitions.ISLET_MIN_Y; y <= AxisTransitions.ISLET_MAX_Y; y += 4) {
+                    if (!gen.transitions().sampleUpperBlock(x, y, z).isAir()) isletHits++;
+                }
+            }
+            int score = isletHits * 4 + endHits * 10;
+            if (score > bestScore) {
+                bestScore = score;
                 bestZ = z;
             }
         }
         renderSlice(gen, outDir.resolve("upper-transition-slice.png"),
-                1008, 1135, 300, 735, bestZ, 3,
-                "Axis Mundi Upper Transition & Outer End (X 1008..1135, Y 300..735, Z=" + bestZ + ")",
-                new int[]{319, 320, 480, 639, 640},
-                new String[]{"Overworld top (319)", "Upper transition (320..639)", "Y 480 (islet ramp)", "", "End floor (640)"});
+                bestXStart, bestXStart + 255, 55, 735, bestZ, 2,
+                "Axis Mundi Overworld -> Upper Transition -> Outer End (X " + bestXStart + ".." + (bestXStart + 255) + ", Y 55..735, Z=" + bestZ + ")",
+                new int[]{319, 320, 480, 600, 639, 640},
+                new String[]{"Overworld top (319)", "Upper transition (320..639)", "Y 480", "Y 600", "", "End floor (640)"});
     }
 
     private static void renderSlice(
@@ -868,6 +1166,7 @@ class AxisTransitionsIntegrationTest {
                 int bl = Math.round(0xE8 * (1 - t) + 0x1F * t);
                 return new Color(r, gr, bl);
             }
+            if (worldY >= 55) return new Color(0x74, 0xA6, 0xE8);
             if (worldY <= AxisBands.NETHER_MAX_Y) return new Color(0x2E, 0x12, 0x12);
             return new Color(0x1B, 0x1A, 0x22);
         }
@@ -885,6 +1184,10 @@ class AxisTransitionsIntegrationTest {
         if (b == Blocks.SOUL_SAND || b == Blocks.SOUL_SOIL) return new Color(0x52, 0x3E, 0x32);
         if (b == Blocks.GLOWSTONE) return new Color(0xF5, 0xD7, 0x6E);
         if (b == Blocks.WATER) return new Color(0x2E, 0x6B, 0xB8);
+        if (b == Blocks.GRASS_BLOCK) return new Color(0x5B, 0x9A, 0x42);
+        if (b == Blocks.DIRT || b == Blocks.COARSE_DIRT || b == Blocks.PODZOL) return new Color(0x86, 0x60, 0x43);
+        if (b == Blocks.SAND || b == Blocks.SANDSTONE) return new Color(0xDB, 0xD3, 0xA0);
+        if (b == Blocks.SNOW_BLOCK || b == Blocks.SNOW || b == Blocks.POWDER_SNOW) return new Color(0xEC, 0xF4, 0xF8);
         return new Color(0x5A, 0x5A, 0x64);
     }
 

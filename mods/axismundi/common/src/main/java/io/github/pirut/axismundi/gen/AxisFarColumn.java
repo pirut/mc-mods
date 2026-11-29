@@ -4,12 +4,16 @@ import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.FarColumn;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.LongAdder;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.Holder;
 import net.minecraft.core.IdMap;
 import net.minecraft.core.Registry;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.NoiseColumn;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
@@ -17,26 +21,28 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkGenerator;
 import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.RandomState;
 
 /**
- * Far-terrain column builder for Axis Mundi (S15, design §5).
+ * Pure-noise far-LOD column builder for Axis Mundi (S7, S8, S9, design §1.6 & §2.4).
  *
  * <ul>
- *   <li><b>Overworld surface:</b> sampled via {@code ChunkGenerator.getBaseHeight}
- *       ({@code NoiseBasedChunkGenerator.getBaseHeight}) with biome-tinted vanilla surface blocks,
- *       sea-level water, and sub-voxel {@link FarColumn#drops}.</li>
- *   <li><b>Simple End silhouettes:</b> for voxels inside the main End island ({@code r <= 160}) or
- *       outer End ({@code r >= 960}, skipping the {@code 160 < r < 960} void ring), sparsely samples
- *       End {@code NoiseRouter.finalDensity} across {@code yEnd in [16..80]} (step 8) and emits
- *       {@code END_STONE} voxels shifted by {@code +640}.</li>
- *   <li><b>Nether:</b> omitted (underground and occluded).</li>
- *   <li><b>Section budget:</b> all-air sections between Overworld and End are {@code null}; total
- *       sections stay well within Chunks3's {@link Far#MAX_SECTIONS} ({@code 64}) cap.</li>
+ *   <li>Never extracts source chunks or touches {@link SourceLayerExtractor}.</li>
+ *   <li>Samples Overworld solid ground ({@code OCEAN_FLOOR_WG}) and fluid surface separately from a
+ *       single {@link ChunkGenerator#getBaseColumn} noise column (S9) and shares world-aligned
+ *       samples across columns and LOD levels in a lock-free two-generation cache (S7):
+ *       LOD 1 uses 4 world-aligned corners + 1 center with C⁰ 4-triangle barycentric interpolation
+ *       (~2 new exact samples/column in a frontier sweep); LOD 2–8 use 2×2 world-aligned corners
+ *       with bilinear interpolation (~1 new exact sample/column).</li>
+ *   <li>Emits End silhouettes strictly at LOD 1–4 ({@code step <= 16}) where every End voxel
+ *       ({@code y0 >= 656}) remains strictly at or above {@link AxisBands#END_MIN_Y} (640) even
+ *       after the column's per-cell vertical drop; omits End geometry cleanly at LOD 5–8 where
+ *       coarse voxels cannot represent the floating End slab without dipping into the transition (S8).</li>
+ *   <li>Omits Nether and Lower Transition completely (no far voxels below {@link AxisBands#OVERWORLD_MIN_Y}).</li>
+ *   <li>Respects {@link Far#MAX_SECTIONS} (64) and keeps intermediate empty sky sections {@code null}.</li>
  * </ul>
  */
 public final class AxisFarColumn {
@@ -50,11 +56,25 @@ public final class AxisFarColumn {
     public static final int END_SAMPLE_STEP = 8;
     private static final int END_SAMPLE_COUNT = ((END_SAMPLE_MAX_Y - END_SAMPLE_MIN_Y) / END_SAMPLE_STEP) + 1; // 9
     /**
-     * Overworld height window for getBaseHeight (32..271): covers all vanilla peaks and shallow seabeds
-     * while skipping empty sky (272..319) and submerged deep-ocean trenches below Y=32.
+     * Highest LOD level where End silhouettes are emitted (S8). At level 4 ({@code step = 16}),
+     * the lowest End sample ({@code Y = 656}) maps to {@code y0 = 656} and max vertical drop is
+     * strictly {@code < 16}, so rendered End geometry never dips below {@link AxisBands#END_MIN_Y} (640).
+     * At level >= 5 ({@code step >= 32}), coarse voxels and shared drops bleed into the transition,
+     * so End geometry is cleanly omitted.
      */
+    public static final int MAX_END_LOD_LEVEL = 4;
+
+    /**
+     * Overworld height window for {@link ChunkGenerator#getBaseColumn} (24..271, height 248 = 31*8):
+     * covers deep ocean floors down to Y=24 and jagged mountain peaks up to Y=271 while skipping
+     * empty sky (272..319) and subterranean deepslate below Y=24.
+     */
+    private static final int FAR_OW_MIN_Y = 24;
+    private static final int FAR_OW_HEIGHT = 248;
     private static final LevelHeightAccessor FAR_OVERWORLD_HEIGHTS =
-            LevelHeightAccessor.create(32, 240);
+            LevelHeightAccessor.create(FAR_OW_MIN_Y, FAR_OW_HEIGHT);
+
+    private static final int HEIGHT_CACHE_GEN_CAPACITY = 32768;
 
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -75,12 +95,33 @@ public final class AxisFarColumn {
     private final Holder<Biome> endBiome;
     private final int seaLevel;
 
+    /** Two-generation world-aligned cache mapping (wx, wz) -> packed (waterY << 32) | (solidY & 0xFFFFFFFFL). */
+    private volatile ConcurrentHashMap<Long, Long> currentHeightCache = new ConcurrentHashMap<>(4096);
+    private volatile ConcurrentHashMap<Long, Long> previousHeightCache = new ConcurrentHashMap<>(16);
+    private final LongAdder exactSampleCount = new LongAdder();
+
     public AxisFarColumn(MinecraftServer server, Registry<Biome> biomeRegistry, int seaLevel) {
         this.server = server;
         this.biomeIds = biomeRegistry.asHolderIdMap();
         this.plainsBiome = biomeRegistry.getHolderOrThrow(Biomes.PLAINS);
         this.endBiome = biomeRegistry.getHolderOrThrow(Biomes.THE_END);
         this.seaLevel = seaLevel;
+    }
+
+    /** Clears the world-aligned height sample cache (called on close and by cold benchmarks). */
+    public void clearCache() {
+        currentHeightCache = new ConcurrentHashMap<>(4096);
+        previousHeightCache = new ConcurrentHashMap<>(16);
+    }
+
+    /** Returns total exact {@code getBaseColumn} evaluations performed since creation or reset. */
+    public long exactSampleCount() {
+        return exactSampleCount.sum();
+    }
+
+    /** Resets the exact sample counter (for tests and benchmarks). */
+    public void resetExactSampleCount() {
+        exactSampleCount.reset();
     }
 
     /** Zero-allocation mutable context for sparse End density queries. */
@@ -120,46 +161,108 @@ public final class AxisFarColumn {
         ChunkGenerator owGen = overworld.getChunkSource().getGenerator();
         RandomState owRandom = overworld.getChunkSource().randomState();
 
-        // 1. Sample Overworld surface height via NoiseBasedChunkGenerator.getBaseHeight on a 5x5 grid
-        // (every 4 far-voxels) and bilinearly interpolate into the 16x16 far column. Cuts getBaseHeight
-        // evaluations by 10.2x vs per-voxel sampling while preserving coastlines, valleys, and mountain silhouettes.
-        int[] grid = new int[25];
-        int seabedFloor = Math.max(AxisBands.OVERWORLD_MIN_Y, seaLevel - width);
-        for (int gz = 0; gz < 5; gz++) {
-            if (cancelled.getAsBoolean()) return;
-            int wz = baseZ + (gz << 2) * step + half;
-            int gRow = gz * 5;
-            for (int gx = 0; gx < 5; gx++) {
-                if (cancelled.getAsBoolean()) return;
-                int wx = baseX + (gx << 2) * step + half;
-                int rawTop = owGen.getBaseHeight(wx, wz, Heightmap.Types.WORLD_SURFACE_WG, FAR_OVERWORLD_HEIGHTS, owRandom) - 1;
-                grid[gRow + gx] = rawTop < seaLevel ? Math.max(rawTop, seabedFloor) : rawTop;
-            }
-        }
+        // 1. Sample Overworld solid ground and fluid surface at world-aligned column corners (S7, S9).
+        // Adjacent columns and coarser LODs share corners directly via the world-aligned cache.
+        long sNW = sampleOverworldColumn(owGen, owRandom, baseX, baseZ);
+        if (cancelled.getAsBoolean()) return;
+        long sNE = sampleOverworldColumn(owGen, owRandom, baseX + width, baseZ);
+        if (cancelled.getAsBoolean()) return;
+        long sSW = sampleOverworldColumn(owGen, owRandom, baseX, baseZ + width);
+        if (cancelled.getAsBoolean()) return;
+        long sSE = sampleOverworldColumn(owGen, owRandom, baseX + width, baseZ + width);
+        if (cancelled.getAsBoolean()) return;
+
+        int hNW = unpackSolidY(sNW);
+        int hNE = unpackSolidY(sNE);
+        int hSW = unpackSolidY(sSW);
+        int hSE = unpackSolidY(sSE);
+        int wNW = unpackWaterY(sNW);
+        int wNE = unpackWaterY(sNE);
+        int wSW = unpackWaterY(sSW);
+        int wSE = unpackWaterY(sSE);
 
         int[] heights = new int[256];
+        int[] waters = new int[256];
         int minH = Integer.MAX_VALUE;
         int maxH = Integer.MIN_VALUE;
-        for (int lz = 0; lz < 16; lz++) {
-            int gz = lz >> 2;
-            int fz = lz & 3;
-            int wz0 = 4 - fz;
-            int r0 = gz * 5;
-            int r1 = (gz + 1) * 5;
-            int row = lz << 4;
-            for (int lx = 0; lx < 16; lx++) {
-                int gx = lx >> 2;
-                int fx = lx & 3;
-                int wx0 = 4 - fx;
-                int top = (grid[r0 + gx] * wx0 * wz0
-                        + grid[r0 + gx + 1] * fx * wz0
-                        + grid[r1 + gx] * wx0 * fz
-                        + grid[r1 + gx + 1] * fx * fz
-                        + 8) >> 4;
-                heights[row | lx] = top;
-                if (top < minH) minH = top;
-                int surface = Math.max(top, seaLevel);
-                if (surface > maxH) maxH = surface;
+
+        if (level <= 1) {
+            // LOD 1: add 1 center sample (baseX + width/2, baseZ + width/2) with C⁰ 4-triangle
+            // barycentric interpolation (~2 new exact samples/column in a frontier sweep).
+            long sC = sampleOverworldColumn(owGen, owRandom, baseX + (width >> 1), baseZ + (width >> 1));
+            if (cancelled.getAsBoolean()) return;
+            int hC = unpackSolidY(sC);
+            int wC = unpackWaterY(sC);
+
+            for (int lz = 0; lz < 16; lz++) {
+                double v = (lz + 0.5) * (1.0 / 16.0);
+                int row = lz << 4;
+                for (int lx = 0; lx < 16; lx++) {
+                    double u = (lx + 0.5) * (1.0 / 16.0);
+                    double hVal;
+                    int triWater;
+                    if (v <= u && v <= 1.0 - u) {
+                        // North triangle: NW, NE, C
+                        double kC = 2.0 * v;
+                        double kNE = u - v;
+                        double kNW = 1.0 - u - v;
+                        hVal = kNW * hNW + kNE * hNE + kC * hC;
+                        triWater = maxWater(wNW, wNE, wC);
+                    } else if (v >= u && v >= 1.0 - u) {
+                        // South triangle: SW, SE, C
+                        double kC = 2.0 * (1.0 - v);
+                        double kSW = v - u;
+                        double kSE = u + v - 1.0;
+                        hVal = kSW * hSW + kSE * hSE + kC * hC;
+                        triWater = maxWater(wSW, wSE, wC);
+                    } else if (u < v) {
+                        // West triangle: NW, SW, C
+                        double kC = 2.0 * u;
+                        double kSW = v - u;
+                        double kNW = 1.0 - u - v;
+                        hVal = kNW * hNW + kSW * hSW + kC * hC;
+                        triWater = maxWater(wNW, wSW, wC);
+                    } else {
+                        // East triangle: NE, SE, C
+                        double kC = 2.0 * (1.0 - u);
+                        double kNE = u - v;
+                        double kSE = u + v - 1.0;
+                        hVal = kNE * hNE + kSE * hSE + kC * hC;
+                        triWater = maxWater(wNE, wSE, wC);
+                    }
+                    int h = (int) Math.round(hVal);
+                    int waterY = (triWater != Integer.MIN_VALUE && triWater > h) ? triWater : Integer.MIN_VALUE;
+                    int cell = row | lx;
+                    heights[cell] = h;
+                    waters[cell] = waterY;
+                    if (h < minH) minH = h;
+                    int surface = waterY != Integer.MIN_VALUE ? waterY : h;
+                    if (surface > maxH) maxH = surface;
+                }
+            }
+        } else {
+            // LOD 2..8: 2x2 world-aligned bilinear interpolation (~1 new exact sample/column in a sweep).
+            int quadWater = maxWater(maxWater(wNW, wNE, wSW), wSE, Integer.MIN_VALUE);
+            for (int lz = 0; lz < 16; lz++) {
+                int fz = (lz << 1) + 1;       // 1..31 over 32
+                int wz0 = 32 - fz;
+                int row = lz << 4;
+                for (int lx = 0; lx < 16; lx++) {
+                    int fx = (lx << 1) + 1;   // 1..31 over 32
+                    int wx0 = 32 - fx;
+                    int h = (hNW * wx0 * wz0
+                            + hNE * fx * wz0
+                            + hSW * wx0 * fz
+                            + hSE * fx * fz
+                            + 512) >> 10;
+                    int waterY = (quadWater != Integer.MIN_VALUE && quadWater > h) ? quadWater : Integer.MIN_VALUE;
+                    int cell = row | lx;
+                    heights[cell] = h;
+                    waters[cell] = waterY;
+                    if (h < minH) minH = h;
+                    int surface = waterY != Integer.MIN_VALUE ? waterY : h;
+                    if (surface > maxH) maxH = surface;
+                }
             }
         }
 
@@ -175,7 +278,8 @@ public final class AxisFarColumn {
                 int lx = (qx << 2) + 2;
                 int wx = baseX + lx * step + half;
                 int qi = (qz << 2) | qx;
-                int sampleY = Math.max(heights[(lz << 4) | lx], seaLevel);
+                int cell = (lz << 4) | lx;
+                int sampleY = waters[cell] != Integer.MIN_VALUE ? waters[cell] : Math.max(heights[cell], seaLevel);
                 Holder<Biome> b = overworld.getUncachedNoiseBiome(wx >> 2, sampleY >> 2, wz >> 2);
                 quarterBiomes[qi] = b != null ? b : plainsBiome;
                 quarterTop[qi] = surfaceTopForBiome(quarterBiomes[qi], sampleY);
@@ -184,12 +288,12 @@ public final class AxisFarColumn {
             }
         }
 
-        // 2. Sparsely sample End silhouettes if this column can intersect r <= 160 or r >= 960.
+        // 2. Sparsely sample End silhouettes ONLY at LOD 1..4 (S8) when intersecting r <= 160 or r >= 960.
         short[] endMasks = null;
         boolean hasEnd = false;
         int maxEndWorldY = Integer.MIN_VALUE;
 
-        if (columnIntersectsEndRegions(baseX, baseZ, width)) {
+        if (level <= MAX_END_LOD_LEVEL && columnIntersectsEndRegions(baseX, baseZ, width)) {
             ServerLevel end = AxisWorlds.sourceEnd(server);
             if (end != null) {
                 DensityFunction endDensity = end.getChunkSource().randomState().router().finalDensity();
@@ -243,9 +347,7 @@ public final class AxisFarColumn {
             int row = lz << 4;
             for (int lx = 0; lx < 16; lx++) {
                 int cell = row | lx;
-                int h = heights[cell];
-                int waterY = h < seaLevel ? seaLevel : Integer.MIN_VALUE;
-                out.drops[cell] = computeDrop(h, waterY, baseY, step);
+                out.drops[cell] = computeDrop(heights[cell], waters[cell], baseY, step);
             }
         }
 
@@ -253,6 +355,7 @@ public final class AxisFarColumn {
         int owMaxSec = Math.floorDiv(maxH, width) - bottom;
         int endMinSec = hasEnd ? Math.floorDiv(AxisBands.END_OFFSET + END_SAMPLE_MIN_Y, width) - bottom : Integer.MAX_VALUE;
         int endMaxSec = hasEnd ? Math.floorDiv(maxEndWorldY, width) - bottom : Integer.MIN_VALUE;
+        long minEndRenderedUnits = (long) AxisBands.END_MIN_Y * Far.DROP_UNIT;
 
         for (int s = 0; s < sectionCount; s++) {
             if (cancelled.getAsBoolean()) return;
@@ -280,10 +383,11 @@ public final class AxisFarColumn {
                     for (int lx = 0; lx < 16; lx++) {
                         int cell = row | lx;
                         int h = heights[cell];
-                        int waterY = h < seaLevel ? seaLevel : Integer.MIN_VALUE;
+                        int waterY = waters[cell];
                         int qi = (qz << 2) | (lx >> 2);
-                        BlockState topState = h > 136 ? STONE : quarterTop[qi];
+                        boolean submerged = waterY != Integer.MIN_VALUE && waterY > h;
                         BlockState underState = quarterUnder[qi];
+                        BlockState topState = submerged ? underState : (h > 136 ? STONE : quarterTop[qi]);
                         boolean frozen = quarterFrozen[qi];
 
                         for (int ly = 0; ly < 16; ly++) {
@@ -301,8 +405,10 @@ public final class AxisFarColumn {
                 for (int lz = 0; lz < 16; lz++) {
                     int row = lz << 4;
                     for (int lx = 0; lx < 16; lx++) {
-                        int mask = endMasks[row | lx] & 0xFFFF;
+                        int cell = row | lx;
+                        int mask = endMasks[cell] & 0xFFFF;
                         if (mask == 0) continue;
+                        int dropUnits = out.drops[cell] & 0xFFFF;
                         for (int i = 0; i < END_SAMPLE_COUNT; i++) {
                             if ((mask & (1 << i)) == 0) continue;
                             int spanMinY = AxisBands.END_OFFSET + END_SAMPLE_MIN_Y + i * END_SAMPLE_STEP;
@@ -312,6 +418,11 @@ public final class AxisFarColumn {
                             int lyMin = Math.max(0, Math.floorDiv(spanMinY - sy0, step));
                             int lyMax = Math.min(15, Math.floorDiv(spanMaxY - sy0, step));
                             for (int ly = lyMin; ly <= lyMax; ly++) {
+                                int y0 = sy0 + ly * step;
+                                // S8 guard: never place an End voxel whose rendered bottom dips below END_MIN_Y (640).
+                                if ((long) y0 * Far.DROP_UNIT - dropUnits < minEndRenderedUnits) {
+                                    continue;
+                                }
                                 if (section.getBlockState(lx, ly, lz).isAir()) {
                                     section.setBlockState(lx, ly, lz, END_STONE, false);
                                 }
@@ -324,6 +435,79 @@ public final class AxisFarColumn {
             section.recalcBlockCounts();
             out.sections.add(section.hasOnlyAir() ? null : section);
         }
+    }
+
+    /**
+     * Samples solid ground ({@code OCEAN_FLOOR_WG}) and fluid surface separately from a single
+     * {@link ChunkGenerator#getBaseColumn} call (S9) and caches the result at world-aligned
+     * coordinates {@code (wx, wz)} across columns and LODs (S7).
+     */
+    private long sampleOverworldColumn(ChunkGenerator owGen, RandomState owRandom, int wx, int wz) {
+        long key = (((long) wx) << 32) ^ (wz & 0xFFFF_FFFFL);
+        ConcurrentHashMap<Long, Long> curr = currentHeightCache;
+        Long hit = curr.get(key);
+        if (hit != null) return hit;
+
+        ConcurrentHashMap<Long, Long> prev = previousHeightCache;
+        hit = prev.get(key);
+        if (hit != null) {
+            curr.putIfAbsent(key, hit);
+            return hit;
+        }
+
+        exactSampleCount.increment();
+        NoiseColumn col = owGen.getBaseColumn(wx, wz, FAR_OVERWORLD_HEIGHTS, owRandom);
+        int minY = FAR_OVERWORLD_HEIGHTS.getMinBuildHeight();
+        int maxY = FAR_OVERWORLD_HEIGHTS.getMaxBuildHeight() - 1;
+        int solidY = minY;
+        int waterY = Integer.MIN_VALUE;
+        for (int y = maxY; y >= minY; y--) {
+            BlockState state = col.getBlock(y);
+            if (state.isAir()) continue;
+            if (!state.getFluidState().isEmpty()) {
+                if (waterY == Integer.MIN_VALUE) {
+                    waterY = y;
+                }
+                continue;
+            }
+            if (Heightmap.Types.OCEAN_FLOOR_WG.isOpaque().test(state)) {
+                solidY = y;
+                break;
+            }
+        }
+        if (waterY != Integer.MIN_VALUE && waterY <= solidY) {
+            waterY = Integer.MIN_VALUE;
+        }
+
+        long packed = packColumn(solidY, waterY);
+        if (curr.size() >= HEIGHT_CACHE_GEN_CAPACITY) {
+            synchronized (this) {
+                if (currentHeightCache.size() >= HEIGHT_CACHE_GEN_CAPACITY) {
+                    previousHeightCache = currentHeightCache;
+                    currentHeightCache = new ConcurrentHashMap<>(4096);
+                }
+            }
+            curr = currentHeightCache;
+        }
+        curr.put(key, packed);
+        return packed;
+    }
+
+    private static long packColumn(int solidY, int waterY) {
+        return (((long) waterY) << 32) | (solidY & 0xFFFF_FFFFL);
+    }
+
+    private static int unpackSolidY(long packed) {
+        return (int) packed;
+    }
+
+    private static int unpackWaterY(long packed) {
+        return (int) (packed >>> 32);
+    }
+
+    private static int maxWater(int a, int b, int c) {
+        int m = Math.max(a, b);
+        return Math.max(m, c);
     }
 
     /** Returns true iff the horizontal square {@code [baseX..baseX+width-1] x [baseZ..baseZ+width-1]} intersects {@code r <= 160} or {@code r >= 960}. */
