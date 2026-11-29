@@ -3227,8 +3227,8 @@ public final class FarRenderer {
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
         boolean waterMasked = waterMask != null && (curved != null || masked != null);
-        if (waterMasked) FarWaterShader.mask(shader, waterMask);
         try {
+        if (waterMasked) FarWaterShader.mask(shader, waterMask);
         // With far terrain in its own depth, far hills hide the water behind them this way instead.
         boolean own = ShaderBlocks.packInUse() && FarLod.active() && FarLod.beginWater();
         long colourTimer = FarGpuTimers.begin("far water colour");

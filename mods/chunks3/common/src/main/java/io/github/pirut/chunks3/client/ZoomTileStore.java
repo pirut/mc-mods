@@ -179,15 +179,22 @@ final class ZoomTileStore<M> {
      * so the tile stays LOD (or keeps its earlier making) and returns false.
      */
     boolean admit(long column, long revision, int cubeY, long bytes, long now) {
+        return admit(column, revision, cubeY, bytes, 0L, now);
+    }
+
+    /**
+     * Checks before GPU upload that {@code (column, revision, cubeY)} still stands and that moving its {@code queuedBytes}
+     * of CPU native buffers plus its cube reservation to {@code bytes} of GPU memory fits in the budget (evicting
+     * unwanted tiles if needed). If it would pass the budget, cancels the build and returns false.
+     */
+    boolean admit(long column, long revision, int cubeY, long bytes, long queuedBytes, long now) {
         Tile<M> tile = tiles.get(column);
         if (!accepts(tile, revision, cubeY)) return false;
-        long extra = Math.max(0, bytes - cubeReserve(tile.building));
-        if (extra > 0) {
-            if (!memory.fits(extra)) evictUnwanted(extra);
-            if (!memory.fits(extra)) {
-                fail(column, revision, now);
-                return false;
-            }
+        long delta = bytes - cubeReserve(tile.building) - queuedBytes;
+        if (!memory.fits(delta)) evictUnwanted(delta);
+        if (!memory.fits(delta)) {
+            fail(column, revision, now);
+            return false;
         }
         return true;
     }
@@ -197,27 +204,31 @@ final class ZoomTileStore<M> {
      * A mesh for an ask no longer standing, or that would pass the memory budget, is freed here, and false returned.
      */
     boolean meshed(long column, long revision, int cubeY, M mesh, long bytes, long now) {
+        return meshed(column, revision, cubeY, mesh, bytes, 0L, now);
+    }
+
+    boolean meshed(long column, long revision, int cubeY, M mesh, long bytes, long queuedBytes, long now) {
         Tile<M> tile = tiles.get(column);
         if (!accepts(tile, revision, cubeY)) {
+            if (queuedBytes > 0) memory.releaseQueued(queuedBytes);
             freer.free(mesh);
             return false;
         }
         Build<M> build = tile.building;
         long reserve = cubeReserve(build);
-        long extra = Math.max(0, bytes - reserve);
-        if (extra > 0) {
-            if (!memory.fits(extra)) evictUnwanted(extra);
-            if (!memory.fits(extra)) {
+        if (!memory.commit(reserve, queuedBytes, bytes)) {
+            long delta = bytes - reserve - queuedBytes;
+            evictUnwanted(delta);
+            if (!memory.commit(reserve, queuedBytes, bytes)) {
+                if (queuedBytes > 0) memory.releaseQueued(queuedBytes);
                 freer.free(mesh);
                 fail(column, revision, now);
                 return false;
             }
         }
-        memory.release(reserve);
         build.reserved -= reserve;
         build.meshes.set(cubeY - build.minY, mesh);
         build.bytes += bytes;
-        memory.hold(bytes);
         if (--build.left > 0) return false;
         if (build.reserved > 0) {
             memory.release(build.reserved);

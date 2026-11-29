@@ -129,7 +129,11 @@ final class ZoomPatch {
     }
 
     private record Sourced(long column, long revision, ZoomTileData data) {}
-    record Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed) {}
+    record Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed, long queuedBytes) {
+        Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed) {
+            this(column, revision, cubeY, built, failed, 0L);
+        }
+    }
 
     /** Uploads one built layer to a GPU buffer, closing its mesh on failure before returning. */
     interface LayerUploader<B> {
@@ -298,16 +302,30 @@ final class ZoomPatch {
     }
 
     /**
-     * Publishes a finished mesher result if the patch is still open and ungated; otherwise frees its native buffers
-     * immediately so a worker finishing after {@link #close()} or gating off can never leak.
+     * Publishes a finished mesher result if the patch is still open, ungated and within {@link ZoomMemory#budget()}
+     * (combining live GPU bytes, active store reservations and queued native CPU bytes). If closed/gated, frees its
+     * native buffers immediately. If accepting the mesh would exceed the budget, frees its native buffers outside the
+     * lock and enqueues a 0-byte failure marker so the render thread cancels the build cleanly and retries later.
      */
     boolean publish(Meshed item) {
-        boolean accepted;
+        long bytes = !item.failed && item.built != null ? meshBytes(item.built) : 0L;
+        boolean accepted = false;
+        boolean keepBuilt = false;
         synchronized (queueLock) {
-            accepted = !closed && !gated;
-            if (accepted) meshed.add(item);
+            if (!closed && !gated) {
+                if (item.failed || item.built == null) {
+                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, null, true, 0L));
+                    accepted = true;
+                } else if (memory.reserveQueued(bytes)) {
+                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, item.built, false, bytes));
+                    accepted = true;
+                    keepBuilt = true;
+                } else {
+                    meshed.add(new Meshed(item.column, item.revision, item.cubeY, null, true, 0L));
+                }
+            }
         }
-        if (!accepted && item.built != null) item.built.free();
+        if (!keepBuilt && item.built != null) item.built.free();
         return accepted;
     }
 
@@ -375,8 +393,8 @@ final class ZoomPatch {
                 try {
                     out[layer.index()] = uploader.upload(layer);
                 } finally {
-                    layer.memory().close();
                     closedCount = i + 1;
+                    layer.memory().close();
                 }
             }
             ok = true;
@@ -400,16 +418,19 @@ final class ZoomPatch {
         for (Meshed result; (first || System.nanoTime() < until) && (result = meshed.poll()) != null; first = false) {
             if (result.failed || result.built == null) {
                 if (result.built != null) result.built.free();
+                if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
                 store.fail(result.column, result.revision, ticks);
                 continue;
             }
             if (!store.stands(result.column, result.revision)) {
                 result.built.free();
+                if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
                 continue;
             }
             long bytes = meshBytes(result.built);
-            if (!store.admit(result.column, result.revision, result.cubeY, bytes, ticks)) {
+            if (!store.admit(result.column, result.revision, result.cubeY, bytes, result.queuedBytes, ticks)) {
                 result.built.free();
+                if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
                 continue;
             }
             CubeBuffer[] layers = null;
@@ -419,11 +440,14 @@ final class ZoomPatch {
                 Cubic.LOGGER.warn("Zoom patch upload failed for {}, {} cube {}",
                         CubeKey.columnX(result.column), CubeKey.columnZ(result.column), result.cubeY, failure);
             } finally {
-                if (layers == null) store.fail(result.column, result.revision, ticks);
+                if (layers == null) {
+                    if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+                    store.fail(result.column, result.revision, ticks);
+                }
             }
             if (layers == null) continue;
             CubeMeshes mesh = new CubeMeshes(result.cubeY, layers);
-            if (!store.meshed(result.column, result.revision, result.cubeY, mesh, bytes, ticks)) continue;
+            if (!store.meshed(result.column, result.revision, result.cubeY, mesh, bytes, result.queuedBytes, ticks)) continue;
             long now = System.nanoTime();
             if (result.column == aimTile && firstAt == 0) firstAt = now;
             if (wholeAt == 0 && store.wholeReady()) wholeAt = now;
@@ -673,7 +697,10 @@ final class ZoomPatch {
             if (gateOff) gated = true;
             for (Meshed result; (result = meshed.poll()) != null; ) leftover.add(result);
         }
-        for (Meshed result : leftover) if (result.built != null) result.built.free();
+        for (Meshed result : leftover) {
+            if (result.built != null) result.built.free();
+            if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+        }
         store.clear();
         sourced.clear();
         water.clear();
@@ -687,7 +714,10 @@ final class ZoomPatch {
             closed = true;
             for (Meshed result; (result = meshed.poll()) != null; ) leftover.add(result);
         }
-        for (Meshed result : leftover) if (result.built != null) result.built.free();
+        for (Meshed result : leftover) {
+            if (result.built != null) result.built.free();
+            if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
+        }
         drawing = false;
         drewLastFrame = false;
         store.clear();

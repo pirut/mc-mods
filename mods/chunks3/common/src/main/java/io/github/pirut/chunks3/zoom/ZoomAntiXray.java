@@ -8,7 +8,8 @@ import javax.annotation.Nullable;
  * Hides what a zoom patch could show through the ground (Paper's anti-xray, mode 1): a block whose six neighbours all
  * fully occlude it can never be seen, so before a tile leaves the server its id is replaced by a neutral one (stone, or
  * deepslate below Y 0). A block beside a slab, stair, plant, leaf, fence, torch, fluid or air keeps its own id. A
- * neighbour outside the box served counts as solid. Every choice is made from the blocks as they were, so replacing
+ * neighbour below the bottom or outside the lateral edges of the box served counts as solid, while above the top
+ * counts as open sky (exposed). Every choice is made from the blocks as they were, so replacing
  * one never hides the next.
  */
 public final class ZoomAntiXray {
