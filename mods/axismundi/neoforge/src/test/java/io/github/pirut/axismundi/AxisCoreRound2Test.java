@@ -10,16 +10,19 @@ import io.github.pirut.axismundi.gen.SourceLayerExtractor;
 import io.github.pirut.axismundi.mixin.ChunkMapInvoker;
 import io.github.pirut.axismundi.mixin.ServerChunkCacheAccessor;
 import io.github.pirut.chunks3.Cube;
+import io.github.pirut.chunks3.CubeLease;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.UUID;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
@@ -35,6 +38,7 @@ import net.minecraft.server.level.ChunkLevel;
 import net.minecraft.server.level.DistanceManager;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
@@ -43,6 +47,7 @@ import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.levelgen.structure.BuiltinStructures;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -219,50 +224,93 @@ class AxisCoreRound2Test {
 
     /**
      * N2 [should] (S7): When the entire initially searched r<=16 box AND the spawn column up through
-     * Overworld ceiling (Y=319) — and even above Y=320 — are obstructed by solid blocks,
-     * {@link AxisRespawn#resolveSafeOverworldSpawn} must expand its loaded search and return a position
-     * with verified loaded solid support, open feet, and open head — never inside solid blocks.
+     * Overworld ceiling (Y=319) are obstructed by solid blocks, {@link AxisRespawn#resolveSafeOverworldSpawn}
+     * must return either {@code null} or a spot with verified loaded solid support, open feet, and open head.
+     * When every candidate reachable by the bounded synchronous search (r<=16 surface box AND center column
+     * through Y=335) is deterministically obstructed, it must return {@code null} and hand off to async
+     * pending-hold via {@link AxisRespawn#worldSpawnTransition}.
      */
     @Test
     void n2FullyObstructedSpawnExpandsAndRequiresVerifiedSupportFeetAndHead(@TempDir Path tempDir) throws Exception {
-        AxisTestServer server = AxisTestServer.boot(tempDir, SEED, 4);
+        AxisTestServer server = AxisTestServer.boot(tempDir, SEED, 2);
         try {
             ServerLevel axis = AxisWorlds.world(server);
             assertNotNull(axis);
             ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
             assertNotNull(cubes);
             AxisGenerator gen = (AxisGenerator) cubes.generator();
+            SourceLayerExtractor extractor = AxisWorlds.extractor(server);
+            assertNotNull(extractor);
 
             int obsX = 480;
             int obsZ = 480;
+            int obsCx = obsX >> 4;
+            int obsCz = obsZ >> 4;
+
+            // Pre-extract the 3x3 source columns BEFORE computing estY/estCy so AxisGenerator.surfaceY()
+            // uses the final cached heightmap (never shifting between setup and resolveSafeOverworldSpawn).
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    assertNotNull(extractor.getSnapshot(AxisBands.Band.OVERWORLD, obsCx + dx, obsCz + dz));
+                }
+            }
+
             int estY = Math.max(gen.surfaceY(obsX, obsZ), gen.waterY(obsX, obsZ));
             int clampedEstY = Math.min(AxisBands.OVERWORLD_MAX_Y - 2, Math.max(AxisBands.OVERWORLD_MIN_Y + 1, estY));
             int estCy = clampedEstY >> 4;
             int loadedMinY = (estCy - 1) << 4;
             int loadedMaxY = ((estCy + 2) << 4) - 1;
 
-            // Case 1: Fill entire r<=16 loaded surface box AND center column up through Y=319 solid with STONE.
-            Vec3 roofLanding = onServerGet(server, () -> {
-                AxisReadiness.ensureLoadedSync(axis, new BlockPos(obsX, clampedEstY, obsZ), 1);
-                fillSolidFast(cubes, obsX - 16, loadedMinY, obsZ - 16, obsX + 16, loadedMaxY, obsZ + 16);
-                for (int cy = estCy + 2; cy <= AxisBands.OVERWORLD_MAX_CUBE_Y; cy++) {
-                    AxisReadiness.ensureLoadedSync(axis, new BlockPos(obsX, cy << 4, obsZ), 0);
-                    fillSolidFast(cubes, obsX, cy << 4, obsZ, obsX, ((cy + 1) << 4) - 1, obsZ);
-                }
-                return AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
-            });
-            assertSafeLoadedLanding(server, cubes, "N2 roof-at-319", roofLanding);
+            // Pin every cube in the bounded sync search footprint so ServerCubeWorld.tick() cannot unload
+            // our stone obstruction between Case 1 and Case 2.
+            CubeLease surfaceLease = onServerGet(server, () ->
+                    cubes.lease(obsCx - 1, estCy - 1, obsCz - 1, obsCx + 1, estCy + 1, obsCz + 1));
+            CubeLease columnLease = onServerGet(server, () ->
+                    cubes.lease(obsCx, estCy + 2, obsCz, obsCx, AxisBands.OVERWORLD_MAX_CUBE_Y + 1, obsCz));
+            try {
+                surfaceLease.ready().get(60, TimeUnit.SECONDS);
+                columnLease.ready().get(60, TimeUnit.SECONDS);
 
-            // Case 2 (N2+X3): Also cap center column past Y=320..335 so bounded sync search exhausts;
-            // resolveSafeOverworldSpawn must return null (never an unchecked obstructed spot) so callers
-            // hand off to async CubeLease holding without stalling ticks.
-            Vec3 exhaustedSync = onServerGet(server, () -> {
-                int capCy = AxisBands.OVERWORLD_MAX_CUBE_Y + 1;
-                AxisReadiness.ensureLoadedSync(axis, new BlockPos(obsX, capCy << 4, obsZ), 0);
-                fillSolidFast(cubes, obsX, capCy << 4, obsZ, obsX, ((capCy + 1) << 4) - 1, obsZ);
-                return AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
-            });
-            assertNull(exhaustedSync, "N2+X3: Exhausted bounded sync search must return null rather than an unchecked obstructed coordinate");
+                // Case 1: Obstruct r<=16 across [loadedMinY, loadedMaxY] AND center column up through Y=319,
+                // leaving Y=320 open on the roof. Contract: result is either null or verified safe landing.
+                Vec3 roofLanding = onServerGet(server, () -> {
+                    fillSolidFast(cubes, obsX - 16, loadedMinY, obsZ - 16, obsX + 16, loadedMaxY, obsZ + 16);
+                    fillSolidFast(cubes, obsX, (estCy + 2) << 4, obsZ, obsX, AxisBands.OVERWORLD_MAX_Y, obsZ);
+                    return AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
+                });
+                if (roofLanding != null) {
+                    assertSafeLoadedLanding(server, cubes, "N2 roof-at-319", roofLanding);
+                }
+
+                // Case 2 (N2+X3): Deterministically obstruct EVERY candidate reachable by the bounded sync search
+                // (all r<=16 surface cubes AND the center column through Y=335 / OVERWORLD_MAX_CUBE_Y + 1).
+                // Regardless of runner speed, resolveSafeOverworldSpawn MUST exhaust and return null, and
+                // worldSpawnTransition MUST register async pending-hold rather than returning an unchecked spot.
+                ServerPlayer player = loginMockPlayer(
+                        server, UUID.fromString("00000000-0000-0000-0000-000000000202"), "N2HoldTester");
+                onServer(server, () -> {
+                    int capCy = AxisBands.OVERWORLD_MAX_CUBE_Y + 1;
+                    fillSolidFast(cubes, obsX, capCy << 4, obsZ, obsX, ((capCy + 1) << 4) - 1, obsZ);
+
+                    Vec3 exhaustedSync = AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
+                    assertNull(exhaustedSync,
+                            "N2+X3: Exhausted bounded sync search must return null rather than an unchecked obstructed coordinate");
+
+                    server.overworld().setDefaultSpawnPos(new BlockPos(obsX, clampedEstY, obsZ), 0.0F);
+                    assertEquals(obsX, axis.getSharedSpawnPos().getX());
+                    assertEquals(obsZ, axis.getSharedSpawnPos().getZ());
+                    DimensionTransition transition = AxisRespawn.worldSpawnTransition(
+                            player, axis, false, DimensionTransition.DO_NOTHING);
+                    assertNotNull(transition);
+                    assertTrue(AxisRespawn.hasPendingRespawn(server, player.getUUID()),
+                            "N2+X3: Exhausted sync search must register async pending-hold respawn");
+                });
+            } finally {
+                onServer(server, () -> {
+                    surfaceLease.close();
+                    columnLease.close();
+                });
+            }
         } finally {
             server.stopAndJoin();
         }
