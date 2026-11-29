@@ -260,7 +260,7 @@ public final class AxisWorlds {
             // Surgical centerline lookahead: prioritize the player's immediate travel ray ahead of
             // peripheral view-radius columns, and warm farther centerline columns opportunistically.
             boolean fast = speed >= 0.45 || player.isFallFlying();
-            int urgentSteps = fast ? 6 : 3;
+            int urgentSteps = fast ? 5 : 3;
             int maxAhead = fast ? (viewDist + 4) : Math.min(viewDist + 2, 6);
             int baseCx = player.getBlockX() >> 4;
             int baseCz = player.getBlockZ() >> 4;

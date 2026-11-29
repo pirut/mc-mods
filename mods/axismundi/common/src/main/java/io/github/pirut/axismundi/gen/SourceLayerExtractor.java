@@ -95,7 +95,7 @@ public final class SourceLayerExtractor {
     /** Max concurrent slots usable by low-priority background prefetch (reserves headroom for on-demand requests). */
     private static final int MAX_ACTIVE_PREFETCH = 2;
     /** Max urgent centerline prefetch requests active/queued per source level (keeps player path ahead of peripheral chunks). */
-    private static final int MAX_URGENT_PREFETCH = 6;
+    private static final int MAX_URGENT_PREFETCH = 4;
     /** Cap on queued low-priority prefetch entries per source level. */
     private static final int MAX_PREFETCH_QUEUE_PER_LEVEL = 12;
     /** Bounded rolling LRU cache of level-34 source tickets per level so adjacent columns reuse neighbors (S10). */
