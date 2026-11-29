@@ -24,6 +24,7 @@ public final class CubicDimension {
     private volatile IntSupplier cloudHeight = () -> 0;
     private volatile SkylightPolicy skylight = SkylightPolicy.DEFAULT;
     @javax.annotation.Nullable private volatile int[] spawnBands;
+    @javax.annotation.Nullable private volatile VerticalView.Policy verticalView;
 
     CubicDimension(ResourceKey<Level> key, Generators generators, boolean adopted) {
         this.key = key;
@@ -70,4 +71,16 @@ public final class CubicDimension {
 
     /** The spawn band boundaries, or null when none were set. */
     @javax.annotation.Nullable public int[] spawnBands() { int[] bands = spawnBands; return bands == null ? null : bands.clone(); }
+
+    /**
+     * Which heights of terrain the camera sees, by its own height (see {@link VerticalView}), so each layer of a world
+     * stacked from layers can look like a world of its own from inside: terrain of other layers fades into the fog and
+     * drops out. Without it (the default) every height shows. Client side only; read every frame.
+     *
+     * <p>Without a shader pack the cubes and far terrain fade per pixel. Under an Iris shader pack the far terrain is
+     * still cut per pixel at the hidden heights, and the near cubes are left out a whole 16-block cube at a time,
+     * once no part of the cube shows, with no fade.
+     */
+    public CubicDimension verticalView(VerticalView.Policy policy) { this.verticalView = policy; return this; }
+    @javax.annotation.Nullable public VerticalView.Policy verticalView() { return verticalView; }
 }

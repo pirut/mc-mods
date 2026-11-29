@@ -246,8 +246,11 @@ final class FarShaders {
             uniform ivec3 earth_CameraBlock;
             uniform vec3 earth_CameraFraction;
             uniform int earth_FogShape;
+            // The heights shown, from the camera (see VerticalView): hidden below x, shown from y to z, hidden above w.
+            uniform vec4 earth_VerticalView;
 
             out vec2 earth_tile;
+            out float earth_seen;
             out float earth_distance;
             out float earth_edge;
             flat out uint earth_face;
@@ -363,6 +366,12 @@ final class FarShaders {
                     else local.zy += grow;
                 }
                 vec3 position = origin + local;
+                // Heights the vertical view hides are cut away by clip planes, under a pack too; partly shown, they
+                // fade into the fog (in the vanilla look's fragment shader).
+                gl_ClipDistance[0] = position.y - earth_VerticalView.x;
+                gl_ClipDistance[1] = earth_VerticalView.w - position.y;
+                earth_seen = min(clamp((position.y - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0),
+                        clamp((earth_VerticalView.w - position.y) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0));
             #ifdef EARTH_CURVATURE
                 // Past the flat ground round the camera, the drop grows with the square of the distance (see EarthView).
                 float curveRadius = max(0.0, length(position.xz) - earth_Flat);
@@ -639,6 +648,7 @@ final class FarShaders {
             uniform float earth_FogEnd;
             uniform vec4 earth_FogColor;
             in float earth_edge;
+            in float earth_seen;
             #if defined(EARTH_ATMOSPHERE) || defined(EARTH_PRECISE_DEPTH)
             in vec3 earth_position;
             #endif
@@ -681,6 +691,7 @@ final class FarShaders {
                 // From high up, the air between the camera and the ground far below hazes it.
                 fog = max(fog, earth_Atmosphere * (1.0 - exp(-length(earth_position) / 18000.0)) * 0.65);
             #endif
+                fog = max(fog, 1.0 - earth_seen);
                 if (fog > 0.0) colour.rgb = mix(colour.rgb, earth_FogColor.rgb, fog * earth_FogColor.a);
                 earth_fragColor = vec4(colour.rgb, 1.0);
             }

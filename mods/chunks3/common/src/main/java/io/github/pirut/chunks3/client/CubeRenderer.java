@@ -10,6 +10,7 @@ import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.Timings;
+import io.github.pirut.chunks3.VerticalView;
 import io.github.pirut.chunks3.ViewOrder;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -94,6 +95,8 @@ public final class CubeRenderer {
     private final Long2IntOpenHashMap retireBy = new Long2IntOpenHashMap();
     private static final int RETIRE_TICKS = 100;
     private final List<Mesh> visible = new ArrayList<>();
+    /** The heights the camera of the pass last culled for sees (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null for all. */
+    @org.jetbrains.annotations.Nullable private VerticalView view;
     private final CubeOcclusion occlusion = new CubeOcclusion();
     /** Where the meshes live on the GPU when cubes share buffers by region ({@link CubeRegions#ON}). */
     private final CubeRegions regions = new CubeRegions();
@@ -543,6 +546,7 @@ public final class CubeRenderer {
         }
         if (culledPass == LevelPasses.current()) return;
         culledPass = LevelPasses.current();
+        view = ViewHeights.near(position.y);
         visible.clear();
         LongOpenHashSet seen = CubeCaves.ON ? reach(position) : null;
         caveSeen = seen;
@@ -647,6 +651,7 @@ public final class CubeRenderer {
 
     private void see(Mesh mesh, Frustum frustum, Vec3 position, @org.jetbrains.annotations.Nullable LongOpenHashSet seen) {
         if (!frustum.isVisible(mesh.box)) return;
+        if (view != null && !view.anySeen(mesh.y, mesh.y + 16)) return;
         if (seen != null && !seen.contains(mesh.key)) {
             if (searched(mesh.key)) { caveCulled++; return; }
             // Meshed since the search, outside the box it covered: the search knows nothing of it, so it is drawn,
@@ -789,12 +794,15 @@ public final class CubeRenderer {
         // Shadows fall away from the light, which looks down its own -z.
         org.joml.Vector3f fall = cave == null ? null : new Matrix4f(modelView).invert().transformDirection(new org.joml.Vector3f(0.0F, 0.0F, -1.0F));
         List<Mesh> all = new ArrayList<>(meshes.size());
+        VerticalView heights = ViewHeights.near(position.y);
         for (Mesh mesh : meshes.values()) {
             if (!shadow.isVisible(mesh.box)) continue;
+            // A layer the view hides casts no shadow into it either.
+            if (heights != null && !heights.anySeen(mesh.y, mesh.y + 16)) continue;
             if (cave != null && !CubeCaves.shadowReaches(mesh.x, mesh.y, mesh.z, mesh.x + 16, mesh.y + 16, mesh.z + 16, fall.x, fall.y, fall.z, cave)) continue;
             all.add(mesh);
         }
-        for (Mesh mesh : retiring.values()) if (shadow.isVisible(mesh.box)) all.add(mesh);
+        for (Mesh mesh : retiring.values()) if (shadow.isVisible(mesh.box) && (heights == null || heights.anySeen(mesh.y, mesh.y + 16))) all.add(mesh);
         shadowDrawn = all.size();
         for (int i = 0; i < CubeMesher.LAYERS.size(); i++) {
             RenderType type = CubeMesher.LAYERS.get(i);
@@ -811,6 +819,14 @@ public final class CubeRenderer {
         if (!any) return;
         type.setupRenderState();
         ShaderInstance shader = RenderSystem.getShader();
+        // A vertical view: without a pack, the game's shader with the heights shown (see ViewShader); under a pack
+        // the cubes it hides whole were left out of the list already.
+        ShaderInstance viewed = view != null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
+        if (viewed != null) {
+            shader = viewed;
+            ViewShader.set(shader, ViewHeights.relative(view, camera.y), ViewShader.cutout(type));
+        }
+        boolean clipped = viewed != null && ViewHeights.clip(true);
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
         Uniform offset = shader.CHUNK_OFFSET;
@@ -843,6 +859,7 @@ public final class CubeRenderer {
         }
         if (offset != null) offset.set(0.0F, 0.0F, 0.0F);
         shader.clear();
+        if (viewed != null) ViewHeights.restoreClip(clipped);
         CubeBuffer.unbind();
         type.clearRenderState();
     }
@@ -855,6 +872,7 @@ public final class CubeRenderer {
         Vec3 position = camera.getPosition();
         boolean any = false;
         LongOpenHashSet caves = caveSeen;
+        VerticalView heights = ViewHeights.near(position.y);
         for (Cube cube : world.cubes()) {
             if (cube.blockEntities().isEmpty()) continue;
             // In a cube behind rock, as its terrain is, unless the renderer reaches out of it (a beacon's beam).
@@ -865,6 +883,7 @@ public final class CubeRenderer {
                 if (hidden && !renderer.shouldRenderOffScreen(entity)) continue;
                 BlockPos pos = entity.getBlockPos();
                 if (!frustum.isVisible(new AABB(pos).inflate(1.0))) continue;
+                if (heights != null && heights.seen(pos.getY() + 0.5) <= 0.0) continue;
                 pose.pushPose();
                 pose.translate(pos.getX() - position.x, pos.getY() - position.y, pos.getZ() - position.z);
                 dispatcher.render(entity, partialTick, pose, buffers);
