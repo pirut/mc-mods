@@ -11,7 +11,6 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Prevents vanilla MC 1.21.1's {@code ChunkMap.processUnloads(() -> true)} shutdown livelock on
@@ -32,13 +31,6 @@ abstract class AxisChunkMapMixin {
         if ((AxisWorlds.isHiddenSourceLevel(this.level) || AxisWorlds.isAxisWorld(this.level))
                 && this.pendingUnloads.get(chunkPos) != chunkHolder) {
             ci.cancel();
-        }
-    }
-
-    @Inject(method = "hasWork", at = @At("HEAD"), cancellable = true)
-    private void axismundi$falseWhenShutdownAbandoned(CallbackInfoReturnable<Boolean> cir) {
-        if (AxisWorlds.isShutdownAbandoned(this.level)) {
-            cir.setReturnValue(false);
         }
     }
 }

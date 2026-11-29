@@ -11,7 +11,6 @@ import io.github.pirut.axismundi.mixin.ChunkMapInvoker;
 import io.github.pirut.axismundi.mixin.ServerChunkCacheAccessor;
 import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeLease;
-import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.lang.reflect.Field;
@@ -305,7 +304,7 @@ class AxisCoreRound2Test {
                     assertEquals(obsZ, axis.getSharedSpawnPos().getZ());
                     ServerPlayer respawned = server.getPlayerList().respawn(player, false, Entity.RemovalReason.KILLED);
                     respawned.connection.player = respawned;
-                    assertTrue(CubicEvents.hasPendingArrival(respawned),
+                    assertTrue(AxisRespawn.hasActiveHandoff(respawned),
                             "N2+X3: Exhausted sync search must hand off to CubicEvents.arriveWhenReady (same path as first login)");
                     assertFalse(respawned.isNoGravity(), "Y2/Y5: Deferred respawn must NOT set NoGravity");
                     assertFalse(respawned.isInvulnerable(), "Y2/Y5: Deferred respawn must NOT set Invulnerable");

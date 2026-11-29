@@ -1,9 +1,7 @@
 package io.github.pirut.axismundi.mixin;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
-import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.List;
-import java.util.Queue;
 import javax.annotation.Nullable;
 import net.minecraft.server.level.ChunkGenerationTask;
 import net.minecraft.server.level.ChunkHolder;
@@ -31,18 +29,9 @@ public interface ChunkMapInvoker {
     @Accessor("updatingChunkMap")
     Long2ObjectLinkedOpenHashMap<ChunkHolder> axismundi$updatingChunkMap();
 
-    @Accessor("visibleChunkMap")
-    void axismundi$setVisibleChunkMap(Long2ObjectLinkedOpenHashMap<ChunkHolder> map);
-
     @Accessor("pendingUnloads")
     Long2ObjectLinkedOpenHashMap<ChunkHolder> axismundi$pendingUnloads();
 
     @Accessor("pendingGenerationTasks")
     List<ChunkGenerationTask> axismundi$pendingGenerationTasks();
-
-    @Accessor("toDrop")
-    LongSet axismundi$toDrop();
-
-    @Accessor("unloadQueue")
-    Queue<Runnable> axismundi$unloadQueue();
 }

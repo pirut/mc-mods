@@ -314,6 +314,10 @@ final class AxisTestHarness {
         }
 
         void stopAndJoinAllowingFatalCrash() throws Exception {
+            stopAndJoinAllowingFatalCrash(null);
+        }
+
+        void stopAndJoinAllowingFatalCrash(@javax.annotation.Nullable Throwable expectedFatal) throws Exception {
             this.halt(false);
             Thread thread = this.getRunningThread();
             if (thread != null) {
@@ -328,8 +332,17 @@ final class AxisTestHarness {
             this.access.close();
             Throwable stopErr = this.stopServerError.get();
             if (stopErr != null) {
-                throw new AssertionError("AxisTestServer.stopServer() threw during fatal-flag shutdown", stopErr);
+                if (expectedFatal == null || !containsCause(stopErr, expectedFatal)) {
+                    throw new AssertionError("AxisTestServer.stopServer() threw unexpected exception during fatal-flag shutdown", stopErr);
+                }
             }
+        }
+
+        private static boolean containsCause(Throwable t, Throwable target) {
+            for (Throwable cur = t; cur != null; cur = cur.getCause()) {
+                if (cur == target) return true;
+            }
+            return false;
         }
 
         @Override public int getOperatorUserPermissionLevel() { return 4; }

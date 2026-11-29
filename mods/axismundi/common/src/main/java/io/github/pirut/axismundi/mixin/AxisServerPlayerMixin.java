@@ -2,10 +2,12 @@ package io.github.pirut.axismundi.mixin;
 
 import io.github.pirut.axismundi.AxisRespawn;
 import io.github.pirut.axismundi.AxisWorlds;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.portal.DimensionTransition;
 import org.spongepowered.asm.mixin.Final;
@@ -17,9 +19,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Prevents {@code ServerPlayer.<init>} / {@code adjustSpawnLocation} from probing the hidden source Overworld
- * and routes respawn explicitly through {@link AxisRespawn} without touching {@code minecraft:overworld} or
- * relying on {@code Cubic.home()} (S8/N5).
+ * Prevents {@code ServerPlayer.<init>} / {@code adjustSpawnLocation} from probing the hidden source Overworld,
+ * routes respawn explicitly through {@link AxisRespawn}, preserves {@code axismundi.arrived}, and cancels
+ * any pending Axis respawn handoff if the player is teleported before arrival fires (S8/N5/Y3).
  */
 @Mixin(ServerPlayer.class)
 abstract class AxisServerPlayerMixin {
@@ -49,5 +51,23 @@ abstract class AxisServerPlayerMixin {
         if (that.getTags().contains(AxisWorlds.ARRIVED_TAG)) {
             ((ServerPlayer) (Object) this).addTag(AxisWorlds.ARRIVED_TAG);
         }
+    }
+
+    @Inject(method = "teleportTo(DDD)V", at = @At("HEAD"))
+    private void axismundi$onTeleportCoords(double x, double y, double z, CallbackInfo ci) {
+        AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
+    }
+
+    @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDFF)V", at = @At("HEAD"))
+    private void axismundi$onTeleportLevel(
+            ServerLevel level, double x, double y, double z, float yaw, float pitch, CallbackInfo ci) {
+        AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
+    }
+
+    @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FF)Z", at = @At("HEAD"))
+    private void axismundi$onTeleportCommand(
+            ServerLevel level, double x, double y, double z, Set<RelativeMovement> rel, float yaw, float pitch,
+            CallbackInfoReturnable<Boolean> cir) {
+        AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
     }
 }

@@ -852,7 +852,7 @@ public final class SourceLayerExtractor {
             // N3/X1/Y1: Always release all SOURCE_GEN level-34 tickets in finally, share ONE overall
             // shutdown deadline across all channels, and drain strictly via pollTask() (never managedBlock).
             try {
-                if (!pendingWork.isEmpty()) {
+                if (!pendingWork.isEmpty() && System.nanoTime() < overallDeadlineNanos) {
                     chunkSource.chunkMap.runGenerationTasks();
                     CompletableFuture<Void> all = CompletableFuture.allOf(
                             pendingWork.toArray(new CompletableFuture<?>[0]));
@@ -866,21 +866,21 @@ public final class SourceLayerExtractor {
             }
 
             try {
-                chunkSource.chunkMap.runGenerationTasks();
-                drainUntilDeadlineWithoutManagedBlock(
-                        chunkSource, chunkMapInvoker, () -> !hasPendingGenerationClaims(chunkMapInvoker), overallDeadlineNanos);
-                while (mainLoop.pollTask()) {
-                    // Drain trailing mainLoop callbacks before vanilla stopServer() begins processUnloads.
+                if (System.nanoTime() < overallDeadlineNanos) {
+                    chunkSource.chunkMap.runGenerationTasks();
+                    drainUntilDeadlineWithoutManagedBlock(
+                            chunkSource, chunkMapInvoker, () -> !hasPendingGenerationClaims(chunkMapInvoker), overallDeadlineNanos);
+                }
+                while (System.nanoTime() < overallDeadlineNanos && mainLoop.pollTask()) {
+                    // Drain trailing mainLoop callbacks within the single overall deadline.
                 }
                 if (hasPendingGenerationClaims(chunkMapInvoker)) {
-                    AxisMundi.LOGGER.warn("Abandoning stranded generationRefCount claims on {} during shutdown",
+                    AxisMundi.LOGGER.warn("Overall shutdown deadline reached with remaining generation claims on {}; yielding to vanilla stopServer",
                             level.dimension().location());
-                    io.github.pirut.axismundi.AxisWorlds.abandonStrandedGenerationClaims(level);
                 }
             } catch (Throwable t) {
-                AxisMundi.LOGGER.error("Shutdown generation-claim drain failed on {}; abandoning stranded claims",
+                AxisMundi.LOGGER.error("Shutdown generation-claim drain failed on {} (swallowed to allow vanilla save)",
                         level.dimension().location(), t);
-                io.github.pirut.axismundi.AxisWorlds.abandonStrandedGenerationClaims(level);
             }
         }
 
@@ -922,7 +922,7 @@ public final class SourceLayerExtractor {
                         return;
                     }
                 }
-                while (mainLoop.pollTask()) {
+                while (System.nanoTime() < overallDeadlineNanos && mainLoop.pollTask()) {
                     progressed = true;
                 }
                 if (done.getAsBoolean()) {

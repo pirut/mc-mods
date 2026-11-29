@@ -16,19 +16,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.core.Direction;
-import net.minecraft.util.Mth;
-import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.material.Fluids;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.shapes.BooleanOp;
-import net.minecraft.world.phys.shapes.Shapes;
-import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.storage.LevelResource;
@@ -95,10 +83,7 @@ public final class CubicEvents {
     private static void arrive(ServerLevel level, ServerCubeWorld cubes) {
         for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
             Arrival arrival = ARRIVALS.get(i);
-            if (arrival.player.isRemoved() || arrival.player.hasDisconnected() || arrival.player.level() != level) {
-                ARRIVALS.remove(i);
-                continue;
-            }
+            if (arrival.player.isRemoved()) { ARRIVALS.remove(i); continue; }
             CubeGenerator generator = cubes.generator();
             int ground = Math.max(generator.surfaceY(arrival.x, arrival.z), generator.waterY(arrival.x, arrival.z));
             if (!cubes.readyAround(new BlockPos(arrival.x, ground, arrival.z)) && arrival.waited < ARRIVAL_PATIENCE) {
@@ -108,11 +93,7 @@ public final class CubicEvents {
             ARRIVALS.remove(i);
             Vec3 stand = standOn(cubes, arrival.x, arrival.z);
             float yaw = lookOut(cubes, stand, facing(stand, arrival.view, arrival.player.getYRot()));
-            if (arrival.player.connection != null && arrival.player.connection.player == arrival.player) {
-                arrival.player.teleportTo(level, stand.x, stand.y, stand.z, yaw, 0.0F);
-            } else {
-                arrival.player.absMoveTo(stand.x, stand.y, stand.z, yaw, 0.0F);
-            }
+            arrival.player.teleportTo(level, stand.x, stand.y, stand.z, yaw, 0.0F);
             Cubic.arrived(arrival.player);
             tellPlace(arrival.source, cubes, BlockPos.containing(stand));
         }
@@ -213,250 +194,36 @@ public final class CubicEvents {
      * of snow leave room) and not on powder snow, which a player sinks into and freezes in; else on
      * top of whatever stands there, such as a tree, with a drift underfoot packed firm.
      */
-    /** Player bounding box dimensions used for collision-shape landing verification (0.6 x 1.8). */
-    public static final double PLAYER_HALF_WIDTH = 0.3;
-    public static final double PLAYER_HEIGHT = 1.8;
-
-    /**
-     * Verifies whether a player can safely stand on the block at {@code (x, supportY, z)} using real
-     * collision shapes and the player's {@code 0.6 x 1.8} bounding box, touching ONLY already-loaded cubes:
-     * <ul>
-     *   <li>Support: {@code (x, supportY, z)} is loaded, non-fluid, non-powder-snow, and its collision shape
-     *       has a non-empty top face directly beneath the player's {@code 0.6 x 0.6} footprint (a wall sign has
-     *       an empty collision shape and is rejected; carpet, snow layers, and slabs use their actual collision
-     *       top height).</li>
-     *   <li>Clearance: every block overlapping the player AABB {@code [x+0.2, standY, z+0.2] .. [x+0.8, standY+1.8, z+0.8]}
-     *       is loaded, non-void, non-fluid, non-hazardous, and has zero collision-shape overlap with that AABB.</li>
-     * </ul>
-     * Returns the exact verified standing position {@code (x + 0.5, standY, z + 0.5)}, or {@code null} if unsafe or unloaded.
-     */
-    @Nullable
-    public static Vec3 verifySafeStanding(ServerCubeWorld cubes, int x, int supportY, int z) {
-        BlockState supportState = loadedState(cubes, x, supportY, z);
-        if (supportState == null || !supportState.getFluidState().isEmpty() || isHazardBlock(supportState)) {
-            return null;
-        }
-        BlockGetter loadedView = loadedBlockGetter(cubes);
-        BlockPos supportPos = new BlockPos(x, supportY, z);
-        VoxelShape supportShape = supportState.getCollisionShape(loadedView, supportPos);
-        if (supportShape.isEmpty()) {
-            return null;
-        }
-        double topY = supportShape.max(Direction.Axis.Y);
-        if (!Double.isFinite(topY) || topY <= 0.0) {
-            return null;
-        }
-        double standY = supportY + topY;
-        // Verify the support collision shape actually has top-face contact beneath the player's 0.6 x 0.6 footprint.
-        AABB footSlice = new AABB(
-                x + 0.5 - PLAYER_HALF_WIDTH, standY - 1.0E-3, z + 0.5 - PLAYER_HALF_WIDTH,
-                x + 0.5 + PLAYER_HALF_WIDTH, standY + 1.0E-6, z + 0.5 + PLAYER_HALF_WIDTH);
-        if (!Shapes.joinIsNotEmpty(supportShape.move(x, supportY, z), Shapes.create(footSlice), BooleanOp.AND)) {
-            return null;
-        }
-        if (!isPlayerBoxClear(cubes, loadedView, x + 0.5, standY, z + 0.5)) {
-            return null;
-        }
-        return new Vec3(x + 0.5, standY, z + 0.5);
-    }
-
-    /**
-     * Checks whether the player's {@code 0.6 x 1.8} AABB centered horizontally at {@code (cx, standY, cz)}
-     * is completely free of collisions, fluids, hazards, and unloaded cubes.
-     */
-    public static boolean isPlayerBoxClear(ServerCubeWorld cubes, double cx, double standY, double cz) {
-        return isPlayerBoxClear(cubes, loadedBlockGetter(cubes), cx, standY, cz);
-    }
-
-    private static boolean isPlayerBoxClear(
-            ServerCubeWorld cubes, BlockGetter loadedView, double cx, double standY, double cz) {
-        AABB playerBox = new AABB(
-                cx - PLAYER_HALF_WIDTH, standY, cz - PLAYER_HALF_WIDTH,
-                cx + PLAYER_HALF_WIDTH, standY + PLAYER_HEIGHT, cz + PLAYER_HALF_WIDTH);
-        VoxelShape playerShape = Shapes.create(playerBox);
-        int minBx = Mth.floor(playerBox.minX);
-        int maxBx = Mth.floor(playerBox.maxX - 1.0E-7);
-        int minBy = Mth.floor(playerBox.minY);
-        int maxBy = Mth.floor(playerBox.maxY - 1.0E-7);
-        int minBz = Mth.floor(playerBox.minZ);
-        int maxBz = Mth.floor(playerBox.maxZ - 1.0E-7);
-        for (int by = minBy; by <= maxBy; by++) {
-            for (int bz = minBz; bz <= maxBz; bz++) {
-                for (int bx = minBx; bx <= maxBx; bx++) {
-                    BlockState state = loadedState(cubes, bx, by, bz);
-                    if (state == null || !state.getFluidState().isEmpty() || isHazardBlock(state)) {
-                        return false;
-                    }
-                    VoxelShape blockShape = state.getCollisionShape(loadedView, new BlockPos(bx, by, bz));
-                    if (!blockShape.isEmpty()
-                            && Shapes.joinIsNotEmpty(blockShape.move(bx, by, bz), playerShape, BooleanOp.AND)) {
-                        return false;
-                    }
-                }
-            }
-        }
-        return true;
-    }
-
-    @Nullable
-    private static BlockState loadedState(ServerCubeWorld cubes, int x, int y, int z) {
-        Cube cube = cubes.cubeAtBlock(x, y, z);
-        if (cube == null) return null;
-        BlockState state = cube.section.getBlockState(x & 15, y & 15, z & 15);
-        return state.is(Blocks.VOID_AIR) ? null : state;
-    }
-
-    private static boolean isHazardBlock(BlockState state) {
-        return state.is(Blocks.POWDER_SNOW)
-                || state.is(Blocks.FIRE)
-                || state.is(Blocks.SOUL_FIRE)
-                || state.is(Blocks.CACTUS)
-                || state.is(Blocks.SWEET_BERRY_BUSH)
-                || state.is(Blocks.MAGMA_BLOCK);
-    }
-
-    private static BlockGetter loadedBlockGetter(ServerCubeWorld cubes) {
-        Level level = cubes.level();
-        int minBuild = level.getMinBuildHeight();
-        int height = level.getHeight();
-        return new BlockGetter() {
-            @Override
-            public @Nullable BlockEntity getBlockEntity(BlockPos pos) { return null; }
-
-            @Override
-            public BlockState getBlockState(BlockPos pos) {
-                BlockState state = loadedState(cubes, pos.getX(), pos.getY(), pos.getZ());
-                return state != null ? state : Blocks.VOID_AIR.defaultBlockState();
-            }
-
-            @Override
-            public FluidState getFluidState(BlockPos pos) {
-                BlockState state = loadedState(cubes, pos.getX(), pos.getY(), pos.getZ());
-                return state != null ? state.getFluidState() : Fluids.EMPTY.defaultFluidState();
-            }
-
-            @Override
-            public int getHeight() { return height; }
-
-            @Override
-            public int getMinBuildHeight() { return minBuild; }
-        };
-    }
-
-    @Nullable
-    private static Vec3 findSafeLoadedInColumn(ServerCubeWorld cubes, int x, int z, int minSupportY, int maxSupportY) {
-        int cachedCy = Integer.MIN_VALUE;
-        Cube cachedCube = null;
-        for (int sy = minSupportY; sy <= maxSupportY; sy++) {
-            int cy = sy >> 4;
-            if (cy != cachedCy) {
-                cachedCy = cy;
-                cachedCube = cubes.cubeAtBlock(x, sy, z);
-            }
-            if (cachedCube == null) {
-                sy = ((cy + 1) << 4) - 1;
-                continue;
-            }
-            BlockState state = cachedCube.section.getBlockState(x & 15, sy & 15, z & 15);
-            if (state.isAir() || state.is(Blocks.VOID_AIR)) {
-                continue;
-            }
-            Vec3 verified = verifySafeStanding(cubes, x, sy, z);
-            if (verified != null) {
-                return verified;
-            }
-        }
-        return null;
-    }
-
     private static Vec3 standOn(ServerCubeWorld cubes, int x, int z) {
         CubeGenerator generator = cubes.generator();
         int ground = Math.max(generator.surfaceY(x, z), generator.waterY(x, z));
         cubes.loadAround(new BlockPos(x, ground, z));
-        // First somewhere dry and roomy, verified against collision shapes + player AABB (0.6 x 1.8);
-        // swimming only where there is no dry ground (a start on a sea stack or islet).
+        // First somewhere dry and roomy, so nobody arrives in a one-block pit facing a wall, then dry
+        // with headroom; swimming only where there is no dry ground (a start on a sea stack or islet).
         for (int pass = 0; pass < 4; pass++)
             for (int radius = 0; radius <= 15; radius++) for (int dz = -radius; dz <= radius; dz++) for (int dx = -radius; dx <= radius; dx++) {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                int bx = x + dx, bz = z + dz;
-                boolean roomy = pass % 2 == 0, dry = generator.waterY(bx, bz) < generator.surfaceY(bx, bz);
+                boolean roomy = pass % 2 == 0, dry = generator.waterY(x + dx, z + dz) < generator.surfaceY(x + dx, z + dz);
                 if (pass < 2 && !dry) continue;
-                int surface = Math.max(generator.surfaceY(bx, bz), generator.waterY(bx, bz));
-                if (dry) {
-                    // Check standing on surface (or partial block like carpet/slab/snow sitting at surface+1).
-                    for (int sy = surface; sy <= surface + 1; sy++) {
-                        Vec3 verified = verifySafeStanding(cubes, bx, sy, bz);
-                        if (verified != null && (!roomy || roomy(cubes, bx, Mth.floor(verified.y), bz))) {
-                            if (!roomy) clearLeaves(cubes, bx, Mth.floor(verified.y), bz);
-                            return verified;
-                        }
-                    }
-                } else {
-                    int y = surface + 1;
-                    if (open(cubes, bx, y, bz) && open(cubes, bx, y + 1, bz)
-                            && !cubes.getBlockState(new BlockPos(bx, y - 1, bz)).is(Blocks.POWDER_SNOW)
-                            && (!roomy || roomy(cubes, bx, y, bz))) {
-                        if (!roomy) clearLeaves(cubes, bx, y, bz);
-                        return new Vec3(bx + 0.5, y, bz + 0.5);
-                    }
+                int y = Math.max(generator.surfaceY(x + dx, z + dz), generator.waterY(x + dx, z + dz)) + 1;
+                if (open(cubes, x + dx, y, z + dz) && open(cubes, x + dx, y + 1, z + dz)
+                        && !cubes.getBlockState(new BlockPos(x + dx, y - 1, z + dz)).is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)
+                        && (!roomy || roomy(cubes, x + dx, y, z + dz))) {
+                    if (!roomy) clearLeaves(cubes, x + dx, y, z + dz);
+                    return new Vec3(x + dx + 0.5, y, z + dz + 0.5);
                 }
             }
-
         int y = ground + 1;
         // Under a closed canopy, clear the leaves where the player stands rather than land on the treetops.
-        if (leafy(cubes, x, y, z) && leafy(cubes, x, y + 1, z)) {
+        if (cubes.getBlockState(new BlockPos(x, y - 1, z)).isSolid() && leafy(cubes, x, y, z) && leafy(cubes, x, y + 1, z)) {
             clearLeaves(cubes, x, y, z);
-            Vec3 cleared = verifySafeStanding(cubes, x, ground, z);
-            if (cleared != null) return cleared;
+            return new Vec3(x + 0.5, y, z + 0.5);
         }
-
-        // If the immediate r<=15 surface is obstructed, scan ALL loaded columns in the 3x3 cube box
-        // already loaded by loadAround() (covers up to r=31 with zero extra cube loads).
-        int cx = x >> 4, cy = ground >> 4, cz = z >> 4;
-        int loadedMinY = (cy - 1) << 4;
-        int loadedMaxY = ((cy + 2) << 4) - 1;
-        int minBx = (cx - 1) << 4, maxBx = ((cx + 2) << 4) - 1;
-        int minBz = (cz - 1) << 4, maxBz = ((cz + 2) << 4) - 1;
-        for (int radius = 0; radius <= 32; radius++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                for (int dx = -radius; dx <= radius; dx++) {
-                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                    int bx = x + dx, bz = z + dz;
-                    if (bx < minBx || bx > maxBx || bz < minBz || bz > maxBz) continue;
-                    Vec3 verified = findSafeLoadedInColumn(cubes, bx, bz, loadedMinY, loadedMaxY);
-                    if (verified != null) return verified;
-                }
-            }
-        }
-
-        // Still obstructed across the entire loaded 3x3 cube box: probe a bounded outer ring
-        // (at most 4 cardinal columns at r=24, loading 3 vertical cubes each) for verified terrain.
-        int[][] outerProbes = {{24, 0}, {-24, 0}, {0, 24}, {0, -24}};
-        for (int[] offset : outerProbes) {
-            int px = x + offset[0], pz = z + offset[1];
-            int py = Math.max(generator.surfaceY(px, pz), generator.waterY(px, pz));
-            int pcx = px >> 4, pcy = py >> 4, pcz = pz >> 4;
-            cubes.loadAllNow(
-                    CubeKey.pack(pcx, pcy - 1, pcz),
-                    CubeKey.pack(pcx, pcy, pcz),
-                    CubeKey.pack(pcx, pcy + 1, pcz));
-            Vec3 verified = findSafeLoadedInColumn(cubes, px, pz, (pcy - 1) << 4, ((pcy + 2) << 4) - 1);
-            if (verified != null) return verified;
-        }
-
-        // Ultimate deterministic fallback: climb in (x, z) above the obstruction (bounded, never loops
-        // forever, never lands inside solid blocks).
-        int maxClimbY = Math.min(CubeWorld.MAX_Y - 4, ground + 256);
-        for (int probeY = loadedMaxY + 1; probeY <= maxClimbY; probeY += 16) {
-            int pcy = probeY >> 4;
-            cubes.loadAllNow(CubeKey.pack(cx, pcy, cz), CubeKey.pack(cx, pcy + 1, cz));
-            Vec3 verified = findSafeLoadedInColumn(cubes, x, z, probeY - 1, Math.min(maxClimbY, probeY + 15));
-            if (verified != null) return verified;
-            if (isPlayerBoxClear(cubes, x + 0.5, probeY, z + 0.5)) {
-                return new Vec3(x + 0.5, probeY, z + 0.5);
-            }
-        }
-        return new Vec3(x + 0.5, maxClimbY + 1.0, z + 0.5);
+        while (y < ground + 48 && !(open(cubes, x, y, z) && open(cubes, x, y + 1, z))) y++;
+        BlockPos under = new BlockPos(x, y - 1, z);
+        if (cubes.getBlockState(under).is(net.minecraft.world.level.block.Blocks.POWDER_SNOW))
+            cubes.level().setBlockAndUpdate(under, net.minecraft.world.level.block.Blocks.SNOW_BLOCK.defaultBlockState());
+        return new Vec3(x + 0.5, y, z + 0.5);
     }
 
     /**
@@ -480,7 +247,7 @@ public final class CubicEvents {
         for (int dy = 0; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             BlockPos at = new BlockPos(x + dx, y + dy, z + dz);
             if (cubes.getBlockState(at).is(net.minecraft.tags.BlockTags.LEAVES))
-                cubes.level().setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+                cubes.level().setBlockAndUpdate(at, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
         }
     }
 
@@ -489,11 +256,10 @@ public final class CubicEvents {
         return open(cubes, x, y, z) || cubes.getBlockState(new BlockPos(x, y, z)).is(net.minecraft.tags.BlockTags.LEAVES);
     }
 
-    /** Whether a player fits in a block: loaded, non-fluid, and empty collision shape. */
+    /** Whether a player fits in a block: air, or a dry one they walk through, such as grass or a thin layer of snow. */
     private static boolean open(ServerCubeWorld cubes, int x, int y, int z) {
-        BlockState state = loadedState(cubes, x, y, z);
-        if (state == null || !state.getFluidState().isEmpty() || isHazardBlock(state)) return false;
-        return state.getCollisionShape(loadedBlockGetter(cubes), new BlockPos(x, y, z)).isEmpty();
+        var state = cubes.getBlockState(new BlockPos(x, y, z));
+        return state.isAir() || state.canBeReplaced() && state.getFluidState().isEmpty();
     }
 
     public static void commands(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -600,14 +366,6 @@ public final class CubicEvents {
         if (player.isRemoved()) return;
         ARRIVALS.removeIf(waiting -> waiting.player == player);
         ARRIVALS.add(new Arrival(source, player, x, z, 0, view));
-    }
-
-    /** Whether {@code player} currently has a pending {@link #arriveWhenReady} handoff queued. */
-    public static boolean hasPendingArrival(ServerPlayer player) {
-        for (Arrival waiting : ARRIVALS) {
-            if (waiting.player == player) return true;
-        }
-        return false;
     }
 
     /** Test helper: stand next to the nearest loaded block of a kind, facing it. */
