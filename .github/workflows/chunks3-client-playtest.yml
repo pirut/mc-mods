@@ -1,0 +1,83 @@
+name: Chunks3 client play-test
+
+# Runs the Chunks3 play-test scenarios in a real NeoForge client on a GitHub-hosted runner (Xvfb + Mesa
+# llvmpipe), driven by the CI-only chunks3playtest mod in mods/chunks3/neoforge/src/playtest. The client
+# never runs on a workstation. Mod findings are reported (summary, warnings, artifact); the job fails only
+# when the harness itself does not finish or the release jar carries harness classes.
+
+on:
+  workflow_dispatch:
+    inputs:
+      scenarios:
+        description: 'Comma-separated scenarios (join,travel,zoom,forceload,zoomcubes or all)'
+        required: false
+        default: 'join,travel,zoom,forceload,zoomcubes'
+        type: string
+      zoom_cubes:
+        description: 'Second launch with -Dchunks3.zoom.cubes=true (auto skips cleanly if ZoomPatch is absent)'
+        required: false
+        default: 'auto'
+        type: choice
+        options:
+          - auto
+          - on
+          - off
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+concurrency:
+  group: chunks3-client-playtest-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  neoforge:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' &&
+       contains(github.event.pull_request.labels.*.name, 'playtest:chunks3') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'playtest:chunks3'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Build the release jar and the play-test driver
+        run: ./gradlew --console=plain :chunks3:neoforge:jar :chunks3:neoforge:playtestClasses :chunks3:neoforge:preparePlaytestClientRun
+      - name: Release jar carries no harness
+        run: |
+          shopt -s nullglob
+          jars=(mods/chunks3/neoforge/build/libs/*.jar)
+          [[ ${#jars[@]} -gt 0 ]] || { echo "::error::no release jar built"; exit 1; }
+          for jar in "${jars[@]}"; do
+            if unzip -l "$jar" | grep -E 'chunks3/playtest/|chunks3playtest|PlaytestFlawless|supervisor\.py'; then
+              echo "::error::$jar contains play-test harness files"
+              exit 1
+            fi
+            echo "clean: $jar"
+          done
+      - name: Play-test in the client
+        env:
+          C3_PLAYTEST_SCENARIOS: ${{ inputs.scenarios || 'join,travel,zoom,forceload,zoomcubes' }}
+          C3_PLAYTEST_ZOOM_CUBES: ${{ inputs.zoom_cubes || 'auto' }}
+        run: python3 mods/chunks3/neoforge/src/playtest/supervisor.py "${{ runner.temp }}/chunks3-playtest"
+      - name: Upload screenshots, report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chunks3-client-playtest-neoforge
+          path: ${{ runner.temp }}/chunks3-playtest/
+          retention-days: 14
+          if-no-files-found: warn
