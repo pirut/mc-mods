@@ -5,6 +5,7 @@ import io.github.pirut.chunks3.util.TickShare;
 import io.github.pirut.chunks3.far.FarServer;
 import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
+import io.github.pirut.chunks3.gen.CubePending;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.platform.Platform;
@@ -73,11 +74,19 @@ public final class ServerCubeWorld extends CubeWorld {
     private final CubeStorage storage;
     private final CubeCodec codec;
     private final ExecutorService workers;
+    /** How many near workers there are: also how many {@link #generateFresh} attempts run at once. */
+    private final int nearThreads;
     private final FarServer far;
     private final PendingCubes pending = new PendingCubes();
-    /** Cubes whose generation failed (say, terrain data was unreachable), with the tick to try again. */
-    private final Long2IntOpenHashMap retryAt = new Long2IntOpenHashMap();
-    private int failures, lastFailureLog = Integer.MIN_VALUE / 2;
+    /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
+    private final FailureRetries failureRetries;
+    private int failures;
+    /** Cubes waiting on their generator's data ({@link CubePending}), off the workers. */
+    private final ParkedCubes parked = new ParkedCubes();
+    /** Cubes {@link #readyAround} asked for (an arrival waiting on them), with the tick last asked: a parked one stays. */
+    private final Long2IntOpenHashMap arrivalAsked = new Long2IntOpenHashMap();
+    /** {@link CubeGenerator#prepareAround} for each player. */
+    private final NearPrefetch prefetch;
     private final ConcurrentLinkedQueue<Ready> ready = new ConcurrentLinkedQueue<>();
     private final Map<UUID, Watcher> watchers = new HashMap<>();
     /** Players' cube positions and the reach around them, for workers deciding whether a request is still wanted. */
@@ -105,6 +114,10 @@ public final class ServerCubeWorld extends CubeWorld {
     /** The server is stopping: no new requests, every lease waiting has failed. */
     private volatile boolean stopping;
     private final CubeLeases leases = new CubeLeases();
+    /** Lease cubes this world may still ask for this tick (see {@link LeaseAllowance}). */
+    private final LeaseAllowance leaseAllowance = new LeaseAllowance(MAX_PENDING);
+    /** The players' pass stops this short of {@link #MAX_PENDING}: the rest is the leases' (see {@link LeaseAllowance}). */
+    private static final int PLAYER_PENDING = LeaseAllowance.playerCap(MAX_PENDING);
     /** Extras fresh cubes still owe the world (see {@link CubeExtras}), until their carrier chunk and neighbors load. */
     private final Long2ObjectOpenHashMap<CubeExtras> owedExtras = new Long2ObjectOpenHashMap<>();
     /** Tasks generators post for the server thread ({@link #serverExecutor}), run each tick and while {@link #loadNow} waits. */
@@ -185,6 +198,8 @@ public final class ServerCubeWorld extends CubeWorld {
         this.server = level;
         this.generator = generator;
         generator.attach(level);
+        this.failureRetries = new FailureRetries(generator::missingData);
+        this.prefetch = new NearPrefetch(generator);
         this.codec = new CubeCodec(level.registryAccess().registryOrThrow(Registries.BIOME));
         var biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
         this.standIn = CubeCodec.sectionBytes(new LevelChunkSection(
@@ -199,6 +214,7 @@ public final class ServerCubeWorld extends CubeWorld {
         });
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
+        this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
         CubicDimension dimension = Cubic.dimension(level.dimension());
@@ -227,7 +243,7 @@ public final class ServerCubeWorld extends CubeWorld {
     @Override protected int baselineTop(int x, int z) {
         try { return generator.skyTopY(x, z); }
         catch (RuntimeException failure) {
-            if (generator.missingData(failure)) return UNKNOWN_TOP;
+            if (generator.missingData(failure) || CubePending.in(failure) != null) return UNKNOWN_TOP;
             throw failure;
         }
     }
@@ -270,16 +286,13 @@ public final class ServerCubeWorld extends CubeWorld {
     // Loading ------------------------------------------------------------------------------------
 
     /**
-     * Queues a cube for loading or generation; false when it is loaded, queued or waiting to retry.
+     * Queues a cube for loading or generation; false when it is loaded, queued, parked on its data or waiting to retry.
      * Unless {@code always}, a worker skips it if no player still wants it when its turn comes, so
      * a player travelling fast does not leave a queue of cubes behind that hold up the ones ahead.
      */
     private boolean request(long key, boolean always) {
-        if (!admitting() || cubes.containsKey(key) || pending.contains(key)) return false;
-        if (retryAt.containsKey(key)) {
-            if (ticks < retryAt.get(key)) return false;
-            retryAt.remove(key);
-        }
+        if (!admitting() || cubes.containsKey(key) || pending.contains(key) || parked.contains(key)) return false;
+        if (failureRetries.isBlocked(key, ticks)) return false;
         pending.add(key);
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         workers.execute(() -> {
@@ -333,6 +346,84 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    /** Generators answering {@link CubePending} with futures already done this many times running are taken as failing. */
+    private static final int MAX_DONE_PENDING = 64;
+
+    /**
+     * As {@link #produce}, for a caller that must have the cube ({@link #loadNow}, on a thread of its own): a cube whose
+     * data is pending is waited for and generated again. Once the server is stopping it is not made, and not retried.
+     */
+    private Ready produceWaiting(long key, int x, int y, int z) {
+        for (int done = 0; ; ) {
+            Ready result = produce(key, x, y, z);
+            CubePending wait = result.section == null ? CubePending.in(result.failure) : null;
+            if (wait == null) return result;
+            if (wait.ready().isDone() && ++done > MAX_DONE_PENDING) {
+                return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false,
+                        new IllegalStateException("Cube generator " + generator.id() + " keeps answering pending with data that is ready"), 0, null);
+            }
+            if (!awaitData(wait.ready(), this::admitting)) return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, null, 0, null);
+        }
+    }
+
+    /**
+     * Calls {@code make} (a generator's {@code generate}) until it gives an answer other than {@link CubePending}, waiting
+     * for the pending data in between; null when the wait was given up ({@link #awaitData}). Its other failures are
+     * thrown, as is a {@code CubePending} answered {@link #MAX_DONE_PENDING} times over with data already in. Null without
+     * an attempt once {@code admitting} is false. Blocks.
+     */
+    @Nullable static <T> T untilReady(java.util.function.Supplier<T> make, java.util.function.BooleanSupplier admitting) {
+        for (int done = 0; ; ) {
+            // Checked before every attempt: once the server stops, the generator is not entered again.
+            if (!admitting.getAsBoolean()) return null;
+            try { return make.get(); }
+            catch (RuntimeException failure) {
+                CubePending wait = CubePending.in(failure);
+                if (wait == null || wait.ready().isDone() && ++done > MAX_DONE_PENDING) throw failure;
+                if (!awaitData(wait.ready(), admitting)) return null;
+            }
+        }
+    }
+
+    /**
+     * Generates cubes as unvisited ones are made, for tools that remake terrain in place (WorldEdit's //regen): neither
+     * loaded nor saved, and with the generator's block entities, entities and extras left out. Made on the engine's own
+     * threads, as many at once as there are near workers ({@link FreshBatch}); data that is pending
+     * ({@link CubePending}) is waited for and the cube generated again, and admission is checked before every attempt.
+     * On the server thread, the server's own tasks (where {@link #serverExecutor} posts) and every level's chunk source
+     * run while it waits, as for {@link #loadNow}. The first failure of the generator's ends the batch at once and is
+     * thrown; the cubes not yet made are given up. A cube left out of the result was not made because the server is
+     * stopping.
+     */
+    public Map<Long, LevelChunkSection> generateFresh(long... keys) {
+        FreshBatch<LevelChunkSection> batch = new FreshBatch<>(keys,
+                key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
+                this::admitting).start(nearThreads, syncWorkers);
+        try {
+            if (server.getServer().isSameThread()) ServerTasks.await(server.getServer(), this::pollChunkSources, batch::isOver, () -> !admitting());
+            else batch.await();
+        } finally {
+            // Over, or the wait ended (for the stop, or a task run during it threw): nothing more is attempted.
+            batch.cancel();
+        }
+        return batch.result();
+    }
+
+    /**
+     * Waits for a generator's pending data, however it completes; false when the wait was given up because generation
+     * is no longer admitted (the server stopping) or the thread was interrupted.
+     */
+    static boolean awaitData(CompletableFuture<?> ready, java.util.function.BooleanSupplier admitting) {
+        while (!ready.isDone()) {
+            if (!admitting.getAsBoolean()) return false;
+            try { ready.get(50, TimeUnit.MILLISECONDS); }
+            catch (java.util.concurrent.TimeoutException notYet) { /* checks admission again */ }
+            catch (java.util.concurrent.ExecutionException | java.util.concurrent.CancellationException over) { break; }
+            catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return false; }
+        }
+        return admitting.getAsBoolean();
+    }
+
     /**
      * Synchronous load for places that must exist this tick, such as an arrival point; null if it can't be had (the
      * world closed or is stopping, or generating failed). On the server thread the cube is made on a thread of its own
@@ -365,7 +456,7 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!admitting()) return allLoaded(keys);
         if (!server.getServer().isSameThread()) {
             // Off the server thread (a world owned by another thread, as in tests) nothing waits on this thread: inline.
-            for (long key : keys) if (!cubes.containsKey(key)) adoptReady(produce(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
+            for (long key : keys) if (!cubes.containsKey(key)) adoptReady(produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
             return allLoaded(keys);
         }
         List<CompletableFuture<Ready>> waits = new ArrayList<>();
@@ -375,7 +466,7 @@ public final class ServerCubeWorld extends CubeWorld {
             CompletableFuture<Ready> load = syncLoads.get(key);
             if (load == null) {
                 int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-                load = CompletableFuture.supplyAsync(() -> produce(key, x, y, z), syncWorkers);
+                load = CompletableFuture.supplyAsync(() -> produceWaiting(key, x, y, z), syncWorkers);
                 syncLoads.put(key, load);
             }
             waits.add(load);
@@ -437,8 +528,9 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /**
-     * Server thread. Leases the cubes of a box (cube coordinates, inclusive): they are requested from the workers now,
-     * whether or not a player is near, and kept loaded until the lease is released (see {@link CubeLease}). For
+     * Server thread. Leases the cubes of a box (cube coordinates, inclusive): they are requested from the workers,
+     * whether or not a player is near (from one allowance a tick that all leases share, see
+     * {@link LeaseAllowance}, so a big lease comes over several ticks), and kept loaded until the lease is released (see {@link CubeLease}). For
      * readying a place before something arrives there, such as a portal's exit or a boss arena, without the server
      * thread ever generating. At most 65,536 cubes.
      */
@@ -455,8 +547,17 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeLease lease(long... keys) {
         CubeLease lease = leases.add(keys.clone(), cubes::containsKey);
         if (!admitting()) leases.failWaiting(new java.util.concurrent.CancellationException("The cubic world is closing"));
-        else for (long key : keys) if (!cubes.containsKey(key)) request(key, true);
+        // From this tick's allowance, shared with every other lease; the rest follow on later ticks.
+        else requestLeased(keys);
         return lease;
+    }
+
+    /** Asks for lease cubes while this tick's lease allowance lasts. */
+    private void requestLeased(long[] keys) {
+        for (long key : keys) {
+            if (!leaseAllowance.mayAsk(pending.size())) return;
+            if (!cubes.containsKey(key) && request(key, true)) leaseAllowance.take();
+        }
     }
 
     /** Whether a lease holds a cube loaded. */
@@ -469,6 +570,8 @@ public final class ServerCubeWorld extends CubeWorld {
     public void stopping() {
         if (stopping) return;
         stopping = true;
+        // Parked cubes are let go, and their data arriving later wakes nothing.
+        parked.settle();
         // Sealed before any callback runs: the lease and generator callbacks below can't queue work that never runs.
         serverTasks.seal();
         serverTasks.drain();
@@ -486,6 +589,8 @@ public final class ServerCubeWorld extends CubeWorld {
             long key = CubeKey.pack(cx + dx, cy + dy, cz + dz);
             if (cubes.containsKey(key)) continue;
             ready = false;
+            // Recorded before asking, so a cube already pending or parked for someone else is held for the arrival too.
+            arrivalAsked.put(key, ticks);
             request(key, true);
         }
         return ready;
@@ -559,8 +664,15 @@ public final class ServerCubeWorld extends CubeWorld {
             catch (IOException failure) { continue; }
             if (!admitted(this::admitting)) return;
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
-            CubeExtras extras = new CubeExtras();
-            LevelChunkSection section = generator.generate(cubeX, y, cubeZ, blockEntities, entities, extras);
+            CubeExtras[] made = new CubeExtras[1];
+            int cy = y;
+            // Data on its way is waited for here: pregeneration runs off the workers and may block.
+            LevelChunkSection section = untilReady(() -> {
+                blockEntities.clear(); entities.clear(); made[0] = new CubeExtras();
+                return generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]);
+            }, this::admitting);
+            if (section == null) return;
+            CubeExtras extras = made[0];
             CompoundTag tag = codec.writeGenerated(cubeX, y, cubeZ, section, blockEntities);
             if (y == band[0] + SAVED_BELOW && !generator.handlesInitialPopulation()) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             // Owed to the world until the cube is first loaded, and kept through reloads until then.
@@ -598,26 +710,65 @@ public final class ServerCubeWorld extends CubeWorld {
         catch (IOException | RuntimeException failure) { return false; }
     }
 
-    /** A result from the workers: dropped when {@link #loadNow} loaded its cube since it was asked for. */
+    /**
+     * A result from the workers: dropped when {@link #loadNow} loaded its cube since it was asked for, and parked when
+     * its generator's data is pending ({@link CubePending}): the worker has moved on, and the cube is asked for again
+     * once the data is in. No failure.
+     */
     private void adoptFromWorker(Ready result) {
-        if (pending.result(result.key)) adoptReady(result);
+        if (!pending.result(result.key)) return;
+        if (parkPending(parked, result.key, result.section == null ? result.failure : null, !cubes.containsKey(result.key) && admitting())) return;
+        adoptReady(result);
+    }
+
+    /**
+     * A worker's result whose failure is pending data ({@link CubePending}) is parked on its future, when the cube is
+     * still to be had ({@code take}), else let go; true when it was such a result: no failure, nothing to adopt.
+     */
+    static boolean parkPending(ParkedCubes parked, long key, @Nullable Throwable failure, boolean take) {
+        CubePending wait = CubePending.in(failure);
+        if (wait == null) return false;
+        if (take) parked.park(key, wait.ready());
+        return true;
+    }
+
+    /** Ticks an arrival's ask holds a parked cube: {@link #readyAround} asks every tick while the arrival waits. */
+    static final int ARRIVAL_HOLD = 40;
+
+    /**
+     * Whether a parked cube is still wanted, as of now: near a player ({@code nearPlayer}), held by a lease
+     * ({@code leased}), or asked for by an arrival within {@link #ARRIVAL_HOLD} ticks.
+     */
+    static boolean parkedWanted(long key, int tick, Long2IntOpenHashMap arrivalAsked, java.util.function.LongPredicate leased,
+                                java.util.function.LongPredicate nearPlayer) {
+        return nearPlayer.test(key) || leased.test(key) || arrivalAsked.containsKey(key) && tick - arrivalAsked.get(key) <= ARRIVAL_HOLD;
     }
 
     private void adoptReady(Ready result) {
         if (cubes.containsKey(result.key)) return;
         if (result.section == null) {
             // Not generated because the server is stopping: nothing to retry.
-            if (result.failure == null) return;
-            // Leave a gap and try again shortly rather than stall: the data may come back.
-            if (retryAt.size() > 8192) retryAt.clear();
-            retryAt.put(result.key, ticks + 100);
+            // Pending data is parked by adoptFromWorker and waited for by loadNow: never a failure.
+            if (result.failure == null || CubePending.in(result.failure) != null) return;
+            // Leave a gap and try again later rather than stall: the data may come back. Missing data backs off from
+            // 5 s, anything else from 30 s (see FailureRetries).
             failures++;
-            if (ticks - lastFailureLog > 200) {
-                lastFailureLog = ticks;
-                Cubic.LOGGER.warn("Could not generate cube {} ({} failures so far); retrying", CubeKey.toString(result.key), failures, result.failure);
+            FailureRetries.RetryState state = failureRetries.recordFailure(result.key, ticks, result.failure);
+            if (failureRetries.shouldLog(ticks, result.failure)) {
+                int seconds = Math.max(1, (state.nextRetryTick() - ticks) / 20);
+                if (state.deterministic()) {
+                    Cubic.LOGGER.error("Unexpected failure generating cube {} (attempt {}, retrying in {} s, {} failures so far)",
+                            CubeKey.toString(result.key), state.attempts(), seconds, failures, result.failure);
+                } else {
+                    Cubic.LOGGER.warn("Could not generate cube {}: its data is missing (attempt {}, retrying in {} s, {} failures so far)",
+                            CubeKey.toString(result.key), state.attempts(), seconds, failures, result.failure);
+                }
             }
             return;
         }
+        failureRetries.recordSuccess(result.key);
+        parked.remove(result.key);
+        arrivalAsked.remove(result.key);
         Cube cube = new Cube(result.x, result.y, result.z, result.section);
         // Generated ground is saved, as vanilla saves every chunk it generates: a fresh cube in the surface band when it
         // unloads, and any cube once play changes it.
@@ -782,7 +933,13 @@ public final class ServerCubeWorld extends CubeWorld {
             if (result == null) break;
             adoptFromWorker(result);
         }
-        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> request(key, true));
+        // Cubes whose data came in are let go, for this tick's request passes (players' budgeted, nearest-first pass,
+        // leases, arrivals) to ask for again if they are still wanted.
+        parked.wake();
+        // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
+        // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
+        leaseAllowance.reset(pending.size());
+        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); });
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
@@ -800,19 +957,32 @@ public final class ServerCubeWorld extends CubeWorld {
         }
         anyFlying = flying;
         publishWanted(h + 2, v + 2);
+        // Parked cubes nobody is near any more are let go, as a worker drops a request no longer wanted.
+        if (ticks % 20 == 0) {
+            if (parked.size() > 0) parked.dropUnwanted(key -> parkedWanted(key, ticks, arrivalAsked, leases::holds,
+                    k -> wanted(CubeKey.x(k), CubeKey.y(k), CubeKey.z(k))));
+            if (!arrivalAsked.isEmpty()) arrivalAsked.long2IntEntrySet().removeIf(asked -> ticks - asked.getIntValue() > ARRIVAL_HOLD);
+        }
+        boolean prepare = prefetch.due(ticks) && admitting();
         // Each player gets an equal share of the free generation slots, starting with a different
         // player each tick, so one player's backlog never starves another's.
         if (order.size() > 1) Collections.rotate(order, ticks % order.size());
-        int share = Math.max(8, (MAX_PENDING - pending.size()) / Math.max(1, order.size()));
+        int share = Math.max(8, (PLAYER_PENDING - pending.size()) / Math.max(1, order.size()));
         for (Watcher watcher : order) {
             int cx = watcher.player.getBlockX() >> 4, cy = watcher.player.getBlockY() >> 4, cz = watcher.player.getBlockZ() >> 4;
             // A glider high above all terrain sees only far terrain and may be crossing a cube a tick: it gets
             // only what players built up there, so it hits a build rather than flying through it. So does a boat
             // the ocean current carries, which has no sky builds near it.
             if (Cubic.inTransit(watcher.player)) {
+                if (prepare) prefetch.forget(watcher.player.getUUID());
                 sendSkyBuilds(watcher, cx, cy, cz);
                 if (ticks % 10 == 0) unsend(watcher, 1, 1, cx, cy, cz, true, ColumnSurveys.ANY);
                 continue;
+            }
+            if (prepare) {
+                Entity body = watcher.player.getRootVehicle();
+                net.minecraft.world.phys.Vec3 look = watcher.player.getLookAngle();
+                prefetch.around(ticks, watcher.player.getUUID(), body.getX(), body.getY(), body.getZ(), look.x, look.y, look.z, h, v);
             }
             // The cubes around a flyer are asked for before the columns its surface needs are surveyed, a few at a time.
             requestAround(watcher, cx, cz, share, SurfaceFlight.surveyCap(watcher.flying, true));
@@ -845,6 +1015,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (watcher == null || watcher.player != player) watchers.put(player.getUUID(), new Watcher(player));
         }
         watchers.keySet().retainAll(present);
+        if (prefetch.enabled()) prefetch.retain(present);
     }
 
     /**
@@ -916,7 +1087,7 @@ public final class ServerCubeWorld extends CubeWorld {
     private void requestAround(Watcher watcher, int cx, int cz, int limit, int cap) {
         SurfaceFlight.Plan plan = watcher.plan;
         boolean flying = watcher.flying;
-        for (int i = 0; i < plan.size() && limit > 0 && pending.size() < MAX_PENDING; i++) {
+        for (int i = 0; i < plan.size() && limit > 0 && pending.size() < PLAYER_PENDING; i++) {
             long key = plan.key(i);
             int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key), dx = x - cx, dz = z - cz;
             if (cubes.containsKey(key) || pending.contains(key)) continue;
@@ -1430,7 +1601,7 @@ public final class ServerCubeWorld extends CubeWorld {
     public String describe() {
         int standing = 0;
         for (Watcher watcher : watchers.values()) standing += watcher.stood.size();
-        return generator.id() + ", " + cubes.size() + " cubes loaded, " + standing + " buried cubes stood in for, " + surveys.opened() + " opened by caves, " + pending.size() + " pending (" + generated + " made, " + dropped + " dropped as no longer wanted), " + light.size() + " lit, "
+        return generator.id() + ", " + cubes.size() + " cubes loaded, " + standing + " buried cubes stood in for, " + surveys.opened() + " opened by caves, " + pending.size() + " pending, " + parked.size() + " parked on data (" + generated + " made, " + dropped + " dropped as no longer wanted), " + light.size() + " lit, "
                 + watchers.size() + " watching, " + far.cached() + " far columns cached, " + far.stored() + ", " + far.made() + ", " + far.builds() + (failures > 0 ? ", " + failures + " generation failures" : "");
     }
 
