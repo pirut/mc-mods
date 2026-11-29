@@ -80,4 +80,36 @@ class FarGovernorTest {
         governor.reset();
         assertEquals(0, run(governor, 3, 40, 60, false, 0, 3));
     }
+
+    @Test void aZoomSettlingHoldsTheSharpness() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        // Zoomed in: the frames slow for twenty seconds while its columns come in, and the hold keeps being renewed.
+        for (int second = 0; second < 20; second++) {
+            governor.holdUntil(now + 8_000);
+            assertEquals(0, run(governor, 1, 30, 60, false, 0, 3));
+        }
+        // Still slow just after the hold: two slow windows are needed again, counted from the hold's end.
+        assertEquals(0, run(governor, 8, 60, 60, false, 0, 3));
+        assertEquals(0, run(governor, 2, 30, 60, false, 0, 3));
+        assertEquals(1, run(governor, 4, 30, 60, false, 0, 3));
+    }
+
+    @Test void aHoldForgetsTheSlowWindowSeenBeforeIt() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        // One slow window, then a zoom: the window before it never pairs with one after it.
+        assertEquals(0, run(governor, 3, 30, 60, false, 0, 3));
+        governor.holdUntil(now + 1_000);
+        assertEquals(0, run(governor, 1, 30, 60, false, 0, 3));
+        assertEquals(0, run(governor, 3, 30, 60, false, 0, 3));
+    }
+
+    @Test void aShorterHoldNeverCutsALongerOneShort() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        governor.holdUntil(10_000);
+        governor.holdUntil(1_000);
+        assertEquals(0, run(governor, 9, 20, 60, false, 0, 3));
+    }
 }

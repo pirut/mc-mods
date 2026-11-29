@@ -17,12 +17,16 @@ import net.minecraft.client.Minecraft;
  * also wants headroom ({@value #HEADROOM} times the rate asked for); capped at about the rate
  * asked for (the game's limit, or vsync) there is none to see, and holding the cap is enough.
  * After any step it looks away for {@value #SETTLE} ms while the columns of the new choice come in.
+ *
+ * <p>It also looks away while a zoomed view settles (see {@link #hold}): zooming in asks for thousands of columns at
+ * once, and the frames slow while they come in. Counted, those frames stepped the sharpness down, and the step back
+ * up then waited {@value #FIRST_WAIT} to {@value #LONGEST_WAIT} ms, so a zoom left the far view blurrier for minutes.
  */
 final class FarGovernor {
     static final int WINDOW = 2_000, SETTLE = 6_000, FIRST_WAIT = 20_000, LONGEST_WAIT = 320_000, TRIAL = 30_000;
     static final double SLOW = 0.9, HELD = 0.97, HEADROOM = 1.15;
 
-    private long windowStart = Long.MIN_VALUE, quietUntil = Long.MIN_VALUE, raisedAt = Long.MIN_VALUE;
+    private long windowStart = Long.MIN_VALUE, quietUntil = Long.MIN_VALUE, raisedAt = Long.MIN_VALUE, heldUntil = Long.MIN_VALUE;
     private int frames, slow, fast, wait = FIRST_WAIT;
 
     /** Forgets what it has seen, as when the setting, the choice or the world changes, or the game was paused. */
@@ -37,6 +41,8 @@ final class FarGovernor {
      * less, from 0 to {@code most}.
      */
     int frame(long now, int target, boolean capped, int steps, int most) {
+        // Held: the frames count for nothing, and a slow window seen before the hold is forgotten too.
+        if (now < heldUntil) { reset(); return steps; }
         if (windowStart == Long.MIN_VALUE) { windowStart = now; frames = 0; return steps; }
         frames++;
         long elapsed = now - windowStart;
@@ -67,7 +73,13 @@ final class FarGovernor {
         return steps;
     }
 
+    /** Holds the sharpness where it is until {@code until} (ms, as {@link #frame} is given), or later if held so already. */
+    void holdUntil(long until) { heldUntil = Math.max(heldUntil, until); }
+
     private static final FarGovernor INSTANCE = new FarGovernor();
+
+    /** Holds the sharpness for {@code millis} from now, on the render thread: while a zoomed view settles. */
+    static void hold(long millis) { INSTANCE.holdUntil(net.minecraft.Util.getMillis() + millis); }
     private static int lastTarget;
     private static Chunks3Config.Sharpness lastChoice;
 

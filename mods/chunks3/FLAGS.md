@@ -33,7 +33,11 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.previewThreads` | cores - 2, at least the far workers, at most 8 | Server threads that make stand-ins | `FarServer.PREVIEW_WORKERS` |
 | `chunks3.far.giveWay` | on | Real far columns leave up to half their processors to stand-ins being made; `false` for comparing | `FarServer.GIVE_WAY` |
 | `chunks3.far.firstMeshOrder` | on | Far columns never meshed go ahead of remeshes, real ones first; `false` for comparing | `FarRenderer.FIRST_MESH_ORDER` |
-| `chunks3.far.meshQueue` | on | The far meshers' queue grows with the frame time; `false` keeps it at 128 | `FarRenderer.MESH_QUEUE` |
+| `chunks3.far.meshQueue` | on | The far meshers' queue grows with the frame time (smoothed, so one slow frame barely moves it, and by at most 128 a tick); `false` keeps it at 128 | `FarRenderer.MESH_QUEUE` |
+| `chunks3.far.uploadKb` | 2048 | KiB of far meshes a frame uploads after its first, which always goes; a mesh too big for what is left waits for the next frame, where it goes first. Uploads also stop at an eighth of the smoothed frame time (at least 3 ms) | `FarRenderer` |
+| `chunks3.far.decodeMs` | 4 | Milliseconds of each client tick spent reading the far columns and stand-ins received; the first always goes, the rest wait in the order they came and still count as asked for. A player in the same process is never held back by the server, so a zoom could bring a thousand stand-ins in one tick, all read at once | `FarRenderer` |
+| `chunks3.far.zoomPlanTicks` | 4 | While a zoomed view turns or moves, ticks between its plans (1 to 10); zooming in still plans at the next tick | `FarRenderer` |
+| `chunks3.far.zoomSettleMs` | 8000 | Milliseconds after a zoomed view last zoomed, turned or moved that the frame rate target (`targetFrameRate`) does not step the far sharpness, so the columns a zoom asks for don't blur the far view for minutes; 0 never holds it | `FarRenderer`, `FarGovernor` |
 | `chunks3.far.inFlight` | 192 | Far columns a client asks for before earlier ones arrive | `FarRenderer` |
 | `chunks3.far.visibility` | edge of the far view | Haze distance in meters, as a real-world visibility | `FarRenderer` |
 | `chunks3.far.fade` | on | `false` makes far levels meet at a seam instead of fading into each other | `FarRenderer` |
