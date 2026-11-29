@@ -40,8 +40,8 @@ abstract class CubicSectionDirtyMixin {
      */
     @Inject(method = "setBlockDirty(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V", at = @At("TAIL"))
     private void chunks3$blockDirty(BlockPos pos, BlockState oldState, BlockState newState, CallbackInfo info) {
-        if (level != null && CubicLevel.of(level) instanceof ClientCubeWorld) {
-            BlockEntity entity = level.getBlockEntity(pos);
+        if (level != null && CubicLevel.at(level, pos.getX(), pos.getZ()) instanceof ClientCubeWorld cubes) {
+            BlockEntity entity = cubes.getBlockEntity(pos, false);
             if (entity != null) FlywheelCompat.blockEntityUpdated(level, entity, ViewHeights::blockEntityVisible);
         }
     }
