@@ -6,9 +6,12 @@ import io.github.pirut.chunks3.VerticalView;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
+import java.util.List;
 import net.minecraft.client.particle.Particle;
+import net.minecraft.client.particle.SingleQuadParticle;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
 import org.lwjgl.opengl.GL11C;
@@ -28,6 +31,7 @@ public final class ViewHeights {
     private static final float[] ALL_BOUNDS = {-NONE, -NONE, NONE, NONE};
 
     @Nullable private static VerticalView.Policy policy() {
+        if (!Cubic.hasAnyVerticalView()) return null;
         var level = Minecraft.getInstance().level;
         if (level == null) return null;
         CubicDimension dimension = Cubic.dimension(level.dimension());
@@ -99,11 +103,39 @@ public final class ViewHeights {
         return ClientPlatform.INSTANCE.blockEntityVisible(view, entity, renderer);
     }
 
-    /** Whether a particle's bounding box overlaps the active vertical view (client render culling only). */
+    /**
+     * Top Y reached by an active beacon's beam, derived from its beam segments rather than capped at world Y 1024
+     * (vanilla {@code BeaconRenderer} extends the final segment 1024 blocks above that segment's own start).
+     */
+    public static double beaconBeamMaxY(BeaconBlockEntity beacon) {
+        List<BeaconBlockEntity.BeaconBeamSection> sections = beacon.getBeamSections();
+        if (sections.isEmpty()) return beacon.getBlockPos().getY() + 1.0;
+        long y = beacon.getBlockPos().getY() + 1L;
+        for (int i = 0; i < sections.size() - 1; i++) {
+            y += Math.max(0, sections.get(i).getHeight());
+        }
+        int lastHeight = Math.max(1024, sections.get(sections.size() - 1).getHeight());
+        return (double) (y + lastHeight);
+    }
+
+    /** Whether a particle's render bounds overlap the active vertical view (client render culling only). */
     public static boolean particleVisible(@Nullable VerticalView view, Particle particle) {
+        return particleVisible(view, particle, 1.0F);
+    }
+
+    /** Whether a particle's render-time bounds at {@code partialTick} overlap the active vertical view. */
+    public static boolean particleVisible(@Nullable VerticalView view, Particle particle, float partialTick) {
         if (view == null) return true;
-        AABB box = particle.getBoundingBox();
-        return view.anySeen(box.minY, box.maxY);
+        float quadSize = particle instanceof SingleQuadParticle quad ? Math.max(0.0F, quad.getQuadSize(partialTick)) : 1.0F;
+        return particleVisible(view, particle.getBoundingBox(), quadSize);
+    }
+
+    /** Package-private helper for unit testing render-time particle Y-extent culling. */
+    static boolean particleVisible(@Nullable VerticalView view, AABB box, float quadSize) {
+        if (view == null) return true;
+        // A rotated camera-facing billboard of half-size quadSize can reach sqrt(2) * quadSize vertically from center.
+        double pad = Math.max(0.0, quadSize) * 1.5;
+        return view.anySeen(box.minY - pad, box.maxY + pad);
     }
 
     /**

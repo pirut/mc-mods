@@ -81,6 +81,10 @@ public final class CubicDimension {
      * still cut per pixel at the hidden heights, and the near cubes are left out a whole 16-block cube at a time,
      * once no part of the cube shows, with no fade.
      */
-    public CubicDimension verticalView(VerticalView.Policy policy) { this.verticalView = policy; return this; }
+    public CubicDimension verticalView(@javax.annotation.Nullable VerticalView.Policy policy) {
+        this.verticalView = policy;
+        Cubic.refreshVerticalViewFlag();
+        return this;
+    }
     @javax.annotation.Nullable public VerticalView.Policy verticalView() { return verticalView; }
 }

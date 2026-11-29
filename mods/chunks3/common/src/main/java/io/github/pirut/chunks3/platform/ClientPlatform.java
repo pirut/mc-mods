@@ -64,8 +64,8 @@ public interface ClientPlatform {
      */
     default <T extends BlockEntity> boolean blockEntityVisible(VerticalView view, T entity, BlockEntityRenderer<T> renderer) {
         BlockPos pos = entity.getBlockPos();
-        if (entity instanceof BeaconBlockEntity) {
-            return view.anySeen(pos.getY(), Double.POSITIVE_INFINITY);
+        if (entity instanceof BeaconBlockEntity beacon) {
+            return view.anySeen(pos.getY(), io.github.pirut.chunks3.client.ViewHeights.beaconBeamMaxY(beacon));
         }
         if (renderer.shouldRenderOffScreen(entity)) {
             return view.anySeen(Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);

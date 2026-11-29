@@ -20,6 +20,8 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import io.github.pirut.chunks3.client.ViewHeights;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.state.BlockState;
@@ -68,7 +70,8 @@ public final class NeoForgeClientPlatform implements ClientPlatform {
 
     @Override public <T extends BlockEntity> boolean blockEntityVisible(VerticalView view, T entity, BlockEntityRenderer<T> renderer) {
         AABB box = renderer.getRenderBoundingBox(entity);
-        return view.anySeen(box.minY, box.maxY);
+        double maxY = entity instanceof BeaconBlockEntity beacon ? Math.max(box.maxY, ViewHeights.beaconBeamMaxY(beacon)) : box.maxY;
+        return view.anySeen(box.minY, maxY);
     }
 
 }

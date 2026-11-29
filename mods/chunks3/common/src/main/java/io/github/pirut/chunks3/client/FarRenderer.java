@@ -435,6 +435,11 @@ public final class FarRenderer {
         boolean hasVisibleWater(@Nullable io.github.pirut.chunks3.VerticalView heights) {
             return heights == null || heights.anySeen(waterMinY, waterMaxY);
         }
+
+        boolean waterStraddles(@Nullable io.github.pirut.chunks3.VerticalView heights) {
+            return heights != null && waterMinY <= waterMaxY
+                    && (waterMinY < heights.hiddenBelow() || waterMaxY > heights.hiddenAbove());
+        }
         /** Face and water bytes uploaded for this column, for the debug screen. */
         long bytes;
         /** How this frame draws it: whole, fading out at its level's edge, or fading in over its children (see {@link FarGpu#NO_FADE}). */
@@ -3071,6 +3076,7 @@ public final class FarRenderer {
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
         // With far terrain in its own depth, far hills hide the water behind them this way instead.
+        boolean packWaterClip = ShaderBlocks.packInUse() && heights != null;
         boolean own = ShaderBlocks.packInUse() && FarLod.active() && FarLod.beginWater();
         long colourTimer = FarGpuTimers.begin("far water colour");
         Uniform offset = shader.CHUNK_OFFSET, view = own || curved != null ? null : shader.MODEL_VIEW_MATRIX;
@@ -3120,14 +3126,20 @@ public final class FarRenderer {
                         lastScale = scale;
                     }
                 }
+                boolean clipColumn = packWaterClip && column.waterStraddles(heights);
+                int originY = FarWaterBuffers.BATCH ? FarWaterBuffers.region(column.baseY()) : column.baseY();
+                float clipMinY = clipColumn ? (float) (heights.hiddenBelow() - originY) : 0.0F;
+                float clipMaxY = clipColumn ? (float) (heights.hiddenAbove() - originY) : 0.0F;
                 if (pass == 0) {
-                    waterBuffers.draw(column.water);
+                    if (clipColumn) waterBuffers.drawClipped(column.water, clipMinY, clipMaxY);
+                    else waterBuffers.draw(column.water);
                     continue;
                 }
                 for (int side = 0; side < 4; side++) {
                     FarWaterBuffers.Mesh wall = column.waterWalls[side];
                     if (FAST_WATER ? (waterSides(at) & 1 << side) == 0 : wall == null || waterDrawn(beside(column, side))) continue;
-                    waterBuffers.draw(wall);
+                    if (clipColumn) waterBuffers.drawClipped(wall, clipMinY, clipMaxY);
+                    else waterBuffers.draw(wall);
                 }
             }
         }

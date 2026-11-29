@@ -2,7 +2,13 @@ package io.github.pirut.chunks3.client;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.VertexFormatElement;
 import io.github.pirut.chunks3.VerticalView;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.world.phys.AABB;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -80,6 +86,65 @@ class VerticalViewClientTest {
         assertTrue(endOnly.anySeen(150.0, 150.0));
         // Empty water bounds (+Inf, -Inf) are never seen.
         assertFalse(endOnly.anySeen(Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY));
+    }
+
+    @Test void tripwireUsesTranslucentAlphaFadeWithCutout() {
+        assertTrue(ViewShader.translucent(RenderType.translucent()));
+        assertTrue(ViewShader.translucent(RenderType.tripwire()));
+        assertFalse(ViewShader.translucent(RenderType.solid()));
+        assertFalse(ViewShader.translucent(RenderType.cutout()));
+        assertEquals(0.1F, ViewShader.cutout(RenderType.tripwire()));
+    }
+
+    @Test void particleRenderBoundsIncludeQuadExtent() {
+        // Particle collision box sits just below the hidden cut (Y 98..99), while its billboard radius (2.0) overlaps Y >= 100.
+        VerticalView view = VerticalView.between(120.0, 300.0, 20.0); // hidden below 100
+        AABB below = new AABB(0, 98.0, 0, 0.2, 99.0, 0.2);
+        assertFalse(ViewHeights.particleVisible(view, below, 0.1F));
+        assertTrue(ViewHeights.particleVisible(view, below, 2.0F));
+    }
+
+    @Test void farWaterPackClipDropsHiddenQuadsAndClampsStraddlingWalls() {
+        var fmt = DefaultVertexFormat.BLOCK;
+        int stride = fmt.getVertexSize();
+        int posOff = fmt.getOffset(VertexFormatElement.POSITION);
+        int uvOff = fmt.getOffset(VertexFormatElement.UV0);
+        int quadBytes = stride * 4;
+        // 3 quads in one mesh:
+        // 0: flat ocean at Y 62 (visible inside [-64, 320])
+        // 1: flat sky pond at Y 350 (hidden above 320 -> dropped)
+        // 2: vertical waterfall wall spanning Y 300..340 with UV.v 1.0 (bottom) to 0.0 (top) -> clamped to 300..320, top UV.v = 0.5
+        byte[] src = new byte[quadBytes * 3];
+        ByteBuffer b = ByteBuffer.wrap(src).order(ByteOrder.nativeOrder());
+        // Quad 0: ocean at 62
+        for (int k = 0; k < 4; k++) {
+            b.putFloat(k * stride + posOff + 4, 62.0F);
+        }
+        // Quad 1: sky pond at 350
+        for (int k = 0; k < 4; k++) {
+            b.putFloat(quadBytes + k * stride + posOff + 4, 350.0F);
+        }
+        // Quad 2: vertical wall from 300 (bottom, v=1) to 340 (top, v=0)
+        float[] wy = {340.0F, 300.0F, 300.0F, 340.0F};
+        float[] wv = {0.0F, 1.0F, 1.0F, 0.0F};
+        for (int k = 0; k < 4; k++) {
+            int o = quadBytes * 2 + k * stride;
+            b.putFloat(o + posOff + 4, wy[k]);
+            b.putFloat(o + uvOff + 4, wv[k]);
+        }
+        byte[] clipped = FarWaterBuffers.clipQuads(src, fmt, -64.0F, 320.0F);
+        assertEquals(quadBytes * 2, clipped.length, "ocean and clamped waterfall remain; sky pond dropped");
+        ByteBuffer out = ByteBuffer.wrap(clipped).order(ByteOrder.nativeOrder());
+        for (int k = 0; k < 4; k++) {
+            assertEquals(62.0F, out.getFloat(k * stride + posOff + 4), 1e-4F);
+        }
+        float[] expectedY = {320.0F, 300.0F, 300.0F, 320.0F};
+        float[] expectedV = {0.5F, 1.0F, 1.0F, 0.5F};
+        for (int k = 0; k < 4; k++) {
+            int o = quadBytes + k * stride;
+            assertEquals(expectedY[k], out.getFloat(o + posOff + 4), 1e-4F);
+            assertEquals(expectedV[k], out.getFloat(o + uvOff + 4), 1e-4F);
+        }
     }
 
     private static Set<String> names(Pattern pattern, String text) {

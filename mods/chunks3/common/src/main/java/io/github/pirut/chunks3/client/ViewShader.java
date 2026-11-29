@@ -61,7 +61,7 @@ final class ViewShader {
 
     /** Whether the render layer uses alpha blending (translucent water, stained glass, ice) rather than opaque/cutout. */
     static boolean translucent(RenderType type) {
-        return type == RenderType.translucent();
+        return type == RenderType.translucent() || type == RenderType.tripwire();
     }
 
     /** Sets the view on the shader, as heights from the camera (see {@link ViewHeights#relative}), cutout, and blend mode. */

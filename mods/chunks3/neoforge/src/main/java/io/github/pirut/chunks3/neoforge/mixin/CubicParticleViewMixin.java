@@ -43,7 +43,7 @@ abstract class CubicParticleViewMixin {
                     target = "Lnet/minecraft/client/particle/Particle;render(Lcom/mojang/blaze3d/vertex/VertexConsumer;Lnet/minecraft/client/Camera;F)V"))
     private void chunks3$renderIfVisible(Particle particle, VertexConsumer buffer, Camera camera, float partialTick,
                                          Operation<Void> original) {
-        if (chunks3$view == null || ViewHeights.particleVisible(chunks3$view, particle)) {
+        if (chunks3$view == null || ViewHeights.particleVisible(chunks3$view, particle, partialTick)) {
             original.call(particle, buffer, camera, partialTick);
         }
     }

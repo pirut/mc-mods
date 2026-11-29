@@ -50,6 +50,19 @@ public final class Cubic {
 
     private static final Map<ResourceKey<Level>, CubicDimension> DIMENSIONS = new ConcurrentHashMap<>();
     private static final List<ResourceKey<Level>> ORDER = new CopyOnWriteArrayList<>();
+    /** Fast-path flag: true while any registered dimension carries a {@link VerticalView.Policy}. */
+    private static volatile boolean anyVerticalView;
+
+    /** Whether any registered dimension currently has a {@link VerticalView.Policy}. */
+    public static boolean hasAnyVerticalView() { return anyVerticalView; }
+
+    static void refreshVerticalViewFlag() {
+        boolean any = false;
+        for (CubicDimension d : DIMENSIONS.values()) {
+            if (d.verticalView() != null) { any = true; break; }
+        }
+        anyVerticalView = any;
+    }
     /** Dimensions a client adopted itself from a dedicated server's levels, dropped when it leaves. */
     private static final java.util.Set<ResourceKey<Level>> CLIENT_ADOPTED = ConcurrentHashMap.newKeySet();
     private static final List<Predicate<Entity>> TRANSIT = new CopyOnWriteArrayList<>();
