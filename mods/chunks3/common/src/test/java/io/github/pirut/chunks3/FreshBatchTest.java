@@ -131,19 +131,20 @@ class FreshBatchTest {
     @Test void noCubeIsKeptAfterAFailure() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         long[] keys = keys(2);
-        java.util.concurrent.CountDownLatch slowEntered = new java.util.concurrent.CountDownLatch(1), failed = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch slowEntered = new java.util.concurrent.CountDownLatch(1), release = new java.util.concurrent.CountDownLatch(1);
         FreshBatch<String> batch = new FreshBatch<String>(keys, key -> {
             if (key == keys[0]) {
                 slowEntered.countDown();
-                try { failed.await(5, TimeUnit.SECONDS); Thread.sleep(50); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                // Released by the test only once the batch is over, so the failure has certainly closed it.
+                try { release.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
                 return "late";
             }
             try { slowEntered.await(5, TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            failed.countDown();
             throw new ArithmeticException("broken generator");
         }, () -> true).start(2, pool);
         batch.await();
-        assertTrue(batch.isOver());
+        assertTrue(batch.isOver(), "the failure ended the batch while the slow cube is still being made");
+        release.countDown();
         pool.shutdown();
         assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS));
         assertEquals(0, batch.kept(), "the slow cube came back after the failure and was dropped");
