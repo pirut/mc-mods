@@ -42,6 +42,16 @@ here changes how a world made with 0.1.0-beta.3 is saved, and client and server 
   the targets a pack names, with legacy texture calls and the lightmap. The depth pre-pass is off on AMD by default. On
   Fabric, far terrain draws on the OpenGL 3.2 context Fabric and Sodium open. When far terrain can't draw, a chat line
   says why once. The far cache's log says why it was emptied.
+- **Zooming in.** Zooming in no longer makes far terrain hitch. Far columns and stand-ins are read a few milliseconds
+  a tick (`far.decodeMs`), real columns before stand-ins, not a thousand at once. Nothing is dropped, and a real column
+  waiting to be read still counts as asked for. Far mesh uploads need only one a frame (it was eight). Every result
+  taken, thrown-away and empty ones too, stops at the deadline, and uploads stop at a byte limit (`far.uploadKb`) that
+  grows with the frame time, so one big mesh can't run past the deadline. The deadline and the meshers' queue follow a
+  smoothed frame time, not the last frame, and the queue grows at most 128 a tick. A zoomed view that turns plans at
+  most every few ticks (`far.zoomPlanTicks`); zooming in still plans at once. While a zoom settles the frame rate target
+  no longer steps the far sharpness down (`far.zoomSettleMs`, at most `far.zoomHoldMaxMs`), which used to leave the view
+  blurrier for minutes. Turning or flying while zoomed does not hold it. The performance log times far plans, horizons
+  and reads, and counts uploads, their bytes and the biggest one.
 - **Near cubes.** Dynamic lights (with Sodium too) update cubic terrain as they move. Create's machines show after a
   rejoin or reload, and relight, since Flywheel reads cubes from its own threads.
 - **Mods.** Vanilla filled maps draw the cubes, not the empty carrier chunk. Create's arms, pulleys, elevators,
