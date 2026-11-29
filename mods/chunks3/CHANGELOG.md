@@ -52,6 +52,13 @@ here changes how a world made with 0.1.0-beta.3 is saved, and client and server 
   no longer steps the far sharpness down (`far.zoomSettleMs`, at most `far.zoomHoldMaxMs`), which used to leave the view
   blurrier for minutes. Turning or flying while zoomed does not hold it. The performance log times far plans, horizons
   and reads, and counts uploads, their bytes and the biggest one.
+- **Zoom cubes (test, off by default).** With `-Dchunks3.zoom.cubes=true`, in singleplayer and without a shader
+  pack, a zoomed view draws the ground it looks at in real blocks, about 48 blocks round the aim, rather than far
+  terrain: read-only copies from the game's own server (live, then saved, then generated, never kept or saved), with
+  ores no face shows hidden. Far terrain stays under it and is only left out inside each tile once all its cubes are in,
+  so it never shows a hole; zooming out and back draws them again at once. The debug screen's `Zoom patch` line says how
+  much is real and how long it took, or why it is off (shader pack, under water, multiplayer). Block entities and
+  entities are left out. For in-game testing before the server side and multiplayer come; flags in `FLAGS.md`.
 - **Near cubes.** Dynamic lights (with Sodium too) update cubic terrain as they move. Create's machines show after a
   rejoin or reload, and relight, since Flywheel reads cubes from its own threads.
 - **Mods.** Vanilla filled maps draw the cubes, not the empty carrier chunk. Create's arms, pulleys, elevators,

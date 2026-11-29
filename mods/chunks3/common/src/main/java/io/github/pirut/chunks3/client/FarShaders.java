@@ -229,7 +229,7 @@ final class FarShaders {
     static final String GROUND = "#define EARTH_GROUND\n";
 
     /** Blocks of height over which the haze thins to about a third (1/e): roughly how deep the hazy lower air is. */
-    private static final float HAZE_HEIGHT = 1000.0F;
+    static final float HAZE_HEIGHT = 1000.0F;
 
     /**
      * Defined when far textures keep one block's size at every level, with
@@ -675,6 +675,43 @@ final class FarShaders {
             }
             """;
 
+    /**
+     * Under {@code -Dchunks3.zoom.cubes=true}, in far terrain's own depth only: the tiles of a zoom patch drawing real
+     * cubes in their place (see {@link ZoomPatch}) hide far terrain inside them, between each tile's lowest and highest
+     * cube. A face goes with the voxel behind it, half a block back from its normal, so a far wall standing outside a
+     * tile and facing into it stays. With no tiles it drops nothing.
+     */
+    static final String PATCH_MASK = "#define EARTH_PATCH_MASK\n";
+
+    /** The most tiles the mask holds (see {@link ZoomMask}). */
+    static final int PATCH_TILES = 64;
+
+    static final String PATCH_MASK_CODE = """
+            uniform int earth_PatchCount;
+            uniform vec4 earth_PatchBounds;
+            uniform vec4 earth_PatchTiles[""" + PATCH_TILES + """
+            ];
+
+            vec3 earth_patchBehind() {
+                if (earth_face == 0u) return vec3(0.0, 0.5, 0.0);
+                if (earth_face == 2u) return vec3(0.0, 0.0, 0.5);
+                if (earth_face == 3u) return vec3(0.0, 0.0, -0.5);
+                if (earth_face == 4u) return vec3(0.5, 0.0, 0.0);
+                if (earth_face == 5u) return vec3(-0.5, 0.0, 0.0);
+                return vec3(0.0, -0.5, 0.0);
+            }
+
+            void earth_patchMask() {
+                if (earth_PatchCount <= 0) return;
+                vec3 p = earth_position + earth_patchBehind();
+                if (p.x < earth_PatchBounds.x || p.z < earth_PatchBounds.y || p.x > earth_PatchBounds.z || p.z > earth_PatchBounds.w) return;
+                for (int i = 0; i < earth_PatchCount; i++) {
+                    vec4 tile = earth_PatchTiles[i];
+                    if (p.x >= tile.x && p.x <= tile.x + 16.0 && p.z >= tile.y && p.z <= tile.y + 16.0 && p.y >= tile.z && p.y <= tile.w) discard;
+                }
+            }
+            """;
+
     /** Vanilla look: lightmap, side shading and linear fog, as rendertype_solid does; with the high-altitude haze when it is on. */
     static final String FRAGMENT = ATMOSPHERE + SAMPLE + SHADE + """
             uniform sampler2D earth_Lightmap;
@@ -683,8 +720,11 @@ final class FarShaders {
             uniform float earth_FogEnd;
             uniform vec4 earth_FogColor;
             in float earth_edge;
-            #ifdef EARTH_ATMOSPHERE
+            #if defined(EARTH_ATMOSPHERE) || defined(EARTH_PATCH_MASK)
             in vec3 earth_position;
+            #endif
+            #ifdef EARTH_PATCH_MASK
+            """ + PATCH_MASK_CODE + """
             #endif
 
             out vec4 earth_fragColor;
@@ -702,6 +742,9 @@ final class FarShaders {
             #endif
             #ifdef EARTH_PRECISE_DEPTH
                 earth_behindBlocks();
+            #endif
+            #ifdef EARTH_PATCH_MASK
+                earth_patchMask();
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();

@@ -398,6 +398,16 @@ final class FarZoom {
     /** Whether the player's own levels keep a column already, so the zoomed view need not ask for it. */
     interface Kept { boolean kept(long key); }
 
+    /**
+     * A zoom patch's ring (see {@link ZoomPatch#ring}): columns {@link #near} it come down to the finest level before
+     * anything else, so no coarse voxels meet its real blocks, and a column whose finest children the patch draws in
+     * full ({@link #covered}) is not split into them.
+     */
+    interface Ring {
+        boolean near(int level, int x, int z);
+        boolean covered(int level, int x, int z);
+    }
+
     /** How much coarser the voxels may look at the edge of the view than at its middle once the budget runs out (see {@link #plan}). */
     private static final double EDGE = 4;
     /**
@@ -426,6 +436,12 @@ final class FarZoom {
      */
     LongArrayList plan(@Nullable Horizon horizon, double eyeX, double eyeY, double eyeZ, float yaw, float pitch, int topX, int topZ, int outer,
             Held held, Kept kept, int budget, LongOpenHashSet split) {
+        return plan(horizon, eyeX, eyeY, eyeZ, yaw, pitch, topX, topZ, outer, held, kept, budget, split, null);
+    }
+
+    /** As above, with a zoom patch's {@code ring} coming first and kept at the finest level (see {@link Ring}). */
+    LongArrayList plan(@Nullable Horizon horizon, double eyeX, double eyeY, double eyeZ, float yaw, float pitch, int topX, int topZ, int outer,
+            Held held, Kept kept, int budget, LongOpenHashSet split, @Nullable Ring ring) {
         record Node(long key, Box box, double size) {}
         double half = Math.acos(cone), step = Math.toDegrees(half * FOCUS * LOOK_STEP);
         // Where the look meets the ground, from the exact look: low over open land a tenth of a degree is tens of
@@ -446,6 +462,8 @@ final class FarZoom {
             // Within the column's own size of the look it counts as on it.
             double from = Math.max(0, off - Math.asin(Math.min(1, width * 0.75 / distance))) / half;
             boolean focus = from < FOCUS && (target <= 0 || distance + width >= target / FOCUS_DEPTH && distance - width <= target * FOCUS_DEPTH);
+            // A zoom patch's ring goes before everything, nearest the patch first.
+            if (ring != null && ring.near(level, Far.x(key), Far.z(key))) return new Node(key, box, Double.MAX_VALUE / (2 + distance));
             // How big a voxel looks, in radians through the zoom, weighted toward what the player looks at. In the
             // spot it counts as at the spot's own distance, so the columns nearest the look come first there.
             if (focus) {
@@ -463,7 +481,7 @@ final class FarZoom {
         while (!queue.isEmpty()) {
             Node at = queue.poll();
             int level = Far.level(at.key), cx = Far.x(at.key), cz = Far.z(at.key);
-            if (!refined(level, cx, cz, at.box, horizon)) continue;
+            if (ring != null && ring.near(level, cx, cz) ? !ringed(level, cx, cz, ring) : !refined(level, cx, cz, at.box, horizon)) continue;
             int count = 0;
             for (int q = 0; q < 4; q++) {
                 kids[q] = Far.key(level - 1, 2 * cx + (q & 1), 2 * cz + (q >> 1));
@@ -480,6 +498,18 @@ final class FarZoom {
             }
         }
         return asked;
+    }
+
+    /**
+     * Whether a column in a zoom patch's ring is split: down to the finest level the server makes, not into the game's
+     * own blocks, and not where the patch draws all of its finest children.
+     */
+    private boolean ringed(int level, int cx, int cz, Ring ring) {
+        if (level <= finest) return false;
+        int width = Far.width(level);
+        double ox = (cx + 0.5) * width - x, oz = (cz + 0.5) * width - z;
+        if (level - 1 < Far.MIN_LEVEL && Math.sqrt(ox * ox + oz * oz) - width * 0.75 - CAMERA < nearBlocks) return false;
+        return !(level - 1 == Far.FINEST_LEVEL && ring.covered(level, cx, cz));
     }
 
     /** Blocks the eye is rounded to for the spot, and the share of the spot's angle the look is (see {@link #plan}). */

@@ -456,6 +456,15 @@ final class FarGpu {
                 GL20C.glUniformMatrix4fv(program.location("earth_GameProjection"), false, gameProjection.get(matrix));
                 GL20C.glUniformMatrix4fv(program.location("earth_FarInverse"), false, farInverse.get(matrix));
                 GL20C.glUniform1f(program.location("earth_GameSteps"), gameSteps);
+                if (ZoomCubes.ENABLED) {
+                    ZoomMask mask = patchMask;
+                    int count = mask == null ? 0 : mask.count();
+                    GL20C.glUniform1i(program.location("earth_PatchCount"), count);
+                    if (count > 0) {
+                        GL20C.glUniform4f(program.location("earth_PatchBounds"), mask.bounds()[0], mask.bounds()[1], mask.bounds()[2], mask.bounds()[3]);
+                        GL20C.glUniform4fv(program.location("earth_PatchTiles"), stack.mallocFloat(count * 4).put(mask.tiles(), 0, count * 4).flip());
+                    }
+                }
             }
             GL20C.glUniform1fv(program.location("earth_Shade"), shade);
             if (program.dh) {
@@ -1081,7 +1090,7 @@ final class FarGpu {
             preciseFailed = new boolean[3];
         }
         if (precise[fade] == null && !preciseFailed[fade]) {
-            String header = version + FarShaders.PRECISE_DEPTH + FarShaders.fade(fade);
+            String header = version + FarShaders.PRECISE_DEPTH + (ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "") + FarShaders.fade(fade);
             try { precise[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain in its own depth"); }
             catch (IllegalStateException failure) {
                 preciseFailed[fade] = true;
@@ -1103,9 +1112,17 @@ final class FarGpu {
 
     private boolean precise() { return gameProjection != null && !packMode; }
 
+    /** The zoom patch's tiles far terrain in its own depth leaves out from the next {@link #begin} on (see {@link ZoomMask}); null for none. */
+    @Nullable private ZoomMask patchMask;
+
+    void patchMask(@Nullable ZoomMask mask) { patchMask = mask; }
+
     void curvature(float value) { curvature = value; }
 
     void atmosphere(float value) { atmosphere = value; }
+
+    /** The high-altitude haze set for this frame (see {@link FarAtmosphere}). */
+    float atmosphere() { return atmosphere; }
 
     /** The vanilla program drawing only where the game drew none of its blocks (see {@link FarShaders#GROUND}). */
     @Nullable private Program vanillaGroundProgram(int fade) {
