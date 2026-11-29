@@ -13,11 +13,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.EnumMap;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CancellationException;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -68,8 +68,10 @@ public final class AxisGenerator implements CubeGenerator {
     private final Holder<Biome> plainsBiome;
     private final int seaLevel;
     private static final int PREPARE_AROUND_TICKS = 2;
-    private final Map<UUID, EnumMap<AxisBands.Band, List<ChunkPos>>> playerPrefetches = new HashMap<>();
-    private final Map<UUID, Integer> playerPrefetchTick = new HashMap<>();
+    /** Player motions recorded during {@link #prepareAround} callbacks, flushed once per tick (S3). */
+    private final Map<UUID, PlayerMotion> pendingMotions = new LinkedHashMap<>();
+    private int lastMotionTick = Integer.MIN_VALUE / 2;
+    private boolean prefetchActive;
 
     private AxisGenerator(ServerLevel axisLevel) {
         this.server = axisLevel.getServer();
@@ -229,12 +231,26 @@ public final class AxisGenerator implements CubeGenerator {
                 } else if (extractor.isClosed()) {
                     return null;
                 } else {
-                    future.join();
+                    rethrowSnapshotFailure(future);
                 }
             }
             throw CubePending.until(future);
         }
         return extractor.getSnapshot(band, chunkX, chunkZ);
+    }
+
+    private static void rethrowSnapshotFailure(CompletableFuture<?> failed) {
+        Throwable error = failed.handle((ok, err) -> err).join();
+        if (error instanceof CompletionException wrapped && wrapped.getCause() != null) {
+            error = wrapped.getCause();
+        }
+        if (error instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        if (error instanceof Error err) {
+            throw err;
+        }
+        throw new IllegalStateException("Source column extraction failed", error);
     }
 
     private LevelChunkSection generateFromSource(
@@ -455,14 +471,61 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     /**
-     * Directional and vertical-boundary frontier prefetching driven by Chunks3's beta.3
-     * {@link PlayerMotion} callback (X2/S10). Maintains per-player plans keyed by UUID and interleaves
-     * them nearest-first across all active players before syncing each source band's prefetch queue.
+     * Records a player's motion from Chunks3's beta.3 {@link PlayerMotion} callback in O(1) (S3).
+     * Planning, merging, and queue submission happen once per tick in {@link #flushPlayerPrefetches()}.
      */
     @Override
     public void prepareAround(PlayerMotion motion) {
         if (extractor.isClosed() || motion == null) return;
+        pendingMotions.put(motion.player(), motion);
+    }
 
+    /**
+     * Once-per-tick flush of all recorded {@link #prepareAround} motions (S3): plans each active
+     * player's directional and next-band frontier once, interleaves nearest-first per source band,
+     * and submits each band's prefetch queue once per tick. Clears stale queues once no players are
+     * active (left the dimension or all in transit).
+     */
+    public void flushPlayerPrefetches() {
+        if (extractor.isClosed()) {
+            pendingMotions.clear();
+            prefetchActive = false;
+            return;
+        }
+        int tick = server.getTickCount();
+        if (pendingMotions.isEmpty()) {
+            ServerLevel axis = AxisWorlds.world(server);
+            if (prefetchActive && ((axis != null && axis.players().isEmpty())
+                    || (tick - lastMotionTick) > PREPARE_AROUND_TICKS + 1)) {
+                clearPlayerPrefetches();
+            }
+            return;
+        }
+
+        lastMotionTick = tick;
+        EnumMap<AxisBands.Band, List<List<ChunkPos>>> perBandPaths = new EnumMap<>(AxisBands.Band.class);
+        for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
+            perBandPaths.put(band, new ArrayList<>(pendingMotions.size()));
+        }
+
+        for (PlayerMotion motion : pendingMotions.values()) {
+            collectPlayerPrefetch(motion, perBandPaths);
+        }
+        pendingMotions.clear();
+
+        boolean anyNonEmpty = false;
+        for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
+            List<ChunkPos> merged = AxisWorlds.mergePrefetchPaths(perBandPaths.get(band));
+            if (!merged.isEmpty()) {
+                anyNonEmpty = true;
+            }
+            extractor.syncPrefetch(band, merged);
+        }
+        prefetchActive = anyNonEmpty;
+    }
+
+    private static void collectPlayerPrefetch(
+            PlayerMotion motion, EnumMap<AxisBands.Band, List<List<ChunkPos>>> perBandPaths) {
         double vx = motion.velocityX();
         double vy = motion.velocityY();
         double vz = motion.velocityZ();
@@ -485,10 +548,9 @@ public final class AxisGenerator implements CubeGenerator {
         int hRadius = Math.max(2, motion.horizontalRadius());
         boolean fast = hSpeed >= 0.45 || Math.abs(vy) >= 0.45;
 
-        EnumMap<AxisBands.Band, List<ChunkPos>> playerPaths = new EnumMap<>(AxisBands.Band.class);
         AxisBands.Band currentBand = AxisBands.ofY(blockY);
         if (currentBand.isSourceLayer()) {
-            playerPaths.put(currentBand,
+            perBandPaths.get(currentBand).add(
                     AxisWorlds.planPlayerPrefetch(baseCx, baseCz, hx, hz, hRadius, fast));
         }
 
@@ -506,45 +568,15 @@ public final class AxisGenerator implements CubeGenerator {
             if (bLen > 1.0E-4) {
                 nextCols.add(new ChunkPos(baseCx + (int) Math.round(hx * 2), baseCz + (int) Math.round(hz * 2)));
             }
-            playerPaths.put(nextBand, new ArrayList<>(nextCols));
-        }
-
-        int tick = server.getTickCount();
-        playerPrefetches.put(motion.player(), playerPaths);
-        playerPrefetchTick.put(motion.player(), tick);
-
-        // Drop other players that disconnected, entered transit, or left axismundi:world.
-        UUID currentId = motion.player();
-        int staleThreshold = PREPARE_AROUND_TICKS * 2 + 4;
-        ServerLevel axis = AxisWorlds.world(server);
-        playerPrefetchTick.entrySet().removeIf(entry -> {
-            UUID id = entry.getKey();
-            if (id.equals(currentId)) return false;
-            boolean stale = (tick - entry.getValue()) > staleThreshold
-                    || (axis != null && axis.getPlayerByUUID(id) == null);
-            if (stale) {
-                playerPrefetches.remove(id);
-            }
-            return stale;
-        });
-
-        for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
-            List<List<ChunkPos>> paths = new ArrayList<>(playerPrefetches.size());
-            for (EnumMap<AxisBands.Band, List<ChunkPos>> perPlayer : playerPrefetches.values()) {
-                List<ChunkPos> p = perPlayer.get(band);
-                if (p != null && !p.isEmpty()) {
-                    paths.add(p);
-                }
-            }
-            extractor.syncPrefetch(band, AxisWorlds.mergePrefetchPaths(paths));
+            perBandPaths.get(nextBand).add(new ArrayList<>(nextCols));
         }
     }
 
-    /** Clears per-player prefetch state and unstarted prefetch queues when no players remain in axismundi:world. */
+    /** Clears recorded prefetch state and unstarted prefetch queues. */
     public void clearPlayerPrefetches() {
-        if (playerPrefetches.isEmpty()) return;
-        playerPrefetches.clear();
-        playerPrefetchTick.clear();
+        pendingMotions.clear();
+        if (!prefetchActive) return;
+        prefetchActive = false;
         for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
             extractor.syncPrefetch(band, List.of());
         }
@@ -617,8 +649,8 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     public void close() {
-        playerPrefetches.clear();
-        playerPrefetchTick.clear();
+        pendingMotions.clear();
+        prefetchActive = false;
         extractor.close();
         transitions.clearCache();
         structures.clearCache();

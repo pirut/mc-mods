@@ -13,6 +13,8 @@
     "AxisServerPlayerMixin",
     "AxisDerivedLevelDataMixin",
     "AxisSetWorldSpawnCommandMixin",
+    "AxisSpawnChunkRadiusMixin",
+    "AxisServerLevelSpawnMixin",
     "AxisServerLevelDragonMixin",
     "EndDragonFightMixin",
     "EnderDragonMixin",

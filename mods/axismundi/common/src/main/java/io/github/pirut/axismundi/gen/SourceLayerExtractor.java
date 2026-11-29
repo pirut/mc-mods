@@ -23,6 +23,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -151,7 +153,18 @@ public final class SourceLayerExtractor {
 
     private final MinecraftServer server;
     private final ConcurrentHashMap<AxisBands.Band, LevelChannel> channels = new ConcurrentHashMap<>();
+    private static final long DEFAULT_FAILURE_TTL_NANOS = TimeUnit.SECONDS.toNanos(4);
+    private static final int MAX_RECENT_FAILURES = 1024;
+
+    private record FailedExtraction(Throwable cause, long expiresAtNanos) {}
+
     private final ConcurrentHashMap<ColumnKey, CompletableFuture<SourceColumnSnapshot>> inFlight = new ConcurrentHashMap<>();
+    /** Bounded short-lived failure memory so CubePending wakeups observe real async failures instead of looping (S1). */
+    private final ConcurrentHashMap<ColumnKey, FailedExtraction> recentFailures = new ConcurrentHashMap<>();
+    private volatile long failureTtlNanos = DEFAULT_FAILURE_TTL_NANOS;
+    private final AtomicLong syncPrefetchCalls = new AtomicLong();
+    @Nullable private volatile Function<ColumnKey, Throwable> testFailureHook;
+    @Nullable private volatile Function<ColumnKey, CompletableFuture<Void>> testGateHook;
     private final Map<ColumnKey, SourceColumnSnapshot> cache = Collections.synchronizedMap(
             new LinkedHashMap<>(CACHE_CAPACITY + 1, 0.75F, true) {
                 @Override
@@ -198,6 +211,57 @@ public final class SourceLayerExtractor {
     /** Clears the in-memory snapshot LRU cache (useful for cold-cache tests/benchmarks). */
     public void clearCache() {
         cache.clear();
+        recentFailures.clear();
+    }
+
+    /** Returns a recent non-expired async extraction failure for this column, or null if none/expired. */
+    @Nullable
+    public Throwable recentFailure(AxisBands.Band band, int chunkX, int chunkZ) {
+        if (band == null || !band.isSourceLayer()) return null;
+        return recentFailure(new ColumnKey(band, chunkX, chunkZ));
+    }
+
+    @Nullable
+    private Throwable recentFailure(ColumnKey key) {
+        FailedExtraction entry = recentFailures.get(key);
+        if (entry == null) return null;
+        if (System.nanoTime() < entry.expiresAtNanos()) {
+            return entry.cause();
+        }
+        recentFailures.remove(key, entry);
+        return null;
+    }
+
+    private void recordRecentFailure(ColumnKey key, Throwable cause) {
+        if (closed || cause instanceof CancellationException) return;
+        long now = System.nanoTime();
+        if (recentFailures.size() >= MAX_RECENT_FAILURES) {
+            recentFailures.entrySet().removeIf(e -> now >= e.getValue().expiresAtNanos());
+            if (recentFailures.size() >= MAX_RECENT_FAILURES) {
+                recentFailures.clear();
+            }
+        }
+        recentFailures.put(key, new FailedExtraction(cause, now + failureTtlNanos));
+    }
+
+    /** Total {@link #syncPrefetch} submissions observed (for diagnostics and tests). */
+    public long syncPrefetchCount() {
+        return syncPrefetchCalls.get();
+    }
+
+    /** Test-only hook: overrides failure memory TTL. */
+    public void setFailureTtlNanosForTest(long ttlNanos) {
+        this.failureTtlNanos = Math.max(1L, ttlNanos);
+    }
+
+    /** Test-only hook: injects an async extraction failure on the source worldgen mailbox for matching columns. */
+    public void setTestFailureHook(@Nullable Function<ColumnKey, Throwable> hook) {
+        this.testFailureHook = hook;
+    }
+
+    /** Test-only hook: holds snapshot completion non-blockingly until the returned future completes. */
+    public void setTestGateHook(@Nullable Function<ColumnKey, CompletableFuture<Void>> hook) {
+        this.testGateHook = hook;
     }
 
     /** Seeds a detached snapshot into the in-memory LRU cache (used by deterministic integration fixtures). */
@@ -210,7 +274,9 @@ public final class SourceLayerExtractor {
 
     public void seedCachedSnapshot(SourceColumnSnapshot snapshot) {
         if (closed || snapshot == null) return;
-        cache.put(new ColumnKey(snapshot.band(), snapshot.chunkX(), snapshot.chunkZ()), snapshot);
+        ColumnKey key = new ColumnKey(snapshot.band(), snapshot.chunkX(), snapshot.chunkZ());
+        recentFailures.remove(key);
+        cache.put(key, snapshot);
     }
 
     /**
@@ -269,6 +335,10 @@ public final class SourceLayerExtractor {
         if (cached != null) {
             return CompletableFuture.completedFuture(cached);
         }
+        Throwable recent = recentFailure(key);
+        if (recent != null) {
+            return CompletableFuture.failedFuture(recent);
+        }
 
         LevelChannel channel = channelFor(band);
         if (channel == null) {
@@ -309,6 +379,7 @@ public final class SourceLayerExtractor {
      */
     public void syncPrefetch(AxisBands.Band band, List<ChunkPos> desiredColumns) {
         if (closed || !band.isSourceLayer()) return;
+        syncPrefetchCalls.incrementAndGet();
         if (desiredColumns.isEmpty()) {
             LevelChannel existing = channels.get(band);
             if (existing == null) return;
@@ -393,6 +464,7 @@ public final class SourceLayerExtractor {
             }
             inFlight.clear();
         }
+        recentFailures.clear();
 
         Runnable releaseAll = () -> {
             if (channelsClosedOnServerThread) return;
@@ -772,6 +844,14 @@ public final class SourceLayerExtractor {
                 }
                 try {
                     lastCaptureThreadName = Thread.currentThread().getName();
+                    Function<ColumnKey, Throwable> failHook = testFailureHook;
+                    if (failHook != null) {
+                        Throwable injected = failHook.apply(request.key);
+                        if (injected != null) {
+                            captureFuture.completeExceptionally(injected);
+                            return;
+                        }
+                    }
                     SourceColumnSnapshot snapshot = captureSnapshot(band, level, grid, centerPos);
                     captureFuture.complete(snapshot);
                 } catch (Throwable t) {
@@ -779,9 +859,19 @@ public final class SourceLayerExtractor {
                 }
             }, centerPos.toLong(), () -> FEATURE_TICKET_LEVEL));
 
-            captureFuture.whenCompleteAsync(
-                    (snapshot, captureErr) -> finishCaptureOnServerThread(request, snapshot, captureErr),
-                    mainLoop);
+            Function<ColumnKey, CompletableFuture<Void>> gateHook = testGateHook;
+            CompletableFuture<Void> gate = gateHook != null ? gateHook.apply(request.key) : null;
+            if (gate != null && !gate.isDone()) {
+                captureFuture.thenCombineAsync(
+                        gate,
+                        (snapshot, ignored) -> snapshot,
+                        mainLoop)
+                        .whenComplete((snapshot, captureErr) -> finishCaptureOnServerThread(request, snapshot, captureErr));
+            } else {
+                captureFuture.whenCompleteAsync(
+                        (snapshot, captureErr) -> finishCaptureOnServerThread(request, snapshot, captureErr),
+                        mainLoop);
+            }
         }
 
         private void finishCaptureOnServerThread(
@@ -800,10 +890,14 @@ public final class SourceLayerExtractor {
                     Throwable cause = captureErr != null
                             ? captureErr
                             : new IllegalStateException("Null snapshot captured for " + request.key);
+                    if (cause instanceof CompletionException wrapped && wrapped.getCause() != null) {
+                        cause = wrapped.getCause();
+                    }
                     AxisMundi.LOGGER.error("Failed to snapshot source column {}", request.key, cause);
                     failAndCleanup(request, cause);
                     return;
                 }
+                recentFailures.remove(request.key);
                 cache.put(request.key, snapshot);
                 inFlight.remove(request.key, request.promise);
                 // N2 + S10: Release active leases BEFORE completing promise so callers observing completion
@@ -822,6 +916,7 @@ public final class SourceLayerExtractor {
         }
 
         private void failAndCleanup(ExtractionRequest request, Throwable cause) {
+            recordRecentFailure(request.key, cause);
             inFlight.remove(request.key, request.promise);
             request.promise.completeExceptionally(cause);
         }

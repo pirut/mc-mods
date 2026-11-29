@@ -279,12 +279,9 @@ public final class AxisWorlds {
             extractor.tickIdleRetention();
         }
 
-        ServerLevel axis = world(server);
-        if (axis != null && axis.players().isEmpty()) {
-            AxisGenerator gen = generator(server);
-            if (gen != null) {
-                gen.clearPlayerPrefetches();
-            }
+        AxisGenerator gen = generator(server);
+        if (gen != null) {
+            gen.flushPlayerPrefetches();
         }
     }
 
