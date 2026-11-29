@@ -41,8 +41,12 @@ final class References {
     /** Render distance for the Nether and End views: what players see (vanilla's default is 12, the minimum asked 10). */
     static final int LAYER_RENDER_DISTANCE = 10;
 
-    /** Pitch of the coverage views: with vanilla's 70° field of view the whole frame lies above the horizon. */
-    static final float UP = -40.0F;
+    /**
+     * Pitch of the coverage views: with the 70° field of view the frame's lower edge is 25° above the horizon, so the
+     * frame holds only sky and whatever floats in it. At -40 its lower edge sat 5° up, where Chunks3's far terrain
+     * shows hills that vanilla's short fog hides, which is the far view working, not the sky.
+     */
+    static final float UP = -60.0F;
 
     /**
      * The views. {@code ground}: the spawn column's feet height; {@code water}: a column of open water near spawn,

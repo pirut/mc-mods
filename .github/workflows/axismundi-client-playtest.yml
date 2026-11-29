@@ -61,7 +61,7 @@ jobs:
           # The Axis world's checklist, then the reference views in it and in a Default world of the same seed.
           AXIS_PLAYTEST_BUDGET_MIN: '42'
           AXIS_PLAYTEST_WALL_MIN: '60'
-          AXIS_PLAYTEST_SECTIONS: ${{ inputs.sections || 'overworld-sky,descent,climb,end-fade,reference-axis,reference-vanilla' }}
+          AXIS_PLAYTEST_SECTIONS: ${{ inputs.sections }}
         run: python3 mods/axismundi/neoforge/src/playtest/supervisor.py "${{ runner.temp }}/axis-playtest"
       - name: Upload screenshots, report and logs
         if: always()
