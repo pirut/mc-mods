@@ -274,20 +274,28 @@ class AxisAtmosphereTest {
             assertTrue(AxisAtmosphere.useSphericalFog(y), "common spherical fog at Y " + y);
         }
 
-        // Oblique sightlines inside the fog band across BOTH Y -64 (Overworld/lower transition) and Y -273 (Nether roof).
+        // Oblique sightlines strictly inside the active fog band (0 < f < 1) across BOTH Y -64 and Y -273.
         float rd = 80.0F;
         float owStart = 72.0F, owEnd = 80.0F;
-        double[][] offsets = {{48, -48, 0}, {54, -54, 0}, {48, 48, 0}, {64, -32, 0}, {0, -76, 0}};
-        for (double[] seam : new double[][]{{-64.0, -64.5}, {-272.0, -273.0}}) {
-            double yAbove = seam[0], yBelow = seam[1];
+        // At Y -64 (fog [72, 80]), (54, -54, 0) has sphere dist 76.37 (mid-band).
+        // At Y -273 (Nether fog [4, 40]), (16, -16, 0) has sphere dist 22.63 and (20, -20, 0) has 28.28 (mid-band).
+        double[][][] seamOffsets = {
+            {{54, -54, 0}, {54, 54, 0}, {68, -34, 0}, {0, -76, 0}},
+            {{12, -12, 0}, {16, -16, 0}, {20, -20, 0}, {18, 18, 0}, {24, -12, 0}},
+        };
+        double[][] seams = {{-64.0, -64.5}, {-272.0, -273.0}};
+        for (int si = 0; si < seams.length; si++) {
+            double yAbove = seams[si][0], yBelow = seams[si][1];
             float[] above = AxisAtmosphere.terrainFog(owStart, owEnd, rd, yAbove);
             float[] below = AxisAtmosphere.terrainFog(owStart, owEnd, rd, yBelow);
             boolean shapeAbove = AxisAtmosphere.useSphericalFog(yAbove);
             boolean shapeBelow = AxisAtmosphere.useSphericalFog(yBelow);
             assertEquals(shapeBelow, shapeAbove, "fog shape must not flip across Y " + yAbove + "/" + yBelow);
-            for (double[] off : offsets) {
+            boolean sawMidBand = false;
+            for (double[] off : seamOffsets[si]) {
                 float fAbove = AxisAtmosphere.fogFactor(off[0], off[1], off[2], above[0], above[1], shapeAbove);
                 float fBelow = AxisAtmosphere.fogFactor(off[0], off[1], off[2], below[0], below[1], shapeBelow);
+                if (fBelow > 0.05F && fBelow < 0.95F) sawMidBand = true;
                 assertEquals(fBelow, fAbove, 0.02F, "oblique terrain fog across " + yAbove + "/" + yBelow + " at " + java.util.Arrays.toString(off));
 
                 float vAboveStart = AxisAtmosphere.fogStart(owStart, rd, yAbove);
@@ -298,6 +306,7 @@ class AxisAtmosphereTest {
                 float vfBelow = AxisAtmosphere.fogFactor(off[0], off[1], off[2], vBelowStart, vBelowEnd, shapeBelow);
                 assertEquals(vfBelow, vfAbove, 0.02F, "oblique vanilla fog across " + yAbove + "/" + yBelow + " at " + java.util.Arrays.toString(off));
             }
+            assertTrue(sawMidBand, "must exercise non-saturated mid-band fog across Y " + yAbove + "/" + yBelow);
         }
     }
 }
