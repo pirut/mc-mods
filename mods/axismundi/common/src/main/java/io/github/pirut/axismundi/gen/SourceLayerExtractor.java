@@ -109,6 +109,44 @@ public final class SourceLayerExtractor {
         }
     }
 
+    /**
+     * N4: Scans {@code desiredColumns} (ordered by true distance) and promotes up to {@code maxMatches}
+     * actual matching entries already waiting in {@code demandQueue} to the front of {@code demandQueue},
+     * preserving their nearest-first order. Applying the cap to actual matches ensures cached prefix
+     * entries never hide outstanding demand matches farther down the list.
+     */
+    public static <T> boolean promoteMatchingDemand(
+            ArrayDeque<T> demandQueue,
+            List<ChunkPos> desiredColumns,
+            int maxMatches,
+            java.util.function.Function<T, ChunkPos> posOf) {
+        if (demandQueue.isEmpty() || desiredColumns.isEmpty() || maxMatches <= 0) {
+            return false;
+        }
+        List<T> promoted = null;
+        for (ChunkPos pos : desiredColumns) {
+            if (promoted != null && promoted.size() >= maxMatches) {
+                break;
+            }
+            for (Iterator<T> it = demandQueue.iterator(); it.hasNext(); ) {
+                T entry = it.next();
+                if (pos.equals(posOf.apply(entry))) {
+                    it.remove();
+                    if (promoted == null) promoted = new ArrayList<>(Math.min(maxMatches, 8));
+                    promoted.add(entry);
+                    break;
+                }
+            }
+        }
+        if (promoted == null) {
+            return false;
+        }
+        for (int i = promoted.size() - 1; i >= 0; i--) {
+            demandQueue.addFirst(promoted.get(i));
+        }
+        return true;
+    }
+
     public record ColumnKey(AxisBands.Band band, int chunkX, int chunkZ) {}
 
     private final MinecraftServer server;
@@ -163,6 +201,13 @@ public final class SourceLayerExtractor {
     }
 
     /** Seeds a detached snapshot into the in-memory LRU cache (used by deterministic integration fixtures). */
+    /** Non-blocking cache peek (returns {@code null} if the source column is not already extracted). */
+    @Nullable
+    public SourceColumnSnapshot getCachedSnapshot(AxisBands.Band band, int chunkX, int chunkZ) {
+        if (band == null || !band.isSourceLayer()) return null;
+        return cache.get(new ColumnKey(band, chunkX, chunkZ));
+    }
+
     public void seedCachedSnapshot(SourceColumnSnapshot snapshot) {
         if (closed || snapshot == null) return;
         cache.put(new ColumnKey(snapshot.band(), snapshot.chunkX(), snapshot.chunkZ()), snapshot);
@@ -444,34 +489,11 @@ public final class SourceLayerExtractor {
 
         void replacePrefetchOnServerThread(List<ChunkPos> desiredColumns) {
             if (closed) return;
-            // N4: Admit nearest columns first. First promote any nearest desired columns already sitting
-            // in demandQueue (keeping nearest-first order at the front of demandQueue without adding
-            // new demand items), then populate prefetchQueue strictly nearest-first up to the cap.
-            boolean changed = false;
-            if (!demandQueue.isEmpty() && !desiredColumns.isEmpty()) {
-                int scanLimit = Math.min(desiredColumns.size(), 8);
-                List<ExtractionRequest> promoted = null;
-                for (int i = 0; i < scanLimit; i++) {
-                    ChunkPos pos = desiredColumns.get(i);
-                    ColumnKey key = new ColumnKey(band, pos.x, pos.z);
-                    for (Iterator<ExtractionRequest> it = demandQueue.iterator(); it.hasNext(); ) {
-                        ExtractionRequest r = it.next();
-                        if (r.key.equals(key)) {
-                            it.remove();
-                            if (promoted == null) promoted = new ArrayList<>(scanLimit);
-                            promoted.add(r);
-                            break;
-                        }
-                    }
-                }
-                if (promoted != null) {
-                    // Push in reverse of the already-capped nearest-first list so index 0 (nearest) is head.
-                    for (int i = promoted.size() - 1; i >= 0; i--) {
-                        demandQueue.addFirst(promoted.get(i));
-                    }
-                    changed = true;
-                }
-            }
+            // N4: Admit nearest columns first. Scan desiredColumns in true-distance order and promote up to
+            // MAX_DEMAND_PROMOTIONS *actual matches* already sitting in demandQueue (so cached prefix entries
+            // never hide outstanding matches), then populate prefetchQueue strictly nearest-first up to cap.
+            boolean changed = !demandQueue.isEmpty() && !desiredColumns.isEmpty()
+                    && promoteMatchingDemand(demandQueue, desiredColumns, 8, r -> new ChunkPos(r.key.chunkX(), r.key.chunkZ()));
 
             // Replace unstarted prefetch coordinates without touching inFlight promises,
             // automatically dropping any stale prefetches that no player is near any more.

@@ -2,6 +2,7 @@ package io.github.pirut.axismundi;
 
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceLayerExtractor;
+import java.util.concurrent.TimeUnit;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
@@ -231,6 +232,7 @@ public final class AxisWorlds {
      */
     public static void tickPrefetch(MinecraftServer server) {
         if (!isAxis(server)) return;
+        AxisRespawn.tickPending(server);
         SourceLayerExtractor extractor = extractor(server);
         if (extractor == null || extractor.isClosed()) return;
 
@@ -284,38 +286,8 @@ public final class AxisWorlds {
 
             AxisBands.Band currentBand = AxisBands.ofY(blockY);
             if (currentBand.isSourceLayer()) {
-                LinkedHashSet<ChunkPos> playerCols = new LinkedHashSet<>();
-                playerCols.add(new ChunkPos(baseCx, baseCz));
-                if (bLen > 1.0E-4) {
-                    // 1. Immediate forward centerline ahead of the player (nearest-first).
-                    int centerlineMax = fast ? (hRadius + 5) : (hRadius + 3);
-                    for (int step = 1; step <= centerlineMax; step++) {
-                        playerCols.add(new ChunkPos(
-                                baseCx + (int) Math.round(hx * step),
-                                baseCz + (int) Math.round(hz * step)));
-                    }
-                    // 2. Leading arc of the ring just past horizontalRadius(), biased by velocity & look.
-                    int ringMin = hRadius;
-                    int ringMax = hRadius + (fast ? 2 : 1);
-                    List<int[]> ringCandidates = new ArrayList<>();
-                    for (int dz = -ringMax; dz <= ringMax; dz++) {
-                        for (int dx = -ringMax; dx <= ringMax; dx++) {
-                            int distSq = dx * dx + dz * dz;
-                            if (distSq < ringMin * ringMin || distSq > ringMax * ringMax) continue;
-                            double dist = Math.sqrt(distSq);
-                            double dot = (dx * hx + dz * hz) / dist;
-                            if (dot >= 0.35) {
-                                int score = (int) Math.round(dot * 1000.0) - distSq * 10;
-                                ringCandidates.add(new int[]{baseCx + dx, baseCz + dz, score});
-                            }
-                        }
-                    }
-                    ringCandidates.sort(Comparator.comparingInt((int[] a) -> a[2]).reversed());
-                    for (int[] c : ringCandidates) {
-                        playerCols.add(new ChunkPos(c[0], c[1]));
-                    }
-                }
-                perBandPaths.get(currentBand).add(new ArrayList<>(playerCols));
+                perBandPaths.get(currentBand).add(
+                        planPlayerPrefetch(baseCx, baseCz, bLen > 1.0E-4 ? hx : 0.0, bLen > 1.0E-4 ? hz : 0.0, hRadius, fast));
             }
 
             // 3. Vertical boundary prefetch: when within ~2 cubes of a band edge or moving vertically toward one,
@@ -349,6 +321,64 @@ public final class AxisWorlds {
      * list per layer per tick so every player's closest columns precede farther columns and players
      * sharing a layer never overwrite each other's prefetch queues.
      */
+    /**
+     * N4: Plans one player's directional prefetch candidates (current column, forward centerline, and
+     * leading frontier arc) ranked strictly by true squared distance ascending, breaking equal-distance
+     * ties by forward alignment descending so closer arc columns always precede farther centerline entries.
+     */
+    static List<ChunkPos> planPlayerPrefetch(
+            int baseCx, int baseCz, double hx, double hz, int hRadius, boolean fast) {
+        boolean hasHeading = Math.hypot(hx, hz) > 1.0E-4;
+        if (!hasHeading) {
+            return List.of(new ChunkPos(baseCx, baseCz));
+        }
+        LinkedHashSet<Long> seenOffsets = new LinkedHashSet<>();
+        List<int[]> candidates = new ArrayList<>();
+        seenOffsets.add(ChunkPos.asLong(0, 0));
+        candidates.add(new int[]{0, 0, 0, 10_000});
+
+        int centerlineMax = fast ? (hRadius + 5) : (hRadius + 3);
+        for (int step = 1; step <= centerlineMax; step++) {
+            int dx = (int) Math.round(hx * step);
+            int dz = (int) Math.round(hz * step);
+            if (seenOffsets.add(ChunkPos.asLong(dx, dz))) {
+                int distSq = dx * dx + dz * dz;
+                int align = distSq > 0 ? (int) Math.round(((dx * hx + dz * hz) / Math.sqrt(distSq)) * 1000.0) : 10_000;
+                candidates.add(new int[]{dx, dz, distSq, align});
+            }
+        }
+
+        int ringMin = hRadius;
+        int ringMax = hRadius + (fast ? 2 : 1);
+        for (int dz = -ringMax; dz <= ringMax; dz++) {
+            for (int dx = -ringMax; dx <= ringMax; dx++) {
+                int distSq = dx * dx + dz * dz;
+                if (distSq < ringMin * ringMin || distSq > ringMax * ringMax) continue;
+                double dist = Math.sqrt(distSq);
+                double dot = (dx * hx + dz * hz) / dist;
+                if (dot >= 0.35 && seenOffsets.add(ChunkPos.asLong(dx, dz))) {
+                    int align = (int) Math.round(dot * 1000.0);
+                    candidates.add(new int[]{dx, dz, distSq, align});
+                }
+            }
+        }
+
+        candidates.sort((a, b) -> {
+            int cmp = Integer.compare(a[2], b[2]);
+            if (cmp != 0) return cmp;
+            cmp = Integer.compare(b[3], a[3]);
+            if (cmp != 0) return cmp;
+            cmp = Integer.compare(a[0], b[0]);
+            return cmp != 0 ? cmp : Integer.compare(a[1], b[1]);
+        });
+
+        List<ChunkPos> ordered = new ArrayList<>(candidates.size());
+        for (int[] c : candidates) {
+            ordered.add(new ChunkPos(baseCx + c[0], baseCz + c[1]));
+        }
+        return ordered;
+    }
+
     static List<ChunkPos> mergePrefetchPaths(List<List<ChunkPos>> perPlayerPaths) {
         if (perPlayerPaths.isEmpty()) return List.of();
         if (perPlayerPaths.size() == 1) return perPlayerPaths.get(0);
@@ -432,6 +462,7 @@ public final class AxisWorlds {
      */
     public static void onServerStopping(MinecraftServer server) {
         if (!isAxis(server)) return;
+        AxisRespawn.clear(server);
         SourceLayerExtractor extractor = EXTRACTORS.get(server);
         if (extractor != null) {
             extractor.close();
@@ -440,7 +471,64 @@ public final class AxisWorlds {
         AxisReadiness.clear(server);
     }
 
+    /**
+     * X1: Drains all carrier ({@code axismundi:world}) and hidden source-level chunk/ticket/unload work
+     * on the server thread WITHOUT calling {@code MinecraftServer.managedBlock()} (which rethrows
+     * {@code MinecraftServer.fatalException}). Keeps any recorded fatal error intact while leaving
+     * zero pending {@code ChunkMap.hasWork()} so vanilla {@code stopServer()} skips
+     * {@code waitUntilNextTick()} and always reaches {@code saveAllChunks()} and {@code level.close()}.
+     */
+    public static void drainLevelsForShutdown(MinecraftServer server) {
+        if (!isAxis(server)) return;
+        onServerStopping(server);
+        for (ServerLevel level : server.getAllLevels()) {
+            level.noSave = false;
+        }
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (anyLevelHasWork(server) && System.nanoTime() < deadline) {
+            boolean progressed = false;
+            for (ServerLevel level : server.getAllLevels()) {
+                try {
+                    var cs = level.getChunkSource();
+                    cs.removeTicketsOnClosing();
+                    cs.chunkMap.runGenerationTasks();
+                    cs.tick(() -> true, false);
+                    while (cs.pollTask()) {
+                        progressed = true;
+                    }
+                } catch (Throwable t) {
+                    AxisMundi.LOGGER.error("Error draining level {} during Axis Mundi shutdown",
+                            level.dimension().location(), t);
+                }
+            }
+            while (server.pollTask()) {
+                progressed = true;
+            }
+            if (!anyLevelHasWork(server)) {
+                break;
+            }
+            if (!progressed) {
+                try {
+                    Thread.sleep(1);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+    }
+
+    private static boolean anyLevelHasWork(MinecraftServer server) {
+        for (ServerLevel level : server.getAllLevels()) {
+            if (level.getChunkSource().chunkMap.hasWork()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public static void onServerStopped(MinecraftServer server) {
+        AxisRespawn.clear(server);
         AXIS_SERVER_CACHE.remove(server);
         PLAYER_LAST_POS.remove(server);
         SourceLayerExtractor extractor = EXTRACTORS.remove(server);

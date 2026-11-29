@@ -103,4 +103,49 @@ class AxisBandsTest {
                 new net.minecraft.world.level.ChunkPos(2, 0),
                 new net.minecraft.world.level.ChunkPos(3, 0)), merged);
     }
+
+    @Test
+    void planPlayerPrefetchRanksByTrueDistance() {
+        var planned = AxisWorlds.planPlayerPrefetch(0, 0, 1.0, 0.0, 4, true);
+        int idxArc41 = planned.indexOf(new net.minecraft.world.level.ChunkPos(4, 1));
+        int idxCenter40 = planned.indexOf(new net.minecraft.world.level.ChunkPos(4, 0));
+        int idxCenter50 = planned.indexOf(new net.minecraft.world.level.ChunkPos(5, 0));
+        int idxCenter90 = planned.indexOf(new net.minecraft.world.level.ChunkPos(9, 0));
+
+        assertTrue(idxCenter40 >= 0 && idxArc41 >= 0 && idxCenter50 >= 0 && idxCenter90 >= 0,
+                "Expected centerline and arc candidates in plan: " + planned);
+        assertTrue(idxCenter40 < idxArc41, "Closer centerline (4,0) distSq=16 must precede arc (4,1) distSq=17");
+        assertTrue(idxArc41 < idxCenter50, "Closer arc (4,1) distSq=17 must precede farther centerline (5,0) distSq=25");
+        assertTrue(idxCenter50 < idxCenter90, "Nearer centerline (5,0) must precede farther centerline (9,0)");
+
+        int prevDistSq = -1;
+        for (var pos : planned) {
+            int distSq = pos.x * pos.x + pos.z * pos.z;
+            assertTrue(distSq >= prevDistSq,
+                    "Planned prefetch must be non-decreasing in true distance, broke at " + pos + " in " + planned);
+            prevDistSq = distSq;
+        }
+    }
+
+    @Test
+    void promoteMatchingDemandCapsActualMatchesNotPrefixScan() {
+        var desired = new java.util.ArrayList<net.minecraft.world.level.ChunkPos>();
+        for (int i = 0; i < 12; i++) {
+            desired.add(new net.minecraft.world.level.ChunkPos(i, 0));
+        }
+        var demand = new java.util.ArrayDeque<net.minecraft.world.level.ChunkPos>();
+        demand.addLast(new net.minecraft.world.level.ChunkPos(99, 99));
+        demand.addLast(new net.minecraft.world.level.ChunkPos(10, 0)); // desired[10]
+        demand.addLast(new net.minecraft.world.level.ChunkPos(8, 0));  // desired[8]
+        demand.addLast(new net.minecraft.world.level.ChunkPos(9, 0));  // desired[9]
+
+        boolean changed = io.github.pirut.axismundi.gen.SourceLayerExtractor.promoteMatchingDemand(
+                demand, desired, 2, p -> p);
+        assertTrue(changed);
+        assertEquals(java.util.List.of(
+                new net.minecraft.world.level.ChunkPos(8, 0),
+                new net.minecraft.world.level.ChunkPos(9, 0),
+                new net.minecraft.world.level.ChunkPos(99, 99),
+                new net.minecraft.world.level.ChunkPos(10, 0)), new java.util.ArrayList<>(demand));
+    }
 }

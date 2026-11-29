@@ -1,5 +1,6 @@
 package io.github.pirut.axismundi.mixin;
 
+import io.github.pirut.axismundi.AxisRespawn;
 import io.github.pirut.axismundi.AxisWorlds;
 import java.util.Optional;
 import net.minecraft.nbt.CompoundTag;
@@ -18,7 +19,9 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import net.minecraft.world.entity.Entity;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Routes Axis Mundi player login into {@code axismundi:world} BEFORE {@code ServerPlayer} construction
@@ -93,6 +96,20 @@ abstract class AxisPlayerListMixin {
         AXISMUNDI_FIRST_LOGIN.remove();
         if (AxisWorlds.isAxis(this.server)) {
             AxisWorlds.onPlayerJoined(player, Boolean.TRUE.equals(first));
+        }
+    }
+
+    @Inject(method = "respawn", at = @At("RETURN"))
+    private void axismundi$attachDeferredRespawn(
+            ServerPlayer oldPlayer,
+            boolean keepInventory,
+            Entity.RemovalReason reason,
+            CallbackInfoReturnable<ServerPlayer> cir) {
+        if (AxisWorlds.isAxis(this.server)) {
+            ServerPlayer respawned = cir.getReturnValue();
+            if (respawned != null) {
+                AxisRespawn.attachPendingIfPresent(respawned);
+            }
         }
     }
 }

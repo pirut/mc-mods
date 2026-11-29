@@ -145,6 +145,7 @@ final class AxisTestHarness {
         private final LevelStorageSource.LevelStorageAccess access;
         private final int viewDistance;
         private final AtomicReference<Throwable> serverError;
+        private final AtomicReference<Throwable> stopServerError = new AtomicReference<>();
         private volatile boolean ready;
 
         static AxisTestServer boot(Path saveRoot, long seed) throws Exception {
@@ -242,6 +243,16 @@ final class AxisTestHarness {
             super.onServerCrash(report);
         }
 
+        @Override
+        public void stopServer() {
+            try {
+                super.stopServer();
+            } catch (Throwable t) {
+                this.stopServerError.compareAndSet(null, t);
+                throw t;
+            }
+        }
+
         void recordServerErrorForTest(Throwable t) {
             this.serverError.compareAndSet(null, t);
         }
@@ -290,10 +301,34 @@ final class AxisTestHarness {
                 }
             }
             this.access.close();
-            // N3: Detect any uncaught server crash or shutdown exception as well as hangs.
+            // N3 + X1: Detect any exception thrown out of stopServer() (which vanilla swallows)
+            // as well as any uncaught server crash or run error.
+            Throwable stopErr = this.stopServerError.get();
+            if (stopErr != null) {
+                throw new AssertionError("AxisTestServer.stopServer() threw an exception", stopErr);
+            }
             Throwable err = this.serverError.get();
             if (err != null) {
                 throw new AssertionError("AxisTestServer threw an exception during run/shutdown", err);
+            }
+        }
+
+        void stopAndJoinAllowingFatalCrash() throws Exception {
+            this.halt(false);
+            Thread thread = this.getRunningThread();
+            if (thread != null) {
+                thread.join(20_000);
+                if (thread.isAlive()) {
+                    thread.join(40_000);
+                }
+                if (thread.isAlive()) {
+                    fail("Server thread still alive after 60s stop during fatal-crash shutdown");
+                }
+            }
+            this.access.close();
+            Throwable stopErr = this.stopServerError.get();
+            if (stopErr != null) {
+                throw new AssertionError("AxisTestServer.stopServer() threw during fatal-flag shutdown", stopErr);
             }
         }
 

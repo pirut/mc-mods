@@ -253,14 +253,16 @@ class AxisCoreRound2Test {
             });
             assertSafeLoadedLanding(server, cubes, "N2 roof-at-319", roofLanding);
 
-            // Case 2: Also cap center column past Y=320..335 so resolver must expand horizontal loaded search (r=17..32).
-            Vec3 expandedLanding = onServerGet(server, () -> {
+            // Case 2 (N2+X3): Also cap center column past Y=320..335 so bounded sync search exhausts;
+            // resolveSafeOverworldSpawn must return null (never an unchecked obstructed spot) so callers
+            // hand off to async CubeLease holding without stalling ticks.
+            Vec3 exhaustedSync = onServerGet(server, () -> {
                 int capCy = AxisBands.OVERWORLD_MAX_CUBE_Y + 1;
                 AxisReadiness.ensureLoadedSync(axis, new BlockPos(obsX, capCy << 4, obsZ), 0);
                 fillSolidFast(cubes, obsX, capCy << 4, obsZ, obsX, ((capCy + 1) << 4) - 1, obsZ);
                 return AxisRespawn.resolveSafeOverworldSpawn(axis, obsX, obsZ);
             });
-            assertSafeLoadedLanding(server, cubes, "N2 expanded-ring", expandedLanding);
+            assertNull(exhaustedSync, "N2+X3: Exhausted bounded sync search must return null rather than an unchecked obstructed coordinate");
         } finally {
             server.stopAndJoin();
         }
