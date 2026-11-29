@@ -15,6 +15,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
+import io.github.pirut.chunks3.VerticalView;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -53,5 +56,21 @@ public interface ClientPlatform {
 
     /** A sprite's pixels as loaded, before mipmaps. */
     NativeImage originalImage(SpriteContents contents);
+
+    /**
+     * Whether a block entity's render bounding box overlaps {@code view}. Tall visuals such as beacon beams keep
+     * rendering whenever their beam extends into the visible window; NeoForge overrides this to query
+     * {@code BlockEntityRenderer#getRenderBoundingBox}.
+     */
+    default <T extends BlockEntity> boolean blockEntityVisible(VerticalView view, T entity, BlockEntityRenderer<T> renderer) {
+        BlockPos pos = entity.getBlockPos();
+        if (entity instanceof BeaconBlockEntity beacon) {
+            return view.anySeen(pos.getY(), io.github.pirut.chunks3.client.ViewHeights.beaconBeamMaxY(beacon));
+        }
+        if (renderer.shouldRenderOffScreen(entity)) {
+            return view.anySeen(Double.NEGATIVE_INFINITY, Double.POSITIVE_INFINITY);
+        }
+        return view.anySeen(pos.getY(), pos.getY() + 1.0);
+    }
 
 }

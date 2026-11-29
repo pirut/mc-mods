@@ -6,6 +6,9 @@
   "mixins": [
     "MarkAndNotifyMixin"
   ],
+  "client": [
+    "CubicParticleViewMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

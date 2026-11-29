@@ -130,7 +130,10 @@
     "compat.JourneyMapChunkMixin",
     "CubicVoidFogMixin",
     "GuiOverlayAccess",
-    "CubicAnimateTickMixin"
+    "CubicAnimateTickMixin",
+    "CubicEntityViewMixin",
+    "CubicBlockEntityViewMixin",
+    "ParticlePositionAccess"
   ],
   "injectors": {
     "defaultRequire": 1

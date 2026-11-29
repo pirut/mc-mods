@@ -6,7 +6,10 @@ import com.mojang.blaze3d.vertex.BufferUploader;
 import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexFormatElement;
+import io.github.pirut.chunks3.Cubic;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -54,11 +57,14 @@ final class FarWaterBuffers {
         @Nullable private final Buffer buffer;
         @Nullable private final FarArenaRanges.Allocation range;
         private final int indexCount, baseVertex;
+        /** Region-local quad vertices retained only when a vertical view is active, for pack-water vertical clipping. */
+        @Nullable private byte[] cpuVertices;
 
-        private Mesh(@Nullable Buffer buffer, @Nullable FarArenaRanges.Allocation range, int indexCount) {
+        private Mesh(@Nullable Buffer buffer, @Nullable FarArenaRanges.Allocation range, int indexCount, @Nullable byte[] cpuVertices) {
             this.buffer = buffer;
             this.range = range;
             this.indexCount = indexCount;
+            this.cpuVertices = cpuVertices;
             baseVertex = range == null ? 0 : range.start() * 4;
         }
     }
@@ -100,15 +106,21 @@ final class FarWaterBuffers {
             int quads = state.vertexCount() / 4;
             ByteBuffer vertices = mesh.vertexBuffer();
             // A builder given no quads gives no mesh, so not met in practice; drawn as nothing, as CubeBuffer drew it.
-            if (quads == 0 || vertices == null) return new Mesh(null, null, 0);
+            if (quads == 0 || vertices == null) return new Mesh(null, null, 0, null);
             if ((dx | dy | dz) != 0) move(vertices, format, state.vertexCount(), dx, dy, dz);
+            byte[] cpu = null;
+            if (Cubic.hasAnyVerticalView()) {
+                int byteCount = state.vertexCount() * format.getVertexSize();
+                cpu = new byte[byteCount];
+                MemoryUtil.memByteBuffer(MemoryUtil.memAddress(vertices), byteCount).get(cpu);
+            }
             Buffer buffer = null;
             if (SHARED) for (Buffer candidate : buffers) if (candidate.format.equals(format)) { buffer = candidate; break; }
             if (buffer == null) {
                 buffer = new Buffer(format, SHARED ? Math.max(FIRST_QUADS, quads) : quads);
                 buffers.add(buffer);
             }
-            return buffer.add(vertices, quads, state.indexCount());
+            return buffer.add(vertices, quads, state.indexCount(), cpu);
         }
     }
 
@@ -215,6 +227,12 @@ final class FarWaterBuffers {
         bound = null;
         latest = null;
         queued = 0;
+        if (clipArray >= 0) {
+            RenderSystem.glDeleteBuffers(clipVertices);
+            RenderSystem.glDeleteVertexArrays(clipArray);
+            clipArray = clipVertices = -1;
+            clipFormat = null;
+        }
         if (counts != null) {
             MemoryUtil.memFree(counts);
             MemoryUtil.memFree(bases);
@@ -222,6 +240,124 @@ final class FarWaterBuffers {
             counts = bases = null;
             offsets = null;
         }
+    }
+
+    /** Transient single-draw buffer used only for shader-pack far water meshes that straddle a vertical-view clip plane. */
+    private int clipVertices = -1, clipArray = -1;
+    @Nullable private VertexFormat clipFormat;
+
+    /**
+     * Draws {@code mesh} clipped to region-local {@code [minLocalY, maxLocalY]} so shader-pack water colour matches
+     * the GPU clip planes used in the depth passes.
+     */
+    void drawClipped(Mesh mesh, float minLocalY, float maxLocalY) {
+        if (mesh.indexCount == 0 || mesh.buffer == null) return;
+        if (mesh.cpuVertices == null) {
+            if (mesh.range == null) return;
+            int byteCount = (mesh.indexCount / 6) * 4 * mesh.buffer.stride;
+            if (byteCount <= 0) return;
+            byte[] read = new byte[byteCount];
+            ByteBuffer tmp = MemoryUtil.memAlloc(byteCount);
+            try {
+                GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, mesh.buffer.vertices);
+                GL15C.glGetBufferSubData(GL31C.GL_COPY_READ_BUFFER, mesh.buffer.bytes(mesh.range.start()), tmp);
+                GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, 0);
+                tmp.get(read);
+            } finally {
+                MemoryUtil.memFree(tmp);
+            }
+            mesh.cpuVertices = read;
+        }
+        VertexFormat format = mesh.buffer.format;
+        byte[] clipped = clipQuads(mesh.cpuVertices, format, minLocalY, maxLocalY);
+        if (clipped.length == 0) return;
+        int quads = clipped.length / (format.getVertexSize() * 4);
+        flush();
+        bound = null;
+        if (clipArray < 0 || !format.equals(clipFormat)) {
+            if (clipArray >= 0) {
+                RenderSystem.glDeleteBuffers(clipVertices);
+                RenderSystem.glDeleteVertexArrays(clipArray);
+            }
+            clipVertices = GL15C.glGenBuffers();
+            clipArray = GlStateManager._glGenVertexArrays();
+            clipFormat = format;
+            BufferUploader.invalidate();
+            GlStateManager._glBindVertexArray(clipArray);
+            GlStateManager._glBindBuffer(GL15C.GL_ARRAY_BUFFER, clipVertices);
+            format.setupBufferState();
+            GlStateManager._glBindVertexArray(0);
+            BufferUploader.invalidate();
+        }
+        ByteBuffer upload = MemoryUtil.memAlloc(clipped.length);
+        try {
+            upload.put(clipped).flip();
+            GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, clipVertices);
+            GL15C.glBufferData(GL15C.GL_ARRAY_BUFFER, upload, GL15C.GL_STREAM_DRAW);
+            GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, 0);
+        } finally {
+            MemoryUtil.memFree(upload);
+        }
+        GlStateManager._glBindVertexArray(clipArray);
+        CubeBuffer.QuadIndices.ensure(quads * 6);
+        GlStateManager._glBindBuffer(GL15C.GL_ELEMENT_ARRAY_BUFFER, CubeBuffer.QuadIndices.name);
+        GL32C.glDrawElementsBaseVertex(GL11C.GL_TRIANGLES, quads * 6, GL11C.GL_UNSIGNED_INT, 0L, 0);
+    }
+
+    /**
+     * Clips axis-aligned water quads (horizontal surfaces and upright vertical walls) to {@code [minY, maxY]} in the
+     * mesh's local Y space, dropping quads wholly outside and clamping straddling walls' Y and UV0.v in place.
+     */
+    static byte[] clipQuads(byte[] src, VertexFormat format, float minY, float maxY) {
+        if (minY > maxY || src.length == 0) return new byte[0];
+        int stride = format.getVertexSize();
+        int posOffset = format.getOffset(VertexFormatElement.POSITION);
+        int uv0Offset = format.getOffset(VertexFormatElement.UV0);
+        int quadBytes = stride * 4;
+        int quadCount = src.length / quadBytes;
+        byte[] out = new byte[src.length];
+        ByteBuffer in = ByteBuffer.wrap(src).order(ByteOrder.nativeOrder());
+        ByteBuffer dst = ByteBuffer.wrap(out).order(ByteOrder.nativeOrder());
+        int outLen = 0;
+        float[] ys = new float[4];
+        for (int q = 0; q < quadCount; q++) {
+            int base = q * quadBytes;
+            float qMin = Float.POSITIVE_INFINITY, qMax = Float.NEGATIVE_INFINITY;
+            for (int k = 0; k < 4; k++) {
+                float y = in.getFloat(base + k * stride + posOffset + 4);
+                ys[k] = y;
+                if (y < qMin) qMin = y;
+                if (y > qMax) qMax = y;
+            }
+            if (qMax < minY || qMin > maxY) continue;
+            if (qMax > qMin && (qMax <= minY || qMin >= maxY)) continue;
+            System.arraycopy(src, base, out, outLen, quadBytes);
+            if (qMin < minY || qMax > maxY) {
+                float span = qMax - qMin;
+                boolean hasUv = uv0Offset >= 0 && span > 0.0F;
+                float vAtMin = 0.0F, vAtMax = 0.0F;
+                if (hasUv) {
+                    for (int k = 0; k < 4; k++) {
+                        float v = in.getFloat(base + k * stride + uv0Offset + 4);
+                        if (ys[k] == qMin) vAtMin = v;
+                        if (ys[k] == qMax) vAtMax = v;
+                    }
+                }
+                for (int k = 0; k < 4; k++) {
+                    float y = ys[k];
+                    if (y < minY || y > maxY) {
+                        float ny = Math.max(minY, Math.min(maxY, y));
+                        dst.putFloat(outLen + k * stride + posOffset + 4, ny);
+                        if (hasUv) {
+                            float t = (ny - qMin) / span;
+                            dst.putFloat(outLen + k * stride + uv0Offset + 4, vAtMin + (vAtMax - vAtMin) * t);
+                        }
+                    }
+                }
+            }
+            outLen += quadBytes;
+        }
+        return outLen == out.length ? out : Arrays.copyOf(out, outLen);
     }
 
     /** One vertex buffer of meshes of one format, and the vertex array reading it with the shared quad indices. */
@@ -256,7 +392,7 @@ final class FarWaterBuffers {
             BufferUploader.invalidate();
         }
 
-        Mesh add(ByteBuffer data, int quads, int indexCount) {
+        Mesh add(ByteBuffer data, int quads, int indexCount, @Nullable byte[] cpuVertices) {
             FarArenaRanges.Allocation range = ranges.allocate(quads);
             if (range == null) {
                 grow(quads);
@@ -270,7 +406,7 @@ final class FarWaterBuffers {
             CubeBuffer.QuadIndices.ensure(indexCount);
             GlStateManager._glBindVertexArray(0);
             BufferUploader.invalidate();
-            return new Mesh(this, range, indexCount);
+            return new Mesh(this, range, indexCount, cpuVertices);
         }
 
         /** Doubles the room, or more for a mesh larger than that, keeping every mesh where it is. */

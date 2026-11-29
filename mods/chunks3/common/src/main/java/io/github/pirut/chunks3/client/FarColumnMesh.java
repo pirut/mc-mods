@@ -85,6 +85,7 @@ final class FarColumnMesh {
     /** Water's own walls, north, south, west, east: water faces the next column's water hides, drawn when that column is not. */
     final ByteBufferBuilder[] wallMemory = new ByteBufferBuilder[4];
     final BufferBuilder[] waterWalls = new BufferBuilder[4];
+    private float waterMinY = Float.POSITIVE_INFINITY, waterMaxY = Float.NEGATIVE_INFINITY;
     /** Water shows its texture only near by: drawn face by face, textured oceans would cost far more faces than merged flat ones. */
     final boolean texturedWater;
     /** The looks this thread asked for last (see {@link FarLooks.Recent}). */
@@ -152,7 +153,7 @@ final class FarColumnMesh {
         Part waterPart = part(water, waterMemory);
         Part[] wallParts = new Part[4];
         for (int wall = 0; wall < 4; wall++) wallParts[wall] = part(waterWalls[wall], wallMemory[wall]);
-        return new Built(job.key(), job.version(), quads, counts, grid, waterPart, wallParts);
+        return new Built(job.key(), job.version(), quads, counts, grid, waterPart, wallParts, waterMinY, waterMaxY);
     }
 
     @Nullable private static Part part(@Nullable BufferBuilder builder, @Nullable ByteBufferBuilder memory) {
@@ -368,6 +369,8 @@ final class FarColumnMesh {
             u0 += du; u1 -= du; v0 += dv; v1 -= dv;
         }
         float x1 = x + sx, y1 = y + sy, z1 = z + sz;
+        waterMinY = Math.min(waterMinY, Math.min(y, y1));
+        waterMaxY = Math.max(waterMaxY, Math.max(y, y1));
         float nx = direction.getStepX(), ny = direction.getStepY(), nz = direction.getStepZ();
         switch (direction) {
             case UP -> quad(builder, argb, light, nx, ny, nz, u0, v0, u1, v1, x, y, z, x, y, z1, x1, y, z1, x1, y, z);

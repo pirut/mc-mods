@@ -15,13 +15,18 @@ uniform int FogShape;
 uniform float EarthCurvature;
 uniform float EarthFlat;
 uniform float EarthDepthBias;
+uniform vec4 VerticalView;
 
 out float vertexDistance;
 out vec4 vertexColor;
 out vec2 texCoord0;
+out float height;
 
 void main() {
     vec3 pos = Position + ChunkOffset;
+    height = pos.y;
+    gl_ClipDistance[0] = pos.y - VerticalView.x;
+    gl_ClipDistance[1] = VerticalView.w - pos.y;
     float curveRadius = max(0.0, length(pos.xz) - EarthFlat);
     pos.y -= EarthCurvature * curveRadius * curveRadius;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
