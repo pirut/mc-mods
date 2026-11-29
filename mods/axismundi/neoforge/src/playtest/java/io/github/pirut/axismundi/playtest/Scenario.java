@@ -851,7 +851,11 @@ final class Scenario extends Harness implements Runnable {
 
     /** Summons a piglin in the pocket, stays beside it 360 ticks (vanilla converts after 300), returns its type then. */
     private String piglinAfter(BlockPos at) throws Exception {
-        UUID id = summon(EntityType.PIGLIN, at.offset(0, 0, -4));
+        // A glass cell keeps it on the platform (it would otherwise wander off the edge).
+        BlockPos cell = at.offset(0, 0, -4);
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:glass", cell.getX() - 1, cell.getY(), cell.getZ() - 1, cell.getX() + 1, cell.getY() + 2, cell.getZ() + 1));
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", cell.getX(), cell.getY(), cell.getZ(), cell.getX(), cell.getY() + 1, cell.getZ()));
+        UUID id = summon(EntityType.PIGLIN, cell);
         ticks(360);
         String type = entityType(id, at);
         cmd(String.format(Locale.ROOT, "kill @e[type=minecraft:piglin,distance=..30]"));
@@ -961,7 +965,7 @@ final class Scenario extends Harness implements Runnable {
         return server(() -> {
             Entity e = axis().getEntity(id);
             if (e != null) return EntityType.getKey(e.getType()).toString();
-            List<Entity> around = axis().getEntities((Entity) null, new AABB(near).inflate(8),
+            List<Entity> around = axis().getEntities((Entity) null, new AABB(near).inflate(16),
                     x -> x.getType() == EntityType.ZOMBIFIED_PIGLIN || x.getType() == EntityType.PIGLIN);
             return around.isEmpty() ? "gone" : EntityType.getKey(around.get(0).getType()).toString();
         });
@@ -1457,6 +1461,10 @@ final class Scenario extends Harness implements Runnable {
             c.status(Report.INCONCLUSIVE, "the fight has no portal location to respawn at");
             return;
         }
+        // The dragon's death leaves experience orbs piled on the podium (a player would have collected them); they
+        // block crystal placement, so clear them and any dropped items first.
+        c.put("clearOrbs", cmd("kill @e[type=minecraft:experience_orb]"));
+        c.put("clearItems", cmd("kill @e[type=minecraft:item]"));
         hold("minecraft:end_crystal", 4);
         List<String> uses = new ArrayList<>();
         for (Direction d : Direction.Plane.HORIZONTAL) {
@@ -1467,7 +1475,12 @@ final class Scenario extends Harness implements Runnable {
                 if ((s.is(Blocks.BEDROCK) || s.is(Blocks.OBSIDIAN)) && block(q.above()).isAir()) { clicked = q; break; }
             }
             if (clicked == null) { uses.add(d + ": no bedrock rim found"); continue; }
-            uses.add(d + " on " + clicked.toShortString() + ": " + useOn(clicked, Direction.UP));
+            String result = useOn(clicked, Direction.UP);
+            BlockPos above = clicked.above();
+            String blockers = result.equals("FAIL") ? server(() -> axis().getEntities((Entity) null,
+                    new AABB(above.getX(), above.getY(), above.getZ(), above.getX() + 1, above.getY() + 2, above.getZ() + 1), e -> true)
+                    .stream().map(e -> EntityType.getKey(e.getType()).toString()).toList().toString()) : "";
+            uses.add(d + " on " + clicked.toShortString() + ": " + result + (blockers.isEmpty() ? "" : " blocked by " + blockers));
         }
         cmd("item replace entity @s weapon.mainhand with minecraft:air");
         c.put("crystalUses", uses);
