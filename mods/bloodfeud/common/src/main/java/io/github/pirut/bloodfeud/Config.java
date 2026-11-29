@@ -1,5 +1,6 @@
 package io.github.pirut.bloodfeud;
 
+import io.github.pirut.bloodfeud.feud.strategy.Tuning;
 import io.github.pirut.mcmods.lib.PropertiesFile;
 
 import java.nio.file.Path;
@@ -44,6 +45,16 @@ public final class Config {
     /** Seconds after it is gone before a risen Brute can turn up again. */
     public int risenRestSeconds = 300;
 
+    /**
+     * Packs weigh what to do each night (raid, swear a pact, kneel, trade), keep stores and remember each other and
+     * you. Off plays the original feud, where raids are drawn by chance.
+     */
+    public boolean strategy = true;
+    /** Work out the packs' decisions away from the server thread and apply them on a later tick. */
+    public boolean strategyAsync = false;
+    /** Every number of the strategic layer, by name (config keys tuning.<name>). */
+    public final Tuning tuning = Tuning.defaults();
+
     private Path file;
 
     static Config load(Path file) {
@@ -68,6 +79,19 @@ public final class Config {
         c.patrolChancePercent = Math.max(0, Math.min(100, PropertiesFile.integer(p, "patrolChancePercent", c.patrolChancePercent)));
         c.risenLeaveSeconds = Math.max(3, Math.min(120, PropertiesFile.integer(p, "risenLeaveSeconds", c.risenLeaveSeconds)));
         c.risenRestSeconds = Math.max(0, PropertiesFile.integer(p, "risenRestSeconds", c.risenRestSeconds));
+        c.strategy = PropertiesFile.bool(p, "strategy", c.strategy);
+        c.strategyAsync = PropertiesFile.bool(p, "strategyAsync", c.strategyAsync);
+        for (String key : p.stringPropertyNames()) {
+            if (!key.startsWith("tuning.")) continue;
+            String name = key.substring("tuning.".length());
+            try {
+                if (!c.tuning.set(name, Double.parseDouble(p.getProperty(key).trim()))) {
+                    BloodFeud.LOG.warn("Blood Feud: unknown setting {} in {}", key, file);
+                }
+            } catch (NumberFormatException e) {
+                BloodFeud.LOG.warn("Blood Feud: {} in {} is not a number", key, file);
+            }
+        }
         c.save();
         return c;
     }
@@ -117,9 +141,25 @@ public final class Config {
                 risenLeaveSeconds=%d
                 # Seconds after it is gone before it can turn up again.
                 risenRestSeconds=%d
+
+                # Packs weigh what to do each night (raid, swear a pact, kneel, trade), keep stores of food, water,
+                # stone and ore from their ground, and remember each other and you. false plays the original feud.
+                strategy=%b
+                # Work the packs' decisions out away from the server thread (applied a tick later).
+                strategyAsync=%b
+
+                # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
                 """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
                 maxActiveBrutes, maxPacks, announceNews, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
-                retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds);
+                retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
+                strategy, strategyAsync);
+        StringBuilder tuned = new StringBuilder(text);
+        for (java.util.Map.Entry<String, Double> e : tuning.values().entrySet()) {
+            double v = e.getValue();
+            tuned.append("tuning.").append(e.getKey()).append('=')
+                    .append(v == Math.rint(v) && Math.abs(v) < 1e9 ? Long.toString((long) v) : Double.toString(v)).append('\n');
+        }
+        text = tuned.toString();
         PropertiesFile.writeText(file, text, (f, e) -> BloodFeud.LOG.warn("Couldn't write {}: {}", f, e.toString()));
     }
 }

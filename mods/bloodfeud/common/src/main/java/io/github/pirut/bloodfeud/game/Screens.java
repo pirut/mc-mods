@@ -149,9 +149,12 @@ public final class Screens {
             }
             CompoundTag r = new CompoundTag();
             r.putString("id", q.id.toString());
-            r.putString("how", q.family == pk.family
+            String how = q.family == pk.family
                     ? (mine >= f.strength(q) ? "could swallow it" : "could be swallowed by it")
-                    : (mine >= f.strength(q) ? "stronger" : "weaker"));
+                    : (mine >= f.strength(q) ? "stronger" : "weaker");
+            io.github.pirut.bloodfeud.feud.strategy.Tie tie = f.strategist == null ? null : pk.ties.get(q.id);
+            if (tie != null && !tie.faded()) how += " · " + tie.state(Math.floorDiv(f.lastNight, Feud.DAY));
+            r.putString("how", how);
             rivals.add(r);
         }
         t.put("rivals", rivals);
@@ -170,6 +173,9 @@ public final class Screens {
         ListTag story = new ListTag();
         for (Pack.Event e : pk.chronicle) story.add(event(day(e.time()), e.text()));
         t.put("story", story);
+        ListTag mind = new ListTag();
+        for (String line : io.github.pirut.bloodfeud.feud.strategy.Report.of(f, pk, me)) mind.add(StringTag.valueOf(line));
+        t.put("mind", mind);
         return t;
     }
 

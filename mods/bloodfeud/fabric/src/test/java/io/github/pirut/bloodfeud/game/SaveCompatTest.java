@@ -1,0 +1,148 @@
+package io.github.pirut.bloodfeud.game;
+
+import io.github.pirut.bloodfeud.feud.Brute;
+import io.github.pirut.bloodfeud.feud.Family;
+import io.github.pirut.bloodfeud.feud.Feud;
+import io.github.pirut.bloodfeud.feud.Pack;
+import io.github.pirut.bloodfeud.feud.strategy.Plan;
+import io.github.pirut.bloodfeud.feud.strategy.Resource;
+import io.github.pirut.bloodfeud.feud.strategy.Strategist;
+import io.github.pirut.bloodfeud.feud.strategy.Tie;
+import io.github.pirut.bloodfeud.feud.strategy.UtilityStrategist;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.StringTag;
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** AC-14 / INV-8: worlds saved before the strategic layer load; its state survives a save; big saves stay fast. */
+class SaveCompatTest {
+    static final UUID PACK = new UUID(1, 2), BOSS = new UUID(3, 4), PLAYER = new UUID(5, 6);
+
+    /** A world as 0.1.0-beta.3 (save version 2) wrote it: one Brute leading one pack. */
+    static CompoundTag version2() {
+        CompoundTag tag = new CompoundTag();
+        tag.putInt("version", 2);
+        tag.putLong("lastNight", 48000);
+        ListTag brutes = new ListTag();
+        CompoundTag b = new CompoundTag();
+        b.putUUID("id", BOSS);
+        b.putString("type", "minecraft:zombie");
+        b.putString("family", Family.ROTTEN.key());
+        b.putString("dimension", "minecraft:overworld");
+        b.putString("name", "Grol");
+        b.putString("epithet", "");
+        b.putInt("level", 4);
+        b.put("traits", new ListTag());
+        b.put("scars", new ListTag());
+        b.putUUID("pack", PACK);
+        b.putBoolean("alive", true);
+        b.put("relations", new ListTag());
+        brutes.add(b);
+        tag.put("brutes", brutes);
+        ListTag packs = new ListTag();
+        CompoundTag p = new CompoundTag();
+        p.putUUID("id", PACK);
+        p.putString("family", Family.ROTTEN.key());
+        p.putString("dimension", "minecraft:overworld");
+        p.putString("place", "Bog");
+        p.putInt("color", 3);
+        p.putInt("homeX", 100);
+        p.putInt("homeZ", -40);
+        p.putUUID("boss", BOSS);
+        p.putInt("grunts", 7);
+        p.putLong("formedAt", 0);
+        p.putString("tier", "camp");
+        p.putInt("builtTier", 0);
+        ListTag met = new ListTag();
+        met.add(StringTag.valueOf(PLAYER.toString()));
+        p.put("met", met);
+        p.put("chronicle", new ListTag());
+        packs.add(p);
+        tag.put("packs", packs);
+        return tag;
+    }
+
+    @Test
+    void aVersion2WorldLoads() {
+        FeudData d = FeudData.load(version2(), null);
+        Pack p = d.feud.pack(PACK);
+        assertNotNull(p);
+        assertEquals(7, p.grunts);
+        assertEquals(BOSS, p.founder, "an old pack's founder is the Boss it has");
+        assertNull(p.profile, "an old pack gets its character the first time it is needed");
+        assertEquals(6, p.stores[Resource.FOOD.ordinal()], 1e-9);
+        assertTrue(p.ties.isEmpty() && p.playerTies.isEmpty() && p.plan == null);
+        assertTrue(p.met.contains(PLAYER));
+    }
+
+    @Test
+    void theStrategicStateSurvivesASave() {
+        FeudData d = FeudData.load(version2(), null);
+        Feud f = d.feud;
+        f.strategist = new UtilityStrategist();
+        Pack p = f.pack(PACK);
+        f.profile(p).greed = 0.77;
+        p.stores[Resource.ORE.ordinal()] = 3.5;
+        Tie t = f.tie(p, new UUID(9, 9));
+        t.grudge = 1.2;
+        t.pactUntil = 40;
+        t.betrayedNight = 12;
+        f.playerTie(p, PLAYER).apply(Tie.Event.BOSS_KILLED);
+        p.plan = new Plan(Strategist.Action.RAID, new UUID(9, 9), 3, 6);
+        p.fame = 0.4;
+        p.alarmNight = 5;
+        p.lastWhy = "goes for revenge";
+        CompoundTag saved = d.save(new CompoundTag(), null);
+        assertEquals(3, saved.getInt("version"));
+        Pack q = FeudData.load(saved, null).feud.pack(PACK);
+        assertEquals(0.77, q.profile.greed, 1e-9);
+        assertEquals(p.profileBoss, q.profileBoss);
+        assertEquals(3.5, q.stores[Resource.ORE.ordinal()], 1e-9);
+        Tie u = q.ties.get(new UUID(9, 9));
+        assertEquals(1.2, u.grudge, 1e-9);
+        assertEquals(40, u.pactUntil);
+        assertEquals(12, u.betrayedNight);
+        assertEquals(p.playerTies.get(PLAYER).grudge, q.playerTies.get(PLAYER).grudge, 1e-9);
+        assertEquals(p.plan, q.plan);
+        assertEquals(0.4, q.fame, 1e-9);
+        assertEquals(5, q.alarmNight);
+        assertEquals("goes for revenge", q.lastWhy);
+        assertEquals(BOSS, q.founder);
+    }
+
+    @Test
+    void aThousandPacksSaveAndLoadQuickly() {
+        FeudData d = FeudData.load(new CompoundTag(), null);
+        Feud f = d.feud;
+        f.strategist = new UtilityStrategist();
+        f.maxPacks = Integer.MAX_VALUE;
+        f.maxBrutes = Integer.MAX_VALUE;
+        java.util.List<Pack> made = new java.util.ArrayList<>();
+        for (int i = 0; i < 1000; i++) {
+            Brute b = f.rise("minecraft:zombie", Family.ROTTEN, "minecraft:overworld", i * 200, 0, null, null, null, null, 0);
+            Pack p = f.form(b, (r, dim, x, z) -> "Place", 0, 5);
+            f.profile(p);
+            made.add(p);
+        }
+        for (int i = 0; i < made.size(); i++) { // each knows its eight nearest neighbours
+            for (int k = 1; k <= 8; k++) f.tie(made.get(i), made.get((i + k) % made.size()).id).grudge = 0.3;
+        }
+        long s = System.nanoTime();
+        CompoundTag saved = d.save(new CompoundTag(), null);
+        long saveMs = (System.nanoTime() - s) / 1_000_000;
+        s = System.nanoTime();
+        FeudData back = FeudData.load(saved, null);
+        long loadMs = (System.nanoTime() - s) / 1_000_000;
+        assertEquals(1000, back.feud.packs.size());
+        System.out.println("AC-14 save " + saveMs + " ms, load " + loadMs + " ms for 1000 packs");
+        // The budget (DECISIONS.md, D-9): one second each, on the server thread, for 1000 packs with their ties.
+        assertTrue(saveMs < 1000 && loadMs < 1000, "save " + saveMs + " ms, load " + loadMs + " ms");
+    }
+}

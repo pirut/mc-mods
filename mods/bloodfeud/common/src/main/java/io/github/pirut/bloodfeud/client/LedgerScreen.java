@@ -445,6 +445,11 @@ final class LedgerScreen extends Screen {
             if (p.unmetRivals > 0) b.text(p.unmetRivals + " more you don't know", FADED);
         }
 
+        if (!p.mind.isEmpty()) {
+            b.heading("Its mind");
+            for (String line : p.mind) b.text(line, INK);
+        }
+
         b.heading("Your grudge");
         b.text(p.youKilled == 0 && p.theyKilled == 0 ? "No blood between you yet."
                 : (p.youKilled == 0 ? "You haven't killed one of its Brutes yet." : "You killed its Brutes " + times(p.youKilled) + ".")
