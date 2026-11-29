@@ -97,6 +97,9 @@ public final class CubeRenderer {
     private final List<Mesh> visible = new ArrayList<>();
     /** The heights the camera of the pass last culled for sees (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null for all. */
     @org.jetbrains.annotations.Nullable private VerticalView view;
+    private final float[] viewBoundsBuffer = new float[4];
+    private float[] viewBounds = ViewHeights.relative(null, 0);
+    private int reachedFullMinY = Integer.MIN_VALUE, reachedFullMaxY = Integer.MAX_VALUE;
     private final CubeOcclusion occlusion = new CubeOcclusion();
     /** Where the meshes live on the GPU when cubes share buffers by region ({@link CubeRegions#ON}). */
     private final CubeRegions regions = new CubeRegions();
@@ -547,8 +550,9 @@ public final class CubeRenderer {
         if (culledPass == LevelPasses.current()) return;
         culledPass = LevelPasses.current();
         view = ViewHeights.near(position.y);
+        viewBounds = ViewHeights.relative(view, position.y, viewBoundsBuffer);
         visible.clear();
-        LongOpenHashSet seen = CubeCaves.ON ? reach(position) : null;
+        LongOpenHashSet seen = CubeCaves.ON ? reach(position, view) : null;
         caveSeen = seen;
         caveCulled = 0;
         for (Mesh mesh : meshes.values()) see(mesh, frustum, position, seen);
@@ -561,13 +565,15 @@ public final class CubeRenderer {
      * The cubes cave culling lets the camera see ({@link CubeCaves#reach}), searched again only when the camera enters
      * another cube or a cube's faces change; null where nothing is culled.
      */
-    @org.jetbrains.annotations.Nullable private LongOpenHashSet reach(Vec3 position) {
+    @org.jetbrains.annotations.Nullable private LongOpenHashSet reach(Vec3 position, @org.jetbrains.annotations.Nullable VerticalView activeView) {
         BlockPos at = BlockPos.containing(position);
         // A camera inside a solid block (a spectator in rock) sees out through the faces round it, which no cube's
         // faces say: nothing is culled, as vanilla turns its own cave culling off there.
         if (world.client().getBlockState(at).isSolidRender(world.client(), at)) return null;
         long from = CubeKey.ofBlock(at);
-        if (from == reachedFrom && reachedVersion == visibilityVersion) return reached;
+        int fullMinY = CubeCaves.fullShownMinCube(activeView), fullMaxY = CubeCaves.fullShownMaxCube(activeView);
+        if (from == reachedFrom && reachedVersion == visibilityVersion
+                && fullMinY == reachedFullMinY && fullMaxY == reachedFullMaxY) return reached;
         long start = System.nanoTime();
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
@@ -578,9 +584,11 @@ public final class CubeRenderer {
         }
         searchedLow[0] = minX; searchedLow[1] = minY; searchedLow[2] = minZ;
         searchedHigh[0] = maxX; searchedHigh[1] = maxY; searchedHigh[2] = maxZ;
-        reached = meshes.isEmpty() ? null : CubeCaves.reach(position.x, position.y, position.z, visibility, minX, minY, minZ, maxX, maxY, maxZ);
+        reached = meshes.isEmpty() ? null : CubeCaves.reach(position.x, position.y, position.z, visibility, minX, minY, minZ, maxX, maxY, maxZ, activeView);
         reachedFrom = from;
         reachedVersion = visibilityVersion;
+        reachedFullMinY = fullMinY;
+        reachedFullMaxY = fullMaxY;
         Timings.CUBE_CAVES.since(start);
         return reached;
     }
@@ -613,7 +621,7 @@ public final class CubeRenderer {
     @org.jetbrains.annotations.Nullable private double[] sealedCave(Vec3 position) {
         // Retiring meshes are drawn wherever they stand, and a mesh newer than the search may lie outside it.
         if (!SHADOW_CAVES || !CubeCaves.ON || !retiring.isEmpty()) return null;
-        LongOpenHashSet seen = reach(position);
+        LongOpenHashSet seen = reach(position, ViewHeights.near(position.y));
         if (seen == null) return null;
         if (seen != sealedFor) {
             sealedFor = seen;
@@ -824,9 +832,9 @@ public final class CubeRenderer {
         ShaderInstance viewed = view != null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
         if (viewed != null) {
             shader = viewed;
-            ViewShader.set(shader, ViewHeights.relative(view, camera.y), ViewShader.cutout(type));
+            ViewShader.set(shader, viewBounds, ViewShader.cutout(type), ViewShader.translucent(type));
         }
-        boolean clipped = viewed != null && ViewHeights.clip(true);
+        int clipped = viewed != null ? ViewHeights.clip(true) : 0;
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
         Uniform offset = shader.CHUNK_OFFSET;
@@ -882,8 +890,8 @@ public final class CubeRenderer {
                 if (renderer == null) continue;
                 if (hidden && !renderer.shouldRenderOffScreen(entity)) continue;
                 BlockPos pos = entity.getBlockPos();
-                if (!frustum.isVisible(new AABB(pos).inflate(1.0))) continue;
-                if (heights != null && heights.seen(pos.getY() + 0.5) <= 0.0) continue;
+                if (!frustum.isVisible(new AABB(pos).inflate(1.0)) && !renderer.shouldRenderOffScreen(entity)) continue;
+                if (heights != null && !ViewHeights.blockEntityVisible(heights, entity, renderer)) continue;
                 pose.pushPose();
                 pose.translate(pos.getX() - position.x, pos.getY() - position.y, pos.getZ() - position.z);
                 dispatcher.render(entity, partialTick, pose, buffers);

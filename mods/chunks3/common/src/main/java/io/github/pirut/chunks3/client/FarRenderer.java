@@ -147,6 +147,7 @@ public final class FarRenderer {
     @Nullable private FarGpu gpu;
     /** Every column's water, in shared buffers (see {@link FarWaterBuffers}). */
     private final FarWaterBuffers waterBuffers = new FarWaterBuffers();
+    private final float[] waterViewBounds = new float[4];
     private boolean unsupported;
     private final Long2ObjectOpenHashMap<Column> columns = new Long2ObjectOpenHashMap<>();
     /**
@@ -428,6 +429,12 @@ public final class FarRenderer {
         @Nullable FarWaterBuffers.Mesh[] waterWalls = new FarWaterBuffers.Mesh[4];
         /** The sides it has water walls on, a bit each, which a view reads rather than reaching {@link #waterWalls}. */
         int wallSides;
+        /** World-Y bounds of this column's water and water-wall vertices (empty when +Inf/-Inf). */
+        double waterMinY = Double.POSITIVE_INFINITY, waterMaxY = Double.NEGATIVE_INFINITY;
+
+        boolean hasVisibleWater(@Nullable io.github.pirut.chunks3.VerticalView heights) {
+            return heights == null || heights.anySeen(waterMinY, waterMaxY);
+        }
         /** Face and water bytes uploaded for this column, for the debug screen. */
         long bytes;
         /** How this frame draws it: whole, fading out at its level's edge, or fading in over its children (see {@link FarGpu#NO_FADE}). */
@@ -578,6 +585,8 @@ public final class FarRenderer {
             water = old.water;
             waterWalls = old.waterWalls;
             wallSides = old.wallSides;
+            waterMinY = old.waterMinY;
+            waterMaxY = old.waterMaxY;
             bytes = old.bytes;
             old.bytes = 0;
             meshed = true;
@@ -614,6 +623,8 @@ public final class FarRenderer {
             water = null;
             for (int side = 0; side < 4; side++) { waterBuffers.free(waterWalls[side]); waterWalls[side] = null; }
             wallSides = 0;
+            waterMinY = Double.POSITIVE_INFINITY;
+            waterMaxY = Double.NEGATIVE_INFINITY;
             if (gpu != null) {
                 gpu.free(faces);
                 if (slot >= 0) gpu.freeSlot(slot);
@@ -1598,7 +1609,7 @@ public final class FarRenderer {
             catch (Throwable failure) {
                 PerfFailures.record(PerfFailures.Stage.FAR_MESH,failure);
                 Cubic.LOGGER.error("Far column mesh failed", failure);
-                built.add(new FarMesher.Built(job.key(), -job.version(), new int[0], new int[FarMesher.GROUPS], null, null, new FarMesher.Part[4]));
+                built.add(new FarMesher.Built(job.key(), -job.version(), new int[0], new int[FarMesher.GROUPS], null, null, new FarMesher.Part[4], Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY));
             }
         });
     }
@@ -1641,6 +1652,13 @@ public final class FarRenderer {
                 for (int side = 0; side < 4; side++) {
                     column.waterWalls[side] = waterBuffers.upload(column.waterWalls[side], result.waterWalls()[side], column.x0, column.baseY(), column.z0);
                     if (column.waterWalls[side] != null) column.wallSides |= 1 << side;
+                }
+                if (Float.isFinite(result.waterMinY()) && Float.isFinite(result.waterMaxY())) {
+                    column.waterMinY = column.baseY() + result.waterMinY();
+                    column.waterMaxY = column.baseY() + result.waterMaxY();
+                } else {
+                    column.waterMinY = Double.POSITIVE_INFINITY;
+                    column.waterMaxY = Double.NEGATIVE_INFINITY;
                 }
                 column.freeOldSlots(gpu);
                 if (listed) {
@@ -1713,7 +1731,8 @@ public final class FarRenderer {
         spread = Math.hypot(1 / projection.m00(), 1 / projection.m11());
         aspect = Math.abs(projection.m11() / projection.m00());
         gpu.fadeTicks(fadeLength.table());
-        gpu.verticalView(ViewHeights.far(position.y), position.y);
+        io.github.pirut.chunks3.VerticalView heights = ViewHeights.far(position.y);
+        gpu.verticalView(heights, position.y);
         boolean pack = ShaderBlocks.packInUse();
         // A pack's shaders are built with neither the Earth's curve nor the haze (see FarShaders#PACK_VERTEX).
         if (pack) flatten();
@@ -1883,12 +1902,12 @@ public final class FarRenderer {
         }
         if (own) FarLod.endDraw();
         long deepenTimer = own ? FarGpuTimers.begin("water deepen") : 0;
-        if (own && FarLod.beginDeepen(modelView)) {
+        if (own && FarLod.beginDeepen(modelView, heights, position.y)) {
             waterBuffers.begin();
             long place = NO_PLACE;
             for (int i = 0, count = FAST_WATER ? waterSurfaces.size() : shown; i < count; i++) {
                 Column column = shownColumn(FAST_WATER ? waterSurfaces.getInt(i) : i);
-                if (column.water == null || column.fade == FarGpu.FADE_IN) continue;
+                if (column.water == null || column.fade == FarGpu.FADE_IN || !column.hasVisibleWater(heights)) continue;
                 place = waterPlace(column, position, place, FarLod::offset);
                 waterBuffers.draw(column.water);
             }
@@ -3034,15 +3053,21 @@ public final class FarRenderer {
             shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
             shader.safeGetUniform("EarthDepthBias").set((float) WATER_LIFT);
         }
-        // A vertical view leaves out the columns it hides whole, and without a pack fades and cuts the rest as the
-        // near cubes' water is (see ViewShader).
+        // A vertical view leaves out columns whose water mesh lies wholly outside it, and without a pack clips and
+        // fades straddling water in colour and depth (using ViewShader when flat, or chunks3_water when curved).
         io.github.pirut.chunks3.VerticalView heights = ViewHeights.far(position.y);
+        float[] waterView = ViewHeights.relative(heights, position.y, waterViewBounds);
         ShaderInstance viewed = heights != null && curved == null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
+        boolean clipped = false;
         if (viewed != null) {
             shader = viewed;
-            ViewShader.set(shader, ViewHeights.relative(heights, position.y), 0.0F);
+            ViewShader.set(shader, waterView, 0.0F, true);
+            clipped = true;
+        } else if (curved != null) {
+            shader.safeGetUniform("VerticalView").set(waterView[0], waterView[1], waterView[2], waterView[3]);
+            clipped = heights != null;
         }
-        boolean clipWas = viewed != null && ViewHeights.clip(true);
+        int clipWas = clipped ? ViewHeights.clip(true) : 0;
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
         // With far terrain in its own depth, far hills hide the water behind them this way instead.
@@ -3061,7 +3086,7 @@ public final class FarRenderer {
             for (int i = (FAST_WATER ? water.size() : shown) - 1; i >= 0; i--) {
                 int at = FAST_WATER ? water.getInt(i) : i;
                 Column column = shownColumn(at);
-                if (heights != null && !heights.anySeen(column.box.minY, column.box.maxY)) continue;
+                if (!column.hasVisibleWater(heights)) continue;
                 // Water stays with the finer level where two levels fade into each other.
                 if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || (pass == 0 ? column.water == null : !column.hasWaterWalls()))) continue;
                 if (offset != null && FarWaterBuffers.BATCH) {
@@ -3110,13 +3135,13 @@ public final class FarRenderer {
         FarGpuTimers.end(colourTimer);
         if (offset != null) offset.set(0.0F, 0.0F, 0.0F);
         if (view != null) view.set(modelView);
-        if (own) FarLod.endWater(modelView, () -> {
+        if (own) FarLod.endWater(modelView, heights, position.y, () -> {
             waterBuffers.begin();
             long at0 = NO_PLACE;
             for (int i = 0, count = FAST_WATER ? waterVisible.size() : shown; i < count; i++) {
                 int at = FAST_WATER ? waterVisible.getInt(i) : i;
                 Column column = shownColumn(at);
-                if (heights != null && !heights.anySeen(column.box.minY, column.box.maxY)) continue;
+                if (!column.hasVisibleWater(heights)) continue;
                 if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || column.water == null && !column.hasWaterWalls())) continue;
                 at0 = waterPlace(column, position, at0, FarLod::offset);
                 if (column.water != null) {
@@ -3131,7 +3156,7 @@ public final class FarRenderer {
             waterBuffers.flush();
         });
         shader.clear();
-        if (viewed != null) ViewHeights.restoreClip(clipWas);
+        if (clipped) ViewHeights.restoreClip(clipWas);
         waterBuffers.end();
         type.clearRenderState();
     }

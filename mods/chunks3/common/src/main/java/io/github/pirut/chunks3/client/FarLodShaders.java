@@ -139,9 +139,13 @@ final class FarLodShaders {
             uniform mat4 earth_ModelView;
             uniform mat4 earth_Projection;
             uniform vec3 earth_Offset;
+            uniform vec4 earth_VerticalView;
             out vec3 earth_view;
             void main() {
-                vec4 view = earth_ModelView * vec4(Position + earth_Offset, 1.0);
+                vec3 pos = Position + earth_Offset;
+                gl_ClipDistance[0] = pos.y - earth_VerticalView.x;
+                gl_ClipDistance[1] = earth_VerticalView.w - pos.y;
+                vec4 view = earth_ModelView * vec4(pos, 1.0);
                 earth_view = view.xyz;
                 gl_Position = earth_Projection * view;
             }

@@ -310,7 +310,7 @@ final class FarGpu {
         this.frame = frame;
         previousProgram = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
         use(program);
-        clipWas = viewing && ViewHeights.clip(true);
+        clipWas = viewing ? ViewHeights.clip(true) : 0;
 
         int atlas = Minecraft.getInstance().getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId();
         int lightmap = RenderSystem.getShaderTexture(2);
@@ -364,12 +364,14 @@ final class FarGpu {
 
     private boolean packMode, near, ground;
     /** The vertical view far terrain draws with until set again (see {@link #verticalView}), and whether it hides any height. */
+    private final float[] viewBounds = new float[4];
     private float[] verticalView = ViewHeights.relative(null, 0);
-    private boolean viewing, clipWas;
+    private boolean viewing;
+    private int clipWas;
 
     /** Sets the heights shown for the draws that follow (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null shows all. */
     void verticalView(@Nullable io.github.pirut.chunks3.VerticalView view, double cameraY) {
-        verticalView = ViewHeights.relative(view, cameraY);
+        verticalView = ViewHeights.relative(view, cameraY, viewBounds);
         viewing = view != null;
     }
     @Nullable private FarShaders.PackPatch patch;

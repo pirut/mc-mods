@@ -14,8 +14,9 @@ import net.minecraft.server.packs.resources.ResourceProvider;
 /**
  * The game's terrain shaders with a {@link io.github.pirut.chunks3.VerticalView} (see
  * {@link io.github.pirut.chunks3.CubicDimension#verticalView}), without a shader pack: one program for every
- * terrain layer, which differ only in where they cut out see-through pixels. Heights where nothing shows are cut away
- * by clip planes; heights partly shown fade into the fog colour. Render thread only.
+ * terrain layer, which differ only in where they cut out see-through pixels and whether they alpha-blend. Heights
+ * where nothing shows are cut away by clip planes; heights partly shown fade in colour and coverage (screen-space
+ * dither for opaque/cutout layers, smooth alpha scaling for translucent layers). Render thread only.
  */
 final class ViewShader {
     static final String NAME = "chunks3_view";
@@ -58,9 +59,15 @@ final class ViewShader {
         return 0.0F;
     }
 
-    /** Sets the view on the shader, as heights from the camera (see {@link ViewHeights#relative}), and the layer's cutout. */
-    static void set(ShaderInstance shader, float[] view, float cutout) {
+    /** Whether the render layer uses alpha blending (translucent water, stained glass, ice) rather than opaque/cutout. */
+    static boolean translucent(RenderType type) {
+        return type == RenderType.translucent();
+    }
+
+    /** Sets the view on the shader, as heights from the camera (see {@link ViewHeights#relative}), cutout, and blend mode. */
+    static void set(ShaderInstance shader, float[] view, float cutout, boolean translucent) {
         shader.safeGetUniform("VerticalView").set(view[0], view[1], view[2], view[3]);
         shader.safeGetUniform("AlphaCutout").set(cutout);
+        shader.safeGetUniform("Translucent").set(translucent ? 1.0F : 0.0F);
     }
 }

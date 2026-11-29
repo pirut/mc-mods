@@ -1,6 +1,8 @@
 package io.github.pirut.chunks3.client;
 
 import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.VerticalView;
+import javax.annotation.Nullable;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.renderer.chunk.VisibilitySet;
@@ -58,13 +60,39 @@ final class CubeCaves {
      * above the loaded cubes, say) or the box is too large to search. In both cases nothing is culled.
      * {@code visibility} holds each meshed cube's faces; cubes missing from it are open.
      */
+    /** The lowest cube-Y row wholly inside {@code view}'s fully shown range (or {@code Integer.MIN_VALUE} if unbounded). */
+    static int fullShownMinCube(@Nullable VerticalView view) {
+        if (view == null || view.shownFrom() == Double.NEGATIVE_INFINITY) return Integer.MIN_VALUE;
+        double c = Math.ceil(view.shownFrom() / 16.0);
+        return c >= Integer.MAX_VALUE ? Integer.MAX_VALUE : c <= Integer.MIN_VALUE ? Integer.MIN_VALUE : (int) c;
+    }
+
+    /** The highest cube-Y row wholly inside {@code view}'s fully shown range (or {@code Integer.MAX_VALUE} if unbounded). */
+    static int fullShownMaxCube(@Nullable VerticalView view) {
+        if (view == null || view.shownTo() == Double.POSITIVE_INFINITY) return Integer.MAX_VALUE;
+        double c = Math.floor(view.shownTo() / 16.0) - 1.0;
+        return c >= Integer.MAX_VALUE ? Integer.MAX_VALUE : c <= Integer.MIN_VALUE ? Integer.MIN_VALUE : (int) c;
+    }
+
     static LongOpenHashSet reach(double camX, double camY, double camZ, Long2LongOpenHashMap visibility,
                                  int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        return reach(camX, camY, camZ, visibility, minX, minY, minZ, maxX, maxY, maxZ, null);
+    }
+
+    /**
+     * Same as {@link #reach(double, double, double, Long2LongOpenHashMap, int, int, int, int, int, int)}, treating
+     * cubes that are hidden or partially clipped/faded by {@code view} as open so solid rock clipped away by the
+     * vertical view never occludes visible cubes behind it.
+     */
+    static LongOpenHashSet reach(double camX, double camY, double camZ, Long2LongOpenHashMap visibility,
+                                 int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                                 @Nullable VerticalView view) {
         int sx = (int) Math.floor(camX) >> 4, sy = (int) Math.floor(camY) >> 4, sz = (int) Math.floor(camZ) >> 4;
         if (sx < minX || sx > maxX || sy < minY || sy > maxY || sz < minZ || sz > maxZ) return null;
         int width = maxX - minX + 1, height = maxY - minY + 1, depth = maxZ - minZ + 1;
         long area = (long) width * depth;
         if (area > MAX_SEARCH_CUBES / height) return null;
+        int fullMinY = fullShownMinCube(view), fullMaxY = fullShownMaxCube(view);
         int capacity = (int) (area * height);
         LongOpenHashSet reached = new LongOpenHashSet(Math.min(capacity, 1 << 16));
         // Breadth first, so each cube is reached by its shortest path, as vanilla's search does.
@@ -80,7 +108,8 @@ final class CubeCaves {
             int from = entered[head], mask = travelled[head];
             head++;
             int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-            long faces = from < 0 ? OPEN : visibility.getOrDefault(key, OPEN);
+            // Cubes outside the fully shown vertical window are clipped or dithered away, so they cannot occlude.
+            long faces = from < 0 || y < fullMinY || y > fullMaxY ? OPEN : visibility.getOrDefault(key, OPEN);
             for (int d = 0; d < 6; d++) {
                 // Never back toward the camera along a direction already stepped.
                 if ((mask & 1 << OPPOSITE[d]) != 0) continue;

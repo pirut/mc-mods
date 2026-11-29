@@ -12,6 +12,7 @@
     { "name": "FogColor", "type": "float", "count": 4, "values": [0,0,0,0] },
     { "name": "FogShape", "type": "int", "count": 1, "values": [0] },
     { "name": "VerticalView", "type": "float", "count": 4, "values": [-10000000,-10000000,10000000,10000000] },
-    { "name": "AlphaCutout", "type": "float", "count": 1, "values": [0] }
+    { "name": "AlphaCutout", "type": "float", "count": 1, "values": [0] },
+    { "name": "Translucent", "type": "float", "count": 1, "values": [0] }
   ]
 }
