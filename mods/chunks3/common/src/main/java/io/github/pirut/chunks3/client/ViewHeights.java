@@ -94,6 +94,12 @@ public final class ViewHeights {
         return view.anySeen(box.minY, box.maxY);
     }
 
+    /** Whether a block entity's render bounds overlap the active vertical view, resolving its renderer from Minecraft. */
+    public static boolean blockEntityVisible(@Nullable VerticalView view, BlockEntity entity) {
+        if (view == null) return true;
+        return blockEntityVisible(view, entity, Minecraft.getInstance().getBlockEntityRenderDispatcher().getRenderer(entity));
+    }
+
     /** Whether a block entity's render bounds overlap the active vertical view (client render culling only). */
     public static <T extends BlockEntity> boolean blockEntityVisible(@Nullable VerticalView view, T entity,
                                                                      @Nullable BlockEntityRenderer<T> renderer) {

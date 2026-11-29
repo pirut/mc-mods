@@ -14,6 +14,7 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -148,13 +149,29 @@ public final class FlywheelCompat {
     }
 
     /** A cube stored a block entity on the client: new, arrived with its cube, or replacing another in the same block. */
-    public static void blockEntityStored(Level level, BlockEntity entity) {
+    public static void blockEntityStored(Level level, BlockEntity entity, BiPredicate<VerticalView, BlockEntity> visible) {
         Object manager = manager(level);
         if (manager != null) {
-            VerticalView view = SYNC.view();
-            boolean visible = view == null || view.anySeen(entity.getBlockPos().getY(), entity.getBlockPos().getY() + 1.0);
-            SYNC.stored(manager, entity, visible, adder(manager), remover(manager));
+            SYNC.stored(manager, entity, view -> visible.test(view, entity), adder(manager), remover(manager));
         }
+    }
+
+    /**
+     * A block entity in a cube changed block state or synced data: under an active {@link VerticalView}, re-apply its
+     * visibility so Flywheel's {@code setBlockDirty} hook cannot resurrect a hidden machine and changed renderer
+     * bounds take effect immediately.
+     */
+    public static void blockEntityUpdated(Level level, BlockEntity entity, BiPredicate<VerticalView, BlockEntity> visible) {
+        if (SYNC.view() == null) return;
+        Object manager = manager(level);
+        if (manager != null) {
+            SYNC.updated(manager, entity, view -> visible.test(view, entity), adder(manager), remover(manager));
+        }
+    }
+
+    /** A block entity left its cube (unloaded, broken, or replaced): drop any hidden-set reference to it. */
+    public static void blockEntityRemoved(BlockEntity entity) {
+        SYNC.removed(entity);
     }
 
     /** Once a frame: queues every block entity again when Flywheel's manager for the level is a new one. */
@@ -273,19 +290,38 @@ public final class FlywheelCompat {
             hidden.clear();
         }
 
+        int hiddenCount() { return hidden.size(); }
+
         <T> void stored(Object manager, T entity, Consumer<T> add) {
-            stored(manager, entity, true, add, ignored -> {});
+            stored(manager, entity, ignored -> true, add, ignored -> {});
         }
 
-        <T> void stored(Object manager, T entity, boolean visible, Consumer<T> add, Consumer<T> remove) {
+        <T> void stored(Object manager, T entity, Predicate<VerticalView> visible, Consumer<T> add, Consumer<T> remove) {
             if (manager != current.get()) return; // otherwise the next frame queues everything for it
-            if (visible) {
+            VerticalView view = lastView;
+            if (view == null || visible.test(view)) {
                 hidden.remove(entity);
                 add.accept(entity);
             } else {
                 hidden.add(entity);
                 remove.accept(entity);
             }
+        }
+
+        <T> void updated(Object manager, T entity, Predicate<VerticalView> visible, Consumer<T> add, Consumer<T> remove) {
+            if (manager != current.get()) return;
+            VerticalView view = lastView;
+            if (view == null) return;
+            if (visible.test(view)) {
+                if (hidden.remove(entity)) add.accept(entity);
+            } else {
+                hidden.add(entity);
+                remove.accept(entity);
+            }
+        }
+
+        void removed(Object entity) {
+            hidden.remove(entity);
         }
 
         /** {@code all} is only walked when the manager changed. */
