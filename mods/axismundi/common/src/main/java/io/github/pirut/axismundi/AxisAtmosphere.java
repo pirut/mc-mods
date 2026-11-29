@@ -233,24 +233,25 @@ public final class AxisAtmosphere {
     }
 
     /**
-     * Whether terrain fog should use {@code FogShape.SPHERE} instead of {@code FogShape.CYLINDER}. The Nether uses
-     * spherical fog; switching to spherical as soon as the lower transition begins (below Y -64, where Overworld fog
-     * has not yet closed in on underground sightlines) keeps both the fog shape and oblique fog distance completely
-     * continuous across the Nether roof at Y -272/-273.
+     * Whether terrain fog should use {@code FogShape.SPHERE} instead of {@code FogShape.CYLINDER}. Vanilla's
+     * {@code RenderSystem.setShaderFogShape} is a binary enum (no continuous blend between cylinder and sphere),
+     * so switching at any height creates a one-frame fog-factor jump on oblique sightlines inside the fog band.
+     * Using spherical fog uniformly across all Axis bands eliminates any shape discontinuity at Y -64, Y -273, or
+     * Y 640 while matching vanilla's Nether fog and preserving horizontal Overworld/End sightlines ({@code dy ≈ 0}).
      */
     public static boolean useSphericalFog(double y) {
-        return netherWeight(y) > 0.0F;
+        return true;
     }
 
     /**
-     * Vanilla's linear terrain fog factor in {@code [0, 1]} for a fragment offset {@code (dx, dy, dz)} from the camera
-     * (matching {@code fog.glsl}'s {@code fog_distance} and {@code linear_fog}).
+     * Vanilla's terrain fog factor in {@code [0, 1]} for a fragment offset {@code (dx, dy, dz)} from the camera,
+     * matching Minecraft 1.21.1 {@code fog.glsl}'s {@code fog_distance} and {@code smoothstep(fogStart, fogEnd, d)}.
      */
     public static float fogFactor(double dx, double dy, double dz, float start, float end, boolean spherical) {
         double dist = spherical ? Math.sqrt(dx * dx + dy * dy + dz * dz) : Math.max(Math.hypot(dx, dz), Math.abs(dy));
         if (dist <= start) return 0.0F;
         if (dist >= end || end <= start) return 1.0F;
-        return (float) ((dist - start) / (end - start));
+        return smoothstep((float) ((dist - start) / (end - start)));
     }
 
     /** Scale on the client's rain and thunder level: 1 in the Overworld band, 0 once well into another band. */

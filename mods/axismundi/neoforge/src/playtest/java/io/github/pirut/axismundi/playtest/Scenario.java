@@ -726,13 +726,17 @@ final class Scenario extends Harness implements Runnable {
         rock.status(upper && middle && bottom ? Report.NEEDS_EYES : Report.FAIL,
                 "dominant by Y " + dominants + (upper && middle && bottom ? "; layer order matches, screenshots need eyes" : "; expected layer missing"));
 
+        JsonObject upperOblique = sweep("seam -64 oblique", -54, -74, x, z, 180, 45);
         JsonObject s = sweep("seam -273", -260, -290, x, z, 180, 0);
         JsonObject oblique = sweep("seam -273 oblique", -260, -290, x, z, 180, 45);
-        seam.put("sweep", s).put("obliqueSweep", oblique);
-        boolean okSeam = s.get("continuous").getAsBoolean() && oblique.get("continuous").getAsBoolean();
-        seam.result(okSeam, "horizontal [" + describe(s) + ", shape flips " + s.get("fogShapeChanges").getAsInt()
+        seam.put("obliqueSweep64", upperOblique).put("sweep", s).put("obliqueSweep", oblique);
+        boolean okSeam = upperOblique.get("continuous").getAsBoolean()
+                && s.get("continuous").getAsBoolean() && oblique.get("continuous").getAsBoolean();
+        seam.result(okSeam, "oblique -64 [" + describe(upperOblique) + ", shape flips " + upperOblique.get("fogShapeChanges").getAsInt()
+                + (upperOblique.get("fogShapeChanges").getAsInt() > 0 ? " (" + upperOblique.get("fogShapeChangeAt").getAsString() + ")" : "")
+                + "]; horizontal -273 [" + describe(s) + ", shape flips " + s.get("fogShapeChanges").getAsInt()
                 + (s.get("fogShapeChanges").getAsInt() > 0 ? " (" + s.get("fogShapeChangeAt").getAsString() + ")" : "")
-                + "]; oblique pitch 45 [" + describe(oblique) + ", shape flips " + oblique.get("fogShapeChanges").getAsInt()
+                + "]; oblique -273 [" + describe(oblique) + ", shape flips " + oblique.get("fogShapeChanges").getAsInt()
                 + (oblique.get("fogShapeChanges").getAsInt() > 0 ? " (" + oblique.get("fogShapeChangeAt").getAsString() + ")" : "") + "]");
         cmd("gamemode creative");
         setFlying(true);
