@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import com.sun.net.httpserver.HttpServer;
 import io.github.pirut.chunks3.diagnostics.PerfFailures;
+import io.github.pirut.chunks3.gen.CubePending;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -167,6 +168,37 @@ class ServerCubeWorldResilienceTest {
         assertEquals(1, detCalls.get(), "deterministic prime failure must not retry blindly");
         assertEquals(0, detPrimer.size());
         assertThrows(ExecutionException.class, detFuture::get);
+    }
+
+    @Test
+    void topPrimerGivesUpOnAColumnWhoseTopsKeepFailingThenReadsItAgainLater() {
+        AtomicInteger calls = new AtomicInteger();
+        ServerCubeWorld.TopPrimer primer = new ServerCubeWorld.TopPrimer(
+                (cx, cz) -> { calls.incrementAndGet(); throw new IllegalStateException("skyTopY keeps throwing"); },
+                Runnable::run, tries -> Runnable::run, () -> false, 3, MISSING);
+        long[] now = {1_000L};
+        primer.clock = () -> now[0];
+        long column = CubeKey.column(4, 5);
+        assertFalse(primer.gaveUp(column), "nothing was asked yet");
+
+        assertTrue(primer.prime(4, 5).isCompletedExceptionally());
+        assertTrue(primer.gaveUp(column), "a failure that will not pass counts as given up, so lighting and loads fall back to unknown tops");
+        assertFalse(primer.gaveUp(CubeKey.column(4, 6)), "only that column");
+
+        // Past the window it is read again; a success clears it for good.
+        now[0] += ServerCubeWorld.TopPrimer.GIVE_UP_NANOS + 1;
+        assertFalse(primer.gaveUp(column));
+        primer.recordKnown(column, new int[256]);
+        assertFalse(primer.gaveUp(column));
+    }
+
+    @Test
+    void topPrimerDoesNotGiveUpWhileDataIsOnItsWay() {
+        ServerCubeWorld.TopPrimer primer = new ServerCubeWorld.TopPrimer(
+                (cx, cz) -> { throw CubePending.until(new CompletableFuture<>()); },
+                Runnable::run, tries -> Runnable::run, () -> false, 3, MISSING);
+        assertTrue(primer.prime(1, 1).isCompletedExceptionally());
+        assertFalse(primer.gaveUp(CubeKey.column(1, 1)), "pending data parks the cube, it is not given up on");
     }
 
     @Test
