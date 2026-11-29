@@ -43,6 +43,7 @@
     "rules.AxisWeatherMixin",
     "rules.AxisWetSpongeMixin",
     "AxisBandRespawnMixin",
+    "AxisBandTransferMixin",
     "AxisCreditsRespawnMixin",
     "AxisEndGatewayMixin",
     "AxisEndPortalMixin",

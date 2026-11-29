@@ -201,8 +201,35 @@ public final class AxisEndPortals {
         if (done != null) done.lease().close();
     }
 
+    private record Replay(int queuedAt, Runnable run) {}
+
+    private static final Map<MinecraftServer, java.util.List<Replay>> REPLAYS = Collections.synchronizedMap(new IdentityHashMap<>());
+
+    /**
+     * Runs {@code replay} on the server thread on a later server tick than this one (N5): never inline, and never in
+     * the task queue the server drains before this tick's count moves on.
+     */
+    public static void replayNextTick(MinecraftServer server, Runnable replay) {
+        int now = server.getTickCount();
+        server.execute(() -> REPLAYS.computeIfAbsent(server, s -> new java.util.ArrayList<>()).add(new Replay(now, replay)));
+    }
+
     public static void tick(MinecraftServer server) {
+        java.util.List<Replay> replays = REPLAYS.get(server);
+        if (replays != null && !replays.isEmpty()) {
+            int now = server.getTickCount();
+            java.util.List<Replay> due = new java.util.ArrayList<>();
+            replays.removeIf(r -> r.queuedAt() < now && due.add(r));
+            for (Replay r : due) r.run().run();
+        }
         expireCredits(server, CREDITS_TICKS);
+    }
+
+    /** The tick a credits respawn's current lease was taken on, or -1 (for the tests). */
+    public static int creditsStarted(ServerPlayer player) {
+        Map<UUID, Credits> credits = CREDITS.get(player.getServer());
+        Credits pending = credits == null ? null : credits.get(player.getUUID());
+        return pending == null ? -1 : pending.started();
     }
 
     /**
@@ -231,6 +258,7 @@ public final class AxisEndPortals {
     }
 
     public static void clear(MinecraftServer server) {
+        REPLAYS.remove(server);
         Map<UUID, Credits> credits = CREDITS.remove(server);
         if (credits != null) for (Credits c : credits.values()) c.lease().close();
     }

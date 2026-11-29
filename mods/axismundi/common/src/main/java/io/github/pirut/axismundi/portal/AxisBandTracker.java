@@ -159,6 +159,14 @@ public final class AxisBandTracker {
         save(player, band);
     }
 
+    /** A real move to another level succeeded: the tracking and the saved band end at once (N8). */
+    public static void transferred(ServerPlayer player) {
+        if (!AxisWorlds.isAxis(player.getServer())) return;
+        Map<UUID, State> states = STATES.get(player.getServer());
+        if (states != null) states.remove(player.getUUID());
+        clearSaved(player);
+    }
+
     public static void clear(MinecraftServer server) {
         STATES.remove(server);
     }

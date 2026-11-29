@@ -651,6 +651,33 @@ class AxisPortalsIntegrationTest {
                     "With no clear landing the trip must end, not put the player in the bedrock cap; now at " + player.get().position());
             assertFalse(onServerGet(server, () -> AxisTrips.pending(player.get())));
 
+            // Final check N7: a wide entity landing at the edge of the search radius has its whole footprint leased first.
+            BlockPos wideGateway = new BlockPos(506, 700, 500), wideExit = new BlockPos(506, 800, 500);
+            long beyondEdge = CubeKey.pack(512 >> 4, 791 >> 4, 500 >> 4);
+            AxisReadiness.pinBox(axis, new Object(), 506 >> 4, 506 >> 4, AxisBands.END_MIN_CUBE_Y, AxisBands.END_MAX_CUBE_Y,
+                    (500 - 5) >> 4, (500 + 5) >> 4).get(300, TimeUnit.SECONDS);
+            assertNull(onServerGet(server, () -> cubes.cube(beyondEdge)), "The cube past the search radius must start cold");
+            net.minecraft.world.entity.monster.Giant giant = onServerGet(server, () -> {
+                axis.setBlock(wideGateway, Blocks.END_GATEWAY.defaultBlockState(), 3);
+                ((TheEndGatewayBlockEntity) axis.getBlockEntity(wideGateway)).setExitPosition(wideExit, false);
+                axis.setBlock(new BlockPos(511, 790, 500), Blocks.END_STONE.defaultBlockState(), 3); // radius 5, east edge
+                net.minecraft.world.entity.monster.Giant g = EntityType.GIANT.create(axis);
+                assertNotNull(g);
+                g.moveTo(506.5, 700.0, 500.5, 0.0F, 0.0F);
+                g.setNoAi(true);
+                assertTrue(axis.addFreshEntity(g));
+                return g;
+            });
+            AtomicReference<Boolean> footprintLoaded = new AtomicReference<>();
+            assertTrue(driveEntity(server, axis, giant, wideGateway, e -> {
+                if (e.getY() < 750) return false;
+                footprintLoaded.compareAndSet(null, cubes.cube(beyondEdge) != null);
+                return true;
+            }, 2400), "The giant must take the gateway");
+            assertEquals(new Vec3(511.5, 791.0, 500.5), giant.position());
+            assertTrue(footprintLoaded.get(), "The cube under the giant's far side must be loaded before its landing is checked");
+            onServer(server, giant::discard);
+
             // ---- Sol round 1 S4: a held gateway trip ends when its gateway is gone ----
             BlockPos lostGateway = new BlockPos(0, 715, -96);
             ready(axis, lostGateway, 1);
@@ -693,8 +720,14 @@ class AxisPortalsIntegrationTest {
             // Sol round 2 N5: a waiting credits lease that expires is replaced, tracked, and replayed on a later task.
             ServerPlayer waiter = coldCredits(server, axis, cubes, UUID.fromString("77777777-2222-3333-4444-555555555555"), "CreditsWaiter",
                     new BlockPos(-3000, 90, 3000), fountain);
-            onServer(server, () -> AxisEndPortals.expireCredits(server, -1));
+            int expiredAt = onServerGet(server, () -> {
+                AxisEndPortals.expireCredits(server, -1);
+                return server.getTickCount();
+            });
             tickServer(server, 3);
+            // Final check N5: the replay ran on a later server tick, not in this one's task queue.
+            assertTrue(onServerGet(server, () -> AxisEndPortals.creditsStarted(waiter)) > expiredAt,
+                    "The replacement lease must be taken on a later tick than the expiry");
             var waitLease = onServerGet(server, () -> AxisEndPortals.creditsLease(waiter));
             assertNotNull(waitLease, "An expired credits lease must be replaced and kept");
             assertFalse(waitLease.isReleased(), "The replacement lease must still be held");
@@ -712,6 +745,26 @@ class AxisPortalsIntegrationTest {
             assertSame(closer, server.getPlayerList().getPlayer(closerId), "A closed connection must not be respawned");
             assertTrue(closer.wonGame);
             onServer(server, () -> server.getPlayerList().remove(closer));
+
+            // Final check N8: a completed move to another level ends the band tracking at once, even with no tick between.
+            ServerPlayer traveller = loginMockPlayer(server, UUID.fromString("bbbbbbbb-2222-3333-4444-555555555555"), "Traveller");
+            waitUntil(server, () -> traveller.getTags().contains(AxisWorlds.ARRIVED_TAG), 180_000, "traveller arrival");
+            onServer(server, () -> placeAt(traveller, axis, new Vec3(0.5, -330.0, 0.5)));
+            tickServer(server, 2);
+            assertTrue(traveller.getTags().contains(AxisBandTracker.BAND_TAG + "NETHER"));
+            long firedBeforeTransfer = AxisBandTracker.fired();
+            boolean cleared = onServerGet(server, () -> {
+                // What vanilla runs once a real dimension change has succeeded (here from a stand-in origin).
+                Method trigger = ServerPlayer.class.getDeclaredMethod("triggerDimensionChangeTriggers", ServerLevel.class);
+                trigger.setAccessible(true);
+                trigger.invoke(traveller, AxisWorlds.sourceOverworld(server));
+                return traveller.getTags().stream().noneMatch(t -> t.startsWith(AxisBandTracker.BAND_TAG))
+                        && AxisBandTracker.enteredNether(traveller) == null;
+            });
+            assertTrue(cleared, "A completed transfer must clear the saved band and the tracking in the same tick");
+            tickServer(server, 2);
+            assertEquals(firedBeforeTransfer, AxisBandTracker.fired(), "Back in axismundi:world the tracking starts fresh, no crossing");
+            onServer(server, () -> server.getPlayerList().remove(traveller));
 
             // Sol round 2 N8: the last full band survives a relog in a transition band.
             UUID reloggerId = UUID.fromString("99999999-2222-3333-4444-555555555555");

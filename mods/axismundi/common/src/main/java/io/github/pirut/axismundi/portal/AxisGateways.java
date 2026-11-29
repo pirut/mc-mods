@@ -203,8 +203,16 @@ public final class AxisGateways {
             Vec3 landing = target.getBottomCenter();
             // N7: a searched landing must have room for the entity (a clamp under the gateway's bedrock cap does not);
             // with none, the trip ends rather than put it in a block.
-            if (!exact && !axis.noCollision(entity, entity.getDimensions(entity.getPose()).makeBoundingBox(landing))) {
-                return new AxisTrips.Stop("no clear landing near the exit gateway");
+            if (!exact) {
+                // N7: the whole collision footprint (vanilla's collision scan reads a block past the box) is leased
+                // and loaded before the check; an unloaded cube would read as open air.
+                net.minecraft.world.phys.AABB box = entity.getDimensions(entity.getPose()).makeBoundingBox(landing);
+                long[] footprint = AxisTrips.blockBox(Mth.floor(box.minX) - 1, Mth.floor(box.maxX) + 1,
+                        Mth.floor(box.minY) - 1, Mth.floor(box.maxY) + 1, Mth.floor(box.minZ) - 1, Mth.floor(box.maxZ) + 1);
+                for (long key : footprint) {
+                    if (cubes.cube(key) == null) return new AxisTrips.Next(new Retry(this, footprint));
+                }
+                if (!axis.noCollision(entity, box)) return new AxisTrips.Stop("no clear landing near the exit gateway");
             }
             return new AxisTrips.Arrive(e -> new DimensionTransition((ServerLevel) e.level(), landing, exitMovement(e),
                     e.getYRot(), e.getXRot(), DimensionTransition.PLACE_PORTAL_TICKET));
