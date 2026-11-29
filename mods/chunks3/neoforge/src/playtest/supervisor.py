@@ -58,18 +58,65 @@ SECTION_CHECKS = {
 }
 
 
-def stop(process):
-    """Stops the process group created for this launch (xvfb-run, Gradle and the game JVM)."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+def _pgroup_alive(pgid):
+    """True while any process in process group pgid still exists."""
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _reap_if_exited(process):
+    if process.poll() is not None:
         try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            return
-        try:
-            process.wait(timeout=15)
-            return
+            process.wait(timeout=0)
         except subprocess.TimeoutExpired:
-            continue
+            pass
+
+
+def stop(process, grace_s=15.0):
+    """Stops the entire process group created for this launch (xvfb-run, Gradle and the game JVM)."""
+    pgid = process.pid
+    _reap_if_exited(process)
+    if _pgroup_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + grace_s
+        while time.monotonic() < deadline:
+            _reap_if_exited(process)
+            if not _pgroup_alive(pgid):
+                break
+            time.sleep(0.2)
+    # Even if the wrapper exited on SIGTERM, kill any surviving descendants in the process group.
+    if _pgroup_alive(pgid):
+        try:
+            os.killpg(pgid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            _reap_if_exited(process)
+            if not _pgroup_alive(pgid):
+                break
+            time.sleep(0.1)
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def read_report(path):
+    return json.loads(path.read_text()) if path.is_file() else {"checks": [], "meta": {}, "phases": []}
+
+
+def harness_completed(report_meta):
+    """True when the driver reached finish() without aborting on an unexpected exception."""
+    return bool(report_meta) and "finished" in report_meta and not report_meta.get("aborted")
 
 
 def scan_log(path):
@@ -169,7 +216,7 @@ def aggregate(windows, start, end):
     return out
 
 
-def launch(name, out, jvm, scenarios, budget_min, wall_min):
+def launch(name, out, jvm, scenarios, zoom_cubes, budget_min, wall_min):
     """One client launch; returns the supervisor's facts about it."""
     GAME.mkdir(parents=True, exist_ok=True)
     (GAME / "options.txt").write_text("".join(f"{k}:{v}\n" for k, v in OPTIONS.items()))
@@ -188,6 +235,7 @@ def launch(name, out, jvm, scenarios, budget_min, wall_min):
         C3_PLAYTEST_OUT=str(out),
         C3_PLAYTEST_LAUNCH=name,
         C3_PLAYTEST_SCENARIOS=scenarios,
+        C3_PLAYTEST_ZOOM_CUBES=zoom_cubes,
         C3_PLAYTEST_BUDGET_MIN=str(budget_min),
         LIBGL_ALWAYS_SOFTWARE="1",
         GALLIUM_DRIVER="llvmpipe",
@@ -253,23 +301,27 @@ def main():
     wanted = {s for s in scenarios.split(",") if s}
     zoom_cubes = os.environ.get("C3_PLAYTEST_ZOOM_CUBES", "auto").strip().lower()
 
-    launches = [launch("main", out, BASE_JVM, scenarios, budget_min=22, wall_min=30)]
+    launches = [launch("main", out, BASE_JVM, scenarios, zoom_cubes, budget_min=22, wall_min=30)]
+    main_report = read_report(out / "report-main.json")
     skipped_cubes = None
     if zoom_cubes == "off" or (zoom_cubes == "auto" and "zoomcubes" not in wanted):
         skipped_cubes = "not selected for this run"
     elif not ZOOM_PATCH.is_file():
         skipped_cubes = "this build has no ZoomPatch (PR #60's zoom cubes are not in it)"
+    elif not harness_completed(main_report.get("meta", {})):
+        skipped_cubes = "the main launch did not complete cleanly"
     elif not (out / "state.json").is_file():
         skipped_cubes = "the main launch left no world or zoom spot to reuse"
     if skipped_cubes is None:
-        launches.append(launch("zoomcubes", out, BASE_JVM + " -Dchunks3.zoom.cubes=true", scenarios, budget_min=10, wall_min=14))
+        launches.append(launch("zoomcubes", out, BASE_JVM + " -Dchunks3.zoom.cubes=true", scenarios, zoom_cubes, budget_min=10, wall_min=14))
 
     checks, phases, meta = [], [], {}
     for facts in launches:
-        rp = out / f"report-{facts['launch']}.json"
-        report = json.loads(rp.read_text()) if rp.is_file() else {"checks": [], "meta": {}, "phases": []}
-        facts["finished"] = "finished" in report.get("meta", {})
-        meta[facts["launch"]] = report.get("meta", {})
+        report = read_report(out / f"report-{facts['launch']}.json")
+        report_meta = report.get("meta", {})
+        facts["aborted"] = report_meta.get("aborted")
+        facts["finished"] = harness_completed(report_meta)
+        meta[facts["launch"]] = report_meta
         checks.extend(report.get("checks", []))
         windows = perf_windows(out, facts["launch"])
         for p in report.get("phases", []):
@@ -326,8 +378,8 @@ def main():
     complete = all(f["finished"] for f in launches)
     lines = ["## Chunks3 client play-test (NeoForge, Mesa llvmpipe)", "",
              "Frame and stage numbers come from a software renderer: compare them between runs, not with targets.", "",
-             *[f"- {f['launch']}: harness {'completed' if f['finished'] else 'did NOT complete'}, wall {f['wallSeconds']} s, "
-               f"shutdown {f['shutdownSeconds']} s, {len(f['logHits'])} log hit(s)" for f in launches],
+             *[f"- {f['launch']}: harness {'completed' if f['finished'] else 'ABORTED (' + str(f['aborted']) + ')' if f.get('aborted') else 'did NOT complete'}, "
+               f"wall {f['wallSeconds']} s, shutdown {f['shutdownSeconds']} s, {len(f['logHits'])} log hit(s)" for f in launches],
              f"- summary {counts}", "",
              "| Check | Status | Summary |", "| --- | --- | --- |"]
     for c in checks:

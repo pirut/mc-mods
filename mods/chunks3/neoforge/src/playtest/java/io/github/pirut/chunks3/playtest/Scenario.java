@@ -55,6 +55,7 @@ final class Scenario extends Harness implements Runnable {
 
     private final String launch;
     private final Set<String> scenarios;
+    private final String zoomCubes;
     private final long deadline;
     private final Path state;
     private String folder;
@@ -75,6 +76,7 @@ final class Scenario extends Harness implements Runnable {
         String rawScenarios = System.getenv().getOrDefault("C3_PLAYTEST_SCENARIOS", "join,travel,zoom,forceload,zoomcubes").trim().toLowerCase(Locale.ROOT);
         if (rawScenarios.isEmpty() || rawScenarios.equals("all")) rawScenarios = "join,travel,zoom,forceload,zoomcubes";
         this.scenarios = Set.of(rawScenarios.split("[,\\s]+"));
+        this.zoomCubes = System.getenv().getOrDefault("C3_PLAYTEST_ZOOM_CUBES", "auto").trim().toLowerCase(Locale.ROOT);
         long minutes = Long.parseLong(System.getenv().getOrDefault("C3_PLAYTEST_BUDGET_MIN", "22"));
         deadline = System.currentTimeMillis() + minutes * 60_000;
         state = mod.out.resolve("state.json");
@@ -149,8 +151,12 @@ final class Scenario extends Harness implements Runnable {
         section("setup", this::setup);
         if (scenarios.contains("travel")) section("travel", this::travel, "2a-quit-while-arriving", "2b-arrival");
         else skip("2a-quit-while-arriving", "2b-arrival");
-        if (scenarios.contains("zoom")) section("zoom", this::zoom, "3-zoom");
-        else skip("3-zoom");
+        if (scenarios.contains("zoom")) {
+            section("zoom", this::zoom, "3-zoom");
+        } else {
+            skip("3-zoom");
+            if (wantsZoomSpot()) section("zoom-spot", this::ensureZoomSpot);
+        }
         // Last, so the cubes it asks for cannot slow the zoom profile.
         if (scenarios.contains("forceload")) section("forceload", this::forceload, "2c-forceload");
         else skip("2c-forceload");
@@ -546,12 +552,23 @@ final class Scenario extends Harness implements Runnable {
         });
     }
 
-    private void zoom() throws Exception {
-        Report.Check c = report.check("3-zoom", "Zoom profile: zoom in on far terrain 2 km off, pan, hold, zoom out");
+    private boolean wantsZoomSpot() {
+        return scenarios.contains("zoom")
+                || zoomCubes.equals("on")
+                || (zoomCubes.equals("auto") && scenarios.contains("zoomcubes"));
+    }
+
+    private void ensureZoomSpot() throws Exception {
+        if (zoomSpot != null) return;
         int[] base = arrival != null ? arrival : new int[]{spawn.getX(), spawn.getZ()};
         zoomSpot = pickZoomSpot(base[0], base[1]);
-        c.put("spot", zoomSpot);
         saveState();
+    }
+
+    private void zoom() throws Exception {
+        Report.Check c = report.check("3-zoom", "Zoom profile: zoom in on far terrain 2 km off, pan, hold, zoom out");
+        ensureZoomSpot();
+        c.put("spot", zoomSpot);
         zoomProfile(c, "3-zoom", false);
     }
 
