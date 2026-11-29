@@ -22,3 +22,5 @@ dependencies {
 // The engine's tests share common/src/test and run in the NeoForge project, where the mixins they check are
 // applied (see ../neoforge/build.gradle).
 tasks.named('test', Test) { enabled = false }
+// Nor are they compiled here: they use NeoForge's access transformers (Biome.ClimateSettings, for one).
+tasks.named('compileTestJava') { enabled = false }

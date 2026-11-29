@@ -6,7 +6,7 @@ import io.github.pirut.chunks3.client.PerfExportCommand;
 import io.github.pirut.chunks3.compat.CubicCompat;
 import io.github.pirut.chunks3.config.Chunks3Config;
 import io.github.pirut.chunks3.config.PauseMenu;
-import io.github.pirut.chunks3.fabric.axiom.AxiomCubes;
+import io.github.pirut.chunks3.compat.axiom.AxiomCubes;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;

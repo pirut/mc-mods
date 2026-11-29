@@ -108,7 +108,15 @@ public final class Chunks3Config {
     /** How many far levels are drawn with block textures; coarser ones use flat colours. Read at start. */
     public static final IntValue FAR_TEXTURED_LEVELS = new IntValue("farTexturedLevels", Far.MAX_LEVEL, 0, Far.MAX_LEVEL);
 
-    private static final String FILE = "chunks3-client.properties";
+    /** {@link #CHUNK_LOADER_CUBES}' default: about 70 forced chunks apart from each other, or a 20 by 20 forced area. */
+    public static final int DEFAULT_CHUNK_LOADER_CUBES = 8192;
+    /**
+     * Most cubes chunk loaders may keep loaded while no player is near ({@code /forceload}, portal tickets, mods' chunk
+     * loaders; see {@code ChunkTickets}). A server setting, in {@code config/chunks3-server.properties}.
+     */
+    public static final IntValue CHUNK_LOADER_CUBES = new IntValue("chunkLoaderCubeLimit", DEFAULT_CHUNK_LOADER_CUBES, 0, 262_144);
+
+    private static final String FILE = "chunks3-client.properties", SERVER_FILE = "chunks3-server.properties";
     private static Path file;
     /** The command-line values, taken before this class sets any property. */
     private static final Properties COMMAND_LINE = new Properties();
@@ -152,6 +160,41 @@ public final class Chunks3Config {
         }
         apply();
         if (!found) save();
+    }
+
+    /**
+     * Reads the server settings ({@code chunks3-server.properties}), on clients and dedicated servers alike: each
+     * loader's entry point calls this. A missing file leaves the defaults and is written out, so it is there to edit.
+     * {@code -Dchunks3.chunkLoaderCubeLimit} wins over it.
+     */
+    public static synchronized void loadServer(Path configDir) {
+        Path at = configDir.resolve(SERVER_FILE);
+        Properties saved = new Properties();
+        boolean found = Files.isRegularFile(at);
+        if (found) {
+            try (Reader in = Files.newBufferedReader(at, StandardCharsets.UTF_8)) {
+                saved.load(in);
+            } catch (IOException | IllegalArgumentException failure) {
+                Cubic.LOGGER.warn("Could not read {}; the defaults stand", at, failure);
+            }
+        }
+        CHUNK_LOADER_CUBES.set(readInt(saved, CHUNK_LOADER_CUBES, System.getProperty("chunks3.chunkLoaderCubeLimit")));
+        if (found) return;
+        List<String> lines = List.of(
+                "# Chunks3 server settings. A -Dchunks3.* property given on the command line wins over this file.",
+                "",
+                "# Most cubes (16x16x16 blocks) chunk loaders may keep loaded while no player is near: /forceload, Nether portal",
+                "# tickets and mods' chunk loaders. A forced chunk keeps 117 cubes (its ring, 96 blocks up and down); loaders past",
+                "# the limit keep only their vanilla chunk, and operators are told. 0 keeps none. Default " + DEFAULT_CHUNK_LOADER_CUBES + ".",
+                CHUNK_LOADER_CUBES.key + "=" + CHUNK_LOADER_CUBES.get());
+        try {
+            Files.createDirectories(at.getParent());
+            try (Writer out = Files.newBufferedWriter(at, StandardCharsets.UTF_8)) {
+                for (String line : lines) out.write(line + "\n");
+            }
+        } catch (IOException failure) {
+            Cubic.LOGGER.warn("Could not save {}", at, failure);
+        }
     }
 
     private static int readInt(Properties saved, IntValue setting, String commandLine) {

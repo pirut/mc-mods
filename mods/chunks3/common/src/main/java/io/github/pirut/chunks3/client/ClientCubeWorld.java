@@ -7,6 +7,7 @@ import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.compat.CubicMaps;
+import io.github.pirut.chunks3.compat.FlywheelCompat;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.platform.Platform;
 import javax.annotation.Nullable;
@@ -31,7 +32,8 @@ public final class ClientCubeWorld extends CubeWorld {
     @Nullable private Object shaderIds;
 
     public ClientCubeWorld(ClientLevel level) {
-        super(level);
+        // Shared reads: Flywheel's workers read blocks and light while they build and relight machines.
+        super(level, true);
         this.client = level;
         this.biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
         this.renderer = new CubeRenderer(this);
@@ -55,6 +57,7 @@ public final class ClientCubeWorld extends CubeWorld {
     public ClientLevel client() { return client; }
     public CubeRenderer renderer() { return renderer; }
     public FarRenderer far() { return far; }
+    @Override public double mercatorMetresPerBlock() { return far.metresPerBlock(); }
 
     /** Unknown columns count as open sky until the server sends their tops. */
     @Override protected int baselineTop(int x, int z) { return MIN_Y - 1; }
@@ -63,6 +66,9 @@ public final class ClientCubeWorld extends CubeWorld {
 
     /** A cube a mod rewrote in place, such as an Axiom edit, is meshed again. */
     @Override protected void onRewritten(Cube cube) { renderer.cubeArrived(cube.key); }
+
+    /** Flywheel hears of it as of one a chunk stored, including one replacing another in the same block. */
+    @Override protected void blockEntityStored(BlockEntity entity) { FlywheelCompat.blockEntityStored(client, entity); }
 
     @Override protected void onStateStored(Cube cube, BlockPos pos, BlockState old, BlockState state) {
         renderer.blockChanged(pos, old, state);
@@ -109,7 +115,7 @@ public final class ClientCubeWorld extends CubeWorld {
 
     public void tops(CubePayloads.ColumnTops payload) {
         long column = CubeKey.column(payload.cubeX(), payload.cubeZ());
-        int[] old = tops.put(column, payload.tops());
+        int[] old = putTops(column, payload.tops());
         renderer.topsChanged(payload.cubeX(), payload.cubeZ(), old, payload.tops());
         CubicMaps.columnChanged(client, payload.cubeX(), payload.cubeZ());
     }
@@ -129,12 +135,14 @@ public final class ClientCubeWorld extends CubeWorld {
             forget(cube);
             renderer.drop(cube.key);
         }
-        tops.clear();
+        clearTops();
     }
 
     public void close() {
         renderer.close();
         far.close();
         for (Cube cube : new java.util.ArrayList<>(cubes.values())) forget(cube);
+        clearTops();
+        FlywheelCompat.levelClosed();
     }
 }

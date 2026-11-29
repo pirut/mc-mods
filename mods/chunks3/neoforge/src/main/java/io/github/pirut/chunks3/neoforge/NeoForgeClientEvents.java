@@ -6,9 +6,11 @@ import io.github.pirut.chunks3.client.Flawless;
 import io.github.pirut.chunks3.client.PerfExportCommand;
 import io.github.pirut.chunks3.client.PerformanceDiagnostics;
 import io.github.pirut.chunks3.compat.CubicCompat;
+import io.github.pirut.chunks3.compat.axiom.AxiomCubes;
 import io.github.pirut.chunks3.config.Chunks3Config;
 import io.github.pirut.chunks3.config.Chunks3ConfigScreen;
 import io.github.pirut.chunks3.config.PauseMenu;
+import io.github.pirut.chunks3.platform.Loader;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
@@ -57,9 +59,12 @@ public final class NeoForgeClientEvents {
 
     @SubscribeEvent public static void tickStart(ClientTickEvent.Pre event) { CubicClient.tickStart(); }
 
+    private static final boolean AXIOM = Loader.INSTANCE.hasMod("axiom");
+
     @SubscribeEvent public static void tick(ClientTickEvent.Post event) {
         CubicClient.tick();
         CubicCompat.tick();
+        if (AXIOM) AxiomCubes.flush(true);
     }
 
     @SubscribeEvent public static void respawn(ClientPlayerNetworkEvent.Clone event) { CubicClient.respawn(); }

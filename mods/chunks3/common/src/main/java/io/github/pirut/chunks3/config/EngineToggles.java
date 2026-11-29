@@ -70,6 +70,7 @@ public final class EngineToggles {
             experimental(Group.NEARBY_BLOCKS, "cubes.reuseSnapshots"),
             on(Group.COMPATIBILITY, "far.lodDepth"),
             on(Group.COMPATIBILITY, "far.dhPacks"),
+            on(Group.COMPATIBILITY, "far.terrainPacks"),
             on(Group.COMPATIBILITY, "far.hiddenCull"),
             experimental(Group.COMPATIBILITY, "far.twoPhase"),
             experimental(Group.COMPATIBILITY, "far.queryCull"));
