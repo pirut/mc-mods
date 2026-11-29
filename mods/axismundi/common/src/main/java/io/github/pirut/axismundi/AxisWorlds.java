@@ -25,6 +25,7 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
@@ -202,8 +203,38 @@ public final class AxisWorlds {
     /** Vertical scan span in {@link AxisBands.Band#ABOVE_WORLD} before using {@link #SAFE_CEILING_HOLD_Y}. */
     private static final int ABOVE_WORLD_SCAN_HEIGHT = 64;
 
+    /** Default bounded deadline for sky-hold cube reads before falling back to {@link #SAFE_CEILING_HOLD_Y}. */
+    private static final long DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(2);
+    private static volatile long skyHoldLoadTimeoutNanos = DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS;
+    private static final ThreadLocal<Long> SKY_HOLD_LOAD_DEADLINE_NANOS = new ThreadLocal<>();
+
+    /** Package-private test hook configuring the sky-hold cube read timeout (nanoseconds). */
+    static void setSkyHoldLoadTimeoutNanosForTest(long timeoutNanos) {
+        skyHoldLoadTimeoutNanos = timeoutNanos > 0L ? timeoutNanos : DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS;
+    }
+
+    /** Package-private test hook restoring the default sky-hold cube read timeout. */
+    static void resetSkyHoldLoadTimeoutNanosForTest() {
+        skyHoldLoadTimeoutNanos = DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS;
+    }
+
+    /** Whether a bounded sky-hold cube read deadline is currently active on this thread. */
+    public static boolean hasSkyHoldLoadDeadline() {
+        return SKY_HOLD_LOAD_DEADLINE_NANOS.get() != null;
+    }
+
+    /** Whether an active sky-hold cube read on this thread has exceeded its bounded deadline. */
+    public static boolean isSkyHoldLoadTimedOut() {
+        Long deadline = SKY_HOLD_LOAD_DEADLINE_NANOS.get();
+        return deadline != null && System.nanoTime() >= deadline;
+    }
+
     /** Where a waiting player is put, and whether that spot is the airborne {@linkplain AxisHold safe wait}. */
     record Hold(Vec3 pos, boolean sky) {}
+
+    static Hold computeHold(ServerLevel axis) {
+        return computeHold(axis, null);
+    }
 
     /**
      * Computes where a first-time login (or a rejoin before the first arrival) waits for its landing. The real
@@ -212,59 +243,91 @@ public final class AxisWorlds {
      * (the normal cold login) the surface Y is not known: {@link AxisGenerator#surfaceY} falls back to a coarse
      * height estimate that can sit well inside the terrain, so the player waits in the sky hold instead.
      */
-    static Hold computeHold(ServerLevel axis) {
+    static Hold computeHold(ServerLevel axis, @Nullable ServerPlayer player) {
         BlockPos spawn = axis.getSharedSpawnPos();
-        Vec3 landing = AxisRespawn.resolveSafeOverworldSpawn(axis, spawn.getX(), spawn.getZ());
+        Vec3 landing = AxisRespawn.resolveSafeOverworldSpawn(axis, spawn.getX(), spawn.getZ(), player);
         if (landing != null) {
             return new Hold(landing, false);
         }
-        return new Hold(skyHoldPosition(axis, spawn.getX(), spawn.getZ()), true);
+        return new Hold(skyHoldPosition(axis, spawn.getX(), spawn.getZ(), player), true);
+    }
+
+    static Vec3 skyHoldPosition(ServerLevel axis, int sx, int sz) {
+        return skyHoldPosition(axis, sx, sz, null);
     }
 
     /**
-     * Computes a verified-clear sky hold above block column {@code (sx, sz)}.
+     * Computes a verified-clear sky hold above block column {@code (sx, sz)} sized for {@code player}
+     * (honoring {@code Attributes.SCALE} when {@code player != null}).
      *
      * <p>Every candidate Y is checked against loaded <em>Axis</em> cubes (loading non-source Axis cubes on demand
-     * so saved player builds in unloaded cubes are always detected, while never touching the hidden Overworld,
-     * Nether, or End source levels). Starts at {@link #SKY_HOLD_Y} ({@code 322}) in {@code UPPER_TRANSITION},
-     * continues into {@code ABOVE_WORLD} if needed, and falls back to {@link #SAFE_CEILING_HOLD_Y} above
-     * {@link CubeWorld#MAX_Y} where blocks cannot exist, so a player is never placed in an unchecked cube or
-     * inside a saved build.
+     * within a bounded deadline so saved player builds in unloaded cubes are always detected, while never touching
+     * the hidden Overworld, Nether, or End source levels). Starts at {@link #SKY_HOLD_Y} ({@code 322}) in
+     * {@code UPPER_TRANSITION}, continues into {@code ABOVE_WORLD} if needed, and falls back to
+     * {@link #SAFE_CEILING_HOLD_Y} above {@link CubeWorld#MAX_Y} where blocks cannot exist, so a player is never
+     * placed in an unchecked cube, inside a saved build, or hung on a stalled cube read.
      */
-    static Vec3 skyHoldPosition(ServerLevel axis, int sx, int sz) {
+    static Vec3 skyHoldPosition(ServerLevel axis, int sx, int sz, @Nullable ServerPlayer player) {
         if (!(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) {
             return new Vec3(sx + 0.5, SKY_HOLD_Y, sz + 0.5);
         }
-        // 1. Scan Upper Transition [322 .. 636]: minBy-1 >= 321 (cube 20) and maxBy+1 <= 638 (cube 39),
-        //    staying strictly inside UPPER_TRANSITION (zero source chunk loads).
-        Vec3 inUpper = findVerifiedSkyHold(cubes, sx, sz, SKY_HOLD_Y, AxisBands.UPPER_TRANSITION_MAX_Y - 3);
-        if (inUpper != null) {
-            return inUpper;
+        double halfWidth = AxisRespawn.playerHalfWidth(player);
+        double height = AxisRespawn.playerHeight(player);
+        int topHaloOffset = Mth.floor(height - 1.0E-7) + 1;
+
+        Long previousDeadline = SKY_HOLD_LOAD_DEADLINE_NANOS.get();
+        SKY_HOLD_LOAD_DEADLINE_NANOS.set(System.nanoTime() + skyHoldLoadTimeoutNanos);
+        try {
+            // 1. Scan Upper Transition [322 .. upperMaxY]: minBy-1 >= 321 (cube 20) and maxBy+1 <= 639 (cube 39),
+            //    staying strictly inside UPPER_TRANSITION (zero source chunk loads).
+            int upperMaxY = AxisBands.UPPER_TRANSITION_MAX_Y - topHaloOffset;
+            Vec3 inUpper = findVerifiedSkyHold(cubes, sx, sz, SKY_HOLD_Y, upperMaxY, halfWidth, height);
+            if (inUpper != null) {
+                return inUpper;
+            }
+            // 2. Skip End (cubes 40..55, never touch source End) and scan ABOVE_WORLD [897 .. aboveMaxY]:
+            //    minBy-1 >= 896 (cube 56, pure air unless saved on disk, zero source chunk loads).
+            int aboveMinY = AxisBands.END_MAX_Y + 2;
+            int aboveMaxY = Math.min(CubeWorld.MAX_Y - topHaloOffset, aboveMinY + ABOVE_WORLD_SCAN_HEIGHT);
+            Vec3 inAbove = findVerifiedSkyHold(cubes, sx, sz, aboveMinY, aboveMaxY, halfWidth, height);
+            if (inAbove != null) {
+                return inAbove;
+            }
+            // 3. Guaranteed-clear fallback strictly above CubeWorld.MAX_Y where blocks cannot exist.
+            return new Vec3(sx + 0.5, SAFE_CEILING_HOLD_Y, sz + 0.5);
+        } finally {
+            if (previousDeadline != null) {
+                SKY_HOLD_LOAD_DEADLINE_NANOS.set(previousDeadline);
+            } else {
+                SKY_HOLD_LOAD_DEADLINE_NANOS.remove();
+            }
         }
-        // 2. Skip End (cubes 40..55, never touch source End) and scan ABOVE_WORLD [897 .. 961]:
-        //    minBy-1 >= 896 (cube 56, pure air unless saved on disk, zero source chunk loads).
-        int aboveMinY = AxisBands.END_MAX_Y + 2;
-        int aboveMaxY = Math.min(CubeWorld.MAX_Y - 3, aboveMinY + ABOVE_WORLD_SCAN_HEIGHT);
-        Vec3 inAbove = findVerifiedSkyHold(cubes, sx, sz, aboveMinY, aboveMaxY);
-        if (inAbove != null) {
-            return inAbove;
-        }
-        // 3. Guaranteed-clear fallback strictly above CubeWorld.MAX_Y where blocks cannot exist.
-        return new Vec3(sx + 0.5, SAFE_CEILING_HOLD_Y, sz + 0.5);
     }
 
     @Nullable
-    private static Vec3 findVerifiedSkyHold(ServerCubeWorld cubes, int sx, int sz, int minY, int maxY) {
-        int minCx = (sx - 1) >> 4;
-        int maxCx = (sx + 1) >> 4;
-        int minCz = (sz - 1) >> 4;
-        int maxCz = (sz + 1) >> 4;
+    private static Vec3 findVerifiedSkyHold(
+            ServerCubeWorld cubes,
+            int sx,
+            int sz,
+            int minY,
+            int maxY,
+            double halfWidth,
+            double height) {
+        if (minY > maxY) {
+            return null;
+        }
+        double cxCenter = sx + 0.5;
+        double czCenter = sz + 0.5;
+        int minCx = Mth.floor(cxCenter - halfWidth - 1.0) >> 4;
+        int maxCx = Mth.floor(cxCenter + halfWidth - 1.0E-7 + 1.0) >> 4;
+        int minCz = Mth.floor(czCenter - halfWidth - 1.0) >> 4;
+        int maxCz = Mth.floor(czCenter + halfWidth - 1.0E-7 + 1.0) >> 4;
         int prevMinCy = Integer.MIN_VALUE;
         int prevMaxCy = Integer.MIN_VALUE;
 
         for (int y = minY; y <= maxY; y++) {
-            int minCy = (y - 1) >> 4;
-            int maxCy = (y + 2) >> 4;
+            int minCy = Mth.floor(y - 1.0) >> 4;
+            int maxCy = Mth.floor(y + height - 1.0E-7 + 1.0) >> 4;
             if (minCy != prevMinCy || maxCy != prevMaxCy) {
                 if (!ensureNonSourceAxisCubesLoaded(cubes, minCx, maxCx, minCy, maxCy, minCz, maxCz)) {
                     return null;
@@ -272,8 +335,8 @@ public final class AxisWorlds {
                 prevMinCy = minCy;
                 prevMaxCy = maxCy;
             }
-            if (AxisRespawn.isPlayerBoxClear(cubes, sx + 0.5, y, sz + 0.5)) {
-                return new Vec3(sx + 0.5, y, sz + 0.5);
+            if (AxisRespawn.isPlayerBoxClear(cubes, cxCenter, y, czCenter, halfWidth, height)) {
+                return new Vec3(cxCenter, y, czCenter);
             }
         }
         return null;
@@ -281,6 +344,9 @@ public final class AxisWorlds {
 
     private static boolean ensureNonSourceAxisCubesLoaded(
             ServerCubeWorld cubes, int minCx, int maxCx, int minCy, int maxCy, int minCz, int maxCz) {
+        if (isSkyHoldLoadTimedOut()) {
+            return false;
+        }
         LongArrayList missing = null;
         for (int cy = minCy; cy <= maxCy; cy++) {
             if (AxisBands.ofCubeY(cy).isSourceLayer()) {
@@ -339,7 +405,7 @@ public final class AxisWorlds {
         ServerLevel axis = world(server);
         if (axis == null) return;
         if (needsHold(axis, player, firstLogin)) {
-            Hold hold = computeHold(axis);
+            Hold hold = computeHold(axis, player);
             player.moveTo(hold.pos().x, hold.pos().y, hold.pos().z, player.getYRot(), 0.0F);
             applyHold(player, hold);
         }
@@ -366,7 +432,7 @@ public final class AxisWorlds {
         if (axis == null) return;
         if (needsHold(axis, player, firstLogin)) {
             BlockPos spawn = axis.getSharedSpawnPos();
-            Hold hold = computeHold(axis);
+            Hold hold = computeHold(axis, player);
             Vec3 pos = hold.pos();
             if (player.distanceToSqr(pos.x, pos.y, pos.z) > 0.01) {
                 // S5 fallback: if invoked outside placeNewPlayer or moved before TAIL, sync through connection.
@@ -541,7 +607,9 @@ public final class AxisWorlds {
         if (!isAxisWorld(player.level())) {
             return;
         }
-        AxisRespawn.onCubicArrival(player);
+        if (!AxisRespawn.onCubicArrival(player)) {
+            return;
+        }
         AxisHold.release(player);
         markArrived(player);
     }

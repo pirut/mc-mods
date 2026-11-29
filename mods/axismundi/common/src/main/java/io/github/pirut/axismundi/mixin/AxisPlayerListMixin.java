@@ -123,8 +123,21 @@ abstract class AxisPlayerListMixin {
             boolean keepInventory,
             Entity.RemovalReason reason,
             CallbackInfoReturnable<ServerPlayer> cir) {
-        if (AxisWorlds.isAxis(this.server)) {
-            AxisRespawn.finishDeferredRespawn(cir.getReturnValue());
+        if (!AxisWorlds.isAxis(this.server)) {
+            return;
         }
+        ServerPlayer respawned = cir.getReturnValue();
+        boolean disconnected = oldPlayer.hasDisconnected()
+                || (respawned != null && (respawned.hasDisconnected()
+                        || respawned.connection == null
+                        || !respawned.connection.isAcceptingMessages()));
+        if (disconnected) {
+            AxisRespawn.abortDeferredRespawn(respawned);
+            if (respawned != null && !respawned.isRemoved()) {
+                ((PlayerList) (Object) this).remove(respawned);
+            }
+            return;
+        }
+        AxisRespawn.finishDeferredRespawn(respawned);
     }
 }

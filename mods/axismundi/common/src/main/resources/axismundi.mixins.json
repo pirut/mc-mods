@@ -9,6 +9,7 @@
     "AxisChunkMapMixin",
     "AxisCubicEventsMixin",
     "CubicEventsAccessor",
+    "AxisServerCubeWorldMixin",
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
     "AxisServerPlayerMixin",

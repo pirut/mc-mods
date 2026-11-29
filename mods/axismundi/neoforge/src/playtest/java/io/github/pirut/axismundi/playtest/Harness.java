@@ -215,6 +215,26 @@ abstract class Harness {
         if (!p.isAlive() || p.isRemoved()) {
             throw new IllegalStateException("respawned player is not live: " + describePlayer(p));
         }
+        List<ServerPlayer> levelPlayers = new ArrayList<>();
+        for (ServerLevel level : srv().getAllLevels()) {
+            levelPlayers.addAll(level.players());
+            var byEntity = level.getEntity(uuid);
+            if (level == p.level()) {
+                if (byEntity != p) {
+                    throw new IllegalStateException("ServerLevel.getEntity(" + uuid + ") in "
+                            + level.dimension().location() + " disagrees with PlayerList: expected="
+                            + describePlayer(p) + ", found=" + byEntity);
+                }
+            } else if (byEntity != null) {
+                throw new IllegalStateException("Duplicate entity for " + uuid + " found in other level "
+                        + level.dimension().location() + ": " + byEntity + " (live=" + describePlayer(p) + ")");
+            }
+        }
+        if (levelPlayers.size() != 1 || levelPlayers.get(0) != p) {
+            throw new IllegalStateException("ServerLevel.players() across all levels corrupted after respawn for "
+                    + uuid + ": total=" + levelPlayers.size() + ", all=" + describePlayers(levelPlayers, list)
+                    + ", expected=" + describePlayer(p));
+        }
         return p;
     }
 
