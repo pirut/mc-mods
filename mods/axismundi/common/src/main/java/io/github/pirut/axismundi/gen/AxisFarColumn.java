@@ -4,8 +4,8 @@ import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.FarColumn;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
 import javax.annotation.Nullable;
 import java.util.function.BooleanSupplier;
@@ -35,13 +35,14 @@ import net.minecraft.world.level.levelgen.RandomState;
  *   <li>Never extracts source chunks or touches {@link SourceLayerExtractor}.</li>
  *   <li>Samples Overworld solid ground ({@code OCEAN_FLOOR_WG}) and fluid surface separately from a
  *       single {@link ChunkGenerator#getBaseColumn} noise column (S9) and shares world-aligned
- *       samples across columns and LOD levels in a lock-free two-generation cache (S7):
+ *       samples across columns and LOD levels in a synchronized bounded LRU cache (S7, N1):
  *       LOD 1–2 use 4 world-aligned corners + 1 interior center with C⁰ 4-triangle barycentric
  *       interpolation (~2 new exact samples/column in a frontier sweep, preserving interior islands
  *       at LOD 2, N3); LOD 3–8 use 2×2 world-aligned corners with bilinear interpolation (~1 new
  *       exact sample/column). All LODs interpolate shorelines using local weighted water samples
- *       rather than a single tile-wide water height (N3), and cache generations rotate atomically
- *       via {@link AtomicReference} with capacity enforced on both fresh inserts and promotions (N1).</li>
+ *       rather than a single tile-wide water height (N3), and the shared height cache is a synchronized
+ *       bounded LRU ({@link LinkedHashMap} with {@code accessOrder = true}) enforcing an exact
+ *       capacity bound with zero races (N1).</li>
  *   <li>Emits End silhouettes strictly at LOD 1–4 ({@code step <= 16}) where every End voxel
  *       ({@code y0 >= 656}) remains strictly at or above {@link AxisBands#END_MIN_Y} (640) even
  *       after the column's per-cell vertical drop; omits End geometry cleanly at LOD 5–8 where
@@ -79,7 +80,7 @@ public final class AxisFarColumn {
     private static final LevelHeightAccessor FAR_OVERWORLD_HEIGHTS =
             LevelHeightAccessor.create(FAR_OW_MIN_Y, FAR_OW_HEIGHT);
 
-    private static final int HEIGHT_CACHE_GEN_CAPACITY = 32768;
+    private static final int HEIGHT_CACHE_CAPACITY = 65536;
 
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final BlockState GRASS = Blocks.GRASS_BLOCK.defaultBlockState();
@@ -100,8 +101,8 @@ public final class AxisFarColumn {
     private final Holder<Biome> endBiome;
     private final int seaLevel;
 
-    /** Two-generation atomic world-aligned cache mapping (wx, wz) -> packed (waterY << 32) | (solidY & 0xFFFFFFFFL) (N1). */
-    private final HeightCache heightCache = new HeightCache(HEIGHT_CACHE_GEN_CAPACITY);
+    /** Synchronized bounded LRU cache mapping (wx, wz) -> packed (waterY << 32) | (solidY & 0xFFFFFFFFL) (N1). */
+    private final HeightCache heightCache = new HeightCache(HEIGHT_CACHE_CAPACITY);
     private final LongAdder exactSampleCount = new LongAdder();
 
     public AxisFarColumn(MinecraftServer server, Registry<Biome> biomeRegistry, int seaLevel) {
@@ -362,81 +363,41 @@ public final class AxisFarColumn {
     }
 
     /**
-     * Lock-free, atomically published two-generation cache enforcing {@code genCapacity} on both
-     * fresh inserts and promotions from {@code previous} (N1).
+     * Thread-safe, strictly bounded LRU cache mapping world-aligned {@code (wx, wz)} keys to packed
+     * {@code (waterY << 32) | (solidY & 0xFFFFFFFFL)} column samples (N1).
      */
     static final class HeightCache {
-        private record GenerationPair(
-                ConcurrentHashMap<Long, Long> current,
-                ConcurrentHashMap<Long, Long> previous) {}
+        private final int capacity;
+        private final LinkedHashMap<Long, Long> map;
 
-        private final int genCapacity;
-        private final AtomicReference<GenerationPair> pairRef;
-
-        HeightCache(int genCapacity) {
-            if (genCapacity <= 0) {
-                throw new IllegalArgumentException("genCapacity must be positive");
+        HeightCache(int capacity) {
+            if (capacity <= 0) {
+                throw new IllegalArgumentException("capacity must be positive");
             }
-            this.genCapacity = genCapacity;
-            this.pairRef = new AtomicReference<>(new GenerationPair(
-                    new ConcurrentHashMap<>(Math.min(4096, genCapacity)),
-                    new ConcurrentHashMap<>(16)));
+            this.capacity = capacity;
+            this.map = new LinkedHashMap<>(Math.min(4096, capacity) + 1, 0.75F, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, Long> eldest) {
+                    return size() > HeightCache.this.capacity;
+                }
+            };
         }
 
         @Nullable
-        Long getAndPromote(long key) {
-            GenerationPair pair = pairRef.get();
-            Long hit = pair.current().get(key);
-            if (hit != null) {
-                return hit;
-            }
-            hit = pair.previous().get(key);
-            if (hit != null) {
-                put(key, hit);
-                return hit;
-            }
-            return null;
+        synchronized Long get(long key) {
+            return map.get(key);
         }
 
-        void put(long key, long value) {
-            while (true) {
-                GenerationPair pair = pairRef.get();
-                ConcurrentHashMap<Long, Long> curr = pair.current();
-                if (curr.containsKey(key)) {
-                    return;
-                }
-                if (curr.size() >= genCapacity) {
-                    GenerationPair rotated = new GenerationPair(
-                            new ConcurrentHashMap<>(Math.min(4096, genCapacity)),
-                            curr);
-                    if (pairRef.compareAndSet(pair, rotated)) {
-                        rotated.current().putIfAbsent(key, value);
-                        return;
-                    }
-                    continue;
-                }
-                curr.putIfAbsent(key, value);
-                return;
-            }
+        synchronized void put(long key, long value) {
+            map.put(key, value);
         }
 
-        void clear() {
-            pairRef.set(new GenerationPair(
-                    new ConcurrentHashMap<>(Math.min(4096, genCapacity)),
-                    new ConcurrentHashMap<>(16)));
+        synchronized void clear() {
+            map.clear();
         }
 
-        int currentSize() {
-            return pairRef.get().current().size();
-        }
-
-        int previousSize() {
-            return pairRef.get().previous().size();
-        }
-
-        int totalSize() {
-            GenerationPair pair = pairRef.get();
-            return pair.current().size() + pair.previous().size();
+        synchronized int size() {
+            return map.size();
         }
     }
 
@@ -643,7 +604,7 @@ public final class AxisFarColumn {
      */
     private long sampleOverworldColumn(ChunkGenerator owGen, RandomState owRandom, int wx, int wz) {
         long key = (((long) wx) << 32) ^ (wz & 0xFFFF_FFFFL);
-        Long hit = heightCache.getAndPromote(key);
+        Long hit = heightCache.get(key);
         if (hit != null) return hit;
 
         exactSampleCount.increment();

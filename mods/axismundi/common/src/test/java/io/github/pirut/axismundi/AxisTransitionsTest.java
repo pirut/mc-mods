@@ -23,6 +23,7 @@ import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.GrowingPlantHeadBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import org.junit.jupiter.api.Test;
 
@@ -273,10 +274,14 @@ class AxisTransitionsTest {
         assertFalse(AxisTransitions.isOverworldMouthOpen((cx, cz) -> partialPlugOw, 3, 4),
                 "S1: Plugging a single offset of the multi-block Overworld mouth must reject the vent");
 
-        SourceColumnSnapshot fullAirNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8,
+        SourceColumnSnapshot openFloorNether = syntheticSnapshotWithFloor(AxisBands.Band.NETHER, 0, 8,
+                Blocks.NETHERRACK.defaultBlockState(), 124);
+        assertTrue(AxisTransitions.isNetherMouthOpen((cx, cz) -> openFloorNether, 4, 4),
+                "S1+N2: Open 5-block Nether mouth above a real solid floor (nativeY=124) must pass");
+        SourceColumnSnapshot floorlessNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8,
                 Blocks.AIR.defaultBlockState(), null, 0, 0);
-        assertTrue(AxisTransitions.isNetherMouthOpen((cx, cz) -> fullAirNether, 4, 4),
-                "S1: Fully open 5-block Nether mouth must pass");
+        assertFalse(AxisTransitions.isNetherMouthOpen((cx, cz) -> floorlessNether, 4, 4),
+                "N2: Floorless Nether drop with no solid vine anchor within cubeY=-18 must be rejected");
         SourceColumnSnapshot partialPlugNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8,
                 Blocks.AIR.defaultBlockState(), Blocks.NETHERRACK.defaultBlockState(), 126, 127);
         assertFalse(AxisTransitions.isNetherMouthOpen((cx, cz) -> partialPlugNether, 3, 4),
@@ -427,135 +432,200 @@ class AxisTransitionsTest {
     }
 
 
+    @FunctionalInterface
+    private interface BlockLookup {
+        BlockState get(int x, int y, int z);
+    }
+
     @Test
     void n2_openVentHasSupportedTwistingVinesAndSafeBidirectionalRoute() {
-        AxisTransitions openTransitions = new AxisTransitions(SEED, (x, z) -> true);
+        // Test both a shallow Nether cavern (floor at world Y=-276, nativeY=124) and a deeper one
+        // (floor at world Y=-284, nativeY=116) using ACTUAL generated Nether seam blocks (cubeY=-18),
+        // ACTUAL Lower Transition blocks (-272..-65), and ACTUAL Overworld mouth blocks (-64..-63)
+        // with ZERO assumed footing.
+        for (int floorWorldY : new int[]{-276, -284}) {
+            verifyRealSeamVentTraversal(floorWorldY);
+        }
+    }
+
+    private void verifyRealSeamVentTraversal(int floorWorldY) {
+        int floorNativeY = floorWorldY - AxisBands.NETHER_OFFSET; // -276 -> 124, -284 -> 116
+        SourceColumnSnapshot openNetherSnap = syntheticSnapshotWithFloor(
+                AxisBands.Band.NETHER, 0, 8, Blocks.NETHERRACK.defaultBlockState(), floorNativeY);
+        SourceColumnSnapshot openOwSnap = syntheticSnapshot(
+                AxisBands.Band.OVERWORLD, -4, 24, Blocks.AIR.defaultBlockState(), null, 0, 0);
+
+        AxisTransitions openTransitions = new AxisTransitions(
+                SEED,
+                (wx, wz) -> AxisTransitions.isOverworldMouthOpen((cx, cz) -> openOwSnap, wx, wz)
+                        && AxisTransitions.isNetherMouthOpen((cx, cz) -> openNetherSnap, wx, wz));
         AxisTransitions closedTransitions = new AxisTransitions(SEED, (x, z) -> false);
+
         BlockPos anchor = AxisTransitions.ventCandidateForCell(SEED, 0, 0);
         int vx = anchor.getX();
         int vz = anchor.getZ();
-        int minY = AxisBands.LOWER_TRANSITION_MIN_Y;
-        int maxY = AxisBands.LOWER_TRANSITION_MAX_Y;
+        int minNetherCubeY = AxisBands.NETHER_MAX_CUBE_Y << 4; // -288
+        int minY = AxisBands.LOWER_TRANSITION_MIN_Y;           // -272
+        int maxY = AxisBands.LOWER_TRANSITION_MAX_Y;           // -65
         int radius = AxisTransitions.MAX_VENT_EXTENT;
 
-        LevelReader ventReader = (LevelReader) Proxy.newProxyInstance(
-                LevelReader.class.getClassLoader(),
-                new Class<?>[]{LevelReader.class},
-                (proxy, method, args) -> {
-                    if ("getBlockState".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof BlockPos bp) {
-                        if (bp.getY() < minY || bp.getY() > maxY) return Blocks.AIR.defaultBlockState();
-                        return openTransitions.sampleLowerBlock(bp.getX(), bp.getY(), bp.getZ());
-                    }
-                    throw new UnsupportedOperationException("Unexpected LevelReader call: " + method.getName());
-                });
+        // Generate the actual top Nether seam sections (cubeY = -18) around the vent and run the exact
+        // same decorateOpenVentNetherMouth hook that AxisGenerator.generateFromSource invokes.
+        java.util.Map<Long, LevelChunkSection> netherSeamSections = new java.util.HashMap<>();
+        int minCx = Math.floorDiv(vx - radius, 16);
+        int maxCx = Math.floorDiv(vx + radius, 16);
+        int minCz = Math.floorDiv(vz - radius, 16);
+        int maxCz = Math.floorDiv(vz + radius, 16);
+        int topNetherNativeSec = AxisBands.Band.NETHER.toNativeSectionY(AxisBands.NETHER_MAX_CUBE_Y);
 
-        int vineCount = 0;
-        int closedVineCount = 0;
-        boolean[] yCoveredByVine = new boolean[maxY - minY + 1];
+        for (int cz = minCz; cz <= maxCz; cz++) {
+            for (int cx = minCx; cx <= maxCx; cx++) {
+                LevelChunkSection openSec = copyStatesOnlySection(openNetherSnap.sectionForNativeY(topNetherNativeSec));
+                openTransitions.decorateOpenVentNetherMouth(openSec, cx, AxisBands.NETHER_MAX_CUBE_Y, cz);
+                netherSeamSections.put((((long) cx) << 32) ^ (cz & 0xFFFF_FFFFL), openSec);
 
-        for (int y = minY; y <= maxY; y++) {
-            for (int z = vz - radius; z <= vz + radius; z++) {
-                for (int x = vx - radius; x <= vx + radius; x++) {
-                    BlockState closed = closedTransitions.sampleLowerBlock(x, y, z);
-                    if (isTwistingVine(closed)) {
-                        closedVineCount++;
-                    }
-                    BlockState state = openTransitions.sampleLowerBlock(x, y, z);
-                    if (!isTwistingVine(state)) continue;
-                    vineCount++;
-                    yCoveredByVine[y - minY] = true;
-
-                    // 1. Valid bottom support strictly inside Lower Transition so vines survive block updates
-                    //    (verified via real vanilla BlockState.canSurvive against the generated vent neighborhood).
-                    assertTrue(y > minY,
-                            "N2: Twisting vine at bottom seam (" + x + "," + y + "," + z + ") would lack guaranteed below-seam support");
-                    BlockPos pos = new BlockPos(x, y, z);
-                    assertTrue(state.canSurvive(ventReader, pos),
-                            "N2: Vanilla BlockState.canSurvive failed for vine at " + pos + " above "
-                                    + openTransitions.sampleLowerBlock(x, y - 1, z));
-
-                    // 2. Plant body must have vine above; head tip must be max-age with air above (when below top seam).
-                    if (state.is(Blocks.TWISTING_VINES_PLANT)) {
-                        assertTrue(y < maxY, "N2: TWISTING_VINES_PLANT at top seam must be a head tip");
-                        BlockState above = openTransitions.sampleLowerBlock(x, y + 1, z);
-                        assertTrue(isTwistingVine(above),
-                                "N2: TWISTING_VINES_PLANT at (" + x + "," + y + "," + z + ") must have vine above, got " + above);
-                    } else {
-                        assertEquals(GrowingPlantHeadBlock.MAX_AGE, state.getValue(GrowingPlantHeadBlock.AGE),
-                                "N2: Twisting vine tip must be at MAX_AGE so it does not overgrow");
-                        if (y < maxY) {
-                            BlockState above = openTransitions.sampleLowerBlock(x, y + 1, z);
-                            assertTrue(above.isAir(),
-                                    "N2: Twisting vine tip at (" + x + "," + y + "," + z + ") should have air above, got " + above);
+                // Closed vent must never mutate a Nether seam section.
+                LevelChunkSection closedSec = copyStatesOnlySection(openNetherSnap.sectionForNativeY(topNetherNativeSec));
+                closedTransitions.decorateOpenVentNetherMouth(closedSec, cx, AxisBands.NETHER_MAX_CUBE_Y, cz);
+                for (int ly = 0; ly < 16; ly++) {
+                    for (int lz = 0; lz < 16; lz++) {
+                        for (int lx = 0; lx < 16; lx++) {
+                            assertFalse(isTwistingVine(closedSec.getBlockState(lx, ly, lz)),
+                                    "N2: Closed vent must not place twisting vines in Nether seam section");
                         }
                     }
                 }
             }
         }
 
-        assertEquals(0, closedVineCount, "N2: Closed vent candidate must not spawn twisting vines");
-        assertTrue(vineCount >= (maxY - minY),
-                "N2: Open vent must be lined with twisting vines for its full height (found " + vineCount + ")");
-        for (int y = minY + 1; y <= maxY; y++) {
-            assertTrue(yCoveredByVine[y - minY],
-                    "N2: Continuous twisting vine coverage missing at Y=" + y);
+        // Combined world lookup over actual generated blocks across Nether (-288..-273),
+        // Lower Transition (-272..-65), and Overworld mouth (-64..-60).
+        BlockLookup world = (x, y, z) -> {
+            if (y >= minNetherCubeY && y <= AxisBands.NETHER_MAX_Y) {
+                int cx = Math.floorDiv(x, 16);
+                int cz = Math.floorDiv(z, 16);
+                LevelChunkSection sec = netherSeamSections.get((((long) cx) << 32) ^ (cz & 0xFFFF_FFFFL));
+                if (sec == null) return Blocks.NETHERRACK.defaultBlockState();
+                return sec.getBlockState(x & 15, y - minNetherCubeY, z & 15);
+            }
+            if (y >= minY && y <= maxY) {
+                return openTransitions.sampleLowerBlock(x, y, z);
+            }
+            if (y >= AxisBands.OVERWORLD_MIN_Y && y <= AxisBands.OVERWORLD_MIN_Y + 3) {
+                return Blocks.AIR.defaultBlockState();
+            }
+            return Blocks.NETHERRACK.defaultBlockState();
+        };
+
+        LevelReader ventReader = (LevelReader) Proxy.newProxyInstance(
+                LevelReader.class.getClassLoader(),
+                new Class<?>[]{LevelReader.class},
+                (proxy, method, args) -> {
+                    if ("getBlockState".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof BlockPos bp) {
+                        return world.get(bp.getX(), bp.getY(), bp.getZ());
+                    }
+                    throw new UnsupportedOperationException("Unexpected LevelReader call: " + method.getName());
+                });
+
+        int vineCount = 0;
+        int closedVineCount = 0;
+        int spanHeight = maxY - (floorWorldY + 1) + 1;
+        boolean[] yCoveredByVine = new boolean[spanHeight];
+
+        for (int y = floorWorldY + 1; y <= maxY; y++) {
+            for (int z = vz - radius; z <= vz + radius; z++) {
+                for (int x = vx - radius; x <= vx + radius; x++) {
+                    if (y >= minY && isTwistingVine(closedTransitions.sampleLowerBlock(x, y, z))) {
+                        closedVineCount++;
+                    }
+                    BlockState state = world.get(x, y, z);
+                    if (!isTwistingVine(state)) continue;
+                    vineCount++;
+                    yCoveredByVine[y - (floorWorldY + 1)] = true;
+
+                    // 1. Every twisting vine block across BOTH bands must pass real vanilla BlockState.canSurvive.
+                    BlockPos pos = new BlockPos(x, y, z);
+                    assertTrue(state.canSurvive(ventReader, pos),
+                            "N2: Vanilla BlockState.canSurvive failed at " + pos + " above " + world.get(x, y - 1, z));
+
+                    // 2. Plant body must have vine directly above; tip must be MAX_AGE with air above.
+                    if (state.is(Blocks.TWISTING_VINES_PLANT)) {
+                        assertTrue(y < maxY, "N2: TWISTING_VINES_PLANT at top seam must be a head tip");
+                        BlockState above = world.get(x, y + 1, z);
+                        assertTrue(isTwistingVine(above),
+                                "N2: TWISTING_VINES_PLANT at " + pos + " must have vine above, got " + above);
+                    } else {
+                        assertEquals(GrowingPlantHeadBlock.MAX_AGE, state.getValue(GrowingPlantHeadBlock.AGE),
+                                "N2: Twisting vine tip must be at MAX_AGE so it does not overgrow");
+                        BlockState above = world.get(x, y + 1, z);
+                        assertTrue(above.isAir(),
+                                "N2: Twisting vine tip at " + pos + " should have air above, got " + above);
+                    }
+                }
+            }
         }
 
-        // 3. Verify player-scale (2-block headroom) ascent from bottom mouth (-272) to top mouth (-65)
-        //    with zero mining/building, and descent from top mouth (-65) to bottom mouth (-272) with max fall <= 3.
-        BlockPos bottomMouth = new BlockPos(vx, minY, vz);
-        BlockPos topMouthVine = new BlockPos(vx + 1, maxY, vz);
-        assertTrue(isTwistingVine(openTransitions.sampleLowerBlock(topMouthVine.getX(), topMouthVine.getY(), topMouthVine.getZ())),
-                "N2: Top mouth offset (vx+1, -65, vz) must terminate with a climbable twisting vine tip");
-        assertTrue(canTraverseVentPlayerScale(openTransitions, vx, vz, bottomMouth, topMouthVine, 3),
-                "N2: Player must be able to ascend from bottom mouth (-272) to top mouth (-65) via twisting vines without mining/building");
-        assertTrue(canTraverseVentPlayerScale(openTransitions, vx, vz, topMouthVine, bottomMouth, 3),
-                "N2: Player must be able to descend from top mouth (-65) to bottom mouth (-272) via twisting vines with max fall <= 3 blocks");
-        assertTrue(canTraverseVentPlayerScale(openTransitions, vx, vz, topMouthVine, bottomMouth, 1),
-                "N2: Vine descent route must require at most a 1-block step at the bottom mouth (well under <= 3 block limit)");
+        assertEquals(0, closedVineCount, "N2: Closed vent candidate must not spawn twisting vines");
+        assertTrue(vineCount >= spanHeight,
+                "N2: Open vent must have twisting vines from real Nether floor+1 to -65 (found " + vineCount + ")");
+        for (int y = floorWorldY + 1; y <= maxY; y++) {
+            assertTrue(yCoveredByVine[y - (floorWorldY + 1)],
+                    "N2: Continuous twisting vine coverage missing at Y=" + y + " (floorWorldY=" + floorWorldY + ")");
+        }
+
+        // Verify the bottom mouth anchor (vx, -272, vz) really has AIR below it (no assumed footing!)
+        assertTrue(world.get(vx, AxisBands.NETHER_MAX_Y, vz).isAir(),
+                "N2: Test must use a real open Nether mouth with air below -272");
+        assertTrue(world.get(vx, floorWorldY, vz).isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP),
+                "N2: Player start must stand on real solid Nether floor at Y=" + floorWorldY);
+
+        // 3. Player-scale (2-block headroom, ZERO assumed footing) ascent from real Nether floor
+        //    (vx, floorWorldY + 1, vz) to Overworld mouth exit (vx + 1, -64, vz) without mining/building,
+        //    and descent back to real Nether floor with max fall <= 3 blocks (in fact 0 blocks).
+        BlockPos realNetherStart = new BlockPos(vx, floorWorldY + 1, vz);
+        BlockPos overworldExit = new BlockPos(vx + 1, AxisBands.OVERWORLD_MIN_Y, vz);
+        assertTrue(canTraverseVentPlayerScale(world, vx, vz, floorWorldY + 1, AxisBands.OVERWORLD_MIN_Y, realNetherStart, overworldExit, 3),
+                "N2: Player standing on real Nether floor (Y=" + floorWorldY + ") must ascend to Overworld (-64) via twisting vines without mining/building");
+        assertTrue(canTraverseVentPlayerScale(world, vx, vz, floorWorldY + 1, AxisBands.OVERWORLD_MIN_Y, overworldExit, realNetherStart, 3),
+                "N2: Player must descend from Overworld (-64) to real Nether floor (Y=" + floorWorldY + ") with max fall <= 3 blocks");
+        assertTrue(canTraverseVentPlayerScale(world, vx, vz, floorWorldY + 1, AxisBands.OVERWORLD_MIN_Y, overworldExit, realNetherStart, 0),
+                "N2: Vine descent from Overworld (-64) to real Nether floor (Y=" + floorWorldY + ") must require 0 fall blocks");
     }
 
     private static boolean isTwistingVine(BlockState state) {
         return state.is(Blocks.TWISTING_VINES) || state.is(Blocks.TWISTING_VINES_PLANT);
     }
 
-    private static boolean isPassable(AxisTransitions transitions, int x, int y, int z) {
-        if (y > AxisBands.LOWER_TRANSITION_MAX_Y) {
-            return true; // Open Overworld mouth air above -65 (verified by S1)
-        }
-        if (y < AxisBands.LOWER_TRANSITION_MIN_Y) {
-            return false;
-        }
-        BlockState s = transitions.sampleLowerBlock(x, y, z);
+    private static boolean isPassable(BlockLookup world, int x, int y, int z) {
+        BlockState s = world.get(x, y, z);
         return s.isAir() || isTwistingVine(s);
     }
 
-    private static boolean hasHeadroom(AxisTransitions transitions, int x, int y, int z) {
-        return isPassable(transitions, x, y, z) && isPassable(transitions, x, y + 1, z);
+    private static boolean hasHeadroom(BlockLookup world, int x, int y, int z) {
+        return isPassable(world, x, y, z) && isPassable(world, x, y + 1, z);
     }
 
-    private static boolean isSupportedFooting(AxisTransitions transitions, int x, int y, int z) {
-        if (y == AxisBands.LOWER_TRANSITION_MIN_Y) {
-            return isPassable(transitions, x, y, z); // Bottom mouth anchor
-        }
-        BlockState feet = transitions.sampleLowerBlock(x, y, z);
+    /** True ONLY when (x, y, z) has real climbable vine support or a real sturdy solid block directly below. */
+    private static boolean isSupportedFooting(BlockLookup world, int x, int y, int z) {
+        BlockState feet = world.get(x, y, z);
         if (isTwistingVine(feet)) return true;
-        BlockState below = transitions.sampleLowerBlock(x, y - 1, z);
+        BlockState below = world.get(x, y - 1, z);
         return isTwistingVine(below)
                 || (below.getFluidState().isEmpty()
                 && below.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP));
     }
 
     private static boolean canTraverseVentPlayerScale(
-            AxisTransitions transitions, int vx, int vz, BlockPos start, BlockPos goal, int maxAllowedFall) {
-        int minY = AxisBands.LOWER_TRANSITION_MIN_Y;
-        int maxY = AxisBands.LOWER_TRANSITION_MAX_Y;
+            BlockLookup world, int vx, int vz, int minY, int maxY, BlockPos start, BlockPos goal, int maxAllowedFall) {
         int radius = AxisTransitions.MAX_VENT_EXTENT;
         int[][] horiz = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
         java.util.ArrayDeque<BlockPos> queue = new java.util.ArrayDeque<>();
         java.util.HashSet<BlockPos> visited = new java.util.HashSet<>();
-        if (!hasHeadroom(transitions, start.getX(), start.getY(), start.getZ())) return false;
+        if (!hasHeadroom(world, start.getX(), start.getY(), start.getZ())
+                || !isSupportedFooting(world, start.getX(), start.getY(), start.getZ())) {
+            return false;
+        }
         queue.add(start);
         visited.add(start);
 
@@ -565,17 +635,26 @@ class AxisTransitionsTest {
             int cx = cur.getX();
             int cy = cur.getY();
             int cz = cur.getZ();
-            BlockState feet = transitions.sampleLowerBlock(cx, cy, cz);
+            BlockState feet = world.get(cx, cy, cz);
             boolean onVine = isTwistingVine(feet);
+            boolean standingOnVineTip = isTwistingVine(world.get(cx, cy - 1, cz));
 
-            // Vertical climbing on twisting vines (both up and down).
+            // Vertical climbing on twisting vines (up from vine, down into or along vine).
             if (onVine) {
                 for (int dy : new int[]{1, -1}) {
                     int ny = cy + dy;
-                    if (ny >= minY && ny <= maxY && hasHeadroom(transitions, cx, ny, cz)) {
+                    if (ny >= minY && ny <= maxY && hasHeadroom(world, cx, ny, cz)
+                            && isSupportedFooting(world, cx, ny, cz)) {
                         BlockPos np = new BlockPos(cx, ny, cz);
                         if (visited.add(np)) queue.add(np);
                     }
+                }
+            } else if (standingOnVineTip) {
+                // Stepping down from directly atop the vine tip (e.g. Overworld Y=-64) back onto the vine (Y=-65).
+                int ny = cy - 1;
+                if (ny >= minY && hasHeadroom(world, cx, ny, cz) && isSupportedFooting(world, cx, ny, cz)) {
+                    BlockPos np = new BlockPos(cx, ny, cz);
+                    if (visited.add(np)) queue.add(np);
                 }
             }
 
@@ -585,35 +664,76 @@ class AxisTransitionsTest {
                 int nz = cz + d[1];
                 if (Math.abs(nx - vx) > radius || Math.abs(nz - vz) > radius) continue;
 
-                // Flat walk or 1-block step-up (requires current footing or vine).
-                if (isSupportedFooting(transitions, cx, cy, cz)) {
+                // Flat walk or 1-block step-up (requires real footing or vine).
+                if (isSupportedFooting(world, cx, cy, cz)) {
                     for (int dy : new int[]{0, 1}) {
                         int ny = cy + dy;
                         if (ny < minY || ny > maxY) continue;
-                        if (dy == 1 && !isPassable(transitions, cx, cy + 2, cz)) continue;
-                        if (hasHeadroom(transitions, nx, ny, nz) && isSupportedFooting(transitions, nx, ny, nz)) {
+                        if (dy == 1 && !isPassable(world, cx, cy + 2, cz)) continue;
+                        if (hasHeadroom(world, nx, ny, nz) && isSupportedFooting(world, nx, ny, nz)) {
                             BlockPos np = new BlockPos(nx, ny, nz);
                             if (visited.add(np)) queue.add(np);
                         }
                     }
                 }
 
-                // Controlled drop of 1..maxAllowedFall blocks onto solid floor, vine, or bottom mouth.
-                if (hasHeadroom(transitions, nx, cy, nz)) {
+                // Controlled drop of 1..maxAllowedFall blocks onto real solid floor or vine.
+                if (maxAllowedFall > 0 && hasHeadroom(world, nx, cy, nz)) {
                     for (int drop = 1; drop <= maxAllowedFall; drop++) {
                         int ny = cy - drop;
                         if (ny < minY) break;
-                        if (!isPassable(transitions, nx, ny, nz)) break;
-                        if (hasHeadroom(transitions, nx, ny, nz) && isSupportedFooting(transitions, nx, ny, nz)) {
+                        if (!isPassable(world, nx, ny, nz)) break;
+                        if (hasHeadroom(world, nx, ny, nz) && isSupportedFooting(world, nx, ny, nz)) {
                             BlockPos np = new BlockPos(nx, ny, nz);
                             if (visited.add(np)) queue.add(np);
-                            break; // Landed on first footing/vine
+                            break;
                         }
                     }
                 }
             }
         }
         return false;
+    }
+
+    private static LevelChunkSection copyStatesOnlySection(SourceColumnSnapshot.SectionCopy copy) {
+        PalettedContainer<BlockState> states = new PalettedContainer<>(
+                Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+        for (int y = 0; y < 16; y++) {
+            for (int z = 0; z < 16; z++) {
+                for (int x = 0; x < 16; x++) {
+                    states.set(x, y, z, copy.states().get(x, y, z));
+                }
+            }
+        }
+        LevelChunkSection sec = new LevelChunkSection(states, null);
+        sec.recalcBlockCounts();
+        return sec;
+    }
+
+    /** Creates a snapshot with solid {@code floorBlock} for {@code nativeY <= floorNativeY} and air above. */
+    private static SourceColumnSnapshot syntheticSnapshotWithFloor(
+            AxisBands.Band band, int minSecY, int count, BlockState floorBlock, int floorNativeY) {
+        SourceColumnSnapshot.SectionCopy[] secs = new SourceColumnSnapshot.SectionCopy[count];
+        for (int i = 0; i < count; i++) {
+            PalettedContainer<BlockState> states = new PalettedContainer<>(
+                    Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+            int secBaseY = (minSecY + i) << 4;
+            for (int ly = 0; ly < 16; ly++) {
+                int wy = secBaseY + ly;
+                if (wy <= floorNativeY) {
+                    for (int lz = 0; lz < 16; lz++) {
+                        for (int lx = 0; lx < 16; lx++) {
+                            states.set(lx, ly, lz, floorBlock);
+                        }
+                    }
+                }
+            }
+            secs[i] = new SourceColumnSnapshot.SectionCopy(states, null);
+        }
+        return new SourceColumnSnapshot(
+                band, 0, 0, minSecY, secs,
+                List.of(), List.of(), List.of(), List.of(),
+                new short[count][0], Map.of(), Map.of(), null, null);
     }
 
     private static SourceColumnSnapshot syntheticSnapshotWithLayer(

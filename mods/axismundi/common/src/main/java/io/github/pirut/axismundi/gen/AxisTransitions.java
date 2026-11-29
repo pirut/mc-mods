@@ -14,6 +14,7 @@ import net.minecraft.core.Registry;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
@@ -326,7 +327,37 @@ public final class AxisTransitions {
                 return false;
             }
         }
-        return true;
+        // N2: Require a real dry sturdy Nether floor beneath Tier 0's twisting vine column within
+        // cubeY = -18 (native Y 112..125) so the vine roots directly on the floor the player stands on.
+        int vineX = tierVineX(worldX, 0);
+        int vineZ = tierVineZ(worldZ, 0);
+        SourceColumnSnapshot vineSnap = snapshotAtChunk.apply(vineX >> 4, vineZ >> 4);
+        return hasSolidNetherVineFloor(vineSnap, vineX & 15, vineZ & 15);
+    }
+
+    /**
+     * Returns {@code true} iff {@code (localX, localZ)} has continuous dry air from {@code native Y = 127}
+     * down to a sturdy solid non-fluid floor within the top Nether section ({@code native Y 112..125},
+     * world {@code Y -288..-275}) so Tier 0's twisting vine anchors on real Nether footing (N2).
+     */
+    public static boolean hasSolidNetherVineFloor(@Nullable SourceColumnSnapshot netherSnap, int localX, int localZ) {
+        if (netherSnap == null) return false;
+        int topNativeY = AxisBands.NETHER_MAX_Y - AxisBands.NETHER_OFFSET; // 127
+        int minNativeY = topNativeY - 15;                                   // 112 (cubeY = -18)
+        for (int nativeY = topNativeY; nativeY >= minNativeY; nativeY--) {
+            BlockState raw = blockStateAt(netherSnap, localX, nativeY, localZ);
+            if (raw == null) return false;
+            BlockState effective = postSubstitutionState(AxisBands.Band.NETHER, raw, nativeY);
+            if (!effective.getFluidState().isEmpty()) {
+                return false;
+            }
+            if (effective.isAir()) {
+                continue;
+            }
+            return nativeY <= topNativeY - MIN_CONTINUOUS_MOUTH_AIR
+                    && effective.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP);
+        }
+        return false;
     }
 
     /**
@@ -438,29 +469,71 @@ public final class AxisTransitions {
     private static int tierCenterZ(int vz, int tier) {
         return vz + VENT_TIER_CYCLE[tier & 3][1];
     }
-    private static int tierVineX(int vx, int tier) {
-        // Tier 0 recesses 1 block into the east wall so (vx + 2, -272, vz) provides guaranteed solid bottom support.
-        if (tier == 0) {
-            return vx + 2;
-        }
+    static int tierVineX(int vx, int tier) {
         int cx = tierCenterX(vx, tier);
         int nextX = tierCenterX(vx, tier + 1);
         return cx + Integer.signum(nextX - cx);
     }
 
-    private static int tierVineZ(int vz, int tier) {
-        if (tier == 0) {
-            return vz;
-        }
+    static int tierVineZ(int vz, int tier) {
         int cz = tierCenterZ(vz, tier);
         int nextZ = tierCenterZ(vz, tier + 1);
         return cz + Integer.signum(nextZ - cz);
     }
 
     private static int tierVineMinY(int tier) {
-        return tier == 0
-                ? AxisBands.LOWER_TRANSITION_MIN_Y + 1
-                : AxisBands.LOWER_TRANSITION_MIN_Y + tier * VENT_TIER_HEIGHT;
+        // Tier 0 starts right at Y = -272, continuing seamlessly from the twisting vine rooted on the
+        // actual solid Nether floor in cubeY = -18 (decorateOpenVentNetherMouth, N2).
+        return AxisBands.LOWER_TRANSITION_MIN_Y + tier * VENT_TIER_HEIGHT;
+    }
+
+    /**
+     * When {@code (cubeX, cubeY, cubeZ)} is the top Nether cube ({@code cubeY == -18}) containing an
+     * open vent's Tier 0 twisting vine column, roots {@link Blocks#TWISTING_VINES_PLANT} directly on
+     * the real sturdy Nether floor and grows it flush up to {@code Y = -273} so it connects seamlessly
+     * into Lower Transition at {@code Y = -272} (N2). No-op when no vent is open in this cell.
+     */
+    public void decorateOpenVentNetherMouth(LevelChunkSection section, int cubeX, int cubeY, int cubeZ) {
+        if (cubeY != AxisBands.NETHER_MAX_CUBE_Y) {
+            return;
+        }
+        int baseX = cubeX << 4;
+        int baseZ = cubeZ << 4;
+        int cellX = Math.floorDiv(baseX, VENT_CELL_SIZE);
+        int cellZ = Math.floorDiv(baseZ, VENT_CELL_SIZE);
+        BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
+        int vineX = tierVineX(anchor.getX(), 0);
+        int vineZ = tierVineZ(anchor.getZ(), 0);
+        if (vineX < baseX || vineX >= baseX + 16 || vineZ < baseZ || vineZ >= baseZ + 16) {
+            return;
+        }
+        if (!isVentOpenForCell(cellX, cellZ)) {
+            return;
+        }
+        int lx = vineX & 15;
+        int lz = vineZ & 15;
+        int floorLocalY = -1;
+        for (int ly = 15; ly >= 0; ly--) {
+            BlockState s = section.getBlockState(lx, ly, lz);
+            if (!s.getFluidState().isEmpty()) {
+                return;
+            }
+            if (s.isAir()) {
+                continue;
+            }
+            if (ly <= 15 - MIN_CONTINUOUS_MOUTH_AIR
+                    && s.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP)) {
+                floorLocalY = ly;
+            }
+            break;
+        }
+        if (floorLocalY < 0) {
+            return;
+        }
+        for (int ly = floorLocalY + 1; ly < 16; ly++) {
+            section.setBlockState(lx, ly, lz, TWISTING_VINES_PLANT, false);
+        }
+        section.recalcBlockCounts();
     }
 
     private static int tierVineMaxY(int tier) {

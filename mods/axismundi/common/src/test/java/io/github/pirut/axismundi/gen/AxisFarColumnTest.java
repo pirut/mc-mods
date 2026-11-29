@@ -2,6 +2,7 @@ package io.github.pirut.axismundi.gen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -15,75 +16,44 @@ import net.minecraft.world.level.block.state.BlockState;
 import org.junit.jupiter.api.Test;
 
 /**
- * Unit tests for {@link AxisFarColumn} covering N1 (bounded atomic two-generation cache across
- * rotations & promotions) and N3 (LOD 2 interior island preservation & local shoreline water).
+ * Unit tests for {@link AxisFarColumn} covering N1 (exact synchronized bounded LRU height cache)
+ * and N3 (LOD 2 interior island preservation & local shoreline water).
  */
 class AxisFarColumnTest {
 
     @Test
-    void n1_heightCacheStaysBoundedAcrossManyRotationsAndPromotions() {
-        int cap = 32;
-        AxisFarColumn.HeightCache cache = new AxisFarColumn.HeightCache(cap);
-
-        // Reproduce Sol's exact N1 scenario repeatedly across 40 rotations:
-        // fill current to capacity, then promote every key from previous, then fill again.
-        long nextKey = 0;
-        for (int round = 0; round < 40; round++) {
-            long roundStart = nextKey;
-            for (int i = 0; i < cap; i++) {
-                long k = nextKey++;
-                cache.put(k, AxisFarColumn.packColumn(64 + (int) (k & 31), Integer.MIN_VALUE));
-                assertTrue(cache.currentSize() <= cap,
-                        "N1: current generation exceeded capacity after insert: " + cache.currentSize());
-                assertTrue(cache.totalSize() <= 2 * cap,
-                        "N1: total cache size exceeded 2*cap after insert: " + cache.totalSize());
-            }
-
-            // Promote keys from the prior round (now in previous generation) while current is full.
-            if (round > 0) {
-                long prevStart = roundStart - cap;
-                for (int i = 0; i < cap; i++) {
-                    cache.getAndPromote(prevStart + i);
-                    assertTrue(cache.currentSize() <= cap,
-                            "N1: current generation exceeded capacity after promotion: " + cache.currentSize());
-                    assertTrue(cache.previousSize() <= cap,
-                            "N1: previous generation exceeded capacity after promotion: " + cache.previousSize());
-                    assertTrue(cache.totalSize() <= 2 * cap,
-                            "N1: total cache size exceeded 2*cap after promotion: " + cache.totalSize());
-                }
-            }
-        }
-
-        // Verify hot keys are still retrievable and total entries remain strictly bounded.
-        long hotKey = nextKey + 10_000;
-        long hotVal = AxisFarColumn.packColumn(72, 62);
-        cache.put(hotKey, hotVal);
-        Long got = cache.getAndPromote(hotKey);
-        assertNotNull(got);
-        assertEquals(hotVal, got.longValue());
-        assertTrue(cache.totalSize() <= 2 * cap);
-    }
-
-    @Test
-    void n1_heightCacheStaysBoundedUnderConcurrentRotationsAndPromotions() throws Exception {
+    void n1_heightCacheBoundIsExactSingleThreadedAndUnderConcurrentThreads() throws Exception {
         int cap = 64;
-        int threads = 4;
         AxisFarColumn.HeightCache cache = new AxisFarColumn.HeightCache(cap);
+
+        // 1. Single-threaded exact bound across 20x capacity inserts & reads.
+        for (int i = 0; i < cap * 20; i++) {
+            cache.put(i, AxisFarColumn.packColumn(64 + (i & 31), Integer.MIN_VALUE));
+            if ((i & 3) == 0 && i >= cap / 2) {
+                cache.get(i - cap / 2);
+            }
+            assertTrue(cache.size() <= cap,
+                    "N1: single-threaded cache size must never exceed cap=" + cap + ", got " + cache.size());
+        }
+        assertEquals(cap, cache.size(), "N1: saturated cache must hold exactly cap entries");
+
+        // 2. Concurrent exact bound under 4 writer/reader threads (zero overshoot allowed).
+        int threads = 4;
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         try {
             List<Callable<Void>> tasks = new ArrayList<>();
             for (int t = 0; t < threads; t++) {
                 final int tid = t;
                 tasks.add(() -> {
-                    for (int i = 0; i < 1500; i++) {
+                    for (int i = 0; i < 3000; i++) {
                         long k = ((long) tid << 20) | i;
                         cache.put(k, AxisFarColumn.packColumn(64, Integer.MIN_VALUE));
-                        if (i >= cap) {
-                            cache.getAndPromote(((long) tid << 20) | (i - cap));
+                        if (i >= 16) {
+                            cache.get(((long) tid << 20) | (i - 16));
                         }
-                        // Allow at most small transient concurrency slack (threads - 1 per generation).
-                        assertTrue(cache.totalSize() <= 2 * (cap + threads),
-                                "N1: concurrent total cache size drifted unbounded: " + cache.totalSize());
+                        int sz = cache.size();
+                        assertTrue(sz <= cap,
+                                "N1: concurrent cache size must strictly stay <= cap=" + cap + ", got " + sz);
                     }
                     return null;
                 });
@@ -94,8 +64,51 @@ class AxisFarColumnTest {
         } finally {
             pool.shutdownNow();
         }
-        assertTrue(cache.totalSize() <= 2 * (cap + threads),
-                "N1: final concurrent cache size must stay bounded, got " + cache.totalSize());
+        assertTrue(cache.size() <= cap, "N1: final concurrent size must be <= cap=" + cap);
+
+        // 3. clear() (called by AxisGenerator.close()) empties the cache completely.
+        cache.clear();
+        assertEquals(0, cache.size(), "N1: clear() must reset cache size to 0");
+    }
+
+    @Test
+    void n1_heightCacheLruHitRateSanity() {
+        int cap = 64;
+        int hotCount = 32;
+        AxisFarColumn.HeightCache cache = new AxisFarColumn.HeightCache(cap);
+
+        // Populate hot working set (keys 0..31).
+        for (int k = 0; k < hotCount; k++) {
+            cache.put(k, AxisFarColumn.packColumn(70 + k, Integer.MIN_VALUE));
+        }
+
+        // Stream 256 cold keys through the cache in small batches while periodically touching the hot set.
+        // Because the cache uses accessOrder=true LRU, recently touched hot entries must stay resident
+        // while untouched cold entries get evicted.
+        int hotHits = 0;
+        int hotLookups = 0;
+        long nextCold = 10_000;
+        for (int batch = 0; batch < 16; batch++) {
+            for (int i = 0; i < 16; i++) {
+                cache.put(nextCold++, AxisFarColumn.packColumn(40, 62));
+            }
+            for (int k = 0; k < hotCount; k++) {
+                hotLookups++;
+                Long val = cache.get(k);
+                if (val != null) {
+                    assertEquals(AxisFarColumn.packColumn(70 + k, Integer.MIN_VALUE), val.longValue());
+                    hotHits++;
+                }
+            }
+            assertTrue(cache.size() <= cap);
+        }
+
+        double hitRate = (double) hotHits / hotLookups;
+        assertEquals(1.0, hitRate, 1e-9,
+                "N1: LRU must retain 100% of active hot working set (32 keys in cap=64) across cold churn, got " + hitRate);
+        // Earliest cold keys must have been evicted by LRU.
+        assertNull(cache.get(10_000L), "N1: oldest untouched cold entry must be evicted");
+        assertNotNull(cache.get(nextCold - 1), "N1: most recent cold entry must still be present");
     }
 
     @Test
