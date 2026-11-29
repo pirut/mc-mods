@@ -11,6 +11,7 @@
     "issues": "https://github.com/pirut/mc-mods/issues"
   },
   "license": "${mod_license}",
+  "icon": "assets/axismundi/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": ["io.github.pirut.axismundi.fabric.AxisMundiFabric"]

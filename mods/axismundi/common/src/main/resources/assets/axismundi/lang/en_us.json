@@ -1,3 +1,11 @@
 {
-  "generator.axismundi.axis_mundi": "Axis Mundi"
+  "generator.axismundi.axis_mundi": "Axis Mundi",
+  "advancement.axismundi.root.title": "Axis Mundi",
+  "advancement.axismundi.root.description": "One world, three layers.",
+  "advancement.axismundi.through_the_floor.title": "Through the Floor",
+  "advancement.axismundi.through_the_floor.description": "Dig down into the Nether.",
+  "advancement.axismundi.above_the_clouds.title": "Above the Clouds",
+  "advancement.axismundi.above_the_clouds.description": "Climb into the upper transition.",
+  "advancement.axismundi.dragon_overhead.title": "Dragon Overhead",
+  "advancement.axismundi.dragon_overhead.description": "Fight the dragon in the End layer of the same world."
 }
