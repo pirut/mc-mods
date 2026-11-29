@@ -335,6 +335,11 @@ public final class SourceLayerExtractor {
         if (cached != null) {
             return CompletableFuture.completedFuture(cached);
         }
+        CompletableFuture<SourceColumnSnapshot> existing = inFlight.get(key);
+        if (existing != null) {
+            // S1 + S4: An in-flight retry takes precedence over recent failure memory; return caller-owned view.
+            return existing.copy();
+        }
         Throwable recent = recentFailure(key);
         if (recent != null) {
             return CompletableFuture.failedFuture(recent);
@@ -346,10 +351,10 @@ public final class SourceLayerExtractor {
         }
 
         CompletableFuture<SourceColumnSnapshot> created = new CompletableFuture<>();
-        CompletableFuture<SourceColumnSnapshot> existing = inFlight.putIfAbsent(key, created);
-        if (existing != null) {
+        CompletableFuture<SourceColumnSnapshot> raced = inFlight.putIfAbsent(key, created);
+        if (raced != null) {
             // S4: Caller-owned view so cancellation is strictly isolated to this caller.
-            return existing.copy();
+            return raced.copy();
         }
         if (closed) {
             inFlight.remove(key, created);

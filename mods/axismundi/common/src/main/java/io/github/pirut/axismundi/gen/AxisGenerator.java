@@ -247,10 +247,9 @@ public final class AxisGenerator implements CubeGenerator {
         if (error instanceof RuntimeException runtime) {
             throw runtime;
         }
-        if (error instanceof Error err) {
-            throw err;
-        }
-        throw new IllegalStateException("Source column extraction failed", error);
+        // Wrap Error and checked Throwable in CompletionException (a RuntimeException) so Chunks3's
+        // RuntimeException catch in produce()/untilReady() records the failure and clears pending.
+        throw new CompletionException("Source column extraction failed", error);
     }
 
     private LevelChunkSection generateFromSource(

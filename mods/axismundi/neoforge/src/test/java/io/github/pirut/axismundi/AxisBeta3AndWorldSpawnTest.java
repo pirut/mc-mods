@@ -21,6 +21,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
@@ -30,6 +32,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.CompassItem;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.server.level.ChunkHolder;
@@ -333,8 +336,105 @@ class AxisBeta3AndWorldSpawnTest {
                         () -> cubes.generateFresh(CubeKey.pack(retryCx, 4, retryCz)));
                 assertNotNull(recovered.get(CubeKey.pack(retryCx, 4, retryCz)),
                         "S1: after failure TTL expires, later retry must succeed");
+
+                // 1d. Request made during an in-flight retry must join that retry's future even while
+                //     recent failure memory still holds the earlier failure.
+                extractor.setFailureTtlNanosForTest(TimeUnit.SECONDS.toNanos(4));
+                int inFlightCx = 48, inFlightCz = 48;
+                extractor.setTestFailureHook(key ->
+                        key.band() == AxisBands.Band.OVERWORLD && key.chunkX() == inFlightCx && key.chunkZ() == inFlightCz
+                                ? boom : null);
+                CompletableFuture<SourceColumnSnapshot> failedFirst =
+                        extractor.requestSnapshot(AxisBands.Band.OVERWORLD, inFlightCx, inFlightCz);
+                assertThrows(Exception.class, () -> failedFirst.get(30, TimeUnit.SECONDS),
+                        "S1 in-flight retry test: initial extraction must fail");
+                assertNotNull(extractor.recentFailure(AxisBands.Band.OVERWORLD, inFlightCx, inFlightCz),
+                        "S1 in-flight retry test: failure memory must hold recent failure");
+
+                // Start a gated retry in flight while recentFailure is still unexpired.
+                extractor.setTestFailureHook(null);
+                CompletableFuture<Void> retryGate = new CompletableFuture<>();
+                AtomicBoolean retryInFlight = new AtomicBoolean();
+                extractor.setTestGateHook(key -> {
+                    if (key.band() == AxisBands.Band.OVERWORLD
+                            && key.chunkX() == inFlightCx && key.chunkZ() == inFlightCz) {
+                        retryInFlight.set(true);
+                        return retryGate;
+                    }
+                    return null;
+                });
+                try {
+                    extractor.prefetchBatch(AxisBands.Band.OVERWORLD, List.of(new ChunkPos(inFlightCx, inFlightCz)));
+                    waitUntil(server, retryInFlight::get, 30_000,
+                            "S1 in-flight retry test: prefetch retry must enter inFlight");
+                    assertNotNull(extractor.recentFailure(AxisBands.Band.OVERWORLD, inFlightCx, inFlightCz),
+                            "S1 in-flight retry test: failure memory must still be present during in-flight retry");
+                    CompletableFuture<SourceColumnSnapshot> duringRetry =
+                            extractor.requestSnapshot(AxisBands.Band.OVERWORLD, inFlightCx, inFlightCz);
+                    assertFalse(duringRetry.isDone(),
+                            "S1: requestSnapshot during an in-flight retry must return the in-flight future, not cached failure");
+                    retryGate.complete(null);
+                    assertNotNull(duringRetry.get(30, TimeUnit.SECONDS),
+                            "S1: future returned during in-flight retry must complete with the retry's snapshot");
+                } finally {
+                    retryGate.complete(null);
+                    extractor.setTestGateHook(null);
+                }
+
+                // 1e. Injected capture Error must be wrapped in RuntimeException so Chunks3's produce()/untilReady()
+                //     records the failure in FailureRetries and clears pending instead of leaving the cube stuck.
+                int errAsyncCx = 49, errAsyncCz = 49;
+                int errLoadCx = 50, errLoadCz = 50;
+                int errFreshCx = 51, errFreshCz = 51;
+                AssertionError captureError = new AssertionError("injected capture Error");
+                extractor.setTestFailureHook(key ->
+                        key.band() == AxisBands.Band.OVERWORLD
+                                && ((key.chunkX() == errAsyncCx && key.chunkZ() == errAsyncCz)
+                                        || (key.chunkX() == errLoadCx && key.chunkZ() == errLoadCz)
+                                        || (key.chunkX() == errFreshCx && key.chunkZ() == errFreshCz))
+                                ? captureError : null);
+                long errAsyncKey = CubeKey.pack(errAsyncCx, 4, errAsyncCz);
+                CubeLease errLease = onServerGet(server,
+                        () -> cubes.lease(errAsyncCx, 4, errAsyncCz, errAsyncCx, 4, errAsyncCz));
+                try {
+                    waitUntil(server, () -> hasRecordedFailure(cubes, errAsyncKey), 30_000,
+                            "Error blocker: async cube worker must record FailureRetries on injected Error");
+                    onServer(server, () -> {
+                        assertFalse(isCubePending(cubes, errAsyncKey),
+                                "Error blocker: cube must not remain stuck in ServerCubeWorld.pending after injected Error");
+                        assertFalse(isCubeParked(cubes, errAsyncKey),
+                                "Error blocker: cube must not remain parked after injected Error");
+                    });
+                } finally {
+                    onServer(server, errLease::close);
+                }
+
+                long errLoadKey = CubeKey.pack(errLoadCx, 4, errLoadCz);
+                Cube errLoaded = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        return onServerGet(server, () -> cubes.loadNow(errLoadCx, 4, errLoadCz));
+                    } catch (Exception e) {
+                        throw new RuntimeException(e);
+                    }
+                }).get(30, TimeUnit.SECONDS);
+                assertNull(errLoaded, "Error blocker: loadNow must return null promptly on injected Error");
+                assertTrue(onServerGet(server, () -> hasRecordedFailure(cubes, errLoadKey)),
+                        "Error blocker: loadNow must record FailureRetries on injected Error");
+
+                Throwable errFresh = CompletableFuture.supplyAsync(() -> {
+                    try {
+                        onServerGet(server, () -> cubes.generateFresh(CubeKey.pack(errFreshCx, 4, errFreshCz)));
+                        return null;
+                    } catch (Throwable thrown) {
+                        return thrown;
+                    }
+                }).get(30, TimeUnit.SECONDS);
+                assertNotNull(errFresh, "Error blocker: generateFresh must throw on injected Error");
+                assertTrue(hasMessage(errFresh, "injected capture Error"),
+                        "Error blocker: generateFresh must propagate injected Error, got " + errFresh);
             } finally {
                 extractor.setTestFailureHook(null);
+                extractor.setTestGateHook(null);
                 extractor.setFailureTtlNanosForTest(TimeUnit.SECONDS.toNanos(4));
             }
 
@@ -415,6 +515,19 @@ class AxisBeta3AndWorldSpawnTest {
             return Boolean.TRUE.equals(contains.invoke(parked, key));
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("Failed to inspect ServerCubeWorld.parked for S4 safety net", e);
+        }
+    }
+
+    private static boolean isCubePending(ServerCubeWorld cubes, long key) {
+        try {
+            Field pendingField = ServerCubeWorld.class.getDeclaredField("pending");
+            pendingField.setAccessible(true);
+            Object pending = pendingField.get(cubes);
+            Method contains = pending.getClass().getDeclaredMethod("contains", long.class);
+            contains.setAccessible(true);
+            return Boolean.TRUE.equals(contains.invoke(pending, key));
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("Failed to inspect ServerCubeWorld.pending for Error blocker test", e);
         }
     }
 
