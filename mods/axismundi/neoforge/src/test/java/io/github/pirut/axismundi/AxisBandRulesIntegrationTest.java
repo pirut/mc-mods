@@ -318,6 +318,26 @@ class AxisBandRulesIntegrationTest {
                         "Axis keeps vanilla's altitude snow");
             });
 
+            step("snow accumulates on an Overworld-band peak");
+            int[] cold = onServerGet(server, () -> findColdSpot(server));
+            assertNotNull(cold, "found a column cold enough to snow at Y 301");
+            BlockPos peak = new BlockPos(cold[0], 300, cold[1]);
+            onServer(server, () -> {
+                AxisReadiness.ensureLoadedSync(axis, peak, 1);
+                axis.setBlockAndUpdate(peak, Blocks.STONE.defaultBlockState());
+                for (int dy = 1; dy <= 3; dy++) axis.setBlockAndUpdate(peak.above(dy), Blocks.AIR.defaultBlockState());
+                server.overworld().setWeatherParameters(0, 12000, true, false);
+            });
+            waitUntil(server, axis::isRaining, 30_000, "rain starts");
+            boolean snowed = onServerGet(server, () -> {
+                assertEquals(peak.above(), axis.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, peak),
+                        "the stone peak is the column top");
+                axis.tickPrecipitation(new BlockPos(peak.getX(), 0, peak.getZ()));
+                return axis.getBlockState(peak.above()).is(Blocks.SNOW);
+            });
+            assertTrue(snowed, "snow settles at Y 301 at " + cold[0] + ", " + cold[1]);
+            onServer(server, () -> server.overworld().setWeatherParameters(12000, 0, false, false));
+
             step("phantoms by band");
             ServerPlayer player = loginMockPlayer(server, UUID.fromString("44444444-2222-3333-4444-555555555555"), "Phantoms");
             onServer(server, () -> {
@@ -362,6 +382,27 @@ class AxisBandRulesIntegrationTest {
                 failure.addSuppressed(stop);
             }
         }
+    }
+
+    /** {x, z} of a column whose biome is cold enough to snow at Y 301, read from the source biome source. */
+    private static int[] findColdSpot(TestServer server) {
+        ServerLevel source = AxisWorlds.sourceOverworld(server);
+        var biomes = source.getChunkSource().getGenerator().getBiomeSource();
+        var sampler = source.getChunkSource().randomState().sampler();
+        for (int r = 0; r <= 4096; r += 64) {
+            for (int x = -r; x <= r; x += 64) {
+                for (int z = -r; z <= r; z += 64) {
+                    if (Math.max(Math.abs(x), Math.abs(z)) != r) continue;
+                    var holder = biomes.getNoiseBiome(x >> 2, 301 >> 2, z >> 2, sampler);
+                    Biome biome = holder.value();
+                    if (biome.hasPrecipitation() && !biome.warmEnoughToRain(new BlockPos(x, 301, z))) {
+                        AxisMundi.LOGGER.info("[AxisBandRulesTest] cold spot {} {} {}", x, z, holder.getRegisteredName());
+                        return new int[]{x, z, 0};
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static void tickServer(TestServer server, int ticks) throws Exception {
