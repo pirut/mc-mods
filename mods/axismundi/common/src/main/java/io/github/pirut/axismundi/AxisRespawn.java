@@ -1,6 +1,7 @@
 package io.github.pirut.axismundi;
 
 import io.github.pirut.axismundi.gen.AxisGenerator;
+import io.github.pirut.axismundi.mixin.CubicEventsAccessor;
 import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeKey;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -79,14 +80,27 @@ public final class AxisRespawn {
         /** Exact {@link CommandSourceStack} instance queued by Axis so newer non-Axis arrivals are never pruned (F2). */
         final CommandSourceStack source;
         final double holdX;
+        final double holdY;
         final double holdZ;
+        final boolean held;
+        final boolean markSettledOnExit;
         volatile boolean cancelled;
 
-        RespawnHandoff(ServerLevel axis, CommandSourceStack source, double holdX, double holdZ) {
+        RespawnHandoff(
+                ServerLevel axis,
+                CommandSourceStack source,
+                double holdX,
+                double holdY,
+                double holdZ,
+                boolean held,
+                boolean markSettledOnExit) {
             this.axis = axis;
             this.source = source;
             this.holdX = holdX;
+            this.holdY = holdY;
             this.holdZ = holdZ;
+            this.held = held;
+            this.markSettledOnExit = markSettledOnExit;
         }
     }
 
@@ -140,61 +154,197 @@ public final class AxisRespawn {
 
     private AxisRespawn() {}
 
-    /** Clears any stale thread-local marker at {@code PlayerList.respawn} HEAD. */
-    public static void beginRespawn() {
+    /**
+     * Loads a player's Axis bed/anchor cubes synchronously before {@code PlayerList.respawn} removes the old
+     * player from the world, preventing mid-respawn task-queue pumping while {@code connection.player} is stale.
+     */
+    public static void prepareRespawnCubesSync(ServerPlayer player) {
+        MinecraftServer server = player.server;
+        if (!AxisWorlds.isAxis(server)) return;
+        BlockPos respawnPos = player.getRespawnPosition();
+        if (respawnPos == null) return;
+        ServerLevel respawnLevel = server.getLevel(player.getRespawnDimension());
+        if (respawnLevel != null && AxisWorlds.isAxisWorld(respawnLevel)) {
+            AxisReadiness.ensureLoadedSync(respawnLevel, respawnPos, 1);
+        }
+    }
+
+    /**
+     * Clears any stale thread-local marker and releases any active Axis hold/handoff on {@code oldPlayer}
+     * at {@code PlayerList.respawn} HEAD — BEFORE vanilla copies player data/tags to the replacement player.
+     */
+    public static void beginRespawn(@Nullable ServerPlayer oldPlayer) {
         DEFERRED_RESPAWN_XZ.remove();
+        if (oldPlayer != null) {
+            cancelHandoff(oldPlayer, true, false);
+        }
     }
 
     /**
      * Invoked at {@code PlayerList.respawn} RETURN: if this respawn took the holding path, hands the
-     * newly created player to the unchanged {@link CubicEvents#arriveWhenReady} and tracks the exact
-     * queued arrival for Y3/F2 cancellation.
+     * newly created player to the unchanged {@link CubicEvents#arriveWhenReady} under unified hold/handoff
+     * ownership. Otherwise marks the player settled in {@code axismundi:world}.
      */
     public static void finishDeferredRespawn(@Nullable ServerPlayer respawned) {
         int[] xz = DEFERRED_RESPAWN_XZ.get();
         DEFERRED_RESPAWN_XZ.remove();
-        if (xz == null || respawned == null || respawned.isRemoved()) {
+        if (respawned == null || respawned.isRemoved()) {
             return;
         }
         if (respawned.level() instanceof ServerLevel axis && AxisWorlds.isAxisWorld(axis)) {
-            queueHandoff(respawned, axis, xz[0], xz[1]);
+            if (xz != null) {
+                queueHandoff(respawned, axis, xz[0], xz[1], true, false);
+            } else {
+                AxisHold.markSettled(axis, respawned.getUUID());
+            }
         }
     }
 
     /**
-     * Queues the unchanged {@link CubicEvents#arriveWhenReady} for a respawn that waits at the sky hold, and starts
-     * the {@linkplain AxisHold safe wait} (no gravity, invulnerable) that lasts until the arrival completes or is cancelled.
+     * Unified hold/handoff queueing shared by first joins, mid-wait rejoins, and deferred respawns.
+     * Tracks the exact {@link CommandSourceStack} queued onto {@link CubicEvents#arriveWhenReady} so
+     * external teleports, portals ({@code changeDimension}), death, disconnect, or replacement cancel
+     * this exact arrival and release hold flags cleanly.
      */
-    private static void queueHandoff(ServerPlayer player, ServerLevel axis, int sx, int sz) {
-        AxisHold.begin(player);
+    static void queueHandoff(
+            ServerPlayer player,
+            ServerLevel axis,
+            int sx,
+            int sz,
+            boolean applyHold,
+            boolean markSettledOnExit) {
+        RespawnHandoff previous = ACTIVE_HANDOFFS.remove(player);
+        if (previous != null) {
+            previous.cancelled = true;
+            removeArrivalEntry(player, previous.source);
+        }
+        if (applyHold) {
+            AxisHold.begin(player);
+        } else {
+            AxisHold.release(player);
+        }
         CommandSourceStack source = player.createCommandSourceStack();
-        ACTIVE_HANDOFFS.put(player, new RespawnHandoff(axis, source, player.getX(), player.getZ()));
+        ACTIVE_HANDOFFS.put(player, new RespawnHandoff(
+                axis, source, player.getX(), player.getY(), player.getZ(), applyHold, markSettledOnExit));
         CubicEvents.arriveWhenReady(source, player, sx, sz, null);
     }
 
-    /** Marks any active Axis respawn handoff as cancelled on external teleports (including {@code teleportRelative}, F3). */
-    public static void onPlayerTeleported(ServerPlayer player) {
-        RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
+    private static void cancelHandoff(ServerPlayer player, boolean releaseHold, boolean markSettled) {
+        RespawnHandoff handoff = ACTIVE_HANDOFFS.remove(player);
         if (handoff != null) {
             handoff.cancelled = true;
+            removeArrivalEntry(player, handoff.source);
+            if (markSettled && handoff.markSettledOnExit) {
+                AxisHold.markSettled(handoff.axis, player.getUUID());
+            }
         }
+        if (releaseHold) {
+            AxisHold.release(player);
+        }
+    }
+
+    private static void removeArrivalEntry(ServerPlayer player, CommandSourceStack expectedSource) {
+        List<?> arrivals = CubicEventsAccessor.axismundi$arrivals();
+        if (arrivals == null || arrivals.isEmpty()) return;
+        for (int i = arrivals.size() - 1; i >= 0; i--) {
+            Object entry = arrivals.get(i);
+            if (extractArrivalPlayer(entry) == player && extractArrivalSource(entry) == expectedSource) {
+                arrivals.remove(i);
+            }
+        }
+    }
+
+    /** Cancels any active Axis handoff and releases hold flags on external teleports (including {@code teleportRelative}, F3). */
+    public static void onPlayerTeleported(ServerPlayer player) {
+        cancelHandoff(player, true, true);
     }
 
     /**
      * Hook for {@code ServerPlayer.teleportTo(ServerLevel, double, double, double, float, float)}:
      * exempts ONLY {@code CubicEvents.arrive}'s own landing teleport for this player in {@code level},
-     * cancelling the handoff on all other teleports (F3).
+     * cancelling the handoff and releasing hold flags on all other teleports (F3).
      */
     public static void onPlayerTeleportToLevel(ServerPlayer player, ServerLevel targetLevel) {
         RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
-        if (handoff == null) {
-            return;
-        }
-        if (IN_CUBIC_ARRIVE_LEVEL.get() == targetLevel && handoff.axis == targetLevel && !handoff.cancelled) {
+        if (handoff != null
+                && IN_CUBIC_ARRIVE_LEVEL.get() == targetLevel
+                && handoff.axis == targetLevel
+                && !handoff.cancelled) {
             // Exempt strictly the arrival's own landing teleport on its owning server thread.
             return;
         }
-        handoff.cancelled = true;
+        cancelHandoff(player, true, true);
+    }
+
+    /**
+     * Captures the active Axis handoff (if any) before {@code ServerPlayer.changeDimension} runs, so
+     * {@link #afterChangeDimension} can distinguish a pre-existing handoff (which must be cancelled) from a
+     * new handoff queued by {@code transition.postDimensionTransition()} (e.g. End exit portal deferred spawn).
+     */
+    @Nullable
+    public static Object beforeChangeDimension(ServerPlayer player) {
+        return ACTIVE_HANDOFFS.get(player);
+    }
+
+    /**
+     * Hook for {@code ServerPlayer.changeDimension} RETURN (including same-level vertical-only portals):
+     * cancels any pre-existing Axis handoff and releases hold flags, without cancelling a brand-new handoff
+     * queued by this transition's own {@code postDimensionTransition} (e.g. End exit portal).
+     */
+    public static void afterChangeDimension(ServerPlayer player, @Nullable Object handoffBefore) {
+        RespawnHandoff current = ACTIVE_HANDOFFS.get(player);
+        if (current != null && current != handoffBefore) {
+            return;
+        }
+        onPlayerChangedDimension(player);
+    }
+
+    /**
+     * Hook for {@code showEndCredits} and pre-existing handoffs after {@code ServerPlayer.changeDimension}:
+     * cancels any active Axis handoff and releases hold flags immediately.
+     */
+    public static void onPlayerChangedDimension(ServerPlayer player) {
+        RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
+        if (handoff != null
+                && IN_CUBIC_ARRIVE_LEVEL.get() == player.level()
+                && handoff.axis == player.level()
+                && !handoff.cancelled) {
+            return;
+        }
+        cancelHandoff(player, true, true);
+    }
+
+    /** Hook for committed player death: cancels any active Axis handoff and releases hold flags immediately. */
+    public static void onPlayerDied(ServerPlayer player) {
+        cancelHandoff(player, true, false);
+    }
+
+    /**
+     * Hook for {@code PlayerList.remove} HEAD (before vanilla saves player NBT): cancels the in-memory
+     * arrival and restores original entity flags onto the disconnecting player while preserving the
+     * resumable Axis hold record for next login.
+     */
+    public static void onPlayerDisconnected(ServerPlayer player) {
+        RespawnHandoff handoff = ACTIVE_HANDOFFS.remove(player);
+        if (handoff != null) {
+            handoff.cancelled = true;
+            removeArrivalEntry(player, handoff.source);
+        }
+        AxisHold.suspendForDisconnect(player);
+    }
+
+    /**
+     * Hook for {@code CubicEvents.arriveWhenReady} HEAD: when a newer arrival (different {@code source})
+     * replaces Axis's tracked arrival for {@code player}, drops our tracking and releases hold flags
+     * without disturbing the newer arrival.
+     */
+    public static void onArrivalReplacing(ServerPlayer player, CommandSourceStack incomingSource) {
+        RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
+        if (handoff != null && handoff.source != incomingSource) {
+            ACTIVE_HANDOFFS.remove(player, handoff);
+            handoff.cancelled = true;
+            AxisHold.release(player);
+        }
     }
 
     /** Called from {@link AxisWorlds#onCubicArrival} once {@code arriveWhenReady} completes normally. */
@@ -209,7 +359,7 @@ public final class AxisRespawn {
         }
     }
 
-    /** Test/diagnostic visibility: whether {@code player} has an uncancelled Axis respawn handoff active. */
+    /** Test/diagnostic visibility: whether {@code player} has an uncancelled Axis handoff active. */
     public static boolean hasActiveHandoff(ServerPlayer player) {
         RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
         return handoff != null && !isHandoffCancelled(player, handoff);
@@ -249,11 +399,11 @@ public final class AxisRespawn {
     }
 
     /**
-     * Invoked at {@code CubicEvents.arrive} HEAD on the owning server thread: removes an entry from
-     * Chunks3's {@code ARRIVALS} list ONLY when it is the exact arrival queued by Axis (matched by
+     * Belt-and-suspenders guard at {@code CubicEvents.arrive} HEAD: removes an entry from Chunks3's
+     * {@code ARRIVALS} list ONLY when it is the exact arrival queued by Axis (matched by
      * {@link CommandSourceStack} identity, F2) and the handoff was cancelled by death, removal/disconnect,
-     * level change, or teleport (Y3/F3). If a newer non-Axis arrival replaced ours for the same player,
-     * drops our stale marker without touching the newer arrival.
+     * level change, or movement/teleport (Y3/F3). If a newer non-Axis arrival replaced ours for the same
+     * player, drops our stale marker and releases hold flags without touching the newer arrival.
      */
     public static void pruneCancelledHandoffs(ServerLevel level, List<?> arrivals) {
         if (ACTIVE_HANDOFFS.isEmpty() || arrivals.isEmpty()) {
@@ -268,15 +418,19 @@ public final class AxisRespawn {
             if (handoff == null) continue;
             CommandSourceStack entrySource = extractArrivalSource(entry);
             if (entrySource != handoff.source) {
-                // F2: A newer non-Axis arrival replaced our entry; drop the stale marker and leave the newer arrival intact.
+                // F2: A newer non-Axis arrival replaced our entry; drop our marker and release our hold flags.
                 ACTIVE_HANDOFFS.remove(player, handoff);
+                AxisHold.release(player);
                 continue;
             }
             if (isHandoffCancelled(player, handoff)) {
                 arrivals.remove(i);
                 ACTIVE_HANDOFFS.remove(player, handoff);
-                // The wait is over without an arrival (teleported away, died, left): nothing may keep the hold flags.
-                AxisHold.release(player);
+                if (player.hasDisconnected()) {
+                    AxisHold.suspendForDisconnect(player);
+                } else {
+                    AxisHold.release(player);
+                }
             }
         }
     }
@@ -291,7 +445,10 @@ public final class AxisRespawn {
         }
         double dx = player.getX() - handoff.holdX;
         double dz = player.getZ() - handoff.holdZ;
-        return (dx * dx + dz * dz) > 4.0;
+        if ((dx * dx + dz * dz) > 4.0) {
+            return true;
+        }
+        return handoff.held && Math.abs(player.getY() - handoff.holdY) > 4.0;
     }
 
     @Nullable
@@ -440,7 +597,7 @@ public final class AxisRespawn {
         DimensionTransition.PostDimensionTransition wrapped = postTransition.then(entity -> {
             if (entity instanceof ServerPlayer sp && sp.level() instanceof ServerLevel sl && AxisWorlds.isAxisWorld(sl)) {
                 DEFERRED_RESPAWN_XZ.remove();
-                queueHandoff(sp, sl, sx, sz);
+                queueHandoff(sp, sl, sx, sz, true, false);
             }
         });
         return new DimensionTransition(axis, holdPos, Vec3.ZERO, yaw, 0.0F, missingRespawnBlock, wrapped);

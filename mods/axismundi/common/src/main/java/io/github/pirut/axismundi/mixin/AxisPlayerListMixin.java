@@ -99,6 +99,13 @@ abstract class AxisPlayerListMixin {
         }
     }
 
+    @Inject(method = "remove", at = @At("HEAD"))
+    private void axismundi$onPlayerDisconnected(ServerPlayer player, CallbackInfo ci) {
+        if (AxisWorlds.isAxis(this.server)) {
+            AxisRespawn.onPlayerDisconnected(player);
+        }
+    }
+
     @Inject(method = "respawn", at = @At("HEAD"))
     private void axismundi$beginRespawn(
             ServerPlayer oldPlayer,
@@ -106,7 +113,7 @@ abstract class AxisPlayerListMixin {
             Entity.RemovalReason reason,
             CallbackInfoReturnable<ServerPlayer> cir) {
         if (AxisWorlds.isAxis(this.server)) {
-            AxisRespawn.beginRespawn();
+            AxisRespawn.beginRespawn(oldPlayer);
         }
     }
 

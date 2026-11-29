@@ -8,6 +8,7 @@
     "ChunkMapInvoker",
     "AxisChunkMapMixin",
     "AxisCubicEventsMixin",
+    "CubicEventsAccessor",
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
     "AxisServerPlayerMixin",

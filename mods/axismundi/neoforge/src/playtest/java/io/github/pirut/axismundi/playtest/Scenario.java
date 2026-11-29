@@ -415,11 +415,15 @@ final class Scenario extends Harness implements Runnable {
         UUID before = server(() -> player().getUUID());
         int deathsBefore = server(() -> player().getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)));
         cmd("kill @s");
-        long t = waitFor("respawn", 60_000, () -> server(() -> player().isAlive()
-                && player().getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)) > deathsBefore)
-                && client(() -> mc.player != null && mc.player.isAlive() && mc.screen == null));
+        long t = waitFor("respawn", 60_000, () -> server(() -> {
+            ServerPlayer p = srv().getPlayerList().getPlayer(before);
+            return p != null && p.isAlive()
+                    && p.getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)) > deathsBefore;
+        }) && client(() -> mc.player != null && mc.player.isAlive() && mc.screen == null));
+        server(() -> verifySingleLivePlayer(before));
         clientRun(() -> { if (mc.screen != null) mc.setScreen(null); });
         waitFor("respawned player on the ground", 30_000, () -> client(() -> mc.player != null && mc.player.onGround()));
+        server(() -> verifySingleLivePlayer(before));
         Map<String, Object> m = respawnFacts();
         m.put("respawnMs", t);
         m.put("sameUuid", before.equals(server(() -> player().getUUID())));
@@ -1591,6 +1595,7 @@ final class Scenario extends Harness implements Runnable {
             c.status(Report.INCONCLUSIVE, "no active exit portal to jump into");
             return;
         }
+        UUID before = server(() -> player().getUUID());
         server(() -> { player().setPortalCooldown(0); return null; });
         enter(portal.getX() + 0.5, portal.getY() + 0.2, portal.getZ() + 0.5);
         long credits = waitFor("the credits", 60_000, () -> client(() -> mc.screen instanceof WinScreen));
@@ -1600,7 +1605,11 @@ final class Scenario extends Harness implements Runnable {
             shot(c, "3.8-credits", false);
             clientRun(() -> { if (mc.screen instanceof WinScreen w) w.onClose(); });
         }
-        long back = waitFor("respawn after the credits", 120_000, () -> inWorld() && server(() -> player().getY() < AxisBands.END_MIN_Y && player().isAlive()));
+        long back = waitFor("respawn after the credits", 120_000, () -> inWorld() && server(() -> {
+            ServerPlayer p = srv().getPlayerList().getPlayer(before);
+            return p != null && p.getY() < AxisBands.END_MIN_Y && p.isAlive();
+        }));
+        server(() -> verifySingleLivePlayer(before));
         waitFor("on the ground after the credits", 30_000, () -> client(() -> mc.player.onGround()));
         Map<String, Object> m = respawnFacts();
         m.forEach(c::put);

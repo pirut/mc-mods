@@ -3,9 +3,11 @@ package io.github.pirut.axismundi;
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceLayerExtractor;
 import java.util.concurrent.TimeUnit;
-import io.github.pirut.chunks3.CubicEvents;
+import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -194,6 +196,12 @@ public final class AxisWorlds {
     /** Y of the sky hold: just above the Overworld band, where the source terrain ends at {@code 319}. */
     public static final int SKY_HOLD_Y = AxisBands.UPPER_TRANSITION_MIN_Y + 2;
 
+    /** Guaranteed-clear fallback Y strictly above {@link CubeWorld#MAX_Y}, where blocks cannot exist. */
+    public static final int SAFE_CEILING_HOLD_Y = CubeWorld.MAX_Y + 2;
+
+    /** Vertical scan span in {@link AxisBands.Band#ABOVE_WORLD} before using {@link #SAFE_CEILING_HOLD_Y}. */
+    private static final int ABOVE_WORLD_SCAN_HEIGHT = 64;
+
     /** Where a waiting player is put, and whether that spot is the airborne {@linkplain AxisHold safe wait}. */
     record Hold(Vec3 pos, boolean sky) {}
 
@@ -214,26 +222,109 @@ public final class AxisWorlds {
     }
 
     /**
-     * The sky hold above block column {@code (sx, sz)}: {@link #SKY_HOLD_Y}, above the whole Overworld band
-     * and under the first end-stone islet of the upper transition (which starts at {@code 336}), so nothing is
-     * generated there. If the cubes there are already loaded and something built obstructs the spot, it steps
-     * up past the obstruction, so the hold never suffocates inside blocks.
+     * Computes a verified-clear sky hold above block column {@code (sx, sz)}.
+     *
+     * <p>Every candidate Y is checked against loaded <em>Axis</em> cubes (loading non-source Axis cubes on demand
+     * so saved player builds in unloaded cubes are always detected, while never touching the hidden Overworld,
+     * Nether, or End source levels). Starts at {@link #SKY_HOLD_Y} ({@code 322}) in {@code UPPER_TRANSITION},
+     * continues into {@code ABOVE_WORLD} if needed, and falls back to {@link #SAFE_CEILING_HOLD_Y} above
+     * {@link CubeWorld#MAX_Y} where blocks cannot exist, so a player is never placed in an unchecked cube or
+     * inside a saved build.
      */
     static Vec3 skyHoldPosition(ServerLevel axis, int sx, int sz) {
-        int y = SKY_HOLD_Y;
-        if (CubicLevel.of(axis) instanceof ServerCubeWorld cubes) {
-            int maxHoldY = AxisBands.UPPER_TRANSITION_MAX_Y - 3;
-            while (y < maxHoldY && cubes.isLoaded(new BlockPos(sx, y, sz))
-                    && !AxisRespawn.isPlayerBoxClear(cubes, sx + 0.5, y, sz + 0.5)) {
-                y++;
-            }
+        if (!(CubicLevel.of(axis) instanceof ServerCubeWorld cubes)) {
+            return new Vec3(sx + 0.5, SKY_HOLD_Y, sz + 0.5);
         }
-        return new Vec3(sx + 0.5, y, sz + 0.5);
+        // 1. Scan Upper Transition [322 .. 636]: minBy-1 >= 321 (cube 20) and maxBy+1 <= 638 (cube 39),
+        //    staying strictly inside UPPER_TRANSITION (zero source chunk loads).
+        Vec3 inUpper = findVerifiedSkyHold(cubes, sx, sz, SKY_HOLD_Y, AxisBands.UPPER_TRANSITION_MAX_Y - 3);
+        if (inUpper != null) {
+            return inUpper;
+        }
+        // 2. Skip End (cubes 40..55, never touch source End) and scan ABOVE_WORLD [897 .. 961]:
+        //    minBy-1 >= 896 (cube 56, pure air unless saved on disk, zero source chunk loads).
+        int aboveMinY = AxisBands.END_MAX_Y + 2;
+        int aboveMaxY = Math.min(CubeWorld.MAX_Y - 3, aboveMinY + ABOVE_WORLD_SCAN_HEIGHT);
+        Vec3 inAbove = findVerifiedSkyHold(cubes, sx, sz, aboveMinY, aboveMaxY);
+        if (inAbove != null) {
+            return inAbove;
+        }
+        // 3. Guaranteed-clear fallback strictly above CubeWorld.MAX_Y where blocks cannot exist.
+        return new Vec3(sx + 0.5, SAFE_CEILING_HOLD_Y, sz + 0.5);
     }
 
-    /** Whether a joining player still needs a safe wait and an arrival: new, never arrived, or left mid-wait. */
-    private static boolean needsHold(ServerPlayer player, boolean firstLogin) {
-        return firstLogin || !player.getTags().contains(ARRIVED_TAG) || AxisHold.isHeld(player);
+    @Nullable
+    private static Vec3 findVerifiedSkyHold(ServerCubeWorld cubes, int sx, int sz, int minY, int maxY) {
+        int minCx = (sx - 1) >> 4;
+        int maxCx = (sx + 1) >> 4;
+        int minCz = (sz - 1) >> 4;
+        int maxCz = (sz + 1) >> 4;
+        int prevMinCy = Integer.MIN_VALUE;
+        int prevMaxCy = Integer.MIN_VALUE;
+
+        for (int y = minY; y <= maxY; y++) {
+            int minCy = (y - 1) >> 4;
+            int maxCy = (y + 2) >> 4;
+            if (minCy != prevMinCy || maxCy != prevMaxCy) {
+                if (!ensureNonSourceAxisCubesLoaded(cubes, minCx, maxCx, minCy, maxCy, minCz, maxCz)) {
+                    return null;
+                }
+                prevMinCy = minCy;
+                prevMaxCy = maxCy;
+            }
+            if (AxisRespawn.isPlayerBoxClear(cubes, sx + 0.5, y, sz + 0.5)) {
+                return new Vec3(sx + 0.5, y, sz + 0.5);
+            }
+        }
+        return null;
+    }
+
+    private static boolean ensureNonSourceAxisCubesLoaded(
+            ServerCubeWorld cubes, int minCx, int maxCx, int minCy, int maxCy, int minCz, int maxCz) {
+        LongArrayList missing = null;
+        for (int cy = minCy; cy <= maxCy; cy++) {
+            if (AxisBands.ofCubeY(cy).isSourceLayer()) {
+                return false;
+            }
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                for (int cx = minCx; cx <= maxCx; cx++) {
+                    long key = CubeKey.pack(cx, cy, cz);
+                    if (cubes.cube(key) == null) {
+                        if (missing == null) missing = new LongArrayList(8);
+                        missing.add(key);
+                    }
+                }
+            }
+        }
+        if (missing != null && !cubes.loadAllNow(missing.toLongArray())) {
+            return false;
+        }
+        for (int cy = minCy; cy <= maxCy; cy++) {
+            for (int cz = minCz; cz <= maxCz; cz++) {
+                for (int cx = minCx; cx <= maxCx; cx++) {
+                    if (cubes.cube(CubeKey.pack(cx, cy, cz)) == null) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean hasSettled(ServerLevel axis, ServerPlayer player) {
+        return player.getTags().contains(ARRIVED_TAG) || AxisHold.isSettled(axis, player.getUUID());
+    }
+
+    /** Whether a joining player still needs a safe wait and an arrival: new, never settled, or left mid-wait. */
+    private static boolean needsHold(ServerLevel axis, ServerPlayer player, boolean firstLogin) {
+        return firstLogin || !hasSettled(axis, player) || AxisHold.isHeld(player);
+    }
+
+    static void markArrived(ServerPlayer player) {
+        if (player.level() instanceof ServerLevel axis && isAxisWorld(axis)) {
+            AxisHold.markSettled(axis, player.getUUID());
+            player.addTag(ARRIVED_TAG);
+        }
     }
 
     /**
@@ -245,9 +336,9 @@ public final class AxisWorlds {
     public static void prepareHoldingPosition(ServerPlayer player, boolean firstLogin) {
         MinecraftServer server = player.getServer();
         if (!isAxis(server)) return;
-        if (needsHold(player, firstLogin)) {
-            ServerLevel axis = world(server);
-            if (axis == null) return;
+        ServerLevel axis = world(server);
+        if (axis == null) return;
+        if (needsHold(axis, player, firstLogin)) {
             Hold hold = computeHold(axis);
             player.moveTo(hold.pos().x, hold.pos().y, hold.pos().z, player.getYRot(), 0.0F);
             applyHold(player, hold);
@@ -265,15 +356,15 @@ public final class AxisWorlds {
 
     /**
      * Invoked at the end of {@code PlayerList.placeNewPlayer} when the server is running an Axis Mundi world.
-     * First-time players are already positioned at their hold in {@code axismundi:world} and are
-     * queued onto {@link CubicEvents#arriveWhenReady} to land on solid Overworld-band ground.
+     * First-time and mid-wait rejoining players are already positioned at their hold in {@code axismundi:world}
+     * and enter the same unified handoff/arrival tracking as deferred respawns.
      */
     public static void onPlayerJoined(ServerPlayer player, boolean firstLogin) {
         MinecraftServer server = player.getServer();
         if (!isAxis(server)) return;
-        if (needsHold(player, firstLogin)) {
-            ServerLevel axis = world(server);
-            if (axis == null) return;
+        ServerLevel axis = world(server);
+        if (axis == null) return;
+        if (needsHold(axis, player, firstLogin)) {
             BlockPos spawn = axis.getSharedSpawnPos();
             Hold hold = computeHold(axis);
             Vec3 pos = hold.pos();
@@ -286,7 +377,7 @@ public final class AxisWorlds {
                 }
             }
             applyHold(player, hold);
-            CubicEvents.arriveWhenReady(player.createCommandSourceStack(), player, spawn.getX(), spawn.getZ(), null);
+            AxisRespawn.queueHandoff(player, axis, spawn.getX(), spawn.getZ(), hold.sky(), true);
         }
     }
 
@@ -447,11 +538,12 @@ public final class AxisWorlds {
 
     /** Callback from {@link Cubic#onArrival} when {@code arriveWhenReady} lands a player. */
     static void onCubicArrival(ServerPlayer player) {
+        if (!isAxisWorld(player.level())) {
+            return;
+        }
         AxisRespawn.onCubicArrival(player);
         AxisHold.release(player);
-        if (isAxisWorld(player.level())) {
-            player.addTag(ARRIVED_TAG);
-        }
+        markArrived(player);
     }
 
     /** Flushes all dirty/edited cubic saves synchronously to disk BEFORE any shutdown drain (X1). */
