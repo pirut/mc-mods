@@ -67,5 +67,10 @@
   "chunks3.configuration.farSmooth.cubic_worlds": "Cubic worlds",
   "chunks3.configuration.farSmooth.on": "On",
   "chunks3.configuration.farSmooth.off": "Off",
-  "chunks3.sodium.smooth": "Smooth ground"
+  "chunks3.sodium.smooth": "Smooth ground",
+  "chunks3.configuration.zoomCubes": "Real-cube zoom patch",
+  "chunks3.configuration.zoomCubes.tooltip": "Draws real block models in a bounded patch around the crosshair when zoomed in on distant terrain (without a shader pack), instead of coarse far voxels. Works in singleplayer and multiplayer when supported by the server. Restart the game to apply.",
+  "chunks3.configuration.zoomPatchRadius": "Zoom patch radius",
+  "chunks3.configuration.zoomPatchRadius.tooltip": "How wide a patch of real blocks is drawn around the crosshair when zoomed in (16 to 64 blocks; clamped by the server's ceiling). Changes at once.",
+  "chunks3.sodium.zoomPatchRadius": "Zoom patch radius"
 }

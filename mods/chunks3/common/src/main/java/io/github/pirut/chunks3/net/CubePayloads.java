@@ -171,6 +171,210 @@ public final class CubePayloads {
         @Override public Type<FarScale> type() { return TYPE; }
     }
 
+
+    // Optional zoom patch payloads (registered on optional channels; FarScale and VERSION stay byte-identical) -----
+
+    /**
+     * Server zoom capabilities, sent on join, dimension change, or config change only when the client
+     * advertises the optional zoom channel. Clients must not send {@link ZoomAim} until enabled here.
+     */
+    public record ZoomCaps(boolean enabled, boolean offThreadSupported, int maxPatchRadius, int maxTileHeight, int revision) implements CustomPacketPayload {
+        public static final Type<ZoomCaps> TYPE = new Type<>(id("zoom_caps"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ZoomCaps> CODEC = StreamCodec.of((buf, p) -> {
+            buf.writeBoolean(p.enabled);
+            buf.writeBoolean(p.offThreadSupported);
+            buf.writeVarInt(p.maxPatchRadius);
+            buf.writeVarInt(p.maxTileHeight);
+            buf.writeVarInt(p.revision);
+        }, buf -> new ZoomCaps(
+                buf.readBoolean(),
+                buf.readBoolean(),
+                Math.clamp(buf.readVarInt(), 0, 128),
+                Math.clamp(buf.readVarInt(), 1, 32),
+                buf.readVarInt()));
+        @Override public Type<ZoomCaps> type() { return TYPE; }
+    }
+
+    /**
+     * Client's current zoom aim only — never arbitrary tile coordinates. When {@code active} is false,
+     * tells the server that zoom ended so it cancels any pending snapshot jobs for the player.
+     */
+    public record ZoomAim(boolean active, double eyeX, double eyeY, double eyeZ,
+                          double lookX, double lookY, double lookZ,
+                          float fovFactor, int requestedRadius, float curvature,
+                          double nearReach, int sequence) implements CustomPacketPayload {
+        public static final Type<ZoomAim> TYPE = new Type<>(id("zoom_aim"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ZoomAim> CODEC = StreamCodec.of((buf, p) -> {
+            buf.writeBoolean(p.active);
+            buf.writeVarInt(p.sequence);
+            if (p.active) {
+                buf.writeDouble(p.eyeX); buf.writeDouble(p.eyeY); buf.writeDouble(p.eyeZ);
+                buf.writeDouble(p.lookX); buf.writeDouble(p.lookY); buf.writeDouble(p.lookZ);
+                buf.writeFloat(p.fovFactor);
+                buf.writeVarInt(p.requestedRadius);
+                buf.writeFloat(p.curvature);
+                buf.writeDouble(p.nearReach);
+            }
+        }, buf -> {
+            boolean active = buf.readBoolean();
+            int seq = buf.readVarInt();
+            if (!active) return clear(seq);
+            return new ZoomAim(true,
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    buf.readFloat(), buf.readVarInt(), buf.readFloat(), buf.readDouble(), seq);
+        });
+
+        public static ZoomAim clear(int sequence) {
+            return new ZoomAim(false, 0, 0, 0, 0, 0, 1, 1.0f, 0, 0.0f, 0, sequence);
+        }
+
+        @Override public Type<ZoomAim> type() { return TYPE; }
+    }
+
+    /**
+     * Server-authoritative zoom patch plan resolved from a validated {@link ZoomAim}: the ray hit point,
+     * effective clamped radius, and spiral-ordered tile column keys ({@link io.github.pirut.chunks3.CubeKey#column}).
+     */
+    public record ZoomPlan(int sequence, int capsRevision, boolean hit, double hitX, double hitY, double hitZ,
+                           int effectiveRadius, long[] keys) implements CustomPacketPayload {
+        public static final int MAX_KEYS = 256;
+        private static final long[] EMPTY = new long[0];
+        public static final Type<ZoomPlan> TYPE = new Type<>(id("zoom_plan"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ZoomPlan> CODEC = StreamCodec.of((buf, p) -> {
+            buf.writeVarInt(p.sequence);
+            buf.writeVarInt(p.capsRevision);
+            buf.writeBoolean(p.hit);
+            if (p.hit) {
+                buf.writeDouble(p.hitX); buf.writeDouble(p.hitY); buf.writeDouble(p.hitZ);
+                buf.writeVarInt(p.effectiveRadius);
+                buf.writeLongArray(p.keys);
+            }
+        }, buf -> {
+            int seq = buf.readVarInt(), capsRev = buf.readVarInt();
+            boolean hit = buf.readBoolean();
+            if (!hit) return empty(seq, capsRev);
+            return new ZoomPlan(seq, capsRev, true,
+                    buf.readDouble(), buf.readDouble(), buf.readDouble(),
+                    Math.clamp(buf.readVarInt(), 0, 128),
+                    buf.readLongArray(null, MAX_KEYS));
+        });
+
+        public static ZoomPlan empty(int sequence, int capsRevision) {
+            return new ZoomPlan(sequence, capsRevision, false, 0, 0, 0, 0, EMPTY);
+        }
+
+        /** Rough size on the wire, for pacing. */
+        public int size() { return hit ? 40 + keys.length * 8 : 16; }
+
+        @Override public Type<ZoomPlan> type() { return TYPE; }
+    }
+
+    /**
+     * One server-selected zoom patch tile: anti-xray-filtered served and lateral halo sections for
+     * {@code [minY, maxY]} (never carrying block-entity NBT), reduced outside-range halo sections at
+     * {@code maxY + 1} ({@code topHalo}) and {@code minY - 1} ({@code bottomHalo}) carrying opacity and
+     * block light only, authoritative 3x3 column sky tops, and a monotonic tile revision.
+     */
+    public record ZoomTile(int cx, int cz, int minY, int maxY, long revision, byte status,
+                           List<byte[]> sections, List<byte[]> topHalo, List<byte[]> bottomHalo,
+                           int[][] tops, int hidden) implements CustomPacketPayload {
+        public static final byte STATUS_READY = 0;
+        public static final byte STATUS_TALL = 1;
+        public static final byte STATUS_INVALIDATED = 2;
+        public static final byte STATUS_FAILED = 3;
+        public static final int MAX_HEIGHT = 32;
+        private static final int MAX_SECTION_BYTES = 256 * 1024;
+        private static final int MAX_REDUCED_HALO_BYTES = 8192;
+        private static final List<byte[]> NO_BYTES = List.of();
+        private static final int[][] NO_TOPS = new int[0][];
+
+        public static final Type<ZoomTile> TYPE = new Type<>(id("zoom_tile"));
+        public static final StreamCodec<RegistryFriendlyByteBuf, ZoomTile> CODEC = StreamCodec.of((buf, p) -> {
+            buf.writeVarInt(p.cx);
+            buf.writeVarInt(p.cz);
+            buf.writeVarInt(p.minY);
+            buf.writeVarInt(p.maxY);
+            buf.writeVarLong(p.revision);
+            buf.writeByte(p.status);
+            if (p.status == STATUS_READY) {
+                buf.writeVarInt(p.sections.size());
+                for (byte[] section : p.sections) buf.writeByteArray(section);
+                buf.writeVarInt(p.topHalo.size());
+                for (byte[] halo : p.topHalo) buf.writeByteArray(halo);
+                buf.writeVarInt(p.bottomHalo.size());
+                for (byte[] halo : p.bottomHalo) buf.writeByteArray(halo);
+                for (int c = 0; c < 9; c++) writeTops(buf, p.tops[c]);
+                buf.writeVarInt(p.hidden);
+            }
+        }, buf -> {
+            int cx = buf.readVarInt(), cz = buf.readVarInt();
+            int minY = buf.readVarInt(), maxY = buf.readVarInt();
+            long revision = buf.readVarLong();
+            byte status = buf.readByte();
+            if (status != STATUS_READY) return new ZoomTile(cx, cz, minY, maxY, revision, status, NO_BYTES, NO_BYTES, NO_BYTES, NO_TOPS, 0);
+            int height = maxY - minY + 1;
+            if (height < 1 || height > MAX_HEIGHT) throw new IllegalArgumentException("ZoomTile height out of bounds: " + height);
+            int sectionCount = buf.readVarInt();
+            if (sectionCount != height * 9) throw new IllegalArgumentException("ZoomTile section count mismatch: " + sectionCount + " != " + (height * 9));
+            List<byte[]> sections = new ArrayList<>(sectionCount);
+            for (int i = 0; i < sectionCount; i++) sections.add(buf.readByteArray(MAX_SECTION_BYTES));
+            int topCount = buf.readVarInt();
+            if (topCount != 0 && topCount != 9) throw new IllegalArgumentException("ZoomTile topHalo count: " + topCount);
+            List<byte[]> topHalo = new ArrayList<>(topCount);
+            for (int i = 0; i < topCount; i++) topHalo.add(buf.readByteArray(MAX_REDUCED_HALO_BYTES));
+            int bottomCount = buf.readVarInt();
+            if (bottomCount != 0 && bottomCount != 9) throw new IllegalArgumentException("ZoomTile bottomHalo count: " + bottomCount);
+            List<byte[]> bottomHalo = new ArrayList<>(bottomCount);
+            for (int i = 0; i < bottomCount; i++) bottomHalo.add(buf.readByteArray(MAX_REDUCED_HALO_BYTES));
+            int[][] tops = new int[9][];
+            for (int c = 0; c < 9; c++) tops[c] = readTops(buf);
+            int hidden = buf.readVarInt();
+            return new ZoomTile(cx, cz, minY, maxY, revision, status, sections, topHalo, bottomHalo, tops, hidden);
+        });
+
+        public static ZoomTile statusOnly(int cx, int cz, int minY, int maxY, long revision, byte status) {
+            return new ZoomTile(cx, cz, minY, maxY, revision, status, NO_BYTES, NO_BYTES, NO_BYTES, NO_TOPS, 0);
+        }
+
+        private static void writeTops(RegistryFriendlyByteBuf buf, int[] column) {
+            int prev = column[0];
+            buf.writeVarInt(zigzagEncode(prev));
+            for (int i = 1; i < 256; i++) {
+                int v = column[i];
+                buf.writeVarInt(zigzagEncode(v - prev));
+                prev = v;
+            }
+        }
+
+        private static int[] readTops(RegistryFriendlyByteBuf buf) {
+            int[] column = new int[256];
+            int prev = zigzagDecode(buf.readVarInt());
+            column[0] = prev;
+            for (int i = 1; i < 256; i++) {
+                prev += zigzagDecode(buf.readVarInt());
+                column[i] = prev;
+            }
+            return column;
+        }
+
+        private static int zigzagEncode(int v) { return (v << 1) ^ (v >> 31); }
+        private static int zigzagDecode(int v) { return (v >>> 1) ^ -(v & 1); }
+
+        /** Rough size on the wire, for server pacing and byte caps. */
+        public int size() {
+            int bytes = 32;
+            if (status != STATUS_READY) return bytes;
+            for (byte[] s : sections) bytes += 4 + s.length;
+            for (byte[] h : topHalo) bytes += 2 + h.length;
+            for (byte[] h : bottomHalo) bytes += 2 + h.length;
+            bytes += 9 * 320; // delta-varint 3x3 column tops estimate
+            return bytes;
+        }
+
+        @Override public Type<ZoomTile> type() { return TYPE; }
+    }
+
     /** Version of this group of payloads; NeoForge refuses a connection whose two sides differ. */
     public static final String VERSION = "cubic-3";
 
@@ -186,6 +390,13 @@ public final class CubePayloads {
         });
         registrar.toServer(FarPreviewRequest.TYPE, FarPreviewRequest.CODEC, (p, player) -> {
             if (CubicLevel.of(player.serverLevel()) instanceof ServerCubeWorld world) world.far().requestPreviews(player, p.keys());
+        });
+        // Optional zoom patch channels: clients or servers without them connect normally and stay LOD.
+        registrar.optionalToClient(ZoomCaps.TYPE, ZoomCaps.CODEC, p -> { if (Loader.INSTANCE.isClient()) CubicClientReceiver.zoomCaps(p); });
+        registrar.optionalToClient(ZoomPlan.TYPE, ZoomPlan.CODEC, p -> { if (Loader.INSTANCE.isClient()) CubicClientReceiver.zoomPlan(p); });
+        registrar.optionalToClient(ZoomTile.TYPE, ZoomTile.CODEC, p -> { if (Loader.INSTANCE.isClient()) CubicClientReceiver.zoomTile(p); });
+        registrar.optionalToServer(ZoomAim.TYPE, ZoomAim.CODEC, (p, player) -> {
+            if (CubicLevel.of(player.serverLevel()) instanceof ServerCubeWorld world) world.zoom().handleAim(player, p);
         });
     }
 }

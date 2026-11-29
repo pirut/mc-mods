@@ -683,8 +683,8 @@ final class Scenario extends Harness implements Runnable {
             c.status(SKIPPED, "this build has no ZoomPatch class (PR #60's zoom cubes are not in it)");
             return;
         }
-        if (!Boolean.getBoolean("chunks3.zoom.cubes")) {
-            c.status(SKIPPED, "-Dchunks3.zoom.cubes=true was not passed");
+        if ("false".equalsIgnoreCase(System.getProperty("chunks3.zoom.cubes"))) {
+            c.status(SKIPPED, "-Dchunks3.zoom.cubes=false disabled zoom cubes");
             return;
         }
         if (!Files.isRegularFile(state)) {

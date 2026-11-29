@@ -4,6 +4,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
 import net.minecraft.util.thread.BlockableEventLoop;
 
 /**
@@ -29,15 +30,31 @@ final class ServerTasks implements Executor {
         wake.run();
     }
 
-    /** Server thread. Runs every queued task; true when any ran. */
+    /** Server thread. Runs every queued task (used on shutdown); true when any ran. */
     boolean drain() {
+        return drain(Long.MAX_VALUE, System::nanoTime);
+    }
+
+    /** Server thread. Runs queued tasks within {@code budgetNanos} (always at least one); re-wakes if more remain. */
+    boolean drain(long budgetNanos) {
+        return drain(budgetNanos, System::nanoTime);
+    }
+
+    /** Server thread. Runs queued tasks within {@code budgetNanos} measured by {@code clock} (always at least one). */
+    boolean drain(long budgetNanos, LongSupplier clock) {
+        long start = clock.getAsLong();
         boolean ran = false;
-        for (Runnable task; (task = poll()) != null; ) {
+        while (true) {
+            Runnable task = poll();
+            if (task == null) return ran;
             ran = true;
             try { task.run(); }
             catch (RuntimeException failure) { Cubic.LOGGER.error("A cube generator's server task failed", failure); }
+            if (budgetNanos < Long.MAX_VALUE && clock.getAsLong() - start >= budgetNanos) {
+                if (hasMore()) wake.run();
+                return true;
+            }
         }
-        return ran;
     }
 
     /** Any thread. Takes no more tasks; those already queued still run at the next {@link #drain}. */
@@ -47,7 +64,11 @@ final class ServerTasks implements Executor {
 
     boolean isClosed() { synchronized (queue) { return closed; } }
 
+    int queued() { synchronized (queue) { return queue.size(); } }
+
     private Runnable poll() { synchronized (queue) { return queue.poll(); } }
+
+    private boolean hasMore() { synchronized (queue) { return !queue.isEmpty() && !closed; } }
 
     /**
      * The server thread waiting until {@code done}, or until {@code stop} (the server asked to stop). Meanwhile it runs

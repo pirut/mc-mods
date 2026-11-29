@@ -262,4 +262,28 @@ class ZoomTileStoreTest {
         assertFalse(store.sourced(onlyTall.get(0).column(), onlyTall.get(0).revision(), ZoomTileData.Status.TALL, 0, -1, false, 1));
         assertFalse(store.wholeReady());
     }
+
+    @Test void serverDrivenTileRefreshesFlickerFreeOnHigherRevision() {
+        ZoomTileStore<String> store = store(1 << 20, 4, 12);
+        long col = CubeKey.column(10, 20);
+        store.wantServerDriven(new LongArrayList(new long[] {col}), 1);
+
+        // Revision 1 arrives and activates.
+        long local1 = store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 4, false, 1);
+        assertTrue(local1 > 0);
+        assertTrue(store.meshed(col, local1, 4, "rev1", 100, 1));
+        assertEquals(1, store.active().size());
+        assertEquals("rev1", store.active().get(0).live.meshes.get(0));
+
+        // Duplicate revision 1 is ignored.
+        assertEquals(0L, store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 4, false, 2));
+
+        // Live edit pushes revision 2: rev 1 stays drawn while rev 2 builds, then swaps atomically.
+        long local2 = store.acceptServerTile(col, 2L, ZoomTileData.Status.READY, 4, 4, false, 3);
+        assertTrue(local2 > local1);
+        assertEquals("rev1", store.active().get(0).live.meshes.get(0), "old revision draws flicker-free during rebuild");
+        assertTrue(store.meshed(col, local2, 4, "rev2", 100, 4));
+        assertEquals("rev2", store.active().get(0).live.meshes.get(0));
+        assertTrue(freed.contains("rev1"), "superseded mesh freed after swap");
+    }
 }

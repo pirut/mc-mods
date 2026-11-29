@@ -301,7 +301,8 @@ def main():
     wanted = {s for s in scenarios.split(",") if s}
     zoom_cubes = os.environ.get("C3_PLAYTEST_ZOOM_CUBES", "auto").strip().lower()
 
-    launches = [launch("main", out, BASE_JVM, scenarios, zoom_cubes, budget_min=22, wall_min=30)]
+    main_jvm = BASE_JVM + (" -Dchunks3.zoom.cubes=false" if zoom_cubes == "off" else "")
+    launches = [launch("main", out, main_jvm, scenarios, zoom_cubes, budget_min=22, wall_min=30)]
     main_report = read_report(out / "report-main.json")
     skipped_cubes = None
     if zoom_cubes == "off" or (zoom_cubes == "auto" and "zoomcubes" not in wanted):

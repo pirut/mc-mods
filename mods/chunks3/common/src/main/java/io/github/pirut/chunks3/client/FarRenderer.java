@@ -970,7 +970,7 @@ public final class FarRenderer {
         lookZ = Math.cos(yaw);
         int bx = player.getBlockX(), bz = player.getBlockZ();
         zoom(player);
-        if (patch != null) patch.tick(zoomView == null ? null : aim(player), player.getEyePosition(), FarLod.nearReach());
+        if (patch != null) patch.tick(zoomView != null, player.getEyePosition(), player.getLookAngle(), zoomFovFactor, curvature, FarLod.nearReach());
         submitDue(bx, bz);
         if (ticks % PLAN_TICKS == 0 || planNow || zoomPlans.due(ticks)) {
             planNow = false;
@@ -997,6 +997,7 @@ public final class FarRenderer {
         // The view as the game draws it may be tipped by walking (view bobbing), and ground is drawn lower under the Earth's curve.
         // Counted a client tick at a time, as this runs, and held for a second after the bob dies away, so a jump does not change the view twice.
         bobHold = FarZoom.bobHold(Minecraft.getInstance().options.bobView().get(), player.bob, player.oBob, bobHold);
+        zoomFovFactor = normal > 0 ? (float) Math.clamp(focal / normal, 1.0, 100.0) : 1.0f;
         zoomView = ZOOM ? FarZoom.at(focal / normal, spread * focal / normal, aspect, bobHold > 0, cullCurvature, eye.x, eye.y, eye.z, height,
                 player.getYRot(), player.getXRot(), zoomView) : null;
         // A view that zooms in is planned for at once, not at the next half second: what it looks at is asked for first.
@@ -3093,6 +3094,8 @@ public final class FarRenderer {
 
     /** Whether the zoom patch drew in this frame's far pass, so far water leaves its tiles' water to it. */
     private boolean patchDraws;
+    /** Latest zoomed FOV scale (normal / focal, <= 1 when zoomed) for server aim validation. */
+    private float zoomFovFactor = 1.0f;
 
     /**
      * Whether the zoom patch draws this frame (see {@link ZoomMask#gate}), uploading its meshes first; otherwise it is
@@ -3109,6 +3112,11 @@ public final class FarRenderer {
                 : camera.getFluidInCamera() != FogType.NONE ? "camera in a fluid" : "far terrain not in its own depth this frame");
         return false;
     }
+
+    /** Optional zoom patch protocol receivers (called on the client game thread). */
+    public void zoomCaps(CubePayloads.ZoomCaps payload) { if (patch != null) patch.receiveCaps(payload); }
+    public void zoomPlan(CubePayloads.ZoomPlan payload) { if (patch != null) patch.receivePlan(payload); }
+    public void zoomTile(CubePayloads.ZoomTile payload) { if (patch != null) patch.receiveTile(payload); }
 
     /** The zoom patch's line for the debug screen, or nothing with zoom cubes off. */
     public String patchInfo() { return patch == null ? "" : patch.info(); }

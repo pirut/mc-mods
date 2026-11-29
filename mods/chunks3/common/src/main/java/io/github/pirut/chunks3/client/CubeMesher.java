@@ -111,7 +111,7 @@ final class CubeMesher {
         }
 
         Layer(int index, MeshData mesh, ByteBufferBuilder memory) {
-            this(index, mesh, memory, Math.max(CubeMesher.gpuBytes(mesh), nativeCapacity(memory)));
+            this(index, mesh, memory, nativeCapacity(memory));
         }
 
         long gpuBytes() { return CubeMesher.gpuBytes(mesh); }

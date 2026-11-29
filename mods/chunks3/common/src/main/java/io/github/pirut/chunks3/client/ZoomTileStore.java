@@ -26,6 +26,7 @@ final class ZoomTileStore<M> {
     /** One making of a tile: its revision, range and meshes so far. */
     static final class Build<M> {
         final long revision;
+        long serverRevision;
         boolean sourced;
         int minY, maxY;
         List<M> meshes = List.of();
@@ -282,6 +283,59 @@ final class ZoomTileStore<M> {
     boolean stands(long column, long revision) {
         Tile<M> tile = tiles.get(column);
         return tile != null && tile.building != null && tile.building.revision == revision;
+    }
+
+    /**
+     * Server-driven wanted list update: marks which columns are wanted now (capped at {@link #maxWanted}) and drops
+     * unwanted empty entries, without creating client-side asks (the server pushes {@code ZoomTile} payloads).
+     */
+    void wantServerDriven(LongList wanted, long now) {
+        for (Tile<M> tile : wantedOrder) tile.wanted = false;
+        wantedOrder.clear();
+        for (int i = 0; i < wanted.size() && wantedOrder.size() < maxWanted; i++) {
+            long column = wanted.getLong(i);
+            Tile<M> tile = tiles.computeIfAbsent(column, Tile::new);
+            if (tile.wanted) continue;
+            tile.wanted = true;
+            tile.lastWanted = now;
+            wantedOrder.add(tile);
+        }
+        tiles.values().removeIf(tile -> !tile.wanted && tile.live == null && tile.building == null && now >= tile.retryAt);
+    }
+
+    /**
+     * Accepts a server-pushed tile at {@code serverRevision}. Returns the local build revision (> 0) if the tile
+     * should be meshed and uploaded, or 0 when ignored (not wanted, already live/building at {@code >= serverRevision},
+     * non-ready status, or out of memory). An older live version keeps drawing flicker-free until the new build completes.
+     */
+    long acceptServerTile(long column, long serverRevision, ZoomTileData.Status status, int minY, int maxY, boolean water, long now) {
+        Tile<M> tile = tiles.get(column);
+        if (tile == null || !tile.wanted) return 0L;
+        if (status != ZoomTileData.Status.READY || maxY < minY) {
+            cancel(tile);
+            tile.outcome = status;
+            tile.retryAt = now + (status == ZoomTileData.Status.TALL ? TALL_RETRY : FAILED_RETRY);
+            return 0L;
+        }
+        if (tile.live != null && tile.live.serverRevision >= serverRevision && tile.building == null) return 0L;
+        if (tile.building != null && tile.building.serverRevision >= serverRevision) return 0L;
+        if (tile.building != null) cancel(tile);
+        int height = maxY - minY + 1;
+        long reserve = estimate(height);
+        if (!memory.fits(reserve)) evictUnwanted(reserve);
+        if (!memory.reserve(reserve)) return 0L;
+        Build<M> build = new Build<>(++revisions, reserve);
+        build.serverRevision = serverRevision;
+        build.sourced = true;
+        build.minY = minY;
+        build.maxY = maxY;
+        build.water = water;
+        build.left = height;
+        build.meshes = new ArrayList<>(java.util.Collections.nCopies(height, null));
+        tile.building = build;
+        tile.outcome = ZoomTileData.Status.READY;
+        inFlight++;
+        return build.revision;
     }
 
     /** The tiles drawn now: wanted and wholly made, nearest first (at most {@link #maxWanted}). */

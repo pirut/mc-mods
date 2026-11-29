@@ -194,7 +194,11 @@ class ZoomPatchTest {
         assertEquals(0.1, ZoomPatch.parseDouble("0.01", 2.0, 0.1, 50.0));
         assertEquals(50.0, ZoomPatch.parseDouble("200", 2.0, 0.1, 50.0));
         assertEquals(3.5, ZoomPatch.parseDouble(" 3.5 ", 2.0, 0.1, 50.0));
-        assertFalse(ZoomCubes.ENABLED, "flag off by default");
+        assertTrue(ZoomCubes.ENABLED, "zoom cubes default on in PR3");
+        assertTrue(ZoomCubes.isEnabled(null));
+        assertTrue(ZoomCubes.isEnabled("true"));
+        assertFalse(ZoomCubes.isEnabled("false"));
+        assertFalse(ZoomCubes.isEnabled(" FALSE "));
     }
 
     private static void emitQuad(BufferBuilder builder) {
@@ -458,5 +462,43 @@ class ZoomPatchTest {
         assertEquals(0L, uploadMem.reserved(), "tile reservation released on commit");
         assertEquals(gpuBytes, uploadMem.used(), "only actual GPU payload bytes remain charged after upload");
         assertEquals(1, closes(uploadLayer));
+    }
+
+    @Test void clientNeverSendsAimWithoutEnabledServerCapsAndSendsClearOnUnzoom() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> sent = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), sent::add);
+        Vec3 eye = new Vec3(0, 80, 0), look = new Vec3(1, -0.05, 0).normalize();
+
+        // Older server: no ZoomCaps received -> stays LOD cleanly, zero ZoomAim packets sent.
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        assertTrue(sent.isEmpty(), "must not send ZoomAim before ZoomCaps");
+        assertTrue(patch.info().contains("server has no zoom support"));
+
+        // Server with unsupported generator -> still zero ZoomAim packets.
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(false, false, 48, 12, 1));
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        assertTrue(sent.isEmpty());
+        assertTrue(patch.info().contains("unsupported generator"));
+
+        // Server admin toggle off -> still zero ZoomAim packets.
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(false, true, 48, 12, 2));
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        assertTrue(sent.isEmpty());
+        assertTrue(patch.info().contains("disabled by server"));
+
+        // Server enables zoom with ceiling radius 32 -> sends clamped ZoomAim when zoomed, and clear when unzoomed.
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(true, true, 32, 12, 3));
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        assertEquals(1, sent.size());
+        assertTrue(sent.get(0).active());
+        assertTrue(sent.get(0).requestedRadius() <= 32, "client clamps requestedRadius to server maxPatchRadius");
+
+        // Unzooming sends clear packet once.
+        patch.tick(false, eye, look, 1.0F, 0.0F, 64.0);
+        assertEquals(2, sent.size());
+        assertFalse(sent.get(1).active());
+        patch.tick(false, eye, look, 1.0F, 0.0F, 64.0);
+        assertEquals(2, sent.size(), "clear sent only once");
+        patch.close();
     }
 }

@@ -106,6 +106,7 @@ public final class ServerCubeWorld extends CubeWorld {
     /** Set as the world starts closing, before its last save. */
     private volatile boolean closing;
     private final FarServer far;
+    private final ZoomServer zoom;
     private final PendingCubes pending = new PendingCubes();
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
     private final FailureRetries failureRetries;
@@ -252,6 +253,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (columns != null) columns.savesLost();
         });
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
+        this.zoom = new ZoomServer(this);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
@@ -299,6 +301,8 @@ public final class ServerCubeWorld extends CubeWorld {
     @Override public double latitude(double x, double z) { return generator.latitude(x, z); }
     public FarServer far() { return far; }
 
+    public ZoomServer zoom() { return zoom; }
+
     /** Times the server thread read the terrain for a column's sky tops; for checks that a path never does. */
     private final java.util.concurrent.atomic.LongAdder syncTerrainReads = new java.util.concurrent.atomic.LongAdder();
     public long syncTerrainReads() { return syncTerrainReads.sum(); }
@@ -337,6 +341,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     @Override protected void topChanged(int x, int z, int oldTop, int top) {
         changedColumns.add(CubeKey.column(x >> 4, z >> 4));
+        zoom.noteEdit(x >> 4, z >> 4);
         int low = Math.min(oldTop, top) >> 4, high = Math.max(oldTop, top) >> 4;
         if (high - low > 64) low = high - 64;
         for (int cy = low - 1; cy <= high + 1; cy++) {
@@ -345,12 +350,14 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     @Override protected void onStateStored(Cube cube, BlockPos pos, BlockState old, BlockState state) {
+        zoom.noteEdit(cube.x, cube.z);
         if (cube.y >= SKY_CUBE && !state.isAir()) skyBuilds.add(cube.key);
         if (old.getLightEmission() != state.getLightEmission() || CubeLight.opacity(old) != CubeLight.opacity(state)) staleLightAround(cube.x, cube.y, cube.z);
     }
 
     /** Light is recomputed and every watcher holding the cube is sent it again whole. */
     @Override protected void onRewritten(Cube cube) {
+        zoom.noteEdit(cube.x, cube.z);
         staleLightAround(cube.x, cube.y, cube.z);
         long column = CubeKey.column(cube.x, cube.z);
         for (Watcher watcher : watchers.values()) {
@@ -784,8 +791,11 @@ public final class ServerCubeWorld extends CubeWorld {
      */
     public java.util.concurrent.Executor serverExecutor() { return serverTasks; }
 
+    /** Per-tick time budget for generator tasks posted to the server thread; shutdown drains without limit. */
+    private static final long SERVER_TASKS_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
+
     private void runServerTasks() {
-        if (server.getServer().isSameThread()) serverTasks.drain();
+        if (server.getServer().isSameThread()) serverTasks.drain(SERVER_TASKS_BUDGET_NANOS);
     }
 
     /**
@@ -1593,6 +1603,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
         far.nearWaiting(!pending.isEmpty());
+        zoom.nearWaiting(!pending.isEmpty());
         int h = horizontalRadius(), v = Cubic.VERTICAL_RADIUS;
         syncWatchers();
         List<Watcher> order = new ArrayList<>(watchers.values());
@@ -1649,6 +1660,7 @@ public final class ServerCubeWorld extends CubeWorld {
         Timings.CHUNK_TICKETS.since(ticketsStart);
         flushChanges();
         far.tick(server.players());
+        zoom.tick(server.players());
         lightCubes();
         if (ticks % 20 == 0) populate();
         if (ticks % 40 == 0) unloadUnwatched(h + 2, v + 2);
@@ -2326,6 +2338,7 @@ public final class ServerCubeWorld extends CubeWorld {
             workers.shutdownNow();
             syncWorkers.shutdownNow();
             far.close();
+            zoom.close();
             for (Cube cube : new ArrayList<>(cubes.values())) forget(cube);
         } finally {
             if (interrupted) Thread.currentThread().interrupt();

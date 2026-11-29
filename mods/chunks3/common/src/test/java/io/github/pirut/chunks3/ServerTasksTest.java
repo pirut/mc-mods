@@ -115,4 +115,33 @@ class ServerTasksTest {
         assertEquals(1, ran.size());
         assertEquals(1, wakes[0], "a rejected task doesn't wake the server");
     }
+
+    @Test void budgetedDrainStopsAtBudgetAndRewakesUntilFinished() {
+        long[] now = {1_000L};
+        int[] wakes = {0};
+        List<Integer> ran = new ArrayList<>();
+        ServerTasks tasks = new ServerTasks(() -> wakes[0]++);
+        for (int i = 0; i < 5; i++) {
+            int id = i;
+            tasks.execute(() -> {
+                ran.add(id);
+                now[0] += 1_000L; // each task takes 1000ns
+            });
+        }
+        int wakesBefore = wakes[0];
+        // Budget of 1500ns: runs task 0 (1000ns) and task 1 (2000ns >= 1500ns), then stops and re-wakes.
+        assertTrue(tasks.drain(1_500L, () -> now[0]));
+        assertEquals(List.of(0, 1), ran);
+        assertEquals(3, tasks.queued());
+        assertEquals(wakesBefore + 1, wakes[0], "re-wakes when more tasks remain");
+
+        // Even with 0 budget, always makes forward progress (at least 1 task).
+        assertTrue(tasks.drain(0L, () -> now[0]));
+        assertEquals(List.of(0, 1, 2), ran);
+
+        // Unbounded drain (shutdown) finishes all remaining tasks.
+        assertTrue(tasks.drain());
+        assertEquals(List.of(0, 1, 2, 3, 4), ran);
+        assertEquals(0, tasks.queued());
+    }
 }

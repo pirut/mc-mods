@@ -2,6 +2,8 @@ package io.github.pirut.chunks3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.mojang.serialization.Lifecycle;
@@ -290,5 +292,50 @@ class ZoomSourceTest {
         Fake taigaWorld = new Fake();
         taigaWorld.surfaceBiome = biomes.getHolderOrThrow(Biomes.TAIGA);
         assertEquals(6, tile(taigaWorld, 12).maxY(), "taiga: 2 canopy cubes");
+    }
+
+    @Test void outsideRangeLiveHalosAreReducedToOpacityAndLightWithoutRealBlockIds() throws Exception {
+        Fake world = new Fake();
+        // Place diamond ore and glowstone in live cube ABOVE maxY (y = 6) and BELOW minY (y = 3).
+        LevelChunkSection above = new LevelChunkSection(biomes);
+        above.setBlockState(4, 0, 4, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        above.setBlockState(5, 0, 5, Blocks.GLOWSTONE.defaultBlockState(), false);
+        Cube liveAbove = new Cube(0, 6, 0, above);
+        // Leave liveAbove.edited = false so it stays outside [minY=4, maxY=5] as topHalo!
+        world.live.put(liveAbove.key, liveAbove);
+
+        LevelChunkSection below = new LevelChunkSection(biomes);
+        below.setBlockState(4, 15, 4, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        Cube liveBelow = new Cube(0, 3, 0, below);
+        world.live.put(liveBelow.key, liveBelow);
+
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, data.status());
+        assertEquals(4, data.minY());
+        assertEquals(5, data.maxY());
+        assertNotNull(data.topHalo());
+        assertNotNull(data.bottomHalo());
+
+        // Center column index in 3x3 is 4.
+        var topCenter = data.topHalo()[4];
+        assertNotNull(topCenter);
+        assertNotEquals(Blocks.DIAMOND_ORE.defaultBlockState(), topCenter.get(4, 0, 4), "no real ore id in reduced topHalo");
+        assertTrue(topCenter.get(4, 0, 4).isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO), "opacity preserved");
+        assertEquals(15, topCenter.get(5, 0, 5).getLightEmission(), "block light preserved");
+
+        var bottomCenter = data.bottomHalo()[4];
+        assertNotNull(bottomCenter);
+        assertNotEquals(Blocks.DIAMOND_ORE.defaultBlockState(), bottomCenter.get(4, 15, 4), "no real ore id in reduced bottomHalo");
+        assertTrue(bottomCenter.get(4, 15, 4).isSolidRender(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, net.minecraft.core.BlockPos.ZERO));
+    }
+
+    @Test void cancelledSnapshotSkipsLiveCopyAndGeneration() throws Exception {
+        Fake world = new Fake();
+        int[] copies = {0};
+        var result = ZoomSource.tile(world, 0, 0, 12, () -> true, () -> 42L, r -> { copies[0]++; r.run(); })
+                .get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(ZoomTileData.Status.FAILED, result.data().status());
+        assertEquals(0, copies[0], "cancelled snapshot must not consume server-thread copy budget");
+        assertEquals(0, world.generated, "cancelled snapshot must not generate cubes");
     }
 }

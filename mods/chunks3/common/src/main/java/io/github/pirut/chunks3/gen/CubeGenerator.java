@@ -146,6 +146,13 @@ public interface CubeGenerator {
     default boolean farBlocks() { return false; }
 
     /**
+     * Whether {@link #generate} runs safely on a background worker thread without scheduling
+     * server-thread tasks via {@link io.github.pirut.chunks3.ServerCubeWorld#serverExecutor}.
+     * Only generators returning {@code true} serve real-cube zoom patches in v1; others stay LOD cleanly.
+     */
+    default boolean zoomSnapshotsOffThread() { return false; }
+
+    /**
      * The same column, which a generator that can may leave as runs alone: {@link FarColumn#packet} set and
      * no sections. The runs then hold exactly what {@link #farColumn} would have filled.
      */

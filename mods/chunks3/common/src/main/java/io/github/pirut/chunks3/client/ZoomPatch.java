@@ -3,15 +3,18 @@ package io.github.pirut.chunks3.client;
 import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.pirut.chunks3.CubeKey;
-import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.Cubic;
-import io.github.pirut.chunks3.CubicLevel;
-import io.github.pirut.chunks3.ServerCubeWorld;
-import io.github.pirut.chunks3.ZoomSource;
+import io.github.pirut.chunks3.Timings;
+import io.github.pirut.chunks3.config.Chunks3Config;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.far.FarCurve;
+import io.github.pirut.chunks3.net.CubePayloads;
+import io.github.pirut.chunks3.platform.ClientPlatform;
+import io.github.pirut.chunks3.platform.Platform;
 import io.github.pirut.chunks3.zoom.ZoomTileData;
 import io.github.pirut.chunks3.zoom.ZoomTiles;
+import io.github.pirut.chunks3.zoom.ZoomWire;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.nio.FloatBuffer;
@@ -26,9 +29,9 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.core.Holder;
-import net.minecraft.server.level.ServerLevel;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
@@ -46,22 +49,16 @@ import org.lwjgl.opengl.GL30C;
 import org.lwjgl.system.MemoryStack;
 
 /**
- * Zoom cubes, a spike behind {@code -Dchunks3.zoom.cubes=true} (see {@link ZoomCubes#ENABLED}): zoomed in on far
- * ground, a bounded patch round where the look meets it is drawn in the real blocks rather than far terrain, so it ends
- * wholly sharp. Singleplayer only: the blocks are read-only snapshots from the game's own server ({@link ZoomSource}).
- * Off by default; with it off this class is never initialised and far terrain draws exactly as before.
+ * Real-cube zoom patch (default ON, see {@link ZoomCubes#ENABLED}): zoomed in on far ground, a bounded patch around
+ * where the look meets terrain is drawn in real block models rather than far terrain voxels, so it ends wholly sharp.
+ * Works identically in singleplayer and multiplayer through optional zoom channels ({@link CubePayloads.ZoomCaps},
+ * {@link CubePayloads.ZoomAim}, {@link CubePayloads.ZoomPlan}, {@link CubePayloads.ZoomTile}). Connecting to an older
+ * server without optional zoom channels stays cleanly on far terrain LOD without sending any zoom packets.
  *
- * <p>The patch is tiles of one cube column each, nearest the aim first, out to {@link #RADIUS} blocks and at most
- * {@link ZoomMask#MAX} tiles (see {@link ZoomTiles}). Each tile's cubes are meshed off the render thread by the near
- * cubes' mesher, with their 3x3 columns' real sky tops so caves stay dark, a lateral halo of real cubes and a synthetic
- * stone floor under the range, and kept in the patch's own store ({@link ZoomTileStore}), not the near cubes'. Far
- * terrain is never removed under the patch: once a tile's cubes are all in, the far shaders leave far terrain out
- * inside its range ({@link ZoomMask}), and when the aim leaves the tile the mask simply stops, so nothing ever shows a
- * hole. The patch draws in far terrain's own depth with far terrain's projection, after far opaque terrain and before
- * its depth merges into the game's, with its own shader ({@link ZoomPatchShader}). It draws only then: under a shader
- * pack, under water or wherever far terrain is not in its own depth this frame, the patch and its mask are off, sourcing
- * and meshing stop, existing meshes are freed, and the debug screen says why. Block entities, entities and particles are
- * left out.
+ * <p>Tiles are kept in this patch's own store ({@link ZoomTileStore}), completely isolated from
+ * {@link ClientCubeWorld#cubes} and {@link CubeRenderer}. Far terrain is never removed under the patch: once a tile's
+ * cubes are all in, the far shaders discard far fragments inside its range ({@link ZoomMask}), and when the aim leaves
+ * the tile the mask simply clears so nothing ever shows a hole.
  */
 final class ZoomPatch {
     /** Blocks round the aim the patch reaches (16 to 64, fitting within {@link ZoomMask#MAX} tiles). */
@@ -72,7 +69,7 @@ final class ZoomPatch {
     static final long BUDGET = parseLong(System.getProperty("chunks3.zoom.cubes.memoryMb"), 64L, 8L, 2048L) << 20;
     /** Tiles being made at once (1 to 32). */
     static final int IN_FLIGHT = parseInt(System.getProperty("chunks3.zoom.cubes.inFlight"), 4, 1, 32);
-    /** Seconds after which a tile still wanted is made again, for edits since; 0 never. */
+    /** Kept for compatibility with existing flag documentation; server pushes live-edit refreshes immediately. */
     static final int REFRESH_SECONDS = parseInt(System.getProperty("chunks3.zoom.cubes.refreshSeconds"), 60, 0, Integer.MAX_VALUE);
     /** Milliseconds a frame may spend uploading the patch's meshes (the first always goes). */
     static final double UPLOAD_MS = parseDouble(System.getProperty("chunks3.zoom.cubes.uploadMs"), 2.0, 0.1, 50.0);
@@ -109,7 +106,7 @@ final class ZoomPatch {
             thread.setPriority(Thread.MIN_PRIORITY);
             return thread;
         });
-        /** A stone cube under a tile's range: no light comes up through it, and faces down onto it are culled. */
+        /** A stone cube under a tile's range when no reduced bottom halo is provided. */
         static final PalettedContainer<BlockState> STONE =
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
     }
@@ -128,7 +125,7 @@ final class ZoomPatch {
         void close() { for (CubeBuffer buffer : layers) if (buffer != null) buffer.close(); }
     }
 
-    private record Sourced(long column, long revision, ZoomTileData data) {}
+    private record Sourced(long column, long serverRevision, ZoomTileData data, long receivedAt) {}
     record Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed, long queuedBytes) {
         Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed) {
             this(column, revision, cubeY, built, failed, 0L);
@@ -140,16 +137,19 @@ final class ZoomPatch {
         B upload(CubeMesher.Layer layer);
     }
 
-    private final ClientCubeWorld world;
+    @Nullable private final ClientCubeWorld world;
     private final ZoomMemory memory;
     private final ZoomTileStore<CubeMeshes> store;
     private final ZoomPatchShader shader = new ZoomPatchShader();
+    private final Consumer<CubePayloads.ZoomAim> aimSender;
     private final ConcurrentLinkedQueue<Sourced> sourced = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Meshed> meshed = new ConcurrentLinkedQueue<>();
     /** Guards publishing to {@link #meshed} against {@link #close()} / {@link #purge()} so late builds are always freed. */
     private final Object queueLock = new Object();
     /** Tiles whose water the patch draws, so far water leaves them to it. */
     private final LongOpenHashSet water = new LongOpenHashSet();
+    /** When each tile's payload arrived, for {@link Timings#ZOOM_ACTIVATION}. */
+    private final Long2LongOpenHashMap tileReceivedAt = new Long2LongOpenHashMap();
     /** One bounded tile set for this frame's mask, opaque draw, translucent draw and water mask (at most {@link ZoomMask#MAX}). */
     private List<ZoomTileStore.Tile<CubeMeshes>> frameTiles = List.of();
     private long ticks;
@@ -160,24 +160,45 @@ final class ZoomPatch {
     private boolean drewLastFrame;
     /** Why the patch does not draw this frame, for the debug screen; null when it draws. */
     @Nullable private String off;
-    /** Whether the game's own server is there to read from (singleplayer). */
-    private boolean singleplayer = true;
-    /** The tiles wanted, as last set, and when the aim last changed them, for timing the patch. */
+
+    // Protocol state
+    @Nullable private volatile CubePayloads.ZoomCaps caps;
+    private int aimSequence;
+    private boolean sentActiveAim;
+    private double lastAimEyeX, lastAimEyeY, lastAimEyeZ, lastAimLookX, lastAimLookY, lastAimLookZ, lastNearReach;
+    private float lastCurvature;
+    private int lastRequestedRadius = -1;
+    private int effectiveRadius = RADIUS;
+    private long lastAimSentAt;
+
+    /** The tiles wanted, as last set by {@link CubePayloads.ZoomPlan}, and when the aim last changed them. */
     private LongArrayList wantedNow = new LongArrayList();
     private long aimedAt, firstAt, wholeAt;
     /** The aim's tile, first of the wanted. */
     private long aimTile = Long.MIN_VALUE;
 
     ZoomPatch(ClientCubeWorld world) {
-        this(world, new ZoomMemory(BUDGET));
+        this(world, new ZoomMemory(BUDGET), ZoomPatch::sendAimIfSupported);
         chainPreciseHook();
     }
 
     /** Package-private for tests. */
     ZoomPatch(@Nullable ClientCubeWorld world, ZoomMemory memory) {
+        this(world, memory, aim -> {});
+    }
+
+    /** Package-private for protocol tests. */
+    ZoomPatch(@Nullable ClientCubeWorld world, ZoomMemory memory, Consumer<CubePayloads.ZoomAim> aimSender) {
         this.world = world;
         this.memory = memory;
+        this.aimSender = aimSender;
         this.store = new ZoomTileStore<>(memory, CubeMeshes::close, IN_FLIGHT, CAP, SECTION_BYTES, MESH_BYTES, ZoomMask.MAX);
+    }
+
+    private static void sendAimIfSupported(CubePayloads.ZoomAim aim) {
+        if (ClientPlatform.INSTANCE.canSendToServer(CubePayloads.ZoomAim.TYPE)) {
+            Platform.INSTANCE.sendToServer(aim);
+        }
     }
 
     // Chaining the old precise-depth hook ------------------------------------------------------------
@@ -198,42 +219,148 @@ final class ZoomPatch {
         FarRenderer.preciseDepth = ZoomMask.chain(before, () -> drawing);
     }
 
+    // Optional protocol receivers (game thread) ------------------------------------------------------
+
+    /** Server sent its zoom capabilities (join, dimension enter, or server config change). */
+    void receiveCaps(CubePayloads.ZoomCaps payload) {
+        if (closed) return;
+        CubePayloads.ZoomCaps previous = this.caps;
+        this.caps = payload;
+        if (!payload.enabled()) {
+            sentActiveAim = false;
+            lastRequestedRadius = -1;
+            purge(false);
+            return;
+        }
+        if (previous == null || previous.revision() != payload.revision()) {
+            // Force a fresh aim send on the next zoomed tick and clear any tiles from an old dimension/revision.
+            lastRequestedRadius = -1;
+            if (previous != null && previous.revision() != payload.revision()) {
+                purge(false);
+            }
+        }
+    }
+
+    /** Server resolved the validated aim into a hit point and spiral-ordered wanted tiles. */
+    void receivePlan(CubePayloads.ZoomPlan payload) {
+        CubePayloads.ZoomCaps current = this.caps;
+        if (closed || gated || current == null || !current.enabled() || payload.capsRevision() != current.revision()) return;
+        if (!payload.hit() || payload.keys().length == 0) {
+            setWanted(new LongArrayList());
+            store.wantServerDriven(wantedNow, ticks);
+            return;
+        }
+        effectiveRadius = Math.clamp(payload.effectiveRadius(), 16, 64);
+        LongArrayList wanted = new LongArrayList(payload.keys());
+        setWanted(wanted);
+        store.wantServerDriven(wanted, ticks);
+    }
+
+    /** Server sent one tile's anti-xray-filtered sections, reduced halos, and 3x3 sky tops. */
+    void receiveTile(CubePayloads.ZoomTile payload) {
+        CubePayloads.ZoomCaps current = this.caps;
+        if (closed || gated || current == null || !current.enabled()) return;
+        long receivedAt = System.nanoTime();
+        if (lastAimSentAt != 0) Timings.ZOOM_SOURCE.add(Math.max(0L, receivedAt - lastAimSentAt));
+        long column = CubeKey.column(payload.cx(), payload.cz());
+        if (payload.status() != CubePayloads.ZoomTile.STATUS_READY) {
+            ZoomTileData.Status status = payload.status() == CubePayloads.ZoomTile.STATUS_TALL
+                    ? ZoomTileData.Status.TALL : ZoomTileData.Status.FAILED;
+            sourced.add(new Sourced(column, payload.revision(), ZoomTileData.empty(payload.cx(), payload.cz(), payload.minY(), payload.maxY(), status, 0L), receivedAt));
+            return;
+        }
+        Registry<Biome> biomes = world == null ? null : world.client().registryAccess().registryOrThrow(Registries.BIOME);
+        if (biomes == null) return;
+        Shared.MESHERS.execute(() -> {
+            if (closed || gated) return;
+            long haloStart = System.nanoTime();
+            try {
+                ZoomTileData data = ZoomWire.decode(payload, biomes);
+                Timings.ZOOM_HALO.since(haloStart);
+                if (!closed && !gated) sourced.add(new Sourced(column, payload.revision(), data, receivedAt));
+            } catch (Throwable failure) {
+                Cubic.LOGGER.warn("Zoom patch decode failed for {}, {}", payload.cx(), payload.cz(), failure);
+            }
+        });
+    }
+
     // Ticking ----------------------------------------------------------------------------------------
 
     /**
-     * Client tick. {@code aim} is where the look meets the ground in a zoomed view, or null unzoomed; tiles nearer the
-     * eye than {@code nearReach} (where the game's own blocks are) are never asked for.
+     * Client tick. Sends {@link CubePayloads.ZoomAim} only after receiving S2C {@link CubePayloads.ZoomCaps} with
+     * zoom enabled; an older server without optional zoom channels stays LOD cleanly without sending any zoom packets.
      */
-    void tick(@Nullable Vec3 aim, Vec3 eye, double nearReach) {
+    void tick(boolean zoomed, Vec3 eye, Vec3 look, float fovFactor, float curvature, double nearReach) {
         if (closed) return;
         ticks++;
-        if (ShaderBlocks.packInUse()) {
+        if (world != null && ShaderBlocks.packInUse()) {
+            clearServerAimIfSent();
             drawsThisFrame("shader pack");
             return;
         }
         if (shader.failed()) {
+            clearServerAimIfSent();
             drawsThisFrame("its shader failed to build");
             return;
         }
         if (gated) {
+            clearServerAimIfSent();
             purge(true);
             return;
         }
-        ServerCubeWorld source = source();
-        singleplayer = source != null;
-        if (source == null) {
-            setWanted(new LongArrayList());
-            store.want(wantedNow, ticks);
+        CubePayloads.ZoomCaps current = this.caps;
+        if (current == null || !current.enabled()) {
+            // Never send ZoomAim before S2C ZoomCaps enables zoom (old server compatibility).
+            if (!wantedNow.isEmpty()) {
+                setWanted(new LongArrayList());
+                store.wantServerDriven(wantedNow, ticks);
+            }
             return;
         }
         for (Sourced result; (result = sourced.poll()) != null; ) take(result, eye);
-        LongArrayList wanted = wantedFor(aim, eye, nearReach, RADIUS, ZoomMask.MAX);
-        setWanted(wanted);
-        if (REFRESH_SECONDS > 0) store.refreshOlder(ticks, REFRESH_SECONDS * 20L);
-        for (ZoomTileStore.Ask ask : store.want(wanted, ticks)) {
-            int cx = CubeKey.columnX(ask.column()), cz = CubeKey.columnZ(ask.column());
-            ZoomSource.tile(source, cx, cz, CAP).thenAccept(data -> { if (!closed && !gated) sourced.add(new Sourced(ask.column(), ask.revision(), data)); });
+
+        if (!zoomed) {
+            clearServerAimIfSent();
+            if (!wantedNow.isEmpty()) {
+                setWanted(new LongArrayList());
+                store.wantServerDriven(wantedNow, ticks);
+            }
+            return;
         }
+
+        int requestedRadius = Math.clamp(Math.min(Chunks3Config.ZOOM_PATCH_RADIUS.get(), current.maxPatchRadius()), 16, 64);
+        if (!sentActiveAim || aimChanged(eye, look, requestedRadius, curvature, nearReach)) {
+            int seq = ++aimSequence;
+            lastAimEyeX = eye.x; lastAimEyeY = eye.y; lastAimEyeZ = eye.z;
+            lastAimLookX = look.x; lastAimLookY = look.y; lastAimLookZ = look.z;
+            lastRequestedRadius = requestedRadius;
+            lastCurvature = curvature;
+            lastNearReach = nearReach;
+            sentActiveAim = true;
+            lastAimSentAt = System.nanoTime();
+            aimSender.accept(new CubePayloads.ZoomAim(
+                    true, eye.x, eye.y, eye.z, look.x, look.y, look.z,
+                    fovFactor, requestedRadius, curvature, nearReach, seq));
+        }
+    }
+
+    private void clearServerAimIfSent() {
+        if (!sentActiveAim) return;
+        sentActiveAim = false;
+        CubePayloads.ZoomCaps current = this.caps;
+        if (current != null && current.enabled()) {
+            aimSender.accept(CubePayloads.ZoomAim.clear(++aimSequence));
+        }
+    }
+
+    private boolean aimChanged(Vec3 eye, Vec3 look, int requestedRadius, float curvature, double nearReach) {
+        if (requestedRadius != lastRequestedRadius) return true;
+        if (Math.abs(curvature - lastCurvature) > 1e-4f) return true;
+        if (Math.abs(nearReach - lastNearReach) > 8.0) return true;
+        double dx = eye.x - lastAimEyeX, dy = eye.y - lastAimEyeY, dz = eye.z - lastAimEyeZ;
+        if (dx * dx + dy * dy + dz * dz > 0.25) return true;
+        double dot = look.x * lastAimLookX + look.y * lastAimLookY + look.z * lastAimLookZ;
+        return dot < 0.9998;
     }
 
     /** Bounded wanted tile list round {@code aim}, omitting columns inside {@code nearReach}, capped at {@code maxTiles}. */
@@ -259,16 +386,7 @@ final class ZoomPatch {
         }
     }
 
-    /** The world's own server's cubes for the dimension the player is in, or null away from singleplayer. */
-    @Nullable private ServerCubeWorld source() {
-        IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
-        if (server == null) return null;
-        ServerLevel level = server.getLevel(world.client().dimension());
-        CubeWorld cubes = level == null ? null : CubicLevel.of(level);
-        return cubes instanceof ServerCubeWorld serverCubes ? serverCubes : null;
-    }
-
-    /** A tile's blocks came: its cubes go to the meshers if its ask still stands. */
+    /** A decoded server tile arrived: its cubes go to the meshers if wanted and newer than any live/in-flight revision. */
     private void take(Sourced result, Vec3 eye) {
         ZoomTileData data = result.data;
         boolean hasWater = false;
@@ -278,25 +396,33 @@ final class ZoomPatch {
                 hasWater = cube != null && cube.maybeHas(state -> !state.getFluidState().isEmpty());
             }
         }
-        if (!store.sourced(result.column, result.revision, data.status(), data.minY(), data.maxY(), hasWater, ticks)) {
+        long localRevision = store.acceptServerTile(result.column, result.serverRevision, data.status(), data.minY(), data.maxY(), hasWater, ticks);
+        if (localRevision == 0L) {
             if (wholeAt == 0 && store.wholeReady()) wholeAt = System.nanoTime();
             return;
         }
+        tileReceivedAt.put(result.column, result.receivedAt);
+        if (world == null) return;
         boolean constant = world.client().effects().constantAmbientLight();
         var skylight = world.skylight();
         for (int y = data.minY(); y <= data.maxY(); y++) {
+            long haloStart = System.nanoTime();
             CubeMesher.Snapshot snapshot = snapshot(data, y, eye, constant, skylight);
+            Timings.ZOOM_HALO.since(haloStart);
             int cubeY = y;
             Shared.MESHERS.execute(() -> {
                 if (closed || gated) return;
                 CubeMesher.Built built = null;
                 boolean failed = false;
+                long meshStart = System.nanoTime();
                 try { built = CubeMesher.buildLocal(snapshot); }
                 catch (Throwable failure) {
                     failed = true;
                     Cubic.LOGGER.warn("Zoom patch mesh failed for {}", CubeKey.toString(snapshot.key()), failure);
+                } finally {
+                    Timings.ZOOM_MESH.since(meshStart);
                 }
-                publish(new Meshed(result.column, result.revision, cubeY, built, failed));
+                publish(new Meshed(result.column, localRevision, cubeY, built, failed));
             });
         }
     }
@@ -329,19 +455,30 @@ final class ZoomPatch {
         return accepted;
     }
 
-    /** The mesher's input for one cube of a tile: the tile's cubes round it, stone under the range, air over it. */
+    /**
+     * The mesher's input for one cube of a tile: the tile's cubes round it, reduced outside-range halo sections at
+     * {@code minY - 1} and {@code maxY + 1} (opacity and block light only, never real block ids), and solid stone
+     * fallback under {@code minY} when no reduced bottom halo is attached.
+     */
     @SuppressWarnings("unchecked")
     static CubeMesher.Snapshot snapshot(ZoomTileData data, int y, Vec3 eye, boolean constantAmbient, io.github.pirut.chunks3.SkylightPolicy skylight) {
         PalettedContainer<BlockState>[] states = new PalettedContainer[27];
         PalettedContainerRO<Holder<Biome>>[] biomes = new PalettedContainerRO[27];
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int i = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1), at = y + dy;
+            int col = (dz + 1) * 3 + (dx + 1);
             if (at < data.minY()) {
-                states[i] = Shared.STONE;
+                if (at == data.minY() - 1 && data.bottomHalo() != null && col < data.bottomHalo().length) {
+                    states[i] = data.bottomHalo()[col];
+                } else {
+                    states[i] = Shared.STONE;
+                }
                 biomes[i] = data.biomes()[ZoomTileData.index(data.minY(), data.minY(), dx, dz)];
             } else if (at <= data.maxY()) {
                 states[i] = data.states()[ZoomTileData.index(data.minY(), at, dx, dz)];
                 biomes[i] = data.biomes()[ZoomTileData.index(data.minY(), at, dx, dz)];
+            } else if (at == data.maxY() + 1 && data.topHalo() != null && col < data.topHalo().length) {
+                states[i] = data.topHalo()[col];
             }
         }
         float[] from = CameraSpace.cubeCamera(eye.x, eye.y, eye.z, data.cx(), y, data.cz());
@@ -408,7 +545,7 @@ final class ZoomPatch {
     /** Render thread. Puts finished meshes on the GPU while the frame's share lasts; the first always goes. */
     void upload() {
         long start = System.nanoTime(), until = start + (long) (UPLOAD_MS * 1e6);
-        boolean first = true;
+        boolean first = true, uploadedAny = false;
         for (Meshed result; (first || System.nanoTime() < until) && (result = meshed.poll()) != null; first = false) {
             if (result.failed || result.built == null) {
                 if (result.built != null) result.built.free();
@@ -440,12 +577,16 @@ final class ZoomPatch {
                 }
             }
             if (layers == null) continue;
+            uploadedAny = true;
             CubeMeshes mesh = new CubeMeshes(result.cubeY, layers);
             if (!store.meshed(result.column, result.revision, result.cubeY, mesh, bytes, result.queuedBytes, ticks)) continue;
             long now = System.nanoTime();
+            long receivedAt = tileReceivedAt.remove(result.column);
+            if (receivedAt > 0) Timings.ZOOM_ACTIVATION.add(Math.max(0L, now - receivedAt));
             if (result.column == aimTile && firstAt == 0) firstAt = now;
             if (wholeAt == 0 && store.wholeReady()) wholeAt = now;
         }
+        if (uploadedAny) Timings.ZOOM_UPLOAD.since(start);
         water.clear();
         for (ZoomTileStore.Tile<CubeMeshes> tile : store.active()) if (tile.live.water) water.add(tile.column);
     }
@@ -632,7 +773,6 @@ final class ZoomPatch {
         cube.layers[layer].draw();
     }
 
-
     // The debug screen, the far planner's ring and closing ------------------------------------------
 
     /** The debug screen's line: cubes drawn of those wanted, the time it took, or why the patch is off. */
@@ -643,9 +783,12 @@ final class ZoomPatch {
             else if (tile.building != null && tile.building.sourced) { known += tile.building.height(); waiting++; }
             else if (tile.building != null || tile.outcome == null) waiting++;
         }
-        if (!singleplayer) return "Zoom patch: off (singleplayer only)";
         String counts = real + "/" + known + " cubes";
         if (off != null) return "Zoom patch: off (" + off + ")" + (store.wanted().isEmpty() ? "" : ", " + counts + " ready");
+        CubePayloads.ZoomCaps current = this.caps;
+        if (current == null) return "Zoom patch: off (server has no zoom support)";
+        if (!current.offThreadSupported()) return "Zoom patch: off (unsupported generator)";
+        if (!current.enabled()) return "Zoom patch: off (disabled by server)";
         if (store.wanted().isEmpty()) return "Zoom patch: off (not zoomed)";
         StringBuilder line = new StringBuilder("Zoom patch: ").append(counts).append(", real");
         if (waiting > 0) line.append(", ").append(waiting).append(" tiles to come");
@@ -664,7 +807,7 @@ final class ZoomPatch {
         List<ZoomTileStore.Tile<CubeMeshes>> wanted = store.wanted();
         if (!drewLastFrame || gated || wanted.isEmpty()) return null;
         long first = wanted.get(0).column;
-        double cx = (CubeKey.columnX(first) << 4) + 8, cz = (CubeKey.columnZ(first) << 4) + 8, reach = RADIUS * 2.0;
+        double cx = (CubeKey.columnX(first) << 4) + 8, cz = (CubeKey.columnZ(first) << 4) + 8, reach = effectiveRadius * 2.0;
         LongOpenHashSet drawn = new LongOpenHashSet();
         for (ZoomTileStore.Tile<CubeMeshes> tile : frameTiles) drawn.add(tile.column);
         return new FarZoom.Ring() {
@@ -698,6 +841,7 @@ final class ZoomPatch {
         store.clear();
         sourced.clear();
         water.clear();
+        tileReceivedAt.clear();
         frameTiles = List.of();
         setWanted(new LongArrayList());
     }
@@ -717,6 +861,7 @@ final class ZoomPatch {
         store.clear();
         sourced.clear();
         water.clear();
+        tileReceivedAt.clear();
         frameTiles = List.of();
         shader.close();
     }
@@ -726,4 +871,5 @@ final class ZoomPatch {
     ZoomMemory memory() { return memory; }
     boolean isGated() { return gated; }
     int queuedMeshes() { return meshed.size(); }
+    @Nullable CubePayloads.ZoomCaps caps() { return caps; }
 }

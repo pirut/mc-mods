@@ -4,6 +4,7 @@ import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.CubePending;
 import io.github.pirut.chunks3.zoom.ZoomAntiXray;
+import io.github.pirut.chunks3.zoom.ZoomReducedHalo;
 import io.github.pirut.chunks3.zoom.ZoomTileData;
 import io.github.pirut.chunks3.zoom.ZoomTiles;
 import it.unimi.dsi.fastutil.longs.LongList;
@@ -12,6 +13,9 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -19,6 +23,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -26,22 +31,32 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
- * Read-only snapshots of a zoom patch tile's cubes, from a world's own server (singleplayer). Each cube comes, in order,
- * from the live world (its unsaved edits included), from the save, or from the generator without adopting it: no POI,
- * no dirty marks, no block entities, population or entities. Snapshots never go into the world's cubes and are never
- * saved. Live cubes and the columns' known sky tops are copied on the server thread; the range, the save reads, the
- * generation, folding the tops and the anti-xray filter run on this class's own two threads.
+ * Read-only tile snapshots for the zoomed real-cube patch. For each cube in a tile and its lateral 3x3 halo, takes a
+ * copy from the live {@link ServerCubeWorld#cubes} if loaded (capturing unsaved edits), else reads {@link CubeStorage},
+ * else calls {@link CubeGenerator#generate} directly without adopting the cube into the world (no dirty mark, no save,
+ * no block entities, no POI, no population, no entities). Outside-served-range vertical halo sections ({@code maxY + 1}
+ * and {@code minY - 1}) are reduced via {@link ZoomReducedHalo} to opacity and block light only — never real block ids.
+ * Everything runs off the server thread except copying live cubes, column tops, and tile revision.
  */
 public final class ZoomSource {
     private ZoomSource() {}
 
+    /** Snapshot data paired with the tile revision captured on the server thread during the live copy. */
+    public record SnapshotResult(ZoomTileData data, long revision) {}
+
     private static final AtomicInteger THREADS = new AtomicInteger();
-    private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, task -> {
-        Thread thread = new Thread(task, "Chunks3 zoom source " + THREADS.incrementAndGet());
-        thread.setDaemon(true);
-        thread.setPriority(Thread.MIN_PRIORITY);
-        return thread;
-    });
+    /** Daemon workers kept at low priority so gameplay and cube streaming keep the CPU first. */
+    static final ExecutorService WORKERS = Executors.newFixedThreadPool(
+            Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() / 4)),
+            task -> {
+                Thread thread = new Thread(task, "Chunks3 zoom source " + THREADS.incrementAndGet());
+                thread.setDaemon(true);
+                thread.setPriority(Thread.MIN_PRIORITY);
+                return thread;
+            });
+
+    private static final PalettedContainer<BlockState> UNIFORM_STONE =
+            new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
 
     /**
      * What a snapshot reads a world through. It can read and nothing else: there is no way here to put a cube in the
@@ -94,24 +109,46 @@ public final class ZoomSource {
     public static CompletableFuture<ZoomTileData> tile(ServerCubeWorld world, int cx, int cz, int cap) { return tile(of(world), cx, cz, cap); }
 
     static CompletableFuture<ZoomTileData> tile(World world, int cx, int cz, int cap) {
+        return tile(world, cx, cz, cap, () -> false, () -> 0L, world::onServerThread).thenApply(SnapshotResult::data);
+    }
+
+    /**
+     * Cancellable, revision-aware snapshot with a caller-supplied server-thread copy scheduler (so {@link ZoomServer}
+     * can pace live copies under a strict per-tick time budget).
+     */
+    static CompletableFuture<SnapshotResult> tile(World world, int cx, int cz, int cap,
+                                                  BooleanSupplier cancelled, LongSupplier revisionOnServer,
+                                                  Consumer<Runnable> copyScheduler) {
         long start = System.nanoTime();
-        CompletableFuture<ZoomTileData> out = new CompletableFuture<>();
+        CompletableFuture<SnapshotResult> out = new CompletableFuture<>();
         WORKERS.execute(() -> {
+            if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
             try {
-                int[] range = range(world, cx, cz, cap);
-                if (range == null) { out.complete(ZoomTileData.empty(cx, cz, 0, -1, ZoomTileData.Status.TALL, System.nanoTime() - start)); return; }
-                world.onServerThread(() -> {
+                int[] range = range(world, cx, cz, cap, cancelled);
+                if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
+                if (range == null) {
+                    out.complete(new SnapshotResult(ZoomTileData.empty(cx, cz, 0, -1, ZoomTileData.Status.TALL, System.nanoTime() - start), 0L));
+                    return;
+                }
+                copyScheduler.accept(() -> {
+                    if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
                     try {
-                        Live live = live(world, cx, cz, range, cap);
+                        long revision = revisionOnServer.getAsLong();
+                        Live live = live(world, cx, cz, range, cap, revision);
                         WORKERS.execute(() -> {
-                            try { out.complete(finish(world, cx, cz, live, cap, start)); }
-                            catch (Throwable failure) { out.complete(failed(world, cx, cz, failure, start)); }
+                            if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
+                            try { out.complete(new SnapshotResult(finish(world, cx, cz, live, start, cancelled), live.revision)); }
+                            catch (Throwable failure) { out.complete(new SnapshotResult(failed(world, cx, cz, failure, start), live.revision)); }
                         });
-                    } catch (Throwable failure) { out.complete(failed(world, cx, cz, failure, start)); }
+                    } catch (Throwable failure) { out.complete(new SnapshotResult(failed(world, cx, cz, failure, start), 0L)); }
                 });
-            } catch (Throwable failure) { out.complete(failed(world, cx, cz, failure, start)); }
+            } catch (Throwable failure) { out.complete(new SnapshotResult(failed(world, cx, cz, failure, start), 0L)); }
         });
         return out;
+    }
+
+    private static SnapshotResult cancelled(int cx, int cz, long start) {
+        return new SnapshotResult(ZoomTileData.empty(cx, cz, 0, -1, ZoomTileData.Status.FAILED, System.nanoTime() - start), 0L);
     }
 
     private static ZoomTileData failed(World world, int cx, int cz, Throwable failure, long start) {
@@ -126,10 +163,11 @@ public final class ZoomSource {
     }
 
     /** Worker. The generator's range for the tile, raised for tall-tree biomes (within cap) and edited cubes saved above it; null when it passes the cap. */
-    @Nullable private static int[] range(World world, int cx, int cz, int cap) throws java.io.IOException {
+    @Nullable private static int[] range(World world, int cx, int cz, int cap, BooleanSupplier cancelled) throws java.io.IOException {
         int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
         boolean tallTrees = false;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (cancelled.getAsBoolean()) return null;
             int x = cx + dx, z = cz + dz;
             int colLow = world.lowestTop(x, z), colHigh = world.highestTop(x, z);
             low = Math.min(low, colLow);
@@ -144,6 +182,7 @@ public final class ZoomSource {
         }
         LongList saved = world.savedIn(cx - 1, cx + 1, cz - 1, cz + 1);
         for (int i = 0; i < saved.size(); i++) {
+            if (cancelled.getAsBoolean()) return null;
             long key = saved.getLong(i);
             if (CubeKey.y(key) <= range[1]) continue;
             CompoundTag tag = world.read(key);
@@ -158,12 +197,14 @@ public final class ZoomSource {
         return range;
     }
 
-    /** What the server thread copied: live cubes in the range, the columns' known tops, and the range raised for live edits. */
-    private record Live(int[] range, PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes, int[][] tops, boolean tall) {}
+    /** What the server thread copied: live cubes in range, optional live outside-range halo copies, known tops, and revision. */
+    private record Live(int[] range, PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
+                        int[][] tops, @Nullable PalettedContainer<BlockState>[] rawTopHalo,
+                        @Nullable PalettedContainer<BlockState>[] rawBottomHalo, boolean tall, long revision) {}
 
     /** Server thread. Copies what the live world holds for the tile. */
     @SuppressWarnings("unchecked")
-    private static Live live(World world, int cx, int cz, int[] range, int cap) {
+    private static Live live(World world, int cx, int cz, int[] range, int cap, long revision) {
         // Live edits above the range raise it, as saved ones do.
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             for (int y = range[1] + 1; y <= range[0] + cap; y++) {
@@ -176,6 +217,8 @@ public final class ZoomSource {
         PalettedContainer<BlockState>[] states = new PalettedContainer[height * 9];
         PalettedContainerRO<Holder<Biome>>[] biomes = new PalettedContainerRO[height * 9];
         int[][] tops = new int[9][];
+        PalettedContainer<BlockState>[] rawTop = null;
+        PalettedContainer<BlockState>[] rawBottom = null;
         if (!tall) {
             for (int y = range[0]; y <= range[1]; y++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
                 Cube cube = world.live(CubeKey.pack(cx + dx, y, cz + dz));
@@ -184,21 +227,36 @@ public final class ZoomSource {
                 states[i] = cube.section.getStates().copy();
                 biomes[i] = copyBiomes(cube.section.getBiomes());
             }
+            // Copy live outside-range halo cubes at maxY + 1 and minY - 1 (reduced to opacity+light on worker).
+            int topY = range[1] + 1, bottomY = range[0] - 1;
             for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+                int c = (dz + 1) * 3 + (dx + 1);
+                Cube above = world.live(CubeKey.pack(cx + dx, topY, cz + dz));
+                if (above != null && !above.isEmpty()) {
+                    if (rawTop == null) rawTop = new PalettedContainer[9];
+                    rawTop[c] = above.section.getStates().copy();
+                }
+                Cube below = world.live(CubeKey.pack(cx + dx, bottomY, cz + dz));
+                if (below != null) {
+                    if (rawBottom == null) rawBottom = new PalettedContainer[9];
+                    rawBottom[c] = below.section.getStates().copy();
+                }
                 int[] known = world.liveTops(cx + dx, cz + dz);
-                tops[(dz + 1) * 3 + (dx + 1)] = known == null ? null : known.clone();
+                tops[c] = known == null ? null : known.clone();
             }
         }
-        return new Live(range, states, biomes, tops, tall);
+        return new Live(range, states, biomes, tops, rawTop, rawBottom, tall, revision);
     }
 
-    /** Worker. Reads or generates the cubes the live world did not hold, folds the tops and hides what can't be seen. */
-    private static ZoomTileData finish(World world, int cx, int cz, Live live, int cap, long start) throws java.io.IOException {
+    /** Worker. Reads or generates the cubes the live world did not hold, folds tops, hides interior ores, and reduces outside-range halos. */
+    @SuppressWarnings("unchecked")
+    private static ZoomTileData finish(World world, int cx, int cz, Live live, long start, BooleanSupplier cancelled) throws java.io.IOException {
         int[] range = live.range;
         if (live.tall) return ZoomTileData.empty(cx, cz, range[0], range[1], ZoomTileData.Status.TALL, System.nanoTime() - start);
         PalettedContainer<BlockState>[] states = live.states;
         PalettedContainerRO<Holder<Biome>>[] biomes = live.biomes;
         for (int y = range[0]; y <= range[1]; y++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (cancelled.getAsBoolean()) return ZoomTileData.empty(cx, cz, range[0], range[1], ZoomTileData.Status.FAILED, System.nanoTime() - start);
             int i = ZoomTileData.index(range[0], y, dx, dz);
             if (states[i] != null) continue;
             int x = cx + dx, z = cz + dz;
@@ -223,7 +281,24 @@ public final class ZoomSource {
             tops[c] = column;
         }
         int hidden = hide(states, range);
-        return new ZoomTileData(cx, cz, range[0], range[1], ZoomTileData.Status.READY, states, biomes, tops, System.nanoTime() - start, hidden);
+        // Reduce outside-range halo sections to opacity + block light ONLY (never real block ids).
+        PalettedContainer<BlockState>[] topHalo = null;
+        if (live.rawTopHalo != null) {
+            topHalo = new PalettedContainer[9];
+            for (int c = 0; c < 9; c++) {
+                if (live.rawTopHalo[c] != null) topHalo[c] = ZoomReducedHalo.toSection(ZoomReducedHalo.encode(live.rawTopHalo[c]));
+            }
+        }
+        PalettedContainer<BlockState>[] bottomHalo = null;
+        if (live.rawBottomHalo != null) {
+            bottomHalo = new PalettedContainer[9];
+            for (int c = 0; c < 9; c++) {
+                if (live.rawBottomHalo[c] != null) bottomHalo[c] = ZoomReducedHalo.toSection(ZoomReducedHalo.encode(live.rawBottomHalo[c]));
+                else bottomHalo[c] = UNIFORM_STONE;
+            }
+        }
+        return new ZoomTileData(cx, cz, range[0], range[1], ZoomTileData.Status.READY, states, biomes, tops,
+                System.nanoTime() - start, hidden, topHalo, bottomHalo);
     }
 
     /** Raises a column's generated tops to the highest sky-blocking block its snapshot cubes hold (saved builds). */
