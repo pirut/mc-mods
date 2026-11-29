@@ -53,16 +53,17 @@ final class FarDecodeQueue<T> {
 
     /**
      * Reads the waiting ones for {@code nanos} from {@code start} (both on {@code clock}), each lane in order: the real
-     * columns first, for all of it but {@code standInNanos} while stand-ins wait, then the stand-ins for what is left,
-     * and never less than {@code standInNanos}. The first of each lane always goes (see {@link CubeWorkBudget}), so a
-     * tick reads at least one stand-in whenever any wait. Returns how many were read.
+     * columns first, until {@code standInNanos} before the deadline while stand-ins wait, then the stand-ins until the
+     * deadline. The first of each lane always goes (see {@link CubeWorkBudget}), so a tick reads at least one stand-in
+     * whenever any wait, even past the deadline; every stand-in after it starts before the deadline. Returns how many
+     * were read.
      */
     int drain(long start, long nanos, long standInNanos, LongSupplier clock, Consumer<T> read) {
         long share = previews.isEmpty() ? 0 : Math.clamp(standInNanos, 0, nanos);
         int n = drain(real, new CubeWorkBudget(start, nanos - share, Integer.MAX_VALUE), clock, read);
         if (previews.isEmpty()) return n;
-        long now = clock.getAsLong();
-        return n + drain(previews, new CubeWorkBudget(now, Math.max(share, nanos - (now - start)), Integer.MAX_VALUE), clock, read);
+        // The tick's own deadline: a real read that ran over leaves the stand-ins their one, and no more.
+        return n + drain(previews, new CubeWorkBudget(start, nanos, Integer.MAX_VALUE), clock, read);
     }
 
     private static <T> int drain(LinkedHashMap<Long, T> lane, CubeWorkBudget budget, LongSupplier clock, Consumer<T> read) {

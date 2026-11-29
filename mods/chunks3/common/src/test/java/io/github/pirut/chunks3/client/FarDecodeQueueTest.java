@@ -133,6 +133,28 @@ class FarDecodeQueueTest {
         assertEquals(List.of("c1", "s2"), drain(queue, 4 * MS, 10 * MS));
     }
 
+    @Test void aRealReadPastTheDeadlineLeavesTheStandInsOnlyTheirOne() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        queue.offer(0, "c0", false);
+        for (int i = 1; i <= 10; i++) queue.offer(i, "s" + i, true);
+        // One 10 ms real read, then stand-ins of a tenth of a millisecond: one stand-in, not a millisecond more of them.
+        List<String> read = new ArrayList<>();
+        queue.drain(now, 4 * MS, MS, () -> now, payload -> { read.add(payload); now += payload.startsWith("c") ? 10 * MS : MS / 10; });
+        assertEquals(List.of("c0", "s1"), read);
+        assertEquals(10_100_000L, now);
+    }
+
+    @Test void standInsGetAboutAMillisecondBesideABusyRealLane() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        for (int i = 0; i < 100; i++) queue.offer(i, "c" + i, false);
+        for (int i = 100; i < 200; i++) queue.offer(i, "s" + i, true);
+        List<String> read = drain(queue, 4 * MS, MS / 10);
+        // The real lane stops a millisecond before the deadline; the stand-ins read up to it.
+        assertEquals(30, read.stream().filter(name -> name.startsWith("c")).count());
+        assertEquals(10, read.stream().filter(name -> name.startsWith("s")).count());
+        assertEquals(4 * MS, now);
+    }
+
     @Test void aKeyCountsAsWaitingUntilItIsRead() {
         FarDecodeQueue<String> queue = new FarDecodeQueue<>();
         queue.offer(1, "a", false);
