@@ -27,7 +27,7 @@ Vanilla `minecraft:overworld`, `minecraft:the_nether`, and `minecraft:the_end` r
 
 The whole world is one dimension, so Axis Mundi applies each layer's look and rules by height.
 
-- **Look (client, by camera height):** the Nether and End layers use vanilla's own Nether and End sky, fog, clouds and lightmap. The transitions blend between them and the Overworld. Going down, the fog turns red and closes in, and the sky and stars fade out. Going up, the sky darkens to black, the stars come out, and the fog and lightmap move toward the End's. Rain fades out within 64 blocks of leaving the Overworld layer.
+- **Look (client, by camera height):** the Nether and End layers use vanilla's own Nether and End sky, fog, clouds and lightmap. The transitions blend between them and the Overworld. Going down, the fog turns red and closes in, and the sky and stars fade out. Going up, the sky darkens to black, the stars come out, and the fog and lightmap move toward the End's; over the last 32 blocks below the End the End skybox fades in. Rain fades out within 64 blocks of leaving the Overworld layer.
 - **Rules (server, by block height):**
 
 | Rule | Nether | Lower transition | Overworld | Upper transition | End |
@@ -36,10 +36,11 @@ The whole world is one dimension, so Axis Mundi applies each layer's look and ru
 | Lava is fast and far (tick 10, drop-off 1, slope 4) | yes | no | no | no | no |
 | Beds | explode | work | work | work | explode |
 | Respawn anchors | work | explode | explode | explode | explode |
+| Void damage | below Y -464 only | no | no | no | no |
 | Rain, snow, lightning | no | no | yes | no | no |
 | Piglins and hoglins zombify | no | yes | yes | yes | yes |
 | Monster spawn light | Nether rule (block light allowed, light 7 or less) | Overworld rule | Overworld rule | Overworld rule | Overworld rule |
-| Phantoms (still need night and open sky) | no | no | yes | yes | yes |
+| Phantoms (still need night and open sky) | no | no | yes | yes | no |
 
 Compass and clock behaviour by layer and per-layer music are not in this beta. Shader packs that draw their own sky pick it by dimension, so with Iris they show one sky for the whole world.
 
