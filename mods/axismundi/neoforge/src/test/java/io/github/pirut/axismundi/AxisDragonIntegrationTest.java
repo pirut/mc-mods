@@ -58,6 +58,7 @@ import net.minecraft.util.debugchart.LocalSampleLogger;
 import net.minecraft.util.debugchart.SampleLogger;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.phases.DragonChargePlayerPhase;
@@ -322,11 +323,35 @@ class AxisDragonIntegrationTest {
                 assertTrue(takeoffNodeA.y >= AxisBands.END_MIN_Y && takeoffNodeB.y >= AxisBands.END_MIN_Y,
                         "Takeoff nodes must lie in the End band (S1)");
 
-                // S2: Sitting charge must ignore players below Y=640, charge target clamps to End band,
-                // and strafe clamps targets & aborts when the target leaves the End band.
+                // S2: Sitting scanning close-range lookup must ignore players below Y=640 while preserving
+                // vanilla's +/-10 Y selector, and the 150-block charge scan must also ignore players below Y=640.
+                dragon.setPos(0.5, AxisBands.END_MIN_Y + 4.0, 0.5);
                 dragon.getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING);
                 DragonSittingScanningPhase scanPhase =
                         (DragonSittingScanningPhase) dragon.getPhaseManager().getCurrentPhase();
+                // Off-band player within 20 blocks horizontally and 5 blocks vertically (Y=639) -> must NOT trigger SITTING_ATTACKING.
+                setField(scanPhase, "scanningTime", 26);
+                player.teleportTo(axis, 5.5, AxisBands.END_MIN_Y - 1.0, 0.5, 0.0F, 0.0F);
+                scanPhase.doServerTick();
+                assertEquals(EnderDragonPhase.SITTING_SCANNING, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "Close-range sitting scan must ignore player below Y=640 (S2)");
+                // In-band player outside vanilla +/-10 Y range (Y=656 vs dragon Y=644) -> must NOT trigger SITTING_ATTACKING.
+                setField(scanPhase, "scanningTime", 26);
+                player.teleportTo(axis, 5.5, AxisBands.END_MIN_Y + 16.0, 0.5, 0.0F, 0.0F);
+                scanPhase.doServerTick();
+                assertEquals(EnderDragonPhase.SITTING_SCANNING, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "Close-range sitting scan must preserve vanilla +/-10 Y selector (S2)");
+                // In-band player inside vanilla +/-10 Y range (Y=646 vs dragon Y=644) -> MUST trigger SITTING_ATTACKING.
+                setField(scanPhase, "scanningTime", 26);
+                player.teleportTo(axis, 5.5, AxisBands.END_MIN_Y + 6.0, 0.5, 0.0F, 0.0F);
+                scanPhase.doServerTick();
+                assertEquals(EnderDragonPhase.SITTING_ATTACKING, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "Close-range sitting scan must still attack End-band players within +/-10 Y (S2)");
+
+                // 150-block charge scan with off-band player (Y=600) -> must transition to TAKEOFF, not CHARGING_PLAYER.
+                dragon.setPos(0.5, 725.0, 0.5);
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING);
+                scanPhase = (DragonSittingScanningPhase) dragon.getPhaseManager().getCurrentPhase();
                 setField(scanPhase, "scanningTime", 99);
                 player.teleportTo(axis, 15.5, 600.0, 15.5, 0.0F, 0.0F);
                 scanPhase.doServerTick();
@@ -342,7 +367,11 @@ class AxisDragonIntegrationTest {
                         "Charge phase fly target must clamp into End band (S2)");
 
                 // Strafe on End floor (Y=640) where vanilla height offset can be -0.6 -> target stays >= 640.
+                // N1: Position dragon at Y=649.8 directly above player at Y=640.0 with a finished path:
+                // unclamped target Y=639.4 has dist^2 = 108.16 >= 100 (skips reroute), whereas clamped target Y=640.0
+                // has dist^2 = 96.04 < 100 (triggers findNewTarget() reroute immediately).
                 player.teleportTo(axis, 12.5, AxisBands.END_MIN_Y, 12.5, 0.0F, 0.0F);
+                dragon.setPos(12.5, AxisBands.END_MIN_Y + 9.8, 12.5);
                 dragon.getPhaseManager().setPhase(EnderDragonPhase.STRAFE_PLAYER);
                 DragonStrafePlayerPhase strafePhase =
                         (DragonStrafePlayerPhase) dragon.getPhaseManager().getCurrentPhase();
@@ -352,6 +381,17 @@ class AxisDragonIntegrationTest {
                 if (strafePhase.getFlyTargetLocation() != null) {
                     assertTrue(strafePhase.getFlyTargetLocation().y >= AxisBands.END_MIN_Y,
                             "Strafe fly target must stay >= 640 even when player is on End floor (S2)");
+                }
+                net.minecraft.world.level.pathfinder.Path donePath =
+                        new net.minecraft.world.level.pathfinder.Path(List.of(), BlockPos.ZERO, false);
+                setField(strafePhase, "currentPath", donePath);
+                strafePhase.doServerTick();
+                net.minecraft.world.level.pathfinder.Path afterStrafeTickPath = getField(strafePhase, "currentPath");
+                assertNotSame(donePath, afterStrafeTickPath,
+                        "Strafe must clamp targetLocation before the <100 distSq reroute check (N1)");
+                if (strafePhase.getFlyTargetLocation() != null) {
+                    assertTrue(strafePhase.getFlyTargetLocation().y >= AxisBands.END_MIN_Y,
+                            "Rerouted strafe fly target must stay >= 640 (N1)");
                 }
                 // Player drops below Y=640 -> strafe must abort back to HOLDING_PATTERN on next tick.
                 player.teleportTo(axis, 12.5, 630.0, 12.5, 0.0F, 0.0F);
@@ -607,14 +647,19 @@ class AxisDragonIntegrationTest {
                 ServerPlayer boot3Player = axis.getServer().getPlayerList().getPlayer(PLAYER_UUID);
                 assertNotNull(boot3Player, "Boot 3 test player must be online");
                 boot3Player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.END_CRYSTAL));
-                Items.END_CRYSTAL.useOn(new UseOnContext(
+                InteractionResult useResult = Items.END_CRYSTAL.useOn(new UseOnContext(
                         boot3Player,
                         InteractionHand.MAIN_HAND,
                         new BlockHitResult(Vec3.atCenterOf(owObsidian), Direction.UP, owObsidian, false)));
+                assertTrue(useResult.consumesAction(),
+                        "Overworld EndCrystalItem.useOn must succeed before asserting no End respawn (N2)");
+                List<EndCrystal> owCrystals = axis.getEntitiesOfClass(
+                        EndCrystal.class, new net.minecraft.world.phys.AABB(owObsidian.above()).inflate(1.0));
+                assertEquals(1, owCrystals.size(),
+                        "Overworld EndCrystalItem.useOn must spawn an EndCrystal so the respawn hook is exercised (N2)");
                 assertNull(getField(fight, "respawnStage"),
                         "Placing an End Crystal in Overworld via EndCrystalItem.useOn must not trigger End respawn (S3)");
-                for (EndCrystal owCrystal : axis.getEntitiesOfClass(
-                        EndCrystal.class, new net.minecraft.world.phys.AABB(owObsidian.above()).inflate(1.0))) {
+                for (EndCrystal owCrystal : owCrystals) {
                     owCrystal.discard();
                 }
 

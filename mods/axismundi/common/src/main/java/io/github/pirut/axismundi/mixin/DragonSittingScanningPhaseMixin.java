@@ -2,11 +2,11 @@ package io.github.pirut.axismundi.mixin;
 
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.axismundi.dragon.AxisDragon;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.targeting.TargetingConditions;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
-import net.minecraft.world.entity.boss.enderdragon.phases.AbstractDragonSittingPhase;
 import net.minecraft.world.entity.boss.enderdragon.phases.DragonSittingScanningPhase;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -15,13 +15,23 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Restricts {@link DragonSittingScanningPhase}'s 150-block charge acquisition scan to End-band players
- * in {@code axismundi:world} so gliders below Y=640 cannot pull a perched dragon into the transition (S2).
+ * Restricts both {@link DragonSittingScanningPhase} player lookups (the 20-block close scan,
+ * preserving vanilla's +/-10 Y predicate, and the 150-block {@code CHARGE_TARGETING} scan)
+ * to Axis Mundi's End band so players below {@code Y = 640} cannot provoke sitting attacks or
+ * pull the perched dragon downward (S2).
  */
 @Mixin(DragonSittingScanningPhase.class)
-abstract class DragonSittingScanningPhaseMixin extends AbstractDragonSittingPhase {
-    protected DragonSittingScanningPhaseMixin(EnderDragon dragon) {
-        super(dragon);
+abstract class DragonSittingScanningPhaseMixin {
+    @Redirect(
+            method = "<init>",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/world/entity/ai/targeting/TargetingConditions;selector(Ljava/util/function/Predicate;)Lnet/minecraft/world/entity/ai/targeting/TargetingConditions;"))
+    private TargetingConditions axismundi$endBandCloseScanSelector(
+            TargetingConditions conditions, Predicate<LivingEntity> vanillaSelector, EnderDragon dragon) {
+        return conditions.selector(
+                target -> (!AxisWorlds.isAxisWorld(dragon.level()) || AxisDragon.isInEndBand(target))
+                        && vanillaSelector.test(target));
     }
 
     @Redirect(
