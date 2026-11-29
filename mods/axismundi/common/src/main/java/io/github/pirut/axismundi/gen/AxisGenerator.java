@@ -197,7 +197,7 @@ public final class AxisGenerator implements CubeGenerator {
         }
     }
 
-    private static boolean isAsyncNearCubeWorker() {
+    static boolean isAsyncNearCubeWorker() {
         return Thread.currentThread().getName().startsWith("Cube worker");
     }
 

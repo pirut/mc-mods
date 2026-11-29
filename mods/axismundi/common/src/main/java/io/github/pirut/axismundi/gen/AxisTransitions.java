@@ -210,11 +210,25 @@ public final class AxisTransitions {
         int localX = worldX & 15;
         int localZ = worldZ & 15;
 
-        SourceColumnSnapshot overworld = extractor.getSnapshot(AxisBands.Band.OVERWORLD, chunkX, chunkZ);
+        SourceColumnSnapshot overworld = extractor.getCached(AxisBands.Band.OVERWORLD, chunkX, chunkZ);
+        if (overworld == null) {
+            if (AxisGenerator.isAsyncNearCubeWorker()) {
+                extractor.requestSnapshot(AxisBands.Band.OVERWORLD, chunkX, chunkZ);
+                throw new AxisGenerator.SourcePendingException(AxisBands.Band.OVERWORLD, chunkX, chunkZ);
+            }
+            overworld = extractor.getSnapshot(AxisBands.Band.OVERWORLD, chunkX, chunkZ);
+        }
         if (!isOverworldEndpointOpen(overworld, localX, localZ)) {
             return false;
         }
-        SourceColumnSnapshot nether = extractor.getSnapshot(AxisBands.Band.NETHER, chunkX, chunkZ);
+        SourceColumnSnapshot nether = extractor.getCached(AxisBands.Band.NETHER, chunkX, chunkZ);
+        if (nether == null) {
+            if (AxisGenerator.isAsyncNearCubeWorker()) {
+                extractor.requestSnapshot(AxisBands.Band.NETHER, chunkX, chunkZ);
+                throw new AxisGenerator.SourcePendingException(AxisBands.Band.NETHER, chunkX, chunkZ);
+            }
+            nether = extractor.getSnapshot(AxisBands.Band.NETHER, chunkX, chunkZ);
+        }
         return isNetherEndpointOpen(nether, localX, localZ);
     }
 
