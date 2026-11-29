@@ -20,7 +20,32 @@ Axis Mundi stacks the real Nether, Overworld and End into one world. Dig down th
 | End (vanilla 0..255) | 640 to 895 |
 | End portal platform | 689 |
 
-Terrain and structures are full-scale vanilla for your seed. The Nether's roof and the Overworld's floor are replaced by the transition bands, so you can dig or fly from one layer to the next.
+Terrain and structures are full-scale vanilla for your seed, and `/locate` works across all three layers. The Nether's roof and the Overworld's floor are replaced by the transition bands, so you can dig or fly from one layer to the next. Nothing in them is unbreakable.
+
+- **Lower transition (Y -272 to -65):** netherrack and blackstone give way to basalt, magma and sealed lava pockets, then to tuff and deepslate. Natural vents lined with climbable twisting vines run through it, so you can climb back up.
+- **Upper transition (Y 320 to 639):** floating end-stone and obsidian islets, sparse near Y 336 and denser the higher you go.
+- **Far terrain:** the distant-terrain view shows Overworld terrain, and floating End islands from the End layer.
+
+## Atmosphere and rules by height
+
+The whole world is one dimension, so Axis Mundi applies each layer's look and rules by height.
+
+- **Look (client, by camera height):** the Nether and End layers use vanilla's own Nether and End sky, fog, clouds and light. The transitions blend between them and the Overworld. Going down, the fog turns red and closes in, and the sky and stars fade out. Going up, the sky darkens to black, the stars come out, and the fog and light move toward the End's. Over the last 32 blocks below the End, the End skybox fades in. Rain fades out within 64 blocks of leaving the Overworld layer.
+- **Rules (server, by block height):**
+
+| Rule | Nether | Lower transition | Overworld | Upper transition | End |
+| --- | --- | --- | --- | --- | --- |
+| Water evaporates, wet sponge dries, broken ice leaves no water | yes | no | no | no | no |
+| Lava is fast and far | yes | no | no | no | no |
+| Beds | explode | work | work | work | explode |
+| Respawn anchors | work | explode | explode | explode | explode |
+| Void damage | below Y -464 only | no | no | no | no |
+| Rain, snow, lightning | no | no | yes | no | no |
+| Piglins and hoglins zombify | no | yes | yes | yes | yes |
+| Monster spawn light | Nether rule | Overworld rule | Overworld rule | Overworld rule | Overworld rule |
+| Phantoms (still need night and open sky) | no | no | yes | yes | no |
+
+Compass and clock behaviour by layer and per-layer music are not in this beta. Shader packs that draw their own sky pick it by dimension, so with Iris they show one sky for the whole world. These rules are marked **[verify]** until they are checked against the released jar.
 
 ## How to start
 
@@ -54,7 +79,7 @@ Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through t
 - Features whose placement depends on chunk generation order (such as chorus flowers at the outer End island borders) match vanilla only when chunks are requested in the same order.
 - The Nether's roof and the Overworld's floor are not vanilla. The transition bands replace them.
 - The advancement tab is English only for now.
-- Portal and dragon behaviour is marked **[verify]** above until it is checked against the released jar.
+- Portal, dragon, transition and atmosphere behaviour is marked **[verify]** until it is checked against the released jar.
 
 ## Generation parity
 

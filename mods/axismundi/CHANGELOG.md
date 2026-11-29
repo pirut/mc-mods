@@ -8,7 +8,11 @@ First beta of Axis Mundi. The Nether, the Overworld and the End are stacked in o
 
 - New world type, **Axis Mundi**, on the Create World screen. On a server, set `level-type=axismundi:axis_mundi`.
 - The real vanilla Nether sits below (Y -400 to -273), the Overworld in the middle (Y -64 to 319) and the End above (Y 640 to 895). Terrain and structures are full-scale vanilla for your seed.
-- Between the layers are blended bands you can dig or fly through: Nether rock turns into deepslate below the Overworld, and the sky darkens into end-stone islets above it. [verify]
+- Between the layers are blended bands you can dig or fly through, with nothing unbreakable. Below the Overworld, Nether rock (netherrack, blackstone, basalt and magma, with sealed lava pockets) turns into tuff and deepslate. Natural vents, lined with climbable twisting vines, run through the band so you can climb back up. Above the Overworld, floating end-stone and obsidian islets get denser the higher you go, up to the End. [verify]
+- Structures and `/locate` work across all three layers, and the distant-terrain view shows Overworld terrain and floating End islands. [verify]
+- Each layer looks and plays like its own dimension. In the Nether and End layers the sky, fog, clouds and light are vanilla's Nether and End looks. Digging down, the fog turns red and thickens and the sky fades out. Flying up, the sky darkens to black and the stars come out. [verify]
+- Rules change by height. In the Nether layer, water evaporates, lava flows fast and far, and beds explode. Respawn anchors work only in the Nether layer. Rain and snow fall only in the Overworld layer. Piglins and hoglins zombify outside the Nether layer. Phantoms spawn over the Overworld and upper transition only. The void starts below Y -464. [verify]
+- Not in this beta: compass and clock behaviour by layer, and per-layer music. Shader packs that draw their own sky show one sky for the whole world.
 - Four advancements: Axis Mundi, Through the Floor, Above the Clouds and Dragon Overhead.
 - Nether portals take you straight down to the same X and Z, and back. [verify]
 - The End portal launches you up to the End. [verify]
