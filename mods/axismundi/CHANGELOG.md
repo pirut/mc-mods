@@ -17,5 +17,5 @@ First beta of Axis Mundi. The Nether, the Overworld and the End are stacked in o
 - Nether portals take you straight down to the same X and Z, and back. There is no 8:1 shortcut. Stacked frames keep their own exits, and frames can only be lit in the Overworld and Nether layers.
 - The End portal launches you up to the End platform at Y 689. The exit fountain plays the credits, then returns you to your bed, anchor or the world spawn. End gateways work in the End layer.
 - The dragon fight happens in the End layer of the same world. [verify]
-- Needs Chunks3 `0.1.0-beta.1` or newer. The floor rises to `0.1.0-beta.2` once the Cubic world type ships. Runs on NeoForge and Fabric for Minecraft 1.21.1.
+- Needs Chunks3 `0.1.0-beta.3` or newer. Runs on NeoForge and Fabric for Minecraft 1.21.1.
 - Known: do not install it with Earth Platform builds that bundle their own cubic engine (`0.1.0-alpha.76` and earlier). See the README.

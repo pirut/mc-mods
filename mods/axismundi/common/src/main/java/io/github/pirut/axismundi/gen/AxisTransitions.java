@@ -266,13 +266,7 @@ public final class AxisTransitions {
     @Nullable
     private static SourceColumnSnapshot fetchSnapshotForProbe(
             SourceLayerExtractor extractor, AxisBands.Band band, int chunkX, int chunkZ) {
-        SourceColumnSnapshot snap = extractor.getCached(band, chunkX, chunkZ);
-        if (snap != null) return snap;
-        if (AxisGenerator.isAsyncNearCubeWorker()) {
-            extractor.requestSnapshot(band, chunkX, chunkZ);
-            throw new AxisGenerator.SourcePendingException(band, chunkX, chunkZ);
-        }
-        return extractor.getSnapshot(band, chunkX, chunkZ);
+        return AxisGenerator.getOrPendingSnapshot(extractor, band, chunkX, chunkZ);
     }
 
     /**

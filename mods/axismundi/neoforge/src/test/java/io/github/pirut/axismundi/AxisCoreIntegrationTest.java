@@ -383,37 +383,49 @@ class AxisCoreIntegrationTest {
             });
             assertEquals(3, remainingCharge, "Respawn anchor charge must decrement on PlayerList.respawn");
 
-            // S7: Tall solid build at spawn reaching the top of the loaded radius-1 cube box (unloaded VOID_AIR above)
-            //     must NOT accept unloaded VOID_AIR as headroom; must land on a loaded safe spot instead.
+            // S7: Tall solid build at spawn (320, 320) reaching the top of the loaded radius-1 cube box
+            //     (unloaded VOID_AIR above) must NOT accept unloaded VOID_AIR as headroom; must land on a
+            //     loaded safe spot near (320, 320) instead.
             int tallX = 320, tallZ = 320;
+            int tallCx = tallX >> 4, tallCz = tallZ >> 4;
             int tallEstY = Math.max(gen.surfaceY(tallX, tallZ), gen.waterY(tallX, tallZ));
             int tallEstCy = tallEstY >> 4;
             int tallBoxMinY = (tallEstCy - 1) << 4;
             int tallBoxTopY = ((tallEstCy + 2) << 4) - 1;
             BlockPos origSpawn = axis.getSharedSpawnPos();
             float origSpawnAngle = axis.getSharedSpawnAngle();
+            BlockPos tallSpawn = new BlockPos(tallX, 64, tallZ);
             ServerPlayer pTall = player;
-            onServer(server, () -> {
-                AxisReadiness.ensureLoadedSync(axis, new BlockPos(tallX, tallEstY, tallZ), 1);
-                for (int y = tallBoxMinY; y <= tallBoxTopY; y++) {
-                    axis.setBlockAndUpdate(new BlockPos(tallX, y, tallZ), Blocks.STONE.defaultBlockState());
-                }
-                // Confirm cube above the radius-1 loaded box is genuinely unloaded (returns VOID_AIR).
-                assertFalse(cubes.isLoaded(new BlockPos(tallX, tallBoxTopY + 1, tallZ)),
-                        "S7 precondition: cube above radius-1 box must be unloaded");
-                axis.setDefaultSpawnPos(new BlockPos(tallX, 64, tallZ), 0.0F);
-                pTall.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
-            });
+            io.github.pirut.chunks3.CubeLease tallLease = onServerGet(server, () ->
+                    cubes.lease(tallCx - 1, tallEstCy - 1, tallCz - 1, tallCx + 1, tallEstCy + 1, tallCz + 1));
             try {
+                tallLease.ready().get(60, TimeUnit.SECONDS);
+                onServer(server, () -> {
+                    for (int y = tallBoxMinY; y <= tallBoxTopY; y++) {
+                        axis.setBlockAndUpdate(new BlockPos(tallX, y, tallZ), Blocks.STONE.defaultBlockState());
+                    }
+                    // Ensure an adjacent loaded spot inside the radius-1 box is solid dry ground with open air above
+                    // so synchronous fallback exercises the exact tall-pillar-at-box-top case even if seed terrain is ocean.
+                    axis.setBlockAndUpdate(new BlockPos(tallX + 1, tallEstY, tallZ), Blocks.STONE.defaultBlockState());
+                    axis.setBlockAndUpdate(new BlockPos(tallX + 1, tallEstY + 1, tallZ), Blocks.AIR.defaultBlockState());
+                    axis.setBlockAndUpdate(new BlockPos(tallX + 1, tallEstY + 2, tallZ), Blocks.AIR.defaultBlockState());
+                    // Confirm cube above the radius-1 loaded box is genuinely unloaded (returns VOID_AIR).
+                    assertFalse(cubes.isLoaded(new BlockPos(tallX, tallBoxTopY + 1, tallZ)),
+                            "S7 precondition: cube above radius-1 box must be unloaded");
+                    axis.setDefaultSpawnPos(tallSpawn, 0.0F);
+                    assertEquals(tallSpawn, axis.getSharedSpawnPos(),
+                            "S7: setDefaultSpawnPos on axismundi:world must update shared spawn pos");
+                    pTall.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
+                });
                 player = onServerGet(server, () -> server.getPlayerList().respawn(pTall, false, Entity.RemovalReason.KILLED));
                 ServerPlayer landed = player;
-                // If the spawn's cubes unloaded meanwhile, AxisRespawn holds the player and arriveWhenReady lands them:
-                // check the landing, not the hold (a cancelled handoff stays at the hold and still fails below).
                 waitUntil(server, () -> !AxisRespawn.hasActiveHandoff(landed), 120_000, "S7: the respawn handoff to land");
                 onServer(server, () -> {
                     BlockPos feet = landed.blockPosition();
                     BlockPos below = feet.below();
                     BlockPos head = feet.above();
+                    assertTrue(Math.abs(feet.getX() - tallX) <= 16 && Math.abs(feet.getZ() - tallZ) <= 16,
+                            "S7: Respawn must actually land near moved spawn (320, 320), got " + feet);
                     assertTrue(cubes.isLoaded(below) && cubes.isLoaded(feet) && cubes.isLoaded(head),
                             "S7: Fallback respawn must land strictly inside loaded cubes, got " + feet);
                     BlockState belowState = cubes.getBlockState(below);
@@ -429,7 +441,12 @@ class AxisCoreIntegrationTest {
                             "S7: Must not accept unloaded VOID_AIR above tall pillar at " + feet);
                 });
             } finally {
-                onServer(server, () -> axis.setDefaultSpawnPos(origSpawn, origSpawnAngle));
+                onServer(server, () -> {
+                    tallLease.close();
+                    axis.setDefaultSpawnPos(origSpawn, origSpawnAngle);
+                    assertEquals(origSpawn, axis.getSharedSpawnPos(),
+                            "S7: Restoring original spawn pos on axismundi:world must take effect");
+                });
             }
 
             // Clear respawn pos so disconnect saves clean state.

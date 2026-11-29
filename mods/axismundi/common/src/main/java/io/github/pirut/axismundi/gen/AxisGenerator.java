@@ -5,12 +5,19 @@ import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
+import io.github.pirut.chunks3.gen.CubePending;
+import io.github.pirut.chunks3.gen.PlayerMotion;
 import io.github.pirut.chunks3.gen.FarColumn;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.EnumMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CancellationException;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -60,12 +67,18 @@ public final class AxisGenerator implements CubeGenerator {
     private final AxisFarColumn farColumnBuilder;
     private final Holder<Biome> plainsBiome;
     private final int seaLevel;
+    private static final int PREPARE_AROUND_TICKS = 2;
+    /** Player motions recorded during {@link #prepareAround} callbacks, flushed once per tick (S3). */
+    private final Map<UUID, PlayerMotion> pendingMotions = new LinkedHashMap<>();
+    private int lastMotionTick = Integer.MIN_VALUE / 2;
+    private boolean prefetchActive;
 
     private AxisGenerator(ServerLevel axisLevel) {
         this.server = axisLevel.getServer();
         this.biomeRegistry = axisLevel.registryAccess().registryOrThrow(Registries.BIOME);
         this.extractor = new SourceLayerExtractor(server);
         AxisWorlds.registerExtractor(server, extractor);
+        AxisWorlds.registerAxisLevel(axisLevel);
         this.plainsBiome = biomeRegistry.getHolderOrThrow(Biomes.PLAINS);
 
         ServerLevel overworld = AxisWorlds.sourceOverworld(server);
@@ -186,24 +199,57 @@ public final class AxisGenerator implements CubeGenerator {
         };
     }
 
+    static boolean isCubeWorker() {
+        String name = Thread.currentThread().getName();
+        return name.startsWith("Cube worker") || name.startsWith("Cube sync worker");
+    }
+
     /**
-     * Non-blocking marker thrown by async near cube workers when a source column snapshot is not yet
-     * cached. {@link #missingData(Throwable)} returns {@code true} for this exception so Chunks3 frees
-     * the worker immediately and retries the cube instead of stalling worker threads on cold columns (S10).
+     * Returns the cached {@link SourceColumnSnapshot} if already available; on Chunks3 cube workers,
+     * requests coalesced extraction and throws {@link CubePending#until} so Chunks3 parks the cube and
+     * wakes it as soon as the snapshot future completes (X2, zero 100-tick retry delay). Direct server
+     * or test callers outside Chunks3's worker pools block synchronously via {@code getSnapshot}.
      */
-    public static final class SourcePendingException extends RuntimeException {
-        public SourcePendingException(AxisBands.Band band, int cubeX, int cubeZ) {
-            super("Source snapshot pending for " + band + " (" + cubeX + "," + cubeZ + ")", null, false, false);
+    @Nullable
+    static SourceColumnSnapshot getOrPendingSnapshot(
+            SourceLayerExtractor extractor, AxisBands.Band band, int chunkX, int chunkZ) {
+        SourceColumnSnapshot snapshot = extractor.getCached(band, chunkX, chunkZ);
+        if (snapshot != null) {
+            return snapshot;
         }
+        if (extractor.isClosed()) {
+            return null;
+        }
+        if (isCubeWorker()) {
+            CompletableFuture<SourceColumnSnapshot> future = extractor.requestSnapshot(band, chunkX, chunkZ);
+            if (future.isDone()) {
+                if (!future.isCompletedExceptionally()) {
+                    SourceColumnSnapshot ready = future.getNow(null);
+                    if (ready != null) {
+                        return ready;
+                    }
+                } else if (extractor.isClosed()) {
+                    return null;
+                } else {
+                    rethrowSnapshotFailure(future);
+                }
+            }
+            throw CubePending.until(future);
+        }
+        return extractor.getSnapshot(band, chunkX, chunkZ);
     }
 
-    static boolean isAsyncNearCubeWorker() {
-        return Thread.currentThread().getName().startsWith("Cube worker");
-    }
-
-    @Override
-    public boolean missingData(Throwable failure) {
-        return failure instanceof SourcePendingException;
+    private static void rethrowSnapshotFailure(CompletableFuture<?> failed) {
+        Throwable error = failed.handle((ok, err) -> err).join();
+        if (error instanceof CompletionException wrapped && wrapped.getCause() != null) {
+            error = wrapped.getCause();
+        }
+        if (error instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        // Wrap Error and checked Throwable in CompletionException (a RuntimeException) so Chunks3's
+        // RuntimeException catch in produce()/untilReady() records the failure and clears pending.
+        throw new CompletionException("Source column extraction failed", error);
     }
 
     private LevelChunkSection generateFromSource(
@@ -214,25 +260,12 @@ public final class AxisGenerator implements CubeGenerator {
             @Nullable List<SavedTick<Block>> blockTicksOut,
             @Nullable List<SavedTick<Fluid>> fluidTicksOut,
             @Nullable short[][] postProcessOut) {
-        SourceColumnSnapshot snapshot = extractor.getCached(band, cubeX, cubeZ);
+        SourceColumnSnapshot snapshot = getOrPendingSnapshot(extractor, band, cubeX, cubeZ);
         if (snapshot == null) {
             if (extractor.isClosed()) {
                 return emptySection(plainsBiome);
             }
-            if (isAsyncNearCubeWorker()) {
-                // Never block Chunks3's fixed near cube worker pool on cold source generation (S10):
-                // enqueue coalesced on-demand extraction and let the worker move on to ready cubes.
-                extractor.requestSnapshot(band, cubeX, cubeZ);
-                throw new SourcePendingException(band, cubeX, cubeZ);
-            }
-            // Synchronous loadNow/loadAllNow ("Cube sync worker") and direct server/test callers block with priority.
-            snapshot = extractor.getSnapshot(band, cubeX, cubeZ);
-            if (snapshot == null) {
-                if (extractor.isClosed()) {
-                    return emptySection(plainsBiome);
-                }
-                throw new CancellationException("Source snapshot unavailable for " + band + " (" + cubeX + "," + cubeZ + ")");
-            }
+            throw new CancellationException("Source snapshot unavailable for " + band + " (" + cubeX + "," + cubeZ + ")");
         }
 
         int nativeSecY = band.toNativeSectionY(cubeY);
@@ -432,6 +465,123 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     @Override
+    public int prepareAroundTicks() {
+        return PREPARE_AROUND_TICKS;
+    }
+
+    /**
+     * Records a player's motion from Chunks3's beta.3 {@link PlayerMotion} callback in O(1) (S3).
+     * Planning, merging, and queue submission happen once per tick in {@link #flushPlayerPrefetches()}.
+     */
+    @Override
+    public void prepareAround(PlayerMotion motion) {
+        if (extractor.isClosed() || motion == null) return;
+        pendingMotions.put(motion.player(), motion);
+    }
+
+    /**
+     * Once-per-tick flush of all recorded {@link #prepareAround} motions (S3): plans each active
+     * player's directional and next-band frontier once, interleaves nearest-first per source band,
+     * and submits each band's prefetch queue once per tick. Clears stale queues once no players are
+     * active (left the dimension or all in transit).
+     */
+    public void flushPlayerPrefetches() {
+        if (extractor.isClosed()) {
+            pendingMotions.clear();
+            prefetchActive = false;
+            return;
+        }
+        int tick = server.getTickCount();
+        if (pendingMotions.isEmpty()) {
+            ServerLevel axis = AxisWorlds.world(server);
+            if (prefetchActive && ((axis != null && axis.players().isEmpty())
+                    || (tick - lastMotionTick) > PREPARE_AROUND_TICKS + 1)) {
+                clearPlayerPrefetches();
+            }
+            return;
+        }
+
+        lastMotionTick = tick;
+        EnumMap<AxisBands.Band, List<List<ChunkPos>>> perBandPaths = new EnumMap<>(AxisBands.Band.class);
+        for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
+            perBandPaths.put(band, new ArrayList<>(pendingMotions.size()));
+        }
+
+        for (PlayerMotion motion : pendingMotions.values()) {
+            collectPlayerPrefetch(motion, perBandPaths);
+        }
+        pendingMotions.clear();
+
+        boolean anyNonEmpty = false;
+        for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
+            List<ChunkPos> merged = AxisWorlds.mergePrefetchPaths(perBandPaths.get(band));
+            if (!merged.isEmpty()) {
+                anyNonEmpty = true;
+            }
+            extractor.syncPrefetch(band, merged);
+        }
+        prefetchActive = anyNonEmpty;
+    }
+
+    private static void collectPlayerPrefetch(
+            PlayerMotion motion, EnumMap<AxisBands.Band, List<List<ChunkPos>>> perBandPaths) {
+        double vx = motion.velocityX();
+        double vy = motion.velocityY();
+        double vz = motion.velocityZ();
+        double hSpeed = Math.hypot(vx, vz);
+
+        double lh = Math.hypot(motion.lookX(), motion.lookZ());
+        double lx = lh > 1.0E-4 ? (motion.lookX() / lh) : 0.0;
+        double lz = lh > 1.0E-4 ? (motion.lookZ() / lh) : 0.0;
+
+        // Blend velocity and look direction for forward bias (velocity dominates when moving).
+        double bx = hSpeed > 0.05 ? (vx / hSpeed) * 0.75 + lx * 0.25 : lx;
+        double bz = hSpeed > 0.05 ? (vz / hSpeed) * 0.75 + lz * 0.25 : lz;
+        double bLen = Math.hypot(bx, bz);
+        double hx = bLen > 1.0E-4 ? (bx / bLen) : 0.0;
+        double hz = bLen > 1.0E-4 ? (bz / bLen) : 0.0;
+
+        int baseCx = motion.cubeX();
+        int baseCz = motion.cubeZ();
+        int blockY = (int) Math.floor(motion.y());
+        int hRadius = Math.max(2, motion.horizontalRadius());
+        boolean fast = hSpeed >= 0.45 || Math.abs(vy) >= 0.45;
+
+        AxisBands.Band currentBand = AxisBands.ofY(blockY);
+        if (currentBand.isSourceLayer()) {
+            perBandPaths.get(currentBand).add(
+                    AxisWorlds.planPlayerPrefetch(baseCx, baseCz, hx, hz, hRadius, fast));
+        }
+
+        // Pre-warm adjacent source band(s) when within ~2 cubes of a band edge or moving vertically toward one.
+        for (AxisBands.Band nextBand : AxisWorlds.adjacentSourceBandsForPrefetch(blockY, vy)) {
+            LinkedHashSet<ChunkPos> nextCols = new LinkedHashSet<>();
+            nextCols.add(new ChunkPos(baseCx, baseCz));
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    if (dx != 0 || dz != 0) {
+                        nextCols.add(new ChunkPos(baseCx + dx, baseCz + dz));
+                    }
+                }
+            }
+            if (bLen > 1.0E-4) {
+                nextCols.add(new ChunkPos(baseCx + (int) Math.round(hx * 2), baseCz + (int) Math.round(hz * 2)));
+            }
+            perBandPaths.get(nextBand).add(new ArrayList<>(nextCols));
+        }
+    }
+
+    /** Clears recorded prefetch state and unstarted prefetch queues. */
+    public void clearPlayerPrefetches() {
+        pendingMotions.clear();
+        if (!prefetchActive) return;
+        prefetchActive = false;
+        for (AxisBands.Band band : AxisWorlds.SOURCE_BANDS) {
+            extractor.syncPrefetch(band, List.of());
+        }
+    }
+
+    @Override
     public int waterY(int x, int z) {
         int surface = surfaceY(x, z);
         return surface < seaLevel ? seaLevel : Integer.MIN_VALUE;
@@ -498,6 +648,8 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     public void close() {
+        pendingMotions.clear();
+        prefetchActive = false;
         extractor.close();
         transitions.clearCache();
         structures.clearCache();

@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * <ul>
  *   <li>Zeroes spawn chunk/radius game rules before {@code createLevels} / {@code prepareLevels} (S8/N5).</li>
  *   <li>Computes vanilla Overworld spawn XZ without calling {@code PlayerRespawnLogic.getSpawnPosInChunk} (zero FULL loads).</li>
- *   <li>Runs directional frontier prefetching and idle lease expiration on {@code tickServer} (S10).</li>
+ *   <li>Runs idle source-lease retention and empty-world prefetch cleanup on {@code tickServer} (S10).</li>
  *   <li>Flushes cubic edits first and closes Axis source extraction within one overall 10s deadline at
  *       {@code stopServer} HEAD, flushes again on an exceptional {@code stopServer} exit while rethrowing
  *       the original error (F5), and lets vanilla {@code stopServer} proceed normally (X1/Y1/N3).</li>
