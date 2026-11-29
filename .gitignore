@@ -3,6 +3,7 @@ build/
 run/
 run-server/
 run-floatcheck/
+run-playtest/
 runs/
 out/
 .idea/

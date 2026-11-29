@@ -1,0 +1,1633 @@
+package io.github.pirut.axismundi.playtest;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import io.github.pirut.axismundi.AxisBands;
+import io.github.pirut.axismundi.AxisWorlds;
+import io.github.pirut.axismundi.dragon.AxisDragon;
+import io.github.pirut.chunks3.Cube;
+import java.lang.reflect.Field;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import net.minecraft.advancements.AdvancementHolder;
+import net.minecraft.client.gui.screens.GenericMessageScreen;
+import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.gui.screens.WinScreen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.item.BucketItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.dimension.end.EndDragonFight;
+import net.minecraft.world.level.levelgen.feature.SpikeFeature;
+import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
+import net.minecraft.world.level.levelgen.structure.StructureStart;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * The play-test itself: the checklist in {@code ~/.t3/status-reports/axis-mundi-playtest.md}, in an order that lets
+ * each "first time" item happen first (Nether portal before the descent, End portal before the climb and the End).
+ * Each check records pass / fail / inconclusive / needs-eyes with its evidence; a check that throws is recorded as
+ * inconclusive with the error, and the run moves on.
+ */
+final class Scenario extends Harness implements Runnable {
+    static final String SEED = "1729";
+    static final String WORLD = "Axis Playtest";
+    static final ResourceLocation PRESET = ResourceLocation.fromNamespaceAndPath("axismundi", "axis_mundi");
+    /** Horizontal and vertical cube radius waited on around each station. */
+    static final int RH = 2, RV = 2;
+    static final long STATION_TIMEOUT = 90_000;
+    /** Fog colour/sky colour change allowed per 2-block step (see the PR for the derivation). */
+    static final double COLOUR_STEP = 0.06;
+    /** Sky-region luma change allowed per 2-block step. */
+    static final double LUMA_STEP = 0.08;
+    /** Relative fog-distance change allowed per 2-block step. */
+    static final double FOG_DISTANCE_STEP = 0.10;
+
+    private final long deadline;
+    private String folder;
+    private BlockPos spawn;
+    private BlockPos worldSpawn;
+    private BlockPos build;
+    private UUID dragonBefore;
+
+    Scenario(PlaytestMod mod) {
+        super(mod);
+        long minutes = Long.parseLong(System.getenv().getOrDefault("AXIS_PLAYTEST_BUDGET_MIN", "24"));
+        deadline = System.currentTimeMillis() + minutes * 60_000;
+        report.meta("seed", SEED);
+        report.meta("budgetMinutes", minutes);
+    }
+
+    private boolean time(String section) {
+        if (System.currentTimeMillis() < deadline) return true;
+        log("time budget spent; skipping {}", section);
+        return false;
+    }
+
+    interface Step { void run() throws Exception; }
+
+    /** Runs a section; an exception marks every check it left unresolved as inconclusive with the error. */
+    private void section(String name, Step step, String... checkIds) {
+        if (!time(name)) {
+            for (String id : checkIds) report.check(id, id).put("skipped", "time budget").status(Report.INCONCLUSIVE, "skipped: time budget");
+            return;
+        }
+        long start = System.currentTimeMillis();
+        log("== {}", name);
+        try {
+            step.run();
+        } catch (Throwable t) {
+            PlaytestMod.LOG.error("[playtest] section {} failed", name, t);
+            for (String id : checkIds) {
+                Report.Check c = report.check(id, id);
+                if (c.status().equals(Report.INCONCLUSIVE)) c.put("harnessError", t.toString()).status(Report.INCONCLUSIVE, "harness error: " + t);
+            }
+            try {
+                recover();
+            } catch (Throwable r) {
+                PlaytestMod.LOG.error("[playtest] recovery after {} failed", name, r);
+            }
+        }
+        report.meta("section." + name + ".seconds", (System.currentTimeMillis() - start) / 1000);
+    }
+
+    /** After a failed section: close screens, back to creative and flying, so the next section starts clean. */
+    private void recover() throws Exception {
+        clientRun(() -> { if (mc.screen != null && mc.player != null) mc.setScreen(null); });
+        if (inWorld()) {
+            cmd("gamemode creative");
+            cmd("effect clear @s");
+            setFlying(true);
+        }
+    }
+
+    @Override
+    public void run() {
+        try {
+            report.meta("settings", settings());
+            Files.writeString(mod.out.resolve("started"), Long.toString(System.currentTimeMillis()));
+            section("create", this::create, "1.1-world-type", "1.1-spawn");
+            if (!inWorld()) throw new IllegalStateException("never got into the world");
+            section("setup", this::setup);
+            section("overworld-sky", this::overworldSky, "1.2-sky");
+            section("world-spawn", this::worldSpawn, "1.4-setworldspawn", "6.1-respawn-no-bed");
+            section("nether-portal", this::netherPortal, "5.1-nether-portal", "5.4-advancements");
+            section("portal-boundary", this::boundaryFrame, "5.5-boundary-frame");
+            section("descent", this::descent, "4.1-descent", "4.2-rock", "4.3-seam-273");
+            section("fortress", this::fortress, "4.4-fortress");
+            section("rules", this::rules, "4.6-water", "4.6-lava", "4.6-beds", "4.6-anchor", "4.6-piglins", "6.2-bed-anchor-respawn");
+            section("flight", this::flight, "1.3-flight");
+            section("seabed", this::seabed, "1.3-seabed");
+            section("end-portal", this::endPortal, "5.3-end-portal");
+            section("end", this::end, "3.1-island", "3.2-dragon-bossbar", "3.3-crystals-heal");
+            section("reload", this::reload, "3.4-reload-mid-fight", "1.4-after-rejoin", "6.3-reload-intact");
+            section("kill", this::kill, "3.5-kill");
+            section("gateway", this::gateway, "3.6-gateway");
+            section("respawn-dragon", this::respawnDragon, "3.7-respawn");
+            section("exit-portal", this::exitPortal, "3.8-exit-portal");
+            section("climb", this::climb, "2.1-dark-sky", "2.2-islets");
+            section("end-fade", this::endFade, "2.3-end-fade");
+            section("night-vision", this::nightVision, "2.4-night-vision");
+            section("rain", this::rain, "2.5-rain");
+            advancementsSummary();
+            notAutomated();
+        } catch (Throwable t) {
+            PlaytestMod.LOG.error("[playtest] scenario aborted", t);
+            report.meta("aborted", t.toString());
+        } finally {
+            finish();
+        }
+    }
+
+    private Map<String, Object> settings() throws Exception {
+        return client(() -> {
+            Map<String, Object> s = new LinkedHashMap<>();
+            s.put("renderDistance", mc.options.renderDistance().get());
+            s.put("simulationDistance", mc.options.simulationDistance().get());
+            s.put("window", mc.getWindow().getWidth() + "x" + mc.getWindow().getHeight());
+            s.put("maxHeapMB", Runtime.getRuntime().maxMemory() >> 20);
+            s.put("processors", Runtime.getRuntime().availableProcessors());
+            s.put("glRenderer", com.mojang.blaze3d.systems.RenderSystem.getBackendDescription());
+            s.put("gpu", com.mojang.blaze3d.platform.GlUtil.getRenderer());
+            s.put("flawlessFrames", PlaytestFlawless.available());
+            s.put("chunks3.far.detail", System.getProperty("chunks3.far.detail"));
+            return s;
+        });
+    }
+
+    // ---- 1.1 create the world ------------------------------------------------------------------------------------
+
+    private void create() throws Exception {
+        Report.Check type = report.check("1.1-world-type", "Axis Mundi world type is listed and the world loads");
+        Report.Check spawnCheck = report.check("1.1-spawn", "Spawn on solid ground in the Overworld band, not inside blocks");
+        clientRun(() -> CreateWorldScreen.openFresh(mc, mc.screen));
+        if (waitFor("create world screen", 60_000, () -> client(() -> mc.screen instanceof CreateWorldScreen)) < 0) {
+            type.status(Report.FAIL, "Create World screen never opened");
+            return;
+        }
+        String chosen = client(() -> {
+            CreateWorldScreen screen = (CreateWorldScreen) mc.screen;
+            WorldCreationUiState state = screen.getUiState();
+            ResourceKey<net.minecraft.world.level.levelgen.presets.WorldPreset> key = ResourceKey.create(Registries.WORLD_PRESET, PRESET);
+            List<String> listed = new ArrayList<>();
+            WorldCreationUiState.WorldTypeEntry axis = null;
+            for (WorldCreationUiState.WorldTypeEntry entry : state.getNormalPresetList()) {
+                listed.add(entry.describePreset().getString());
+                if (entry.preset() != null && entry.preset().is(key)) axis = entry;
+            }
+            type.put("listedWorldTypes", listed);
+            if (axis == null) return null;
+            state.setWorldType(axis);
+            state.setName(WORLD);
+            state.setSeed(SEED);
+            state.setGameMode(WorldCreationUiState.SelectedGameMode.CREATIVE);
+            state.setAllowCommands(true);
+            String picked = axis.describePreset().getString();
+            if (!press(screen, "selectWorld.create")) throw new IllegalStateException("no Create New World button");
+            return picked;
+        });
+        if (chosen == null) {
+            type.status(Report.FAIL, "Axis Mundi is not in the world type list");
+            return;
+        }
+        type.put("pickedWorldType", chosen);
+        long start = System.currentTimeMillis();
+        List<String> prompts = new ArrayList<>();
+        long loaded = waitFor("world to load", 600_000, () -> {
+            String p = dismissPrompts();
+            if (p != null) prompts.add(p);
+            return inWorld();
+        });
+        type.put("prompts", prompts);
+        if (loaded < 0) {
+            type.status(Report.FAIL, "world did not load within 10 minutes");
+            return;
+        }
+        type.put("loadMs", System.currentTimeMillis() - start);
+        folder = server(() -> srv().getWorldPath(LevelResource.ROOT).toAbsolutePath().normalize().getFileName().toString());
+        String dim = client(() -> mc.level.dimension().location().toString());
+        type.put("worldFolder", folder).put("dimension", dim);
+        report.meta("worldFolder", folder);
+        type.result(dim.equals(AxisWorlds.WORLD_ID.toString()), "picked '" + chosen + "', loaded in " + (System.currentTimeMillis() - start) / 1000 + " s into " + dim);
+
+        // The player falls to the ground in creative; wait for it to land.
+        long landed = waitFor("player on the ground", 120_000, () -> client(() -> mc.player.onGround()));
+        spawnCheck.put("landedMs", landed);
+        Map<String, Object> facts = server(() -> {
+            ServerPlayer p = player();
+            Map<String, Object> m = new LinkedHashMap<>();
+            BlockPos feet = p.blockPosition();
+            m.put("pos", f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ()));
+            m.put("band", AxisBands.ofY(feet.getY()).name());
+            m.put("noCollision", axis().noCollision(p));
+            m.put("blockAtFeet", axis().getBlockState(feet).toString());
+            m.put("blockAtHead", axis().getBlockState(feet.above()).toString());
+            BlockState below = axis().getBlockState(BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ()));
+            m.put("blockBelow", below.toString());
+            m.put("belowSolid", !below.getCollisionShape(axis(), feet.below()).isEmpty() && below.getFluidState().isEmpty());
+            m.put("sharedSpawn", axis().getSharedSpawnPos().toShortString());
+            return m;
+        });
+        facts.forEach(spawnCheck::put);
+        Vec3 pos = serverPos();
+        spawn = BlockPos.containing(pos);
+        report.meta("spawn", spawn.toShortString());
+        boolean ok = "OVERWORLD".equals(facts.get("band")) && Boolean.TRUE.equals(facts.get("noCollision"))
+                && Boolean.TRUE.equals(facts.get("belowSolid")) && landed >= 0;
+        spawnCheck.put("render", waitRendered(RH, RV, STATION_TIMEOUT));
+        around(spawnCheck, "1.1-spawn", 10, 0, 90, 180, 270);
+        spawnCheck.result(ok, "spawned at " + facts.get("pos") + " (" + facts.get("band") + "), standing on " + facts.get("blockBelow"));
+    }
+
+    private void setup() throws Exception {
+        for (String c : new String[]{"gamerule doDaylightCycle false", "gamerule doWeatherCycle false", "gamerule doImmediateRespawn true",
+                "gamerule spawnRadius 0", "gamerule doMobSpawning false", "gamerule doInsomnia false", "gamerule announceAdvancements true",
+                "time set noon", "weather clear"}) cmd(c);
+        // A marker build next to spawn, checked again after the reload (6.3).
+        build = spawn.offset(4, 0, 4);
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:gold_block", build.getX(), build.getY(), build.getZ(), build.getX() + 2, build.getY() + 2, build.getZ() + 2));
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:diamond_block", build.getX() + 1, build.getY() + 3, build.getZ() + 1));
+        report.meta("markerBuild", build.toShortString());
+    }
+
+    // ---- 1.2 sky --------------------------------------------------------------------------------------------------
+
+    private void overworldSky() throws Exception {
+        Report.Check c = report.check("1.2-sky", "Overworld day and night sky, fog, stars, clouds and light look vanilla");
+        setFlying(false);
+        cmd("time set noon");
+        c.put("noon", atmosphere());
+        around(c, "1.2-noon", -15, 0, 90, 180, 270);
+        cmd("time set midnight");
+        frames(5);
+        c.put("midnight", atmosphere());
+        around(c, "1.2-midnight", -25, 0, 90, 180, 270);
+        cmd("time set noon");
+        c.status(Report.NEEDS_EYES, "noon and midnight screenshots in four directions");
+    }
+
+    // ---- 1.4 / 6.1 world spawn ------------------------------------------------------------------------------------
+
+    private BlockPos ground(int x, int z) throws Exception {
+        int guess = server(() -> cubes().generator().surfaceY(x, z));
+        ready(x, guess, z, 1, 3, STATION_TIMEOUT);
+        return server(() -> {
+            ServerLevel l = axis();
+            for (int y = Math.min(guess + 40, AxisBands.OVERWORLD_MAX_Y - 2); y > Math.max(guess - 40, AxisBands.OVERWORLD_MIN_Y); y--) {
+                BlockPos feet = new BlockPos(x, y, z);
+                BlockState below = l.getBlockState(feet.below());
+                if (l.getBlockState(feet).getCollisionShape(l, feet).isEmpty() && l.getBlockState(feet).getFluidState().isEmpty()
+                        && l.getBlockState(feet.above()).getCollisionShape(l, feet.above()).isEmpty()
+                        && !below.getCollisionShape(l, feet.below()).isEmpty() && below.getFluidState().isEmpty()) return feet;
+            }
+            return new BlockPos(x, guess + 1, z);
+        });
+    }
+
+    private Map<String, Object> respawnFacts() throws Exception {
+        return server(() -> {
+            ServerPlayer p = player();
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("pos", f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ()));
+            m.put("band", AxisBands.ofY(p.getBlockY()).name());
+            m.put("noCollision", p.level().noCollision(p));
+            BlockPos feet = p.blockPosition();
+            BlockState below = p.level().getBlockState(BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ()));
+            m.put("blockBelow", below.toString());
+            m.put("belowSolid", !below.getCollisionShape(p.level(), feet.below()).isEmpty());
+            m.put("dimension", p.level().dimension().location().toString());
+            m.put("alive", p.isAlive());
+            return m;
+        });
+    }
+
+    /** /kill and wait for the immediate respawn; the respawn facts once the player is back on the ground. */
+    private Map<String, Object> die() throws Exception {
+        UUID before = server(() -> player().getUUID());
+        int deathsBefore = server(() -> player().getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)));
+        cmd("kill @s");
+        long t = waitFor("respawn", 60_000, () -> server(() -> player().isAlive()
+                && player().getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)) > deathsBefore)
+                && client(() -> mc.player != null && mc.player.isAlive() && mc.screen == null));
+        clientRun(() -> { if (mc.screen != null) mc.setScreen(null); });
+        waitFor("respawned player on the ground", 30_000, () -> client(() -> mc.player != null && mc.player.onGround()));
+        Map<String, Object> m = respawnFacts();
+        m.put("respawnMs", t);
+        m.put("sameUuid", before.equals(server(() -> player().getUUID())));
+        return m;
+    }
+
+    private void worldSpawn() throws Exception {
+        Report.Check c = report.check("1.4-setworldspawn", "/setworldspawn elsewhere, /kill: respawn at the new spawn");
+        Report.Check noBed = report.check("6.1-respawn-no-bed", "Die in the Overworld with no bed: respawn on safe ground, not in blocks");
+        setFlying(false);
+        BlockPos target = ground(spawn.getX() + 64, spawn.getZ() - 48);
+        c.put("chosenSpot", target.toShortString());
+        go("1.4 new spawn", target.getX() + 0.5, target.getY(), target.getZ() + 0.5, 0, 0, false, 1, 1, STATION_TIMEOUT);
+        waitFor("on the ground at the new spawn", 20_000, () -> client(() -> mc.player.onGround()));
+        BlockPos stand = BlockPos.containing(serverPos());
+        c.put("setworldspawnOutput", cmd(String.format(Locale.ROOT, "setworldspawn %d %d %d", stand.getX(), stand.getY(), stand.getZ())));
+        worldSpawn = stand;
+        report.meta("worldSpawnSet", stand.toShortString());
+        c.put("sharedSpawnAfter", server(() -> axis().getSharedSpawnPos().toShortString()));
+        // Walk away, then die.
+        tp(spawn.getX() + 0.5, spawn.getY() + 1, spawn.getZ() + 0.5, 0, 0);
+        Map<String, Object> after = die();
+        after.forEach(c::put);
+        Vec3 pos = serverPos();
+        double dx = pos.x - (stand.getX() + 0.5), dz = pos.z - (stand.getZ() + 0.5);
+        double horizontal = Math.sqrt(dx * dx + dz * dz);
+        c.put("distanceFromSetSpawn", horizontal);
+        shot(c, "1.4-respawned", false);
+        c.result(horizontal <= 2.0 && Boolean.TRUE.equals(after.get("noCollision")),
+                "respawned " + f(horizontal) + " blocks from the set spawn " + stand.toShortString() + " at " + after.get("pos"));
+        after.forEach(noBed::put);
+        noBed.result(Boolean.TRUE.equals(after.get("noCollision")) && Boolean.TRUE.equals(after.get("belowSolid"))
+                        && "OVERWORLD".equals(after.get("band")),
+                "no bed: respawned at " + after.get("pos") + " on " + after.get("blockBelow") + ", noCollision=" + after.get("noCollision"));
+    }
+
+    // ---- 5.1 / 5.4 Nether portal ---------------------------------------------------------------------------------
+
+    private static final ResourceLocation ENTER_NETHER = ResourceLocation.withDefaultNamespace("story/enter_the_nether");
+    private static final ResourceLocation ENTER_END = ResourceLocation.withDefaultNamespace("story/enter_the_end");
+
+    private boolean advancementDone(ResourceLocation id) throws Exception {
+        return server(() -> {
+            AdvancementHolder holder = srv().getAdvancements().get(id);
+            return holder != null && player().getAdvancements().getOrStartProgress(holder).isDone();
+        });
+    }
+
+    /** Uses the item now in the player's main hand on a block face, through the item's own useOn (server thread). */
+    private String useOn(BlockPos pos, Direction face) throws Exception {
+        return server(() -> {
+            ServerPlayer p = player();
+            ItemStack stack = p.getMainHandItem();
+            Vec3 hit = Vec3.atCenterOf(pos).add(face.getStepX() * 0.5, face.getStepY() * 0.5, face.getStepZ() * 0.5);
+            return stack.useOn(new UseOnContext(p, InteractionHand.MAIN_HAND, new BlockHitResult(hit, face, pos, false))).toString();
+        });
+    }
+
+    private void hold(String item, int count) throws Exception {
+        cmd("item replace entity @s weapon.mainhand with " + item + " " + count);
+    }
+
+    /** Builds a 4x5 obsidian frame along X at {@code base} (bottom-left corner) and lights it with flint and steel. */
+    private Map<String, Object> buildNetherPortal(BlockPos base) throws Exception {
+        Map<String, Object> m = new LinkedHashMap<>();
+        int x = base.getX(), y = base.getY(), z = base.getZ();
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", x - 2, y, z - 2, x + 5, y + 5, z + 2));
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:obsidian", x - 2, y - 1, z - 2, x + 5, y - 1, z + 2));
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:obsidian", x, y, z, x + 3, y + 4, z));
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", x + 1, y + 1, z, x + 2, y + 3, z));
+        hold("minecraft:flint_and_steel", 1);
+        m.put("light", useOn(new BlockPos(x + 1, y, z), Direction.UP));
+        m.put("portalBlock", block(new BlockPos(x + 1, y + 1, z)).toString());
+        m.put("lit", block(new BlockPos(x + 1, y + 1, z)).is(Blocks.NETHER_PORTAL));
+        cmd("item replace entity @s weapon.mainhand with minecraft:air");
+        return m;
+    }
+
+    private int advancementMessages(String title) {
+        int n = 0;
+        for (String[] line : mod.chat) if (line[1].startsWith("chat.type.advancement") && line[2].contains(title)) n++;
+        return n;
+    }
+
+    private void netherPortal() throws Exception {
+        Report.Check c = report.check("5.1-nether-portal", "Nether portal at the surface: same X/Z in the Nether band, and back to the same frame");
+        setFlying(false);
+        c.put("advancementBefore", advancementDone(ENTER_NETHER));
+        BlockPos g = ground(spawn.getX() + 24, spawn.getZ() + 12);
+        go("5.1 portal site", g.getX() + 0.5, g.getY(), g.getZ() + 3.5, 180, 0, false, 1, 1, STATION_TIMEOUT);
+        Map<String, Object> built = buildNetherPortal(g);
+        built.forEach(c::put);
+        frames(10);
+        look(180, 0);
+        shot(c, "5.1-frame", true);
+        if (!Boolean.TRUE.equals(built.get("lit"))) {
+            c.status(Report.FAIL, "the frame did not light: " + built.get("portalBlock"));
+            return;
+        }
+        double ex = g.getX() + 2.0, ez = g.getZ() + 0.5;
+        long start = System.currentTimeMillis();
+        enter(ex, g.getY() + 1, ez);
+        long arrived = waitFor("arrival in the Nether band", 180_000, () -> server(() -> player().getY() <= AxisBands.NETHER_MAX_Y));
+        c.put("tripMs", arrived < 0 ? -1 : System.currentTimeMillis() - start);
+        if (arrived < 0) {
+            c.status(Report.FAIL, "still at " + serverPos() + " three minutes after entering the portal");
+            return;
+        }
+        Vec3 in = serverPos();
+        c.put("entry", f(ex) + " " + (g.getY() + 1) + " " + f(ez)).put("arrival", f(in.x) + " " + f(in.y) + " " + f(in.z));
+        BlockPos exitFrame = server(() -> {
+            BlockPos at = player().blockPosition();
+            for (BlockPos q : BlockPos.betweenClosed(at.offset(-3, -3, -3), at.offset(3, 3, 3))) {
+                if (axis().getBlockState(q).is(Blocks.NETHER_PORTAL)) return q.immutable();
+            }
+            return null;
+        });
+        c.put("exitPortalBlock", exitFrame == null ? "none within 3 blocks" : exitFrame.toShortString());
+        waitRendered(RH, RV, 60_000);
+        look(0, 0);
+        shot(c, "5.1-nether-arrival", true);
+        double dx = Math.abs(in.x - ex), dz = Math.abs(in.z - ez);
+        boolean sameXZ = dx <= 1.5 && dz <= 1.5;
+        c.put("dx", dx).put("dz", dz);
+
+        // Back through the exit frame once the portal cooldown has run out.
+        boolean back = false;
+        if (exitFrame != null) {
+            tp(in.x + 3, in.y, in.z + 3, 0, 0);
+            waitFor("portal cooldown", 30_000, () -> server(() -> !player().isOnPortalCooldown()));
+            BlockPos ef = exitFrame;
+            long backStart = System.currentTimeMillis();
+            enter(ef.getX() + 0.5, ef.getY(), ef.getZ() + 0.5);
+            long returned = waitFor("return to the Overworld band", 180_000, () -> server(() -> player().getY() >= AxisBands.OVERWORLD_MIN_Y));
+            c.put("returnMs", returned < 0 ? -1 : System.currentTimeMillis() - backStart);
+            if (returned >= 0) {
+                Vec3 r = serverPos();
+                c.put("returnArrival", f(r.x) + " " + f(r.y) + " " + f(r.z));
+                back = r.x >= g.getX() + 0.5 && r.x <= g.getX() + 3.5 && Math.abs(r.z - (g.getZ() + 0.5)) <= 1.5
+                        && r.y >= g.getY() && r.y <= g.getY() + 4;
+            }
+        }
+        c.put("backInSameFrame", back);
+        c.result(sameXZ && back, "Nether arrival at " + f(in.x) + " " + f(in.y) + " " + f(in.z) + " (dx " + f(dx) + ", dz " + f(dz)
+                + "); return " + (back ? "in the same frame" : "not in the same frame"));
+        Report.Check adv = report.check("5.4-advancements", "\"We Need to Go Deeper\" and \"The End?\" fire once each");
+        adv.put("enterNetherDoneAfterPortal", advancementDone(ENTER_NETHER));
+        // Step out of the frame so later stations start clean.
+        tp(g.getX() + 0.5, g.getY(), g.getZ() + 3.5, 180, 0);
+    }
+
+    private void boundaryFrame() throws Exception {
+        Report.Check c = report.check("5.5-boundary-frame", "A frame lit across the 319/320 boundary doesn't light");
+        int x = spawn.getX() - 30, z = spawn.getZ() - 30;
+        BlockPos base = new BlockPos(x, 317, z);
+        setFlying(true);
+        go("5.5 boundary", x + 1.5, 318, z + 3.5, 180, 0, true, 1, 1, STATION_TIMEOUT);
+        Map<String, Object> m = buildNetherPortal(base);
+        m.forEach(c::put);
+        c.put("interior", "y 318..320 (crosses 319/320)");
+        look(180, 0);
+        shot(c, "5.5-boundary-frame", true);
+        c.result(!Boolean.TRUE.equals(m.get("lit")), Boolean.TRUE.equals(m.get("lit")) ? "the frame lit" : "the frame stayed unlit");
+    }
+
+    // ---- 4 the descent ---------------------------------------------------------------------------------------------
+
+    private Map<String, Integer> blockCensus(int y) throws Exception {
+        int cx = spawn.getX() >> 4, cy = y >> 4, cz = spawn.getZ() >> 4;
+        return server(() -> {
+            Map<String, Integer> counts = new java.util.TreeMap<>();
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                Cube cube = cubes().cube(io.github.pirut.chunks3.CubeKey.pack(cx + dx, cy, cz + dz));
+                if (cube == null) continue;
+                for (int i = 0; i < 4096; i++) {
+                    BlockState s = cube.section.getBlockState(i & 15, i >> 8, i >> 4 & 15);
+                    String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(s.getBlock()).getPath();
+                    counts.merge(name, 1, Integer::sum);
+                }
+            }
+            return counts;
+        });
+    }
+
+    private static String dominant(Map<String, Integer> counts) {
+        return counts.entrySet().stream().filter(e -> !e.getKey().equals("air") && !e.getKey().equals("cave_air"))
+                .max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse("air");
+    }
+
+    /** Sweeps Y in 2-block steps and returns the largest per-step change of each client value. */
+    private JsonObject sweep(String label, int fromY, int toY, double x, double z, float yaw, float pitch) throws Exception {
+        JsonArray rows = new JsonArray();
+        double[] prevFog = null, prevSky = null;
+        double prevLuma = -1, prevEnd = -1;
+        double maxFog = 0, maxSky = 0, maxLuma = 0, maxEnd = 0;
+        String atFog = "", atSky = "", atLuma = "", atEnd = "";
+        int step = fromY < toY ? 2 : -2;
+        for (int y = fromY; step > 0 ? y <= toY : y >= toY; y += step) {
+            tp(x, y, z, yaw, pitch);
+            setFlying(true);
+            look(yaw, pitch);
+            frames(4);
+            JsonObject a = atmosphere();
+            double[] stats = measure();
+            a.addProperty("y", y);
+            a.add("frameLuma", Report.json(stats));
+            rows.add(a);
+            report.sample(a);
+            double[] fog = a.has("skyFog") ? arr(a.getAsJsonArray("skyFog"), 3) : null;
+            double[] sky = arr(a.getAsJsonArray("skyColor"), 3);
+            double end = a.has("terrainFog") ? a.getAsJsonArray("terrainFog").get(5).getAsDouble() : -1;
+            if (prevFog != null && fog != null) {
+                double d = maxDelta(prevFog, fog);
+                if (d > maxFog) { maxFog = d; atFog = (y - step) + "->" + y; }
+            }
+            if (prevSky != null) {
+                double d = maxDelta(prevSky, sky);
+                if (d > maxSky) { maxSky = d; atSky = (y - step) + "->" + y; }
+            }
+            if (prevLuma >= 0) {
+                double d = Math.abs(stats[1] - prevLuma);
+                if (d > maxLuma) { maxLuma = d; atLuma = (y - step) + "->" + y; }
+            }
+            if (prevEnd > 0 && end > 0) {
+                double d = Math.abs(end - prevEnd) / Math.max(prevEnd, end);
+                if (d > maxEnd) { maxEnd = d; atEnd = (y - step) + "->" + y; }
+            }
+            prevFog = fog;
+            prevSky = sky;
+            prevLuma = stats[1];
+            prevEnd = end;
+        }
+        JsonObject o = new JsonObject();
+        o.addProperty("label", label);
+        o.addProperty("maxFogColourStep", maxFog);
+        o.addProperty("maxFogColourStepAt", atFog);
+        o.addProperty("maxSkyColourStep", maxSky);
+        o.addProperty("maxSkyColourStepAt", atSky);
+        o.addProperty("maxSkyLumaStep", maxLuma);
+        o.addProperty("maxSkyLumaStepAt", atLuma);
+        o.addProperty("maxFogEndRelStep", maxEnd);
+        o.addProperty("maxFogEndRelStepAt", atEnd);
+        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && maxLuma <= LUMA_STEP && maxEnd <= FOG_DISTANCE_STEP);
+        o.add("rows", rows);
+        return o;
+    }
+
+    private static double[] arr(JsonArray a, int n) {
+        double[] d = new double[n];
+        for (int i = 0; i < n; i++) d[i] = a.get(i).getAsDouble();
+        return d;
+    }
+
+    private static double maxDelta(double[] a, double[] b) {
+        double m = 0;
+        for (int i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
+        return m;
+    }
+
+    private void descent() throws Exception {
+        Report.Check c = report.check("4.1-descent", "From -64 the fog reddens and closes in and the sky fades");
+        Report.Check rock = report.check("4.2-rock", "Rock: deepslate, tuff, then basalt and blackstone with magma and lava, then netherrack");
+        Report.Check seam = report.check("4.3-seam-273", "No fog or colour pop at -273");
+        cmd("gamemode spectator");
+        cmd("time set noon");
+        double x = spawn.getX() + 0.5, z = spawn.getZ() + 0.5;
+        JsonArray fogs = new JsonArray();
+        Map<Integer, Map<String, Integer>> census = new LinkedHashMap<>();
+        for (int y : new int[]{-64, -100, -180, -272, -274, -300, -350}) {
+            JsonObject st = go("4 descent " + y, x, y, z, 180, 0, true, RH, RV, STATION_TIMEOUT);
+            JsonObject a = atmosphere();
+            st.add("atmosphere", a);
+            fogs.add(a);
+            census.put(y, blockCensus(y));
+            st.add("blocks", Report.json(census.get(y)));
+            report.station(st);
+            around(c, "4.1-y" + y, 0, 180, 0);
+            look(180, 60);
+            shot(c, "4.1-y" + y + "-down", true);
+        }
+        c.put("atmosphere", fogs);
+        // Fog red share and fog end, top to bottom.
+        List<String> trend = new ArrayList<>();
+        double firstEnd = -1, lastEnd = -1, firstRed = -1, lastRed = -1;
+        for (var e : fogs) {
+            JsonObject a = e.getAsJsonObject();
+            if (!a.has("skyFog") || !a.has("terrainFog")) continue;
+            double[] fc = arr(a.getAsJsonArray("skyFog"), 3);
+            double red = fc[0] / Math.max(1e-6, fc[0] + fc[1] + fc[2]);
+            double end = a.getAsJsonArray("terrainFog").get(5).getAsDouble();
+            trend.add(a.get("cameraY").getAsDouble() + ": red " + f(red) + " end " + f(end));
+            if (firstEnd < 0) { firstEnd = end; firstRed = red; }
+            lastEnd = end;
+            lastRed = red;
+        }
+        c.put("trend", trend);
+        boolean reddens = lastRed > firstRed + 0.1, closes = lastEnd < firstEnd * 0.8;
+        c.put("reddens", reddens).put("closesIn", closes);
+        c.status(reddens && closes ? Report.NEEDS_EYES : Report.FAIL,
+                (reddens && closes ? "fog red share " : "fog did not redden/close in as expected: red share ") + f(firstRed) + " -> " + f(lastRed)
+                        + ", fog end " + f(firstEnd) + " -> " + f(lastEnd) + "; screenshots need eyes for the sky fade");
+
+        Map<String, String> dominants = new LinkedHashMap<>();
+        census.forEach((y, m) -> dominants.put(Integer.toString(y), dominant(m)));
+        rock.put("dominantBlock", dominants).put("census", census);
+        boolean upper = census.get(-100).keySet().stream().anyMatch(k -> k.contains("deepslate") || k.contains("tuff"));
+        boolean middle = census.get(-180).keySet().stream().anyMatch(k -> k.contains("basalt") || k.contains("blackstone") || k.contains("magma"));
+        boolean bottom = "netherrack".equals(dominants.get("-350")) || census.get(-350).getOrDefault("netherrack", 0) > 0;
+        rock.status(upper && middle && bottom ? Report.NEEDS_EYES : Report.FAIL,
+                "dominant by Y " + dominants + (upper && middle && bottom ? "; layer order matches, screenshots need eyes" : "; expected layer missing"));
+
+        JsonObject s = sweep("seam -273", -260, -290, x, z, 180, 0);
+        seam.put("sweep", s);
+        seam.result(s.get("continuous").getAsBoolean(), "max per-2-block step: fog colour " + f(s.get("maxFogColourStep").getAsDouble())
+                + " at " + s.get("maxFogColourStepAt").getAsString() + ", sky colour " + f(s.get("maxSkyColourStep").getAsDouble())
+                + ", sky luma " + f(s.get("maxSkyLumaStep").getAsDouble()) + " at " + s.get("maxSkyLumaStepAt").getAsString()
+                + ", fog end " + f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "%");
+        cmd("gamemode creative");
+        setFlying(true);
+    }
+
+    private static final Pattern COORDS = Pattern.compile("\\[(-?\\d+), (~|-?\\d+), (-?\\d+)\\]");
+
+    private int[] locate(String what, Report.Check c) throws Exception {
+        long start = System.currentTimeMillis();
+        List<String> out = cmd("locate " + what);
+        c.put("locate", out).put("locateMs", System.currentTimeMillis() - start);
+        for (String line : out) {
+            Matcher m = COORDS.matcher(line);
+            if (m.find()) return new int[]{Integer.parseInt(m.group(1)), m.group(2).equals("~") ? Integer.MIN_VALUE : Integer.parseInt(m.group(2)), Integer.parseInt(m.group(3))};
+        }
+        return null;
+    }
+
+    private void fortress() throws Exception {
+        Report.Check c = report.check("4.4-fortress", "Nether fortress: /locate finds one and it is there");
+        tp(spawn.getX() + 0.5, -330, spawn.getZ() + 0.5, 0, 0);
+        int[] at = locate("structure minecraft:fortress", c);
+        if (at == null) {
+            c.status(Report.FAIL, "/locate found no fortress");
+            return;
+        }
+        int y = at[1] == Integer.MIN_VALUE ? -340 : at[1];
+        cmd("gamemode spectator");
+        JsonObject st = go("4.4 fortress", at[0] + 0.5, y, at[2] + 0.5, 0, 0, true, RH, RV, STATION_TIMEOUT);
+        report.station(st);
+        int bricks = server(() -> {
+            int n = 0;
+            for (var it = cubes().loaded(); it.hasNext(); ) {
+                Cube cube = it.next();
+                if (Math.abs(cube.x - (at[0] >> 4)) > 3 || Math.abs(cube.z - (at[2] >> 4)) > 3 || AxisBands.ofCubeY(cube.y) != AxisBands.Band.NETHER) continue;
+                if (!cube.section.maybeHas(s -> s.is(Blocks.NETHER_BRICKS))) continue;
+                for (int i = 0; i < 4096; i++) if (cube.section.getBlockState(i & 15, i >> 8, i >> 4 & 15).is(Blocks.NETHER_BRICKS)) n++;
+            }
+            return n;
+        });
+        c.put("netherBricksWithin3Cubes", bricks).put("station", st);
+        around(c, "4.4-fortress", 10, 0, 90, 180, 270);
+        cmd("gamemode creative");
+        setFlying(true);
+        c.result(bricks > 50, "located at " + at[0] + " " + (at[1] == Integer.MIN_VALUE ? "~" : at[1]) + " " + at[2] + "; " + bricks + " nether bricks loaded nearby");
+    }
+
+    // ---- 4.6 rules ---------------------------------------------------------------------------------------------------
+
+    /** Clears an air pocket with an obsidian floor; returns the floor-top (first air) position at its centre. */
+    private BlockPos pocket(int x, int y, int z) throws Exception {
+        ready(x, y, z, 1, 1, STATION_TIMEOUT);
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", x - 9, y, z - 9, x + 9, y + 4, z + 9));
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:obsidian", x - 9, y - 1, z - 9, x + 9, y - 1, z + 9));
+        return new BlockPos(x, y, z);
+    }
+
+    private int lavaReach(BlockPos source) throws Exception {
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:lava", source.getX(), source.getY(), source.getZ()));
+        ticks(240);
+        int reach = server(() -> {
+            int r = 0;
+            for (BlockPos q : BlockPos.betweenClosed(source.offset(-9, 0, -9), source.offset(9, 0, 9))) {
+                if (axis().getFluidState(q).is(net.minecraft.tags.FluidTags.LAVA)) r = Math.max(r, Math.max(Math.abs(q.getX() - source.getX()), Math.abs(q.getZ() - source.getZ())));
+            }
+            return r;
+        });
+        cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air replace minecraft:lava", source.getX() - 9, source.getY(), source.getZ() - 9, source.getX() + 9, source.getY() + 1, source.getZ() + 9));
+        return reach;
+    }
+
+    private Map<String, Object> waterAt(BlockPos pos) throws Exception {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("placedReturned", server(() -> ((BucketItem) Items.WATER_BUCKET).emptyContents(player(), axis(), pos, null, new ItemStack(Items.WATER_BUCKET))));
+        ticks(2);
+        BlockState s = block(pos);
+        m.put("blockAfter", s.toString());
+        m.put("water", !s.getFluidState().isEmpty());
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:air", pos.getX(), pos.getY(), pos.getZ()));
+        return m;
+    }
+
+    /** Places a bed (head at {@code head}, foot to the south) and uses it; returns what happened. */
+    private Map<String, Object> bedAt(BlockPos head) throws Exception {
+        Map<String, Object> m = new LinkedHashMap<>();
+        BlockPos foot = head.south();
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:red_bed[facing=north,part=foot]", foot.getX(), foot.getY(), foot.getZ()));
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:red_bed[facing=north,part=head]", head.getX(), head.getY(), head.getZ()));
+        tp(head.getX() + 1.5, head.getY(), head.getZ() + 0.5, 90, 30);
+        BlockPos respawnBefore = server(() -> player().getRespawnPosition());
+        m.put("use", server(() -> axis().getBlockState(head).useWithoutItem(axis(), player(),
+                new BlockHitResult(Vec3.atCenterOf(head), Direction.UP, head, false)).toString()));
+        ticks(2);
+        BlockState after = block(head);
+        m.put("blockAfter", after.toString());
+        m.put("exploded", !after.is(net.minecraft.tags.BlockTags.BEDS));
+        BlockPos respawn = server(() -> player().getRespawnPosition());
+        m.put("respawnBefore", respawnBefore == null ? "none" : respawnBefore.toShortString());
+        m.put("respawnAfter", respawn == null ? "none" : respawn.toShortString());
+        m.put("setSpawn", head.equals(respawn));
+        clientRun(() -> { if (mc.screen != null) mc.setScreen(null); });
+        server(() -> { if (player().isSleeping()) player().stopSleeping(); return null; });
+        return m;
+    }
+
+    private Map<String, Object> anchorAt(BlockPos pos) throws Exception {
+        Map<String, Object> m = new LinkedHashMap<>();
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:respawn_anchor[charges=4]", pos.getX(), pos.getY(), pos.getZ()));
+        tp(pos.getX() + 1.5, pos.getY(), pos.getZ() + 0.5, 90, 30);
+        m.put("use", server(() -> axis().getBlockState(pos).useWithoutItem(axis(), player(),
+                new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false)).toString()));
+        ticks(2);
+        BlockState after = block(pos);
+        m.put("blockAfter", after.toString());
+        m.put("exploded", !after.is(Blocks.RESPAWN_ANCHOR));
+        BlockPos respawn = server(() -> player().getRespawnPosition());
+        m.put("respawnAfter", respawn == null ? "none" : respawn.toShortString());
+        m.put("setSpawn", pos.equals(respawn));
+        return m;
+    }
+
+    private void clearRespawn() throws Exception {
+        server(() -> { player().setRespawnPosition(axis().dimension(), null, 0, false, false); return null; });
+    }
+
+    private void rules() throws Exception {
+        Report.Check water = report.check("4.6-water", "Water evaporates in the Nether band (and not in the Overworld)");
+        Report.Check lava = report.check("4.6-lava", "Lava flows fast and far in the Nether band");
+        Report.Check beds = report.check("4.6-beds", "Beds explode in the Nether and End bands and work in the Overworld");
+        Report.Check anchor = report.check("4.6-anchor", "Respawn anchors work only in the Nether band");
+        Report.Check piglins = report.check("4.6-piglins", "Piglins zombify outside the Nether band");
+        Report.Check respawns = report.check("6.2-bed-anchor-respawn", "Respawn works at an Overworld bed and at a charged Nether anchor");
+        setFlying(true);
+        int x = spawn.getX() + 40, z = spawn.getZ();
+        BlockPos nether = pocket(x, -330, z);
+        BlockPos over = pocket(x, 250, z);
+        BlockPos lower = pocket(x, -150, z);
+        BlockPos endSite = pocket(x + 300, 700, z);
+        for (BlockPos p : new BlockPos[]{nether, over, lower, endSite}) report.meta("ruleSite." + AxisBands.ofY(p.getY()).name(), p.toShortString());
+
+        tp(nether.getX() + 0.5, nether.getY(), nether.getZ() + 4.5, 180, 30);
+        Map<String, Object> wn = waterAt(nether.offset(3, 0, 3));
+        tp(over.getX() + 0.5, over.getY(), over.getZ() + 4.5, 180, 30);
+        Map<String, Object> wo = waterAt(over.offset(3, 0, 3));
+        water.put("nether", wn).put("overworld", wo);
+        water.result(!Boolean.TRUE.equals(wn.get("water")) && Boolean.TRUE.equals(wo.get("water")),
+                "Nether band: " + wn.get("blockAfter") + "; Overworld band: " + wo.get("blockAfter"));
+
+        tp(nether.getX() + 0.5, nether.getY() + 2, nether.getZ() + 8.5, 180, 40);
+        int ln = lavaReach(nether.offset(-4, 0, -4));
+        tp(over.getX() + 0.5, over.getY() + 2, over.getZ() + 8.5, 180, 40);
+        int lo = lavaReach(over.offset(-4, 0, -4));
+        lava.put("netherReachBlocks", ln).put("overworldReachBlocks", lo).put("waitedTicks", 240);
+        lava.result(ln > lo && ln >= 6, "lava spread " + ln + " blocks in the Nether band vs " + lo + " in the Overworld band after 240 ticks");
+
+        Map<String, Object> bn = bedAt(nether.offset(-3, 0, 3));
+        Map<String, Object> be = bedAt(endSite.offset(-3, 0, 3));
+        clearRespawn();
+        Map<String, Object> bo = bedAt(over.offset(-3, 0, 3));
+        beds.put("nether", bn).put("end", be).put("overworld", bo);
+        boolean bedsOk = Boolean.TRUE.equals(bn.get("exploded")) && Boolean.TRUE.equals(be.get("exploded"))
+                && !Boolean.TRUE.equals(bo.get("exploded")) && Boolean.TRUE.equals(bo.get("setSpawn"));
+        beds.result(bedsOk, "Nether exploded=" + bn.get("exploded") + ", End exploded=" + be.get("exploded")
+                + ", Overworld exploded=" + bo.get("exploded") + " setSpawn=" + bo.get("setSpawn"));
+
+        // 6.2: respawn at the Overworld bed.
+        Map<String, Object> atBed = new LinkedHashMap<>();
+        if (Boolean.TRUE.equals(bo.get("setSpawn"))) {
+            tp(spawn.getX() + 0.5, spawn.getY() + 1, spawn.getZ() + 0.5, 0, 0);
+            atBed = die();
+            Vec3 p = serverPos();
+            BlockPos bed = over.offset(-3, 0, 3);
+            atBed.put("distanceFromBed", Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(bed))));
+        }
+
+        Map<String, Object> an = anchorAt(nether.offset(5, 0, -3));
+        Map<String, Object> ao = anchorAt(over.offset(5, 0, -3));
+        Map<String, Object> al = anchorAt(lower.offset(5, 0, -3));
+        anchor.put("nether", an).put("overworld", ao).put("lowerTransition", al);
+        // The Overworld anchor exploding must not have stolen the spawn; re-arm the Nether one for 6.2.
+        Map<String, Object> an2 = anchorAt(nether.offset(5, 0, -6));
+        anchor.put("netherForRespawn", an2);
+        anchor.result(Boolean.TRUE.equals(an.get("setSpawn")) && !Boolean.TRUE.equals(an.get("exploded"))
+                        && Boolean.TRUE.equals(ao.get("exploded")) && Boolean.TRUE.equals(al.get("exploded")),
+                "Nether setSpawn=" + an.get("setSpawn") + " exploded=" + an.get("exploded") + "; Overworld exploded=" + ao.get("exploded")
+                        + "; lower transition exploded=" + al.get("exploded"));
+
+        Map<String, Object> atAnchor = new LinkedHashMap<>();
+        if (Boolean.TRUE.equals(an2.get("setSpawn"))) {
+            tp(spawn.getX() + 0.5, spawn.getY() + 1, spawn.getZ() + 0.5, 0, 0);
+            atAnchor = die();
+            Vec3 p = serverPos();
+            BlockPos a = nether.offset(5, 0, -6);
+            atAnchor.put("distanceFromAnchor", Math.sqrt(p.distanceToSqr(Vec3.atCenterOf(a))));
+            atAnchor.put("anchorAfter", block(a).toString());
+        }
+        respawns.put("bed", atBed).put("anchor", atAnchor);
+        double dBed = atBed.containsKey("distanceFromBed") ? (double) atBed.get("distanceFromBed") : 1e9;
+        double dAnchor = atAnchor.containsKey("distanceFromAnchor") ? (double) atAnchor.get("distanceFromAnchor") : 1e9;
+        respawns.result(dBed <= 3 && dAnchor <= 3 && Boolean.TRUE.equals(atBed.get("noCollision")) && Boolean.TRUE.equals(atAnchor.get("noCollision")),
+                "respawned " + f(dBed) + " blocks from the bed and " + f(dAnchor) + " from the anchor");
+        clearRespawn();
+
+        // Piglins: one in the Overworld band, one in the Nether band, 20 s (vanilla converts after 300 ticks).
+        // Each one with the player beside it, so its cube keeps ticking.
+        setFlying(true);
+        tp(over.getX() + 0.5, over.getY() + 1, over.getZ() + 6.5, 180, 20);
+        UUID po = summon(EntityType.PIGLIN, over.offset(0, 0, -4));
+        ticks(360);
+        String overType = entityType(po, over);
+        tp(nether.getX() + 0.5, nether.getY() + 1, nether.getZ() + 6.5, 180, 20);
+        UUID pn = summon(EntityType.PIGLIN, nether.offset(0, 0, -4));
+        ticks(360);
+        String netherType = entityType(pn, nether);
+        piglins.put("overworldPiglinAfter360Ticks", overType).put("netherPiglinAfter360Ticks", netherType);
+        piglins.result(!"minecraft:piglin".equals(overType) && "minecraft:piglin".equals(netherType),
+                "Overworld band piglin became " + overType + "; Nether band piglin is " + netherType);
+        cmd("kill @e[type=minecraft:zombified_piglin]");
+        cmd("kill @e[type=minecraft:piglin]");
+    }
+
+    private UUID summon(EntityType<?> type, BlockPos pos) throws Exception {
+        return server(() -> {
+            Entity e = type.create(axis());
+            e.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
+            if (e instanceof net.minecraft.world.entity.Mob mob) mob.setPersistenceRequired();
+            axis().addFreshEntity(e);
+            return e.getUUID();
+        });
+    }
+
+    /** The entity's type, or the type of whatever stands in its place (a converted mob gets a new UUID). */
+    private String entityType(UUID id, BlockPos near) throws Exception {
+        return server(() -> {
+            Entity e = axis().getEntity(id);
+            if (e != null) return EntityType.getKey(e.getType()).toString();
+            List<Entity> around = axis().getEntities((Entity) null, new AABB(near).inflate(8),
+                    x -> x.getType() == EntityType.ZOMBIFIED_PIGLIN || x.getType() == EntityType.PIGLIN);
+            return around.isEmpty() ? "gone" : EntityType.getKey(around.get(0).getType()).toString();
+        });
+    }
+
+    // ---- 1.3 flight and seabed ---------------------------------------------------------------------------------------
+
+    private void flight() throws Exception {
+        Report.Check c = report.check("1.3-flight", "Fast flight: terrain keeps up with no holes");
+        setFlying(true);
+        int y = server(() -> cubes().generator().surfaceY(spawn.getX(), spawn.getZ())) + 40;
+        double x0 = spawn.getX() + 0.5, z = spawn.getZ() - 200.5;
+        go("1.3 start", x0, y, z, -90, 15, true, RH, RV, STATION_TIMEOUT);
+        JsonArray steps = new JsonArray();
+        long flightStart = System.currentTimeMillis();
+        for (int i = 1; i <= 10; i++) {
+            double x = x0 + 50 * i;
+            int sy = Math.max(y, server(() -> cubes().generator().surfaceY((int) x, (int) z)) + 30);
+            tp(x, sy, z, -90, 15);
+            setFlying(true);
+            sleep(1000);
+            JsonObject s = renderState(RH, RV);
+            s.addProperty("x", x);
+            s.addProperty("y", sy);
+            steps.add(s);
+        }
+        c.put("steps", steps).put("flightSeconds", (System.currentTimeMillis() - flightStart) / 1000.0).put("speedBlocksPerSecond", 500.0 / ((System.currentTimeMillis() - flightStart) / 1000.0));
+        long arrive = System.currentTimeMillis();
+        sleep(3000);
+        JsonObject settle = renderState(RH, RV);
+        c.put("afterSettleWindow3s", settle);
+        shot(c, "1.3-after-3s", true);
+        JsonObject done = waitRendered(RH, RV, 60_000);
+        long latency = done.get("settled").getAsBoolean() ? System.currentTimeMillis() - arrive : -1;
+        c.put("arrivalLatencyMs", latency).put("final", done);
+        around(c, "1.3-arrived", 15, 270, 0);
+        int holes = settle.get("missingVisible").getAsInt() + settle.get("holeyVisible").getAsInt();
+        c.put("holesAfterSettle", holes);
+        c.status(latency >= 0 && holes == 0 ? Report.PASS : latency >= 0 ? Report.NEEDS_EYES : Report.FAIL,
+                "500 blocks in 10 steps; after a 3 s settle " + settle.get("missingVisible").getAsInt() + " visible cubes missing and "
+                        + settle.get("holeyVisible").getAsInt() + " unmeshed; fully rendered " + (latency < 0 ? "never (60 s)" : latency + " ms") + " after arrival");
+    }
+
+    private void seabed() throws Exception {
+        Report.Check c = report.check("1.3-seabed", "Oceans have a seabed under the water");
+        int[] at = locate("biome #minecraft:is_ocean", c);
+        if (at == null) {
+            c.status(Report.INCONCLUSIVE, "/locate found no ocean");
+            return;
+        }
+        int x = at[0], z = at[2];
+        ready(x, 40, z, 1, 3, STATION_TIMEOUT);
+        Map<String, Object> col = server(() -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            int top = -999, bottom = -999;
+            for (int y = 120; y > AxisBands.OVERWORLD_MIN_Y; y--) {
+                BlockState s = axis().getBlockState(new BlockPos(x, y, z));
+                boolean water = s.getFluidState().is(net.minecraft.tags.FluidTags.WATER);
+                if (water && top == -999) top = y;
+                if (top != -999 && !water) {
+                    bottom = y;
+                    m.put("seabedBlock", s.toString());
+                    break;
+                }
+            }
+            m.put("waterTop", top);
+            m.put("seabedY", bottom);
+            return m;
+        });
+        col.forEach(c::put);
+        int top = (int) col.get("waterTop"), bottom = (int) col.get("seabedY");
+        go("1.3 ocean", x + 0.5, top + 12, z + 0.5, 0, 60, true, RH, 3, STATION_TIMEOUT);
+        shot(c, "1.3-ocean-down", true);
+        look(0, 25);
+        shot(c, "1.3-ocean-ahead", true);
+        c.result(top != -999 && bottom > AxisBands.OVERWORLD_MIN_Y, "ocean at " + x + " " + z + ": water from " + top + " down to a seabed at " + bottom + " (" + col.get("seabedBlock") + ")");
+    }
+
+    // ---- 5.3 End portal ---------------------------------------------------------------------------------------------
+
+    private void endPortal() throws Exception {
+        Report.Check c = report.check("5.3-end-portal", "Stronghold End portal: activate it and land at about Y 689 facing west");
+        c.put("advancementBefore", advancementDone(ENTER_END));
+        setFlying(true);
+        int[] at = locate("structure minecraft:stronghold", c);
+        if (at == null) {
+            c.status(Report.FAIL, "/locate found no stronghold");
+            return;
+        }
+        // The portal room from the placed stronghold start (Axis keeps detached copies of the source starts).
+        BoundingBoxInfo room = null;
+        try {
+            room = server(() -> {
+            Structure stronghold = srv().registryAccess().registryOrThrow(Registries.STRUCTURE).get(ResourceLocation.withDefaultNamespace("stronghold"));
+            StructureStart start = AxisWorlds.generator(srv()).structures().structureStart(stronghold, at[0] >> 4, at[2] >> 4);
+            if (start == null) return null;
+            for (StructurePiece piece : start.getPieces()) {
+                if (piece.getClass().getSimpleName().equals("PortalRoom")) {
+                    var b = piece.getBoundingBox();
+                    return new BoundingBoxInfo(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ());
+                }
+            }
+            return new BoundingBoxInfo(start.getBoundingBox().minX(), start.getBoundingBox().minY(), start.getBoundingBox().minZ(),
+                    start.getBoundingBox().maxX(), start.getBoundingBox().maxY(), start.getBoundingBox().maxZ());
+            });
+        } catch (Exception e) {
+            c.put("portalRoomError", e.toString());
+        }
+        BoundingBoxInfo roomBox = room;
+        c.put("portalRoomBox", room == null ? "no start" : room.toString());
+        List<BlockPos> frames = new ArrayList<>();
+        String method;
+        if (room != null) {
+            int cx = (room.x0 + room.x1) / 2, cy = (room.y0 + room.y1) / 2, cz = (room.z0 + room.z1) / 2;
+            go("5.3 stronghold", cx + 0.5, cy, cz + 0.5, 0, 30, true, 1, 1, STATION_TIMEOUT);
+            frames.addAll(server(() -> {
+                List<BlockPos> found = new ArrayList<>();
+                for (BlockPos q : BlockPos.betweenClosed(roomBox.x0, roomBox.y0, roomBox.z0, roomBox.x1, roomBox.y1, roomBox.z1)) {
+                    if (axis().getBlockState(q).is(Blocks.END_PORTAL_FRAME)) found.add(q.immutable());
+                }
+                return found;
+            }));
+        }
+        if (frames.size() == 12) {
+            method = "stronghold portal room";
+        } else {
+            // Fallback: a frame built by hand at the surface, so the trip itself is still tested.
+            method = "built by hand at the surface (stronghold room frames found: " + frames.size() + ")";
+            frames.clear();
+            BlockPos g = ground(spawn.getX() - 20, spawn.getZ() + 20);
+            int px = g.getX(), py = g.getY(), pz = g.getZ();
+            go("5.3 built frame", px + 1.5, py + 1, pz - 3.5, 0, 30, true, 1, 1, STATION_TIMEOUT);
+            cmd(String.format(Locale.ROOT, "fill %d %d %d %d %d %d minecraft:air", px - 2, py, pz - 2, px + 4, py + 3, pz + 4));
+            for (int i = 0; i < 3; i++) {
+                frames.add(place(px + i, py, pz - 1, "south"));
+                frames.add(place(px + i, py, pz + 3, "north"));
+                frames.add(place(px - 1, py, pz + i, "east"));
+                frames.add(place(px + 3, py, pz + i, "west"));
+            }
+        }
+        c.put("method", method).put("frames", frames.size());
+        hold("minecraft:ender_eye", 64);
+        List<String> uses = new ArrayList<>();
+        for (BlockPos q : frames) {
+            if (!block(q).getValue(net.minecraft.world.level.block.EndPortalFrameBlock.HAS_EYE)) uses.add(useOn(q, Direction.UP));
+        }
+        cmd("item replace entity @s weapon.mainhand with minecraft:air");
+        c.put("eyeUses", uses.size());
+        BlockPos portal = server(() -> {
+            BlockPos f0 = frames.get(0);
+            for (BlockPos q : BlockPos.betweenClosed(f0.offset(-5, -1, -5), f0.offset(5, 1, 5))) {
+                if (axis().getBlockState(q).is(Blocks.END_PORTAL)) return q.immutable();
+            }
+            return null;
+        });
+        c.put("portalBlock", portal == null ? "none" : portal.toShortString());
+        look(0, 45);
+        shot(c, "5.3-portal", true);
+        if (portal == null) {
+            c.status(Report.FAIL, "the portal did not open after filling " + frames.size() + " frames (" + method + ")");
+            return;
+        }
+        long start = System.currentTimeMillis();
+        enter(portal.getX() + 0.5, portal.getY() + 0.2, portal.getZ() + 0.5);
+        long arrived = waitFor("arrival in the End band", 180_000, () -> server(() -> player().getY() >= AxisBands.END_MIN_Y));
+        if (arrived < 0) {
+            c.status(Report.FAIL, "still at " + serverPos() + " three minutes after entering the End portal");
+            return;
+        }
+        sleep(1500);
+        Map<String, Object> m = server(() -> {
+            ServerPlayer p = player();
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("pos", f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ()));
+            r.put("yaw", Mth.wrapDegrees(p.getYRot()));
+            r.put("blockBelow", axis().getBlockState(p.blockPosition().below()).toString());
+            return r;
+        });
+        m.forEach(c::put);
+        c.put("tripMs", System.currentTimeMillis() - start);
+        Vec3 p = serverPos();
+        double yaw = (double) (float) m.get("yaw");
+        waitRendered(RH, RV, 60_000);
+        shot(c, "5.3-end-arrival", true);
+        boolean ok = Math.abs(p.y - AxisBands.END_ENTRY_FEET_Y) <= 1.0 && Math.abs(p.x - 100.5) <= 2 && Math.abs(p.z - 0.5) <= 2
+                && Math.abs(Mth.wrapDegrees(yaw - 90)) <= 10;
+        c.result(ok, "landed at " + m.get("pos") + " facing " + f(yaw) + " (west is 90) on " + m.get("blockBelow") + " via " + method);
+    }
+
+    /** Teleports into a portal block without waiting to be seen there (the portal may move the player at once). */
+    private void enter(double x, double y, double z) throws Exception {
+        cmd(String.format(Locale.ROOT, "tp @s %.3f %.3f %.3f", x, y, z));
+    }
+
+    private BlockPos place(int x, int y, int z, String facing) throws Exception {
+        cmd(String.format(Locale.ROOT, "setblock %d %d %d minecraft:end_portal_frame[facing=%s,eye=false]", x, y, z, facing));
+        return new BlockPos(x, y, z);
+    }
+
+    record BoundingBoxInfo(int x0, int y0, int z0, int x1, int y1, int z1) {}
+
+    // ---- 3 the End ---------------------------------------------------------------------------------------------------
+
+    private List<EnderDragon> dragons() throws Exception {
+        return server(() -> new ArrayList<>(axis().getDragons()));
+    }
+
+    private JsonObject dragonFacts() throws Exception {
+        return server(() -> {
+            JsonObject o = new JsonObject();
+            List<? extends EnderDragon> list = axis().getDragons();
+            o.addProperty("count", list.size());
+            JsonArray a = new JsonArray();
+            for (EnderDragon d : list) {
+                JsonObject e = new JsonObject();
+                e.addProperty("uuid", d.getUUID().toString());
+                e.addProperty("pos", f(d.getX()) + " " + f(d.getY()) + " " + f(d.getZ()));
+                e.addProperty("health", d.getHealth());
+                e.addProperty("phase", d.getPhaseManager().getCurrentPhase().getPhase().toString());
+                e.addProperty("fightIsAxis", d.getDragonFight() == axis().getDragonFight());
+                a.add(e);
+            }
+            o.add("dragons", a);
+            EndDragonFight fight = axis().getDragonFight();
+            o.addProperty("fight", fight != null);
+            if (fight != null) {
+                o.addProperty("previouslyKilled", fight.hasPreviouslyKilledDragon());
+                o.addProperty("crystalsAlive", fight.getCrystalsAlive());
+                o.addProperty("fightDragonUuid", String.valueOf(fight.getDragonUUID()));
+                o.addProperty("dragonKilled", String.valueOf(field(fight, "dragonKilled")));
+                o.addProperty("respawnStage", String.valueOf(field(fight, "respawnStage")));
+                o.addProperty("portalLocation", String.valueOf(field(fight, "portalLocation")));
+            }
+            return o;
+        });
+    }
+
+    static Object field(Object target, String name) {
+        try {
+            Field f = target.getClass().getDeclaredField(name);
+            f.setAccessible(true);
+            return f.get(target);
+        } catch (ReflectiveOperationException e) {
+            return "<" + e + ">";
+        }
+    }
+
+    private void end() throws Exception {
+        Report.Check island = report.check("3.1-island", "The main island with 10 obsidian pillars and crystals");
+        Report.Check dragon = report.check("3.2-dragon-bossbar", "The dragon spawns and the boss bar shows; none in the Overworld or below 640");
+        Report.Check heal = report.check("3.3-crystals-heal", "Crystals heal the dragon");
+        setFlying(true);
+        JsonObject st = go("3 End", 0.5, 710, 0.5, 0, 45, true, 3, RV, STATION_TIMEOUT);
+        report.station(st);
+        island.put("station", st);
+        around(island, "3.1-island", 40, 0, 90, 180, 270);
+        // Pillars and crystals from vanilla's spike list for this seed, shifted into the End band.
+        ready(0, 720, 0, 3, 2, STATION_TIMEOUT);
+        Map<String, Object> spikes = server(() -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            int pillars = 0, crystals = 0;
+            List<String> rows = new ArrayList<>();
+            for (SpikeFeature.EndSpike s : SpikeFeature.getSpikesForLevel(axis())) {
+                int top = AxisBands.END_OFFSET + s.getHeight() - 1;
+                boolean obsidian = axis().getBlockState(new BlockPos(s.getCenterX(), top, s.getCenterZ())).is(Blocks.OBSIDIAN)
+                        && axis().getBlockState(new BlockPos(s.getCenterX(), top - 10, s.getCenterZ())).is(Blocks.OBSIDIAN);
+                List<EndCrystal> here = axis().getEntitiesOfClass(EndCrystal.class, new AABB(s.getCenterX() - 3, top - 2, s.getCenterZ() - 3, s.getCenterX() + 4, top + 5, s.getCenterZ() + 4));
+                if (obsidian) pillars++;
+                if (!here.isEmpty()) crystals++;
+                rows.add(s.getCenterX() + "," + s.getCenterZ() + " h" + s.getHeight() + " obsidian=" + obsidian + " crystal=" + !here.isEmpty());
+            }
+            m.put("pillars", pillars);
+            m.put("pillarsWithCrystal", crystals);
+            m.put("crystalsInArena", axis().getEntitiesOfClass(EndCrystal.class, new AABB(-80, 640, -80, 80, 800, 80)).size());
+            m.put("spikes", rows);
+            return m;
+        });
+        spikes.forEach(island::put);
+        island.status((int) spikes.get("pillars") == 10 && (int) spikes.get("pillarsWithCrystal") >= 10 ? Report.NEEDS_EYES : Report.FAIL,
+                spikes.get("pillars") + " obsidian pillars, " + spikes.get("pillarsWithCrystal") + " with a crystal (" + spikes.get("crystalsInArena") + " crystals in the arena); island screenshots need eyes");
+
+        long seen = waitFor("the dragon", 120_000, () -> !dragons().isEmpty());
+        JsonObject facts = dragonFacts();
+        dragon.put("dragonAt710", facts).put("waitedMs", seen);
+        long barMs = waitFor("the boss bar", 30_000, () -> !bossBars().isEmpty());
+        List<String> bars = bossBars();
+        dragon.put("bossBarsAt710", bars);
+        shot(dragon, "3.2-bossbar-710", false);
+        if (seen >= 0) dragonBefore = dragons().get(0).getUUID();
+        // No boss bar just below the End band, nor in the Overworld.
+        tp(0.5, 620, 0.5, 0, 0);
+        setFlying(true);
+        sleep(3000);
+        List<String> at620 = bossBars();
+        shot(dragon, "3.2-bossbar-620", false);
+        tp(spawn.getX() + 0.5, spawn.getY() + 2, spawn.getZ() + 0.5, 0, 0);
+        setFlying(true);
+        sleep(3000);
+        List<String> atSpawn = bossBars();
+        dragon.put("bossBarsAt620", at620).put("bossBarsAtSpawn", atSpawn);
+        boolean ok = seen >= 0 && facts.get("count").getAsInt() == 1 && barMs >= 0 && at620.isEmpty() && atSpawn.isEmpty();
+        dragon.result(ok, facts.get("count").getAsInt() + " dragon(s); boss bar at 710 " + bars + ", at 620 " + at620 + ", at spawn " + atSpawn);
+
+        // 3.3: hurt the dragon a little and watch its health while crystals stand.
+        go("3 End heal", 0.5, 710, 0.5, 0, 45, true, 3, RV, STATION_TIMEOUT);
+        if (seen >= 0) {
+            float before = server(() -> axis().getDragons().get(0).getHealth());
+            cmd("damage @e[type=minecraft:ender_dragon,limit=1] 40 minecraft:player_attack by @s");
+            float hurt = server(() -> axis().getDragons().get(0).getHealth());
+            List<Float> trace = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                sleep(2000);
+                trace.add(server(() -> axis().getDragons().isEmpty() ? -1f : axis().getDragons().get(0).getHealth()));
+            }
+            float last = trace.get(trace.size() - 1);
+            heal.put("healthBefore", before).put("afterHit", hurt).put("every2s", trace);
+            heal.status(last > hurt ? Report.PASS : Report.INCONCLUSIVE,
+                    "health " + before + " -> " + hurt + " after the hit -> " + last + " 20 s later" + (last > hurt ? "" : " (the dragon may not have passed a crystal)"));
+        }
+    }
+
+    private void saveAndQuit(Report.Check c, String prefix) throws Exception {
+        long start = System.currentTimeMillis();
+        client(() -> {
+            mc.level.disconnect();
+            mc.disconnect(new GenericMessageScreen(Component.translatable("menu.savingLevel")));
+            mc.setScreen(new TitleScreen());
+            return null;
+        }, 300_000);
+        c.put(prefix + "SaveQuitMs", System.currentTimeMillis() - start);
+    }
+
+    private void reopen(Report.Check c, String prefix) throws Exception {
+        long start = System.currentTimeMillis();
+        clientRun(() -> mc.createWorldOpenFlows().openWorld(folder, () -> mc.setScreen(new TitleScreen())));
+        List<String> prompts = new ArrayList<>();
+        long t = waitFor("world to reopen", 300_000, () -> {
+            String p = dismissPrompts();
+            if (p != null) prompts.add(p);
+            return inWorld();
+        });
+        c.put(prefix + "ReopenMs", t < 0 ? -1 : System.currentTimeMillis() - start).put(prefix + "Prompts", prompts);
+        if (t < 0) throw new IllegalStateException("the world did not reopen");
+    }
+
+    private void reload() throws Exception {
+        Report.Check c = report.check("3.4-reload-mid-fight", "Save, quit and reload mid-fight: the same dragon, no duplicate, no dive");
+        Report.Check spawnHolds = report.check("1.4-after-rejoin", "The set world spawn still holds after rejoining");
+        Report.Check intact = report.check("6.3-reload-intact", "Save, quit and reload: terrain and builds are intact");
+        go("3.4 before reload", 0.5, 710, 0.5, 0, 45, true, 3, RV, STATION_TIMEOUT);
+        c.put("before", dragonFacts());
+        saveAndQuit(c, "");
+        reopen(c, "");
+        setFlying(true);
+        long seen = waitFor("the dragon after reload", 120_000, () -> !dragons().isEmpty());
+        sleep(5000);
+        JsonObject after = dragonFacts();
+        c.put("after", after).put("waitedMs", seen);
+        double minY = 1e9;
+        for (int i = 0; i < 10; i++) {
+            sleep(1000);
+            List<EnderDragon> d = dragons();
+            for (EnderDragon e : d) minY = Math.min(minY, server(() -> e.getY()));
+        }
+        c.put("dragonMinYOver10s", minY);
+        int count = after.get("count").getAsInt();
+        String uuid = count > 0 ? after.getAsJsonArray("dragons").get(0).getAsJsonObject().get("uuid").getAsString() : "none";
+        boolean same = dragonBefore != null && dragonBefore.toString().equals(uuid);
+        shot(c, "3.4-after-reload", false);
+        c.result(count == 1 && same && minY >= AxisBands.END_MIN_Y, count + " dragon(s) after reload, " + (same ? "same UUID" : "UUID " + uuid + " vs " + dragonBefore)
+                + ", lowest Y over 10 s " + f(minY));
+
+        // 6.3: the marker build and the Nether portal frame survived.
+        ready(build.getX(), build.getY(), build.getZ(), 1, 1, STATION_TIMEOUT);
+        boolean gold = true;
+        for (BlockPos q : BlockPos.betweenClosed(build, build.offset(2, 2, 2))) gold &= block(q.immutable()).is(Blocks.GOLD_BLOCK);
+        boolean diamond = block(build.offset(1, 3, 1)).is(Blocks.DIAMOND_BLOCK);
+        intact.put("goldCube", gold).put("diamondOnTop", diamond).put("marker", build.toShortString());
+        intact.put("reloadTimings", "see 3.4-reload-mid-fight");
+        intact.result(gold && diamond, "marker build at " + build.toShortString() + ": 27 gold blocks " + (gold ? "intact" : "changed") + ", diamond " + (diamond ? "intact" : "changed"));
+
+        // 1.4 after rejoin: die again and land at the set world spawn.
+        spawnHolds.put("sharedSpawn", server(() -> axis().getSharedSpawnPos().toShortString())).put("setTo", worldSpawn == null ? "unset" : worldSpawn.toShortString());
+        tp(spawn.getX() + 0.5, spawn.getY() + 2, spawn.getZ() + 0.5, 0, 0);
+        Map<String, Object> d = die();
+        d.forEach(spawnHolds::put);
+        if (worldSpawn != null) {
+            Vec3 p = serverPos();
+            double h = Math.hypot(p.x - (worldSpawn.getX() + 0.5), p.z - (worldSpawn.getZ() + 0.5));
+            spawnHolds.put("distanceFromSetSpawn", h);
+            spawnHolds.result(h <= 2.0, "after rejoin respawned " + f(h) + " blocks from " + worldSpawn.toShortString());
+        }
+    }
+
+    private void kill() throws Exception {
+        Report.Check c = report.check("3.5-kill", "Kill the dragon: exit portal and egg on the podium, a gateway at about Y 715");
+        go("3.5 End", 0.5, 730, 0.5, 0, 50, true, 3, RV, STATION_TIMEOUT);
+        if (dragons().isEmpty()) waitFor("the dragon", 60_000, () -> !dragons().isEmpty());
+        c.put("before", dragonFacts());
+        cmd("damage @e[type=minecraft:ender_dragon,limit=1] 2000 minecraft:player_attack by @s");
+        String how = "/damage 2000 player_attack";
+        long dead = waitFor("the dragon to die", 40_000, () -> Boolean.TRUE.equals(server(() -> axis().getDragonFight() != null && (boolean) field(axis().getDragonFight(), "dragonKilled"))));
+        if (dead < 0) {
+            cmd("kill @e[type=minecraft:ender_dragon]");
+            how = "/kill after /damage left it alive";
+            dead = waitFor("the dragon to die", 30_000, () -> Boolean.TRUE.equals(server(() -> axis().getDragonFight() != null && (boolean) field(axis().getDragonFight(), "dragonKilled"))));
+        }
+        c.put("how", how).put("deathMs", dead);
+        sleep(3000);
+        ready(0, 700, 0, 7, 1, STATION_TIMEOUT);
+        Map<String, Object> m = server(() -> {
+            Map<String, Object> r = new LinkedHashMap<>();
+            r.put("exitPortalActive", AxisDragon.hasActiveExitPortalInEndCubes(axis(), AxisBands.END_ORIGIN));
+            BlockPos egg = null;
+            int portalBlocks = 0;
+            for (BlockPos q : BlockPos.betweenClosed(-4, AxisBands.END_MIN_Y, -4, 4, AxisBands.END_MIN_Y + 120, 4)) {
+                BlockState s = axis().getBlockState(q);
+                if (s.is(Blocks.DRAGON_EGG)) egg = q.immutable();
+                if (s.is(Blocks.END_PORTAL)) portalBlocks++;
+            }
+            r.put("endPortalBlocks", portalBlocks);
+            r.put("egg", egg == null ? "none" : egg.toShortString());
+            List<String> gateways = new ArrayList<>();
+            for (int i = 0; i < 20; i++) {
+                int gx = Mth.floor(96.0 * Math.cos(2.0 * (-Math.PI + 0.15707963267948966 * i)));
+                int gz = Mth.floor(96.0 * Math.sin(2.0 * (-Math.PI + 0.15707963267948966 * i)));
+                for (BlockPos q : BlockPos.betweenClosed(gx - 1, AxisDragon.AXIS_GATEWAY_Y - 10, gz - 1, gx + 1, AxisDragon.AXIS_GATEWAY_Y + 10, gz + 1)) {
+                    if (axis().getBlockState(q).is(Blocks.END_GATEWAY)) gateways.add(q.toShortString());
+                }
+            }
+            r.put("gateways", gateways);
+            return r;
+        });
+        m.forEach(c::put);
+        c.put("after", dragonFacts());
+        look(0, 60);
+        shot(c, "3.5-podium", true);
+        @SuppressWarnings("unchecked") List<String> gateways = (List<String>) m.get("gateways");
+        boolean gatewayY = gateways.stream().anyMatch(g -> Math.abs(Integer.parseInt(g.split(", ")[1]) - AxisDragon.AXIS_GATEWAY_Y) <= 3);
+        boolean ok = dead >= 0 && Boolean.TRUE.equals(m.get("exitPortalActive")) && !"none".equals(m.get("egg")) && gatewayY;
+        c.result(ok, "killed by " + how + "; exit portal active=" + m.get("exitPortalActive") + " (" + m.get("endPortalBlocks") + " portal blocks), egg at "
+                + m.get("egg") + ", gateways " + gateways);
+    }
+
+    private void gateway() throws Exception {
+        Report.Check c = report.check("3.6-gateway", "Use the gateway: land on an outer island in the End band");
+        @SuppressWarnings("unchecked")
+        List<String> gateways = server(() -> {
+            List<String> g = new ArrayList<>();
+            for (int i = 0; i < 20; i++) {
+                int gx = Mth.floor(96.0 * Math.cos(2.0 * (-Math.PI + 0.15707963267948966 * i)));
+                int gz = Mth.floor(96.0 * Math.sin(2.0 * (-Math.PI + 0.15707963267948966 * i)));
+                for (BlockPos q : BlockPos.betweenClosed(gx - 1, AxisDragon.AXIS_GATEWAY_Y - 10, gz - 1, gx + 1, AxisDragon.AXIS_GATEWAY_Y + 10, gz + 1)) {
+                    if (axis().getBlockState(q).is(Blocks.END_GATEWAY)) g.add(q.getX() + " " + q.getY() + " " + q.getZ());
+                }
+            }
+            return g;
+        });
+        if (gateways.isEmpty()) {
+            c.status(Report.FAIL, "no gateway to use");
+            return;
+        }
+        String[] p = gateways.get(0).split(" ");
+        int gx = Integer.parseInt(p[0]), gy = Integer.parseInt(p[1]), gz = Integer.parseInt(p[2]);
+        c.put("gateway", gateways.get(0));
+        go("3.6 gateway", gx + 0.5, gy + 3, gz + 0.5, 0, 90, true, 1, 1, STATION_TIMEOUT);
+        shot(c, "3.6-gateway", true);
+        long start = System.currentTimeMillis();
+        server(() -> { player().setPortalCooldown(0); return null; });
+        enter(gx + 0.5, gy + 0.1, gz + 0.5);
+        long moved = waitFor("the gateway trip", 180_000, () -> server(() -> player().position().distanceTo(new Vec3(gx + 0.5, gy, gz + 0.5)) > 200));
+        c.put("tripMs", moved < 0 ? -1 : System.currentTimeMillis() - start);
+        if (moved < 0) {
+            c.status(Report.FAIL, "still near the gateway three minutes after entering it");
+            return;
+        }
+        sleep(2000);
+        Map<String, Object> land = respawnFacts();
+        land.forEach(c::put);
+        Vec3 at = serverPos();
+        waitRendered(RH, RV, 60_000);
+        around(c, "3.6-landing", 20, 0, 180);
+        boolean ok = at.y >= AxisBands.END_MIN_Y && at.y <= AxisBands.END_MAX_Y && Boolean.TRUE.equals(land.get("noCollision"));
+        c.result(ok, "landed at " + land.get("pos") + " (" + land.get("band") + ") on " + land.get("blockBelow"));
+    }
+
+    private void respawnDragon() throws Exception {
+        Report.Check c = report.check("3.7-respawn", "4 crystals on the podium: beams, pillar rebuild and a new dragon, all in the End band");
+        go("3.7 podium", 0.5, 730, 0.5, 0, 60, true, 3, RV, STATION_TIMEOUT);
+        Object loc = server(() -> field(axis().getDragonFight(), "portalLocation"));
+        c.put("portalLocation", String.valueOf(loc));
+        if (!(loc instanceof BlockPos portal)) {
+            c.status(Report.INCONCLUSIVE, "the fight has no portal location to respawn at");
+            return;
+        }
+        hold("minecraft:end_crystal", 4);
+        List<String> uses = new ArrayList<>();
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            // The podium rim: bedrock 3 out from the centre at the portal's level (vanilla's crystal spots).
+            BlockPos clicked = null;
+            for (BlockPos q : new BlockPos[]{portal.relative(d, 3), portal.below().relative(d, 3), portal.relative(d, 2), portal.above().relative(d, 3)}) {
+                BlockState s = block(q);
+                if ((s.is(Blocks.BEDROCK) || s.is(Blocks.OBSIDIAN)) && block(q.above()).isAir()) { clicked = q; break; }
+            }
+            if (clicked == null) { uses.add(d + ": no bedrock rim found"); continue; }
+            uses.add(d + " on " + clicked.toShortString() + ": " + useOn(clicked, Direction.UP));
+        }
+        cmd("item replace entity @s weapon.mainhand with minecraft:air");
+        c.put("crystalUses", uses);
+        sleep(2000);
+        c.put("respawnStageAfterPlacing", String.valueOf(server(() -> field(axis().getDragonFight(), "respawnStage"))));
+        shot(c, "3.7-beams", true);
+        long seen = waitFor("a respawned dragon", 120_000, () -> !dragons().isEmpty());
+        JsonObject f = dragonFacts();
+        c.put("after", f).put("waitedMs", seen);
+        double y = seen >= 0 ? server(() -> axis().getDragons().get(0).getY()) : -1;
+        shot(c, "3.7-new-dragon", false);
+        c.result(seen >= 0 && y >= AxisBands.END_MIN_Y && y <= AxisBands.END_MAX_Y,
+                seen < 0 ? "no new dragon within 120 s (stage " + c.json.getAsJsonObject("evidence").get("respawnStageAfterPlacing") + ")" : "new dragon at Y " + f(y));
+        // Leave the fight resolved for the later stations.
+        if (seen >= 0) {
+            cmd("kill @e[type=minecraft:ender_dragon]");
+            waitFor("the respawned dragon to die", 30_000, () -> dragons().isEmpty());
+        }
+    }
+
+    private void exitPortal() throws Exception {
+        Report.Check c = report.check("3.8-exit-portal", "Jump into the exit portal: the credits play and you respawn safely");
+        ready(0, 700, 0, 1, 2, STATION_TIMEOUT);
+        BlockPos portal = server(() -> {
+            for (BlockPos q : BlockPos.betweenClosed(-4, AxisBands.END_MIN_Y, -4, 4, AxisBands.END_MIN_Y + 120, 4)) {
+                if (axis().getBlockState(q).is(Blocks.END_PORTAL)) return q.immutable();
+            }
+            return null;
+        });
+        if (portal == null) {
+            c.status(Report.INCONCLUSIVE, "no active exit portal to jump into");
+            return;
+        }
+        server(() -> { player().setPortalCooldown(0); return null; });
+        enter(portal.getX() + 0.5, portal.getY() + 0.2, portal.getZ() + 0.5);
+        long credits = waitFor("the credits", 60_000, () -> client(() -> mc.screen instanceof WinScreen));
+        c.put("creditsMs", credits);
+        if (credits >= 0) {
+            sleep(3000);
+            shot(c, "3.8-credits", false);
+            clientRun(() -> { if (mc.screen instanceof WinScreen w) w.onClose(); });
+        }
+        long back = waitFor("respawn after the credits", 120_000, () -> inWorld() && server(() -> player().getY() < AxisBands.END_MIN_Y && player().isAlive()));
+        waitFor("on the ground after the credits", 30_000, () -> client(() -> mc.player.onGround()));
+        Map<String, Object> m = respawnFacts();
+        m.forEach(c::put);
+        c.put("respawnMs", back);
+        shot(c, "3.8-after-credits", true);
+        c.result(credits >= 0 && back >= 0 && Boolean.TRUE.equals(m.get("noCollision")),
+                (credits >= 0 ? "credits shown" : "no credits screen") + "; respawned at " + m.get("pos") + " (" + m.get("band") + ") on " + m.get("blockBelow"));
+    }
+
+    // ---- 2 the climb -------------------------------------------------------------------------------------------------
+
+    private double climbX() { return spawn.getX() + 300.5; }
+
+    private double climbZ() { return spawn.getZ() + 0.5; }
+
+    private void climb() throws Exception {
+        Report.Check dark = report.check("2.1-dark-sky", "From about 320 the sky darkens and stars come out, even at noon");
+        Report.Check islets = report.check("2.2-islets", "End-stone islets float by, thicker toward 600");
+        setFlying(true);
+        JsonArray noon = new JsonArray();
+        Map<Integer, Integer> endStone = new LinkedHashMap<>();
+        for (int y : new int[]{320, 400, 500, 600, 620, 639, 640, 700}) {
+            cmd("time set noon");
+            JsonObject st = go("2 climb " + y, climbX(), y, climbZ(), 180, -10, true, RH, RV, STATION_TIMEOUT);
+            JsonObject a = atmosphere();
+            st.add("noon", a);
+            noon.add(a);
+            shot(dark, "2-y" + y + "-noon-N", true);
+            cmd("time set 12500");
+            look(90, -3);
+            frames(5);
+            st.add("sunset", atmosphere());
+            shot(dark, "2-y" + y + "-sunset-W", true);
+            if (y < AxisBands.END_MIN_Y) {
+                int cy = y >> 4, cx = (int) climbX() >> 4, cz = (int) climbZ() >> 4;
+                endStone.put(y, server(() -> {
+                    int n = 0;
+                    for (int dx = -RH; dx <= RH; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -RH; dz <= RH; dz++) {
+                        Cube cube = cubes().cube(io.github.pirut.chunks3.CubeKey.pack(cx + dx, cy + dy, cz + dz));
+                        if (cube == null || !cube.section.maybeHas(s -> s.is(Blocks.END_STONE))) continue;
+                        for (int i = 0; i < 4096; i++) if (cube.section.getBlockState(i & 15, i >> 8, i >> 4 & 15).is(Blocks.END_STONE)) n++;
+                    }
+                    return n;
+                }));
+            }
+            report.station(st);
+        }
+        cmd("time set noon");
+        dark.put("noon", noon);
+        double stars320 = -1, stars500 = -1, sky320 = -1, sky600 = -1;
+        for (var e : noon) {
+            JsonObject a = e.getAsJsonObject();
+            double y = a.get("cameraY").getAsDouble();
+            double[] sky = arr(a.getAsJsonArray("skyColor"), 3);
+            double l = 0.2126 * sky[0] + 0.7152 * sky[1] + 0.0722 * sky[2];
+            if (Math.abs(y - 320) < 1) { stars320 = a.get("starBrightness").getAsDouble(); sky320 = l; }
+            if (Math.abs(y - 500) < 1) stars500 = a.get("starBrightness").getAsDouble();
+            if (Math.abs(y - 600) < 1) sky600 = l;
+        }
+        boolean ok = stars500 > 0.2 && sky600 < sky320 * 0.5;
+        dark.status(ok ? Report.NEEDS_EYES : Report.FAIL, "noon star brightness " + f(stars320) + " at 320, " + f(stars500) + " at 500; sky luma "
+                + f(sky320) + " at 320 -> " + f(sky600) + " at 600" + (ok ? "; screenshots need eyes" : ""));
+        islets.put("endStoneBlocksNearColumn", endStone);
+        int total = endStone.values().stream().mapToInt(Integer::intValue).sum();
+        islets.status(total > 0 ? Report.NEEDS_EYES : Report.INCONCLUSIVE, "end stone in a 5x3x5-cube box at each Y: " + endStone
+                + (total > 0 ? "" : " (none near this column; look at the screenshots)"));
+    }
+
+    private void endFade() throws Exception {
+        Report.Check c = report.check("2.3-end-fade", "608..640: the End skybox fades in with no snap at 640, at noon and at sunset facing the sun");
+        cmd("time set noon");
+        JsonObject noon = sweep("noon", 600, 648, climbX(), climbZ(), 180, -10);
+        cmd("time set 12500");
+        JsonObject sunset = sweep("sunset", 600, 648, climbX(), climbZ(), 90, -3);
+        cmd("time set noon");
+        c.put("noon", noon).put("sunset", sunset);
+        c.put("thresholds", "per 2-block step: fog/sky colour <= " + COLOUR_STEP + ", sky luma <= " + LUMA_STEP + ", fog end <= " + (int) (FOG_DISTANCE_STEP * 100) + "%");
+        boolean ok = noon.get("continuous").getAsBoolean() && sunset.get("continuous").getAsBoolean();
+        c.result(ok, "noon " + describe(noon) + "; sunset " + describe(sunset));
+    }
+
+    private static String describe(JsonObject s) {
+        return "fog " + f(s.get("maxFogColourStep").getAsDouble()) + "@" + s.get("maxFogColourStepAt").getAsString()
+                + ", sky " + f(s.get("maxSkyColourStep").getAsDouble()) + "@" + s.get("maxSkyColourStepAt").getAsString()
+                + ", sky luma " + f(s.get("maxSkyLumaStep").getAsDouble()) + "@" + s.get("maxSkyLumaStepAt").getAsString()
+                + ", fog end " + f(s.get("maxFogEndRelStep").getAsDouble() * 100) + "%@" + s.get("maxFogEndRelStepAt").getAsString();
+    }
+
+    private void nightVision() throws Exception {
+        Report.Check c = report.check("2.4-night-vision", "Night vision causes no brightness jump at 640");
+        Map<String, Object> luma = new LinkedHashMap<>();
+        for (String time : new String[]{"noon", "midnight"}) {
+            cmd("time set " + time);
+            for (int y : new int[]{638, 642}) {
+                for (boolean nv : new boolean[]{false, true}) {
+                    if (nv) cmd("effect give @s minecraft:night_vision infinite 0 true");
+                    else cmd("effect clear @s minecraft:night_vision");
+                    go("2.4 " + y, climbX(), y, climbZ(), 180, 20, true, 1, 1, STATION_TIMEOUT);
+                    frames(10);
+                    double[] s = shot(c, "2.4-" + time + "-y" + y + (nv ? "-nv" : "-plain"), true);
+                    luma.put(time + " y" + y + (nv ? " nv" : " plain"), s.length > 0 ? s[0] : -1);
+                }
+            }
+        }
+        cmd("effect clear @s minecraft:night_vision");
+        cmd("time set noon");
+        c.put("frameLuma", luma);
+        double jumpNoon = Math.abs((double) luma.get("noon y642 nv") - (double) luma.get("noon y638 nv"));
+        double jumpNight = Math.abs((double) luma.get("midnight y642 nv") - (double) luma.get("midnight y638 nv"));
+        c.put("nvJumpNoon", jumpNoon).put("nvJumpMidnight", jumpNight);
+        c.status(Math.max(jumpNoon, jumpNight) <= 0.1 ? Report.NEEDS_EYES : Report.FAIL,
+                "frame luma with night vision 638 -> 642: noon " + f(jumpNoon) + ", midnight " + f(jumpNight) + " (limit 0.10); compare the screenshots");
+    }
+
+    private void rain() throws Exception {
+        Report.Check c = report.check("2.5-rain", "Rain stops well above 320; at 310..330 no rain is drawn above 319");
+        cmd("weather rain");
+        sleep(3000);
+        Map<String, Object> levels = new LinkedHashMap<>();
+        double x = spawn.getX() + 0.5, z = spawn.getZ() + 0.5;
+        for (int y : new int[]{310, 320, 330}) {
+            go("2.5 rain " + y, x, y, z, 180, 0, true, 1, 1, STATION_TIMEOUT);
+            frames(20);
+            JsonObject a = atmosphere();
+            levels.put(Integer.toString(y), a.get("rainLevel").getAsDouble());
+            shot(c, "2.5-rain-y" + y + "-level", true);
+            look(180, -45);
+            shot(c, "2.5-rain-y" + y + "-up", true);
+        }
+        cmd("weather clear");
+        c.put("clientRainLevel", levels);
+        double r310 = (double) levels.get("310"), r330 = (double) levels.get("330");
+        c.status(r330 < r310 ? Report.NEEDS_EYES : Report.FAIL, "client rain level 310: " + f(r310) + ", 320: " + f((double) levels.get("320"))
+                + ", 330: " + f(r330) + "; look for rain drawn above 319 in the screenshots");
+    }
+
+    // ---- wrap-up -------------------------------------------------------------------------------------------------
+
+    private void advancementsSummary() throws Exception {
+        Report.Check adv = report.check("5.4-advancements", "\"We Need to Go Deeper\" and \"The End?\" fire once each");
+        int nether = advancementMessages("We Need to Go Deeper"), end = advancementMessages("The End?");
+        boolean doneN = inWorld() && advancementDone(ENTER_NETHER), doneE = inWorld() && advancementDone(ENTER_END);
+        List<String> lines = new ArrayList<>();
+        for (String[] l : mod.chat) if (l[1].startsWith("chat.type.advancement")) lines.add(l[2]);
+        adv.put("advancementMessages", lines).put("netherMessages", nether).put("endMessages", end).put("netherDone", doneN).put("endDone", doneE);
+        adv.result(nether == 1 && end == 1 && doneN && doneE, "\"We Need to Go Deeper\" announced " + nether + "x, \"The End?\" " + end + "x");
+    }
+
+    private void notAutomated() {
+        String[][] items = {
+                {"1.3-far-view", "The far view reaches the horizon (elytra flight not scripted)"},
+                {"3.9-crystal-overworld", "Breaking an End crystal in the Overworld does nothing to the fight"},
+                {"4.5-vents", "Vents have twisting vines you can climb all the way"},
+                {"5.2-stacked-portals", "Two portals stacked at the same X/Z each have their own exit"},
+                {"setup-sodium-iris", "Repeat with Sodium + Iris and a shader pack"},
+        };
+        for (String[] i : items) {
+            Report.Check c = report.check(i[0], i[1]);
+            if (c.status().equals(Report.INCONCLUSIVE)) c.status(Report.NOT_AUTOMATED, "not scripted in this harness");
+        }
+    }
+
+    private void finish() {
+        try {
+            Report.Check quit = report.check("6.4-quit", "Quitting the world doesn't hang");
+            if (inWorld()) {
+                long start = System.currentTimeMillis();
+                saveAndQuit(quit, "final");
+                long ms = System.currentTimeMillis() - start;
+                quit.put("finalSaveQuitMs", ms);
+                quit.result(ms < 60_000, "save and quit took " + ms + " ms (limit 60 s); process exit is timed by the CI supervisor");
+            } else {
+                quit.status(Report.INCONCLUSIVE, "not in a world at the end");
+            }
+        } catch (Throwable t) {
+            PlaytestMod.LOG.error("[playtest] final save and quit failed", t);
+            report.check("6.4-quit", "Quitting the world doesn't hang").put("error", t.toString()).status(Report.FAIL, "final save and quit threw " + t);
+        }
+        report.meta("finished", java.time.Instant.now().toString());
+        report.save();
+        try {
+            Files.writeString(mod.out.resolve("quit-requested"), Long.toString(System.currentTimeMillis()));
+        } catch (Exception ignored) {
+        }
+        log("play-test finished; stopping the client");
+        mc.execute(mc::stop);
+    }
+}
