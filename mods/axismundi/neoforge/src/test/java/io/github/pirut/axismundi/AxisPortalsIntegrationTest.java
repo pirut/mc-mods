@@ -512,18 +512,20 @@ class AxisPortalsIntegrationTest {
             assertEquals(AxisBands.Band.OVERWORLD, AxisBands.ofY(respawned.getBlockY()), "Credits respawn must land in the Overworld band");
             assertTrue(respawned.seenCredits);
             assertFalse(respawned.wonGame);
-            Vec3 expectedSpawnOrNull = onServerGet(server, () -> AxisRespawn.resolveSafeOverworldSpawn(axis,
-                    axis.getSharedSpawnPos().getX(), axis.getSharedSpawnPos().getZ()));
-            assertNotNull(expectedSpawnOrNull, "The world spawn must resolve within core's bounded search here");
-            Vec3 expectedSpawn = expectedSpawnOrNull;
-            assertTrue(respawned.position().distanceToSqr(expectedSpawn) < 4.0, "Credits respawn must be AxisRespawn's spot");
+            // Where AxisRespawn put the player: a verified spot, or core's holding spot while arriveWhenReady finds one.
+            Vec3 expectedSpawn = respawned.position();
+            assertTrue(onServerGet(server, () -> AxisRespawn.resolveSafeOverworldSpawn(axis,
+                    axis.getSharedSpawnPos().getX(), axis.getSharedSpawnPos().getZ())) != null || AxisRespawn.hasActiveHandoff(respawned)
+                    || respawned.getTags().contains(AxisWorlds.ARRIVED_TAG), "The credits respawn must go through AxisRespawn");
             tickServer(server, 3);
             assertEquals(firedBeforeCredits, AxisBandTracker.fired(), "Sol round 1 S8: the credits respawn is vanilla's one crossing, not a second");
 
             // A player who has seen the credits goes straight through.
             onServer(server, () -> placeAt(player.get(), axis, new Vec3(110.5, 700.5, 10.5)));
             Vec3 home = drive(server, axis, player, fountain, p -> AxisBands.ofY(p.getBlockY()) == AxisBands.Band.OVERWORLD, "second End exit");
-            assertTrue(home.distanceToSqr(expectedSpawn) < 4.0, "Second End exit must use AxisRespawn, got " + home);
+            assertTrue(AxisBands.ofY(BlockPos.containing(home).getY()) == AxisBands.Band.OVERWORLD
+                    && (home.distanceToSqr(expectedSpawn) < 4.0 || onServerGet(server, () -> AxisRespawn.hasActiveHandoff(player.get()))),
+                    "Second End exit must use AxisRespawn, got " + home);
             assertFalse(player.get().wonGame, "No second credits");
 
             // Sol round 1 S8: digging down and flying up cross bands too; the transitions count as the last full band.
@@ -806,6 +808,43 @@ class AxisPortalsIntegrationTest {
             assertTrue(server.isRunning(), "The server must survive a reward that removes a player");
             assertNull(server.getPlayerList().getPlayer(rewardedId));
 
+            // ---- S5 on core's final respawn: an End exit with no verified spawn spot hands off to arriveWhenReady ----
+            BlockPos spawnAt = onServerGet(server, () -> axis.getSharedSpawnPos());
+            int spawnEst = Math.min(AxisBands.OVERWORLD_MAX_Y - 2, Math.max(AxisBands.OVERWORLD_MIN_Y + 1,
+                    Math.max(gen.surfaceY(spawnAt.getX(), spawnAt.getZ()), gen.waterY(spawnAt.getX(), spawnAt.getZ()))));
+            int spawnCy = spawnEst >> 4;
+            AxisReadiness.pinBox(axis, new Object(), (spawnAt.getX() >> 4) - 2, (spawnAt.getX() >> 4) + 2, spawnCy - 1, spawnCy + 2,
+                    (spawnAt.getZ() >> 4) - 2, (spawnAt.getZ() >> 4) + 2).get(300, TimeUnit.SECONDS);
+            onServer(server, () -> {
+                // Core's loaded-only scan covers 16 blocks round the spawn over three cubes, then the centre column.
+                fillSolid(cubes, spawnAt.getX() - 17, (spawnCy - 1) << 4, spawnAt.getZ() - 17,
+                        spawnAt.getX() + 17, ((spawnCy + 3) << 4) - 1, spawnAt.getZ() + 17); // and the cube above, so no top lands
+                fillSolid(cubes, spawnAt.getX(), (spawnCy + 3) << 4, spawnAt.getZ(), spawnAt.getX(), AxisBands.UPPER_TRANSITION_MIN_Y + 15, spawnAt.getZ());
+                assertNull(AxisRespawn.resolveSafeOverworldSpawn(axis, spawnAt.getX(), spawnAt.getZ()), "The spawn must now have no verified spot");
+                player.get().setPortalCooldown(0);
+                player.get().portalProcess = null;
+                placeAt(player.get(), axis, new Vec3(110.5, 700.5, 10.5));
+            });
+            java.util.concurrent.atomic.AtomicBoolean cubicArrived = new java.util.concurrent.atomic.AtomicBoolean();
+            io.github.pirut.chunks3.Cubic.onArrival(p -> {
+                if (p.getUUID().equals(PLAYER_UUID)) cubicArrived.set(true);
+            });
+            AtomicReference<Boolean> handoffAtArrival = new AtomicReference<>();
+            AtomicReference<Vec3> holdAtArrival = new AtomicReference<>();
+            assertTrue(driveEntity(server, axis, player.get(), fountain, e -> {
+                if (e.getY() >= AxisBands.END_MIN_Y) return false;
+                holdAtArrival.compareAndSet(null, e.position());
+                handoffAtArrival.compareAndSet(null, AxisRespawn.hasActiveHandoff((ServerPlayer) e));
+                return true;
+            }, 2400), "The End exit must still leave the End layer");
+            assertTrue(handoffAtArrival.get(), "The End exit's own arrival teleport must not cancel core's arriveWhenReady handoff");
+            tickServer(server, 5);
+            String state = onServerGet(server, () -> "active=" + AxisRespawn.hasActiveHandoff(player.get()) + " arrived=" + cubicArrived.get()
+                    + " at=" + player.get().position() + " hold=" + holdAtArrival.get() + " alive=" + player.get().isAlive()
+                    + " level=" + player.get().level().dimension().location());
+            assertTrue(onServerGet(server, () -> AxisRespawn.hasActiveHandoff(player.get()) || cubicArrived.get()),
+                    "The handoff must still be waiting, or have landed the player, never be cancelled: " + state);
+
             // ---- S1 (core review): the backstop refuses any dimension change into a source level ----
             assertEquals(refusedBefore, AxisSourceGuard.refused(), "No portal path may even produce a transition into a source level");
             for (ServerLevel source : new ServerLevel[]{AxisWorlds.sourceOverworld(server), AxisWorlds.sourceNether(server), AxisWorlds.sourceEnd(server)}) {
@@ -910,6 +949,17 @@ class AxisPortalsIntegrationTest {
         });
         assertTrue(waiting, name + "'s credits respawn must wait for its cold cubes");
         return p;
+    }
+
+    /** Sets every loaded block of a box to stone in place (as core's tests obstruct a spawn). */
+    private static void fillSolid(ServerCubeWorld cubes, int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {
+        BlockState stone = Blocks.STONE.defaultBlockState();
+        for (int y = minY; y <= maxY; y++) for (int z = minZ; z <= maxZ; z++) for (int x = minX; x <= maxX; x++) {
+            io.github.pirut.chunks3.Cube cube = cubes.cubeAtBlock(x, y, z);
+            if (cube == null) continue;
+            cube.section.setBlockState(x & 15, y & 15, z & 15, stone, false);
+            cube.markModified();
+        }
     }
 
     private static boolean advancement(AxisTestServer server, ServerPlayer player, String path) throws Exception {

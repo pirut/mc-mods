@@ -138,8 +138,9 @@ public final class AxisEndPortals {
     private static DimensionTransition leaveEnd(Entity entity) {
         ServerLevel axis = (ServerLevel) entity.level();
         if (entity instanceof ServerPlayer player) {
-            // S5: core's AxisRespawn (behind findRespawnPositionAndUseSpawnBlock) holds the player itself when its
-            // bounded search finds no verified spot; the cubes it reads first are the ones this trip leased.
+            // S5: core's AxisRespawn (behind findRespawnPositionAndUseSpawnBlock). Its loaded-only spawn scan reads the
+            // cubes this trip leased; when it finds no verified spot it returns a holding spot whose post-transition
+            // hands the player to arriveWhenReady, after this trip's own teleport, like a first-login arrival.
             return player.findRespawnPositionAndUseSpawnBlock(false, DimensionTransition.DO_NOTHING);
         }
         BlockPos spawn = axis.getSharedSpawnPos();
