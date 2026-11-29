@@ -247,7 +247,21 @@ final class AxisTestHarness {
             this.halt(false);
             Thread thread = this.getRunningThread();
             if (thread != null) {
-                thread.join(60_000);
+                thread.join(20_000);
+                if (thread.isAlive()) {
+                    StringBuilder dump = new StringBuilder("[AxisCoreStopDump] Server thread still alive after 20s stop; dumping all threads:\n");
+                    for (var entry : Thread.getAllStackTraces().entrySet()) {
+                        Thread t = entry.getKey();
+                        dump.append("Thread \"").append(t.getName()).append("\" state=").append(t.getState()).append('\n');
+                        for (StackTraceElement el : entry.getValue()) {
+                            dump.append("    at ").append(el).append('\n');
+                        }
+                    }
+                    AxisMundi.LOGGER.error("{}", dump);
+                    System.out.println(dump);
+                    System.out.flush();
+                    thread.join(40_000);
+                }
                 if (thread.isAlive()) {
                     StringBuilder sb = new StringBuilder("Server thread still alive after 60s stop:\n");
                     for (StackTraceElement el : thread.getStackTrace()) {
