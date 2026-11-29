@@ -28,6 +28,8 @@ import org.junit.jupiter.api.Test;
  */
 class MixinConfigTest {
     private static final String MOD_ID = "chunks3";
+    /** Packages only a client has: a mixin every side loads must not name them. */
+    private static final List<String> CLIENT_PACKAGES = List.of("net.minecraft.client.", "com.mojang.blaze3d.", "io.github.pirut.chunks3.client.");
     private static final Set<String> COMMON = Set.of("chunks3.mixins.json", "chunks3.axiom.mixins.json"),
             NEOFORGE = Set.of("chunks3.neoforge.mixins.json", "chunks3.create.mixins.json"),
             FABRIC = Set.of("chunks3.fabric.mixins.json");
@@ -110,7 +112,7 @@ class MixinConfigTest {
                 Path dir = sources.resolve(pkg.replace('.', '/'));
                 if (!Files.isDirectory(dir)) continue;
                 try (Stream<Path> found = Files.walk(dir)) {
-                    found.filter(file -> file.toString().endsWith(".java")).forEach(file -> files.add(dir.relativize(file).toString().replace('/', '.').replaceAll("\\.java$", "")));
+                    found.filter(file -> file.toString().endsWith(".java")).forEach(file -> files.add(dir.relativize(file).toString().replace(java.io.File.separatorChar, '.').replaceAll("\\.java$", "")));
                 }
             }
             assertEquals(new TreeSet<>(listed), files, name + ": a listed mixin with no source in " + pkg + ", or a class there that no list names (Mixin refuses to load an application class from a mixin package)");
@@ -130,7 +132,8 @@ class MixinConfigTest {
                     String relative = pkg.replace('.', '/') + "/" + element.getAsString().replace('.', '/') + ".java";
                     Path source = sourceRoots().stream().map(dir -> dir.resolve(relative)).filter(Files::isRegularFile).findFirst().orElseThrow();
                     String text = Files.readString(source);
-                    boolean usesClient = text.contains("import net.minecraft.client.") || text.contains("import com.mojang.blaze3d.");
+                    // Imported or written out in full; either loads the class.
+                    boolean usesClient = CLIENT_PACKAGES.stream().anyMatch(text::contains);
                     assertFalse(usesClient, name + " lists " + element.getAsString() + " under \"" + list + "\" but it uses client classes: move it to \"client\"");
                 }
             }

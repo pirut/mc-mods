@@ -129,13 +129,16 @@ public final class CubicEvents {
     private record Arrival(ServerCubeWorld cubes, CommandSourceStack source, ServerPlayer player, ResourceKey<Level> from, int x, int z,
                            ArrivalWait.Wait waited, @Nullable int[] view) {
         /** What keeps the cubes at the landing loaded while it waits (see {@link ServerCubeWorld#keepAround}). */
-        String holder() { return ARRIVAL_HOLD + player.getUUID(); }
+        ArrivalHold holder() { return new ArrivalHold(player.getUUID()); }
 
         Arrival waiting(ArrivalWait.Wait then) { return new Arrival(cubes, source, player, from, x, z, then, view); }
     }
 
-    /** The start of every arrival's holder name; {@link #arrive} releases holds of this kind that have no arrival queued. */
-    static final String ARRIVAL_HOLD = "arrival:";
+    /**
+     * What keeps an arrival's cubes loaded. A type of the engine's own, so no other holder can collide with it:
+     * {@link #arrive} releases the holds of this type that have no arrival queued.
+     */
+    record ArrivalHold(java.util.UUID player) {}
 
     private static final List<Arrival> ARRIVALS = new ArrayList<>();
 
@@ -152,11 +155,11 @@ public final class CubicEvents {
      */
     private static void arrive(ServerLevel level, ServerCubeWorld cubes) {
         // A hold whose arrival was removed from ARRIVALS without releasing it (a caller that bypassed cancelArrival) would keep
-        // its cubes until the world closes: let go of any "arrival:" hold with no arrival queued here.
+        // its cubes until the world closes: let go of any arrival hold with no arrival queued here.
         if (cubes.residentHolders() > 0) {
-            java.util.Set<String> live = new java.util.HashSet<>();
+            java.util.Set<ArrivalHold> live = new java.util.HashSet<>();
             for (Arrival arrival : ARRIVALS) if (arrival.cubes == cubes) live.add(arrival.holder());
-            cubes.releaseStale(ARRIVAL_HOLD, live::contains);
+            cubes.releaseStale(ArrivalHold.class, live::contains);
         }
         for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
             Arrival arrival = ARRIVALS.get(i);

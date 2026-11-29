@@ -50,8 +50,9 @@ here changes how a world made with 0.1.0-beta.3 is saved, and client and server 
   a generator's climate where it gives one (`CubeGenerator.latitude`, `climate`, `airTemperature`; a Web Mercator world
   has latitudes by default). Ragdollified, Bloody Bits, Wakes and Immersive Vehicles.
 - API note for stacked-world mods: end an arrival with `CubicEvents.cancelArrival(player)` (or let it land or give
-  up), never by removing it from the queue yourself. The engine now also releases an `arrival:` hold that has no
-  queued arrival, but only on the next tick of that world.
+  up), never by removing it from the queue yourself. The engine now also releases an arrival's hold that has no
+  queued arrival, but only on the next tick of that world. Holds are keyed on a type of the engine's own, so a mod's
+  `keepAround` holder, whatever it is named, is never released by that pass.
 - `/cubes status` counts chunk-ticket holds. Generation failures go to the performance log as near generation.
 - A list of the engine's developer flags, [`FLAGS.md`](FLAGS.md).
 

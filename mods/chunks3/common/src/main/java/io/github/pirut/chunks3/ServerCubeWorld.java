@@ -322,8 +322,6 @@ public final class ServerCubeWorld extends CubeWorld {
         try { return generator.skyTopY(x, z); }
         catch (RuntimeException failure) {
             if (generator.missingData(failure) || CubePending.in(failure) != null) return UNKNOWN_TOP;
-            // A column the primer gave up on keeps failing the same way: unknown too, not a crash on every visit.
-            if (topPrimer.gaveUp(CubeKey.column(x >> 4, z >> 4))) return UNKNOWN_TOP;
             throw failure;
         }
     }
@@ -382,9 +380,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (!always && !wanted(x, y, z)) { droppedKeys.add(key); dropped.increment(); return; }
             Ready saved = readSaved(key, x, y, z);
             if (saved != null) {
-                // A column whose tops could not be read lately is taken in without them (unknown, as its data missing is).
-                long topsColumn = CubeKey.column(x, z);
-                (topPrimer.gaveUp(topsColumn) ? CompletableFuture.<int[]>completedFuture(null) : primeTops(x, z)).whenComplete((tops, failure) -> {
+                primeTops(x, z).whenComplete((tops, failure) -> {
                     if (closing) {
                         droppedKeys.add(key);
                         return;
@@ -393,10 +389,6 @@ public final class ServerCubeWorld extends CubeWorld {
                         Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
                         if (cause instanceof CancellationException) {
                             droppedKeys.add(key);
-                        } else if (topPrimer.gaveUp(topsColumn)) {
-                            Cubic.LOGGER.warn("Could not read the sky tops of column {} {}; its cubes load with them unknown for now", x, z, cause);
-                            ready.add(saved.withBaseline(null));
-                            generated.increment();
                         } else {
                             // Pending data (CubePending) parks the cube; missing data backs off, as a generation failure does.
                             ready.add(Ready.failed(key, x, y, z, cause instanceof RuntimeException r ? r : new RuntimeException(cause)));
@@ -830,6 +822,8 @@ public final class ServerCubeWorld extends CubeWorld {
     public void stopping() {
         if (stopping) return;
         stopping = true;
+        // Chunky workers waiting for the server thread's turn would otherwise sit out their wait (up to 30 s) as it stops.
+        pregenerateWaits.stop();
         // Parked cubes are let go, and their data arriving later wakes nothing.
         parked.settle();
         // Sealed before any callback runs: the lease and generator callbacks below can't queue work that never runs.
@@ -878,7 +872,9 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Server thread. Keeps the cubes about a block loaded for {@code holder} (an arrival waiting to
-     * land there), in place of what it kept before, until {@link #release}d or the world closes.
+     * land there), in place of what it kept before, until {@link #release}d or the world closes. Holders compare by
+     * {@code equals}; use an object of a type of your own, as the engine does for its arrivals (a {@code CubicEvents}
+     * hold), so no other holder can collide with it.
      */
     public void keepAround(Object holder, BlockPos at) {
         if (!closed) resident.keep(holder, ResidentCubes.around(at));
@@ -887,8 +883,8 @@ public final class ServerCubeWorld extends CubeWorld {
     /** Server thread. Lets go of the cubes {@code holder} kept; the unload pass drops them once no player is near. */
     public void release(Object holder) { resident.release(holder); }
 
-    /** Server thread. Lets go of the holds named {@code prefix...} that {@code live} no longer accepts (see {@link ResidentCubes#releaseStale}). */
-    public int releaseStale(String prefix, java.util.function.Predicate<String> live) { return resident.releaseStale(prefix, live); }
+    /** Server thread. Lets go of the holds of type {@code kind} that {@code live} no longer accepts (see {@link ResidentCubes#releaseStale}). */
+    public <T> int releaseStale(Class<T> kind, java.util.function.Predicate<T> live) { return resident.releaseStale(kind, live); }
 
     /** Server thread. Lands what {@code holder} waited for, then lets go of its cubes however that ends, so none is stranded. */
     public void landHeld(Object holder, Runnable land) { resident.landing(holder, land); }
@@ -1149,7 +1145,38 @@ public final class ServerCubeWorld extends CubeWorld {
                 this::refusing,
                 key -> cubes.containsKey(key) || pending.contains(key) || syncLoads.containsKey(key),
                 untouchedStores,
-                PREGENERATE_COORDINATION_TIMEOUT_MILLIS);
+                PREGENERATE_COORDINATION_TIMEOUT_MILLIS,
+                pregenerateWaits);
+    }
+
+    /** The coordination waits Chunky workers are in, so {@link #stopping} can end them. */
+    private final PregenerateWaits pregenerateWaits = new PregenerateWaits();
+
+    /**
+     * Coordination futures a worker is blocked on. Once stopped, the ones waiting fail as the server thread no longer
+     * serves them (as they do when it stops scheduling), and a wait that begins later fails at once.
+     */
+    static final class PregenerateWaits {
+        private final Set<CompletableFuture<LongArrayList>> waiting = ConcurrentHashMap.newKeySet();
+        private volatile boolean stopped;
+
+        void add(CompletableFuture<LongArrayList> wait) {
+            waiting.add(wait);
+            if (stopped) fail(wait);
+        }
+
+        void remove(CompletableFuture<LongArrayList> wait) { waiting.remove(wait); }
+
+        void stop() {
+            stopped = true;
+            for (CompletableFuture<LongArrayList> wait : waiting) fail(wait);
+        }
+
+        int size() { return waiting.size(); }
+
+        private static void fail(CompletableFuture<LongArrayList> wait) {
+            wait.completeExceptionally(new PregenerationRejectedException("The server is stopping"));
+        }
     }
 
     /**
@@ -1221,9 +1248,19 @@ public final class ServerCubeWorld extends CubeWorld {
                                                    Executor serverThread, BooleanSupplier isClosed,
                                                    LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
                                                    long timeoutMillis) {
+        return coordinatePregenerateKeys(candidates, onServerThread, isServerThread, serverThread, isClosed, isLoaded,
+                untouchedStores, timeoutMillis, null);
+    }
+
+    static LongArrayList coordinatePregenerateKeys(LongArrayList candidates, boolean onServerThread,
+                                                   BooleanSupplier isServerThread,
+                                                   Executor serverThread, BooleanSupplier isClosed,
+                                                   LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
+                                                   long timeoutMillis, @Nullable PregenerateWaits waits) {
         AtomicBoolean cancelled = new AtomicBoolean();
         CompletableFuture<LongArrayList> checked = coordinatePregenerateKeysAsync(
                 candidates, onServerThread, isServerThread, serverThread, isClosed, isLoaded, untouchedStores, cancelled);
+        if (waits != null) waits.add(checked);
         try {
             return checked.get(Math.max(1L, timeoutMillis), TimeUnit.MILLISECONDS);
         } catch (InterruptedException interrupted) {
@@ -1244,6 +1281,8 @@ public final class ServerCubeWorld extends CubeWorld {
             if (cause instanceof RuntimeException runtime) throw runtime;
             if (cause instanceof Error error) throw error;
             throw new PregenerationRejectedException("Server thread pregeneration coordination failed", cause);
+        } finally {
+            if (waits != null) waits.remove(checked);
         }
     }
 
@@ -2093,22 +2132,12 @@ public final class ServerCubeWorld extends CubeWorld {
         long column = CubeKey.column(cubeX, cubeZ);
         int[] known = tops.get(column);
         if (known != null) return known;
-        // Once the primer has given up on the column, light with its tops unknown (as topsFor does) instead of waiting on
-        // them for good; not kept, so the real ones are taken once they can be read.
-        if (topPrimer.gaveUp(column)) return unknownTops();
         CompletableFuture<int[]> read = primeTops(cubeX, cubeZ);
         if (!read.isDone() || read.isCompletedExceptionally()) return null;
         int[] baseline = read.getNow(null);
         if (baseline == null) return null;
         tops.put(column, baseline.clone());
         return tops.get(column);
-    }
-
-    /** A column's tops while they can't be had: what {@link #topsFor} makes of {@link #UNKNOWN_TOP} in every spot, without asking the generator 256 times. */
-    private int[] unknownTops() {
-        int[] column = new int[256];
-        java.util.Arrays.fill(column, MIN_Y - 1);
-        return column;
     }
 
     @SuppressWarnings("unchecked")
@@ -2312,27 +2341,28 @@ public final class ServerCubeWorld extends CubeWorld {
         private final int maxRetries;
         /** Which failures are missing data, worth reading again (the generator's {@link CubeGenerator#missingData}). */
         private final Predicate<Throwable> transientFailure;
-        /** How long a column the primer gave up on counts as unknown before it is read again. */
-        static final long GIVE_UP_NANOS = TimeUnit.SECONDS.toNanos(60);
-        private final ConcurrentHashMap<Long, Long> gaveUp = new ConcurrentHashMap<>();
+        /** First wait before a column the primer gave up on is read again; doubles on each failure up to {@link #MAX_BACKOFF_NANOS}. */
+        static final long FIRST_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(1);
+        static final long MAX_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(60);
+        /** A column's last failure, and when it may be read again (nanoseconds on {@link #clock}). */
+        private record Failed(long retryAt, long delay, Throwable failure) {}
+        private final ConcurrentHashMap<Long, Failed> failed = new ConcurrentHashMap<>();
         /** Nanoseconds; replaceable for tests. */
         LongSupplier clock = System::nanoTime;
 
-        /** Whether a read of this column failed for good (not for pending data) within {@link #GIVE_UP_NANOS}. */
-        boolean gaveUp(long column) {
-            Long until = gaveUp.get(column);
-            if (until == null) return false;
-            if (clock.getAsLong() - until < 0) return true;
-            gaveUp.remove(column, until);
-            return false;
-        }
-
+        /**
+         * A column the primer gave up on is not read (256 terrain reads) again on every ask, as lighting and loads ask
+         * each second: until its backoff passes it answers with the failure it had. Pending data is waited for, not backed off.
+         */
         private void giveUp(long column, Throwable failure) {
-            // Pending data is waited for, not given up on.
-            if (CubePending.in(failure) == null) {
-                if (gaveUp.size() > MAX_CACHED_COLUMNS) gaveUp.clear();
-                gaveUp.put(column, clock.getAsLong() + GIVE_UP_NANOS);
-            }
+            if (CubePending.in(failure) != null) return;
+            if (failed.size() > MAX_CACHED_COLUMNS) failed.clear();
+            long now = clock.getAsLong();
+            failed.merge(column, new Failed(now + FIRST_BACKOFF_NANOS, FIRST_BACKOFF_NANOS, failure),
+                    (had, next) -> {
+                        long delay = Math.min(MAX_BACKOFF_NANOS, had.delay * 2);
+                        return new Failed(now + delay, delay, failure);
+                    });
         }
 
         TopPrimer(BiFunction<Integer, Integer, int[]> baselineReader, Executor ioExecutor,
@@ -2352,6 +2382,8 @@ public final class ServerCubeWorld extends CubeWorld {
 
         CompletableFuture<int[]> prime(int cubeX, int cubeZ) {
             long column = CubeKey.column(cubeX, cubeZ);
+            Failed lately = failed.get(column);
+            if (lately != null && clock.getAsLong() - lately.retryAt < 0) return CompletableFuture.failedFuture(lately.failure);
             CompletableFuture<int[]> mine = new CompletableFuture<>(), reading = primed.putIfAbsent(column, mine);
             if (reading != null) return reading;
             if (primed.size() > MAX_CACHED_COLUMNS) primed.values().removeIf(future -> future.isDone() && future != mine);
@@ -2375,6 +2407,7 @@ public final class ServerCubeWorld extends CubeWorld {
                     }
                     try {
                         into.complete(baselineReader.apply(cubeX, cubeZ));
+                        failed.remove(column);
                     } catch (RuntimeException failure) {
                         if (!isClosing.getAsBoolean() && !into.isCancelled()
                                 && tries < maxRetries && transientFailure.test(failure)) {
@@ -2403,14 +2436,14 @@ public final class ServerCubeWorld extends CubeWorld {
 
         void recordKnown(long column, int[] tops) {
             if (primed.size() > MAX_CACHED_COLUMNS) primed.values().removeIf(CompletableFuture::isDone);
-            gaveUp.remove(column);
+            failed.remove(column);
             primed.putIfAbsent(column, CompletableFuture.completedFuture(tops));
         }
 
         void cancelAll() {
             for (CompletableFuture<int[]> future : primed.values()) future.cancel(false);
             primed.clear();
-            gaveUp.clear();
+            failed.clear();
         }
 
         int size() { return primed.size(); }

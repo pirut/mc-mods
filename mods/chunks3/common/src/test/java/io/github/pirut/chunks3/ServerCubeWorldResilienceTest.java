@@ -131,6 +131,8 @@ class ServerCubeWorldResilienceTest {
                 tries -> Runnable::run,
                 () -> false,
                 3, MISSING);
+        long[] now = {1_000L};
+        primer.clock = () -> now[0];
 
         // Exhausts initial attempt + 3 retries = 4 calls, completes exceptionally, and evicts from primed!
         CompletableFuture<int[]> failedFuture = primer.prime(2, 3);
@@ -145,8 +147,9 @@ class ServerCubeWorldResilienceTest {
         });
         assertTrue(pendingRemoved.get(), "pending slot must be released on primeTops failure");
 
-        // Subsequent call after data returns succeeds cleanly.
+        // Subsequent call after data returns succeeds cleanly (once the column's backoff has passed).
         fail.set(false);
+        now[0] += ServerCubeWorld.TopPrimer.FIRST_BACKOFF_NANOS;
         CompletableFuture<int[]> okFuture = primer.prime(2, 3);
         assertTrue(okFuture.isDone() && !okFuture.isCompletedExceptionally());
         assertEquals(1, primer.size());
@@ -171,34 +174,81 @@ class ServerCubeWorldResilienceTest {
     }
 
     @Test
-    void topPrimerGivesUpOnAColumnWhoseTopsKeepFailingThenReadsItAgainLater() {
+    void topPrimerBacksOffExponentiallyOnAColumnWhoseTopsKeepFailing() {
         AtomicInteger calls = new AtomicInteger();
         ServerCubeWorld.TopPrimer primer = new ServerCubeWorld.TopPrimer(
                 (cx, cz) -> { calls.incrementAndGet(); throw new IllegalStateException("skyTopY keeps throwing"); },
                 Runnable::run, tries -> Runnable::run, () -> false, 3, MISSING);
         long[] now = {1_000L};
         primer.clock = () -> now[0];
-        long column = CubeKey.column(4, 5);
-        assertFalse(primer.gaveUp(column), "nothing was asked yet");
+        long second = java.util.concurrent.TimeUnit.SECONDS.toNanos(1);
 
         assertTrue(primer.prime(4, 5).isCompletedExceptionally());
-        assertTrue(primer.gaveUp(column), "a failure that will not pass counts as given up, so lighting and loads fall back to unknown tops");
-        assertFalse(primer.gaveUp(CubeKey.column(4, 6)), "only that column");
+        assertEquals(1, calls.get());
 
-        // Past the window it is read again; a success clears it for good.
-        now[0] += ServerCubeWorld.TopPrimer.GIVE_UP_NANOS + 1;
-        assertFalse(primer.gaveUp(column));
-        primer.recordKnown(column, new int[256]);
-        assertFalse(primer.gaveUp(column));
+        // Asked again every second by lighting and loads, but not read again until the backoff passes.
+        for (int i = 0; i < 10; i++) assertTrue(primer.prime(4, 5).isCompletedExceptionally());
+        assertEquals(1, calls.get(), "inside the first second nothing is read again");
+        assertTrue(primer.prime(4, 6).isCompletedExceptionally(), "another column is read on its own");
+        assertEquals(2, calls.get());
+
+        now[0] += second;
+        assertTrue(primer.prime(4, 5).isCompletedExceptionally());
+        assertEquals(3, calls.get(), "after 1 s it is read once more, and fails again");
+        now[0] += second;
+        primer.prime(4, 5);
+        assertEquals(3, calls.get(), "the second wait is 2 s");
+        now[0] += second;
+        primer.prime(4, 5);
+        assertEquals(4, calls.get());
+
+        // The wait doubles up to a cap of 60 s.
+        for (int i = 0; i < 12; i++) {
+            now[0] += ServerCubeWorld.TopPrimer.MAX_BACKOFF_NANOS;
+            primer.prime(4, 5);
+        }
+        now[0] += ServerCubeWorld.TopPrimer.MAX_BACKOFF_NANOS - 1;
+        int before = calls.get();
+        primer.prime(4, 5);
+        assertEquals(before, calls.get(), "never longer than the cap, but still a wait");
+        now[0] += 1;
+        primer.prime(4, 5);
+        assertEquals(before + 1, calls.get());
     }
 
     @Test
-    void topPrimerDoesNotGiveUpWhileDataIsOnItsWay() {
+    void topPrimerBackoffEndsWhenTheColumnIsKnownOrReadsWell() {
+        AtomicInteger calls = new AtomicInteger();
+        boolean[] failing = {true};
         ServerCubeWorld.TopPrimer primer = new ServerCubeWorld.TopPrimer(
-                (cx, cz) -> { throw CubePending.until(new CompletableFuture<>()); },
+                (cx, cz) -> { calls.incrementAndGet(); if (failing[0]) throw new IllegalStateException("down"); return new int[256]; },
+                Runnable::run, tries -> Runnable::run, () -> false, 3, MISSING);
+        long[] now = {1_000L};
+        primer.clock = () -> now[0];
+
+        assertTrue(primer.prime(1, 1).isCompletedExceptionally());
+        failing[0] = false;
+        now[0] += ServerCubeWorld.TopPrimer.FIRST_BACKOFF_NANOS;
+        assertFalse(primer.prime(1, 1).isCompletedExceptionally(), "once it reads, the tops are kept");
+        assertEquals(2, calls.get());
+        assertNotNull(primer.getIfReady(CubeKey.column(1, 1)));
+
+        // recordKnown (a generated cube's own read) also clears a backoff.
+        failing[0] = true;
+        assertTrue(primer.prime(2, 2).isCompletedExceptionally());
+        primer.recordKnown(CubeKey.column(2, 2), new int[256]);
+        assertFalse(primer.prime(2, 2).isCompletedExceptionally());
+    }
+
+    @Test
+    void topPrimerDoesNotBackOffWhileDataIsOnItsWay() {
+        AtomicInteger calls = new AtomicInteger();
+        ServerCubeWorld.TopPrimer primer = new ServerCubeWorld.TopPrimer(
+                (cx, cz) -> { calls.incrementAndGet(); throw CubePending.until(new CompletableFuture<>()); },
                 Runnable::run, tries -> Runnable::run, () -> false, 3, MISSING);
         assertTrue(primer.prime(1, 1).isCompletedExceptionally());
-        assertFalse(primer.gaveUp(CubeKey.column(1, 1)), "pending data parks the cube, it is not given up on");
+        assertTrue(primer.prime(1, 1).isCompletedExceptionally());
+        assertEquals(2, calls.get(), "pending data parks the cube and is asked again, not backed off");
     }
 
     @Test
@@ -979,6 +1029,39 @@ class ServerCubeWorldResilienceTest {
                 "shutdown drainAll must ignore live backoff and execute bounded MAX_EVICTED_RETRIES final attempts");
         assertTrue(shutdownFailure.getMessage().contains("1 pending untouched cube"), shutdownFailure.getMessage());
         assertTrue(queue.hasPending(encodeFailCube.key), "failed evicted snapshot remains retained");
+    }
+
+    @Test
+    void stoppingEndsAChunkyWorkersWaitForTheServerThreadAtOnce() throws Exception {
+        List<Runnable> serverQueue = Collections.synchronizedList(new ArrayList<>());
+        var untouched = new ServerCubeWorld.UntouchedStoreQueue<String>(
+                () -> false, k -> null, (k, tag) -> {}, entry -> true, (k, err) -> {});
+        ServerCubeWorld.PregenerateWaits waits = new ServerCubeWorld.PregenerateWaits();
+        AtomicReference<Throwable> outcome = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                ServerCubeWorld.coordinatePregenerateKeys(LongArrayList.of(CubeKey.pack(1, 2, 3)), false, () -> false,
+                        serverQueue::add, () -> false, key -> false, untouched, 30_000L, waits);
+            } catch (Throwable failure) {
+                outcome.set(failure);
+            }
+        });
+        long start = System.nanoTime();
+        worker.start();
+        while (waits.size() == 0 && worker.isAlive()) Thread.onSpinWait();
+        assertEquals(1, waits.size(), "the worker is waiting on the server thread, which has not run its task");
+
+        waits.stop();
+        worker.join(10_000);
+        assertFalse(worker.isAlive());
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10), "it did not sit out its 30 s");
+        assertInstanceOf(ServerCubeWorld.PregenerationRejectedException.class, outcome.get(), "the column fails, it is not counted done");
+        assertEquals(0, waits.size(), "a finished wait leaves the set");
+
+        // A wait that begins after the stop fails straight away.
+        assertThrows(ServerCubeWorld.PregenerationRejectedException.class, () -> ServerCubeWorld.coordinatePregenerateKeys(
+                LongArrayList.of(CubeKey.pack(1, 2, 3)), false, () -> false, serverQueue::add, () -> false, key -> false, untouched, 30_000L, waits));
+        serverQueue.forEach(Runnable::run);
     }
 
     @Test

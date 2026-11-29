@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3.config;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.google.gson.JsonObject;
@@ -9,6 +10,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,6 +39,34 @@ class FlagsInSyncTest {
             if (!lang.has(toggle.langKey() + ".tooltip")) missing.add("language key " + toggle.langKey() + ".tooltip");
         }
         assertTrue(missing.isEmpty(), "toggles missing from the docs or the language file: " + missing);
+    }
+
+    /** A read of a {@code chunks3.*} system property: the JDK's four readers (fully qualified or not), given the name as a literal. */
+    private static final Pattern PROPERTY_READ = Pattern.compile(
+            "(?:System\\s*\\.\\s*getProperty|Boolean\\s*\\.\\s*getBoolean|Integer\\s*\\.\\s*getInteger|Long\\s*\\.\\s*getLong)\\s*\\(\\s*\"(chunks3\\.[^\"]+)\"");
+
+    @Test void flagsMdRowsAreExactlyTheSystemPropertiesTheEngineReads() throws IOException {
+        Set<String> read = new TreeSet<>();
+        try (var files = Files.walk(root().resolve("common/src/main/java"))) {
+            for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
+                Matcher found = PROPERTY_READ.matcher(Files.readString(file));
+                while (found.find()) read.add(found.group(1));
+            }
+        }
+        // The switches are read by name through Chunks3Config (System.getProperty(toggle.systemProperty())).
+        for (EngineToggles.Toggle toggle : EngineToggles.ALL) read.add(toggle.systemProperty());
+        assertTrue(read.size() > 20, "the scan found only " + read.size() + " reads; it has stopped matching the engine's code");
+
+        Set<String> documented = new TreeSet<>();
+        Matcher row = Pattern.compile("(?m)^\\| `(chunks3\\.[^`]+)`").matcher(Files.readString(root().resolve("FLAGS.md")));
+        while (row.find()) documented.add(row.group(1));
+
+        Set<String> undocumented = new TreeSet<>(read);
+        undocumented.removeAll(documented);
+        Set<String> unread = new TreeSet<>(documented);
+        unread.removeAll(read);
+        assertEquals(Set.of(), undocumented, "read by the engine but missing from FLAGS.md");
+        assertEquals(Set.of(), unread, "in FLAGS.md but not read by the engine");
     }
 
     @Test void everyFlagsMdRowNamesAFlagTheEngineReads() throws IOException {

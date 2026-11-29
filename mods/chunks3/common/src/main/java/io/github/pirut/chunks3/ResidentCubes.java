@@ -57,15 +57,15 @@ public final class ResidentCubes {
     }
 
     /**
-     * Lets go of every holder named by a string that starts with {@code prefix} and that {@code live} does not accept: the
-     * holds of something that is gone without releasing them. Returns how many it released.
+     * Lets go of every holder of type {@code kind} that {@code live} does not accept: the holds of something that is gone
+     * without releasing them. Holders of other types are never touched. Returns how many it released.
      */
-    public int releaseStale(String prefix, java.util.function.Predicate<String> live) {
-        List<String> stale = new java.util.ArrayList<>();
+    public <T> int releaseStale(Class<T> kind, java.util.function.Predicate<T> live) {
+        List<T> stale = new java.util.ArrayList<>();
         for (Object holder : held.keySet()) {
-            if (holder instanceof String name && name.startsWith(prefix) && !live.test(name)) stale.add(name);
+            if (kind.isInstance(holder) && !live.test(kind.cast(holder))) stale.add(kind.cast(holder));
         }
-        for (String name : stale) release(name);
+        for (T holder : stale) release(holder);
         return stale.size();
     }
 

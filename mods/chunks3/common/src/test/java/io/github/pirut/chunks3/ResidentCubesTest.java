@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test;
 /** An arrival's destination cubes stay loaded while nobody is near, across the unload passes, until it lets go. */
 class ResidentCubesTest {
     private static final BlockPos LANDING = new BlockPos(-10_533_883, 1272, -3_591_483);
+    private static final java.util.UUID GONE = new java.util.UUID(0, 1), WAITING = new java.util.UUID(0, 2);
 
     /** One 40-tick unload pass, as ServerCubeWorld's: nobody is near, so every cube not held goes. */
     private static int pass(LongSet loaded, ResidentCubes resident) {
@@ -89,15 +90,15 @@ class ResidentCubesTest {
     @Test void anArrivalHoldWithNoArrivalQueuedIsReleasedAndOthersStay() {
         ResidentCubes resident = new ResidentCubes();
         long[] destination = ResidentCubes.around(LANDING);
-        resident.keep(CubicEvents.ARRIVAL_HOLD + "gone", destination);
-        resident.keep(CubicEvents.ARRIVAL_HOLD + "waiting", ResidentCubes.around(new BlockPos(0, 64, 0)));
-        resident.keep("trip:not an arrival", ResidentCubes.around(new BlockPos(1600, 64, 0)));
+        resident.keep(new CubicEvents.ArrivalHold(GONE), destination);
+        resident.keep(new CubicEvents.ArrivalHold(WAITING), ResidentCubes.around(new BlockPos(0, 64, 0)));
+        resident.keep("arrival:a mod's own string", ResidentCubes.around(new BlockPos(1600, 64, 0)));
         // A caller removed "gone" from the arrivals queue without releasing it: only "waiting" is still queued.
-        assertEquals(1, resident.releaseStale(CubicEvents.ARRIVAL_HOLD, (CubicEvents.ARRIVAL_HOLD + "waiting")::equals));
+        assertEquals(1, resident.releaseStale(CubicEvents.ArrivalHold.class, new CubicEvents.ArrivalHold(WAITING)::equals));
         assertFalse(resident.holds(destination[0]), "the stale arrival's cubes were still held");
         assertTrue(resident.holds(ResidentCubes.around(new BlockPos(0, 64, 0))[0]));
-        assertTrue(resident.holds(ResidentCubes.around(new BlockPos(1600, 64, 0))[0]), "a holder that is not an arrival was released");
+        assertTrue(resident.holds(ResidentCubes.around(new BlockPos(1600, 64, 0))[0]), "a holder that is not an arrival (even one named arrival:) must stay");
         assertEquals(2, resident.holders());
-        assertEquals(0, resident.releaseStale(CubicEvents.ARRIVAL_HOLD, (CubicEvents.ARRIVAL_HOLD + "waiting")::equals));
+        assertEquals(0, resident.releaseStale(CubicEvents.ArrivalHold.class, new CubicEvents.ArrivalHold(WAITING)::equals));
     }
 }

@@ -20,9 +20,8 @@ dependencies {
 }
 
 // The engine's tests share common/src/test and run in the NeoForge project, where the mixins they check are
-// applied (see ../neoforge/build.gradle).
-tasks.named('test', Test) { enabled = false }
-// Nor are they compiled here: they use NeoForge's access transformers (Biome.ClimateSettings, for one). Only the
-// shared directory leaves Fabric's test source set, so a test of Fabric's own under fabric/src/test still compiles.
+// applied (see ../neoforge/build.gradle). They are not compiled here: they use NeoForge's access transformers
+// (Biome.ClimateSettings, for one). Only the shared directory leaves Fabric's test source set, so a test of Fabric's
+// own under fabric/src/test compiles and runs.
 def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }

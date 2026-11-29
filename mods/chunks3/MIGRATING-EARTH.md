@@ -63,7 +63,8 @@ Earth's engine changes from builds 75 to 87 came over adapted to Chunks3's API. 
   and `arrivalPending`.
 - **Cancelling an arrival.** Anything built on the engine's arrivals (a stacked-world mod with its own respawn or
   hand-off) cancels through `CubicEvents.cancelArrival(player)`. Removing an arrival from the queue directly leaves its
-  `arrival:<uuid>` cube hold behind; the engine releases such strays on the world's next tick, but do not rely on it.
+  arrival hold (a `CubicEvents.ArrivalHold` of the engine's own, not a string) behind; the engine releases such strays on
+  the world's next tick, but do not rely on it. A `keepAround` holder of your own is never touched by that pass.
 - **Saved names.** `ForcedHeights` keeps `earthplatform_forced_heights`, so forced heights survive the switch.
 - **Iris.** `CubicIrisDimensionMixin` maps every cubic dimension the pack doesn't name to the Overworld's programs, not
   only `earthplatform:cubic`.
