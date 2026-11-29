@@ -25,7 +25,10 @@ import net.minecraft.world.level.dimension.end.EndDragonFight;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.levelgen.feature.EndPodiumFeature;
 import net.minecraft.world.level.levelgen.feature.SpikeFeature;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * Shared Ender Dragon fight helpers for Axis Mundi's End layer (Y {@value AxisBands#END_MIN_Y}..{@value AxisBands#END_MAX_Y}).
@@ -100,6 +103,27 @@ public final class AxisDragon {
                 raw.maxX,
                 AxisBands.END_MAX_Y + 1.0,
                 raw.maxZ);
+    }
+
+    /** Returns true iff world Y lies strictly inside Axis Mundi's End band {@code [640.0, 896.0)}. */
+    public static boolean isInEndBandY(double y) {
+        return y >= AxisBands.END_MIN_Y && y < AxisBands.END_MAX_Y + 1.0;
+    }
+
+    /** Returns true iff {@code entity}'s own Y lies inside Axis Mundi's End band {@code [640.0, 896.0)} (S2/S3/S4/S5). */
+    public static boolean isInEndBand(@Nullable Entity entity) {
+        return entity != null && isInEndBandY(entity.getY());
+    }
+
+    /** Returns true iff block position {@code pos} lies inside Axis Mundi's End band {@code [640, 895]} (S3). */
+    public static boolean isInEndBandPos(BlockPos pos) {
+        return pos.getY() >= AxisBands.END_MIN_Y && pos.getY() <= AxisBands.END_MAX_Y;
+    }
+
+    /** Clamps a dragon flight target's Y coordinate inside Axis Mundi's End band {@code [640.0, 895.0]} (S2). */
+    public static Vec3 clampToEndBand(Vec3 target) {
+        double clampedY = Mth.clamp(target.y, AxisBands.END_MIN_Y, AxisBands.END_MAX_Y);
+        return clampedY == target.y ? target : new Vec3(target.x, clampedY, target.z);
     }
 
     /** Shifts an End-local block position into Axis Mundi End-band world coordinates. */

@@ -6,12 +6,14 @@ import io.github.pirut.axismundi.dragon.AxisDragon;
 import io.github.pirut.axismundi.dragon.AxisDragonRespawn;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.util.Unit;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.state.pattern.BlockPattern;
@@ -22,6 +24,7 @@ import net.minecraft.world.level.levelgen.feature.SpikeFeature;
 import net.minecraft.world.phys.AABB;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -46,6 +49,7 @@ abstract class EndDragonFightMixin {
     @Shadow @Final private ServerLevel level;
     @Shadow @Final private BlockPos origin;
     @Shadow @Final private BlockPattern exitPortalPattern;
+    @Shadow @Final @Mutable private Predicate<Entity> validPlayer;
     @Shadow private int ticksSinceDragonSeen;
     @Shadow private int ticksSinceCrystalsScanned;
     @Shadow private int ticksSinceLastPlayerScan;
@@ -66,6 +70,15 @@ abstract class EndDragonFightMixin {
     @Shadow private void updateCrystalCount() {}
     @Shadow public abstract void tryRespawn();
     @Shadow private void spawnNewGateway(BlockPos pos) {}
+
+    @Inject(
+            method = "<init>(Lnet/minecraft/server/level/ServerLevel;JLnet/minecraft/world/level/dimension/end/EndDragonFight$Data;Lnet/minecraft/core/BlockPos;)V",
+            at = @At("TAIL"))
+    private void axismundi$restrictValidPlayerToEndBand(CallbackInfo ci) {
+        if (AxisWorlds.isAxisWorld(this.level)) {
+            this.validPlayer = this.validPlayer.and(AxisDragon::isInEndBand);
+        }
+    }
 
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void axismundi$tickInEndLayer(CallbackInfo ci) {
@@ -236,5 +249,31 @@ abstract class EndDragonFightMixin {
                     target = "Lnet/minecraft/world/level/levelgen/feature/SpikeFeature$EndSpike;getTopBoundingBox()Lnet/minecraft/world/phys/AABB;"))
     private AABB axismundi$boundedResetCrystalBox(SpikeFeature.EndSpike spike) {
         return AxisDragon.endSpikeCrystalBox(this.level, spike);
+    }
+
+    @Redirect(
+            method = "updateCrystalCount",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/level/ServerLevel;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"))
+    private <T extends Entity> List<T> axismundi$filterCountedCrystalsToEndBand(
+            ServerLevel level, Class<T> entityClass, AABB box) {
+        if (AxisWorlds.isAxisWorld(level)) {
+            return level.getEntitiesOfClass(entityClass, box, AxisDragon::isInEndBand);
+        }
+        return level.getEntitiesOfClass(entityClass, box);
+    }
+
+    @Redirect(
+            method = "resetSpikeCrystals",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/level/ServerLevel;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"))
+    private <T extends Entity> List<T> axismundi$filterResetCrystalsToEndBand(
+            ServerLevel level, Class<T> entityClass, AABB box) {
+        if (AxisWorlds.isAxisWorld(level)) {
+            return level.getEntitiesOfClass(entityClass, box, AxisDragon::isInEndBand);
+        }
+        return level.getEntitiesOfClass(entityClass, box);
     }
 }

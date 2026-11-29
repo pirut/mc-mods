@@ -1,7 +1,7 @@
 package io.github.pirut.axismundi.mixin;
 
-import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
+import io.github.pirut.axismundi.dragon.AxisDragon;
 import javax.annotation.Nullable;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -14,8 +14,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 /**
- * Keeps End Crystal auto-ignition scoped to the End layer ({@code Y >= 640}) in {@code axismundi:world},
- * matching vanilla where crystals placed in Overworld or Nether do not spontaneously light fire beneath them.
+ * Keeps End Crystal dragon-fight interactions (auto-ignition and destruction callbacks) scoped to
+ * Axis Mundi's End layer ({@code Y ∈ [640, 896)}) so Overworld/Nether/transition crystals never
+ * ignite or notify the End fight or trigger dragon strafing (S3).
  */
 @Mixin(EndCrystal.class)
 abstract class EndCrystalMixin extends Entity {
@@ -30,7 +31,20 @@ abstract class EndCrystalMixin extends Entity {
                     target = "Lnet/minecraft/server/level/ServerLevel;getDragonFight()Lnet/minecraft/world/level/dimension/end/EndDragonFight;"))
     @Nullable
     private EndDragonFight axismundi$endLayerCrystalFireOnly(ServerLevel level) {
-        if (AxisWorlds.isAxisWorld(level) && this.blockPosition().getY() < AxisBands.END_MIN_Y) {
+        if (AxisWorlds.isAxisWorld(level) && !AxisDragon.isInEndBand(this)) {
+            return null;
+        }
+        return level.getDragonFight();
+    }
+
+    @Redirect(
+            method = "onDestroyedBy",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/level/ServerLevel;getDragonFight()Lnet/minecraft/world/level/dimension/end/EndDragonFight;"))
+    @Nullable
+    private EndDragonFight axismundi$endLayerCrystalDestroyOnly(ServerLevel level) {
+        if (AxisWorlds.isAxisWorld(level) && !AxisDragon.isInEndBand(this)) {
             return null;
         }
         return level.getDragonFight();

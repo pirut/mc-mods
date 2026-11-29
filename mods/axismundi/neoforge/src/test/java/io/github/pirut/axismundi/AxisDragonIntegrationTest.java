@@ -57,8 +57,18 @@ import net.minecraft.util.datafix.DataFixers;
 import net.minecraft.util.debugchart.LocalSampleLogger;
 import net.minecraft.util.debugchart.SampleLogger;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.entity.boss.enderdragon.phases.DragonChargePlayerPhase;
+import net.minecraft.world.entity.boss.enderdragon.phases.DragonLandingApproachPhase;
+import net.minecraft.world.entity.boss.enderdragon.phases.DragonSittingScanningPhase;
+import net.minecraft.world.entity.boss.enderdragon.phases.DragonStrafePlayerPhase;
+import net.minecraft.world.entity.boss.enderdragon.phases.DragonTakeoffPhase;
+import net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.DataPackConfig;
 import net.minecraft.world.level.GameRules;
@@ -77,6 +87,9 @@ import net.minecraft.world.level.dimension.end.EndDragonFight;
 import net.minecraft.world.level.levelgen.WorldDimensions;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.feature.SpikeFeature;
+import net.minecraft.world.level.pathfinder.Node;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.storage.LevelDataAndDimensions;
 import net.minecraft.world.level.storage.LevelStorageSource;
 import net.minecraft.world.level.storage.PrimaryLevelData;
@@ -141,7 +154,25 @@ class AxisDragonIntegrationTest {
             assertTrue(bossEvent.getPlayers().isEmpty(),
                     "Overworld player must not receive the End dragon boss bar");
 
-            LOG.info("[AxisDragonTest] Boot 1 Overworld arrival done; teleporting to End layer");
+            // S5: Gliding below Y=640 inside the shifted 192-block vanilla sphere (Y=576..639.99)
+            // must NOT show the boss bar or activate/pin the End fight.
+            onServer(server, () -> {
+                player.setInvulnerable(true);
+                for (double belowY : new double[]{600.0, 639.5}) {
+                    player.teleportTo(axis, 0.5, belowY, 0.5, 0.0F, 0.0F);
+                    for (int t = 0; t < 25; t++) {
+                        fight.tick();
+                    }
+                    assertTrue(bossEvent.getPlayers().isEmpty(),
+                            "Player below End band at Y=" + belowY + " must not see boss bar (S5)");
+                    assertFalse(AxisReadiness.isPinned(axis, fight),
+                            "Player below End band at Y=" + belowY + " must not pin End arena (S5)");
+                    assertTrue(axis.getDragons().isEmpty(),
+                            "Player below End band at Y=" + belowY + " must not spawn dragon (S5)");
+                }
+            });
+
+            LOG.info("[AxisDragonTest] Boot 1 Overworld arrival & S5 sub-End guard done; teleporting to End layer");
             // Place fake player directly in the End layer near the main island.
             onServer(server, () -> {
                 player.setInvulnerable(true);
@@ -182,7 +213,7 @@ class AxisDragonIntegrationTest {
                 invokePrivate(fight, "updateCrystalCount");
                 assertEquals(10, fight.getCrystalsAlive(), "Crystal count must match all 10 End spikes");
 
-                // Place a decoy EndCrystal in Overworld directly beneath spike 0 -> must NOT be counted or auto-ignite.
+                // Place a decoy EndCrystal in Overworld directly beneath spike 0 -> must NOT ignite, count, or trigger strafe on destroy (S3).
                 SpikeFeature.EndSpike s0 = spikes.get(0);
                 BlockPos overworldPos = new BlockPos(s0.getCenterX(), 120, s0.getCenterZ());
                 AxisDragon.ensureCubesLoadedAround(axis, overworldPos, 1);
@@ -196,7 +227,142 @@ class AxisDragonIntegrationTest {
                 invokePrivate(fight, "updateCrystalCount");
                 assertEquals(10, fight.getCrystalsAlive(),
                         "Crystal scan must be bounded to End band [640, 895] and ignore Overworld decoy");
-                decoy.discard();
+
+                // S3: Destroying an Overworld crystal must NOT invoke EndDragonFight.onCrystalDestroyed or strafe the player.
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.HOLDING_PATTERN);
+                player.setInvulnerable(false);
+                decoy.hurt(axis.damageSources().playerAttack(player), 10.0F);
+                player.setInvulnerable(true);
+                assertTrue(decoy.isRemoved(), "Overworld decoy crystal should be destroyed by attack");
+                assertEquals(EnderDragonPhase.HOLDING_PATTERN, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "Breaking an Overworld crystal must not send the End dragon into STRAFE_PLAYER (S3)");
+                assertEquals(10, fight.getCrystalsAlive(),
+                        "Breaking an Overworld crystal must not change End crystal count (S3)");
+
+                // S4: A crystal based at Y=639.0 has hitbox [639, 641] intersecting [640, 896),
+                // but must be excluded from count, resetSpikeCrystals, and EnderDragon healing scan.
+                BlockPos boundaryPos = new BlockPos(s0.getCenterX(), AxisBands.END_MIN_Y - 1, s0.getCenterZ());
+                AxisDragon.ensureCubesLoadedAround(axis, boundaryPos, 1);
+                EndCrystal decoy639 = new EndCrystal(axis, boundaryPos.getX() + 0.5, boundaryPos.getY(), boundaryPos.getZ() + 0.5);
+                decoy639.setInvulnerable(true);
+                decoy639.setBeamTarget(AxisDragon.DRAGON_BEAM_TARGET);
+                axis.addFreshEntity(decoy639);
+
+                invokePrivate(fight, "updateCrystalCount");
+                assertEquals(10, fight.getCrystalsAlive(),
+                        "Crystal based at Y=639 must not be counted in End crystal scan (S4)");
+
+                fight.resetSpikeCrystals();
+                assertTrue(decoy639.isInvulnerable(),
+                        "resetSpikeCrystals must not clear invulnerability on a Y=639 crystal (S4)");
+                assertEquals(AxisDragon.DRAGON_BEAM_TARGET, decoy639.getBeamTarget(),
+                        "resetSpikeCrystals must not clear beam target on a Y=639 crystal (S4)");
+
+                // Position damaged dragon at Y=648 (9 blocks above decoy639, >60 blocks below spike0 top) -> must NOT lock on or heal.
+                dragon.nearestCrystal = null;
+                dragon.setHealth(150.0F);
+                dragon.setPos(s0.getCenterX() + 0.5, AxisBands.END_MIN_Y + 8.0, s0.getCenterZ() + 0.5);
+                for (int i = 0; i < 15; i++) {
+                    invokePrivate(dragon, "checkCrystals");
+                }
+                assertNull(dragon.nearestCrystal, "Dragon healing scan must ignore crystal at Y=639 (S4)");
+                assertEquals(150.0F, dragon.getHealth(), "Dragon must not heal from crystal at Y=639 (S4)");
+                decoy639.discard();
+
+                // S1: Landing approach & takeoff findClosestNode queries must use shifted Y=745 (not stuck on node 0).
+                player.setInvulnerable(false);
+                dragon.setPos(0.5, 725.0, 0.5);
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.LANDING_APPROACH);
+                DragonLandingApproachPhase landingPhase =
+                        (DragonLandingApproachPhase) dragon.getPhaseManager().getCurrentPhase();
+
+                player.teleportTo(axis, -35.5, 705.0, 0.5, 0.0F, 0.0F);
+                setField(landingPhase, "currentPath", null);
+                invokePrivate(landingPhase, "findNewTarget");
+                net.minecraft.world.level.pathfinder.Path landingPathA = getField(landingPhase, "currentPath");
+                assertNotNull(landingPathA, "Landing approach path A must be non-null");
+                assertTrue(landingPathA.getNodeCount() >= 2, "Landing approach path A should include ring node + podium");
+                Node approachNodeA = landingPathA.getNode(landingPathA.getNodeCount() - 2);
+
+                player.teleportTo(axis, 0.5, 705.0, 35.5, 0.0F, 0.0F);
+                setField(landingPhase, "currentPath", null);
+                invokePrivate(landingPhase, "findNewTarget");
+                net.minecraft.world.level.pathfinder.Path landingPathB = getField(landingPhase, "currentPath");
+                assertNotNull(landingPathB, "Landing approach path B must be non-null");
+                assertTrue(landingPathB.getNodeCount() >= 2, "Landing approach path B should include ring node + podium");
+                Node approachNodeB = landingPathB.getNode(landingPathB.getNodeCount() - 2);
+                assertNotEquals(approachNodeA, approachNodeB,
+                        "Landing approach must pick direction-dependent shifted nodes instead of falling back to node 0 (S1)");
+                assertTrue(approachNodeA.y >= AxisBands.END_MIN_Y && approachNodeB.y >= AxisBands.END_MIN_Y,
+                        "Landing approach nodes must lie in the End band (S1)");
+
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.TAKEOFF);
+                DragonTakeoffPhase takeoffPhase = (DragonTakeoffPhase) dragon.getPhaseManager().getCurrentPhase();
+                dragon.setYRot(0.0F);
+                dragon.setYHeadRot(0.0F);
+                setField(takeoffPhase, "currentPath", null);
+                invokePrivate(takeoffPhase, "findNewTarget");
+                net.minecraft.world.level.pathfinder.Path takeoffPathA = getField(takeoffPhase, "currentPath");
+                assertNotNull(takeoffPathA, "Takeoff path A must be non-null");
+                Node takeoffNodeA = takeoffPathA.getEndNode();
+
+                dragon.setYRot(180.0F);
+                dragon.setYHeadRot(180.0F);
+                setField(takeoffPhase, "currentPath", null);
+                invokePrivate(takeoffPhase, "findNewTarget");
+                net.minecraft.world.level.pathfinder.Path takeoffPathB = getField(takeoffPhase, "currentPath");
+                assertNotNull(takeoffPathB, "Takeoff path B must be non-null");
+                Node takeoffNodeB = takeoffPathB.getEndNode();
+                assertNotEquals(takeoffNodeA, takeoffNodeB,
+                        "Takeoff must pick yaw-dependent shifted nodes instead of falling back to node 0 (S1)");
+                assertFalse(takeoffNodeA.x == 60 && takeoffNodeA.z == 0,
+                        "Takeoff node A must not fall back to node 0, got " + takeoffNodeA);
+                assertFalse(takeoffNodeB.x == 60 && takeoffNodeB.z == 0,
+                        "Takeoff node B must not fall back to node 0, got " + takeoffNodeB);
+                assertTrue(takeoffNodeA.y >= AxisBands.END_MIN_Y && takeoffNodeB.y >= AxisBands.END_MIN_Y,
+                        "Takeoff nodes must lie in the End band (S1)");
+
+                // S2: Sitting charge must ignore players below Y=640, charge target clamps to End band,
+                // and strafe clamps targets & aborts when the target leaves the End band.
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.SITTING_SCANNING);
+                DragonSittingScanningPhase scanPhase =
+                        (DragonSittingScanningPhase) dragon.getPhaseManager().getCurrentPhase();
+                setField(scanPhase, "scanningTime", 99);
+                player.teleportTo(axis, 15.5, 600.0, 15.5, 0.0F, 0.0F);
+                scanPhase.doServerTick();
+                assertEquals(EnderDragonPhase.TAKEOFF, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "Sitting scanning must not charge a player below Y=640 (S2)");
+
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.CHARGING_PLAYER);
+                DragonChargePlayerPhase chargePhase =
+                        (DragonChargePlayerPhase) dragon.getPhaseManager().getCurrentPhase();
+                chargePhase.setTarget(new Vec3(10.0, 580.0, 10.0));
+                assertNotNull(chargePhase.getFlyTargetLocation());
+                assertTrue(chargePhase.getFlyTargetLocation().y >= AxisBands.END_MIN_Y,
+                        "Charge phase fly target must clamp into End band (S2)");
+
+                // Strafe on End floor (Y=640) where vanilla height offset can be -0.6 -> target stays >= 640.
+                player.teleportTo(axis, 12.5, AxisBands.END_MIN_Y, 12.5, 0.0F, 0.0F);
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.STRAFE_PLAYER);
+                DragonStrafePlayerPhase strafePhase =
+                        (DragonStrafePlayerPhase) dragon.getPhaseManager().getCurrentPhase();
+                strafePhase.setTarget(player);
+                assertEquals(EnderDragonPhase.STRAFE_PLAYER, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "End-band player should stay valid for strafe");
+                if (strafePhase.getFlyTargetLocation() != null) {
+                    assertTrue(strafePhase.getFlyTargetLocation().y >= AxisBands.END_MIN_Y,
+                            "Strafe fly target must stay >= 640 even when player is on End floor (S2)");
+                }
+                // Player drops below Y=640 -> strafe must abort back to HOLDING_PATTERN on next tick.
+                player.teleportTo(axis, 12.5, 630.0, 12.5, 0.0F, 0.0F);
+                strafePhase.doServerTick();
+                assertEquals(EnderDragonPhase.HOLDING_PATTERN, dragon.getPhaseManager().getCurrentPhase().getPhase(),
+                        "Strafe must abort when target leaves End band (S2)");
+
+                // Restore player to End layer and dragon to HOLDING_PATTERN for healing check & reload.
+                player.setInvulnerable(true);
+                player.teleportTo(axis, 12.5, 710.0, 12.5, 0.0F, 0.0F);
+                dragon.getPhaseManager().setPhase(EnderDragonPhase.HOLDING_PATTERN);
             });
 
             // Verify crystals heal the dragon.
@@ -431,6 +597,27 @@ class AxisDragonIntegrationTest {
                     axis.addFreshEntity(c);
                     placed.add(c);
                 }
+
+                // S3: Placing an End Crystal via EndCrystalItem.useOn in Overworld must NOT trigger End respawn.
+                BlockPos owObsidian = new BlockPos(spike0.getCenterX(), 120, spike0.getCenterZ());
+                AxisDragon.ensureCubesLoadedAround(axis, owObsidian, 1);
+                axis.setBlockAndUpdate(owObsidian, Blocks.OBSIDIAN.defaultBlockState());
+                axis.setBlockAndUpdate(owObsidian.above(), Blocks.AIR.defaultBlockState());
+                axis.setBlockAndUpdate(owObsidian.above(2), Blocks.AIR.defaultBlockState());
+                ServerPlayer boot3Player = axis.getServer().getPlayerList().getPlayer(PLAYER_UUID);
+                assertNotNull(boot3Player, "Boot 3 test player must be online");
+                boot3Player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.END_CRYSTAL));
+                Items.END_CRYSTAL.useOn(new UseOnContext(
+                        boot3Player,
+                        InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(owObsidian), Direction.UP, owObsidian, false)));
+                assertNull(getField(fight, "respawnStage"),
+                        "Placing an End Crystal in Overworld via EndCrystalItem.useOn must not trigger End respawn (S3)");
+                for (EndCrystal owCrystal : axis.getEntitiesOfClass(
+                        EndCrystal.class, new net.minecraft.world.phys.AABB(owObsidian.above()).inflate(1.0))) {
+                    owCrystal.discard();
+                }
+
                 fight.tryRespawn();
                 assertEquals(DragonRespawnAnimation.START, getField(fight, "respawnStage"),
                         "4 crystals must initiate DragonRespawnAnimation.START");

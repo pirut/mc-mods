@@ -7,7 +7,12 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import java.util.List;
+import javax.annotation.Nullable;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.levelgen.Heightmap;
 import org.objectweb.asm.Opcodes;
@@ -27,6 +32,8 @@ abstract class EnderDragonMixin extends Mob {
     protected EnderDragonMixin(EntityType<? extends Mob> entityType, Level level) {
         super(entityType, level);
     }
+
+    @Shadow @Nullable public EndCrystal nearestCrystal;
 
     @Shadow public abstract void setFightOrigin(BlockPos origin);
 
@@ -89,5 +96,27 @@ abstract class EnderDragonMixin extends Mob {
                     target = "Lnet/minecraft/world/level/Level;getHeightmapPos(Lnet/minecraft/world/level/levelgen/Heightmap$Types;Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/BlockPos;"))
     private BlockPos axismundi$headLookHeightmapPos(Level level, Heightmap.Types type, BlockPos pos) {
         return AxisDragon.endHeightmapPos(level, type, pos);
+    }
+
+    @Inject(method = "checkCrystals", at = @At("HEAD"))
+    private void axismundi$clearOffBandNearestCrystal(CallbackInfo ci) {
+        if (AxisWorlds.isAxisWorld(this.level())
+                && this.nearestCrystal != null
+                && !AxisDragon.isInEndBand(this.nearestCrystal)) {
+            this.nearestCrystal = null;
+        }
+    }
+
+    @Redirect(
+            method = "checkCrystals",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/world/level/Level;getEntitiesOfClass(Ljava/lang/Class;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"))
+    private <T extends Entity> List<T> axismundi$filterHealingCrystalsToEndBand(
+            Level level, Class<T> entityClass, AABB box) {
+        if (AxisWorlds.isAxisWorld(level)) {
+            return level.getEntitiesOfClass(entityClass, box, AxisDragon::isInEndBand);
+        }
+        return level.getEntitiesOfClass(entityClass, box);
     }
 }

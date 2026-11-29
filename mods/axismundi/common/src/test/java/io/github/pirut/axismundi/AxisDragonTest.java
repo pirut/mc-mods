@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.github.pirut.axismundi.dragon.AxisDragon;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 class AxisDragonTest {
@@ -36,5 +37,25 @@ class AxisDragonTest {
         assertEquals(715, AxisDragon.AXIS_GATEWAY_Y);
         assertEquals(new BlockPos(0, 768, 0), AxisDragon.DRAGON_BEAM_TARGET);
         assertEquals(new BlockPos(42, 740, -17), AxisDragon.shiftEndPos(new BlockPos(42, 100, -17)));
+    }
+
+    @Test
+    void endBandPredicatesAndClampRespectEndBoundaries() {
+        assertFalse(AxisDragon.isInEndBandY(639.0));
+        assertFalse(AxisDragon.isInEndBandY(639.999));
+        assertTrue(AxisDragon.isInEndBandY(640.0));
+        assertTrue(AxisDragon.isInEndBandY(710.0));
+        assertTrue(AxisDragon.isInEndBandY(895.0));
+        assertTrue(AxisDragon.isInEndBandY(895.999));
+        assertFalse(AxisDragon.isInEndBandY(896.0));
+
+        assertFalse(AxisDragon.isInEndBandPos(new BlockPos(0, 639, 0)));
+        assertTrue(AxisDragon.isInEndBandPos(new BlockPos(0, 640, 0)));
+        assertTrue(AxisDragon.isInEndBandPos(new BlockPos(0, 895, 0)));
+        assertFalse(AxisDragon.isInEndBandPos(new BlockPos(0, 896, 0)));
+
+        assertEquals(new Vec3(10.0, 640.0, -5.0), AxisDragon.clampToEndBand(new Vec3(10.0, 580.0, -5.0)));
+        assertEquals(new Vec3(10.0, 710.0, -5.0), AxisDragon.clampToEndBand(new Vec3(10.0, 710.0, -5.0)));
+        assertEquals(new Vec3(10.0, 895.0, -5.0), AxisDragon.clampToEndBand(new Vec3(10.0, 920.0, -5.0)));
     }
 }
