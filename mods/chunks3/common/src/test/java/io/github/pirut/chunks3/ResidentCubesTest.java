@@ -85,4 +85,19 @@ class ResidentCubesTest {
             assertTrue(found, "cube " + dx + "," + dy + "," + dz + " not kept");
         }
     }
+
+    @Test void anArrivalHoldWithNoArrivalQueuedIsReleasedAndOthersStay() {
+        ResidentCubes resident = new ResidentCubes();
+        long[] destination = ResidentCubes.around(LANDING);
+        resident.keep(CubicEvents.ARRIVAL_HOLD + "gone", destination);
+        resident.keep(CubicEvents.ARRIVAL_HOLD + "waiting", ResidentCubes.around(new BlockPos(0, 64, 0)));
+        resident.keep("trip:not an arrival", ResidentCubes.around(new BlockPos(1600, 64, 0)));
+        // A caller removed "gone" from the arrivals queue without releasing it: only "waiting" is still queued.
+        assertEquals(1, resident.releaseStale(CubicEvents.ARRIVAL_HOLD, (CubicEvents.ARRIVAL_HOLD + "waiting")::equals));
+        assertFalse(resident.holds(destination[0]), "the stale arrival's cubes were still held");
+        assertTrue(resident.holds(ResidentCubes.around(new BlockPos(0, 64, 0))[0]));
+        assertTrue(resident.holds(ResidentCubes.around(new BlockPos(1600, 64, 0))[0]), "a holder that is not an arrival was released");
+        assertEquals(2, resident.holders());
+        assertEquals(0, resident.releaseStale(CubicEvents.ARRIVAL_HOLD, (CubicEvents.ARRIVAL_HOLD + "waiting")::equals));
+    }
 }

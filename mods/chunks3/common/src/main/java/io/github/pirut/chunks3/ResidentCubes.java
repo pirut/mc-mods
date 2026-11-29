@@ -56,6 +56,19 @@ public final class ResidentCubes {
         }
     }
 
+    /**
+     * Lets go of every holder named by a string that starts with {@code prefix} and that {@code live} does not accept: the
+     * holds of something that is gone without releasing them. Returns how many it released.
+     */
+    public int releaseStale(String prefix, java.util.function.Predicate<String> live) {
+        List<String> stale = new java.util.ArrayList<>();
+        for (Object holder : held.keySet()) {
+            if (holder instanceof String name && name.startsWith(prefix) && !live.test(name)) stale.add(name);
+        }
+        for (String name : stale) release(name);
+        return stale.size();
+    }
+
     /** Runs the landing of what {@code holder} waited for, then lets go of its cubes, however the landing ends (an exception too). */
     public void landing(Object holder, Runnable land) {
         try { land.run(); }
