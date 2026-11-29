@@ -49,6 +49,18 @@ class FarRequestsTest {
         assertEquals(list(4, 5), keys);
     }
 
+    @Test void aKeyTwiceInThePlanIsAskedForOnceInABatch() {
+        FarDecodeQueue<String> decodes = new FarDecodeQueue<>();
+        LongArrayList keys = new LongArrayList();
+        // Flying fast while zoomed: 3 is both what the view looks at and what the levels want ahead.
+        int planned = FarRequests.next(list(3, 1, 3, 2, 1), 0, 192, wired(new LongOpenHashSet(), new LongOpenHashSet(), decodes), keys);
+        assertEquals(list(3, 1, 2), keys);
+        assertEquals(5, planned);
+        // Nor again where a batch already holds it.
+        FarRequests.next(list(2, 4), 0, 192, wired(new LongOpenHashSet(), new LongOpenHashSet(), decodes), keys);
+        assertEquals(list(3, 1, 2, 4), keys);
+    }
+
     @Test void planOrderingIsUnchanged() {
         // The zoomed view's columns first, in the order the view gave them; then the rest by priority, lowest first.
         LongArrayList plan = new LongArrayList(), zoom = list(42, 7, 19), missing = list(5, 3, 9, 1);

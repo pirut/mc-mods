@@ -10,10 +10,10 @@ class FarDecodeQueueTest {
     private static final long MS = 1_000_000L;
     private long now;
 
-    /** Reads under a budget of {@code nanos}; each read takes {@code cost} on the fake clock. */
+    /** Reads under a budget of {@code nanos}, a quarter of it the stand-ins', as FarRenderer does; each read takes {@code cost} on the fake clock. */
     private List<String> drain(FarDecodeQueue<String> queue, long nanos, long cost) {
         List<String> read = new ArrayList<>();
-        queue.drain(new CubeWorkBudget(now, nanos, Integer.MAX_VALUE), () -> now, payload -> { read.add(payload); now += cost; });
+        queue.drain(now, nanos, nanos / 4, () -> now, payload -> { read.add(payload); now += cost; });
         return read;
     }
 
@@ -92,18 +92,45 @@ class FarDecodeQueueTest {
         assertFalse(queue.contains(3) || queue.waitingReal(3));
     }
 
-    @Test void standInsWaitWhileRealColumnsUseTheWholeShare() {
+    @Test void standInsGetAShareWhileRealColumnsWait() {
         FarDecodeQueue<String> queue = new FarDecodeQueue<>();
         queue.offer(1, "stand-in", true);
         for (int i = 2; i < 100; i++) queue.offer(i, "c" + i, false);
-        List<String> read = drain(queue, 4 * MS, MS);
-        assertEquals(4, read.size());
-        assertFalse(read.contains("stand-in"));
-        // Nothing dropped: every one is read in the end, the stand-in last.
-        List<String> all = new java.util.ArrayList<>(read);
-        while (queue.size() > 0) all.addAll(drain(queue, 4 * MS, MS));
-        assertEquals(99, all.size());
-        assertEquals("stand-in", all.get(98));
+        // Three milliseconds of real columns first, then the stand-in in the last one.
+        assertEquals(List.of("c2", "c3", "c4", "stand-in"), drain(queue, 4 * MS, MS));
+        // Nothing dropped: every one is read in the end.
+        int total = 4;
+        while (queue.size() > 0) total += drain(queue, 4 * MS, MS).size();
+        assertEquals(99, total);
+    }
+
+    @Test void standInsKeepComingWhileTheRealLaneStaysFull() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        for (int i = 0; i < 300; i++) queue.offer(i, "s" + i, true);
+        long next = 1000;
+        int standIns = 0, reals = 0;
+        for (int tick = 0; tick < 20; tick++) {
+            // A long fill: more real columns come every tick than a tick reads.
+            for (int i = 0; i < 40; i++, next++) queue.offer(next, "c" + next, false);
+            List<String> read = drain(queue, 4 * MS, MS / 10);
+            long these = read.stream().filter(name -> name.startsWith("s")).count();
+            assertTrue(these >= 1, "tick " + tick + " read no stand-in");
+            assertEquals("c", read.get(0).substring(0, 1), "real columns still first");
+            standIns += (int) these;
+            reals += read.size() - (int) these;
+        }
+        // A quarter of each tick is the stand-ins': 10 of its 40 reads.
+        assertEquals(200, standIns);
+        assertEquals(600, reals);
+    }
+
+    @Test void aSlowStandInStillGoesOnceAtLeast() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        queue.offer(1, "c1", false);
+        queue.offer(2, "s2", true);
+        queue.offer(3, "s3", true);
+        // The real column alone runs past the whole share: a stand-in still goes, but only one.
+        assertEquals(List.of("c1", "s2"), drain(queue, 4 * MS, 10 * MS));
     }
 
     @Test void aKeyCountsAsWaitingUntilItIsRead() {

@@ -13,9 +13,10 @@ import java.util.function.LongSupplier;
  *
  * <p>Real columns and stand-ins wait in two lanes, each in the order they came, and the real lane is read first: a real
  * column holds one of the few requests the client keeps open (see {@code FarRenderer#request}), and behind a thousand
- * stand-ins it held it for seconds. Nothing is dropped. One sent again before it was read takes the place of the one
- * waiting, where that one stood; a real column takes its stand-in's out of the stand-in lane, and a stand-in never
- * takes the place of a real column. A real column waiting here still counts as asked for, so the plan does not ask for
+ * stand-ins it held it for seconds. Stand-ins waiting still get a share of every tick, at least one of them, so a long
+ * fill of real columns never leaves the zoomed view bare where only a stand-in has come. Nothing is dropped. One sent
+ * again before it was read takes the place of the one waiting, where that one stood; a real column takes its stand-in
+ * out of the stand-in lane, and a stand-in never takes the place of a real column. A real column waiting here still counts as asked for, so the plan does not ask for
  * it again; a stand-in waiting does not (see {@link #waitingReal}). Render thread only.
  */
 final class FarDecodeQueue<T> {
@@ -50,11 +51,18 @@ final class FarDecodeQueue<T> {
         return most;
     }
 
-    /** Reads the waiting ones, real columns first, each lane in order, while {@code budget} lets another start; returns how many were read. */
-    int drain(CubeWorkBudget budget, LongSupplier clock, Consumer<T> read) {
-        int n = drain(real, budget, clock, read);
-        // Only once every real column is read: a stand-in read after the time ran out would just be a later one's.
-        return real.isEmpty() ? n + drain(previews, budget, clock, read) : n;
+    /**
+     * Reads the waiting ones for {@code nanos} from {@code start} (both on {@code clock}), each lane in order: the real
+     * columns first, for all of it but {@code standInNanos} while stand-ins wait, then the stand-ins for what is left,
+     * and never less than {@code standInNanos}. The first of each lane always goes (see {@link CubeWorkBudget}), so a
+     * tick reads at least one stand-in whenever any wait. Returns how many were read.
+     */
+    int drain(long start, long nanos, long standInNanos, LongSupplier clock, Consumer<T> read) {
+        long share = previews.isEmpty() ? 0 : Math.clamp(standInNanos, 0, nanos);
+        int n = drain(real, new CubeWorkBudget(start, nanos - share, Integer.MAX_VALUE), clock, read);
+        if (previews.isEmpty()) return n;
+        long now = clock.getAsLong();
+        return n + drain(previews, new CubeWorkBudget(now, Math.max(share, nanos - (now - start)), Integer.MAX_VALUE), clock, read);
     }
 
     private static <T> int drain(LinkedHashMap<Long, T> lane, CubeWorkBudget budget, LongSupplier clock, Consumer<T> read) {

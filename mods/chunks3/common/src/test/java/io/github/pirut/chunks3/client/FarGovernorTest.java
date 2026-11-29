@@ -174,4 +174,26 @@ class FarGovernorTest {
         // So the next trial waits twenty seconds, not forty.
         assertEquals(0, run(governor, 30, 90, 60, false, steps, 3));
     }
+
+    @Test void aHoldOfNothingClearsNothing() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        // One slow window; a hold of no time must not forget it, nor call off anything.
+        assertEquals(0, run(governor, 3, 30, 60, false, 0, 3));
+        governor.hold(now, 0);
+        governor.hold(now, -5);
+        assertFalse(governor.held(now));
+        assertEquals(1, run(governor, 2, 30, 60, false, 0, 3));
+    }
+
+    @Test void aStallThatOutlastsTheHoldIsNotPairedWithTheSlowWindowBeforeIt() {
+        FarGovernor governor = new FarGovernor();
+        now = 0;
+        // One slow window, a zoom, then a single frame five seconds later: no frame was drawn while held.
+        assertEquals(0, run(governor, 3, 30, 60, false, 0, 3));
+        governor.hold(now, 1_000);
+        now += 5_000;
+        assertEquals(0, governor.frame(now, 60, false, 0, 3));
+        assertEquals(0, run(governor, 4, 60, 60, false, 0, 3));
+    }
 }

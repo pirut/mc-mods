@@ -97,13 +97,23 @@ final class FarGovernor {
      * would have ended, had it no limit, goes on the same hold: asking again and again never holds it for good.
      */
     void hold(long now, long millis) {
+        // No hold: nothing is cleared either.
+        if (millis <= 0 || MOST_HOLD <= 0) return;
         if (now >= wantedUntil) {
             holdStart = now;
             // A trial under way can't be judged on frames a zoom slows: called off, and not counted as taken back.
             raisedAt = Long.MIN_VALUE;
         }
+
         wantedUntil = Math.max(wantedUntil, now + millis);
         heldUntil = Math.min(wantedUntil, holdStart + MOST_HOLD);
+        // Once the hold holds, the window under way and a slow one before it are forgotten here, not only by a frame
+        // drawn while held: one stall that outlasts the hold would otherwise close that window slow and pair it with the
+        // one before. Asked for past its limit, it holds nothing and forgets nothing.
+        if (held(now)) {
+            windowStart = Long.MIN_VALUE;
+            slow = 0;
+        }
     }
 
     boolean held(long now) { return now < heldUntil; }

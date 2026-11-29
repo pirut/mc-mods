@@ -402,12 +402,15 @@ public final class FarRenderer {
     private int meshCap = MESHES_IN_FLIGHT;
     /** Far mesh uploads since the performance log last read them: how many, their bytes, and the biggest one's bytes and time. */
     private long uploadCount, uploadBytes, largestUploadBytes, largestUploadNanos;
-    record UploadStats(long count, long bytes, long largestBytes, double largestMs, int decodeQueued, int decodeQueuedPeak) {}
+    /** The longest tick's read of the far columns received (see {@link #decode()}) since the performance log last read it. */
+    private long longestDecodeTick;
+    record UploadStats(long count, long bytes, long largestBytes, double largestMs, int decodeQueued, int decodeQueuedPeak, double longestDecodeTickMs) {}
 
     /** The uploads since the last call, for the performance log, and the far columns waiting to be read. */
     UploadStats takeUploadStats() {
-        UploadStats stats = new UploadStats(uploadCount, uploadBytes, largestUploadBytes, largestUploadNanos / 1e6, decodes.size(), decodes.takePeak());
-        uploadCount = uploadBytes = largestUploadBytes = largestUploadNanos = 0;
+        UploadStats stats = new UploadStats(uploadCount, uploadBytes, largestUploadBytes, largestUploadNanos / 1e6, decodes.size(), decodes.takePeak(),
+                longestDecodeTick / 1e6);
+        uploadCount = uploadBytes = largestUploadBytes = largestUploadNanos = longestDecodeTick = 0;
         return stats;
     }
     private boolean closed;
@@ -815,7 +818,13 @@ public final class FarRenderer {
     /** Reads the columns and stand-ins received, in the order they came, while this tick's share of time lasts. */
     private void decode() {
         if (decodes.size() == 0) return;
-        decodes.drain(new CubeWorkBudget(System.nanoTime(), DECODE_NANOS, Integer.MAX_VALUE), System::nanoTime, this::read);
+        long start = System.nanoTime();
+        // A quarter of it is the stand-ins' while any wait (see FarDecodeQueue#drain).
+        decodes.drain(start, DECODE_NANOS, DECODE_NANOS / 4, System::nanoTime, this::read);
+        // The tick's whole read, so a read past the budget shows as itself, not in a mean over columns.
+        long spent = System.nanoTime() - start;
+        Timings.FAR_DECODE_TICK.add(spent);
+        if (spent > longestDecodeTick) longestDecodeTick = spent;
     }
 
     private void read(CubePayloads.FarColumnData payload) {
@@ -1785,7 +1794,7 @@ public final class FarRenderer {
     int settle(int bx, int bz) {
         FarGpu gpu = closed ? null : gpu();
         if (gpu == null) return 0;
-        decodes.drain(new CubeWorkBudget(System.nanoTime(), Long.MAX_VALUE, Integer.MAX_VALUE), System::nanoTime, this::read);
+        decodes.drain(System.nanoTime(), Long.MAX_VALUE, 0, System::nanoTime, this::read);
         submitDue(bx, bz, true);
         upload(gpu, true);
         return meshing + dueColumns.size() + decodes.size();

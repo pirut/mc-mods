@@ -13,8 +13,8 @@ import javax.annotation.Nullable;
  * buffers and may set the walk going again.
  *
  * <p>Each frame still makes progress: the first result taken always goes, and so does the first real upload (one with
- * bytes), however late, so a backlog of empty ones never keeps the meshes that matter waiting a frame. A result with
- * no bytes never uses up that first upload. After it, an upload starts only while the deadline lasts and its bytes fit
+ * bytes), however late, so a real mesh behind a backlog of empty results goes within a frame or two. A result with no
+ * bytes never uses up that first upload. After it, an upload starts only while the deadline lasts and its bytes fit
  * in what is left of the frame's bytes: eight had to go up first whatever they took, and one big result started just
  * before the deadline ran on past it. A result too big for what is left waits for the next frame, where it goes first.
  */
