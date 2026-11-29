@@ -9,6 +9,7 @@ import net.minecraft.world.level.storage.ServerLevelData;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
@@ -18,7 +19,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  *   <li>Computes vanilla Overworld spawn XZ without calling {@code PlayerRespawnLogic.getSpawnPosInChunk} (zero FULL loads).</li>
  *   <li>Runs directional frontier prefetching and idle lease expiration on {@code tickServer} (S10).</li>
  *   <li>Flushes cubic edits first and closes Axis source extraction within one overall 10s deadline at
- *       {@code stopServer} HEAD, then lets vanilla {@code stopServer} proceed normally (X1/Y1/N3).</li>
+ *       {@code stopServer} HEAD, flushes again on an exceptional {@code stopServer} exit while rethrowing
+ *       the original error (F5), and lets vanilla {@code stopServer} proceed normally (X1/Y1/N3).</li>
  * </ul>
  */
 @Mixin(MinecraftServer.class)
@@ -45,5 +47,21 @@ abstract class MinecraftServerMixin {
     @Inject(method = "stopServer", at = @At("HEAD"))
     private void axismundi$stopBeforeDrain(CallbackInfo ci) {
         AxisWorlds.onServerStopping((MinecraftServer) (Object) this);
+    }
+
+    @Redirect(
+            method = "runServer",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/MinecraftServer;stopServer()V"))
+    private void axismundi$flushCubesOnExceptionalStop(MinecraftServer self) {
+        try {
+            self.stopServer();
+        } catch (Throwable t) {
+            // F5: A queued task may have edited a loaded cube after stopServer() HEAD; flush again
+            // on exceptional shutdown exit while keeping and rethrowing the original error.
+            AxisWorlds.flushCubicSaves(self);
+            throw t;
+        }
     }
 }

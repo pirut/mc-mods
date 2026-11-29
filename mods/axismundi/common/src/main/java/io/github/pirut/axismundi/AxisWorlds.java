@@ -482,6 +482,7 @@ public final class AxisWorlds {
 
     /** Flushes all dirty/edited cubic saves synchronously to disk BEFORE any shutdown drain (X1). */
     public static void flushCubicSaves(MinecraftServer server) {
+        if (!isAxis(server)) return;
         ServerLevel axis = world(server);
         if (axis != null && CubicLevel.of(axis) instanceof ServerCubeWorld cubes) {
             try {

@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import javax.annotation.Nullable;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceKey;
@@ -39,23 +40,11 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * Explicit respawn routing for Axis Mundi worlds (N2, X3, Y3, Y6/Z5).
- *
- * <ul>
- *   <li>Respects beds in Overworld/transition bands and respawn anchors in the Nether band.</li>
- *   <li>Bounded synchronous world-spawn scan checks ONLY already-loaded cubes (zero {@code loadNow} calls),
- *       counting actual cube lookups ({@value #MAX_SYNC_CUBE_CHECKS}) and elapsed wall-clock time
- *       ({@value #SYNC_BUDGET_MS} ms), verifying every candidate against real collision shapes and the
- *       player's {@code 0.6 x 1.8} bounding box including protruding neighbour shapes (fences under carpet,
- *       walls, fences beside the player).</li>
- *   <li>When the bounded scan finds no verified spot, hands the respawned player to the existing unchanged
- *       {@link CubicEvents#arriveWhenReady} path with zero custom player flags, cancelling the handoff
- *       (no move) if the player dies, is removed, changes level, or is teleported before arrival fires.</li>
- * </ul>
+ * Explicit respawn routing for Axis Mundi worlds (N2, X3, Y3, Y6/Z5, F1-F3).
  */
 public final class AxisRespawn {
     private static final int NEARBY_SEARCH_RADIUS = 16;
-    /** Hard cap on actual cube lookups during synchronous respawn search (X3). */
+    /** Hard cap on actual cube lookups shared across scan + support/halo verifier (X3/F1). */
     private static final int MAX_SYNC_CUBE_CHECKS = 64;
     /** Hard cap on elapsed wall-clock time for synchronous respawn search (well under 250ms). */
     private static final long SYNC_BUDGET_MS = 150L;
@@ -68,26 +57,82 @@ public final class AxisRespawn {
     /** Transient single-call handoff from {@code findRespawnPositionAndUseSpawnBlock} to {@code PlayerList.respawn} RETURN. */
     private static final ThreadLocal<int[]> DEFERRED_RESPAWN_XZ = new ThreadLocal<>();
 
-    /** True while {@code CubicEvents.arrive} is running on the server thread (so its own teleport isn't treated as external /tp). */
-    private static final ThreadLocal<Boolean> IN_CUBIC_ARRIVE = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    /** Non-null only while {@code CubicEvents.arrive(level, cubes)} is executing on the server thread (F3). */
+    private static final ThreadLocal<ServerLevel> IN_CUBIC_ARRIVE_LEVEL = new ThreadLocal<>();
 
-    /** Tracks active Axis respawn handoffs in {@code CubicEvents.ARRIVALS} for Y3 cancellation (zero flags on player). */
+    /** Tracks active Axis respawn handoffs in {@code CubicEvents.ARRIVALS} for Y3/F2 cancellation (zero flags on player). */
     private static final Map<ServerPlayer, RespawnHandoff> ACTIVE_HANDOFFS =
             Collections.synchronizedMap(new IdentityHashMap<>());
 
     @Nullable
     private static volatile Method arrivalPlayerAccessor;
+    @Nullable
+    private static volatile Method arrivalSourceAccessor;
 
     private static final class RespawnHandoff {
         final ServerLevel axis;
+        /** Exact {@link CommandSourceStack} instance queued by Axis so newer non-Axis arrivals are never pruned (F2). */
+        final CommandSourceStack source;
         final double holdX;
         final double holdZ;
         volatile boolean cancelled;
 
-        RespawnHandoff(ServerLevel axis, double holdX, double holdZ) {
+        RespawnHandoff(ServerLevel axis, CommandSourceStack source, double holdX, double holdZ) {
             this.axis = axis;
+            this.source = source;
             this.holdX = holdX;
             this.holdZ = holdZ;
+        }
+    }
+
+    /**
+     * Shared lookup budget for synchronous respawn scanning AND verifier support/halo checks (F1).
+     * Caches the most recently accessed cube so repeated block reads inside one 16x16x16 cube do not
+     * double-count, while every distinct {@code cubeAtBlock} miss counts toward {@code maxChecks} and
+     * respects {@code deadlineNanos}.
+     */
+    private static final class CubeLookupBudget {
+        final ServerCubeWorld cubes;
+        final int maxChecks;
+        final long deadlineNanos;
+        int checks;
+        boolean exhausted;
+        int lastCx = Integer.MIN_VALUE;
+        int lastCy = Integer.MIN_VALUE;
+        int lastCz = Integer.MIN_VALUE;
+        @Nullable Cube lastCube;
+
+        CubeLookupBudget(ServerCubeWorld cubes, int maxChecks, long deadlineNanos) {
+            this.cubes = cubes;
+            this.maxChecks = maxChecks;
+            this.deadlineNanos = deadlineNanos;
+        }
+
+        boolean isExhausted() {
+            if (exhausted) return true;
+            if (checks >= maxChecks || System.nanoTime() >= deadlineNanos) {
+                exhausted = true;
+                return true;
+            }
+            return false;
+        }
+
+        @Nullable
+        Cube cubeAtBlock(int x, int y, int z) {
+            int cx = x >> 4, cy = y >> 4, cz = z >> 4;
+            if (cx == lastCx && cy == lastCy && cz == lastCz) {
+                return lastCube;
+            }
+            if (isExhausted()) {
+                return null;
+            }
+            checks++;
+            Cube cube = cubes.cubeAtBlock(x, y, z);
+            lastCx = cx;
+            lastCy = cy;
+            lastCz = cz;
+            lastCube = cube;
+            return cube;
         }
     }
 
@@ -100,8 +145,8 @@ public final class AxisRespawn {
 
     /**
      * Invoked at {@code PlayerList.respawn} RETURN: if this respawn took the holding path, hands the
-     * newly created player to the unchanged {@link CubicEvents#arriveWhenReady} and tracks the handoff
-     * for Y3 cancellation (death, removal, level change, or teleport before arrival fires).
+     * newly created player to the unchanged {@link CubicEvents#arriveWhenReady} and tracks the exact
+     * queued arrival for Y3/F2 cancellation.
      */
     public static void finishDeferredRespawn(@Nullable ServerPlayer respawned) {
         int[] xz = DEFERRED_RESPAWN_XZ.get();
@@ -115,19 +160,34 @@ public final class AxisRespawn {
     }
 
     private static void queueHandoff(ServerPlayer player, ServerLevel axis, int sx, int sz) {
-        ACTIVE_HANDOFFS.put(player, new RespawnHandoff(axis, player.getX(), player.getZ()));
-        CubicEvents.arriveWhenReady(player.createCommandSourceStack(), player, sx, sz, null);
+        CommandSourceStack source = player.createCommandSourceStack();
+        ACTIVE_HANDOFFS.put(player, new RespawnHandoff(axis, source, player.getX(), player.getZ()));
+        CubicEvents.arriveWhenReady(source, player, sx, sz, null);
     }
 
-    /** Marks any active Axis respawn handoff as cancelled when an external teleport (/tp, command, plugin) occurs (Y3). */
+    /** Marks any active Axis respawn handoff as cancelled on external teleports (including {@code teleportRelative}, F3). */
     public static void onPlayerTeleported(ServerPlayer player) {
-        if (Boolean.TRUE.equals(IN_CUBIC_ARRIVE.get())) {
-            return;
-        }
         RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
         if (handoff != null) {
             handoff.cancelled = true;
         }
+    }
+
+    /**
+     * Hook for {@code ServerPlayer.teleportTo(ServerLevel, double, double, double, float, float)}:
+     * exempts ONLY {@code CubicEvents.arrive}'s own landing teleport for this player in {@code level},
+     * cancelling the handoff on all other teleports (F3).
+     */
+    public static void onPlayerTeleportToLevel(ServerPlayer player, ServerLevel targetLevel) {
+        RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
+        if (handoff == null) {
+            return;
+        }
+        if (IN_CUBIC_ARRIVE_LEVEL.get() == targetLevel && handoff.axis == targetLevel && !handoff.cancelled) {
+            // Exempt strictly the arrival's own landing teleport on its owning server thread.
+            return;
+        }
+        handoff.cancelled = true;
     }
 
     /** Called from {@link AxisWorlds#onCubicArrival} once {@code arriveWhenReady} completes normally. */
@@ -148,33 +208,43 @@ public final class AxisRespawn {
         return handoff != null && !isHandoffCancelled(player, handoff);
     }
 
-    /** Marks entry into {@code CubicEvents.arrive} on the server thread. */
-    public static void beginCubicArrive() {
-        IN_CUBIC_ARRIVE.set(Boolean.TRUE);
+    /** Marks entry into {@code CubicEvents.arrive(level, cubes)} on the owning server thread. */
+    public static void beginCubicArrive(ServerLevel level) {
+        IN_CUBIC_ARRIVE_LEVEL.set(level);
     }
 
-    /** Marks exit from {@code CubicEvents.arrive} on the server thread. */
+    /** Marks exit from {@code CubicEvents.arrive} on the owning server thread. */
     public static void endCubicArrive() {
-        IN_CUBIC_ARRIVE.set(Boolean.FALSE);
+        IN_CUBIC_ARRIVE_LEVEL.remove();
     }
 
     /**
-     * Invoked at {@code CubicEvents.arrive} HEAD: removes any Axis respawn handoff from Chunks3's
-     * {@code ARRIVALS} list if the player died, was removed/disconnected, changed level, or was
-     * teleported before arrival fired (Y3 — no move happens).
+     * Invoked at {@code CubicEvents.arrive} HEAD on the owning server thread: removes an entry from
+     * Chunks3's {@code ARRIVALS} list ONLY when it is the exact arrival queued by Axis (matched by
+     * {@link CommandSourceStack} identity, F2) and the handoff was cancelled by death, removal/disconnect,
+     * level change, or teleport (Y3/F3). If a newer non-Axis arrival replaced ours for the same player,
+     * drops our stale marker without touching the newer arrival.
      */
-    public static void pruneCancelledHandoffs(List<?> arrivals) {
+    public static void pruneCancelledHandoffs(ServerLevel level, List<?> arrivals) {
         if (ACTIVE_HANDOFFS.isEmpty() || arrivals.isEmpty()) {
             return;
         }
+        MinecraftServer owningServer = level.getServer();
         for (int i = arrivals.size() - 1; i >= 0; i--) {
-            ServerPlayer player = extractArrivalPlayer(arrivals.get(i));
-            if (player == null) continue;
+            Object entry = arrivals.get(i);
+            ServerPlayer player = extractArrivalPlayer(entry);
+            if (player == null || player.server != owningServer) continue;
             RespawnHandoff handoff = ACTIVE_HANDOFFS.get(player);
             if (handoff == null) continue;
+            CommandSourceStack entrySource = extractArrivalSource(entry);
+            if (entrySource != handoff.source) {
+                // F2: A newer non-Axis arrival replaced our entry; drop the stale marker and leave the newer arrival intact.
+                ACTIVE_HANDOFFS.remove(player, handoff);
+                continue;
+            }
             if (isHandoffCancelled(player, handoff)) {
                 arrivals.remove(i);
-                ACTIVE_HANDOFFS.remove(player);
+                ACTIVE_HANDOFFS.remove(player, handoff);
             }
         }
     }
@@ -206,6 +276,24 @@ public final class AxisRespawn {
             return result instanceof ServerPlayer sp ? sp : null;
         } catch (Throwable t) {
             AxisMundi.LOGGER.error("Failed reading player from CubicEvents.Arrival entry", t);
+            return null;
+        }
+    }
+
+    @Nullable
+    private static CommandSourceStack extractArrivalSource(Object arrivalEntry) {
+        if (arrivalEntry == null) return null;
+        try {
+            Method accessor = arrivalSourceAccessor;
+            if (accessor == null) {
+                accessor = arrivalEntry.getClass().getDeclaredMethod("source");
+                accessor.setAccessible(true);
+                arrivalSourceAccessor = accessor;
+            }
+            Object result = accessor.invoke(arrivalEntry);
+            return result instanceof CommandSourceStack cs ? cs : null;
+        } catch (Throwable t) {
+            AxisMundi.LOGGER.error("Failed reading source from CubicEvents.Arrival entry", t);
             return null;
         }
     }
@@ -328,10 +416,8 @@ public final class AxisRespawn {
     /**
      * Bounded synchronous Overworld spawn search over ALREADY-LOADED cubes ONLY (zero {@code loadNow} calls).
      *
-     * <p>Counts every actual cube lookup against {@value #MAX_SYNC_CUBE_CHECKS} and bounds wall-clock time
-     * to {@value #SYNC_BUDGET_MS} ms. Verifies every candidate via {@link #verifySafeLanding} (collision shapes
-     * + {@code 0.6 x 1.8} player AABB including protruding neighbour shapes). Returns {@code null} when no
-     * verified spot is found in already-loaded cubes.
+     * <p>Shares one {@link CubeLookupBudget} ({@value #MAX_SYNC_CUBE_CHECKS} actual cube lookups,
+     * {@value #SYNC_BUDGET_MS} ms deadline) across both column scanning and support/halo verification (F1).
      */
     @Nullable
     public static Vec3 resolveSafeOverworldSpawn(ServerLevel axis, int x, int z) {
@@ -345,32 +431,29 @@ public final class AxisRespawn {
         int loadedMaxSupportY = Math.min(AxisBands.OVERWORLD_MAX_Y, ((estCy + 2) << 4) - 1);
         int scanStart = Math.max(loadedMinSupportY, clampedEstY - 8);
 
-        long deadlineNanos = System.nanoTime() + SYNC_BUDGET_NANOS;
-        int[] cubeChecks = new int[1];
+        CubeLookupBudget budget = new CubeLookupBudget(
+                cubes, MAX_SYNC_CUBE_CHECKS, System.nanoTime() + SYNC_BUDGET_NANOS);
 
         // 1. Scan already-loaded center column and nearby loaded box (zero loadNow calls).
         Vec3 fast = searchLoadedSurfaceBox(
-                cubes, x, z, scanStart, loadedMinSupportY, loadedMaxSupportY, cubeChecks, deadlineNanos);
-        if (fast != null) {
+                cubes, x, z, scanStart, loadedMinSupportY, loadedMaxSupportY, budget);
+        if (fast != null || budget.isExhausted()) {
             return fast;
-        }
-        if (cubeChecks[0] >= MAX_SYNC_CUBE_CHECKS || System.nanoTime() >= deadlineNanos) {
-            return null;
         }
 
         // 2. Scan already-loaded cubes straight up the center column through Overworld ceiling + Y=320.
         int ceilingCubeY = AxisBands.OVERWORLD_MAX_CUBE_Y + 1;
         for (int cy = estCy + 2; cy <= ceilingCubeY; cy++) {
-            if (cubeChecks[0] >= MAX_SYNC_CUBE_CHECKS || System.nanoTime() >= deadlineNanos) {
+            if (budget.isExhausted()) {
                 return null;
             }
-            Cube cube = lookupCubeCounted(cubes, x, cy << 4, z, cubeChecks);
+            Cube cube = budget.cubeAtBlock(x, cy << 4, z);
             if (cube == null) {
                 continue;
             }
             int minSupportY = Math.max(AxisBands.OVERWORLD_MIN_Y, (cy << 4) - 1);
             int maxSupportY = Math.min(AxisBands.UPPER_TRANSITION_MAX_Y - 3, ((cy + 1) << 4) - 1);
-            Vec3 above = findSafeLoadedInColumn(cubes, x, z, minSupportY, maxSupportY, cubeChecks, deadlineNanos);
+            Vec3 above = findSafeLoadedInColumn(cubes, x, z, minSupportY, maxSupportY, budget);
             if (above != null) {
                 return above;
             }
@@ -380,25 +463,21 @@ public final class AxisRespawn {
     }
 
     /**
-     * Collision-shape + player-AABB ({@code 0.6 x 1.8}) landing verifier (Y6/Z5), touching ONLY already-loaded cubes:
-     * <ul>
-     *   <li>Support: {@code (x, supportY, z)} is loaded, non-fluid, non-hazard, and its collision shape has a
-     *       non-empty top face contacting the player's {@code 0.6 x 0.6} footprint (wall signs have empty
-     *       collision shapes and are rejected; carpet, snow layers, and slabs use their exact collision height).</li>
-     *   <li>Clearance: every block overlapping the player AABB {@code [x+0.2, standY, z+0.2] .. [x+0.8, standY+1.8, z+0.8]}
-     *       is loaded, non-void, non-fluid, non-hazard, and collision-free — AND every neighbouring block in the
-     *       1-block surrounding halo (including {@code by = minBy - 1} beneath feet, e.g. a {@code 1.5}-tall fence
-     *       or wall under carpet, or fences/walls beside the player) is checked for collision shapes protruding
-     *       into the player AABB.</li>
-     * </ul>
+     * Collision-shape + player-AABB ({@code 0.6 x 1.8}) landing verifier (Y6/Z5), touching ONLY already-loaded cubes.
      */
     @Nullable
     public static Vec3 verifySafeLanding(ServerCubeWorld cubes, int x, int supportY, int z) {
-        BlockState supportState = loadedState(cubes, x, supportY, z);
+        return verifySafeLanding(cubes, x, supportY, z, null);
+    }
+
+    @Nullable
+    private static Vec3 verifySafeLanding(
+            ServerCubeWorld cubes, int x, int supportY, int z, @Nullable CubeLookupBudget budget) {
+        BlockState supportState = loadedState(cubes, x, supportY, z, budget);
         if (supportState == null || !supportState.getFluidState().isEmpty() || isHazardBlock(supportState)) {
             return null;
         }
-        BlockGetter loadedView = loadedBlockGetter(cubes);
+        BlockGetter loadedView = loadedBlockGetter(cubes, budget);
         BlockPos supportPos = new BlockPos(x, supportY, z);
         VoxelShape supportShape = supportState.getCollisionShape(loadedView, supportPos);
         if (supportShape.isEmpty()) {
@@ -415,7 +494,7 @@ public final class AxisRespawn {
         if (!Shapes.joinIsNotEmpty(supportShape.move(x, supportY, z), Shapes.create(footSlice), BooleanOp.AND)) {
             return null;
         }
-        if (!isPlayerBoxClear(cubes, loadedView, x + 0.5, standY, z + 0.5)) {
+        if (!isPlayerBoxClear(cubes, loadedView, x + 0.5, standY, z + 0.5, budget)) {
             return null;
         }
         return new Vec3(x + 0.5, standY, z + 0.5);
@@ -427,11 +506,16 @@ public final class AxisRespawn {
      * fences/walls below carpet or beside the player), fluids, hazards, and unloaded cubes.
      */
     public static boolean isPlayerBoxClear(ServerCubeWorld cubes, double cx, double standY, double cz) {
-        return isPlayerBoxClear(cubes, loadedBlockGetter(cubes), cx, standY, cz);
+        return isPlayerBoxClear(cubes, loadedBlockGetter(cubes, null), cx, standY, cz, null);
     }
 
     private static boolean isPlayerBoxClear(
-            ServerCubeWorld cubes, BlockGetter loadedView, double cx, double standY, double cz) {
+            ServerCubeWorld cubes,
+            BlockGetter loadedView,
+            double cx,
+            double standY,
+            double cz,
+            @Nullable CubeLookupBudget budget) {
         AABB playerBox = new AABB(
                 cx - PLAYER_HALF_WIDTH, standY, cz - PLAYER_HALF_WIDTH,
                 cx + PLAYER_HALF_WIDTH, standY + PLAYER_HEIGHT, cz + PLAYER_HALF_WIDTH);
@@ -443,20 +527,21 @@ public final class AxisRespawn {
         int minBz = Mth.floor(playerBox.minZ);
         int maxBz = Mth.floor(playerBox.maxZ - 1.0E-7);
 
-        // Scan the player AABB plus a 1-block halo in all directions to catch tall/protruding neighbour
-        // collision shapes (e.g., 1.5-block fences/walls beneath carpet at by = minBy - 1, or side walls/fences).
         for (int by = minBy - 1; by <= maxBy + 1; by++) {
             for (int bz = minBz - 1; bz <= maxBz + 1; bz++) {
                 for (int bx = minBx - 1; bx <= maxBx + 1; bx++) {
+                    if (budget != null && budget.isExhausted()) {
+                        return false;
+                    }
                     boolean insideBox = bx >= minBx && bx <= maxBx
                             && by >= minBy && by <= maxBy
                             && bz >= minBz && bz <= maxBz;
                     boolean directlyBelow = by == minBy - 1
                             && bx >= minBx && bx <= maxBx
                             && bz >= minBz && bz <= maxBz;
-                    BlockState state = loadedState(cubes, bx, by, bz);
+                    BlockState state = loadedState(cubes, bx, by, bz, budget);
                     if (state == null) {
-                        if (insideBox || directlyBelow) {
+                        if (insideBox || directlyBelow || (budget != null && budget.isExhausted())) {
                             return false;
                         }
                         continue;
@@ -476,8 +561,9 @@ public final class AxisRespawn {
     }
 
     @Nullable
-    private static BlockState loadedState(ServerCubeWorld cubes, int x, int y, int z) {
-        Cube cube = cubes.cubeAtBlock(x, y, z);
+    private static BlockState loadedState(
+            ServerCubeWorld cubes, int x, int y, int z, @Nullable CubeLookupBudget budget) {
+        Cube cube = budget != null ? budget.cubeAtBlock(x, y, z) : cubes.cubeAtBlock(x, y, z);
         if (cube == null) return null;
         BlockState state = cube.section.getBlockState(x & 15, y & 15, z & 15);
         return state.is(Blocks.VOID_AIR) ? null : state;
@@ -492,7 +578,7 @@ public final class AxisRespawn {
                 || state.is(Blocks.MAGMA_BLOCK);
     }
 
-    private static BlockGetter loadedBlockGetter(ServerCubeWorld cubes) {
+    private static BlockGetter loadedBlockGetter(ServerCubeWorld cubes, @Nullable CubeLookupBudget budget) {
         Level level = cubes.level();
         int minBuild = level.getMinBuildHeight();
         int height = level.getHeight();
@@ -502,13 +588,13 @@ public final class AxisRespawn {
 
             @Override
             public BlockState getBlockState(BlockPos pos) {
-                BlockState state = loadedState(cubes, pos.getX(), pos.getY(), pos.getZ());
+                BlockState state = loadedState(cubes, pos.getX(), pos.getY(), pos.getZ(), budget);
                 return state != null ? state : Blocks.VOID_AIR.defaultBlockState();
             }
 
             @Override
             public FluidState getFluidState(BlockPos pos) {
-                BlockState state = loadedState(cubes, pos.getX(), pos.getY(), pos.getZ());
+                BlockState state = loadedState(cubes, pos.getX(), pos.getY(), pos.getZ(), budget);
                 return state != null ? state.getFluidState() : Fluids.EMPTY.defaultFluidState();
             }
 
@@ -521,12 +607,6 @@ public final class AxisRespawn {
     }
 
     @Nullable
-    private static Cube lookupCubeCounted(ServerCubeWorld cubes, int x, int y, int z, int[] cubeChecks) {
-        cubeChecks[0]++;
-        return cubes.cubeAtBlock(x, y, z);
-    }
-
-    @Nullable
     private static Vec3 searchLoadedSurfaceBox(
             ServerCubeWorld cubes,
             int x,
@@ -534,32 +614,30 @@ public final class AxisRespawn {
             int scanStart,
             int loadedMinSupportY,
             int loadedMaxSupportY,
-            int[] cubeChecks,
-            long deadlineNanos) {
-        Vec3 center = findSafeLoadedInColumn(cubes, x, z, scanStart, loadedMaxSupportY, cubeChecks, deadlineNanos);
-        if (center != null) return center;
+            CubeLookupBudget budget) {
+        Vec3 center = findSafeLoadedInColumn(cubes, x, z, scanStart, loadedMaxSupportY, budget);
+        if (center != null || budget.isExhausted()) return center;
         if (scanStart > loadedMinSupportY) {
-            center = findSafeLoadedInColumn(cubes, x, z, loadedMinSupportY, scanStart - 1, cubeChecks, deadlineNanos);
-            if (center != null) return center;
+            center = findSafeLoadedInColumn(cubes, x, z, loadedMinSupportY, scanStart - 1, budget);
+            if (center != null || budget.isExhausted()) return center;
         }
         for (int r = 1; r <= NEARBY_SEARCH_RADIUS; r++) {
-            if (cubeChecks[0] >= MAX_SYNC_CUBE_CHECKS || System.nanoTime() >= deadlineNanos) {
+            if (budget.isExhausted()) {
                 return null;
             }
             for (int dz = -r; dz <= r; dz++) {
                 for (int dx = -r; dx <= r; dx++) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != r) continue;
-                    if (cubeChecks[0] >= MAX_SYNC_CUBE_CHECKS || System.nanoTime() >= deadlineNanos) {
+                    if (budget.isExhausted()) {
                         return null;
                     }
                     int bx = x + dx;
                     int bz = z + dz;
                     Vec3 nearby = findSafeLoadedInColumn(
-                            cubes, bx, bz, scanStart, loadedMaxSupportY, cubeChecks, deadlineNanos);
-                    if (nearby == null && scanStart > loadedMinSupportY
-                            && cubeChecks[0] < MAX_SYNC_CUBE_CHECKS && System.nanoTime() < deadlineNanos) {
+                            cubes, bx, bz, scanStart, loadedMaxSupportY, budget);
+                    if (nearby == null && scanStart > loadedMinSupportY && !budget.isExhausted()) {
                         nearby = findSafeLoadedInColumn(
-                                cubes, bx, bz, loadedMinSupportY, scanStart - 1, cubeChecks, deadlineNanos);
+                                cubes, bx, bz, loadedMinSupportY, scanStart - 1, budget);
                     }
                     if (nearby != null) {
                         return nearby;
@@ -577,8 +655,7 @@ public final class AxisRespawn {
             int z,
             int minSupportY,
             int maxSupportY,
-            int[] cubeChecks,
-            long deadlineNanos) {
+            CubeLookupBudget budget) {
         int lx = x & 15;
         int lz = z & 15;
         int cachedCy = Integer.MIN_VALUE;
@@ -586,11 +663,11 @@ public final class AxisRespawn {
         for (int sy = minSupportY; sy <= maxSupportY; sy++) {
             int cy = sy >> 4;
             if (cy != cachedCy) {
-                if (cubeChecks[0] >= MAX_SYNC_CUBE_CHECKS || System.nanoTime() >= deadlineNanos) {
+                if (budget.isExhausted()) {
                     return null;
                 }
                 cachedCy = cy;
-                cachedCube = lookupCubeCounted(cubes, x, sy, z, cubeChecks);
+                cachedCube = budget.cubeAtBlock(x, sy, z);
             }
             if (cachedCube == null) {
                 sy = ((cy + 1) << 4) - 1;
@@ -600,8 +677,8 @@ public final class AxisRespawn {
             if (supportState.isAir() || supportState.is(Blocks.VOID_AIR)) {
                 continue;
             }
-            Vec3 verified = verifySafeLanding(cubes, x, sy, z);
-            if (verified != null) {
+            Vec3 verified = verifySafeLanding(cubes, x, sy, z, budget);
+            if (verified != null || budget.isExhausted()) {
                 return verified;
             }
         }

@@ -21,7 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /**
  * Prevents {@code ServerPlayer.<init>} / {@code adjustSpawnLocation} from probing the hidden source Overworld,
  * routes respawn explicitly through {@link AxisRespawn}, preserves {@code axismundi.arrived}, and cancels
- * any pending Axis respawn handoff if the player is teleported before arrival fires (S8/N5/Y3).
+ * any pending Axis respawn handoff if the player is teleported (including vertical {@code teleportRelative})
+ * before arrival fires (S8/N5/Y3/F3).
  */
 @Mixin(ServerPlayer.class)
 abstract class AxisServerPlayerMixin {
@@ -58,10 +59,16 @@ abstract class AxisServerPlayerMixin {
         AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
     }
 
+    @Inject(method = "teleportRelative(DDD)V", at = @At("HEAD"))
+    private void axismundi$onTeleportRelative(double dx, double dy, double dz, CallbackInfo ci) {
+        // F3: Vertical/relative teleports bypass teleportTo and horizontal checks; always cancel handoff.
+        AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
+    }
+
     @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDFF)V", at = @At("HEAD"))
     private void axismundi$onTeleportLevel(
             ServerLevel level, double x, double y, double z, float yaw, float pitch, CallbackInfo ci) {
-        AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
+        AxisRespawn.onPlayerTeleportToLevel((ServerPlayer) (Object) this, level);
     }
 
     @Inject(method = "teleportTo(Lnet/minecraft/server/level/ServerLevel;DDDLjava/util/Set;FF)Z", at = @At("HEAD"))

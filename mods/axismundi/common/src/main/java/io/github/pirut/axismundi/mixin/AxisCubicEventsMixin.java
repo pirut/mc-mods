@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * Cancels Axis Mundi respawn handoffs in Chunks3's unchanged {@link CubicEvents} queue if the
- * player died, was removed, changed level, or was teleported before arrival fires (Y3).
+ * player died, was removed, changed level, or was teleported before arrival fires (Y3/F2/F3).
  */
 @Mixin(value = CubicEvents.class, remap = false)
 abstract class AxisCubicEventsMixin {
@@ -23,8 +23,8 @@ abstract class AxisCubicEventsMixin {
     @Inject(method = "arrive", at = @At("HEAD"), remap = false)
     private static void axismundi$pruneCancelledRespawnHandoffs(
             ServerLevel level, ServerCubeWorld cubes, CallbackInfo ci) {
-        AxisRespawn.beginCubicArrive();
-        AxisRespawn.pruneCancelledHandoffs(ARRIVALS);
+        AxisRespawn.beginCubicArrive(level);
+        AxisRespawn.pruneCancelledHandoffs(level, ARRIVALS);
     }
 
     @Inject(method = "arrive", at = @At("RETURN"), remap = false)

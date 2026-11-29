@@ -917,7 +917,7 @@ public final class SourceLayerExtractor {
                         chunkSource.chunkMap.runGenerationTasks();
                         progressed = true;
                     } catch (Throwable t) {
-                        AxisMundi.LOGGER.error("runGenerationTasks threw during shutdown on {}; abandoning claims",
+                        AxisMundi.LOGGER.error("runGenerationTasks threw during shutdown on {}; stopping extractor drain",
                                 level.dimension().location(), t);
                         return;
                     }

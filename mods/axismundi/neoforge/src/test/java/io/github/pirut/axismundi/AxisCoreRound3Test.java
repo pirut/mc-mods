@@ -8,6 +8,7 @@ import io.github.pirut.axismundi.gen.SourceLayerExtractor;
 import io.github.pirut.axismundi.mixin.ServerChunkCacheAccessor;
 import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeLease;
+import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.lang.reflect.Field;
@@ -229,6 +230,57 @@ class AxisCoreRound3Test {
                             "Y3: Cancelled handoff must NOT pull /tp'd player back to spawn X");
                     assertEquals(tpZ, tpRespawned.getZ(), 1.0,
                             "Y3: Cancelled handoff must NOT pull /tp'd player back to spawn Z");
+                });
+
+                // 2b. F3: Purely vertical teleportRelative must also cancel handoff (no move back to spawn).
+                ServerPlayer relUser = loginMockPlayer(
+                        server, UUID.fromString("00000000-0000-0000-0000-000000000314"), "F3VerticalTpTester");
+                double[] relYAfter = new double[1];
+                ServerPlayer relRespawned = onServerGet(server, () -> {
+                    ServerPlayer sp = server.getPlayerList().respawn(relUser, false, Entity.RemovalReason.KILLED);
+                    sp.connection.player = sp;
+                    assertTrue(AxisRespawn.hasActiveHandoff(sp), "Respawn must queue arriveWhenReady handoff");
+                    double beforeY = sp.getY();
+                    sp.teleportRelative(0.0, 40.0, 0.0);
+                    relYAfter[0] = beforeY + 40.0;
+                    return sp;
+                });
+                tickServer(server, 5);
+                onServer(server, () -> {
+                    assertFalse(AxisRespawn.hasActiveHandoff(relRespawned),
+                            "F3: Vertical teleportRelative must cancel pending respawn handoff");
+                    assertTrue(relRespawned.getY() > relYAfter[0] - 25.0,
+                            "F3: Cancelled handoff must NOT snap vertically teleported player back to ground, got Y="
+                                    + relRespawned.getY() + " (expected near " + relYAfter[0] + ")");
+                });
+
+                // 2c. F2: A newer non-Axis arriveWhenReady for the same player replaces Axis's entry and must
+                //     NOT be pruned by Axis's stale handoff marker even after a teleport cancels Axis's marker.
+                int nonAxisTargetX = obsX + 320;
+                int nonAxisTargetZ = obsZ + 320;
+                ServerPlayer f2User = loginMockPlayer(
+                        server, UUID.fromString("00000000-0000-0000-0000-000000000315"), "F2ReplaceArrivalTester");
+                ServerPlayer f2Respawned = onServerGet(server, () -> {
+                    ServerPlayer sp = server.getPlayerList().respawn(f2User, false, Entity.RemovalReason.KILLED);
+                    sp.connection.player = sp;
+                    assertTrue(AxisRespawn.hasActiveHandoff(sp), "Respawn must queue Axis handoff first");
+                    // External teleport marks Axis's handoff cancelled, then a newer non-Axis arrival replaces it!
+                    sp.teleportRelative(0.0, 10.0, 0.0);
+                    CubicEvents.arriveWhenReady(sp.createCommandSourceStack(), sp, nonAxisTargetX, nonAxisTargetZ, null);
+                    return sp;
+                });
+                long f2Deadline = System.currentTimeMillis() + 60_000L;
+                while (System.currentTimeMillis() < f2Deadline) {
+                    Vec3 pos = onServerGet(server, f2Respawned::position);
+                    if (Math.abs(pos.x - nonAxisTargetX) <= 32.0 && Math.abs(pos.z - nonAxisTargetZ) <= 32.0) {
+                        break;
+                    }
+                    tickServer(server, 1);
+                }
+                onServer(server, () -> {
+                    Vec3 pos = f2Respawned.position();
+                    assertTrue(Math.abs(pos.x - nonAxisTargetX) <= 32.0 && Math.abs(pos.z - nonAxisTargetZ) <= 32.0,
+                            "F2: Newer non-Axis arriveWhenReady must NOT be pruned by stale Axis handoff marker; landed at " + pos);
                 });
 
                 // 3. Y3: Death before arrival fires must cancel handoff (no move).
