@@ -134,13 +134,18 @@ public final class AxisEndPortals {
     }
 
     /** Vanilla's End exit (EndPortalBlock.getPortalDestination, the other branch), through {@link AxisRespawn}. */
+    @Nullable
     private static DimensionTransition leaveEnd(Entity entity) {
         ServerLevel axis = (ServerLevel) entity.level();
         if (entity instanceof ServerPlayer player) {
+            // S5: core's AxisRespawn (behind findRespawnPositionAndUseSpawnBlock) holds the player itself when its
+            // bounded search finds no verified spot; the cubes it reads first are the ones this trip leased.
             return player.findRespawnPositionAndUseSpawnBlock(false, DimensionTransition.DO_NOTHING);
         }
         BlockPos spawn = axis.getSharedSpawnPos();
         Vec3 landing = AxisRespawn.resolveSafeOverworldSpawn(axis, spawn.getX(), spawn.getZ());
+        // S5: no verified spot within core's bounded search: the mob stays in the fountain this time.
+        if (landing == null) return null;
         return new DimensionTransition(axis, landing, entity.getDeltaMovement(), entity.getYRot(), entity.getXRot(),
                 DimensionTransition.PLAY_PORTAL_SOUND.then(DimensionTransition.PLACE_PORTAL_TICKET));
     }

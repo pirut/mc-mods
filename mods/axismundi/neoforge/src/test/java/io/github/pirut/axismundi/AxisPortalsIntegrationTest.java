@@ -512,8 +512,10 @@ class AxisPortalsIntegrationTest {
             assertEquals(AxisBands.Band.OVERWORLD, AxisBands.ofY(respawned.getBlockY()), "Credits respawn must land in the Overworld band");
             assertTrue(respawned.seenCredits);
             assertFalse(respawned.wonGame);
-            Vec3 expectedSpawn = onServerGet(server, () -> AxisRespawn.resolveSafeOverworldSpawn(axis,
+            Vec3 expectedSpawnOrNull = onServerGet(server, () -> AxisRespawn.resolveSafeOverworldSpawn(axis,
                     axis.getSharedSpawnPos().getX(), axis.getSharedSpawnPos().getZ()));
+            assertNotNull(expectedSpawnOrNull, "The world spawn must resolve within core's bounded search here");
+            Vec3 expectedSpawn = expectedSpawnOrNull;
             assertTrue(respawned.position().distanceToSqr(expectedSpawn) < 4.0, "Credits respawn must be AxisRespawn's spot");
             tickServer(server, 3);
             assertEquals(firedBeforeCredits, AxisBandTracker.fired(), "Sol round 1 S8: the credits respawn is vanilla's one crossing, not a second");
