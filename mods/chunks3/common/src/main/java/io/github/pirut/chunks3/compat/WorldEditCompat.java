@@ -8,12 +8,9 @@ import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import javax.annotation.Nullable;
-import net.minecraft.Util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
@@ -63,7 +60,7 @@ public final class WorldEditCompat {
      * //regen in the Earth world: each block of {@code region} (WorldEdit's Region) is set through
      * {@code extent} (its edit, so //undo restores what was there) to the block the Earth generator
      * makes there, and with biomes on in {@code options} (RegenOptions) its biome too. Each cube is
-     * generated once, the same way an unvisited cube is, on the worker threads. Block entity contents, such as a loot
+     * generated once, the same way an unvisited cube is, off the server thread (waiting out data still on its way). Block entity contents, such as a loot
      * chest's table, are not carried over; the block itself is.
      */
     public static void regenerate(ServerLevel level, Object region, Object extent, Object options) {
@@ -84,22 +81,17 @@ public final class WorldEditCompat {
             Method x = vector.getMethod("x"), y = vector.getMethod("y"), z = vector.getMethod("z");
             Object min = region.getClass().getMethod("getMinimumPoint").invoke(region), max = region.getClass().getMethod("getMaximumPoint").invoke(region);
             int minY = Math.max((Integer) y.invoke(min), CubeWorld.MIN_Y) >> 4, maxY = Math.min((Integer) y.invoke(max), CubeWorld.MAX_Y) >> 4;
-            Map<Long, CompletableFuture<LevelChunkSection>> pending = new HashMap<>();
+            it.unimi.dsi.fastutil.longs.LongArrayList keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
             for (int cx = (Integer) x.invoke(min) >> 4; cx <= (Integer) x.invoke(max) >> 4; cx++)
                 for (int cz = (Integer) z.invoke(min) >> 4; cz <= (Integer) z.invoke(max) >> 4; cz++)
-                    for (int cy = minY; cy <= maxY; cy++) {
-                        int gx = cx, gy = cy, gz = cz;
-                        pending.put(CubeKey.pack(cx, cy, cz), CompletableFuture.supplyAsync(
-                                () -> cubes.generator().generate(gx, gy, gz, new ArrayList<>(), new ArrayList<>()), Util.backgroundExecutor()));
-                    }
-            Map<Long, LevelChunkSection> generated = new HashMap<>();
-            for (Map.Entry<Long, CompletableFuture<LevelChunkSection>> cube : pending.entrySet()) generated.put(cube.getKey(), cube.getValue().join());
+                    for (int cy = minY; cy <= maxY; cy++) keys.add(CubeKey.pack(cx, cy, cz));
+            // Cubes whose data is pending are waited for while the server thread runs what generation may wait on.
+            Map<Long, LevelChunkSection> generated = new HashMap<>(fresh(cubes, keys.toLongArray()));
             for (Object at : (Iterable<?>) region) {
                 BlockPos pos = (BlockPos) toBlockPos.invoke(null, at);
                 if (!CubeWorld.inRange(pos.getY())) continue;
                 int cx = pos.getX() >> 4, cy = pos.getY() >> 4, cz = pos.getZ() >> 4;
-                LevelChunkSection section = generated.computeIfAbsent(CubeKey.pack(cx, cy, cz),
-                        key -> cubes.generator().generate(cx, cy, cz, new ArrayList<>(), new ArrayList<>()));
+                LevelChunkSection section = generated.computeIfAbsent(CubeKey.pack(cx, cy, cz), key -> fresh(cubes, key).get(key));
                 setBlock.invoke(extent, at, adaptState.invoke(null, section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15)));
                 if (biomes) {
                     var biome = section.getNoiseBiome((pos.getX() & 15) >> 2, (pos.getY() & 15) >> 2, (pos.getZ() & 15) >> 2);
@@ -111,6 +103,13 @@ public final class WorldEditCompat {
         } catch (ReflectiveOperationException | LinkageError failure) {
             throw new IllegalStateException("This WorldEdit version's //regen can't be run in a cubic world", failure);
         }
+    }
+
+    /** Generated cubes, all of them: when the server stops first, the regen is given up. */
+    private static Map<Long, LevelChunkSection> fresh(ServerCubeWorld cubes, long... keys) {
+        Map<Long, LevelChunkSection> made = cubes.generateFresh(keys);
+        if (made.size() < java.util.Arrays.stream(keys).distinct().count()) throw new IllegalStateException("The server is stopping; the regen was not finished");
+        return made;
     }
 
     /** WorldEdit's SideEffect.UPDATE for the edit in progress; on unless WorldEdit turned it off. */
