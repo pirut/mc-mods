@@ -202,7 +202,8 @@ class ServerCubeWorldResilienceTest {
         primer.prime(4, 5);
         assertEquals(4, calls.get());
 
-        // The wait doubles up to a cap of 60 s.
+        // The wait doubles up to a cap of 15 s.
+        assertEquals(15L, java.util.concurrent.TimeUnit.NANOSECONDS.toSeconds(ServerCubeWorld.TopPrimer.MAX_BACKOFF_NANOS));
         for (int i = 0; i < 12; i++) {
             now[0] += ServerCubeWorld.TopPrimer.MAX_BACKOFF_NANOS;
             primer.prime(4, 5);
@@ -1062,6 +1063,41 @@ class ServerCubeWorldResilienceTest {
         assertThrows(ServerCubeWorld.PregenerationRejectedException.class, () -> ServerCubeWorld.coordinatePregenerateKeys(
                 LongArrayList.of(CubeKey.pack(1, 2, 3)), false, () -> false, serverQueue::add, () -> false, key -> false, untouched, 30_000L, waits));
         serverQueue.forEach(Runnable::run);
+    }
+
+    @Test
+    void stoppingEndsAChunkyWorkersWaitForTheCommitAtOnce() throws Exception {
+        List<Runnable> serverQueue = Collections.synchronizedList(new ArrayList<>());
+        AtomicInteger commitCalls = new AtomicInteger();
+        ServerCubeWorld.PregenerateWaits waits = new ServerCubeWorld.PregenerateWaits();
+        AtomicReference<Throwable> outcome = new AtomicReference<>();
+        Thread worker = new Thread(() -> {
+            try {
+                ServerCubeWorld.submitPregeneratedCommit(false, () -> false, serverQueue::add, () -> false,
+                        commitCalls::incrementAndGet, 30_000L, waits);
+            } catch (Throwable failure) {
+                outcome.set(failure);
+            }
+        });
+        long start = System.nanoTime();
+        worker.start();
+        while (waits.size() == 0 && worker.isAlive()) Thread.onSpinWait();
+        assertEquals(1, waits.size(), "the worker is blocked in the commit phase, which the server thread has not run");
+
+        waits.stop();
+        worker.join(10_000);
+        assertFalse(worker.isAlive());
+        assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(10), "it did not sit out its 30 s");
+        assertInstanceOf(ServerCubeWorld.PregenerationRejectedException.class, outcome.get(), "the column fails, it is not counted done");
+        assertEquals(0, waits.size(), "a finished wait leaves the set");
+
+        // The queued commit is a no-op once the worker gave up.
+        serverQueue.forEach(Runnable::run);
+        assertEquals(0, commitCalls.get());
+
+        // A commit wait that begins after the stop fails straight away.
+        assertThrows(ServerCubeWorld.PregenerationRejectedException.class, () -> ServerCubeWorld.submitPregeneratedCommit(
+                false, () -> false, serverQueue::add, () -> false, commitCalls::incrementAndGet, 30_000L, waits));
     }
 
     @Test

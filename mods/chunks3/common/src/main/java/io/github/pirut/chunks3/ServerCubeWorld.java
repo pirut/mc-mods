@@ -1035,7 +1035,8 @@ public final class ServerCubeWorld extends CubeWorld {
                         storage.flushLater();
                     }
                 },
-                PREGENERATE_COORDINATION_TIMEOUT_MILLIS);
+                PREGENERATE_COORDINATION_TIMEOUT_MILLIS,
+                pregenerateWaits);
     }
 
     /**
@@ -1105,9 +1106,17 @@ public final class ServerCubeWorld extends CubeWorld {
     static void submitPregeneratedCommit(boolean onServerThread, BooleanSupplier isServerThread,
                                          Executor serverThread, BooleanSupplier isClosed,
                                          Runnable commitOnServerThread, long timeoutMillis) {
+        submitPregeneratedCommit(onServerThread, isServerThread, serverThread, isClosed, commitOnServerThread, timeoutMillis, null);
+    }
+
+    /** As above; the wait is registered in {@code waits} so {@link PregenerateWaits#stop} ends it at once. */
+    static void submitPregeneratedCommit(boolean onServerThread, BooleanSupplier isServerThread,
+                                         Executor serverThread, BooleanSupplier isClosed,
+                                         Runnable commitOnServerThread, long timeoutMillis, @Nullable PregenerateWaits waits) {
         AtomicBoolean cancelled = new AtomicBoolean();
         CompletableFuture<Void> committed = schedulePregeneratedCommit(
                 onServerThread, isServerThread, serverThread, isClosed, commitOnServerThread, cancelled);
+        if (waits != null) waits.add(committed);
         try {
             committed.get(Math.max(1L, timeoutMillis), TimeUnit.MILLISECONDS);
         } catch (InterruptedException interrupted) {
@@ -1130,6 +1139,8 @@ public final class ServerCubeWorld extends CubeWorld {
             if (cause instanceof RuntimeException runtime) throw runtime;
             if (cause instanceof Error error) throw error;
             throw new PregenerationRejectedException("Server thread pregeneration commit failed", cause);
+        } finally {
+            if (waits != null) waits.remove(committed);
         }
     }
 
@@ -1157,24 +1168,24 @@ public final class ServerCubeWorld extends CubeWorld {
      * serves them (as they do when it stops scheduling), and a wait that begins later fails at once.
      */
     static final class PregenerateWaits {
-        private final Set<CompletableFuture<LongArrayList>> waiting = ConcurrentHashMap.newKeySet();
+        private final Set<CompletableFuture<?>> waiting = ConcurrentHashMap.newKeySet();
         private volatile boolean stopped;
 
-        void add(CompletableFuture<LongArrayList> wait) {
+        void add(CompletableFuture<?> wait) {
             waiting.add(wait);
             if (stopped) fail(wait);
         }
 
-        void remove(CompletableFuture<LongArrayList> wait) { waiting.remove(wait); }
+        void remove(CompletableFuture<?> wait) { waiting.remove(wait); }
 
         void stop() {
             stopped = true;
-            for (CompletableFuture<LongArrayList> wait : waiting) fail(wait);
+            for (CompletableFuture<?> wait : waiting) fail(wait);
         }
 
         int size() { return waiting.size(); }
 
-        private static void fail(CompletableFuture<LongArrayList> wait) {
+        private static void fail(CompletableFuture<?> wait) {
             wait.completeExceptionally(new PregenerationRejectedException("The server is stopping"));
         }
     }
@@ -2341,9 +2352,12 @@ public final class ServerCubeWorld extends CubeWorld {
         private final int maxRetries;
         /** Which failures are missing data, worth reading again (the generator's {@link CubeGenerator#missingData}). */
         private final Predicate<Throwable> transientFailure;
-        /** First wait before a column the primer gave up on is read again; doubles on each failure up to {@link #MAX_BACKOFF_NANOS}. */
+        /**
+         * First wait before a column the primer gave up on is read again; doubles on each failure up to {@link #MAX_BACKOFF_NANOS}.
+         * The cap is short because a fully saved column never calls {@link #recordKnown}, so its real tops wait this long once the data is back.
+         */
         static final long FIRST_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(1);
-        static final long MAX_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(60);
+        static final long MAX_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(15);
         /** A column's last failure, and when it may be read again (nanoseconds on {@link #clock}). */
         private record Failed(long retryAt, long delay, Throwable failure) {}
         private final ConcurrentHashMap<Long, Failed> failed = new ConcurrentHashMap<>();
@@ -2382,6 +2396,9 @@ public final class ServerCubeWorld extends CubeWorld {
 
         CompletableFuture<int[]> prime(int cubeX, int cubeZ) {
             long column = CubeKey.column(cubeX, cubeZ);
+            // A column already read well is answered with its tops, whatever a stale failure says.
+            CompletableFuture<int[]> had = primed.get(column);
+            if (had != null && had.isDone() && !had.isCompletedExceptionally() && !had.isCancelled()) return had;
             Failed lately = failed.get(column);
             if (lately != null && clock.getAsLong() - lately.retryAt < 0) return CompletableFuture.failedFuture(lately.failure);
             CompletableFuture<int[]> mine = new CompletableFuture<>(), reading = primed.putIfAbsent(column, mine);
@@ -2414,8 +2431,9 @@ public final class ServerCubeWorld extends CubeWorld {
                             attempt(cubeX, cubeZ, column, into, tries + 1);
                             return;
                         }
-                        primed.remove(column, into);
+                        // Recorded before the entry leaves, so a prime() in between finds the backoff, not a fresh read.
                         giveUp(column, failure);
+                        primed.remove(column, into);
                         into.completeExceptionally(failure);
                     } catch (Error error) {
                         primed.remove(column, into);
