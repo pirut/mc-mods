@@ -31,7 +31,7 @@ final class ZoomMemory {
     /** Gives back a reservation made earlier, whether or not it was used. */
     void release(long bytes) { reserved = Math.max(0, reserved - bytes); }
 
-    /** Counts meshes now held: they may pass the budget only by what the reservation they came from already counted. */
+    /** Counts meshes now held: callers enforce the budget before holding. */
     void hold(long bytes) { used += bytes; }
 
     /** Meshes let go. */

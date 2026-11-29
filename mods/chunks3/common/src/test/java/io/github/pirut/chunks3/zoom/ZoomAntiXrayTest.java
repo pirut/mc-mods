@@ -47,10 +47,18 @@ class ZoomAntiXrayTest {
         }
     }
 
-    @Test void outsideTheBoxCountsAsSolid() {
-        Grid grid = new Grid(1, 1, 1, "diamond_ore");
-        assertEquals(1, filter(grid));
-        assertEquals("stone", grid.get(0, 0, 0));
+    @Test void bottomAndLateralEdgesOccludeWhileTopEdgeIsExposed() {
+        // 1x2x1 column: y=0 has bottom and all four lateral edges outside (occluding) and stone at y=1 -> hidden.
+        // y=1 has open sky above (ny >= height) -> exposed, even with lateral edges outside and stone below.
+        Grid bottom = new Grid(1, 2, 1, "stone");
+        bottom.set(0, 0, 0, "diamond_ore");
+        assertEquals(1, filter(bottom));
+        assertEquals("stone", bottom.get(0, 0, 0), "bottom and lateral edges occlude");
+
+        Grid roof = new Grid(1, 2, 1, "stone");
+        roof.set(0, 1, 0, "diamond_ore");
+        assertEquals(0, filter(roof));
+        assertEquals("diamond_ore", roof.get(0, 1, 0), "top edge opens to the sky");
     }
 
     @Test void choicesAreMadeFromTheBlocksAsTheyWere() {
@@ -75,7 +83,8 @@ class ZoomAntiXrayTest {
             int[][] sides = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
             for (int[] s : sides) {
                 int nx = x + s[0], ny = y + s[1], nz = z + s[2];
-                if (nx < 0 || ny < 0 || nz < 0 || nx >= 16 || ny >= 16 || nz >= 16) continue;
+                if (ny >= 16) { exposed = true; break; }
+                if (nx < 0 || ny < 0 || nz < 0 || nx >= 16 || nz >= 16) continue;
                 if (SEE_THROUGH.contains(before[(ny * 16 + nz) * 16 + nx])) exposed = true;
             }
             assertEquals(true, exposed, "an ore left at " + x + "," + y + "," + z + " must be exposed");

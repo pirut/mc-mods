@@ -16,6 +16,7 @@ import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
@@ -57,6 +58,8 @@ public final class ZoomSource {
         /** A cube as the generator makes it, adopted nowhere. */
         LevelChunkSection generate(int x, int y, int z);
         int skyTop(int x, int z);
+        /** The biome at a surface block without generating its cube, or null if unknown. */
+        @Nullable default Holder<Biome> biome(int x, int y, int z) { return null; }
         /** Server thread. A loaded cube, or null. */
         @Nullable Cube live(long key);
         /** Server thread. A column's known sky tops, or null. */
@@ -76,6 +79,7 @@ public final class ZoomSource {
             @Override public LevelChunkSection decode(CompoundTag tag) { return world.codec().read(tag).section(); }
             @Override public LevelChunkSection generate(int x, int y, int z) { return generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras()); }
             @Override public int skyTop(int x, int z) { return generator.skyTopY(x, z); }
+            @Nullable @Override public Holder<Biome> biome(int x, int y, int z) { return generator.biome(x, y, z); }
             @Nullable @Override public Cube live(long key) { return world.cubes.get(key); }
             @Nullable @Override public int[] liveTops(int cx, int cz) { return world.columnTops(cx, cz); }
             @Override public void onServerThread(Runnable task) { world.serverLevel().getServer().execute(task); }
@@ -116,22 +120,38 @@ public final class ZoomSource {
         return ZoomTileData.empty(cx, cz, 0, -1, pending ? ZoomTileData.Status.PENDING : ZoomTileData.Status.FAILED, System.nanoTime() - start);
     }
 
-    /** Worker. The generator's range for the tile, raised for edited cubes saved above it; null when it passes the cap. */
+    /** Whether a biome grows trees tall enough to need a second canopy cube when the cap allows. */
+    static boolean tallCanopy(@Nullable Holder<Biome> biome) {
+        return biome != null && (biome.is(BiomeTags.IS_FOREST) || biome.is(BiomeTags.IS_JUNGLE) || biome.is(BiomeTags.IS_TAIGA));
+    }
+
+    /** Worker. The generator's range for the tile, raised for tall-tree biomes (within cap) and edited cubes saved above it; null when it passes the cap. */
     @Nullable private static int[] range(World world, int cx, int cz, int cap) throws java.io.IOException {
         int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
+        boolean tallTrees = false;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
-            low = Math.min(low, world.lowestTop(cx + dx, cz + dz));
-            high = Math.max(high, world.highestTop(cx + dx, cz + dz));
+            int x = cx + dx, z = cz + dz;
+            int colLow = world.lowestTop(x, z), colHigh = world.highestTop(x, z);
+            low = Math.min(low, colLow);
+            high = Math.max(high, colHigh);
+            if (!tallTrees && tallCanopy(world.biome((x << 4) + 8, colHigh, (z << 4) + 8))) tallTrees = true;
         }
         int[] range = ZoomTiles.range(low, high);
         if (ZoomTiles.tooTall(range, cap)) return null;
+        if (tallTrees) {
+            int[] taller = ZoomTiles.raise(range, range[1] + 1);
+            if (!ZoomTiles.tooTall(taller, cap)) range = taller;
+        }
         LongList saved = world.savedIn(cx - 1, cx + 1, cz - 1, cz + 1);
         for (int i = 0; i < saved.size(); i++) {
             long key = saved.getLong(i);
             if (CubeKey.y(key) <= range[1]) continue;
             CompoundTag tag = world.read(key);
             if (tag == null || tag.getBoolean(CubeCodec.UNTOUCHED)) continue;
-            if (world.decode(tag).hasOnlyAir()) continue;
+            LevelChunkSection decoded;
+            try { decoded = world.decode(tag); }
+            catch (RuntimeException unreadable) { continue; }
+            if (decoded.hasOnlyAir()) continue;
             range = ZoomTiles.raise(range, CubeKey.y(key));
             if (ZoomTiles.tooTall(range, cap)) return null;
         }
@@ -162,7 +182,7 @@ public final class ZoomSource {
                 if (cube == null) continue;
                 int i = ZoomTileData.index(range[0], y, dx, dz);
                 states[i] = cube.section.getStates().copy();
-                biomes[i] = cube.section.getBiomes().recreate();
+                biomes[i] = copyBiomes(cube.section.getBiomes());
             }
             for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
                 int[] known = world.liveTops(cx + dx, cz + dz);
@@ -244,6 +264,19 @@ public final class ZoomSource {
                 PalettedContainer<BlockState> cube = states[ZoomTileData.index(range[0], range[0] + (y >> 4), (x >> 4) - 1, (z >> 4) - 1)];
                 if (cube != null) cube.getAndSetUnchecked(x & 15, y & 15, z & 15, value);
             }
-        }, BlockState::canOcclude, state -> !state.isAir(), y -> (range[0] << 4) + y < 0 ? DEEPSLATE : STONE);
+        }, ZoomSource::occludes, state -> !state.isAir(), y -> (range[0] << 4) + y < 0 ? DEEPSLATE : STONE);
     }
+
+    /** Copies a live section's biome container without flattening multi-biome palettes. */
+    private static PalettedContainerRO<Holder<Biome>> copyBiomes(PalettedContainerRO<Holder<Biome>> biomes) {
+        if (biomes instanceof PalettedContainer<Holder<Biome>> container) return container.copy();
+        PalettedContainer<Holder<Biome>> copy = biomes.recreate();
+        for (int y = 0; y < 4; y++) for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) {
+            copy.getAndSetUnchecked(x, y, z, biomes.get(x, y, z));
+        }
+        return copy;
+    }
+
+    /** Full-cube occlusion only: slabs, stairs, fences and fence gates leave blocks beside or under them visible. */
+    static boolean occludes(BlockState state) { return state.isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO); }
 }

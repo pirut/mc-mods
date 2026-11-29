@@ -22,10 +22,15 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.Bootstrap;
+import java.util.List;
+import net.minecraft.core.Holder;
+import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -42,6 +47,11 @@ class ZoomSourceTest {
         MappedRegistry<Biome> registry = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
         VanillaRegistries.createLookup().lookupOrThrow(Registries.BIOME).listElements()
                 .forEach(h -> registry.register(h.key(), h.value(), RegistrationInfo.BUILT_IN));
+        registry.bindTags(Map.of(
+                BiomeTags.IS_FOREST, List.of(registry.getHolderOrThrow(Biomes.FOREST)),
+                BiomeTags.IS_JUNGLE, List.of(registry.getHolderOrThrow(Biomes.JUNGLE)),
+                BiomeTags.IS_TAIGA, List.of(registry.getHolderOrThrow(Biomes.TAIGA))
+        ));
         biomes = registry.freeze();
     }
 
@@ -61,6 +71,8 @@ class ZoomSourceTest {
         final Map<Long, LevelChunkSection> savedSections = new HashMap<>();
         int generated;
         @Nullable RuntimeException failure;
+        @Nullable Holder<Biome> surfaceBiome;
+        final Map<Long, RuntimeException> corruptSaved = new HashMap<>();
 
         void save(int x, int y, int z, LevelChunkSection section, boolean untouched) {
             long key = CubeKey.pack(x, y, z);
@@ -82,7 +94,10 @@ class ZoomSourceTest {
         }
         @Nullable @Override public CompoundTag read(long key) { return saved.get(key); }
         @Override public LevelChunkSection decode(CompoundTag tag) {
-            LevelChunkSection section = savedSections.get(tag.getLong("key"));
+            long key = tag.getLong("key");
+            RuntimeException corrupt = corruptSaved.get(key);
+            if (corrupt != null) throw corrupt;
+            LevelChunkSection section = savedSections.get(key);
             return new LevelChunkSection(section.getStates().copy(), section.getBiomes());
         }
         @Override public LevelChunkSection generate(int x, int y, int z) {
@@ -91,6 +106,7 @@ class ZoomSourceTest {
             return marked(GENERATED);
         }
         @Override public int skyTop(int x, int z) { return 70; }
+        @Nullable @Override public Holder<Biome> biome(int x, int y, int z) { return surfaceBiome; }
         @Nullable @Override public Cube live(long key) { return live.get(key); }
         @Nullable @Override public int[] liveTops(int cx, int cz) { return null; }
         @Override public void onServerThread(Runnable task) { task.run(); }
@@ -187,5 +203,92 @@ class ZoomSourceTest {
         int[] east = data.tops()[1 * 3 + 2];
         assertEquals(79, east[5 << 4 | 5]);
         assertEquals(70, east[3 << 4 | 3]);
+    }
+
+    @Test void slabsStairsFencesAndRoofBlocksKeepExposedBlocksVisible() throws Exception {
+        Fake world = new Fake();
+        // Fill cubes 4 and 5 (the whole tile range) with stone; place real partial blocks beside/over ores and a roof at localY 15.
+        LevelChunkSection lower = new LevelChunkSection(biomes);
+        LevelChunkSection upper = new LevelChunkSection(biomes);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            lower.setBlockState(x, y, z, Blocks.STONE.defaultBlockState());
+            upper.setBlockState(x, y, z, Blocks.STONE.defaultBlockState());
+        }
+        // Beside/under real non-full-cube blocks that still return canOcclude() == true:
+        lower.setBlockState(2, 8, 2, Blocks.DIAMOND_ORE.defaultBlockState());
+        lower.setBlockState(2, 9, 2, Blocks.OAK_SLAB.defaultBlockState());
+        lower.setBlockState(4, 8, 2, Blocks.DIAMOND_ORE.defaultBlockState());
+        lower.setBlockState(4, 9, 2, Blocks.OAK_STAIRS.defaultBlockState());
+        lower.setBlockState(6, 8, 2, Blocks.DIAMOND_ORE.defaultBlockState());
+        lower.setBlockState(6, 9, 2, Blocks.OAK_FENCE.defaultBlockState());
+        lower.setBlockState(8, 8, 2, Blocks.DIAMOND_ORE.defaultBlockState());
+        lower.setBlockState(8, 9, 2, Blocks.OAK_FENCE_GATE.defaultBlockState());
+        // Truly sealed ore in stone:
+        lower.setBlockState(10, 8, 2, Blocks.DIAMOND_ORE.defaultBlockState());
+        // Roof block at localY 15 of the top cube (cube 5):
+        upper.setBlockState(5, 15, 5, Blocks.DIAMOND_ORE.defaultBlockState());
+        world.live.put(CubeKey.pack(0, 4, 0), new Cube(0, 4, 0, lower));
+        world.live.put(CubeKey.pack(0, 5, 0), new Cube(0, 5, 0, upper));
+
+        ZoomTileData data = tile(world, 12);
+        var lowCube = data.states()[ZoomTileData.index(4, 4, 0, 0)];
+        var highCube = data.states()[ZoomTileData.index(4, 5, 0, 0)];
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), lowCube.get(2, 8, 2), "under a slab");
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), lowCube.get(4, 8, 2), "under stairs");
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), lowCube.get(6, 8, 2), "under a fence");
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), lowCube.get(8, 8, 2), "under a fence gate");
+        assertEquals(Blocks.STONE.defaultBlockState(), lowCube.get(10, 8, 2), "sealed in full stone");
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), highCube.get(5, 15, 5), "roof at localY 15 opens to sky");
+    }
+
+    @Test void liveBiomesAreCopiedWithoutFlattening() throws Exception {
+        Fake world = new Fake();
+        Holder<Biome> plains = biomes.getHolderOrThrow(Biomes.PLAINS);
+        Holder<Biome> desert = biomes.getHolderOrThrow(Biomes.DESERT);
+        PalettedContainer<Holder<Biome>> biomeContainer = new PalettedContainer<>(biomes.asHolderIdMap(), plains, PalettedContainer.Strategy.SECTION_BIOMES);
+        biomeContainer.set(2, 1, 3, desert);
+        LevelChunkSection section = new LevelChunkSection(marked(LIVE).getStates().copy(), biomeContainer);
+        Cube live = new Cube(0, 4, 0, section);
+        world.live.put(live.key, live);
+
+        ZoomTileData data = tile(world, 12);
+        var copied = data.biomes()[ZoomTileData.index(4, 4, 0, 0)];
+        assertEquals(plains, copied.get(0, 0, 0));
+        assertEquals(desert, copied.get(2, 1, 3), "second biome preserved");
+        // Mutating the live cube afterwards must not alter the snapshot.
+        biomeContainer.set(2, 1, 3, plains);
+        assertEquals(desert, copied.get(2, 1, 3), "snapshot is an independent copy");
+    }
+
+    @Test void corruptSavedTagsAboveAndInsideRangeAreSkipped() throws Exception {
+        Fake world = new Fake();
+        world.save(0, 9, 0, marked(SAVED), false);
+        world.corruptSaved.put(CubeKey.pack(0, 9, 0), new IllegalArgumentException("corrupt above"));
+        world.save(1, 4, 0, marked(SAVED), false);
+        world.corruptSaved.put(CubeKey.pack(1, 4, 0), new IllegalArgumentException("corrupt inside"));
+
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, data.status());
+        assertEquals(5, data.maxY(), "corrupt tag above did not raise range");
+        assertEquals(GENERATED, marker(data, 4, 1, 0), "corrupt tag inside fell back to generator");
+    }
+
+    @Test void forestAndJungleBiomesGetTwoCanopyCubesWhenCapAllows() throws Exception {
+        Fake plainsWorld = new Fake();
+        plainsWorld.surfaceBiome = biomes.getHolderOrThrow(Biomes.PLAINS);
+        assertEquals(5, tile(plainsWorld, 12).maxY(), "plains: 1 canopy cube");
+
+        Fake forestWorld = new Fake();
+        forestWorld.surfaceBiome = biomes.getHolderOrThrow(Biomes.FOREST);
+        assertEquals(6, tile(forestWorld, 12).maxY(), "forest: 2 canopy cubes");
+        assertEquals(5, tile(forestWorld, 2).maxY(), "tight cap keeps tile READY at 1 canopy cube");
+
+        Fake jungleWorld = new Fake();
+        jungleWorld.surfaceBiome = biomes.getHolderOrThrow(Biomes.JUNGLE);
+        assertEquals(6, tile(jungleWorld, 12).maxY(), "jungle: 2 canopy cubes");
+
+        Fake taigaWorld = new Fake();
+        taigaWorld.surfaceBiome = biomes.getHolderOrThrow(Biomes.TAIGA);
+        assertEquals(6, tile(taigaWorld, 12).maxY(), "taiga: 2 canopy cubes");
     }
 }

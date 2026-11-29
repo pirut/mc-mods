@@ -17,7 +17,8 @@ import javax.annotation.Nullable;
  * with its cubes, so it is never half there. A tile the aim leaves is no longer drawn but is kept, so zooming out and
  * back draws it at once; unwanted tiles go, longest unwanted first, only when a new one needs their memory. A tile
  * being made counts as in flight until its last mesh is in and is never asked for twice; each ask has its own revision,
- * so a result for an ask since replaced or dropped is thrown away.
+ * so a result for an ask since replaced or dropped is thrown away. Wanted tiles are bounded to {@code maxWanted}
+ * ({@link ZoomMask#MAX}), so the drawn set and the shader mask always cover the exact same tiles.
  */
 final class ZoomTileStore<M> {
     interface Freer<M> { void free(M mesh); }
@@ -68,7 +69,7 @@ final class ZoomTileStore<M> {
     private final List<Tile<M>> wantedOrder = new ArrayList<>();
     private final ZoomMemory memory;
     private final Freer<M> freer;
-    private final int inFlightCap;
+    private final int inFlightCap, maxWanted;
     private final long sectionBytes, meshBytes, cap;
     private long revisions;
     private int inFlight;
@@ -78,26 +79,31 @@ final class ZoomTileStore<M> {
      * cubes it is meshed from and {@code meshBytes} for its mesh until that is in.
      */
     ZoomTileStore(ZoomMemory memory, Freer<M> freer, int inFlightCap, int cap, long sectionBytes, long meshBytes) {
+        this(memory, freer, inFlightCap, cap, sectionBytes, meshBytes, ZoomMask.MAX);
+    }
+
+    ZoomTileStore(ZoomMemory memory, Freer<M> freer, int inFlightCap, int cap, long sectionBytes, long meshBytes, int maxWanted) {
         this.memory = memory;
         this.freer = freer;
         this.inFlightCap = inFlightCap;
         this.cap = cap;
         this.sectionBytes = sectionBytes;
         this.meshBytes = meshBytes;
+        this.maxWanted = maxWanted;
     }
 
     /** What a tile of {@code cubes} cubes reserves while it is made. */
     long estimate(long cubes) { return cubes * (9 * sectionBytes + meshBytes); }
 
     /**
-     * Sets the tiles wanted now, nearest first, and returns those to ask for: wanted ones neither drawn, nor being made,
-     * nor waiting to be asked again, while fewer than the cap are in flight and the memory has room (made, if need be,
-     * by letting unwanted tiles go).
+     * Sets the tiles wanted now, nearest first (capped at {@link #maxWanted}), and returns those to ask for: wanted
+     * ones neither drawn, nor being made, nor waiting to be asked again, while fewer than the cap are in flight and the
+     * memory has room (made, if need be, by letting unwanted tiles go).
      */
     List<Ask> want(LongList wanted, long now) {
         for (Tile<M> tile : wantedOrder) tile.wanted = false;
         wantedOrder.clear();
-        for (int i = 0; i < wanted.size(); i++) {
+        for (int i = 0; i < wanted.size() && wantedOrder.size() < maxWanted; i++) {
             long column = wanted.getLong(i);
             Tile<M> tile = tiles.computeIfAbsent(column, Tile::new);
             if (tile.wanted) continue;
@@ -155,23 +161,68 @@ final class ZoomTileStore<M> {
     }
 
     /**
+     * Cancels a build still standing that failed to mesh, failed to upload, or would pass the memory budget: frees any
+     * partial meshes, releases its reservation, keeps any earlier live version untouched, and backs off before retrying.
+     */
+    void fail(long column, long revision, long now) {
+        Tile<M> tile = tiles.get(column);
+        Build<M> build = tile == null ? null : tile.building;
+        if (build == null || build.revision != revision) return;
+        cancel(tile);
+        tile.outcome = ZoomTileData.Status.FAILED;
+        tile.retryAt = now + FAILED_RETRY;
+    }
+
+    /**
+     * Checks before GPU upload that {@code (column, revision, cubeY)} still stands and that its real {@code bytes} fit
+     * in the memory budget (evicting unwanted tiles if needed). If the bytes would pass the budget, cancels the build
+     * so the tile stays LOD (or keeps its earlier making) and returns false.
+     */
+    boolean admit(long column, long revision, int cubeY, long bytes, long now) {
+        Tile<M> tile = tiles.get(column);
+        if (!accepts(tile, revision, cubeY)) return false;
+        long extra = Math.max(0, bytes - cubeReserve(tile.building));
+        if (extra > 0) {
+            if (!memory.fits(extra)) evictUnwanted(extra);
+            if (!memory.fits(extra)) {
+                fail(column, revision, now);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * One cube's mesh is in. True when it was the tile's last, which then draws (its earlier making, if any, freed).
-     * A mesh for an ask no longer standing is freed here, and false returned.
+     * A mesh for an ask no longer standing, or that would pass the memory budget, is freed here, and false returned.
      */
     boolean meshed(long column, long revision, int cubeY, M mesh, long bytes, long now) {
         Tile<M> tile = tiles.get(column);
-        Build<M> build = tile == null ? null : tile.building;
-        if (build == null || build.revision != revision || !build.sourced || cubeY < build.minY || cubeY > build.maxY
-                || build.meshes.get(cubeY - build.minY) != null) {
+        if (!accepts(tile, revision, cubeY)) {
             freer.free(mesh);
             return false;
         }
+        Build<M> build = tile.building;
+        long reserve = cubeReserve(build);
+        long extra = Math.max(0, bytes - reserve);
+        if (extra > 0) {
+            if (!memory.fits(extra)) evictUnwanted(extra);
+            if (!memory.fits(extra)) {
+                freer.free(mesh);
+                fail(column, revision, now);
+                return false;
+            }
+        }
+        memory.release(reserve);
+        build.reserved -= reserve;
         build.meshes.set(cubeY - build.minY, mesh);
         build.bytes += bytes;
         memory.hold(bytes);
         if (--build.left > 0) return false;
-        memory.release(build.reserved);
-        build.reserved = 0;
+        if (build.reserved > 0) {
+            memory.release(build.reserved);
+            build.reserved = 0;
+        }
         if (tile.live != null) free(tile.live);
         build.doneAt = now;
         tile.live = build;
@@ -179,6 +230,30 @@ final class ZoomTileStore<M> {
         tile.stale = false;
         inFlight--;
         return true;
+    }
+
+    private boolean accepts(@Nullable Tile<M> tile, long revision, int cubeY) {
+        Build<M> build = tile == null ? null : tile.building;
+        return build != null && build.revision == revision && build.sourced
+                && cubeY >= build.minY && cubeY <= build.maxY
+                && build.meshes.get(cubeY - build.minY) == null;
+    }
+
+    /** Portion of {@code build.reserved} traded in when one cube's real mesh bytes arrive (all of it on the last cube). */
+    private long cubeReserve(Build<M> build) {
+        return build.left <= 1 ? build.reserved : Math.min(build.reserved, meshBytes);
+    }
+
+    /** Whether every wanted tile not skipped as too tall is drawn (and at least one draws). */
+    boolean wholeReady() {
+        if (wantedOrder.isEmpty()) return false;
+        int active = 0, tall = 0;
+        for (Tile<M> tile : wantedOrder) {
+            if (tile.live != null) active++;
+            else if (tile.outcome == ZoomTileData.Status.TALL) tall++;
+        }
+        int target = wantedOrder.size() - tall;
+        return target > 0 && active == target;
     }
 
     /** Has a drawn tile made again, as its blocks may have changed; it draws as it was until the new making is in. */
@@ -198,7 +273,7 @@ final class ZoomTileStore<M> {
         return tile != null && tile.building != null && tile.building.revision == revision;
     }
 
-    /** The tiles drawn now: wanted and wholly made, nearest first. */
+    /** The tiles drawn now: wanted and wholly made, nearest first (at most {@link #maxWanted}). */
     List<Tile<M>> active() {
         List<Tile<M>> out = new ArrayList<>();
         for (Tile<M> tile : wantedOrder) if (tile.live != null) out.add(tile);

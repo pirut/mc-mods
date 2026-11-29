@@ -456,7 +456,7 @@ final class FarGpu {
                 GL20C.glUniformMatrix4fv(program.location("earth_GameProjection"), false, gameProjection.get(matrix));
                 GL20C.glUniformMatrix4fv(program.location("earth_FarInverse"), false, farInverse.get(matrix));
                 GL20C.glUniform1f(program.location("earth_GameSteps"), gameSteps);
-                if (ZoomPatch.ENABLED) {
+                if (ZoomCubes.ENABLED) {
                     ZoomMask mask = patchMask;
                     int count = mask == null ? 0 : mask.count();
                     GL20C.glUniform1i(program.location("earth_PatchCount"), count);
@@ -1090,7 +1090,7 @@ final class FarGpu {
             preciseFailed = new boolean[3];
         }
         if (precise[fade] == null && !preciseFailed[fade]) {
-            String header = version + FarShaders.PRECISE_DEPTH + (ZoomPatch.ENABLED ? FarShaders.PATCH_MASK : "") + FarShaders.fade(fade);
+            String header = version + FarShaders.PRECISE_DEPTH + (ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "") + FarShaders.fade(fade);
             try { precise[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain in its own depth"); }
             catch (IllegalStateException failure) {
                 preciseFailed[fade] = true;

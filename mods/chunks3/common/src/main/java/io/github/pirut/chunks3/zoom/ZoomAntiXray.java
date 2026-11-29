@@ -27,7 +27,8 @@ public final class ZoomAntiXray {
 
     /**
      * Replaces every block of the box that all six neighbours occlude, and that {@code hidable} allows, with
-     * {@code neutral} for its box Y; returns how many were replaced.
+     * {@code neutral} for its box Y; returns how many were replaced. Above the top of the box ({@code ny >= height})
+     * counts as open sky (exposed), while the bottom and lateral edges count as occluding.
      */
     public static <T> int filter(Box<T> box, Predicate<T> occludes, Predicate<T> hidable, IntFunction<T> neutral) {
         int w = box.width(), h = box.height(), d = box.depth();
@@ -39,7 +40,8 @@ public final class ZoomAntiXray {
             boolean enclosed = true;
             for (int[] side : SIDES) {
                 int nx = x + side[0], ny = y + side[1], nz = z + side[2];
-                if (nx < 0 || ny < 0 || nz < 0 || nx >= w || ny >= h || nz >= d) continue;
+                if (ny >= h) { enclosed = false; break; }
+                if (nx < 0 || ny < 0 || nz < 0 || nx >= w || nz >= d) continue;
                 T near = box.get(nx, ny, nz);
                 if (near != null && !occludes.test(near)) { enclosed = false; break; }
             }

@@ -156,4 +156,110 @@ class ZoomTileStoreTest {
         assertEquals(0, store.inFlight());
         assertEquals(3, freed.size());
     }
+
+    @Test void aFailedMeshCancelsBuildKeepsPreviousOrLodAndRetriesLater() {
+        ZoomMemory memory = new ZoomMemory(1 << 20);
+        ZoomTileStore<String> store = new ZoomTileStore<>(memory, freed::add, 4, 12, SECTION, MESH);
+        // First build fails mid-way after cube 4 uploaded: tile stays LOD, cube 4 freed, reservation released.
+        ZoomTileStore.Ask first = store.want(tiles(1), 0).get(0);
+        assertTrue(store.sourced(first.column(), first.revision(), ZoomTileData.Status.READY, 4, 5, false, 0));
+        assertFalse(store.meshed(first.column(), first.revision(), 4, "partial 4", 50, 0));
+        store.fail(first.column(), first.revision(), 1);
+        assertTrue(store.active().isEmpty(), "stays LOD, no hole");
+        assertEquals(0, store.inFlight());
+        assertEquals(0, memory.used());
+        assertEquals(0, memory.reserved());
+        assertEquals(List.of("partial 4"), freed);
+        assertTrue(store.want(tiles(1), 2).isEmpty(), "backs off before retry");
+
+        // After retry delay, it succeeds; then a refresh fails and keeps the previous live version drawn.
+        ZoomTileStore.Ask retry = store.want(tiles(1), 1 + ZoomTileStore.FAILED_RETRY).get(0);
+        make(store, retry, 1 + ZoomTileStore.FAILED_RETRY);
+        assertEquals(1, store.active().size());
+        freed.clear();
+        store.refresh(CubeKey.column(1, 0));
+        ZoomTileStore.Ask refresh = store.want(tiles(1), 500).get(0);
+        assertTrue(store.sourced(refresh.column(), refresh.revision(), ZoomTileData.Status.READY, 4, 5, false, 500));
+        assertFalse(store.meshed(refresh.column(), refresh.revision(), 4, "refresh 4", 50, 500));
+        store.fail(refresh.column(), refresh.revision(), 501);
+        assertEquals(1, store.active().size(), "previous live version kept");
+        assertEquals("mesh 4", store.active().get(0).live.meshes.get(0));
+        assertEquals(List.of("refresh 4"), freed);
+        assertEquals(0, store.inFlight());
+        assertEquals(0, memory.reserved());
+    }
+
+    @Test void actualMeshBytesCannotExceedTheMemoryBudget() {
+        // Budget 420; estimate(2) = 380, estimate(1) = 190.
+        ZoomMemory memory = new ZoomMemory(420);
+        ZoomTileStore<String> store = new ZoomTileStore<>(memory, freed::add, 4, 2, SECTION, MESH);
+        ZoomTileStore.Ask ask = store.want(tiles(1), 0).get(0);
+        assertTrue(store.sourced(ask.column(), ask.revision(), ZoomTileData.Status.READY, 4, 5, false, 0));
+        // Cube 4 fits (200 bytes: trades 100 mesh reserve, +100 extra -> 480 > 420 -> rejected!).
+        assertFalse(store.admit(ask.column(), ask.revision(), 4, 200, 0), "rejected before upload");
+        assertEquals(0, store.inFlight());
+        assertEquals(0, memory.used());
+        assertEquals(0, memory.reserved());
+        assertTrue(store.active().isEmpty(), "stays LOD");
+
+        // Direct meshed() call also enforces budget and frees partial cubes.
+        ZoomTileStore.Ask again = store.want(tiles(1), ZoomTileStore.FAILED_RETRY).get(0);
+        assertTrue(store.sourced(again.column(), again.revision(), ZoomTileData.Status.READY, 4, 5, false, ZoomTileStore.FAILED_RETRY));
+        assertFalse(store.meshed(again.column(), again.revision(), 4, "ok 4", 100, ZoomTileStore.FAILED_RETRY));
+        assertFalse(store.meshed(again.column(), again.revision(), 5, "huge 5", 350, ZoomTileStore.FAILED_RETRY), "100 + 350 = 450 > 420");
+        assertTrue(store.active().isEmpty());
+        assertTrue(freed.containsAll(List.of("ok 4", "huge 5")));
+        assertEquals(0, memory.used());
+        assertEquals(0, memory.reserved());
+        assertEquals(0, store.inFlight());
+    }
+
+    @Test void oversizedCubeEvictsUnwantedTilesToFitWithinBudget() {
+        ZoomMemory memory = new ZoomMemory(500);
+        ZoomTileStore<String> store = new ZoomTileStore<>(memory, freed::add, 4, 1, SECTION, MESH);
+        ZoomTileStore.Ask a = store.want(tiles(1), 0).get(0);
+        assertTrue(store.sourced(a.column(), a.revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+        assertTrue(store.meshed(a.column(), a.revision(), 4, "a", 250, 0));
+        // Tile 1 is now unwanted; tile 2 reserves 190 (250 + 190 = 440 <= 500), then needs 300 real bytes -> evicts tile 1.
+        ZoomTileStore.Ask b = store.want(tiles(2), 1).get(0);
+        assertTrue(store.sourced(b.column(), b.revision(), ZoomTileData.Status.READY, 4, 4, false, 1));
+        assertTrue(store.admit(b.column(), b.revision(), 4, 300, 1));
+        assertTrue(store.meshed(b.column(), b.revision(), 4, "b", 300, 1));
+        assertEquals(List.of("a"), freed);
+        assertEquals(300, memory.used());
+        assertEquals(0, memory.reserved());
+        assertTrue(memory.used() + memory.reserved() <= memory.budget());
+    }
+
+    @Test void wantedAndActiveSetsNeverExceedMaxWanted() {
+        ZoomTileStore<String> store = new ZoomTileStore<>(new ZoomMemory(1 << 20), freed::add, 100, 1, SECTION, MESH, ZoomMask.MAX);
+        LongArrayList many = new LongArrayList();
+        for (int i = 0; i < 100; i++) many.add(CubeKey.column(i, 0));
+        List<ZoomTileStore.Ask> asks = store.want(many, 0);
+        assertEquals(ZoomMask.MAX, store.wanted().size());
+        assertEquals(ZoomMask.MAX, asks.size());
+        for (ZoomTileStore.Ask ask : asks) {
+            assertTrue(store.sourced(ask.column(), ask.revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+            assertTrue(store.meshed(ask.column(), ask.revision(), 4, "m", 10, 0));
+        }
+        assertEquals(ZoomMask.MAX, store.active().size());
+    }
+
+    @Test void wholeReadyCountsWantedMinusTall() {
+        ZoomTileStore<String> store = store(1 << 20, 4, 12);
+        assertFalse(store.wholeReady(), "empty");
+        List<ZoomTileStore.Ask> asks = store.want(tiles(1, 2, 3), 0);
+        make(store, asks.get(0), 0);
+        assertFalse(store.wholeReady(), "two still building");
+        // Tile 2 is TALL, tile 3 still building: not ready yet.
+        assertFalse(store.sourced(asks.get(1).column(), asks.get(1).revision(), ZoomTileData.Status.TALL, 0, -1, false, 0));
+        assertFalse(store.wholeReady());
+        // Tile 3 finishes -> 2 active + 1 TALL == 3 wanted -> ready!
+        make(store, asks.get(2), 0);
+        assertTrue(store.wholeReady());
+        // All-TALL patch is never "whole ready".
+        List<ZoomTileStore.Ask> onlyTall = store.want(tiles(10), 1);
+        assertFalse(store.sourced(onlyTall.get(0).column(), onlyTall.get(0).revision(), ZoomTileData.Status.TALL, 0, -1, false, 1));
+        assertFalse(store.wholeReady());
+    }
 }

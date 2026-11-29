@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.RenderType;
@@ -45,40 +46,59 @@ import org.lwjgl.opengl.GL30C;
 import org.lwjgl.system.MemoryStack;
 
 /**
- * Zoom cubes, a spike behind {@code -Dchunks3.zoom.cubes=true}: zoomed in on far ground, a bounded patch round where
- * the look meets it is drawn in the real blocks rather than far terrain, so it ends wholly sharp. Singleplayer only:
- * the blocks are read-only snapshots from the game's own server ({@link ZoomSource}). Off by default; with it off
- * nothing here is made and far terrain draws exactly as before.
+ * Zoom cubes, a spike behind {@code -Dchunks3.zoom.cubes=true} (see {@link ZoomCubes#ENABLED}): zoomed in on far
+ * ground, a bounded patch round where the look meets it is drawn in the real blocks rather than far terrain, so it ends
+ * wholly sharp. Singleplayer only: the blocks are read-only snapshots from the game's own server ({@link ZoomSource}).
+ * Off by default; with it off this class is never initialised and far terrain draws exactly as before.
  *
- * <p>The patch is tiles of one cube column each, nearest the aim first, out to {@link #RADIUS} blocks (see
- * {@link ZoomTiles}). Each tile's cubes are meshed off the render thread by the near cubes' mesher, with their 3x3
- * columns' real sky tops so caves stay dark, a lateral halo of real cubes and a synthetic stone floor under the range,
- * and kept in the patch's own store ({@link ZoomTileStore}), not the near cubes'. Far terrain is never removed under
- * the patch: once a tile's cubes are all in, the far shaders leave far terrain out inside its range
- * ({@link ZoomMask}), and when the aim leaves the tile the mask simply stops, so nothing ever shows a hole. The patch
- * draws in far terrain's own depth with far terrain's projection, after far opaque terrain and before its depth merges
- * into the game's, with its own shader ({@link ZoomPatchShader}). It draws only then: under a shader pack, under
- * water or wherever far terrain is not in its own depth this frame, the patch and its mask are off, and the debug
- * screen says why. Block entities, entities and particles are left out.
+ * <p>The patch is tiles of one cube column each, nearest the aim first, out to {@link #RADIUS} blocks and at most
+ * {@link ZoomMask#MAX} tiles (see {@link ZoomTiles}). Each tile's cubes are meshed off the render thread by the near
+ * cubes' mesher, with their 3x3 columns' real sky tops so caves stay dark, a lateral halo of real cubes and a synthetic
+ * stone floor under the range, and kept in the patch's own store ({@link ZoomTileStore}), not the near cubes'. Far
+ * terrain is never removed under the patch: once a tile's cubes are all in, the far shaders leave far terrain out
+ * inside its range ({@link ZoomMask}), and when the aim leaves the tile the mask simply stops, so nothing ever shows a
+ * hole. The patch draws in far terrain's own depth with far terrain's projection, after far opaque terrain and before
+ * its depth merges into the game's, with its own shader ({@link ZoomPatchShader}). It draws only then: under a shader
+ * pack, under water or wherever far terrain is not in its own depth this frame, the patch and its mask are off, sourcing
+ * and meshing stop, existing meshes are freed, and the debug screen says why. Block entities, entities and particles are
+ * left out.
  */
 final class ZoomPatch {
-    /** {@code -Dchunks3.zoom.cubes=true} turns zoom cubes on. */
-    static final boolean ENABLED = Boolean.getBoolean("chunks3.zoom.cubes");
-    /** Blocks round the aim the patch reaches (16 to 128). */
-    static final int RADIUS = Math.clamp(Integer.getInteger("chunks3.zoom.cubes.radius", 48), 16, 128);
+    /** Blocks round the aim the patch reaches (16 to 64, fitting within {@link ZoomMask#MAX} tiles). */
+    static final int RADIUS = parseInt(System.getProperty("chunks3.zoom.cubes.radius"), 48, 16, 64);
     /** The most cubes a tile is tall; a taller one stays far terrain (1 to 32). */
-    static final int CAP = Math.clamp(Integer.getInteger("chunks3.zoom.cubes.cap", 12), 1, 32);
+    static final int CAP = parseInt(System.getProperty("chunks3.zoom.cubes.cap"), 12, 1, 32);
     /** MiB the patch's meshes, decoded cubes and meshes to come may hold (8 to 2048). */
-    static final long BUDGET = Math.clamp(Long.getLong("chunks3.zoom.cubes.memoryMb", 64L), 8L, 2048L) << 20;
+    static final long BUDGET = parseLong(System.getProperty("chunks3.zoom.cubes.memoryMb"), 64L, 8L, 2048L) << 20;
     /** Tiles being made at once (1 to 32). */
-    static final int IN_FLIGHT = Math.clamp(Integer.getInteger("chunks3.zoom.cubes.inFlight", 4), 1, 32);
+    static final int IN_FLIGHT = parseInt(System.getProperty("chunks3.zoom.cubes.inFlight"), 4, 1, 32);
     /** Seconds after which a tile still wanted is made again, for edits since; 0 never. */
-    static final int REFRESH_SECONDS = Math.max(0, Integer.getInteger("chunks3.zoom.cubes.refreshSeconds", 60));
+    static final int REFRESH_SECONDS = parseInt(System.getProperty("chunks3.zoom.cubes.refreshSeconds"), 60, 0, Integer.MAX_VALUE);
     /** Milliseconds a frame may spend uploading the patch's meshes (the first always goes). */
-    static final double UPLOAD_MS = Math.clamp(Double.parseDouble(System.getProperty("chunks3.zoom.cubes.uploadMs", "2")), 0.1, 50.0);
+    static final double UPLOAD_MS = parseDouble(System.getProperty("chunks3.zoom.cubes.uploadMs"), 2.0, 0.1, 50.0);
 
     /** What a decoded cube, and a cube's meshes, reserve until they are in (see {@link ZoomMemory}). */
     static final long SECTION_BYTES = 10 << 10, MESH_BYTES = 96 << 10;
+
+    static int parseInt(@Nullable String raw, int fallback, int min, int max) {
+        if (raw == null) return fallback;
+        try { return Math.clamp(Integer.parseInt(raw.trim()), min, max); }
+        catch (NumberFormatException ignored) { return fallback; }
+    }
+
+    static long parseLong(@Nullable String raw, long fallback, long min, long max) {
+        if (raw == null) return fallback;
+        try { return Math.clamp(Long.parseLong(raw.trim()), min, max); }
+        catch (NumberFormatException ignored) { return fallback; }
+    }
+
+    static double parseDouble(@Nullable String raw, double fallback, double min, double max) {
+        if (raw == null) return fallback;
+        try {
+            double parsed = Double.parseDouble(raw.trim());
+            return Double.isFinite(parsed) ? Math.clamp(parsed, min, max) : fallback;
+        } catch (NumberFormatException ignored) { return fallback; }
+    }
 
     /** Made with the first patch, never with zoom cubes off. */
     private static final class Shared {
@@ -94,24 +114,46 @@ final class ZoomPatch {
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
     }
 
+    /** Render-layer indices into {@link CubeMesher#LAYERS}, resolved lazily when drawing. */
+    private static final class Layers {
+        static final int SOLID = CubeMesher.LAYERS.indexOf(RenderType.solid()),
+                CUTOUT_MIPPED = CubeMesher.LAYERS.indexOf(RenderType.cutoutMipped()),
+                CUTOUT = CubeMesher.LAYERS.indexOf(RenderType.cutout()),
+                TRANSLUCENT = CubeMesher.LAYERS.indexOf(RenderType.translucent()),
+                TRIPWIRE = CubeMesher.LAYERS.indexOf(RenderType.tripwire());
+    }
+
     /** One cube's meshes on the GPU, a buffer per layer, from its corner. */
     record CubeMeshes(int cubeY, CubeBuffer[] layers) {
         void close() { for (CubeBuffer buffer : layers) if (buffer != null) buffer.close(); }
     }
 
     private record Sourced(long column, long revision, ZoomTileData data) {}
-    private record Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built) {}
+    record Meshed(long column, long revision, int cubeY, @Nullable CubeMesher.Built built, boolean failed) {}
+
+    /** Uploads one built layer to a GPU buffer, closing its mesh on failure before returning. */
+    interface LayerUploader<B> {
+        B upload(CubeMesher.Layer layer);
+    }
 
     private final ClientCubeWorld world;
-    private final ZoomMemory memory = new ZoomMemory(BUDGET);
-    private final ZoomTileStore<CubeMeshes> store = new ZoomTileStore<>(memory, CubeMeshes::close, IN_FLIGHT, CAP, SECTION_BYTES, MESH_BYTES);
+    private final ZoomMemory memory;
+    private final ZoomTileStore<CubeMeshes> store;
     private final ZoomPatchShader shader = new ZoomPatchShader();
     private final ConcurrentLinkedQueue<Sourced> sourced = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Meshed> meshed = new ConcurrentLinkedQueue<>();
+    /** Guards publishing to {@link #meshed} against {@link #close()} / {@link #purge()} so late builds are always freed. */
+    private final Object queueLock = new Object();
     /** Tiles whose water the patch draws, so far water leaves them to it. */
     private final LongOpenHashSet water = new LongOpenHashSet();
+    /** One bounded tile set for this frame's mask, opaque draw, translucent draw and water mask (at most {@link ZoomMask#MAX}). */
+    private List<ZoomTileStore.Tile<CubeMeshes>> frameTiles = List.of();
     private long ticks;
     private volatile boolean closed;
+    /** True while the patch is gated off (shader pack, shader failed, camera in a fluid, not precise depth). */
+    private volatile boolean gated;
+    /** True when the patch actually drew at least one tile on the last rendered frame (gates {@link #ring}). */
+    private boolean drewLastFrame;
     /** Why the patch does not draw this frame, for the debug screen; null when it draws. */
     @Nullable private String off;
     /** Whether the game's own server is there to read from (singleplayer). */
@@ -123,8 +165,15 @@ final class ZoomPatch {
     private long aimTile = Long.MIN_VALUE;
 
     ZoomPatch(ClientCubeWorld world) {
-        this.world = world;
+        this(world, new ZoomMemory(BUDGET));
         chainPreciseHook();
+    }
+
+    /** Package-private for tests. */
+    ZoomPatch(@Nullable ClientCubeWorld world, ZoomMemory memory) {
+        this.world = world;
+        this.memory = memory;
+        this.store = new ZoomTileStore<>(memory, CubeMeshes::close, IN_FLIGHT, CAP, SECTION_BYTES, MESH_BYTES, ZoomMask.MAX);
     }
 
     // Chaining the old precise-depth hook ------------------------------------------------------------
@@ -154,6 +203,18 @@ final class ZoomPatch {
     void tick(@Nullable Vec3 aim, Vec3 eye, double nearReach) {
         if (closed) return;
         ticks++;
+        if (ShaderBlocks.packInUse()) {
+            drawsThisFrame("shader pack");
+            return;
+        }
+        if (shader.failed()) {
+            drawsThisFrame("its shader failed to build");
+            return;
+        }
+        if (gated) {
+            purge(true);
+            return;
+        }
         ServerCubeWorld source = source();
         singleplayer = source != null;
         if (source == null) {
@@ -162,22 +223,27 @@ final class ZoomPatch {
             return;
         }
         for (Sourced result; (result = sourced.poll()) != null; ) take(result, eye);
-        LongArrayList wanted = new LongArrayList();
-        if (aim != null) {
-            LongArrayList tiles = ZoomTiles.spiral(aim.x, aim.z, RADIUS);
-            for (int i = 0; i < tiles.size(); i++) {
-                long column = tiles.getLong(i);
-                double ox = (CubeKey.columnX(column) << 4) + 8 - eye.x, oz = (CubeKey.columnZ(column) << 4) + 8 - eye.z;
-                // The game's own blocks are there already.
-                if (Math.sqrt(ox * ox + oz * oz) - 12 > nearReach) wanted.add(column);
-            }
-        }
+        LongArrayList wanted = wantedFor(aim, eye, nearReach, RADIUS, ZoomMask.MAX);
         setWanted(wanted);
         if (REFRESH_SECONDS > 0) store.refreshOlder(ticks, REFRESH_SECONDS * 20L);
         for (ZoomTileStore.Ask ask : store.want(wanted, ticks)) {
             int cx = CubeKey.columnX(ask.column()), cz = CubeKey.columnZ(ask.column());
-            ZoomSource.tile(source, cx, cz, CAP).thenAccept(data -> { if (!closed) sourced.add(new Sourced(ask.column(), ask.revision(), data)); });
+            ZoomSource.tile(source, cx, cz, CAP).thenAccept(data -> { if (!closed && !gated) sourced.add(new Sourced(ask.column(), ask.revision(), data)); });
         }
+    }
+
+    /** Bounded wanted tile list round {@code aim}, omitting columns inside {@code nearReach}, capped at {@code maxTiles}. */
+    static LongArrayList wantedFor(@Nullable Vec3 aim, Vec3 eye, double nearReach, int radius, int maxTiles) {
+        LongArrayList wanted = new LongArrayList();
+        if (aim == null) return wanted;
+        LongArrayList tiles = ZoomTiles.spiral(aim.x, aim.z, radius);
+        for (int i = 0; i < tiles.size() && wanted.size() < maxTiles; i++) {
+            long column = tiles.getLong(i);
+            double ox = (CubeKey.columnX(column) << 4) + 8 - eye.x, oz = (CubeKey.columnZ(column) << 4) + 8 - eye.z;
+            // The game's own blocks are there already.
+            if (Math.sqrt(ox * ox + oz * oz) - 12 > nearReach) wanted.add(column);
+        }
+        return wanted;
     }
 
     private void setWanted(LongArrayList wanted) {
@@ -208,20 +274,41 @@ final class ZoomPatch {
                 hasWater = cube != null && cube.maybeHas(state -> !state.getFluidState().isEmpty());
             }
         }
-        if (!store.sourced(result.column, result.revision, data.status(), data.minY(), data.maxY(), hasWater, ticks)) return;
+        if (!store.sourced(result.column, result.revision, data.status(), data.minY(), data.maxY(), hasWater, ticks)) {
+            if (wholeAt == 0 && store.wholeReady()) wholeAt = System.nanoTime();
+            return;
+        }
         boolean constant = world.client().effects().constantAmbientLight();
         var skylight = world.skylight();
         for (int y = data.minY(); y <= data.maxY(); y++) {
             CubeMesher.Snapshot snapshot = snapshot(data, y, eye, constant, skylight);
             int cubeY = y;
             Shared.MESHERS.execute(() -> {
-                if (closed) return;
+                if (closed || gated) return;
                 CubeMesher.Built built = null;
+                boolean failed = false;
                 try { built = CubeMesher.buildLocal(snapshot); }
-                catch (Throwable failure) { Cubic.LOGGER.warn("Zoom patch mesh failed for {}", CubeKey.toString(snapshot.key()), failure); }
-                meshed.add(new Meshed(result.column, result.revision, cubeY, built));
+                catch (Throwable failure) {
+                    failed = true;
+                    Cubic.LOGGER.warn("Zoom patch mesh failed for {}", CubeKey.toString(snapshot.key()), failure);
+                }
+                publish(new Meshed(result.column, result.revision, cubeY, built, failed));
             });
         }
+    }
+
+    /**
+     * Publishes a finished mesher result if the patch is still open and ungated; otherwise frees its native buffers
+     * immediately so a worker finishing after {@link #close()} or gating off can never leak.
+     */
+    boolean publish(Meshed item) {
+        boolean accepted;
+        synchronized (queueLock) {
+            accepted = !closed && !gated;
+            if (accepted) meshed.add(item);
+        }
+        if (!accepted && item.built != null) item.built.free();
+        return accepted;
     }
 
     /** The mesher's input for one cube of a tile: the tile's cubes round it, stone under the range, air over it. */
@@ -246,28 +333,100 @@ final class ZoomPatch {
 
     // Uploading and drawing --------------------------------------------------------------------------
 
+    /** Total GPU bytes a built cube will hold: every layer's vertex buffer plus its index buffer, if sorted. */
+    static long meshBytes(CubeMesher.Built built) {
+        long bytes = 0;
+        for (CubeMesher.Layer layer : built.layers()) {
+            var vertices = layer.mesh().vertexBuffer();
+            if (vertices != null) bytes += vertices.remaining();
+            var indices = layer.mesh().indexBuffer();
+            if (indices != null) bytes += indices.remaining();
+        }
+        return bytes;
+    }
+
+    /** Uploads one layer to a new GPU buffer, closing its mesh or buffer if anything throws. */
+    private static CubeBuffer uploadLayer(CubeMesher.Layer layer) {
+        CubeBuffer buffer;
+        try { buffer = new CubeBuffer(); }
+        catch (RuntimeException | Error failure) {
+            layer.mesh().close();
+            throw failure;
+        }
+        try {
+            buffer.upload(layer.mesh());
+            return buffer;
+        } catch (RuntimeException | Error failure) {
+            buffer.close();
+            throw failure;
+        }
+    }
+
+    /**
+     * Uploads every layer of a built cube. On any exception, every buffer already made is closed and every remaining
+     * layer's mesh and {@link com.mojang.blaze3d.vertex.ByteBufferBuilder} memory is freed.
+     */
+    static <B> B[] uploadLayers(List<CubeMesher.Layer> builtLayers, B[] out, LayerUploader<B> uploader, Consumer<B> closer) {
+        int closedCount = 0;
+        boolean ok = false;
+        try {
+            for (int i = 0; i < builtLayers.size(); i++) {
+                CubeMesher.Layer layer = builtLayers.get(i);
+                try {
+                    out[layer.index()] = uploader.upload(layer);
+                } finally {
+                    layer.memory().close();
+                    closedCount = i + 1;
+                }
+            }
+            ok = true;
+            return out;
+        } finally {
+            if (!ok) {
+                for (B buffer : out) if (buffer != null) closer.accept(buffer);
+                for (int i = closedCount; i < builtLayers.size(); i++) {
+                    CubeMesher.Layer layer = builtLayers.get(i);
+                    layer.mesh().close();
+                    layer.memory().close();
+                }
+            }
+        }
+    }
+
     /** Render thread. Puts finished meshes on the GPU while the frame's share lasts; the first always goes. */
     void upload() {
         long start = System.nanoTime(), until = start + (long) (UPLOAD_MS * 1e6);
         boolean first = true;
         for (Meshed result; (first || System.nanoTime() < until) && (result = meshed.poll()) != null; first = false) {
-            CubeBuffer[] layers = new CubeBuffer[CubeMesher.LAYERS.size()];
-            long bytes = 0;
-            if (result.built != null) {
-                for (CubeMesher.Layer layer : result.built.layers()) {
-                    var vertices = layer.mesh().vertexBuffer();
-                    bytes += vertices == null ? 0 : vertices.remaining();
-                    CubeBuffer buffer = new CubeBuffer();
-                    buffer.upload(layer.mesh());
-                    layer.memory().close();
-                    layers[layer.index()] = buffer;
-                }
+            if (result.failed || result.built == null) {
+                if (result.built != null) result.built.free();
+                store.fail(result.column, result.revision, ticks);
+                continue;
             }
+            if (!store.stands(result.column, result.revision)) {
+                result.built.free();
+                continue;
+            }
+            long bytes = meshBytes(result.built);
+            if (!store.admit(result.column, result.revision, result.cubeY, bytes, ticks)) {
+                result.built.free();
+                continue;
+            }
+            CubeBuffer[] layers = null;
+            try {
+                layers = uploadLayers(result.built.layers(), new CubeBuffer[CubeMesher.LAYERS.size()], ZoomPatch::uploadLayer, CubeBuffer::close);
+            } catch (RuntimeException failure) {
+                Cubic.LOGGER.warn("Zoom patch upload failed for {}, {} cube {}",
+                        CubeKey.columnX(result.column), CubeKey.columnZ(result.column), result.cubeY, failure);
+            } finally {
+                if (layers == null) store.fail(result.column, result.revision, ticks);
+            }
+            if (layers == null) continue;
             CubeMeshes mesh = new CubeMeshes(result.cubeY, layers);
             if (!store.meshed(result.column, result.revision, result.cubeY, mesh, bytes, ticks)) continue;
             long now = System.nanoTime();
             if (result.column == aimTile && firstAt == 0) firstAt = now;
-            if (wholeAt == 0 && store.active().size() == wantedNow.size() && !wantedNow.isEmpty()) wholeAt = now;
+            if (wholeAt == 0 && store.wholeReady()) wholeAt = now;
         }
         water.clear();
         for (ZoomTileStore.Tile<CubeMeshes> tile : store.active()) if (tile.live.water) water.add(tile.column);
@@ -276,16 +435,45 @@ final class ZoomPatch {
     /** Whether the patch can draw: its shader built. Building it the first time this is asked. */
     boolean shaderReady() { return shader.program() != 0; }
 
-    /** Notes why the patch does not draw this frame (null: it does), for the debug screen and the old hook. */
+    boolean shaderFailed() { return shader.failed(); }
+
+    /**
+     * Notes why the patch does not draw this frame (null: it does), for the debug screen, the old hook, and the gate.
+     * When gated off ({@code why != null}), stops sourcing and meshing and frees everything already meshed.
+     */
     void drawsThisFrame(@Nullable String why) {
         off = why;
-        drawing = why == null && !store.active().isEmpty();
+        if (why != null) {
+            drawing = false;
+            drewLastFrame = false;
+            purge(true);
+            return;
+        }
+        gated = false;
+        frameTiles = store.active();
+        drawing = drewLastFrame = !frameTiles.isEmpty();
+    }
+
+    /**
+     * Called when far terrain returned early with nothing to show (e.g. looking at sky): clears the last-frame draw
+     * flag without falsely reporting an error unless a reason ({@code why != null}) gates the patch off.
+     */
+    void notDrawnThisFrame(@Nullable String why) {
+        if (why != null) {
+            drawsThisFrame(why);
+            return;
+        }
+        off = null;
+        gated = false;
+        frameTiles = List.of();
+        drawing = false;
+        drewLastFrame = false;
     }
 
     /** The tiles far terrain leaves to the patch this frame, or null for none; {@code waterOnly} counts just those whose water the patch draws. */
     @Nullable ZoomMask mask(Vec3 camera, float curvature, boolean waterOnly) {
         List<ZoomMask.Box> boxes = new ArrayList<>();
-        for (ZoomTileStore.Tile<CubeMeshes> tile : store.active()) {
+        for (ZoomTileStore.Tile<CubeMeshes> tile : frameTiles) {
             if (waterOnly && !water.contains(tile.column)) continue;
             boxes.add(new ZoomMask.Box(tile.cx, tile.cz, tile.live.minY, tile.live.maxY, drop(tile, camera, curvature)));
         }
@@ -297,17 +485,32 @@ final class ZoomPatch {
         return curvature > 0 ? FarCurve.drop((tile.cx << 4) + 8 - camera.x, (tile.cz << 4) + 8 - camera.z, curvature) : 0;
     }
 
-    private static final int SOLID = CubeMesher.LAYERS.indexOf(RenderType.solid()), CUTOUT_MIPPED = CubeMesher.LAYERS.indexOf(RenderType.cutoutMipped()),
-            CUTOUT = CubeMesher.LAYERS.indexOf(RenderType.cutout()), TRANSLUCENT = CubeMesher.LAYERS.indexOf(RenderType.translucent()),
-            TRIPWIRE = CubeMesher.LAYERS.indexOf(RenderType.tripwire());
+    /** Orders active tiles farthest from the camera first, for translucent and tripwire blending. */
+    static <M> List<ZoomTileStore.Tile<M>> farthestFirst(List<ZoomTileStore.Tile<M>> tiles, Vec3 camera, float curvature) {
+        List<ZoomTileStore.Tile<M>> ordered = new ArrayList<>(tiles);
+        ordered.sort((a, b) -> {
+            int cmp = Double.compare(distanceSq(b, camera, curvature), distanceSq(a, camera, curvature));
+            return cmp != 0 ? cmp : Long.compare(a.column, b.column);
+        });
+        return ordered;
+    }
+
+    private static double distanceSq(ZoomTileStore.Tile<?> tile, Vec3 camera, float curvature) {
+        double ox = (tile.cx << 4) + 8 - camera.x;
+        double oz = (tile.cz << 4) + 8 - camera.z;
+        double oy = tile.live == null ? 0 : (tile.live.minY + tile.live.maxY + 1) * 8.0 - drop(tile, camera, curvature) - camera.y;
+        return ox * ox + oy * oy + oz * oz;
+    }
+
     private static final int ATLAS_UNIT = 0, BLOCKS_UNIT = 1, LIGHT_UNIT = 2;
 
     /**
      * Render thread, in far terrain's own depth while it is bound ({@link FarPlainDepth#begin} to {@code end}): draws the
-     * active tiles, opaque layers nearest first, then translucent ones farthest first, and puts GL back as it was.
+     * frame's bounded active tiles, opaque layers nearest first, then translucent ones farthest from the camera first,
+     * and puts GL back as it was.
      */
     void draw(Matrix4f modelView, FarPlainDepth depth, Vec3 camera, float curvature, float atmosphere) {
-        List<ZoomTileStore.Tile<CubeMeshes>> tiles = store.active();
+        List<ZoomTileStore.Tile<CubeMeshes>> tiles = frameTiles;
         int program = shader.program();
         if (tiles.isEmpty() || program == 0) return;
         int heldProgram = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM), active = GlStateManager._getActiveTexture();
@@ -352,20 +555,21 @@ final class ZoomPatch {
             GL11C.glDisable(GL11C.GL_BLEND);
             GL20C.glUniform1f(shader.location("earth_Opaque"), 1);
             int origin = shader.location("earth_Origin"), cut = shader.location("earth_AlphaCut");
-            int[] opaque = {SOLID, CUTOUT_MIPPED, CUTOUT};
+            int[] opaque = {Layers.SOLID, Layers.CUTOUT_MIPPED, Layers.CUTOUT};
             float[] cuts = {0.0F, 0.5F, 0.1F};
             for (int l = 0; l < opaque.length; l++) {
                 GL20C.glUniform1f(cut, cuts[l]);
                 for (ZoomTileStore.Tile<CubeMeshes> tile : tiles) drawTile(tile, opaque[l], origin, camera, curvature, false);
             }
-            // Translucent last, farthest first, blended over what is behind, as the game draws its own.
+            // Translucent last, farthest from the camera first, blended over what is behind, as the game draws its own.
             GL11C.glEnable(GL11C.GL_BLEND);
             GL14C.glBlendFuncSeparate(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA, GL11C.GL_ONE, GL11C.GL_ONE_MINUS_SRC_ALPHA);
             GL20C.glUniform1f(shader.location("earth_Opaque"), 0);
             GL20C.glUniform1f(cut, 0.01F);
-            for (int t = tiles.size() - 1; t >= 0; t--) {
-                drawTile(tiles.get(t), TRANSLUCENT, origin, camera, curvature, true);
-                drawTile(tiles.get(t), TRIPWIRE, origin, camera, curvature, true);
+            List<ZoomTileStore.Tile<CubeMeshes>> backToFront = farthestFirst(tiles, camera, curvature);
+            for (ZoomTileStore.Tile<CubeMeshes> tile : backToFront) {
+                drawTile(tile, Layers.TRANSLUCENT, origin, camera, curvature, true);
+                drawTile(tile, Layers.TRIPWIRE, origin, camera, curvature, true);
             }
         } finally {
             CubeBuffer.unbind();
@@ -389,16 +593,25 @@ final class ZoomPatch {
     private static void drawTile(ZoomTileStore.Tile<CubeMeshes> tile, int layer, int origin, Vec3 camera, float curvature, boolean backToFront) {
         double drop = drop(tile, camera, curvature);
         List<CubeMeshes> meshes = tile.live.meshes;
-        // Translucent faces: the cubes farther from the camera first, which for one column is from the far end down or up.
-        boolean below = camera.y > (tile.live.maxY + 1) * 16.0;
-        for (int n = 0; n < meshes.size(); n++) {
-            int i = backToFront && below ? n : backToFront ? meshes.size() - 1 - n : n;
-            CubeMeshes cube = meshes.get(i);
-            if (cube == null || cube.layers[layer] == null) continue;
-            float[] at = ZoomMask.origin(tile.cx, cube.cubeY, tile.cz, camera.x, camera.y, camera.z, drop);
-            GL20C.glUniform3f(origin, at[0], at[1], at[2]);
-            cube.layers[layer].draw();
+        if (!backToFront || meshes.size() <= 1) {
+            for (CubeMeshes cube : meshes) drawCube(tile, cube, layer, origin, camera, drop);
+            return;
         }
+        // Translucent faces: the cubes farther vertically from the camera first.
+        double camY = camera.y + drop;
+        List<CubeMeshes> ordered = new ArrayList<>(meshes);
+        ordered.sort((a, b) -> {
+            int cmp = Double.compare(Math.abs(b.cubeY * 16.0 + 8.0 - camY), Math.abs(a.cubeY * 16.0 + 8.0 - camY));
+            return cmp != 0 ? cmp : Integer.compare(a.cubeY, b.cubeY);
+        });
+        for (CubeMeshes cube : ordered) drawCube(tile, cube, layer, origin, camera, drop);
+    }
+
+    private static void drawCube(ZoomTileStore.Tile<CubeMeshes> tile, @Nullable CubeMeshes cube, int layer, int origin, Vec3 camera, double drop) {
+        if (cube == null || cube.layers[layer] == null) return;
+        float[] at = ZoomMask.origin(tile.cx, cube.cubeY, tile.cz, camera.x, camera.y, camera.z, drop);
+        GL20C.glUniform3f(origin, at[0], at[1], at[2]);
+        cube.layers[layer].draw();
     }
 
 
@@ -426,14 +639,16 @@ final class ZoomPatch {
 
     /**
      * For the far planner (see {@link FarZoom#plan}): levels 0 and 1 in a ring one patch radius round the patch, so no
-     * coarse voxels meet real blocks; and no level 0 inside tiles the patch draws. Null while there is no patch.
+     * coarse voxels meet real blocks; and no level 0 inside tiles the patch draws. Null unless the patch drew last
+     * frame, so a gated-off patch (shader pack, fluid, shader failed) leaves {@link FarZoom} identical to main.
      */
     @Nullable FarZoom.Ring ring() {
-        if (wantedNow.isEmpty()) return null;
-        long first = wantedNow.getLong(0);
+        List<ZoomTileStore.Tile<CubeMeshes>> wanted = store.wanted();
+        if (!drewLastFrame || gated || wanted.isEmpty()) return null;
+        long first = wanted.get(0).column;
         double cx = (CubeKey.columnX(first) << 4) + 8, cz = (CubeKey.columnZ(first) << 4) + 8, reach = RADIUS * 2.0;
         LongOpenHashSet drawn = new LongOpenHashSet();
-        for (ZoomTileStore.Tile<CubeMeshes> tile : store.active()) drawn.add(tile.column);
+        for (ZoomTileStore.Tile<CubeMeshes> tile : frameTiles) drawn.add(tile.column);
         return new FarZoom.Ring() {
             @Override public boolean near(int level, int x, int z) {
                 int width = Far.width(level);
@@ -451,12 +666,40 @@ final class ZoomPatch {
         };
     }
 
-    void close() {
-        closed = true;
-        drawing = false;
+    /** Frees every tile, queued source and finished mesh without closing the shader (for when gated off). */
+    private void purge(boolean gateOff) {
+        List<Meshed> leftover = new ArrayList<>();
+        synchronized (queueLock) {
+            if (gateOff) gated = true;
+            for (Meshed result; (result = meshed.poll()) != null; ) leftover.add(result);
+        }
+        for (Meshed result : leftover) if (result.built != null) result.built.free();
         store.clear();
         sourced.clear();
-        for (Meshed result; (result = meshed.poll()) != null; ) if (result.built != null) result.built.free();
+        water.clear();
+        frameTiles = List.of();
+        setWanted(new LongArrayList());
+    }
+
+    void close() {
+        List<Meshed> leftover = new ArrayList<>();
+        synchronized (queueLock) {
+            closed = true;
+            for (Meshed result; (result = meshed.poll()) != null; ) leftover.add(result);
+        }
+        for (Meshed result : leftover) if (result.built != null) result.built.free();
+        drawing = false;
+        drewLastFrame = false;
+        store.clear();
+        sourced.clear();
+        water.clear();
+        frameTiles = List.of();
         shader.close();
     }
+
+    /** Package-private accessors for tests. */
+    ZoomTileStore<CubeMeshes> store() { return store; }
+    ZoomMemory memory() { return memory; }
+    boolean isGated() { return gated; }
+    int queuedMeshes() { return meshed.size(); }
 }
