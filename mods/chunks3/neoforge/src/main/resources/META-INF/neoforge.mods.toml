@@ -29,6 +29,14 @@ config="${mod_id}.mixins.json"
 [[mixins]]
 config="${mod_id}.neoforge.mixins.json"
 
+# Axiom (through Sinytra Connector) reads chunk sections and build height directly; active only when Axiom is installed.
+[[mixins]]
+config="${mod_id}.axiom.mixins.json"
+
+# Create bounds arms, pulleys, elevators and more by build height; one rewrite gives them the cubes' range.
+[[mixins]]
+config="${mod_id}.create.mixins.json"
+
 [[dependencies.${mod_id}]]
 modId="neoforge"
 type="required"

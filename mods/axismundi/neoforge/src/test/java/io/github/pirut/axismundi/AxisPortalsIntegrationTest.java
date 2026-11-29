@@ -285,11 +285,12 @@ class AxisPortalsIntegrationTest {
             // ---- S9 + N9: an off-centre entry keeps X and Z exactly (Z-axis frame, cold column) ----
             assertSourcesUntouched(server, "before S9 + N9: an off-centre entry keeps X and Z exactly (Z-axis frame, cold column)");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: S9 + N9: an off-centre entry keeps X and Z exactly (Z-axis frame, cold column) (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
-            BlockPos c = new BlockPos(40, 70, 40);
+            // Placed well outside the PORTAL_REACH=2 chunk-ticket radius held around a's Nether exit at (0, -336, 0).
+            BlockPos c = new BlockPos(-240, 70, -240);
             litFrame(server, axis, c, Direction.Axis.Z, 2, 3);
-            Vec3 offCentre = new Vec3(40.73, 70.4, 41.31);
+            Vec3 offCentre = new Vec3(-239.27, 70.4, -238.69);
             onServer(server, () -> placeAt(player.get(), axis, offCentre));
-            long coldKey = CubeKey.pack(40 >> 4, -21, 40 >> 4);
+            long coldKey = CubeKey.pack(-240 >> 4, -21, -240 >> 4);
             // Vanilla asks with nothing ready: null at once, and the cube still isn't loaded (nothing waited for it).
             boolean[] cold = onServerGet(server, () -> {
                 boolean before = cubes.cube(coldKey) == null;

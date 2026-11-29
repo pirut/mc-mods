@@ -44,6 +44,25 @@ public final class CubeCodec {
                 PalettedContainer.Strategy.SECTION_BIOMES, biomeRegistry.getHolderOrThrow(Biomes.PLAINS));
     }
 
+    /**
+     * One scheduled block or fluid tick captured while generating a structure, at an absolute block position: what a
+     * generator hands the engine as {@link io.github.pirut.chunks3.gen.CubeExtras} ticks.
+     */
+    public record PendingTick<T>(net.minecraft.core.BlockPos pos, T type, int delay, net.minecraft.world.ticks.TickPriority priority) {
+        public PendingTick {
+            pos = pos.immutable();
+            delay = Math.max(0, delay);
+            priority = priority == null ? net.minecraft.world.ticks.TickPriority.NORMAL : priority;
+        }
+
+        public int x() { return pos.getX(); }
+        public int y() { return pos.getY(); }
+        public int z() { return pos.getZ(); }
+
+        /** As the saved tick vanilla's tick lists take. */
+        public net.minecraft.world.ticks.SavedTick<T> saved() { return new net.minecraft.world.ticks.SavedTick<>(type, pos, delay, priority); }
+    }
+
     public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities) {}
 
     /** Main thread: block entities are saved through their owners. */

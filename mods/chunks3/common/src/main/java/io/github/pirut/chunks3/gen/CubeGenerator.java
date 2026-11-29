@@ -56,8 +56,24 @@ public interface CubeGenerator {
     default @javax.annotation.Nullable net.minecraft.core.BlockPos locate(java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> structure, int x, int z, int radius) { return null; }
     /** Starts of this world's structures reaching a chunk column, at real heights. */
     default List<net.minecraft.world.level.levelgen.structure.StructureStart> structureStarts(int chunkX, int chunkZ) { return List.of(); }
+    /** The same, only of wanted structures; laying out only the structures that could be wanted where it can. */
+    default List<net.minecraft.world.level.levelgen.structure.StructureStart> structureStarts(int chunkX, int chunkZ,
+            java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> wanted) {
+        return structureStarts(chunkX, chunkZ).stream().filter(start -> wanted.test(start.getStructure())).toList();
+    }
+    /** The same, as a mob spawn's probe (true) or a lookup for a structure (false), which share the work queued aside differently. */
+    default List<net.minecraft.world.level.levelgen.structure.StructureStart> structureStarts(int chunkX, int chunkZ,
+            java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> wanted, boolean probe) {
+        return structureStarts(chunkX, chunkZ, wanted);
+    }
     /** One structure's start in a chunk at real heights, or null. */
     default @javax.annotation.Nullable net.minecraft.world.level.levelgen.structure.StructureStart structureStart(net.minecraft.world.level.levelgen.structure.Structure structure, int chunkX, int chunkZ) { return null; }
+    /** The same, as a mob spawn's probe (true) or a lookup for a structure (false), which share the work queued aside differently. */
+    default @javax.annotation.Nullable net.minecraft.world.level.levelgen.structure.StructureStart structureStart(net.minecraft.world.level.levelgen.structure.Structure structure, int chunkX, int chunkZ, boolean probe) {
+        return structureStart(structure, chunkX, chunkZ);
+    }
+    /** Server thread: whether a chunk column's structures are known, so lookups there answer right; asks for them aside until they are. */
+    default boolean structuresReady(int chunkX, int chunkZ) { return true; }
     /** A start of a structure in a chunk as /place structure makes one, in any biome, at real heights; null where it cannot start. */
     default @javax.annotation.Nullable net.minecraft.world.level.levelgen.structure.StructureStart placedStructure(net.minecraft.world.level.levelgen.structure.Structure structure, int chunkX, int chunkZ) { return null; }
     /** The chunk generator vanilla structure code sees this world through, at real heights, or null where it has none. */
@@ -74,6 +90,10 @@ public interface CubeGenerator {
     default @javax.annotation.Nullable net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome> biome(int x, int y, int z) { return null; }
     /** Called once the server level the cubes are for exists, before any cube generates there. */
     default void attach(ServerLevel level) {}
+    /** The world closes: drop work queued for it. */
+    default void detach() {}
+    /** A cube was read from the save rather than generated. */
+    default void loaded(int cubeX, int cubeY, int cubeZ) {}
     /** Generated ground height (top solid block) for a column. */
     int surfaceY(int x, int z);
     /**
@@ -151,6 +171,29 @@ public interface CubeGenerator {
      * Data that is merely on its way is better thrown as {@link CubePending}.
      */
     default boolean missingData(Throwable failure) { return false; }
+
+    // Climate, for weather and temperature mods (ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails). None by
+    // default: those mods then keep their own weather and temperatures, with the cubes' heights. Never block or fetch.
+
+    /**
+     * Latitude in degrees of a block column, for seasons and climate: a Web Mercator world's by default (see
+     * {@link #mercatorMetresPerBlock}), NaN where the world has none.
+     */
+    default double latitude(double x, double z) { return mercatorLatitude(mercatorMetresPerBlock(), z); }
+
+    /** Latitude in degrees at block Z of a Web Mercator world of this scale (metres per block at the equator); NaN for 0. */
+    static double mercatorLatitude(double metresPerBlock, double z) {
+        if (!(metresPerBlock > 0) || !Double.isFinite(metresPerBlock) || !Double.isFinite(z)) return Double.NaN;
+        double radius = 6_378_137.0, half = Math.PI * radius / metresPerBlock;
+        double clamped = Math.max(-half, Math.min(half, z));
+        return Math.toDegrees(2.0 * Math.atan(Math.exp(-clamped * metresPerBlock / radius)) - Math.PI / 2.0);
+    }
+    /** Longitude in degrees of a block column; NaN (the default) where the world has none. */
+    default double longitude(double x, double z) { return Double.NaN; }
+    /** The climatology at a position if it is in memory already, else null (the default). Any thread; never blocks. */
+    @javax.annotation.Nullable default io.github.pirut.chunks3.compat.WeatherProfile.Climate climate(double x, double y, double z) { return null; }
+    /** Air temperature at a block in °C, or NaN (the default) where the generator has none. Any thread; never blocks. */
+    default double airTemperature(int x, int y, int z) { return Double.NaN; }
     /** Highest Y anything is generated at: above it every unedited cube is air and is never made. */
     default int highestGenerated() { return io.github.pirut.chunks3.CubeWorld.MAX_Y; }
     /**

@@ -71,6 +71,19 @@ class VerticalViewClientTest {
         String shade = FarShaders.packShadeFragment("#version 330 core\n", "void voxy_emitFragment(VoxyFragmentParameters p) {}", 0);
         assertTrue(shade.contains("earth_verticalFade()"));
         assertTrue(shade.contains("in float earth_worldY;"));
+
+        FarShaders.PackPatch terrain = FarShaders.terrainPatch(
+                "#version 330 core\nin vec3 iris_Position;\nvoid main() { gl_Position = vec4(iris_Position, 1.0); }\n",
+                "#version 330 core\nout vec4 fragColor;\nvoid main() { fragColor = vec4(1.0); }\n", 1);
+        assertNotNull(terrain);
+        String terrainVert = FarShaders.terrainVertex("#version 330 core\n", terrain);
+        assertTrue(terrainVert.contains("uniform vec4 earth_VerticalView;"));
+        assertTrue(terrainVert.contains("gl_ClipDistance[0]"));
+        assertTrue(terrainVert.contains("out float earth_worldY;"));
+        String terrainFrag = FarShaders.terrainFragment("#version 330 core\n", terrain, 0, false);
+        assertTrue(terrainFrag.contains("uniform vec4 earth_VerticalView;"));
+        assertTrue(terrainFrag.contains("in float earth_worldY;"));
+        assertTrue(terrainFrag.contains("earth_verticalFade();"));
     }
 
     @Test void farWaterDepthVertexShaderAppliesVerticalClipPlanes() {

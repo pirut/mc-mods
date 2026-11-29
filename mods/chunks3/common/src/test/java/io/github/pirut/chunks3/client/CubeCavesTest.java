@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.client;
 
 import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.VerticalView;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -32,6 +33,27 @@ class CubeCavesTest {
         assertNull(CubeCaves.reach(8, 8, 8, faces(), -600_000, -500, 0, 0, 0, 50_000));
         // A smaller jump fits in an int but still leaves too much empty space to flood.
         assertNull(CubeCaves.reach(8, 8, 8, faces(), -100, -40, -15, 100, 40, 15));
+    }
+
+    /**
+     * The reported crash: a long teleport (Africa to Everest on a default Earth Platform world), then drawing once the
+     * new ground has meshes while the old ones are still loaded. The int volume of that box is negative, which is the
+     * count fastutil refuses. The two places are 2,476 cubes apart each way, 1,400 and 8,849 blocks up.
+     */
+    @Test void aLongTeleportDoesNotSizeTheCaveSetFromANegativeCount() {
+        int ax = 0, az = 0, ex = 2476, ez = 2476;
+        int ay = 1400 >> 4, ey = 8849 >> 4;
+        int reach = Cubic.MAX_HORIZONTAL_RADIUS, vertical = Cubic.VERTICAL_RADIUS;
+        int minX = Math.min(ax, ex) - reach, maxX = Math.max(ax, ex) + reach;
+        int minY = Math.min(ay, ey) - vertical, maxY = Math.max(ay, ey) + vertical;
+        int minZ = Math.min(az, ez) - reach, maxZ = Math.max(az, ez) + reach;
+        int width = maxX - minX + 1, height = maxY - minY + 1, depth = maxZ - minZ + 1;
+        int product = width * height * depth;
+        assertTrue(product < 0, "int volume wrapped to " + product + " for " + width + "x" + height + "x" + depth);
+        IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class, () -> new LongOpenHashSet(product));
+        assertEquals("The expected number of elements must be nonnegative", rejected.getMessage());
+        // Standing on the far landing, inside the box, is when the old sizing ran.
+        assertNull(CubeCaves.reach((ex << 4) + 8, (ey << 4) + 8, (ez << 4) + 8, faces(), minX, minY, minZ, maxX, maxY, maxZ));
     }
 
     @Test void solidWallHidesWhatIsBehindItButIsItselfDrawn() {

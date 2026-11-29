@@ -38,3 +38,39 @@ neoForge {
         testedMod = mods."${mod_id}"
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only client play-test (see mods/chunks3/PLAYTEST.md and .github/workflows/chunks3-client-playtest.yml).
+// The driver is its own mod (chunks3playtest) in its own source set. It is never part of the release jar (`jar`
+// packages sourceSets.main only), is loaded only by the playtestClient run, and does nothing unless the CI
+// supervisor sets C3_PLAYTEST_OUT on a GitHub Actions runner. Never run it on a workstation.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    playtest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    playtestImplementation.extendsFrom implementation
+    playtestCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.playtest)
+    mods {
+        chunks3playtest { sourceSet sourceSets.playtest }
+    }
+    runs {
+        // The normal dev runs never load the driver.
+        client { loadedMods = [mods."${mod_id}"] }
+        server { loadedMods = [mods."${mod_id}"] }
+        playtestClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.chunks3playtest]
+            gameDirectory = project.file('run-playtest')
+            jvmArguments.addAll(providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ').toList())
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
+}

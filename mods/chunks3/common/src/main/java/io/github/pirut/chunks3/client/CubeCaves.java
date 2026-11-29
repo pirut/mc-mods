@@ -57,7 +57,7 @@ final class CubeCaves {
     /**
      * The cubes the camera at block ({@code camX}, {@code camY}, {@code camZ}) can see into, searching only inside the
      * cube box {@code [minX..maxX] x [minY..maxY] x [minZ..maxZ]}; null when the camera's cube lies outside it (high
-     * above the loaded cubes, say) or the box is too large to search. In both cases nothing is culled.
+     * above the loaded cubes, say) or the box is empty or too large to search. In both cases nothing is culled.
      * {@code visibility} holds each meshed cube's faces; cubes missing from it are open.
      */
     /** The lowest cube-Y row wholly inside {@code view}'s fully shown range (or {@code Integer.MIN_VALUE} if unbounded). */
@@ -90,8 +90,13 @@ final class CubeCaves {
         int sx = (int) Math.floor(camX) >> 4, sy = (int) Math.floor(camY) >> 4, sz = (int) Math.floor(camZ) >> 4;
         if (sx < minX || sx > maxX || sy < minY || sy > maxY || sz < minZ || sz > maxZ) return null;
         int width = maxX - minX + 1, height = maxY - minY + 1, depth = maxZ - minZ + 1;
+        // The set used to be sized from the int product width * height * depth. After a teleport the
+        // meshes at both ends are still loaded for a frame, and that product overflows an int. From the
+        // Serengeti to Everest's summit, on the default world, it is negative, and fastutil throws
+        // "The expected number of elements must be nonnegative".
+        if (width < 1 || height < 1 || depth < 1) return null;
         long area = (long) width * depth;
-        if (area > MAX_SEARCH_CUBES / height) return null;
+        if (area < 1 || area > MAX_SEARCH_CUBES / height) return null;
         int fullMinY = fullShownMinCube(view), fullMaxY = fullShownMaxCube(view);
         int capacity = (int) (area * height);
         LongOpenHashSet reached = new LongOpenHashSet(Math.min(capacity, 1 << 16));

@@ -2,6 +2,7 @@ package io.github.pirut.chunks3;
 
 import io.github.pirut.chunks3.util.NamedThreads;
 import io.github.pirut.chunks3.util.TickShare;
+import io.github.pirut.chunks3.diagnostics.PerfFailures;
 import io.github.pirut.chunks3.far.FarServer;
 import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
@@ -10,11 +11,13 @@ import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.platform.Platform;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongPredicate;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.longs.LongSets;
 import java.io.IOException;
@@ -23,17 +26,38 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.IntFunction;
+import java.util.function.LongConsumer;
+import java.util.function.LongFunction;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
@@ -57,6 +81,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -76,6 +101,10 @@ public final class ServerCubeWorld extends CubeWorld {
     private final ExecutorService workers;
     /** How many near workers there are: also how many {@link #generateFresh} attempts run at once. */
     private final int nearThreads;
+    /** Reads cubes from the save ahead of the workers, which generate the rest. */
+    private final ExecutorService reads;
+    /** Set as the world starts closing, before its last save. */
+    private volatile boolean closing;
     private final FarServer far;
     private final PendingCubes pending = new PendingCubes();
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
@@ -167,9 +196,19 @@ public final class ServerCubeWorld extends CubeWorld {
      * ground still owed their first animals; {@code edited} marks saved cubes changed by play; {@code kept} marks fresh
      * cubes to save as generated.
      */
+    /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
     private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
                          List<CompoundTag> entities, boolean saved, boolean edited, boolean surface, boolean kept, @Nullable RuntimeException failure, int open,
-                         @Nullable CubeExtras extras) {}
+                         @Nullable CubeExtras extras, @Nullable int[] baseline) {
+        Ready withBaseline(@Nullable int[] tops) {
+            return new Ready(key, x, y, z, section, blockEntities, entities, saved, edited, surface, kept, failure, open, extras, tops);
+        }
+
+        /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
+        static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, failure, 0, null, null);
+        }
+    }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
 
     private static final class Watcher {
@@ -216,16 +255,30 @@ public final class ServerCubeWorld extends CubeWorld {
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
+        this.reads = Executors.newFixedThreadPool(2, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
         CubicDimension dimension = Cubic.dimension(level.dimension());
         this.spawnBands = dimension == null ? null : dimension.spawnBands();
         this.serverTasks = new ServerTasks(() -> level.getServer().execute(this::runServerTasks));
         this.surveys = new ColumnSurveys(SurfaceFlight.ENABLED, ALL_BURIED, workers,
                 (column, x, z) -> ColumnSurvey.of(column, x, z, generator, storage, SurfaceFlight.ENABLED));
+        this.untouchedStores = new UntouchedStoreQueue<>(
+                () -> closed,
+                cubes::get,
+                this.storage::put,
+                entry -> entry.owedAnimals() == unpopulated.contains(entry.key())
+                        && Objects.equals(entry.entities(), unplacedEntities.getOrDefault(entry.key(), List.of())),
+                (key, failure) -> Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(key), failure),
+                UntouchedStoreQueue.DEFAULT_DRAIN_TIMEOUT_MILLIS,
+                System::nanoTime,
+                server.getServer()::isSameThread);
         workers.execute(() -> {
             try {
                 long[] found = storage.savedFrom(SKY_CUBE).toLongArray();
-                if (found.length > 0) server.getServer().execute(() -> skyBuilds.addAll(LongArrayList.wrap(found)));
+                if (found.length > 0) server.getServer().execute(() -> {
+                    if (!server.getServer().isSameThread() || closed || closing) return;
+                    skyBuilds.addAll(LongArrayList.wrap(found));
+                });
             } catch (IOException | RuntimeException failure) {
                 Cubic.LOGGER.error("Could not list builds in the sky", failure);
             }
@@ -233,7 +286,31 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     public CubeGenerator generator() { return generator; }
+    @Override public double mercatorMetresPerBlock() { return generator.mercatorMetresPerBlock(); }
+    @Override public double latitude(double x, double z) { return generator.latitude(x, z); }
     public FarServer far() { return far; }
+
+    /** Times the server thread read the terrain for a column's sky tops; for checks that a path never does. */
+    private final java.util.concurrent.atomic.LongAdder syncTerrainReads = new java.util.concurrent.atomic.LongAdder();
+    public long syncTerrainReads() { return syncTerrainReads.sum(); }
+
+    /** Weather left out (snow and ice, lightning) in columns whose height isn't known yet; for checks. */
+    private final java.util.concurrent.atomic.LongAdder weatherLeftOut = new java.util.concurrent.atomic.LongAdder();
+    public long weatherLeftOut() { return weatherLeftOut.sum(); }
+
+    /**
+     * Server thread, from vanilla's chunk tick. Whether its weather (snow and ice, lightning) may run in a cube
+     * column: with a player near, as ever; else only once the column's sky tops are known, read off this thread
+     * for its held cubes (see {@link ChunkTickets#weatherRuns}). A column kept by a chunk ticket before its
+     * cubes are in, or one whose loader waits for the cap, is force-ticked by NeoForge's loaders, and working
+     * out its height for the weather read the terrain here.
+     */
+    public boolean weatherRuns(int chunkX, int chunkZ) {
+        long column = CubeKey.column(chunkX, chunkZ);
+        boolean runs = ChunkTickets.weatherRuns(columnWatched(column, horizontalRadius() + 2), tops.containsKey(column));
+        if (!runs) weatherLeftOut.increment();
+        return runs;
+    }
 
     /**
      * The generator's ground, which the server thread asks for (sending tops, lighting, spawning)
@@ -241,6 +318,7 @@ public final class ServerCubeWorld extends CubeWorld {
      * unknown for now rather than a crash.
      */
     @Override protected int baselineTop(int x, int z) {
+        if (server.getServer().isSameThread()) syncTerrainReads.increment();
         try { return generator.skyTopY(x, z); }
         catch (RuntimeException failure) {
             if (generator.missingData(failure) || CubePending.in(failure) != null) return UNKNOWN_TOP;
@@ -293,16 +371,70 @@ public final class ServerCubeWorld extends CubeWorld {
     private boolean request(long key, boolean always) {
         if (!admitting() || cubes.containsKey(key) || pending.contains(key) || parked.contains(key)) return false;
         if (failureRetries.isBlocked(key, ticks)) return false;
-        pending.add(key);
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-        workers.execute(() -> {
-            TickShare.giveWay();
-            // Once the server is stopping the generator has let go of its waits: queued work is dropped, not started.
-            if (!admitting()) { droppedKeys.add(key); return; }
-            if (always || wanted(x, y, z)) { ready.add(produce(key, x, y, z)); generated.increment(); }
-            else { droppedKeys.add(key); dropped.increment(); }
+        // An untouched save of this cube still being written lands first; then the save is read on the readers.
+        return submitReadRequest(key, pending::add, pending::dropped, untouchedStores, reads, () -> {
+            // A read queued as the world closes would hold its region's lock against the last save; once the server is
+            // stopping the generator has let go of its waits, so nothing queued is started.
+            if (closing || !admitting()) { droppedKeys.add(key); return; }
+            if (!always && !wanted(x, y, z)) { droppedKeys.add(key); dropped.increment(); return; }
+            Ready saved = readSaved(key, x, y, z);
+            if (saved != null) {
+                primeTops(x, z).whenComplete((tops, failure) -> {
+                    if (closing) {
+                        droppedKeys.add(key);
+                        return;
+                    }
+                    if (failure != null) {
+                        Throwable cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+                        if (cause instanceof CancellationException) {
+                            droppedKeys.add(key);
+                        } else {
+                            // Pending data (CubePending) parks the cube; missing data backs off, as a generation failure does.
+                            ready.add(Ready.failed(key, x, y, z, cause instanceof RuntimeException r ? r : new RuntimeException(cause)));
+                        }
+                        return;
+                    }
+                    ready.add(saved.withBaseline(tops));
+                    generated.increment();
+                });
+                return;
+            }
+            try {
+                workers.execute(() -> {
+                    TickShare.giveWay();
+                    if (!admitting()) { droppedKeys.add(key); return; }
+                    if (always || wanted(x, y, z)) { ready.add(generateCube(key, x, y, z)); generated.increment(); }
+                    else { droppedKeys.add(key); dropped.increment(); }
+                });
+            } catch (RejectedExecutionException rejected) {
+                droppedKeys.add(key);
+            }
         });
-        return true;
+    }
+
+    /**
+     * Attempts a non-blocking drain of any pending untouched store for {@code key} before dispatching
+     * {@code readTask}: if the pending snapshot is still encoding or failed to write, defers the reload
+     * (returning {@code false}) without blocking the server thread or reading stale storage.
+     */
+    static boolean submitReadRequest(long key, LongOpenHashSet pending, UntouchedStoreQueue<?> untouchedStores,
+                                     Executor reads, Runnable readTask) {
+        return submitReadRequest(key, pending::add, pending::remove, untouchedStores, reads, readTask);
+    }
+
+    /** As above, with the pending set as a claim and a release. */
+    static boolean submitReadRequest(long key, LongPredicate claim, LongConsumer release, UntouchedStoreQueue<?> untouchedStores,
+                                     Executor reads, Runnable readTask) {
+        if (!untouchedStores.tryDrainKeyNow(key)) return false;
+        claim.test(key);
+        try {
+            reads.execute(readTask);
+            return true;
+        } catch (RejectedExecutionException rejected) {
+            release.accept(key);
+            return false;
+        }
     }
 
     /** Workers: whether a cube is still near a player, as of the last tick. */
@@ -318,21 +450,33 @@ public final class ServerCubeWorld extends CubeWorld {
         return false;
     }
 
+    /** A cube read from the save, or generated where it is not saved (or its save cannot be read). */
     private Ready produce(long key, int x, int y, int z) {
+        Ready saved = readSaved(key, x, y, z);
+        return saved != null ? saved : generateCube(key, x, y, z);
+    }
+
+    /** A saved cube, or null where it is not saved or its save cannot be read (then it is generated again). */
+    @Nullable private Ready readSaved(long key, int x, int y, int z) {
         try {
             CompoundTag saved = storage.read(key);
-            if (saved != null) {
-                CubeCodec.Decoded decoded = codec.read(saved);
-                CubeExtras owed = savedExtras(saved);
-                return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES), true,
-                        !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), false, null, openFaces(decoded.section()), owed);
-            }
+            if (saved == null) return null;
+            CubeCodec.Decoded decoded = codec.read(saved);
+            generator.loaded(x, y, z);
+            CubeExtras owed = savedExtras(saved);
+            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES), true,
+                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), false, null, openFaces(decoded.section()), owed, null);
         } catch (IOException | RuntimeException failure) {
             Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
+            return null;
         }
+    }
+
+    /** A generated cube; a failure is a gap tried again shortly. Not made, and not retried, once the server is stopping. */
+    private Ready generateCube(long key, int x, int y, int z) {
         // Checked again right before generating: the stop may have been asked for while the save was read, or before
-        // a sync worker started. Not made, not retried.
-        if (!admitted(this::admitting)) return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, null, 0, null);
+        // a sync worker started.
+        if (!admitted(this::admitting)) return Ready.failed(key, x, y, z, null);
         try {
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras extras = new CubeExtras();
@@ -340,9 +484,9 @@ public final class ServerCubeWorld extends CubeWorld {
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
-                    extras.isEmpty() ? null : extras);
+                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z));
         } catch (RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, failure, 0, null);
+            return Ready.failed(key, x, y, z, failure);
         }
     }
 
@@ -359,10 +503,9 @@ public final class ServerCubeWorld extends CubeWorld {
             CubePending wait = result.section == null ? CubePending.in(result.failure) : null;
             if (wait == null) return result;
             if (wait.ready().isDone() && ++done > MAX_DONE_PENDING) {
-                return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false,
-                        new IllegalStateException("Cube generator " + generator.id() + " keeps answering pending with data that is ready"), 0, null);
+                return Ready.failed(key, x, y, z, new IllegalStateException("Cube generator " + generator.id() + " keeps answering pending with data that is ready"));
             }
-            if (!awaitData(wait.ready(), this::admitting)) return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, null, 0, null);
+            if (!awaitData(wait.ready(), this::admitting)) return Ready.failed(key, x, y, z, null);
         }
     }
 
@@ -382,6 +525,48 @@ public final class ServerCubeWorld extends CubeWorld {
                 if (wait == null || wait.ready().isDone() && ++done > MAX_DONE_PENDING) throw failure;
                 if (!awaitData(wait.ready(), admitting)) return null;
             }
+        }
+    }
+
+    /** Cube columns' generated sky tops, being read or read for {@link #primeTops}, with bounded retries for missing data. */
+    private final TopPrimer topPrimer = new TopPrimer(
+            this::baselineOf,
+            net.minecraft.Util.ioPool(),
+            tries -> CompletableFuture.delayedExecutor(Math.min(30, 1L << Math.min(tries, 5)), TimeUnit.SECONDS, net.minecraft.Util.ioPool()),
+            () -> closing,
+            TopPrimer.MAX_RETRIES,
+            this::missingData);
+
+    /** Any thread. Whether a failure is the generator's data missing for now, worth reading again (see {@link FailureRetries}). */
+    private boolean missingData(Throwable failure) { return failureRetries.isTransient(failure); }
+
+    /**
+     * Any thread but the server's. Reads, on the IO pool, the generated sky tops of a saved cube's
+     * column, which go with the cube so the server thread never reads terrain to adopt it. Retries
+     * are bounded and failed futures are evicted cleanly so {@link #pending} slots can never leak.
+     */
+    private CompletableFuture<int[]> primeTops(int cubeX, int cubeZ) {
+        return topPrimer.prime(cubeX, cubeZ);
+    }
+
+    /** A column's generated sky tops, as {@link #baselineTop} gives them; throws where its data is missing or pending. */
+    private int[] baselineOf(int cubeX, int cubeZ) {
+        int[] tops = new int[256];
+        for (int i = 0; i < 256; i++) tops[i] = generator.skyTopY((cubeX << 4) + (i & 15), (cubeZ << 4) + (i >> 4));
+        return tops;
+    }
+
+    /** Workers, for a cube just generated, whose data is in: its column's sky tops, kept for the column's other cubes. */
+    @Nullable private int[] baselineNow(int cubeX, int cubeZ) {
+        long column = CubeKey.column(cubeX, cubeZ);
+        int[] had = topPrimer.getIfReady(column);
+        if (had != null) return had;
+        try {
+            int[] tops = baselineOf(cubeX, cubeZ);
+            topPrimer.recordKnown(column, tops);
+            return tops;
+        } catch (RuntimeException missing) {
+            return null;
         }
     }
 
@@ -433,9 +618,67 @@ public final class ServerCubeWorld extends CubeWorld {
      * to stop.
      */
     @Nullable public Cube loadNow(int x, int y, int z) {
+        if (closed) return null;
         long key = CubeKey.pack(x, y, z);
         loadAllNow(key);
         return cubes.get(key);
+    }
+
+    /**
+     * Re-adopts an authoritative pending untouched snapshot directly into {@link #cubes} when its
+     * storage write failed during synchronous reload so stale storage is never loaded over it.
+     */
+    private void readoptPending(UntouchedStoreQueue.Entry<?> entry) {
+        Cube cube = entry.cube();
+        cube.modified = true;
+        cube.dirty = true;
+        if (entry.owedAnimals()) unpopulated.add(cube.key);
+        else unpopulated.remove(cube.key);
+        if (!entry.entities().isEmpty()) unplacedEntities.put(cube.key, new ArrayList<>(entry.entities()));
+        else unplacedEntities.remove(cube.key);
+        // A worker asked for the same cube gives a stale copy: dropped when it comes, as for a sync load.
+        pending.supersede(cube.key);
+        adopt(cube);
+        surveys.openBehind(cube.x, cube.y, cube.z, openFaces(cube.section), quietCap());
+        server.getPoiManager().checkConsistencyWithBlocks(SectionPos.of(cube.x, cube.y, cube.z), cube.section);
+        CubicPoiClaims.reclaim(server, SectionPos.of(cube.x, cube.y, cube.z));
+        refreshTops(cube);
+        staleLightAround(cube.x, cube.y, cube.z);
+    }
+
+    /**
+     * Server thread, before a synchronous load reads a cube's save: lands any untouched save of it still being written,
+     * so the read is never older than the cube was. True when the save may be read; false when it can't be yet (the
+     * cube's last copy is then adopted again, if no worker is still encoding it).
+     */
+    static boolean untouchedSettled(long key, UntouchedStoreQueue<?> untouchedStores, Consumer<UntouchedStoreQueue.Entry<?>> readopter) {
+        if (untouchedStores.drainKey(key)) return true;
+        UntouchedStoreQueue.Entry<?> entry = untouchedStores.takeReAdoptable(key);
+        if (entry != null) readopter.accept(entry);
+        return false;
+    }
+
+    /**
+     * Drains any pending untouched store for {@code key} before synchronous {@code produce}/{@code adopt}.
+     * If draining fails (write error or timeout), never falls through to stale storage: re-adopts the
+     * authoritative pending cube directly when no worker is concurrently encoding it, or fails cleanly
+     * when a worker encode is still in flight.
+     */
+    @Nullable static <R> Cube loadNowUncached(long key, UntouchedStoreQueue<?> untouchedStores,
+                                              Supplier<R> producer, Consumer<R> adopter,
+                                              Consumer<UntouchedStoreQueue.Entry<?>> readopter,
+                                              LongFunction<Cube> lookup) {
+        if (!untouchedStores.drainKey(key)) {
+            UntouchedStoreQueue.Entry<?> pendingEntry = untouchedStores.takeReAdoptable(key);
+            if (pendingEntry != null) {
+                readopter.accept(pendingEntry);
+                return lookup.apply(key);
+            }
+            throw new IllegalStateException("Pending untouched save for cube " + CubeKey.toString(key)
+                    + " is still in flight and could not be drained before synchronous reload");
+        }
+        adopter.accept(producer.get());
+        return lookup.apply(key);
     }
 
     /** Loads the cubes around a block synchronously, for checks such as a respawn bed. */
@@ -456,13 +699,19 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!admitting()) return allLoaded(keys);
         if (!server.getServer().isSameThread()) {
             // Off the server thread (a world owned by another thread, as in tests) nothing waits on this thread: inline.
-            for (long key : keys) if (!cubes.containsKey(key)) adoptReady(produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
+            for (long key : keys) {
+                if (!cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
+                    adoptReady(produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
+                }
+            }
             return allLoaded(keys);
         }
         List<CompletableFuture<Ready>> waits = new ArrayList<>();
         LongArrayList waited = new LongArrayList();
         for (long key : keys) {
             if (cubes.containsKey(key) || waited.contains(key)) continue;
+            // A save still being written lands before the cube is read, or the cube's last copy is taken back.
+            if (!syncLoads.containsKey(key) && !untouchedSettled(key, untouchedStores, this::readoptPending)) continue;
             CompletableFuture<Ready> load = syncLoads.get(key);
             if (load == null) {
                 int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
@@ -494,6 +743,9 @@ public final class ServerCubeWorld extends CubeWorld {
      * event reaches {@link #stopping}), nor after.
      */
     private boolean admitting() { return !closed && !stopping && server.getServer().isRunning(); }
+
+    /** Any thread. Whether pregeneration is refused: the world closing, or new cubes no longer admitted. */
+    private boolean refusing() { return closing || !admitting(); }
 
     /**
      * Any thread, right before {@code generator.generate}: whether it may start. Checked there, after any storage read,
@@ -570,6 +822,8 @@ public final class ServerCubeWorld extends CubeWorld {
     public void stopping() {
         if (stopping) return;
         stopping = true;
+        // Chunky workers waiting for the server thread's turn would otherwise sit out their wait (up to 30 s) as it stops.
+        pregenerateWaits.stop();
         // Parked cubes are let go, and their data arriving later wakes nothing.
         parked.settle();
         // Sealed before any callback runs: the lease and generator callbacks below can't queue work that never runs.
@@ -596,6 +850,61 @@ public final class ServerCubeWorld extends CubeWorld {
         return ready;
     }
 
+    /** Cubes kept loaded for arrivals waiting on them and for chunk tickets, though no player is near (see {@link ResidentCubes}). */
+    private final ResidentCubes resident = new ResidentCubes();
+
+    /** Chunk tickets ({@code /forceload}, portals, mods' chunk loaders) turned into cube holds; see {@link ChunkTickets}. */
+    private final ChunkTickets tickets = new ChunkTickets(new ChunkTickets.Host() {
+        @Override public boolean loaded(long cubeKey) { return cubes.containsKey(cubeKey); }
+        @Override public boolean request(long cubeKey) { return ServerCubeWorld.this.request(cubeKey, true); }
+        @Override public void keep(Object holder, long[] keys) { if (!closed) resident.keep(holder, keys); }
+        @Override public void release(Object holder) { resident.release(holder); }
+        @Override public int groundY(int x, int z) { return generator.surfaceY(x, z); }
+        @Override public void tell(Component line) { ChunkTickets.tellOperators(server.getServer(), line); }
+    }, task -> ServerCubeWorld.this.workers.execute(task)); // ground reads on the cube workers, a fixed pool
+
+    /** Most cubes chunk tickets may hold, from the settings. */
+    private static int ticketCap() {
+        return io.github.pirut.chunks3.config.Chunks3Config.CHUNK_LOADER_CUBES.get();
+    }
+
+    public ChunkTickets tickets() { return tickets; }
+
+    /**
+     * Server thread. Keeps the cubes about a block loaded for {@code holder} (an arrival waiting to
+     * land there), in place of what it kept before, until {@link #release}d or the world closes. Holders compare by
+     * {@code equals}; use an object of a type of your own, as the engine does for its arrivals (a {@code CubicEvents}
+     * hold), so no other holder can collide with it.
+     */
+    public void keepAround(Object holder, BlockPos at) {
+        if (!closed) resident.keep(holder, ResidentCubes.around(at));
+    }
+
+    /** Server thread. Lets go of the cubes {@code holder} kept; the unload pass drops them once no player is near. */
+    public void release(Object holder) { resident.release(holder); }
+
+    /** Server thread. Lets go of the holds of type {@code kind} that {@code live} no longer accepts (see {@link ResidentCubes#releaseStale}). */
+    public <T> int releaseStale(Class<T> kind, java.util.function.Predicate<T> live) { return resident.releaseStale(kind, live); }
+
+    /** Server thread. Lands what {@code holder} waited for, then lets go of its cubes however that ends, so none is stranded. */
+    public void landHeld(Object holder, Runnable land) { resident.landing(holder, land); }
+
+    /** For checks: how many arrivals keep cubes, and whether a cube is kept. */
+    public int residentHolders() { return resident.holders(); }
+    public boolean resident(long cubeKey) { return resident.holds(cubeKey); }
+
+    /**
+     * Server thread. Whether the structures of the chunk columns about a block are known, so the
+     * first lookups there (YUNG's temples, mob spawns) answer right; asks for them aside until they
+     * are. Cubes read from the save leave their columns to be laid out so, and an arrival waits.
+     */
+    public boolean structuresReadyAround(BlockPos pos) {
+        int cx = pos.getX() >> 4, cz = pos.getZ() >> 4;
+        boolean ready = true;
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) ready &= generator.structuresReady(cx + dx, cz + dz);
+        return ready;
+    }
+
     /** How far round a block column {@link #readyGround} readies the ground, in blocks: the chunks loaded about a player, where mobs spawn. */
     private static final int READY_REACH = 128;
     /** Longest {@link #readyGround} is waited for, in seconds, before the server thread asks for the ground anyway. */
@@ -603,7 +912,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Any thread. Makes the generator's ground round a block column on the IO pool, for a player who stops where
-     * nothing was made yet (see {@link io.github.pirut.chunks3.jet.OceanCurrent}): asked for on the server
+     * nothing was made yet (a boat an ocean current carries, say): asked for on the server
      * thread, as streaming cubes and spawning mobs about them asks, a new place's map data held the whole server up
      * for seconds. Done when it is ready, when it can't be had, or after {@link #READY_SECONDS} regardless.
      */
@@ -621,7 +930,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Server thread. Whether the chunk holding a block column is loaded; until it is, asks the workers for it and those
-     * round it. For a player who stops where nothing was loaded (see {@link io.github.pirut.chunks3.jet.OceanCurrent}):
+     * round it. For a player who stops where nothing was loaded (a boat an ocean current carries, say):
      * loaded as they moved, the chunk under them was made while the server thread waited, and the moves that queued up
      * meanwhile all came in at once, too fast for vanilla's vehicle speed check.
      */
@@ -648,21 +957,45 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /**
+     * Thrown when off-thread pregeneration cannot be coordinated or committed because the cubic world
+     * is closing or the server thread is no longer scheduling tasks. Callers such as Chunky must let
+     * this propagate rather than counting an unwritten column as complete.
+     */
+    public static final class PregenerationRejectedException extends IllegalStateException {
+        public PregenerationRejectedException(String message) {
+            super(message);
+        }
+
+        public PregenerationRejectedException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
      * Any thread; blocks on map data. Generates and saves the cubes of a column that a visit would
      * save ({@link #surfaceBand}), for pre-generation mods such as Chunky. Cubes already saved are
      * kept; the store happens on the server thread.
      */
     public void pregenerate(int cubeX, int cubeZ) {
-        if (!admitting()) return;
+        if (refusing()) throw new PregenerationRejectedException("The cubic world is closing");
         int[] band = surfaceBand(cubeX, cubeZ);
+        LongArrayList candidates = new LongArrayList(Math.max(0, band[1] - band[0] + 1));
+        for (int y = band[0]; y <= band[1]; y++) candidates.add(CubeKey.pack(cubeX, y, cubeZ));
+        // Coordinate on the server thread before off-thread storage reads so loaded/pending keys are skipped or flushed first.
+        LongArrayList allowed = coordinatePregenerateKeys(candidates);
+        if (allowed.isEmpty()) {
+            if (refusing()) throw new PregenerationRejectedException("The cubic world is closing");
+            return;
+        }
         LongArrayList keys = new LongArrayList();
         List<CompoundTag> tags = new ArrayList<>();
-        for (int y = band[0]; y <= band[1]; y++) {
-            if (!admitting()) return;
-            long key = CubeKey.pack(cubeX, y, cubeZ);
+        for (int i = 0; i < allowed.size(); i++) {
+            if (refusing()) throw new PregenerationRejectedException("The cubic world is closing");
+            long key = allowed.getLong(i);
+            int y = CubeKey.y(key);
             try { if (storage.read(key) != null) continue; }
             catch (IOException failure) { continue; }
-            if (!admitted(this::admitting)) return;
+            if (!admitted(this::admitting)) throw new PregenerationRejectedException("The cubic world is closing");
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras[] made = new CubeExtras[1];
             int cy = y;
@@ -671,7 +1004,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 blockEntities.clear(); entities.clear(); made[0] = new CubeExtras();
                 return generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]);
             }, this::admitting);
-            if (section == null) return;
+            if (section == null) throw new PregenerationRejectedException("The cubic world is closing");
             CubeExtras extras = made[0];
             CompoundTag tag = codec.writeGenerated(cubeX, y, cubeZ, section, blockEntities);
             if (y == band[0] + SAVED_BELOW && !generator.handlesInitialPopulation()) tag.putBoolean(CubeCodec.UNPOPULATED, true);
@@ -685,23 +1018,318 @@ public final class ServerCubeWorld extends CubeWorld {
             keys.add(key);
             tags.add(tag);
         }
+        if (refusing()) throw new PregenerationRejectedException("The cubic world is closing");
         if (tags.isEmpty()) return;
-        server.getServer().execute(() -> {
-            if (closed) return;
-            for (int i = 0; i < tags.size(); i++) {
-                long key = keys.getLong(i);
-                // A cube loaded meanwhile is saved from its own state when it unloads; one loaded, changed, saved and
-                // unloaded meanwhile is in the save already, which this would put back as it was first generated.
-                if (cubes.containsKey(key) || pending.contains(key) || syncLoads.containsKey(key) || !absent(storage, key)) continue;
-                try { storage.put(key, tags.get(i)); }
-                catch (IOException failure) { Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(key), failure); }
+        submitPregeneratedCommit(
+                server.getServer().isSameThread(),
+                server.getServer()::isSameThread,
+                server.getServer(),
+                this::refusing,
+                () -> {
+                    // A cube loaded meanwhile, or being loaded, is saved from its own state when it unloads.
+                    int stored = commitPregenerated(keys, tags, this::refusing,
+                            key -> cubes.containsKey(key) || pending.contains(key) || syncLoads.containsKey(key), untouchedStores, storage);
+                    // Written as it goes, so a long run does not hold every region in memory until the next save.
+                    if (stored > 0 && (pregenerated += stored) >= 2048) {
+                        pregenerated = 0;
+                        storage.flushLater();
+                    }
+                },
+                PREGENERATE_COORDINATION_TIMEOUT_MILLIS,
+                pregenerateWaits);
+    }
+
+    /**
+     * Schedules the server-thread commit for a pregenerated column and captures its outcome in the returned
+     * future. Never lets unchecked exceptions or shutdown rejections escape into the server executor or out
+     * of the direct server-thread branch.
+     */
+    static CompletableFuture<Void> schedulePregeneratedCommit(boolean onServerThread,
+                                                              BooleanSupplier isServerThread,
+                                                              Executor serverThread,
+                                                              BooleanSupplier isClosed,
+                                                              Runnable commitOnServerThread,
+                                                              AtomicBoolean cancelled) {
+        CompletableFuture<Void> committed = new CompletableFuture<>();
+        if (onServerThread) {
+            if (cancelled.get()) {
+                committed.cancel(false);
+                return committed;
             }
-            // Written as it goes, so a long run does not hold every region in memory until the next save.
-            if ((pregenerated += tags.size()) >= 2048) {
-                pregenerated = 0;
-                storage.flushLater();
+            try {
+                if (isClosed.getAsBoolean()) {
+                    committed.completeExceptionally(new PregenerationRejectedException("The cubic world is closing"));
+                    return committed;
+                }
+                commitOnServerThread.run();
+                committed.complete(null);
+            } catch (Throwable failure) {
+                committed.completeExceptionally(failure);
             }
-        });
+            return committed;
+        }
+        try {
+            serverThread.execute(() -> {
+                if (cancelled.get() || committed.isCancelled()) return;
+                try {
+                    // MinecraftServer (BlockableEventLoop) runs execute() inline on the caller thread once stopServer()
+                    // disables scheduling; never touch server-thread state off-thread.
+                    if (!isServerThread.getAsBoolean()) {
+                        committed.completeExceptionally(new PregenerationRejectedException(
+                                isClosed.getAsBoolean() ? "The cubic world is closing" : "Server thread is no longer scheduling tasks"));
+                        return;
+                    }
+                    if (isClosed.getAsBoolean()) {
+                        committed.completeExceptionally(new PregenerationRejectedException("The cubic world is closing"));
+                        return;
+                    }
+                    commitOnServerThread.run();
+                    committed.complete(null);
+                } catch (Throwable failure) {
+                    committed.completeExceptionally(failure);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            committed.completeExceptionally(new PregenerationRejectedException(
+                    isClosed.getAsBoolean() ? "The cubic world is closing" : "Server thread rejected pregeneration commit",
+                    rejected));
+        }
+        return committed;
+    }
+
+    /**
+     * Submits and awaits the server-thread commit for a pregenerated column. Rejects with
+     * {@link PregenerationRejectedException} if the world closes before the commit runs, if scheduling
+     * falls back inline off-thread during shutdown, or if waiting times out or is interrupted (cancelling
+     * the queued task so any late execution is a no-op).
+     */
+    static void submitPregeneratedCommit(boolean onServerThread, BooleanSupplier isServerThread,
+                                         Executor serverThread, BooleanSupplier isClosed,
+                                         Runnable commitOnServerThread, long timeoutMillis) {
+        submitPregeneratedCommit(onServerThread, isServerThread, serverThread, isClosed, commitOnServerThread, timeoutMillis, null);
+    }
+
+    /** As above; the wait is registered in {@code waits} so {@link PregenerateWaits#stop} ends it at once. */
+    static void submitPregeneratedCommit(boolean onServerThread, BooleanSupplier isServerThread,
+                                         Executor serverThread, BooleanSupplier isClosed,
+                                         Runnable commitOnServerThread, long timeoutMillis, @Nullable PregenerateWaits waits) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        CompletableFuture<Void> committed = schedulePregeneratedCommit(
+                onServerThread, isServerThread, serverThread, isClosed, commitOnServerThread, cancelled);
+        if (waits != null) waits.add(committed);
+        try {
+            committed.get(Math.max(1L, timeoutMillis), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            cancelled.set(true);
+            committed.cancel(false);
+            Thread.currentThread().interrupt();
+            throw new PregenerationRejectedException(
+                    isClosed.getAsBoolean() ? "The cubic world is closing" : "Interrupted waiting for server thread commit during pregeneration",
+                    interrupted);
+        } catch (TimeoutException timedOut) {
+            cancelled.set(true);
+            committed.cancel(false);
+            throw new PregenerationRejectedException(
+                    isClosed.getAsBoolean() ? "The cubic world is closing" : "Timed out waiting " + timeoutMillis + " ms for server thread commit during pregeneration",
+                    timedOut);
+        } catch (ExecutionException failed) {
+            cancelled.set(true);
+            committed.cancel(false);
+            Throwable cause = failed.getCause() != null ? failed.getCause() : failed;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new PregenerationRejectedException("Server thread pregeneration commit failed", cause);
+        } finally {
+            if (waits != null) waits.remove(committed);
+        }
+    }
+
+    /** How long a Chunky worker waits for the server thread's turn: a busy tick (a structure start, a save) can run past 5 s, and a timeout fails the column. */
+    private static final long PREGENERATE_COORDINATION_TIMEOUT_MILLIS = 30_000L;
+
+    private LongArrayList coordinatePregenerateKeys(LongArrayList candidates) {
+        return coordinatePregenerateKeys(
+                candidates,
+                server.getServer().isSameThread(),
+                server.getServer()::isSameThread,
+                server.getServer(),
+                this::refusing,
+                key -> cubes.containsKey(key) || pending.contains(key) || syncLoads.containsKey(key),
+                untouchedStores,
+                PREGENERATE_COORDINATION_TIMEOUT_MILLIS,
+                pregenerateWaits);
+    }
+
+    /** The coordination waits Chunky workers are in, so {@link #stopping} can end them. */
+    private final PregenerateWaits pregenerateWaits = new PregenerateWaits();
+
+    /**
+     * Coordination futures a worker is blocked on. Once stopped, the ones waiting fail as the server thread no longer
+     * serves them (as they do when it stops scheduling), and a wait that begins later fails at once.
+     */
+    static final class PregenerateWaits {
+        private final Set<CompletableFuture<?>> waiting = ConcurrentHashMap.newKeySet();
+        private volatile boolean stopped;
+
+        void add(CompletableFuture<?> wait) {
+            waiting.add(wait);
+            if (stopped) fail(wait);
+        }
+
+        void remove(CompletableFuture<?> wait) { waiting.remove(wait); }
+
+        void stop() {
+            stopped = true;
+            for (CompletableFuture<?> wait : waiting) fail(wait);
+        }
+
+        int size() { return waiting.size(); }
+
+        private static void fail(CompletableFuture<?> wait) {
+            wait.completeExceptionally(new PregenerationRejectedException("The server is stopping"));
+        }
+    }
+
+    /**
+     * Coordinates pregeneration key filtering on the server thread before off-thread storage reads.
+     * On timeout, interruption, or server-thread failure, cancels the queued task so it becomes a no-op
+     * if executed later and propagates a {@link PregenerationRejectedException} (so callers such as Chunky
+     * record the column failure rather than treating it as successfully generated), unless the world is closing/closed.
+     */
+    static LongArrayList coordinatePregenerateKeys(LongArrayList candidates, boolean onServerThread,
+                                                   Executor serverThread, BooleanSupplier isClosed,
+                                                   LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
+                                                   long timeoutMillis) {
+        return coordinatePregenerateKeys(candidates, onServerThread, () -> true, serverThread, isClosed, isLoaded, untouchedStores, timeoutMillis);
+    }
+
+    /**
+     * Schedules or runs pregeneration key filtering and captures any {@link Throwable} in the returned
+     * future on both direct ({@code onServerThread == true}) and queued paths.
+     */
+    static CompletableFuture<LongArrayList> coordinatePregenerateKeysAsync(LongArrayList candidates, boolean onServerThread,
+                                                                           BooleanSupplier isServerThread,
+                                                                           Executor serverThread, BooleanSupplier isClosed,
+                                                                           LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
+                                                                           AtomicBoolean cancelled) {
+        CompletableFuture<LongArrayList> checked = new CompletableFuture<>();
+        if (onServerThread) {
+            if (cancelled.get()) {
+                checked.cancel(false);
+                return checked;
+            }
+            try {
+                checked.complete(filterPregenerateKeys(candidates, isClosed, isLoaded, untouchedStores));
+            } catch (Throwable failure) {
+                checked.completeExceptionally(failure);
+            }
+            return checked;
+        }
+        try {
+            serverThread.execute(() -> {
+                if (cancelled.get() || checked.isCancelled()) return;
+                try {
+                    // MinecraftServer (BlockableEventLoop) runs execute() inline on the caller thread once stopServer()
+                    // disables scheduling; never touch server-thread state (cubes, untouchedStores) off-thread.
+                    if (!isServerThread.getAsBoolean()) {
+                        if (isClosed.getAsBoolean()) {
+                            checked.complete(new LongArrayList());
+                        } else {
+                            checked.completeExceptionally(new PregenerationRejectedException("Server thread is no longer scheduling tasks"));
+                        }
+                        return;
+                    }
+                    checked.complete(filterPregenerateKeys(candidates, isClosed, isLoaded, untouchedStores));
+                } catch (Throwable failure) {
+                    checked.completeExceptionally(failure);
+                }
+            });
+        } catch (RejectedExecutionException rejected) {
+            if (isClosed.getAsBoolean()) {
+                checked.complete(new LongArrayList());
+            } else {
+                checked.completeExceptionally(new PregenerationRejectedException("Server thread rejected pregeneration coordination", rejected));
+            }
+        }
+        return checked;
+    }
+
+    static LongArrayList coordinatePregenerateKeys(LongArrayList candidates, boolean onServerThread,
+                                                   BooleanSupplier isServerThread,
+                                                   Executor serverThread, BooleanSupplier isClosed,
+                                                   LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
+                                                   long timeoutMillis) {
+        return coordinatePregenerateKeys(candidates, onServerThread, isServerThread, serverThread, isClosed, isLoaded,
+                untouchedStores, timeoutMillis, null);
+    }
+
+    static LongArrayList coordinatePregenerateKeys(LongArrayList candidates, boolean onServerThread,
+                                                   BooleanSupplier isServerThread,
+                                                   Executor serverThread, BooleanSupplier isClosed,
+                                                   LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
+                                                   long timeoutMillis, @Nullable PregenerateWaits waits) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        CompletableFuture<LongArrayList> checked = coordinatePregenerateKeysAsync(
+                candidates, onServerThread, isServerThread, serverThread, isClosed, isLoaded, untouchedStores, cancelled);
+        if (waits != null) waits.add(checked);
+        try {
+            return checked.get(Math.max(1L, timeoutMillis), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            cancelled.set(true);
+            checked.cancel(false);
+            Thread.currentThread().interrupt();
+            if (isClosed.getAsBoolean()) return new LongArrayList();
+            throw new PregenerationRejectedException("Interrupted waiting for server thread during pregeneration", interrupted);
+        } catch (TimeoutException timedOut) {
+            cancelled.set(true);
+            checked.cancel(false);
+            if (isClosed.getAsBoolean()) return new LongArrayList();
+            throw new PregenerationRejectedException("Timed out waiting " + timeoutMillis + " ms for server thread during pregeneration", timedOut);
+        } catch (ExecutionException failed) {
+            cancelled.set(true);
+            checked.cancel(false);
+            Throwable cause = failed.getCause() != null ? failed.getCause() : failed;
+            if (cause instanceof RuntimeException runtime) throw runtime;
+            if (cause instanceof Error error) throw error;
+            throw new PregenerationRejectedException("Server thread pregeneration coordination failed", cause);
+        } finally {
+            if (waits != null) waits.remove(checked);
+        }
+    }
+
+    /** Server thread: filters out keys already loaded or with an un-committed untouched snapshot before off-thread pregen reads storage. */
+    static LongArrayList filterPregenerateKeys(LongArrayList candidates, BooleanSupplier isClosed,
+                                               LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores) {
+        LongArrayList allowed = new LongArrayList(candidates.size());
+        if (isClosed.getAsBoolean()) return allowed;
+        for (int i = 0; i < candidates.size(); i++) {
+            long key = candidates.getLong(i);
+            if (isLoaded.test(key)) continue;
+            if (untouchedStores.hasPending(key) && !untouchedStores.tryDrainKeyNow(key)) continue;
+            allowed.add(key);
+        }
+        return allowed;
+    }
+
+    /** Server thread: writes pregenerated tags only if the key is neither loaded, pending in untouchedStores, nor already written to storage. */
+    static int commitPregenerated(LongArrayList keys, List<CompoundTag> tags, BooleanSupplier isClosed,
+                                  LongPredicate isLoaded, UntouchedStoreQueue<?> untouchedStores,
+                                  CubeStorage storage) {
+        if (isClosed.getAsBoolean()) return 0;
+        int stored = 0;
+        for (int i = 0; i < tags.size(); i++) {
+            long key = keys.getLong(i);
+            // A cube loaded meanwhile, still pending an untouched write, or committed between read and write must never be overwritten.
+            if (isLoaded.test(key) || untouchedStores.hasPending(key)) continue;
+            try {
+                if (storage.read(key) != null) continue;
+                storage.put(key, tags.get(i));
+                stored++;
+            } catch (IOException | RuntimeException failure) {
+                Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(key), failure);
+            }
+        }
+        return stored;
     }
 
     /** Whether a cube has no save yet; a save that can't be read counts as present, so nothing overwrites it. */
@@ -751,19 +1379,9 @@ public final class ServerCubeWorld extends CubeWorld {
             // Pending data is parked by adoptFromWorker and waited for by loadNow: never a failure.
             if (result.failure == null || CubePending.in(result.failure) != null) return;
             // Leave a gap and try again later rather than stall: the data may come back. Missing data backs off from
-            // 5 s, anything else from 30 s (see FailureRetries).
+            // 5 s, anything else from 30 s (see FailureRetries). Nothing is saved for it.
             failures++;
-            FailureRetries.RetryState state = failureRetries.recordFailure(result.key, ticks, result.failure);
-            if (failureRetries.shouldLog(ticks, result.failure)) {
-                int seconds = Math.max(1, (state.nextRetryTick() - ticks) / 20);
-                if (state.deterministic()) {
-                    Cubic.LOGGER.error("Unexpected failure generating cube {} (attempt {}, retrying in {} s, {} failures so far)",
-                            CubeKey.toString(result.key), state.attempts(), seconds, failures, result.failure);
-                } else {
-                    Cubic.LOGGER.warn("Could not generate cube {}: its data is missing (attempt {}, retrying in {} s, {} failures so far)",
-                            CubeKey.toString(result.key), state.attempts(), seconds, failures, result.failure);
-                }
-            }
+            recordNearFailure(failureRetries, result.key, ticks, failures, result.failure);
             return;
         }
         failureRetries.recordSuccess(result.key);
@@ -792,6 +1410,8 @@ public final class ServerCubeWorld extends CubeWorld {
         // Points of interest at cubic heights live only in memory: rebuild them from the blocks.
         server.getPoiManager().checkConsistencyWithBlocks(SectionPos.of(cube.x, cube.y, cube.z), cube.section);
         CubicPoiClaims.reclaim(server, SectionPos.of(cube.x, cube.y, cube.z));
+        long column = CubeKey.column(cube.x, cube.z);
+        if (result.baseline != null && !tops.containsKey(column)) tops.put(column, result.baseline.clone()); // read off this thread
         refreshTops(cube);
         staleLightAround(cube.x, cube.y, cube.z);
     }
@@ -870,6 +1490,26 @@ public final class ServerCubeWorld extends CubeWorld {
     @Nullable private CompoundTag owedTag(long key) {
         CubeExtras owed = owedExtras.get(key);
         return owed == null || owed.isEmpty() ? null : owed.save();
+    }
+
+    /** Records a near-cube generation failure under {@link PerfFailures.Stage#NEAR_GENERATION} with backoff and rate-limited logging. */
+    static FailureRetries.RetryState recordNearFailure(FailureRetries failureRetries, long key, int currentTick,
+                                                       long totalFailures, @Nullable Throwable failure) {
+        FailureRetries.RetryState state = failureRetries.recordFailure(key, currentTick, failure);
+        if (failure != null) {
+            PerfFailures.record(PerfFailures.Stage.NEAR_GENERATION, FailureRetries.rootCause(failure));
+        }
+        if (failureRetries.shouldLog(currentTick, failure)) {
+            int seconds = Math.max(1, (state.nextRetryTick() - currentTick) / 20);
+            if (state.deterministic()) {
+                Cubic.LOGGER.error("Unexpected failure generating cube {} (attempt {}, retrying in {} s, {} failures so far)",
+                        CubeKey.toString(key), state.attempts(), seconds, totalFailures, failure);
+            } else {
+                Cubic.LOGGER.warn("Could not generate cube {}: its data is missing (attempt {}, retrying in {} s, {} failures so far)",
+                        CubeKey.toString(key), state.attempts(), seconds, totalFailures, failure);
+            }
+        }
+        return state;
     }
 
     // Ticking ------------------------------------------------------------------------------------
@@ -990,12 +1630,20 @@ public final class ServerCubeWorld extends CubeWorld {
             send(watcher, cx, cz, cap);
             if (ticks % 10 == 0) unsend(watcher, h + 1, v + 1, cx, cy, cz, false, cap);
         }
+        // Chunk tickets' cubes come after players' own, a few a tick.
+        long ticketsStart = System.nanoTime();
+        if (ticks % ChunkTickets.EVERY == 0) {
+            ChunkTickets.Asks asks = tickets.gather(server);
+            tickets.reconcile(ticks, asks.forced(), asks.others(), ticketCap());
+        }
+        tickets.tick(ticks, MAX_PENDING - pending.size());
+        Timings.CHUNK_TICKETS.since(ticketsStart);
         flushChanges();
         far.tick(server.players());
         lightCubes();
         if (ticks % 20 == 0) populate();
         if (ticks % 40 == 0) unloadUnwatched(h + 2, v + 2);
-        randomTicks(v);
+        randomTicks(h, v);
     }
 
     /**
@@ -1298,28 +1946,50 @@ public final class ServerCubeWorld extends CubeWorld {
 
     private void unload(int h, int v) {
         List<Cube> drop = new ArrayList<>();
-        for (Cube cube : cubes.values()) if (!leases.holds(cube.key) && !watched(cube.key, h, v, cube.edited)) drop.add(cube);
-        if (drop.isEmpty()) return;
-        CubeEviction.evict(drop, cube -> leases.holds(cube.key), ServerCubeWorld::unstored, this::store, cube -> {
-            forget(cube);
-            ((io.github.pirut.chunks3.CubicPoiStore) server.getPoiManager()).chunks3$forget(SectionPos.asLong(cube.x, cube.y, cube.z));
+        for (long key : ResidentCubes.unloadable(cubes.keySet(), key -> leases.holds(key) || watched(key, h, v, cubes.get(key).edited), resident)) {
+            drop.add(cubes.get(key));
+        }
+        // A cube a lease or a hold takes meanwhile stays, and so does one whose save failed (see CubeEviction).
+        Predicate<Cube> held = cube -> leases.holds(cube.key) || resident.holds(cube.key);
+        unloadMaintenance(drop, cube -> CubeEviction.evict(List.of(cube), held, ServerCubeWorld::unstored, this::store, gone -> {
+            forget(gone);
+            ((io.github.pirut.chunks3.CubicPoiStore) server.getPoiManager()).chunks3$forget(SectionPos.asLong(gone.x, gone.y, gone.z));
+        }), tops, surveys, column -> columnWatched(column, h * 3) || resident.holdsColumn(column) || leases.holdsColumn(column), () -> {
+            long start = System.nanoTime();
+            storage.flushLater();
+            Timings.CUBE_FLUSH.since(start);
         });
-        // Keep sky tops near players only; far columns are rebuilt from the generator and cubes.
-        tops.long2ObjectEntrySet().removeIf(entry -> !leases.holdsColumn(entry.getLongKey()) && !columnWatched(entry.getLongKey(), h * 3));
-        surveys.prune(column -> leases.holdsColumn(column) || columnWatched(column, h * 3));
-        long start = System.nanoTime();
-        storage.flushLater();
-        Timings.CUBE_FLUSH.since(start);
     }
 
-    private void randomTicks(int v) {
+    /**
+     * Evicts {@code drop}, prunes unwatched sky tops and column surveys even when zero cubes are
+     * evicted (so failed surveys for departed columns retry cleanly on return), and flushes storage
+     * when at least one cube was unloaded.
+     */
+    static void unloadMaintenance(List<Cube> drop, Consumer<Cube> evict, Long2ObjectOpenHashMap<int[]> tops,
+                                  ColumnSurveys surveys, LongPredicate keepColumn, Runnable flushLater) {
+        for (Cube cube : drop) evict.accept(cube);
+        // Keep sky tops and surveys near players only; far columns are rebuilt from the generator and cubes.
+        tops.long2ObjectEntrySet().removeIf(entry -> !keepColumn.test(entry.getLongKey()));
+        surveys.prune(keepColumn);
+        if (!drop.isEmpty()) flushLater.run();
+    }
+
+    /**
+     * Random ticks (crops, saplings, grass, ice), as vanilla's: for cubes near a player, and for cubes a
+     * chunk ticket holds with nobody near, so a forced farm grows while nobody is there, as in later
+     * versions of the game. A held cube ticks only with the cubes a growth reaches round it loaded (see
+     * {@link ChunkTickets#randomTicks}): at the edge of a hold a tree grew into unloaded cubes, which read
+     * as air and drop what is written there. Nothing ticks while the game's tick is frozen.
+     */
+    private void randomTicks(int h, int v) {
         int speed = server.getGameRules().getInt(GameRules.RULE_RANDOMTICKING);
-        if (speed <= 0 || watchers.isEmpty()) return;
+        if (speed <= 0 || watchers.isEmpty() && tickets.holds() == 0 || !server.tickRateManager().runsNormally()) return;
         RandomSource random = server.getRandom();
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (Cube cube : cubes.values()) {
             if (!cube.section.isRandomlyTicking() || !server.shouldTickBlocksAt(ChunkPos.asLong(cube.x, cube.z))) continue;
-            if (!watchedVertically(cube.y, v)) continue;
+            if (!(watchers.isEmpty() ? false : nearPlayer(cube, h, v)) && !tickets.randomTicks(cube.key)) continue;
             int x0 = cube.x << 4, y0 = cube.y << 4, z0 = cube.z << 4;
             for (int i = 0; i < speed; i++) {
                 int bx = random.nextInt(16), by = random.nextInt(16), bz = random.nextInt(16);
@@ -1332,8 +2002,12 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
-    private boolean watchedVertically(int cubeY, int v) {
-        for (Watcher watcher : watchers.values()) if (Math.abs(cubeY - (watcher.player.getBlockY() >> 4)) <= v) return true;
+    /** Whether a cube is near a player's height, and inside the reach round some player. */
+    private boolean nearPlayer(Cube cube, int h, int v) {
+        for (Watcher watcher : watchers.values()) {
+            if (CubeOffsets.within(cube.x - (watcher.player.getBlockX() >> 4), cube.y - (watcher.player.getBlockY() >> 4),
+                    cube.z - (watcher.player.getBlockZ() >> 4), h + 2, v)) return true;
+        }
         return false;
     }
 
@@ -1408,7 +2082,11 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
-    /** Adds the entities fresh cubes start with, once their chunk ticks entities, and keeps those cubes saved from then on. */
+    /**
+     * Adds the entities fresh cubes start with, once their chunk ticks entities, and marks those
+     * cubes unsaved (preserving {@code UNTOUCHED} so {@link FarServer} and buried-cube culling
+     * still treat them as generated terrain) so entities are never spawned twice.
+     */
     private void placeEntities() {
         if (unplacedEntities.isEmpty()) return;
         for (long key : unplacedEntities.keySet().toLongArray()) {
@@ -1417,8 +2095,9 @@ public final class ServerCubeWorld extends CubeWorld {
             if (!server.isNaturalSpawningAllowed(new ChunkPos(cube.x, cube.z))) continue;
             for (CompoundTag tag : unplacedEntities.remove(key)) {
                 Entity entity = EntityType.loadEntityRecursive(tag, server, e -> e);
-                if (entity != null) server.addFreshEntity(entity);
+                if (entity != null) server.addFreshEntityWithPassengers(entity);
             }
+            // Keep UNTOUCHED intact (markUnsaved, not markModified) while persisting empty entities on save/unload.
             cube.markUnsaved();
         }
     }
@@ -1452,23 +2131,57 @@ public final class ServerCubeWorld extends CubeWorld {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) staleLight(CubeKey.pack(cx + dx, cy + dy, cz + dz));
     }
 
+    /** Cubes whose light waits on a column's sky tops being read off this thread; asked again every second. */
+    private final LongOpenHashSet lightLater = new LongOpenHashSet();
+
+    /**
+     * Server thread. A column's sky tops if they are known here or were read off this thread, else null,
+     * and they are asked for there ({@link #primeTops}): a held farm's edge sat beside columns nobody had
+     * loaded, and working their tops out here read the terrain, waiting on map data.
+     */
+    @Nullable private int[] readyTops(int cubeX, int cubeZ) {
+        long column = CubeKey.column(cubeX, cubeZ);
+        int[] known = tops.get(column);
+        if (known != null) return known;
+        CompletableFuture<int[]> read = primeTops(cubeX, cubeZ);
+        if (!read.isDone() || read.isCompletedExceptionally()) return null;
+        int[] baseline = read.getNow(null);
+        if (baseline == null) return null;
+        tops.put(column, baseline.clone());
+        return tops.get(column);
+    }
+
     @SuppressWarnings("unchecked")
     private void lightCubes() {
         for (Lit result; (result = lit.poll()) != null; ) {
             lightPending.remove(result.key);
             if (result.values != null && cubes.containsKey(result.key)) light.put(result.key, result);
         }
-        for (int budget = LIGHT_PER_TICK; budget > 0 && !lightWanted.isEmpty(); ) {
+        if (ticks % 20 == 0 && !lightLater.isEmpty()) {
+            for (LongIterator it = lightLater.iterator(); it.hasNext(); ) {
+                long key = it.nextLong();
+                if (cubes.containsKey(key)) lightWanted.add(key);
+            }
+            lightLater.clear();
+        }
+        for (int budget = LIGHT_PER_TICK, scans = 0; budget > 0 && !lightWanted.isEmpty() && scans < 4 * LIGHT_PER_TICK; scans++) {
             long key = lightWanted.removeFirstLong();
             Cube cube = cubes.get(key);
             if (cube == null || lightPending.contains(key)) continue;
+            // The sky tops of the nine columns round it, as known or read off this thread; never read from the terrain here.
+            int[][] columns = new int[9][];
+            boolean ready = true;
+            for (int c = 0; c < 9 && ready; c++) {
+                int[] known = readyTops(cube.x + c % 3 - 1, cube.z + c / 3 - 1);
+                if (known == null) ready = false;
+                else columns[c] = known.clone();
+            }
+            if (!ready) { lightLater.add(key); continue; } // lit once the missing tops are read
             PalettedContainer<BlockState>[] states = new PalettedContainer[27];
             for (int c = 0; c < 27; c++) {
                 Cube near = cubes.get(CubeKey.pack(cube.x + c % 3 - 1, cube.y + c / 9 - 1, cube.z + c / 3 % 3 - 1));
                 states[c] = near == null ? null : near.section.getStates().copy();
             }
-            int[][] columns = new int[9][];
-            for (int c = 0; c < 9; c++) columns[c] = topsFor(cube.x + c % 3 - 1, cube.z + c / 3 - 1).clone();
             int stamp = lightStamps.get(key), cy = cube.y;
             lightPending.add(key);
             workers.execute(() -> {
@@ -1483,15 +2196,19 @@ public final class ServerCubeWorld extends CubeWorld {
 
     // Saving -------------------------------------------------------------------------------------
 
+    /** Server thread: in-flight untouched async writes, drained before flush/close so dirty cubes are never lost. */
+    private final UntouchedStoreQueue<CompoundTag> untouchedStores;
+
     private void store(Cube cube) { store(cube, false); }
 
     /** {@code now} stores even an untouched cube on this thread, as when the world closes. */
     private void store(Cube cube, boolean now) {
         if (!cube.modified || !cube.dirty) return;
         if (storesLater(cube, now)) { storeUntouched(cube); return; }
+        untouchedStores.supersede(cube.key);
         try {
             CompoundTag tag = codec.write(cube, server.registryAccess());
-            // Owed first animals or starting entities stay owed to the next visit.
+            // Owed first animals, starting entities, or structure ticks stay owed to the next visit.
             if (unpopulated.contains(cube.key)) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             List<CompoundTag> owed = unplacedEntities.get(cube.key);
             if (owed != null && !owed.isEmpty()) {
@@ -1517,9 +2234,9 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /**
-     * Whether a cube is stored by {@link #storeUntouched} (encoded on a worker, written later, and lost if the server
-     * stops first) rather than now: only a cube saved just as generated whose save records nothing owed or settled.
-     * A cube that had extras is always written now, so its save never goes back to owing what already ran.
+     * Whether a cube is stored by {@link #storeUntouched} (encoded on a worker, written later) rather than now: only a
+     * cube saved just as generated whose save records nothing owed or settled. A cube that had extras is always written
+     * now, so its save never goes back to owing what already ran.
      */
     static boolean storesLater(Cube cube, boolean now) { return !now && !cube.edited && !cube.syncSave; }
 
@@ -1530,13 +2247,13 @@ public final class ServerCubeWorld extends CubeWorld {
     static boolean unstored(Cube cube) { return cube.syncSave && cube.modified && cube.dirty; }
 
     /**
-     * Stores a cube saved just as generated, encoding it on a worker: a traveler leaves many behind,
-     * and each would otherwise cost the server thread. Should it be edited or a newer copy loaded before
-     * the store lands, that is saved in its turn; one lost (the server stopping) is generated again, the
-     * same, when next asked for.
+     * Stores a cube saved just as generated, encoding it on a worker: a traveler leaves many behind, and each would
+     * otherwise cost the server thread. {@code cube.dirty} stays true until {@code storage.put} actually commits.
+     * {@link #save()} commits already-encoded entries via {@link UntouchedStoreQueue#commitReady()} without blocking or
+     * encoding synchronously on the server thread, while {@link #close()} finishes all pending writes with retries via
+     * {@link UntouchedStoreQueue#drainAll()} before closing storage.
      */
     private void storeUntouched(Cube cube) {
-        cube.dirty = false;
         long key = cube.key;
         int x = cube.x, y = cube.y, z = cube.z;
         LevelChunkSection section = new LevelChunkSection(cube.section.getStates().copy(), cube.section.getBiomes());
@@ -1547,30 +2264,16 @@ public final class ServerCubeWorld extends CubeWorld {
         boolean owedAnimals = unpopulated.contains(key);
         List<CompoundTag> owed = unplacedEntities.get(key);
         List<CompoundTag> entities = owed == null ? List.of() : List.copyOf(owed);
-        CompoundTag extras = owedTag(key);
-        workers.execute(() -> {
-            CompoundTag tag;
-            try {
-                tag = codec.writeGenerated(x, y, z, section, blockEntities);
-                if (owedAnimals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
-                if (extras != null) tag.put(CubeCodec.EXTRAS, extras);
-                if (!entities.isEmpty()) {
-                    net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
-                    list.addAll(entities);
-                    tag.put(CubeCodec.ENTITIES, list);
-                }
-            } catch (RuntimeException failure) {
-                Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(key), failure);
-                return;
+        untouchedStores.enqueue(cube, owedAnimals, entities, () -> {
+            CompoundTag tag = codec.writeGenerated(x, y, z, section, blockEntities);
+            if (owedAnimals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
+            if (!entities.isEmpty()) {
+                net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
+                list.addAll(entities);
+                tag.put(CubeCodec.ENTITIES, list);
             }
-            server.getServer().execute(() -> {
-                // A copy loaded since, or this one edited since, is stored from its own state instead.
-                Cube now = cubes.get(key);
-                if (closed || cube.edited || now != null && now != cube) return;
-                try { storage.put(key, tag); }
-                catch (IOException failure) { Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(key), failure); }
-            });
-        });
+            return tag;
+        }, workers, server.getServer());
     }
 
     private void flushStorage() {
@@ -1580,6 +2283,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     public void save() {
         for (Cube cube : cubes.values()) store(cube);
+        untouchedStores.commitReady();
         flushStorage();
         far.flush();
     }
@@ -1587,24 +2291,776 @@ public final class ServerCubeWorld extends CubeWorld {
     public void close() {
         if (closed) return;
         stopping();
-        for (Cube cube : cubes.values()) store(cube, true);
-        try { storage.close(); }
-        catch (IOException failure) { Cubic.LOGGER.error("Could not write cube regions", failure); }
-        closed = true;
-        surveys.close();
-        workers.shutdownNow();
-        syncWorkers.shutdownNow();
-        far.close();
-        for (Cube cube : new ArrayList<>(cubes.values())) forget(cube);
+        // An interrupt on this thread must not cut the last save short: hold it, close everything, hand it back.
+        boolean interrupted = Thread.interrupted();
+        try {
+            // Reads still queued, and terrain reads for them, are dropped first: a read waiting on a slow disk held
+            // its region's lock against the last save.
+            closing = true;
+            reads.shutdownNow();
+            // A read already reading holds its region until it is done: give it a moment, never longer. The storage's own close
+            // waits only on regions that stop making progress, and logs the edits of any region it could not save.
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (true) {
+                try { reads.awaitTermination(Math.max(1, until - System.nanoTime()), TimeUnit.NANOSECONDS); break; }
+                catch (InterruptedException interrupt) { interrupted = true; }
+            }
+            topPrimer.cancelAll();
+            tickets.close();
+            resident.clear();
+            for (Cube cube : cubes.values()) store(cube, true);
+            try { finishShutdownDrain(untouchedStores, storage::close); }
+            catch (IOException failure) { Cubic.LOGGER.error("Could not finish saving cube regions on shutdown", failure); }
+            closed = true;
+            generator.detach();
+            surveys.close();
+            workers.shutdownNow();
+            syncWorkers.shutdownNow();
+            far.close();
+            for (Cube cube : new ArrayList<>(cubes.values())) forget(cube);
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
     }
 
     public String describe() {
         int standing = 0;
         for (Watcher watcher : watchers.values()) standing += watcher.stood.size();
         return generator.id() + ", " + cubes.size() + " cubes loaded, " + standing + " buried cubes stood in for, " + surveys.opened() + " opened by caves, " + pending.size() + " pending, " + parked.size() + " parked on data (" + generated + " made, " + dropped + " dropped as no longer wanted), " + light.size() + " lit, "
-                + watchers.size() + " watching, " + far.cached() + " far columns cached, " + far.stored() + ", " + far.made() + ", " + far.builds() + (failures > 0 ? ", " + failures + " generation failures" : "");
+                + watchers.size() + " watching, " + tickets.holds() + " chunk-ticket holds of " + tickets.heldCubes() + " cubes"
+                + (tickets.leftOut() > 0 ? " (" + tickets.leftOut() + " over the limit)" : "") + ", " + far.cached() + " far columns cached, " + far.stored() + ", " + far.made() + ", " + far.builds() + (failures > 0 ? ", " + failures + " generation failures" : "");
     }
 
     /** Iterates loaded cubes; exposed for diagnostics. */
     public Iterator<Cube> loaded() { return cubes.values().iterator(); }
+
+    // Resilience helpers (package-private for direct unit testing) -------------------------------
+
+    /**
+     * Bounded-retry sky-top primer for saved cubes: evicts failed/cancelled futures from {@code primed}
+     * and completes them exceptionally once retries are exhausted so {@code pending} slots never leak.
+     */
+    static final class TopPrimer {
+        static final int MAX_RETRIES = 3;
+        private static final int MAX_CACHED_COLUMNS = 4096;
+
+        private final ConcurrentHashMap<Long, CompletableFuture<int[]>> primed = new ConcurrentHashMap<>();
+        private final BiFunction<Integer, Integer, int[]> baselineReader;
+        private final Executor ioExecutor;
+        private final IntFunction<Executor> retryScheduler;
+        private final BooleanSupplier isClosing;
+        private final int maxRetries;
+        /** Which failures are missing data, worth reading again (the generator's {@link CubeGenerator#missingData}). */
+        private final Predicate<Throwable> transientFailure;
+        /**
+         * First wait before a column the primer gave up on is read again; doubles on each failure up to {@link #MAX_BACKOFF_NANOS}.
+         * The cap is short because a fully saved column never calls {@link #recordKnown}, so its real tops wait this long once the data is back.
+         */
+        static final long FIRST_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(1);
+        static final long MAX_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(15);
+        /** A column's last failure, and when it may be read again (nanoseconds on {@link #clock}). */
+        private record Failed(long retryAt, long delay, Throwable failure) {}
+        private final ConcurrentHashMap<Long, Failed> failed = new ConcurrentHashMap<>();
+        /** Nanoseconds; replaceable for tests. */
+        LongSupplier clock = System::nanoTime;
+
+        /**
+         * A column the primer gave up on is not read (256 terrain reads) again on every ask, as lighting and loads ask
+         * each second: until its backoff passes it answers with the failure it had. Pending data is waited for, not backed off.
+         */
+        private void giveUp(long column, Throwable failure) {
+            if (CubePending.in(failure) != null) return;
+            if (failed.size() > MAX_CACHED_COLUMNS) failed.clear();
+            long now = clock.getAsLong();
+            failed.merge(column, new Failed(now + FIRST_BACKOFF_NANOS, FIRST_BACKOFF_NANOS, failure),
+                    (had, next) -> {
+                        long delay = Math.min(MAX_BACKOFF_NANOS, had.delay * 2);
+                        return new Failed(now + delay, delay, failure);
+                    });
+        }
+
+        TopPrimer(BiFunction<Integer, Integer, int[]> baselineReader, Executor ioExecutor,
+                  IntFunction<Executor> retryScheduler, BooleanSupplier isClosing, int maxRetries) {
+            this(baselineReader, ioExecutor, retryScheduler, isClosing, maxRetries, failure -> false);
+        }
+
+        TopPrimer(BiFunction<Integer, Integer, int[]> baselineReader, Executor ioExecutor,
+                  IntFunction<Executor> retryScheduler, BooleanSupplier isClosing, int maxRetries, Predicate<Throwable> transientFailure) {
+            this.baselineReader = baselineReader;
+            this.ioExecutor = ioExecutor;
+            this.retryScheduler = retryScheduler;
+            this.isClosing = isClosing;
+            this.maxRetries = Math.max(0, maxRetries);
+            this.transientFailure = transientFailure;
+        }
+
+        CompletableFuture<int[]> prime(int cubeX, int cubeZ) {
+            long column = CubeKey.column(cubeX, cubeZ);
+            // A column already read well is answered with its tops, whatever a stale failure says.
+            CompletableFuture<int[]> had = primed.get(column);
+            if (had != null && had.isDone() && !had.isCompletedExceptionally() && !had.isCancelled()) return had;
+            Failed lately = failed.get(column);
+            if (lately != null && clock.getAsLong() - lately.retryAt < 0) return CompletableFuture.failedFuture(lately.failure);
+            CompletableFuture<int[]> mine = new CompletableFuture<>(), reading = primed.putIfAbsent(column, mine);
+            if (reading != null) return reading;
+            if (primed.size() > MAX_CACHED_COLUMNS) primed.values().removeIf(future -> future.isDone() && future != mine);
+            attempt(cubeX, cubeZ, column, mine, 0);
+            return mine;
+        }
+
+        private void attempt(int cubeX, int cubeZ, long column, CompletableFuture<int[]> into, int tries) {
+            if (isClosing.getAsBoolean() || into.isCancelled()) {
+                primed.remove(column, into);
+                into.cancel(false);
+                return;
+            }
+            Executor pool = tries == 0 ? ioExecutor : retryScheduler.apply(tries);
+            try {
+                pool.execute(() -> {
+                    if (isClosing.getAsBoolean() || into.isCancelled()) {
+                        primed.remove(column, into);
+                        into.cancel(false);
+                        return;
+                    }
+                    try {
+                        into.complete(baselineReader.apply(cubeX, cubeZ));
+                        failed.remove(column);
+                    } catch (RuntimeException failure) {
+                        if (!isClosing.getAsBoolean() && !into.isCancelled()
+                                && tries < maxRetries && transientFailure.test(failure)) {
+                            attempt(cubeX, cubeZ, column, into, tries + 1);
+                            return;
+                        }
+                        // Recorded before the entry leaves, so a prime() in between finds the backoff, not a fresh read.
+                        giveUp(column, failure);
+                        primed.remove(column, into);
+                        into.completeExceptionally(failure);
+                    } catch (Error error) {
+                        primed.remove(column, into);
+                        into.completeExceptionally(error);
+                        throw error;
+                    }
+                });
+            } catch (RejectedExecutionException rejected) {
+                primed.remove(column, into);
+                into.cancel(false);
+            }
+        }
+
+        @Nullable int[] getIfReady(long column) {
+            CompletableFuture<int[]> had = primed.get(column);
+            return had != null && had.isDone() && !had.isCompletedExceptionally() ? had.getNow(null) : null;
+        }
+
+        void recordKnown(long column, int[] tops) {
+            if (primed.size() > MAX_CACHED_COLUMNS) primed.values().removeIf(CompletableFuture::isDone);
+            failed.remove(column);
+            primed.putIfAbsent(column, CompletableFuture.completedFuture(tops));
+        }
+
+        void cancelAll() {
+            for (CompletableFuture<int[]> future : primed.values()) future.cancel(false);
+            primed.clear();
+            failed.clear();
+        }
+
+        int size() { return primed.size(); }
+    }
+
+    /**
+     * Drains all pending untouched cube writes (waiting for in-flight workers and executing remaining
+     * retries) before closing storage, always closing storage even on drain error and surfacing any
+     * persistent shutdown save failure as an {@link IOException}.
+     */
+    static void finishShutdownDrain(UntouchedStoreQueue<?> untouchedStores, AutoCloseable storageCloser) throws IOException {
+        UntouchedStoreQueue.DrainResult drainResult = UntouchedStoreQueue.DrainResult.OK;
+        Throwable drainFailure = null;
+        Throwable storageFailure = null;
+        try {
+            drainResult = untouchedStores.drainAll();
+        } catch (Throwable failure) {
+            drainFailure = failure;
+        } finally {
+            try {
+                storageCloser.close();
+            } catch (Throwable failure) {
+                storageFailure = failure;
+            }
+        }
+        if (drainFailure != null) {
+            if (storageFailure != null) drainFailure.addSuppressed(storageFailure);
+            if (drainFailure instanceof IOException io) throw io;
+            if (drainFailure instanceof RuntimeException runtime) throw runtime;
+            if (drainFailure instanceof Error error) throw error;
+            throw new IOException("Unexpected failure draining pending untouched cubes", drainFailure);
+        }
+        if (!drainResult.ok()) {
+            IOException drainError = new IOException(
+                    "Could not save " + drainResult.failedCount() + " pending untouched cube(s) before closing storage",
+                    drainResult.firstFailure());
+            if (storageFailure != null) drainError.addSuppressed(storageFailure);
+            throw drainError;
+        }
+        if (storageFailure != null) {
+            if (storageFailure instanceof IOException io) throw io;
+            if (storageFailure instanceof Error error) throw error;
+            throw new IOException("Failed to close cube storage", storageFailure);
+        }
+    }
+
+    /**
+     * Tracks in-flight async untouched cube serializations on the server thread: {@code cube.dirty} is
+     * cleared only after {@code writer} commits, {@link #commitReady()} commits only worker-completed
+     * entries and resubmits encode-failed/rejected entries off-thread without ever encoding on the server
+     * thread, {@link #tryDrainKeyNow(long)} provides non-blocking reload gating for {@code request()},
+     * {@link #drainKey(long)} + {@link #takeReAdoptable(long)} guard synchronous {@code loadNow()}, and
+     * {@link #drainAll()} finishes all in-flight encodes and remaining retries on {@code close()} without
+     * ever invoking an encoder concurrently with a running worker.
+     */
+    static final class UntouchedStoreQueue<T> {
+        static final int MAX_EVICTED_RETRIES = 3;
+        static final long DEFAULT_DRAIN_TIMEOUT_MILLIS = 5_000L;
+        static final long INITIAL_RETRY_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(1);
+        static final long MAX_RETRY_BACKOFF_NANOS = TimeUnit.SECONDS.toNanos(30);
+
+        @FunctionalInterface interface Writer<T> { void write(long key, T tag) throws IOException; }
+        @FunctionalInterface interface ErrorLogger { void log(long key, Throwable failure); }
+
+        record DrainResult(int failedCount, @Nullable Throwable firstFailure) {
+            static final DrainResult OK = new DrainResult(0, null);
+            boolean ok() { return failedCount == 0; }
+        }
+
+        private static final class Attempt<T> {
+            final AtomicBoolean claimed = new AtomicBoolean();
+            final CompletableFuture<T> encoded = new CompletableFuture<>();
+            boolean handled;
+        }
+
+        static final class Entry<T> {
+            private final long key;
+            private final Cube cube;
+            private final boolean owedAnimals;
+            private final List<CompoundTag> entities;
+            private final Supplier<T> encoder;
+            private final Executor workerPool;
+            private final Executor serverThread;
+            private Attempt<T> attempt = new Attempt<>();
+            private T cachedTag;
+            private boolean rejected;
+            private boolean encodeFailed;
+            private boolean writeFailed;
+            private int failures;
+            private long nextRetryAtNanos;
+            private boolean retryScheduled;
+            @Nullable private Throwable lastFailure;
+
+            Entry(Cube cube, boolean owedAnimals, List<CompoundTag> entities, Supplier<T> encoder,
+                  Executor workerPool, Executor serverThread) {
+                this.key = cube.key;
+                this.cube = cube;
+                this.owedAnimals = owedAnimals;
+                this.entities = entities;
+                this.encoder = encoder;
+                this.workerPool = workerPool;
+                this.serverThread = serverThread;
+            }
+
+            long key() { return key; }
+            Cube cube() { return cube; }
+            boolean owedAnimals() { return owedAnimals; }
+            List<CompoundTag> entities() { return entities; }
+            boolean isWorkerInFlight() { return attempt.claimed.get() && !attempt.encoded.isDone(); }
+        }
+
+        private final Long2ObjectOpenHashMap<Entry<T>> pending = new Long2ObjectOpenHashMap<>();
+        private final BooleanSupplier isClosed;
+        private final LongFunction<Cube> currentCube;
+        private final Writer<T> writer;
+        private final Predicate<Entry<T>> metadataUnchanged;
+        private final ErrorLogger errorLogger;
+        private final long drainTimeoutMillis;
+        private final LongSupplier clockNanos;
+        private final BooleanSupplier isServerThread;
+
+        UntouchedStoreQueue(BooleanSupplier isClosed, LongFunction<Cube> currentCube, Writer<T> writer,
+                            Predicate<Entry<T>> metadataUnchanged, ErrorLogger errorLogger) {
+            this(isClosed, currentCube, writer, metadataUnchanged, errorLogger, DEFAULT_DRAIN_TIMEOUT_MILLIS, System::nanoTime, () -> true);
+        }
+
+        UntouchedStoreQueue(BooleanSupplier isClosed, LongFunction<Cube> currentCube, Writer<T> writer,
+                            Predicate<Entry<T>> metadataUnchanged, ErrorLogger errorLogger, long drainTimeoutMillis) {
+            this(isClosed, currentCube, writer, metadataUnchanged, errorLogger, drainTimeoutMillis, System::nanoTime, () -> true);
+        }
+
+        UntouchedStoreQueue(BooleanSupplier isClosed, LongFunction<Cube> currentCube, Writer<T> writer,
+                            Predicate<Entry<T>> metadataUnchanged, ErrorLogger errorLogger, long drainTimeoutMillis,
+                            LongSupplier clockNanos) {
+            this(isClosed, currentCube, writer, metadataUnchanged, errorLogger, drainTimeoutMillis, clockNanos, () -> true);
+        }
+
+        UntouchedStoreQueue(BooleanSupplier isClosed, LongFunction<Cube> currentCube, Writer<T> writer,
+                            Predicate<Entry<T>> metadataUnchanged, ErrorLogger errorLogger, long drainTimeoutMillis,
+                            LongSupplier clockNanos, BooleanSupplier isServerThread) {
+            this.isClosed = isClosed;
+            this.currentCube = currentCube;
+            this.writer = writer;
+            this.metadataUnchanged = metadataUnchanged;
+            this.errorLogger = errorLogger;
+            this.drainTimeoutMillis = Math.max(1L, drainTimeoutMillis);
+            this.clockNanos = Objects.requireNonNull(clockNanos, "clockNanos");
+            this.isServerThread = Objects.requireNonNull(isServerThread, "isServerThread");
+        }
+
+        private void scheduleRetryBackoff(Entry<T> entry) {
+            if (entry.failures < Integer.MAX_VALUE) entry.failures++;
+            int shift = Math.min(Math.max(0, entry.failures - 1), 16);
+            long delay = Math.min(MAX_RETRY_BACKOFF_NANOS, INITIAL_RETRY_BACKOFF_NANOS << shift);
+            entry.nextRetryAtNanos = clockNanos.getAsLong() + delay;
+            entry.retryScheduled = true;
+        }
+
+        private boolean isRetryDue(Entry<T> entry) {
+            return !entry.retryScheduled || (clockNanos.getAsLong() - entry.nextRetryAtNanos >= 0L);
+        }
+
+        void enqueue(Cube cube, boolean owedAnimals, List<CompoundTag> entities, Supplier<T> encoder,
+                     Executor workerPool, Executor serverThread) {
+            Entry<T> existing = pending.get(cube.key);
+            if (existing != null && existing.cube == cube
+                    && existing.owedAnimals == owedAnimals
+                    && Objects.equals(existing.entities, entities)
+                    && !existing.encodeFailed && !existing.writeFailed && !existing.rejected) {
+                return;
+            }
+            Entry<T> entry = new Entry<>(cube, owedAnimals, entities, encoder, workerPool, serverThread);
+            pending.put(cube.key, entry);
+            submitAttempt(entry, entry.attempt);
+        }
+
+        private void submitAttempt(Entry<T> entry, Attempt<T> attempt) {
+            try {
+                entry.workerPool.execute(() -> {
+                    if (!attempt.claimed.compareAndSet(false, true)) return;
+                    T tag;
+                    try {
+                        tag = entry.encoder.get();
+                    } catch (Throwable failure) {
+                        attempt.encoded.completeExceptionally(failure);
+                        entry.serverThread.execute(() -> {
+                            // MinecraftServer (BlockableEventLoop) runs execute() inline on the caller thread
+                            // once stopServer() disables scheduling; leave entry pending for Server thread drain.
+                            if (!isServerThread.getAsBoolean()) return;
+                            onWorkerFailure(entry, attempt, failure);
+                        });
+                        return;
+                    }
+                    attempt.encoded.complete(tag);
+                    entry.serverThread.execute(() -> {
+                        if (!isServerThread.getAsBoolean()) return;
+                        onWorkerSuccess(entry, attempt, tag);
+                    });
+                });
+            } catch (RejectedExecutionException rejected) {
+                entry.rejected = true;
+                entry.lastFailure = rejected;
+                scheduleRetryBackoff(entry);
+            }
+        }
+
+        private void resubmitOffThread(Entry<T> entry) {
+            if (entry.isWorkerInFlight()) return;
+            Attempt<T> next = new Attempt<>();
+            entry.attempt = next;
+            entry.encodeFailed = false;
+            entry.rejected = false;
+            entry.retryScheduled = false;
+            submitAttempt(entry, next);
+        }
+
+        void supersede(long key) {
+            pending.remove(key);
+        }
+
+        boolean hasPending(long key) {
+            return pending.containsKey(key);
+        }
+
+        private boolean isInvalidated(Entry<T> entry, @Nullable Cube now) {
+            return entry.cube.edited || (now != null && now != entry.cube);
+        }
+
+        private void onWorkerSuccess(Entry<T> entry, Attempt<T> attempt, T tag) {
+            if (entry.attempt != attempt || attempt.handled) return;
+            attempt.handled = true;
+            entry.cachedTag = tag;
+            commit(entry, tag, false);
+        }
+
+        private void onWorkerFailure(Entry<T> entry, Attempt<T> attempt, Throwable failure) {
+            if (entry.attempt != attempt || attempt.handled) return;
+            attempt.handled = true;
+            fail(entry, failure, false);
+        }
+
+        private void fail(Entry<T> entry, Throwable failure, boolean retainOnFailure) {
+            if (pending.get(entry.key) != entry) return;
+            entry.lastFailure = failure;
+            errorLogger.log(entry.key, failure);
+            Cube now = currentCube.apply(entry.key);
+            if (isClosed.getAsBoolean() || isInvalidated(entry, now)) {
+                pending.remove(entry.key);
+                return;
+            }
+            // Never discard an evicted (or caller-retained) authoritative snapshot when encode retries fail.
+            if (retainOnFailure || now == null) {
+                entry.encodeFailed = true;
+                scheduleRetryBackoff(entry);
+                return;
+            }
+            pending.remove(entry.key);
+        }
+
+        /**
+         * Attempts to write {@code tag} for {@code entry}. Returns {@code true} only if {@code writer.write()}
+         * succeeded or the entry was already invalidated/superseded; returns {@code false} if closed or write failed.
+         * Evicted authoritative snapshots are retained in {@code pending} with exponential retry backoff until
+         * committed, invalidated, or re-adopted.
+         */
+        private boolean commit(Entry<T> entry, T tag, boolean retainOnFailure) {
+            if (pending.get(entry.key) != entry) return true;
+            Cube now = currentCube.apply(entry.key);
+            if (isClosed.getAsBoolean()) {
+                pending.remove(entry.key);
+                entry.lastFailure = new IOException("Cube world closed before saving pending cube " + CubeKey.toString(entry.key));
+                return false;
+            }
+            if (isInvalidated(entry, now)) {
+                pending.remove(entry.key);
+                return true;
+            }
+            try {
+                writer.write(entry.key, tag);
+                pending.remove(entry.key);
+                entry.writeFailed = false;
+                entry.encodeFailed = false;
+                entry.rejected = false;
+                entry.retryScheduled = false;
+                entry.lastFailure = null;
+                if (!entry.cube.edited && (now == null || metadataUnchanged.test(entry))) {
+                    entry.cube.dirty = false;
+                }
+                return true;
+            } catch (IOException | RuntimeException failure) {
+                entry.lastFailure = failure;
+                errorLogger.log(entry.key, failure);
+                entry.cachedTag = tag;
+                entry.writeFailed = true;
+                if (isClosed.getAsBoolean() || isInvalidated(entry, now)) {
+                    pending.remove(entry.key);
+                    return false;
+                }
+                // Never discard an evicted (or caller-retained) authoritative snapshot when write retries fail.
+                if (retainOnFailure || now == null) {
+                    scheduleRetryBackoff(entry);
+                    return false;
+                }
+                pending.remove(entry.key);
+                return false;
+            }
+        }
+
+        /**
+         * Server thread ({@code save()}): drops invalidated entries, commits only entries whose worker
+         * encoding already finished (plus write-retry entries with a cached tag), and resubmits any
+         * encode-failed or rejected entries off-thread without ever calling {@code encoder.get()} on
+         * the server thread.
+         */
+        void commitReady() {
+            if (pending.isEmpty()) return;
+            List<Entry<T>> snapshot = new ArrayList<>(pending.values());
+            for (Entry<T> entry : snapshot) {
+                if (pending.get(entry.key) != entry) continue;
+                Cube now = currentCube.apply(entry.key);
+                if (isClosed.getAsBoolean() || isInvalidated(entry, now)) {
+                    pending.remove(entry.key);
+                    continue;
+                }
+                if (entry.writeFailed && entry.cachedTag != null) {
+                    if (isRetryDue(entry)) {
+                        commit(entry, entry.cachedTag, false);
+                    }
+                    continue;
+                }
+                if (entry.encodeFailed || entry.rejected) {
+                    if (isRetryDue(entry)) {
+                        resubmitOffThread(entry);
+                    }
+                    continue;
+                }
+                Attempt<T> attempt = entry.attempt;
+                if (!attempt.encoded.isDone()) continue;
+                try {
+                    T tag = attempt.encoded.get();
+                    if (!attempt.handled) {
+                        attempt.handled = true;
+                        entry.cachedTag = tag;
+                        commit(entry, tag, false);
+                    }
+                } catch (ExecutionException failed) {
+                    if (!attempt.handled) {
+                        attempt.handled = true;
+                        fail(entry, failed.getCause() != null ? failed.getCause() : failed, false);
+                        if (pending.get(entry.key) == entry && entry.encodeFailed && isRetryDue(entry)) {
+                            resubmitOffThread(entry);
+                        }
+                    }
+                } catch (CancellationException cancelled) {
+                    if (!attempt.handled) {
+                        attempt.handled = true;
+                        fail(entry, cancelled, false);
+                        if (pending.get(entry.key) == entry && entry.encodeFailed && isRetryDue(entry)) {
+                            resubmitOffThread(entry);
+                        }
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    entry.lastFailure = interrupted;
+                    errorLogger.log(entry.key, interrupted);
+                }
+            }
+        }
+
+        /**
+         * Non-blocking reload check for async {@code request()}: returns {@code true} if nothing is pending
+         * (or invalidated), or if an already-encoded snapshot committed cleanly to {@code writer}. Returns
+         * {@code false} without blocking or encoding on the server thread if encoding is still in flight or
+         * writing failed, so the caller defers reload instead of reading stale storage.
+         */
+        boolean tryDrainKeyNow(long key) {
+            Entry<T> entry = pending.get(key);
+            if (entry == null) return true;
+            Cube now = currentCube.apply(key);
+            if (isClosed.getAsBoolean()) {
+                pending.remove(key);
+                return false;
+            }
+            if (isInvalidated(entry, now)) {
+                pending.remove(key);
+                return true;
+            }
+            if (entry.writeFailed && entry.cachedTag != null) {
+                if (!isRetryDue(entry)) return false;
+                return commit(entry, entry.cachedTag, false);
+            }
+            if (entry.encodeFailed || entry.rejected) {
+                if (isRetryDue(entry)) {
+                    resubmitOffThread(entry);
+                }
+                return false;
+            }
+            Attempt<T> attempt = entry.attempt;
+            if (!attempt.encoded.isDone()) return false;
+            try {
+                T tag = attempt.encoded.get();
+                attempt.handled = true;
+                entry.cachedTag = tag;
+                return commit(entry, tag, false);
+            } catch (ExecutionException failed) {
+                if (!attempt.handled) {
+                    attempt.handled = true;
+                    fail(entry, failed.getCause() != null ? failed.getCause() : failed, false);
+                    if (pending.get(key) == entry && entry.encodeFailed && isRetryDue(entry)) {
+                        resubmitOffThread(entry);
+                    }
+                }
+                return false;
+            } catch (CancellationException cancelled) {
+                if (!attempt.handled) {
+                    attempt.handled = true;
+                    fail(entry, cancelled, false);
+                    if (pending.get(key) == entry && entry.encodeFailed && isRetryDue(entry)) {
+                        resubmitOffThread(entry);
+                    }
+                }
+                return false;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                entry.lastFailure = interrupted;
+                errorLogger.log(entry.key, interrupted);
+                return false;
+            }
+        }
+
+        /**
+         * Blocking drain for synchronous {@code loadNow()}: returns {@code true} ONLY when nothing is pending
+         * (or invalidated) or the pending snapshot committed cleanly to {@code writer}. When {@code false} is
+         * returned, the pending snapshot remains authoritative and callers must call {@link #takeReAdoptable(long)}
+         * rather than reading stale storage.
+         */
+        boolean drainKey(long key) {
+            Entry<T> entry = pending.get(key);
+            if (entry == null) return true;
+            Cube now = currentCube.apply(key);
+            if (isClosed.getAsBoolean()) {
+                pending.remove(key);
+                return false;
+            }
+            if (isInvalidated(entry, now)) {
+                pending.remove(key);
+                return true;
+            }
+            return drainEntryOnce(entry, true);
+        }
+
+        /**
+         * If {@code key} still has an authoritative pending snapshot that is NOT currently being encoded on
+         * a worker thread, removes it from {@code pending}, marks its cube dirty, and returns it for direct
+         * re-adoption into {@code cubes}. Returns {@code null} if a worker encode is still in flight or closed.
+         */
+        @Nullable Entry<T> takeReAdoptable(long key) {
+            if (isClosed.getAsBoolean()) return null;
+            Entry<T> entry = pending.get(key);
+            if (entry == null || entry.isWorkerInFlight()) return null;
+            pending.remove(key);
+            entry.cube.modified = true;
+            entry.cube.dirty = true;
+            return entry;
+        }
+
+        /**
+         * Blocking drain for {@code close()}: finishes all pending untouched entries (waiting for in-flight
+         * worker encodes without concurrent encoding and executing remaining write/encode retries) before
+         * storage is closed, returning the count and first cause of any entries that still could not be saved.
+         */
+        DrainResult drainAll() {
+            if (pending.isEmpty()) return DrainResult.OK;
+            int failedCount = 0;
+            Throwable firstFailure = null;
+            // Drain non-in-flight entries first so in-flight worker encodes can finish concurrently.
+            List<Entry<T>> firstPass = new ArrayList<>(pending.values());
+            List<Entry<T>> deferred = new ArrayList<>();
+            for (Entry<T> entry : firstPass) {
+                if (pending.get(entry.key) != entry) continue;
+                if (entry.isWorkerInFlight()) {
+                    deferred.add(entry);
+                    continue;
+                }
+                if (!drainEntryWithRetries(entry)) {
+                    failedCount++;
+                    if (firstFailure == null) firstFailure = entry.lastFailure;
+                }
+            }
+            for (Entry<T> entry : deferred) {
+                if (pending.get(entry.key) != entry) continue;
+                if (!drainEntryWithRetries(entry)) {
+                    failedCount++;
+                    if (firstFailure == null) firstFailure = entry.lastFailure;
+                }
+            }
+            return new DrainResult(failedCount, firstFailure);
+        }
+
+        private boolean drainEntryWithRetries(Entry<T> entry) {
+            if (pending.get(entry.key) != entry) return true;
+            Cube now = currentCube.apply(entry.key);
+            if (isClosed.getAsBoolean()) {
+                pending.remove(entry.key);
+                entry.lastFailure = new IOException("Cube world closed before saving pending cube " + CubeKey.toString(entry.key));
+                return false;
+            }
+            if (isInvalidated(entry, now)) {
+                pending.remove(entry.key);
+                return true;
+            }
+            boolean alreadyFailed = entry.writeFailed || entry.encodeFailed || entry.rejected;
+            if (drainEntryOnce(entry, false)) return true;
+            int remainingRetries = alreadyFailed ? MAX_EVICTED_RETRIES - 1 : MAX_EVICTED_RETRIES;
+            while (pending.get(entry.key) == entry && !entry.isWorkerInFlight() && remainingRetries-- > 0) {
+                if (entry.writeFailed && entry.cachedTag != null) {
+                    if (commit(entry, entry.cachedTag, false)) return true;
+                } else if (entry.encodeFailed || entry.rejected) {
+                    if (retryEncodeSync(entry, false)) return true;
+                } else {
+                    break;
+                }
+            }
+            return false;
+        }
+
+        private boolean retryEncodeSync(Entry<T> entry, boolean retainOnFailure) {
+            try {
+                T tag = entry.encoder.get();
+                entry.encodeFailed = false;
+                entry.rejected = false;
+                entry.cachedTag = tag;
+                return commit(entry, tag, retainOnFailure);
+            } catch (Throwable failure) {
+                fail(entry, failure, retainOnFailure);
+                return false;
+            }
+        }
+
+        private boolean drainEntryOnce(Entry<T> entry, boolean retainOnFailure) {
+            if (pending.get(entry.key) != entry) return true;
+            if (entry.writeFailed && entry.cachedTag != null) {
+                return commit(entry, entry.cachedTag, retainOnFailure);
+            }
+            if (entry.encodeFailed) {
+                return retryEncodeSync(entry, retainOnFailure);
+            }
+            Attempt<T> attempt = entry.attempt;
+            if (attempt.claimed.compareAndSet(false, true)) {
+                try {
+                    T tag = entry.encoder.get();
+                    entry.rejected = false;
+                    entry.cachedTag = tag;
+                    attempt.encoded.complete(tag);
+                    attempt.handled = true;
+                    return commit(entry, tag, retainOnFailure);
+                } catch (Throwable failure) {
+                    attempt.encoded.completeExceptionally(failure);
+                    attempt.handled = true;
+                    fail(entry, failure, retainOnFailure);
+                    return false;
+                }
+            }
+            // Already claimed by a worker: wait for its future and NEVER invoke entry.encoder.get() concurrently.
+            try {
+                T tag = attempt.encoded.get(drainTimeoutMillis, TimeUnit.MILLISECONDS);
+                attempt.handled = true;
+                entry.cachedTag = tag;
+                return commit(entry, tag, retainOnFailure);
+            } catch (ExecutionException failed) {
+                Throwable cause = failed.getCause() != null ? failed.getCause() : failed;
+                if (!attempt.handled) {
+                    attempt.handled = true;
+                    fail(entry, cause, retainOnFailure);
+                } else {
+                    entry.lastFailure = cause;
+                }
+                return false;
+            } catch (TimeoutException timedOut) {
+                // Worker is still encoding the same PalettedContainer: leave entry pending/dirty instead of concurrent encode.
+                entry.lastFailure = timedOut;
+                errorLogger.log(entry.key, timedOut);
+                return false;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                entry.lastFailure = interrupted;
+                errorLogger.log(entry.key, interrupted);
+                return false;
+            } catch (CancellationException cancelled) {
+                if (!attempt.handled) {
+                    attempt.handled = true;
+                    fail(entry, cancelled, retainOnFailure);
+                } else {
+                    entry.lastFailure = cancelled;
+                }
+                return false;
+            }
+        }
+
+        int pendingCount() { return pending.size(); }
+    }
 }
