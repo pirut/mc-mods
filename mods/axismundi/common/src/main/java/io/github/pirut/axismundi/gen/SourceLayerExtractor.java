@@ -863,19 +863,19 @@ public final class SourceLayerExtractor {
             PalettedContainerRO<Holder<Biome>> rawBiomes = src.getBiomes();
             PalettedContainer<Holder<Biome>> copiedBiomes;
             if (rawBiomes instanceof PalettedContainer<Holder<Biome>> pc) {
-                copiedBiomes = pc.copy();
+                copiedBiomes = SourceColumnSnapshot.SectionCopy.deepCopyFresh(pc, 4);
             } else {
                 copiedBiomes = rawBiomes.recreate();
                 for (int by = 0; by < 4; by++) {
                     for (int bz = 0; bz < 4; bz++) {
                         for (int bx = 0; bx < 4; bx++) {
-                            copiedBiomes.set(bx, by, bz, rawBiomes.get(bx, by, bz));
+                            copiedBiomes.getAndSetUnchecked(bx, by, bz, rawBiomes.get(bx, by, bz));
                         }
                     }
                 }
             }
             sectionCopies[i] = new SourceColumnSnapshot.SectionCopy(
-                    src.getStates().copy(),
+                    SourceColumnSnapshot.SectionCopy.deepCopyFresh(src.getStates(), 16),
                     copiedBiomes);
 
             if (chunkSecIdx >= 0 && chunkSecIdx < rawPostProcess.length && rawPostProcess[chunkSecIdx] != null

@@ -4,6 +4,7 @@ import io.github.pirut.axismundi.AxisBands;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import javax.annotation.Nullable;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
@@ -47,9 +48,36 @@ public final class SourceColumnSnapshot {
     public record SectionCopy(
             PalettedContainer<BlockState> states,
             PalettedContainer<Holder<Biome>> biomes) {
-        /** Creates a fresh mutable {@link LevelChunkSection} copy for a target cube. */
+        /** Creates a fresh mutable {@link LevelChunkSection} copy for a target cube with its own resize handlers. */
         public LevelChunkSection copyToSection() {
-            return new LevelChunkSection(states.copy(), biomes.copy());
+            return new LevelChunkSection(deepCopyFresh(states, 16), deepCopyFresh(biomes, 4));
+        }
+
+        /**
+         * Copies a {@link PalettedContainer} into a fresh instance that owns its palette resize handler.
+         * In Minecraft 1.21.1, {@code PalettedContainer.copy()} keeps the source's {@code PaletteResize}
+         * handler (a {@code SingleValuePalette} even returns itself), so writing a new block into a copied
+         * uniform cube resizes the source snapshot instead and crashes in {@code ZeroBitStorage.getAndSet}
+         * ("The value 1 is not in the specified inclusive range of 0 to 0").
+         */
+        static <T> PalettedContainer<T> deepCopyFresh(PalettedContainer<T> src, int side) {
+            PalettedContainer<T> dst = src.recreate();
+            T initial = dst.get(0, 0, 0);
+            T first = src.get(0, 0, 0);
+            if (Objects.equals(first, initial) && !src.maybeHas(v -> !Objects.equals(v, first))) {
+                return dst;
+            }
+            for (int y = 0; y < side; y++) {
+                for (int z = 0; z < side; z++) {
+                    for (int x = 0; x < side; x++) {
+                        T val = src.get(x, y, z);
+                        if (!Objects.equals(val, initial)) {
+                            dst.getAndSetUnchecked(x, y, z, val);
+                        }
+                    }
+                }
+            }
+            return dst;
         }
     }
 

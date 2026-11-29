@@ -29,7 +29,7 @@ tasks.named('test', Test) {
         showStackTraces = true
     }
     onOutput { descriptor, event ->
-        if (event.message.contains('[AxisStream') || event.message.contains('[AxisCore')) {
+        if (event.message.contains('[AxisStream') || event.message.contains('[AxisCore') || event.message.contains('/ERROR]')) {
             logger.lifecycle(event.message.trim())
         }
     }
