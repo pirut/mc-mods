@@ -11,6 +11,8 @@
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
     "AxisServerPlayerMixin",
+    "AxisDerivedLevelDataMixin",
+    "AxisSetWorldSpawnCommandMixin",
     "AxisServerLevelDragonMixin",
     "EndDragonFightMixin",
     "EnderDragonMixin",

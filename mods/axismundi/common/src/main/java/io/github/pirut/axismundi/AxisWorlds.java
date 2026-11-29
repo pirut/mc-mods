@@ -3,18 +3,14 @@ package io.github.pirut.axismundi;
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.axismundi.gen.SourceLayerExtractor;
 import java.util.concurrent.TimeUnit;
-import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.phys.Vec3;
 import java.util.IdentityHashMap;
@@ -31,6 +27,8 @@ import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.LevelStem;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
+import java.util.Set;
+import net.minecraft.world.level.storage.DerivedLevelData;
 import net.minecraft.world.level.storage.ServerLevelData;
 
 /**
@@ -56,12 +54,12 @@ public final class AxisWorlds {
             Collections.synchronizedMap(new IdentityHashMap<>());
     /** Vertical proximity (2 cubes = 32 blocks) to a band boundary that triggers next-band prefetching (S10). */
     private static final int BAND_BOUNDARY_PREFETCH_BLOCKS = 32;
-    private static final AxisBands.Band[] SOURCE_BANDS = {
+    public static final AxisBands.Band[] SOURCE_BANDS = {
         AxisBands.Band.NETHER, AxisBands.Band.OVERWORLD, AxisBands.Band.END
     };
-    /** Last observed (x, y, z) per player per server for S10 directional & vertical frontier prefetching. */
-    private static final Map<MinecraftServer, Map<UUID, double[]>> PLAYER_LAST_POS =
-            Collections.synchronizedMap(new IdentityHashMap<>());
+    /** {@link DerivedLevelData} instances belonging to {@code axismundi:world}, so {@code setSpawn} writes through. */
+    private static final Set<DerivedLevelData> AXIS_LEVEL_DATA =
+            Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
     /** Single overall shutdown deadline (10s total) for Axis's own drain (source extractor + prefetch). */
     private static final Map<MinecraftServer, Long> SHUTDOWN_DEADLINES =
             Collections.synchronizedMap(new IdentityHashMap<>());
@@ -93,7 +91,25 @@ public final class AxisWorlds {
 
     @Nullable
     public static ServerLevel world(@Nullable MinecraftServer server) {
-        return isAxis(server) ? server.getLevel(WORLD) : null;
+        if (!isAxis(server)) return null;
+        ServerLevel axis = server.getLevel(WORLD);
+        if (axis != null) {
+            registerAxisLevel(axis);
+        }
+        return axis;
+    }
+
+    /** Registers {@code axismundi:world}'s {@link DerivedLevelData} so {@code setSpawn} persists to overworld data. */
+    public static void registerAxisLevel(ServerLevel axisLevel) {
+        if (axisLevel != null && isAxisWorld(axisLevel)
+                && axisLevel.getLevelData() instanceof DerivedLevelData derived) {
+            AXIS_LEVEL_DATA.add(derived);
+        }
+    }
+
+    /** Whether {@code data} is the {@link DerivedLevelData} backing an {@code axismundi:world} level. */
+    public static boolean isAxisLevelData(@Nullable DerivedLevelData data) {
+        return data != null && AXIS_LEVEL_DATA.contains(data);
     }
 
     @Nullable
@@ -248,11 +264,10 @@ public final class AxisWorlds {
     }
 
     /**
-     * S10: Server-tick directional and vertical-boundary frontier prefetching for players exploring
-     * {@code axismundi:world}. Requests the forward centerline and the ring just past Chunks3's
-     * {@code horizontalRadius()}, biased along velocity and look direction, plus the adjacent source
-     * band when within ~2 cubes of a band boundary or moving vertically toward one. All requests use
-     * prefetch priority and stale prefetches outside active player areas are dropped automatically.
+     * Server-tick maintenance for Axis Mundi worlds: runs idle rolling-lease retention on
+     * {@link SourceLayerExtractor} and clears any leftover prefetch queues when no players remain
+     * in {@code axismundi:world}. Directional and next-band player prefetching runs via Chunks3's
+     * {@link AxisGenerator#prepareAround} callback.
      */
     public static void tickPrefetch(MinecraftServer server) {
         if (!isAxis(server)) return;
@@ -265,77 +280,11 @@ public final class AxisWorlds {
         }
 
         ServerLevel axis = world(server);
-        if (axis == null) return;
-        List<ServerPlayer> players = axis.players();
-        if (players.isEmpty()) return;
-
-        Map<UUID, double[]> lastPositions = PLAYER_LAST_POS.computeIfAbsent(server, s -> new ConcurrentHashMap<>());
-        int hRadius = Math.max(2, Math.min(Cubic.MAX_HORIZONTAL_RADIUS, server.getPlayerList().getViewDistance()));
-
-        // N4: Collect per-player nearest-first paths per layer, then merge once per layer per tick
-        // by interleaving nearest steps across all players so no player overwrites another and nearest
-        // columns across all players are admitted first.
-        EnumMap<AxisBands.Band, List<List<ChunkPos>>> perBandPaths = new EnumMap<>(AxisBands.Band.class);
-        for (AxisBands.Band b : SOURCE_BANDS) {
-            perBandPaths.put(b, new ArrayList<>(players.size()));
-        }
-
-        for (ServerPlayer player : players) {
-            double px = player.getX();
-            double py = player.getY();
-            double pz = player.getZ();
-            double[] prev = lastPositions.put(player.getUUID(), new double[]{px, py, pz});
-            double vx = prev != null ? (px - prev[0]) : player.getDeltaMovement().x;
-            double vy = prev != null ? (py - prev[1]) : player.getDeltaMovement().y;
-            double vz = prev != null ? (pz - prev[2]) : player.getDeltaMovement().z;
-            double hSpeed = Math.hypot(vx, vz);
-
-            Vec3 look = player.getLookAngle();
-            double lh = Math.hypot(look.x, look.z);
-            double lx = lh > 1.0E-4 ? (look.x / lh) : 0.0;
-            double lz = lh > 1.0E-4 ? (look.z / lh) : 0.0;
-
-            // Blend velocity and look direction for forward bias (velocity dominates when moving).
-            double bx = hSpeed > 0.05 ? (vx / hSpeed) * 0.75 + lx * 0.25 : lx;
-            double bz = hSpeed > 0.05 ? (vz / hSpeed) * 0.75 + lz * 0.25 : lz;
-            double bLen = Math.hypot(bx, bz);
-            double hx = bLen > 1.0E-4 ? (bx / bLen) : 0.0;
-            double hz = bLen > 1.0E-4 ? (bz / bLen) : 0.0;
-
-            int baseCx = player.getBlockX() >> 4;
-            int baseCz = player.getBlockZ() >> 4;
-            int blockY = player.getBlockY();
-            boolean fast = hSpeed >= 0.45 || player.isFallFlying();
-
-            AxisBands.Band currentBand = AxisBands.ofY(blockY);
-            if (currentBand.isSourceLayer()) {
-                perBandPaths.get(currentBand).add(
-                        planPlayerPrefetch(baseCx, baseCz, bLen > 1.0E-4 ? hx : 0.0, bLen > 1.0E-4 ? hz : 0.0, hRadius, fast));
+        if (axis != null && axis.players().isEmpty()) {
+            AxisGenerator gen = generator(server);
+            if (gen != null) {
+                gen.clearPlayerPrefetches();
             }
-
-            // 3. Vertical boundary prefetch: when within ~2 cubes of a band edge or moving vertically toward one,
-            // pre-warm the next source band's columns at prefetch priority (nearest-first).
-            for (AxisBands.Band nextBand : adjacentSourceBandsForPrefetch(blockY, vy)) {
-                LinkedHashSet<ChunkPos> nextCols = new LinkedHashSet<>();
-                nextCols.add(new ChunkPos(baseCx, baseCz));
-                for (int dz = -1; dz <= 1; dz++) {
-                    for (int dx = -1; dx <= 1; dx++) {
-                        if (dx != 0 || dz != 0) {
-                            nextCols.add(new ChunkPos(baseCx + dx, baseCz + dz));
-                        }
-                    }
-                }
-                if (bLen > 1.0E-4) {
-                    nextCols.add(new ChunkPos(baseCx + (int) Math.round(hx * 2), baseCz + (int) Math.round(hz * 2)));
-                }
-                perBandPaths.get(nextBand).add(new ArrayList<>(nextCols));
-            }
-        }
-
-        // Sync every source band once per tick: replaces unstarted prefetch queues and drops stale bands/columns.
-        for (AxisBands.Band b : SOURCE_BANDS) {
-            List<ChunkPos> merged = mergePrefetchPaths(perBandPaths.get(b));
-            extractor.syncPrefetch(b, merged);
         }
     }
 
@@ -349,7 +298,7 @@ public final class AxisWorlds {
      * leading frontier arc) ranked strictly by true squared distance ascending, breaking equal-distance
      * ties by forward alignment descending so closer arc columns always precede farther centerline entries.
      */
-    static List<ChunkPos> planPlayerPrefetch(
+    public static List<ChunkPos> planPlayerPrefetch(
             int baseCx, int baseCz, double hx, double hz, int hRadius, boolean fast) {
         boolean hasHeading = Math.hypot(hx, hz) > 1.0E-4;
         if (!hasHeading) {
@@ -402,7 +351,7 @@ public final class AxisWorlds {
         return ordered;
     }
 
-    static List<ChunkPos> mergePrefetchPaths(List<List<ChunkPos>> perPlayerPaths) {
+    public static List<ChunkPos> mergePrefetchPaths(List<List<ChunkPos>> perPlayerPaths) {
         if (perPlayerPaths.isEmpty()) return List.of();
         if (perPlayerPaths.size() == 1) return perPlayerPaths.get(0);
         int maxLen = 0;
@@ -425,7 +374,7 @@ public final class AxisWorlds {
      * {@code vy} (blocks/tick) is within ~2 cubes ({@value #BAND_BOUNDARY_PREFETCH_BLOCKS} blocks) of a
      * band boundary or climbing/descending toward one (S10).
      */
-    static List<AxisBands.Band> adjacentSourceBandsForPrefetch(int blockY, double vy) {
+    public static List<AxisBands.Band> adjacentSourceBandsForPrefetch(int blockY, double vy) {
         AxisBands.Band band = AxisBands.ofY(blockY);
         List<AxisBands.Band> next = new ArrayList<>(2);
         switch (band) {
@@ -512,14 +461,16 @@ public final class AxisWorlds {
         if (extractor != null) {
             extractor.close(overallDeadline);
         }
-        PLAYER_LAST_POS.remove(server);
         AxisRespawn.clearServer(server);
         AxisReadiness.clear(server);
     }
 
     public static void onServerStopped(MinecraftServer server) {
+        ServerLevel axis = server != null ? server.getLevel(WORLD) : null;
+        if (axis != null && axis.getLevelData() instanceof DerivedLevelData derived) {
+            AXIS_LEVEL_DATA.remove(derived);
+        }
         AXIS_SERVER_CACHE.remove(server);
-        PLAYER_LAST_POS.remove(server);
         SHUTDOWN_DEADLINES.remove(server);
         AxisRespawn.clearServer(server);
         SourceLayerExtractor extractor = EXTRACTORS.remove(server);

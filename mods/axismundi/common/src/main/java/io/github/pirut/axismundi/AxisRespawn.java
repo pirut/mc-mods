@@ -2,6 +2,8 @@ package io.github.pirut.axismundi;
 
 import io.github.pirut.axismundi.gen.AxisGenerator;
 import io.github.pirut.chunks3.Cube;
+import io.github.pirut.chunks3.CubeKey;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
@@ -92,15 +94,14 @@ public final class AxisRespawn {
      * respects {@code deadlineNanos}.
      */
     private static final class CubeLookupBudget {
+        private static final Object UNLOADED = new Object();
+
         final ServerCubeWorld cubes;
         final int maxChecks;
         final long deadlineNanos;
+        final Long2ObjectOpenHashMap<Object> seen = new Long2ObjectOpenHashMap<>(64);
         int checks;
         boolean exhausted;
-        int lastCx = Integer.MIN_VALUE;
-        int lastCy = Integer.MIN_VALUE;
-        int lastCz = Integer.MIN_VALUE;
-        @Nullable Cube lastCube;
 
         CubeLookupBudget(ServerCubeWorld cubes, int maxChecks, long deadlineNanos) {
             this.cubes = cubes;
@@ -119,19 +120,17 @@ public final class AxisRespawn {
 
         @Nullable
         Cube cubeAtBlock(int x, int y, int z) {
-            int cx = x >> 4, cy = y >> 4, cz = z >> 4;
-            if (cx == lastCx && cy == lastCy && cz == lastCz) {
-                return lastCube;
+            long key = CubeKey.pack(x >> 4, y >> 4, z >> 4);
+            Object cached = seen.get(key);
+            if (cached != null) {
+                return cached == UNLOADED ? null : (Cube) cached;
             }
             if (isExhausted()) {
                 return null;
             }
             checks++;
             Cube cube = cubes.cubeAtBlock(x, y, z);
-            lastCx = cx;
-            lastCy = cy;
-            lastCz = cz;
-            lastCube = cube;
+            seen.put(key, cube != null ? cube : UNLOADED);
             return cube;
         }
     }
