@@ -1127,7 +1127,7 @@ final class Scenario extends Harness implements Runnable {
         String method;
         if (room != null) {
             int cx = (room.x0 + room.x1) / 2, cy = (room.y0 + room.y1) / 2, cz = (room.z0 + room.z1) / 2;
-            go("5.3 stronghold", cx + 0.5, cy, cz + 0.5, 0, 30, true, 1, 1, STATION_TIMEOUT);
+            go("5.3 stronghold", cx + 0.5, cy + 2, cz + 0.5, 0, 30, true, 1, 1, STATION_TIMEOUT);
             frames.addAll(server(() -> {
                 List<BlockPos> found = new ArrayList<>();
                 for (BlockPos q : BlockPos.betweenClosed(roomBox.x0, roomBox.y0, roomBox.z0, roomBox.x1, roomBox.y1, roomBox.z1)) {
@@ -1176,6 +1176,7 @@ final class Scenario extends Harness implements Runnable {
             return;
         }
         long start = System.currentTimeMillis();
+        server(() -> { player().setPortalCooldown(0); return null; });
         enter(portal.getX() + 0.5, portal.getY() + 0.2, portal.getZ() + 0.5);
         long arrived = waitFor("arrival in the End band", 180_000, () -> server(() -> player().getY() >= AxisBands.END_MIN_Y));
         if (arrived < 0) {
