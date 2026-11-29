@@ -294,8 +294,8 @@ final class Scenario extends Harness implements Runnable {
         boolean ok = cubicLevel && firstFrameMs > 0 && Boolean.TRUE.equals(ground.get("onSolidGround")) && looksLikeWorld(s0);
         c.result(ok, String.format(Locale.ROOT, "first frame %.1f s after Create (in world %.1f s); far view %s; %s",
                 firstFrameMs / 1000.0, inWorldMs / 1000.0,
-                reached.containsKey("all99") ? "settled (99%%) at " + reached.get("all99") / 1000 + " s" :
-                        settledFar ? "90%% in view at " + reached.get("inView90") / 1000 + " s, never 99%% all round in 240 s" : "never 90%% in view in 240 s",
+                reached.containsKey("all99") ? "settled (99%) at " + reached.get("all99") / 1000 + " s" :
+                        settledFar ? "90% in view at " + reached.get("inView90") / 1000 + " s, never 99% all round in 240 s" : "never 90% in view in 240 s",
                 "standing on " + ground.get("blockBelow")));
     }
 
@@ -466,12 +466,13 @@ final class Scenario extends Harness implements Runnable {
         int chatMark = mod.chat.size();
         JsonArray samples = new JsonArray();
         Phase phase = begin("forceload", c);
-        // A 20 by 20 forced area is about the default limit. Vanilla forces at most 256 chunks a command.
+        // A 40 by 16 forced area (640 chunks) spans ~9,828 unique cubes, crossing the default 8,192-cube cap.
+        // Vanilla forces at most 256 chunks per command.
         c.put("add16x16", cmd(String.format(Locale.ROOT, "forceload add %d %d %d %d", x0, z0, x0 + 255, z0 + 255)));
         c.put("add8x16", cmd(String.format(Locale.ROOT, "forceload add %d %d %d %d", x0 + 256, z0, x0 + 256 + 127, z0 + 255)));
-        sampleLoad(samples, "384 chunks", 12, 5000);
-        c.put("addPastLimit", cmd(String.format(Locale.ROOT, "forceload add %d %d %d %d", x0 + 384, z0, x0 + 384 + 63, z0 + 255)));
-        sampleLoad(samples, "448 chunks", 4, 5000);
+        sampleLoad(samples, "384 chunks", 8, 5000);
+        c.put("addPastLimit", cmd(String.format(Locale.ROOT, "forceload add %d %d %d %d", x0 + 384, z0, x0 + 384 + 255, z0 + 255)));
+        sampleLoad(samples, "640 chunks", 8, 5000);
         c.put("query", cmd(String.format(Locale.ROOT, "forceload query %d %d", x0 + 8, z0 + 8)));
         c.put("removeAll", cmd("forceload remove all"));
         sampleLoad(samples, "removed", 4, 5000);
@@ -483,7 +484,7 @@ final class Scenario extends Harness implements Runnable {
         for (var e : samples) worstTick = Math.max(worstTick, e.getAsJsonObject().get("avgTickMs").getAsDouble());
         boolean alive = inWorld();
         c.status(alive && limitTold ? Report.PASS : alive ? Report.INCONCLUSIVE : Report.FAIL,
-                String.format(Locale.ROOT, "forced 384 then 448 chunks then removed them; %s; worst average tick %.0f ms",
+                String.format(Locale.ROOT, "forced 384 then 640 chunks then removed them; %s; worst average tick %.0f ms",
                         limitTold ? "Chunks3 said the area passed chunkLoaderCubeLimit" : "no chunkLoaderCubeLimit message seen", worstTick));
     }
 
@@ -588,10 +589,10 @@ final class Scenario extends Harness implements Runnable {
 
         Phase pan = begin("pan", c);
         long p0 = System.currentTimeMillis();
-        for (int i = 1; i <= 60; i++) {
-            look(yaw + i * 0.5F, pitch);
-            if (i % 10 == 0) timeline.add(sample(z0, patch));
-            sleep(Math.max(0, p0 + i * 100L - System.currentTimeMillis()));
+        for (int i = 1; i <= 30; i++) {
+            lookStep(yaw + i * 1.0F, pitch);
+            if (i % 5 == 0) timeline.add(sample(z0, patch));
+            sleep(Math.max(0, p0 + i * 200L - System.currentTimeMillis()));
         }
         shot(c, prefix + "-pan-end", false);
         end(pan);

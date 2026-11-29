@@ -192,8 +192,16 @@ abstract class Harness {
         });
     }
 
-    /** Points the camera (client-side rotation is the player's own). */
+    /** Points the camera (client-side rotation is the player's own) and waits {@code waitFrames} rendered frames. */
     void look(float yaw, float pitch) throws Exception {
+        look(yaw, pitch, 2);
+    }
+
+    void lookStep(float yaw, float pitch) throws Exception {
+        look(yaw, pitch, 1);
+    }
+
+    private void look(float yaw, float pitch, int waitFrames) throws Exception {
         clientRun(() -> {
             LocalPlayer p = mc.player;
             if (p == null) return;
@@ -206,7 +214,7 @@ abstract class Harness {
             p.yBodyRot = yaw;
             p.yBodyRotO = yaw;
         });
-        frames(2);
+        frames(waitFrames);
     }
 
     Vec3 clientPos() throws Exception {

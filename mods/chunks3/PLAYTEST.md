@@ -62,7 +62,7 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
    `far_horizon`, `far_decode`, `far_decode_tick`, `far_upload`, `far_mesh`, `far_draw`, `far_walk`, `cube_mesh`,
    `frame`) plus `far_uploads` from the perf log.
 4. **Forceload near the cube limit (`forceload`, check `2c-forceload`)**: runs after zoom so extra cubes cannot perturb
-   zoom timings. Forces 384 chunks, then 448 chunks past `chunkLoaderCubeLimit`, samples average server tick time and
+   zoom timings. Forces 384 chunks, then 640 chunks past `chunkLoaderCubeLimit`, samples average server tick time and
    loaded cubes, verifies Chunks3 warns about `chunkLoaderCubeLimit`, and runs `/forceload remove all`.
 5. **Zoom cubes (`zoomcubes`, check `4-zoom-cubes`, optional second launch)**: when `ZoomPatch` exists in the build
    and `zoom_cubes` is not `off`, launches the client a second time with `-Dchunks3.zoom.cubes=true`, reopens the saved
