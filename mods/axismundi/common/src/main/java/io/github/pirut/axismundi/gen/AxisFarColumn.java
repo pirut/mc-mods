@@ -5,7 +5,9 @@ import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.FarColumn;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.LongAdder;
+import javax.annotation.Nullable;
 import java.util.function.BooleanSupplier;
 import net.minecraft.core.Holder;
 import net.minecraft.core.IdMap;
@@ -34,9 +36,12 @@ import net.minecraft.world.level.levelgen.RandomState;
  *   <li>Samples Overworld solid ground ({@code OCEAN_FLOOR_WG}) and fluid surface separately from a
  *       single {@link ChunkGenerator#getBaseColumn} noise column (S9) and shares world-aligned
  *       samples across columns and LOD levels in a lock-free two-generation cache (S7):
- *       LOD 1 uses 4 world-aligned corners + 1 center with C⁰ 4-triangle barycentric interpolation
- *       (~2 new exact samples/column in a frontier sweep); LOD 2–8 use 2×2 world-aligned corners
- *       with bilinear interpolation (~1 new exact sample/column).</li>
+ *       LOD 1–2 use 4 world-aligned corners + 1 interior center with C⁰ 4-triangle barycentric
+ *       interpolation (~2 new exact samples/column in a frontier sweep, preserving interior islands
+ *       at LOD 2, N3); LOD 3–8 use 2×2 world-aligned corners with bilinear interpolation (~1 new
+ *       exact sample/column). All LODs interpolate shorelines using local weighted water samples
+ *       rather than a single tile-wide water height (N3), and cache generations rotate atomically
+ *       via {@link AtomicReference} with capacity enforced on both fresh inserts and promotions (N1).</li>
  *   <li>Emits End silhouettes strictly at LOD 1–4 ({@code step <= 16}) where every End voxel
  *       ({@code y0 >= 656}) remains strictly at or above {@link AxisBands#END_MIN_Y} (640) even
  *       after the column's per-cell vertical drop; omits End geometry cleanly at LOD 5–8 where
@@ -95,9 +100,8 @@ public final class AxisFarColumn {
     private final Holder<Biome> endBiome;
     private final int seaLevel;
 
-    /** Two-generation world-aligned cache mapping (wx, wz) -> packed (waterY << 32) | (solidY & 0xFFFFFFFFL). */
-    private volatile ConcurrentHashMap<Long, Long> currentHeightCache = new ConcurrentHashMap<>(4096);
-    private volatile ConcurrentHashMap<Long, Long> previousHeightCache = new ConcurrentHashMap<>(16);
+    /** Two-generation atomic world-aligned cache mapping (wx, wz) -> packed (waterY << 32) | (solidY & 0xFFFFFFFFL) (N1). */
+    private final HeightCache heightCache = new HeightCache(HEIGHT_CACHE_GEN_CAPACITY);
     private final LongAdder exactSampleCount = new LongAdder();
 
     public AxisFarColumn(MinecraftServer server, Registry<Biome> biomeRegistry, int seaLevel) {
@@ -110,8 +114,7 @@ public final class AxisFarColumn {
 
     /** Clears the world-aligned height sample cache (called on close and by cold benchmarks). */
     public void clearCache() {
-        currentHeightCache = new ConcurrentHashMap<>(4096);
-        previousHeightCache = new ConcurrentHashMap<>(16);
+        heightCache.clear();
     }
 
     /** Returns total exact {@code getBaseColumn} evaluations performed since creation or reset. */
@@ -161,109 +164,24 @@ public final class AxisFarColumn {
         ChunkGenerator owGen = overworld.getChunkSource().getGenerator();
         RandomState owRandom = overworld.getChunkSource().randomState();
 
-        // 1. Sample Overworld solid ground and fluid surface at world-aligned column corners (S7, S9).
-        // Adjacent columns and coarser LODs share corners directly via the world-aligned cache.
-        long sNW = sampleOverworldColumn(owGen, owRandom, baseX, baseZ);
-        if (cancelled.getAsBoolean()) return;
-        long sNE = sampleOverworldColumn(owGen, owRandom, baseX + width, baseZ);
-        if (cancelled.getAsBoolean()) return;
-        long sSW = sampleOverworldColumn(owGen, owRandom, baseX, baseZ + width);
-        if (cancelled.getAsBoolean()) return;
-        long sSE = sampleOverworldColumn(owGen, owRandom, baseX + width, baseZ + width);
-        if (cancelled.getAsBoolean()) return;
-
-        int hNW = unpackSolidY(sNW);
-        int hNE = unpackSolidY(sNE);
-        int hSW = unpackSolidY(sSW);
-        int hSE = unpackSolidY(sSE);
-        int wNW = unpackWaterY(sNW);
-        int wNE = unpackWaterY(sNE);
-        int wSW = unpackWaterY(sSW);
-        int wSE = unpackWaterY(sSE);
-
+        // 1. Sample Overworld solid ground and fluid surface at world-aligned coordinates (S7, S9, N3).
+        // Adjacent columns and coarser LODs share corners directly via the atomic two-generation cache.
         int[] heights = new int[256];
         int[] waters = new int[256];
+        if (!sampleOverworldGrid(
+                level, baseX, baseZ, width,
+                (wx, wz) -> sampleOverworldColumn(owGen, owRandom, wx, wz),
+                cancelled, heights, waters)) {
+            return;
+        }
         int minH = Integer.MAX_VALUE;
         int maxH = Integer.MIN_VALUE;
-
-        if (level <= 1) {
-            // LOD 1: add 1 center sample (baseX + width/2, baseZ + width/2) with C⁰ 4-triangle
-            // barycentric interpolation (~2 new exact samples/column in a frontier sweep).
-            long sC = sampleOverworldColumn(owGen, owRandom, baseX + (width >> 1), baseZ + (width >> 1));
-            if (cancelled.getAsBoolean()) return;
-            int hC = unpackSolidY(sC);
-            int wC = unpackWaterY(sC);
-
-            for (int lz = 0; lz < 16; lz++) {
-                double v = (lz + 0.5) * (1.0 / 16.0);
-                int row = lz << 4;
-                for (int lx = 0; lx < 16; lx++) {
-                    double u = (lx + 0.5) * (1.0 / 16.0);
-                    double hVal;
-                    int triWater;
-                    if (v <= u && v <= 1.0 - u) {
-                        // North triangle: NW, NE, C
-                        double kC = 2.0 * v;
-                        double kNE = u - v;
-                        double kNW = 1.0 - u - v;
-                        hVal = kNW * hNW + kNE * hNE + kC * hC;
-                        triWater = maxWater(wNW, wNE, wC);
-                    } else if (v >= u && v >= 1.0 - u) {
-                        // South triangle: SW, SE, C
-                        double kC = 2.0 * (1.0 - v);
-                        double kSW = v - u;
-                        double kSE = u + v - 1.0;
-                        hVal = kSW * hSW + kSE * hSE + kC * hC;
-                        triWater = maxWater(wSW, wSE, wC);
-                    } else if (u < v) {
-                        // West triangle: NW, SW, C
-                        double kC = 2.0 * u;
-                        double kSW = v - u;
-                        double kNW = 1.0 - u - v;
-                        hVal = kNW * hNW + kSW * hSW + kC * hC;
-                        triWater = maxWater(wNW, wSW, wC);
-                    } else {
-                        // East triangle: NE, SE, C
-                        double kC = 2.0 * (1.0 - u);
-                        double kNE = u - v;
-                        double kSE = u + v - 1.0;
-                        hVal = kNE * hNE + kSE * hSE + kC * hC;
-                        triWater = maxWater(wNE, wSE, wC);
-                    }
-                    int h = (int) Math.round(hVal);
-                    int waterY = (triWater != Integer.MIN_VALUE && triWater > h) ? triWater : Integer.MIN_VALUE;
-                    int cell = row | lx;
-                    heights[cell] = h;
-                    waters[cell] = waterY;
-                    if (h < minH) minH = h;
-                    int surface = waterY != Integer.MIN_VALUE ? waterY : h;
-                    if (surface > maxH) maxH = surface;
-                }
-            }
-        } else {
-            // LOD 2..8: 2x2 world-aligned bilinear interpolation (~1 new exact sample/column in a sweep).
-            int quadWater = maxWater(maxWater(wNW, wNE, wSW), wSE, Integer.MIN_VALUE);
-            for (int lz = 0; lz < 16; lz++) {
-                int fz = (lz << 1) + 1;       // 1..31 over 32
-                int wz0 = 32 - fz;
-                int row = lz << 4;
-                for (int lx = 0; lx < 16; lx++) {
-                    int fx = (lx << 1) + 1;   // 1..31 over 32
-                    int wx0 = 32 - fx;
-                    int h = (hNW * wx0 * wz0
-                            + hNE * fx * wz0
-                            + hSW * wx0 * fz
-                            + hSE * fx * fz
-                            + 512) >> 10;
-                    int waterY = (quadWater != Integer.MIN_VALUE && quadWater > h) ? quadWater : Integer.MIN_VALUE;
-                    int cell = row | lx;
-                    heights[cell] = h;
-                    waters[cell] = waterY;
-                    if (h < minH) minH = h;
-                    int surface = waterY != Integer.MIN_VALUE ? waterY : h;
-                    if (surface > maxH) maxH = surface;
-                }
-            }
+        for (int cell = 0; cell < 256; cell++) {
+            int h = heights[cell];
+            int waterY = waters[cell];
+            if (h < minH) minH = h;
+            int surface = waterY != Integer.MIN_VALUE ? waterY : h;
+            if (surface > maxH) maxH = surface;
         }
 
         // Sample 4x4 biome quarters (only 16 pure-noise lookups per column).
@@ -437,23 +355,296 @@ public final class AxisFarColumn {
         }
     }
 
+    /** Functional sampler returning packed {@code (waterY << 32) | (solidY & 0xFFFFFFFFL)} at world {@code (wx, wz)}. */
+    @FunctionalInterface
+    interface ColumnSampler {
+        long sample(int wx, int wz);
+    }
+
+    /**
+     * Lock-free, atomically published two-generation cache enforcing {@code genCapacity} on both
+     * fresh inserts and promotions from {@code previous} (N1).
+     */
+    static final class HeightCache {
+        private record GenerationPair(
+                ConcurrentHashMap<Long, Long> current,
+                ConcurrentHashMap<Long, Long> previous) {}
+
+        private final int genCapacity;
+        private final AtomicReference<GenerationPair> pairRef;
+
+        HeightCache(int genCapacity) {
+            if (genCapacity <= 0) {
+                throw new IllegalArgumentException("genCapacity must be positive");
+            }
+            this.genCapacity = genCapacity;
+            this.pairRef = new AtomicReference<>(new GenerationPair(
+                    new ConcurrentHashMap<>(Math.min(4096, genCapacity)),
+                    new ConcurrentHashMap<>(16)));
+        }
+
+        @Nullable
+        Long getAndPromote(long key) {
+            GenerationPair pair = pairRef.get();
+            Long hit = pair.current().get(key);
+            if (hit != null) {
+                return hit;
+            }
+            hit = pair.previous().get(key);
+            if (hit != null) {
+                put(key, hit);
+                return hit;
+            }
+            return null;
+        }
+
+        void put(long key, long value) {
+            while (true) {
+                GenerationPair pair = pairRef.get();
+                ConcurrentHashMap<Long, Long> curr = pair.current();
+                if (curr.containsKey(key)) {
+                    return;
+                }
+                if (curr.size() >= genCapacity) {
+                    GenerationPair rotated = new GenerationPair(
+                            new ConcurrentHashMap<>(Math.min(4096, genCapacity)),
+                            curr);
+                    if (pairRef.compareAndSet(pair, rotated)) {
+                        rotated.current().putIfAbsent(key, value);
+                        return;
+                    }
+                    continue;
+                }
+                curr.putIfAbsent(key, value);
+                return;
+            }
+        }
+
+        void clear() {
+            pairRef.set(new GenerationPair(
+                    new ConcurrentHashMap<>(Math.min(4096, genCapacity)),
+                    new ConcurrentHashMap<>(16)));
+        }
+
+        int currentSize() {
+            return pairRef.get().current().size();
+        }
+
+        int previousSize() {
+            return pairRef.get().previous().size();
+        }
+
+        int totalSize() {
+            GenerationPair pair = pairRef.get();
+            return pair.current().size() + pair.previous().size();
+        }
+    }
+
+    /**
+     * Samples and interpolates the 16x16 Overworld solid height and local fluid grids (S7, S9, N3).
+     * LOD 1 and LOD 2 include the interior center sample {@code (baseX + width/2, baseZ + width/2)}
+     * with C⁰ 4-triangle barycentric interpolation so interior islands in ocean-cornered 64x64 tiles
+     * are preserved; all LODs interpolate shoreline water locally rather than via one tile-wide max.
+     */
+    static boolean sampleOverworldGrid(
+            int level,
+            int baseX,
+            int baseZ,
+            int width,
+            ColumnSampler sampler,
+            BooleanSupplier cancelled,
+            int[] heights,
+            int[] waters) {
+        long sNW = sampler.sample(baseX, baseZ);
+        if (cancelled.getAsBoolean()) return false;
+        long sNE = sampler.sample(baseX + width, baseZ);
+        if (cancelled.getAsBoolean()) return false;
+        long sSW = sampler.sample(baseX, baseZ + width);
+        if (cancelled.getAsBoolean()) return false;
+        long sSE = sampler.sample(baseX + width, baseZ + width);
+        if (cancelled.getAsBoolean()) return false;
+
+        int hNW = unpackSolidY(sNW);
+        int hNE = unpackSolidY(sNE);
+        int hSW = unpackSolidY(sSW);
+        int hSE = unpackSolidY(sSE);
+        int wNW = unpackWaterY(sNW);
+        int wNE = unpackWaterY(sNE);
+        int wSW = unpackWaterY(sSW);
+        int wSE = unpackWaterY(sSE);
+
+        if (level <= 2) {
+            // LOD 1–2: 4 world-aligned corners + 1 interior center with C⁰ 4-triangle barycentric
+            // interpolation (~2 new exact samples/column in a frontier sweep; preserves interior islands, N3).
+            long sC = sampler.sample(baseX + (width >> 1), baseZ + (width >> 1));
+            if (cancelled.getAsBoolean()) return false;
+            int hC = unpackSolidY(sC);
+            int wC = unpackWaterY(sC);
+
+            for (int lz = 0; lz < 16; lz++) {
+                double v = (lz + 0.5) * (1.0 / 16.0);
+                int row = lz << 4;
+                for (int lx = 0; lx < 16; lx++) {
+                    double u = (lx + 0.5) * (1.0 / 16.0);
+                    double hVal;
+                    int waterY;
+                    if (v <= u && v <= 1.0 - u) {
+                        // North triangle: NW, NE, C
+                        double kC = 2.0 * v;
+                        double kNE = u - v;
+                        double kNW = 1.0 - u - v;
+                        hVal = kNW * hNW + kNE * hNE + kC * hC;
+                        int h = (int) Math.round(hVal);
+                        waterY = localTriangleWater(h, hNW, wNW, kNW, hNE, wNE, kNE, hC, wC, kC);
+                        heights[row | lx] = h;
+                    } else if (v >= u && v >= 1.0 - u) {
+                        // South triangle: SW, SE, C
+                        double kC = 2.0 * (1.0 - v);
+                        double kSW = v - u;
+                        double kSE = u + v - 1.0;
+                        hVal = kSW * hSW + kSE * hSE + kC * hC;
+                        int h = (int) Math.round(hVal);
+                        waterY = localTriangleWater(h, hSW, wSW, kSW, hSE, wSE, kSE, hC, wC, kC);
+                        heights[row | lx] = h;
+                    } else if (u < v) {
+                        // West triangle: NW, SW, C
+                        double kC = 2.0 * u;
+                        double kSW = v - u;
+                        double kNW = 1.0 - u - v;
+                        hVal = kNW * hNW + kSW * hSW + kC * hC;
+                        int h = (int) Math.round(hVal);
+                        waterY = localTriangleWater(h, hNW, wNW, kNW, hSW, wSW, kSW, hC, wC, kC);
+                        heights[row | lx] = h;
+                    } else {
+                        // East triangle: NE, SE, C
+                        double kC = 2.0 * (1.0 - u);
+                        double kNE = u - v;
+                        double kSE = u + v - 1.0;
+                        hVal = kNE * hNE + kSE * hSE + kC * hC;
+                        int h = (int) Math.round(hVal);
+                        waterY = localTriangleWater(h, hNE, wNE, kNE, hSE, wSE, kSE, hC, wC, kC);
+                        heights[row | lx] = h;
+                    }
+                    waters[row | lx] = waterY;
+                }
+            }
+        } else {
+            // LOD 3–8: 2x2 world-aligned bilinear interpolation (~1 new exact sample/column in a sweep)
+            // with local corner-weighted water interpolation along shorelines (N3).
+            for (int lz = 0; lz < 16; lz++) {
+                int fz = (lz << 1) + 1;       // 1..31 over 32
+                int wz0 = 32 - fz;
+                int row = lz << 4;
+                for (int lx = 0; lx < 16; lx++) {
+                    int fx = (lx << 1) + 1;   // 1..31 over 32
+                    int wx0 = 32 - fx;
+                    int pNW = wx0 * wz0;
+                    int pNE = fx * wz0;
+                    int pSW = wx0 * fz;
+                    int pSE = fx * fz;
+                    int h = (hNW * pNW + hNE * pNE + hSW * pSW + hSE * pSE + 512) >> 10;
+                    int waterY = localQuadWater(
+                            h,
+                            hNW, wNW, pNW,
+                            hNE, wNE, pNE,
+                            hSW, wSW, pSW,
+                            hSE, wSE, pSE);
+                    int cell = row | lx;
+                    heights[cell] = h;
+                    waters[cell] = waterY;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Local barycentric shoreline water resolver for a triangle (N3). Computes the weighted local
+     * fluid height from wet vertices only; prevents a perched lake or distant wet corner from
+     * flooding a dry lower basin while preserving smooth shorelines up to dry land above sea level.
+     */
+    private static int localTriangleWater(
+            int h,
+            int hA, int wA, double kA,
+            int hB, int wB, double kB,
+            int hC, int wC, double kC) {
+        double wetWeight = 0.0;
+        double weightedWater = 0.0;
+        if (wA != Integer.MIN_VALUE) {
+            wetWeight += kA;
+            weightedWater += kA * wA;
+        }
+        if (wB != Integer.MIN_VALUE) {
+            wetWeight += kB;
+            weightedWater += kB * wB;
+        }
+        if (wC != Integer.MIN_VALUE) {
+            wetWeight += kC;
+            weightedWater += kC * wC;
+        }
+        if (wetWeight <= 0.0) {
+            return Integer.MIN_VALUE;
+        }
+        int waterY = (int) Math.round(weightedWater / wetWeight);
+        if (waterY <= h) {
+            return Integer.MIN_VALUE;
+        }
+        double dryBelowWeight = 0.0;
+        if (wA == Integer.MIN_VALUE && hA < waterY) dryBelowWeight += kA;
+        if (wB == Integer.MIN_VALUE && hB < waterY) dryBelowWeight += kB;
+        if (wC == Integer.MIN_VALUE && hC < waterY) dryBelowWeight += kC;
+        return dryBelowWeight > wetWeight ? Integer.MIN_VALUE : waterY;
+    }
+
+    /** Local bilinear shoreline water resolver for a 2x2 quad (N3). */
+    private static int localQuadWater(
+            int h,
+            int hNW, int wNW, int pNW,
+            int hNE, int wNE, int pNE,
+            int hSW, int wSW, int pSW,
+            int hSE, int wSE, int pSE) {
+        int wetWeight = 0;
+        long weightedWater = 0L;
+        if (wNW != Integer.MIN_VALUE) {
+            wetWeight += pNW;
+            weightedWater += (long) pNW * wNW;
+        }
+        if (wNE != Integer.MIN_VALUE) {
+            wetWeight += pNE;
+            weightedWater += (long) pNE * wNE;
+        }
+        if (wSW != Integer.MIN_VALUE) {
+            wetWeight += pSW;
+            weightedWater += (long) pSW * wSW;
+        }
+        if (wSE != Integer.MIN_VALUE) {
+            wetWeight += pSE;
+            weightedWater += (long) pSE * wSE;
+        }
+        if (wetWeight <= 0) {
+            return Integer.MIN_VALUE;
+        }
+        int waterY = (int) Math.round((double) weightedWater / wetWeight);
+        if (waterY <= h) {
+            return Integer.MIN_VALUE;
+        }
+        int dryBelowWeight = 0;
+        if (wNW == Integer.MIN_VALUE && hNW < waterY) dryBelowWeight += pNW;
+        if (wNE == Integer.MIN_VALUE && hNE < waterY) dryBelowWeight += pNE;
+        if (wSW == Integer.MIN_VALUE && hSW < waterY) dryBelowWeight += pSW;
+        if (wSE == Integer.MIN_VALUE && hSE < waterY) dryBelowWeight += pSE;
+        return dryBelowWeight > wetWeight ? Integer.MIN_VALUE : waterY;
+    }
+
     /**
      * Samples solid ground ({@code OCEAN_FLOOR_WG}) and fluid surface separately from a single
      * {@link ChunkGenerator#getBaseColumn} call (S9) and caches the result at world-aligned
-     * coordinates {@code (wx, wz)} across columns and LODs (S7).
+     * coordinates {@code (wx, wz)} across columns and LODs via {@link HeightCache} (S7, N1).
      */
     private long sampleOverworldColumn(ChunkGenerator owGen, RandomState owRandom, int wx, int wz) {
         long key = (((long) wx) << 32) ^ (wz & 0xFFFF_FFFFL);
-        ConcurrentHashMap<Long, Long> curr = currentHeightCache;
-        Long hit = curr.get(key);
+        Long hit = heightCache.getAndPromote(key);
         if (hit != null) return hit;
-
-        ConcurrentHashMap<Long, Long> prev = previousHeightCache;
-        hit = prev.get(key);
-        if (hit != null) {
-            curr.putIfAbsent(key, hit);
-            return hit;
-        }
 
         exactSampleCount.increment();
         NoiseColumn col = owGen.getBaseColumn(wx, wz, FAR_OVERWORLD_HEIGHTS, owRandom);
@@ -480,34 +671,20 @@ public final class AxisFarColumn {
         }
 
         long packed = packColumn(solidY, waterY);
-        if (curr.size() >= HEIGHT_CACHE_GEN_CAPACITY) {
-            synchronized (this) {
-                if (currentHeightCache.size() >= HEIGHT_CACHE_GEN_CAPACITY) {
-                    previousHeightCache = currentHeightCache;
-                    currentHeightCache = new ConcurrentHashMap<>(4096);
-                }
-            }
-            curr = currentHeightCache;
-        }
-        curr.put(key, packed);
+        heightCache.put(key, packed);
         return packed;
     }
 
-    private static long packColumn(int solidY, int waterY) {
+    static long packColumn(int solidY, int waterY) {
         return (((long) waterY) << 32) | (solidY & 0xFFFF_FFFFL);
     }
 
-    private static int unpackSolidY(long packed) {
+    static int unpackSolidY(long packed) {
         return (int) packed;
     }
 
-    private static int unpackWaterY(long packed) {
+    static int unpackWaterY(long packed) {
         return (int) (packed >>> 32);
-    }
-
-    private static int maxWater(int a, int b, int c) {
-        int m = Math.max(a, b);
-        return Math.max(m, c);
     }
 
     /** Returns true iff the horizontal square {@code [baseX..baseX+width-1] x [baseZ..baseZ+width-1]} intersects {@code r <= 160} or {@code r >= 960}. */
@@ -528,7 +705,7 @@ public final class AxisFarColumn {
         return farthestX * farthestX + farthestZ * farthestZ >= OUTER_END_R2;
     }
 
-    private static BlockState overworldVoxel(
+    static BlockState overworldVoxel(
             int h, int water, int y0, int step, BlockState top, BlockState under, boolean frozen) {
         // Never emit far-terrain voxels below the Overworld floor (-64): Nether & Lower Transition are omitted.
         if (y0 + step <= AxisBands.OVERWORLD_MIN_Y) {

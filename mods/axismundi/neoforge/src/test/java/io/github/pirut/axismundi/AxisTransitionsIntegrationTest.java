@@ -34,6 +34,7 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.Registry;
@@ -390,6 +391,12 @@ class AxisTransitionsIntegrationTest {
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.OVERWORLD, srcOverworld, 0, 0);
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.NETHER, srcNether, sliceAnchor.getX() >> 4, sliceAnchor.getZ() >> 4);
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.OVERWORLD, srcOverworld, sliceAnchor.getX() >> 4, sliceAnchor.getZ() >> 4);
+
+        // N2: Verify vanilla twisting vines used for open vents are climbable in live server registries.
+        assertTrue(Blocks.TWISTING_VINES.defaultBlockState().is(BlockTags.CLIMBABLE),
+                "N2: TWISTING_VINES must be in BlockTags.CLIMBABLE");
+        assertTrue(Blocks.TWISTING_VINES_PLANT.defaultBlockState().is(BlockTags.CLIMBABLE),
+                "N2: TWISTING_VINES_PLANT must be in BlockTags.CLIMBABLE");
 
         AxisMundi.LOGGER.info(
                 "[AxisPR2Test] S1 verified across {} vanilla vent cells (all rejected as mineable approaches); exact seam substitutions verified at origin and {}",
@@ -992,9 +999,9 @@ class AxisTransitionsIntegrationTest {
             long sweepExactSamples = builder.exactSampleCount();
             double sweepSamplesPerCol = (double) sweepExactSamples / n;
             logBenchStats("FRONTIER_4x4", level, sweepNs, maxSections, sweepExactSamples);
-            if (level == 1) {
+            if (level <= 2) {
                 assertTrue(sweepSamplesPerCol <= 2.6,
-                        "S7: LOD1 4x4 frontier sweep must average <= 2.6 exact samples/col, got " + sweepSamplesPerCol);
+                        "S7+N3: LOD" + level + " 4x4 frontier sweep must average <= 2.6 exact samples/col, got " + sweepSamplesPerCol);
             } else {
                 assertTrue(sweepSamplesPerCol <= 1.6,
                         "S7: LOD" + level + " 4x4 frontier sweep must average <= 1.6 exact samples/col, got " + sweepSamplesPerCol);

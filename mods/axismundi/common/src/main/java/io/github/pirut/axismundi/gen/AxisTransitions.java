@@ -18,6 +18,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.GrowingPlantHeadBlock;
 import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -66,6 +67,8 @@ public final class AxisTransitions {
         {VENT_STEP_OFFSET, VENT_STEP_OFFSET},
         {0, VENT_STEP_OFFSET}
     };
+    private static final int VENT_TIER_COUNT =
+            ((AxisBands.LOWER_TRANSITION_MAX_Y - AxisBands.LOWER_TRANSITION_MIN_Y) / VENT_TIER_HEIGHT) + 1;
 
     /** Horizontal cell size for upper-transition floating islets (multiple of 16). */
     public static final int ISLET_CELL_SIZE = 64;
@@ -106,6 +109,9 @@ public final class AxisTransitions {
     private static final BlockState DEEPSLATE = Blocks.DEEPSLATE.defaultBlockState();
     private static final BlockState END_STONE = Blocks.END_STONE.defaultBlockState();
     private static final BlockState OBSIDIAN = Blocks.OBSIDIAN.defaultBlockState();
+    private static final BlockState TWISTING_VINES_PLANT = Blocks.TWISTING_VINES_PLANT.defaultBlockState();
+    private static final BlockState TWISTING_VINES_TIP = Blocks.TWISTING_VINES.defaultBlockState()
+            .setValue(GrowingPlantHeadBlock.AGE, GrowingPlantHeadBlock.MAX_AGE);
 
     private static final int[][] CARDINAL_DIRS = {
         {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
@@ -432,6 +438,71 @@ public final class AxisTransitions {
     private static int tierCenterZ(int vz, int tier) {
         return vz + VENT_TIER_CYCLE[tier & 3][1];
     }
+    private static int tierVineX(int vx, int tier) {
+        // Tier 0 recesses 1 block into the east wall so (vx + 2, -272, vz) provides guaranteed solid bottom support.
+        if (tier == 0) {
+            return vx + 2;
+        }
+        int cx = tierCenterX(vx, tier);
+        int nextX = tierCenterX(vx, tier + 1);
+        return cx + Integer.signum(nextX - cx);
+    }
+
+    private static int tierVineZ(int vz, int tier) {
+        if (tier == 0) {
+            return vz;
+        }
+        int cz = tierCenterZ(vz, tier);
+        int nextZ = tierCenterZ(vz, tier + 1);
+        return cz + Integer.signum(nextZ - cz);
+    }
+
+    private static int tierVineMinY(int tier) {
+        return tier == 0
+                ? AxisBands.LOWER_TRANSITION_MIN_Y + 1
+                : AxisBands.LOWER_TRANSITION_MIN_Y + tier * VENT_TIER_HEIGHT;
+    }
+
+    private static int tierVineMaxY(int tier) {
+        // Tiers 0..11 rise into the next landing (feet + head) with air at inTierY=2 above the tip;
+        // top tier 12 rises flush to -65 directly beneath the verified open Overworld mouth at -64.
+        return tier >= VENT_TIER_COUNT - 1
+                ? AxisBands.LOWER_TRANSITION_MAX_Y
+                : AxisBands.LOWER_TRANSITION_MIN_Y + (tier + 1) * VENT_TIER_HEIGHT + 1;
+    }
+
+    /**
+     * Returns the twisting vine state lining one wall of each stepped vent tier (N2), or {@code null}
+     * if {@code (x, y, z)} is not part of a vine column. Every column base rests directly on solid
+     * non-magma stone inside the Lower Transition so vines survive vanilla block updates.
+     */
+    @Nullable
+    private static BlockState ventVineState(int x, int y, int z, int vx, int vz) {
+        if (y < AxisBands.LOWER_TRANSITION_MIN_Y || y > AxisBands.LOWER_TRANSITION_MAX_Y) {
+            return null;
+        }
+        int tier = tierForY(y);
+        for (int t = Math.max(0, tier - 1); t <= tier; t++) {
+            if (x == tierVineX(vx, t) && z == tierVineZ(vz, t)) {
+                int minY = tierVineMinY(t);
+                int maxY = tierVineMaxY(t);
+                if (y >= minY && y <= maxY) {
+                    return y == maxY ? TWISTING_VINES_TIP : TWISTING_VINES_PLANT;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isVentVineSupport(int x, int y, int z, int vx, int vz) {
+        if (y < AxisBands.LOWER_TRANSITION_MIN_Y || y >= AxisBands.LOWER_TRANSITION_MAX_Y) {
+            return false;
+        }
+        int aboveTier = tierForY(y + 1);
+        return y + 1 == tierVineMinY(aboveTier)
+                && x == tierVineX(vx, aboveTier)
+                && z == tierVineZ(vz, aboveTier);
+    }
 
     /**
      * Returns {@code true} iff {@code (x, y, z)} lies inside an open stepped vent chimney or one of
@@ -553,7 +624,7 @@ public final class AxisTransitions {
         int vz = anchor.getZ();
         if (Math.abs(x - vx) <= MAX_VENT_EXTENT && Math.abs(z - vz) <= MAX_VENT_EXTENT
                 && isVentOpenForCell(cellX, cellZ)) {
-            if (isInsideSteppedVentAir(x, y, z, vx, vz)) {
+            if (ventVineState(x, y, z, vx, vz) != null || isInsideSteppedVentAir(x, y, z, vx, vz)) {
                 return true;
             }
             if (isInsideVentEnvelope(x, z, vx, vz)) {
@@ -590,6 +661,10 @@ public final class AxisTransitions {
         // 1. Stepped natural vent shaft strictly inside -272..-65, ONLY when both mouths are open (S1, S4).
         boolean inVentRim = false;
         if (ventOpen) {
+            BlockState vine = ventVineState(x, y, z, vx, vz);
+            if (vine != null) {
+                return vine;
+            }
             if (isInsideSteppedVentAir(x, y, z, vx, vz)) {
                 return CAVE_AIR;
             }
@@ -633,6 +708,11 @@ public final class AxisTransitions {
 
         // 4. Blended volcanic -> deep-stone lithology (netherrack/blackstone -> basalt/magma -> tuff/deepslate).
         if (inVentRim) {
+            if (isVentVineSupport(x, y, z, vx, vz)) {
+                if (t < 0.35) return BLACKSTONE;
+                if (t < 0.72) return TUFF;
+                return DEEPSLATE;
+            }
             if (magma > 0.25 && t < 0.72) return MAGMA;
             if (t < 0.35) return column > 0.0 ? BASALT_Y : BLACKSTONE;
             if (t < 0.72) return column > 0.1 ? BASALT_Y : TUFF;
