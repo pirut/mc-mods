@@ -1,0 +1,63 @@
+name: Axis Mundi client play-test
+
+# Runs the Axis Mundi play-test checklist in a real NeoForge client on a GitHub-hosted runner (Xvfb + Mesa
+# llvmpipe), driven by the CI-only axismundiplaytest mod in mods/axismundi/neoforge/src/playtest. The client
+# never runs anywhere else. Mod findings are reported (summary, warnings, artifact); the job fails only when the
+# harness itself does not finish or a release jar carries harness classes.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mods/axismundi/**'
+      - 'mods/chunks3/**'
+      - '.github/workflows/axismundi-client-playtest.yml'
+
+concurrency:
+  group: axismundi-client-playtest-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  neoforge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Build the release jars and the play-test driver
+        run: ./gradlew --console=plain :chunks3:neoforge:jar :axismundi:neoforge:jar :axismundi:neoforge:playtestClasses :axismundi:neoforge:preparePlaytestClientRun
+      - name: Release jars carry no harness
+        run: |
+          shopt -s nullglob
+          jars=(mods/axismundi/neoforge/build/libs/*.jar mods/chunks3/neoforge/build/libs/*.jar)
+          [[ ${#jars[@]} -gt 0 ]] || { echo "::error::no release jars built"; exit 1; }
+          for jar in "${jars[@]}"; do
+            if unzip -l "$jar" | grep -E 'axismundi/playtest/|axismundiplaytest|PlaytestFlawless|supervisor\.py'; then
+              echo "::error::$jar contains play-test harness files"
+              exit 1
+            fi
+            echo "clean: $jar"
+          done
+      - name: Play-test in the client
+        run: python3 mods/axismundi/neoforge/src/playtest/supervisor.py "${{ runner.temp }}/axis-playtest"
+      - name: Upload screenshots, report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: axismundi-client-playtest-neoforge
+          path: ${{ runner.temp }}/axis-playtest/
+          retention-days: 14
+          if-no-files-found: warn

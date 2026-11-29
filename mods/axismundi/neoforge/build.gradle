@@ -34,3 +34,40 @@ tasks.named('test', Test) {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only client play-test (see src/playtest/README.md and .github/workflows/axismundi-client-playtest.yml).
+// The harness is its own mod (axismundiplaytest) in its own source set. It is never part of the release jar
+// (`jar` packages sourceSets.main only), is loaded only by the playtestClient run, and does nothing unless the
+// CI supervisor sets AXIS_PLAYTEST_OUT on a GitHub Actions runner. Never run it on a workstation.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    playtest {
+        compileClasspath += sourceSets.main.output + chunks3Project.sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output + chunks3Project.sourceSets.main.output
+    }
+}
+configurations {
+    playtestImplementation.extendsFrom implementation
+    playtestCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.playtest)
+    mods {
+        axismundiplaytest { sourceSet sourceSets.playtest }
+    }
+    runs {
+        // The normal dev client never loads the harness.
+        client {
+            loadedMods = [mods."${mod_id}", mods.chunks3]
+        }
+        playtestClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.chunks3, mods.axismundiplaytest]
+            gameDirectory = project.file('run-playtest')
+            jvmArguments.addAll(providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ').toList())
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
+}

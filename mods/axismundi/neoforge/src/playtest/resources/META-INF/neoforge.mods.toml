@@ -1,0 +1,28 @@
+# CI-only play-test driver. Never released: it lives in the playtest source set, which no jar packages.
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "axismundiplaytest"
+version = "0.0.0"
+displayName = "Axis Mundi CI play-test"
+description = '''Drives a GitHub Actions client through the Axis Mundi play-test checklist. Does nothing elsewhere.'''
+
+# Chunks3 offers its "flawless frames" switch to mods that name a handler here (see Chunks3's Flawless).
+[modproperties.axismundiplaytest]
+"frex:flawless_frames_handler" = "io.github.pirut.axismundi.playtest.PlaytestFlawless"
+
+[[dependencies.axismundiplaytest]]
+modId = "axismundi"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.axismundiplaytest]]
+modId = "chunks3"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"
