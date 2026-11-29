@@ -10,3 +10,4 @@ out/
 .vscode/
 .DS_Store
 logs/
+run-playtest/
