@@ -96,6 +96,9 @@ public final class FarServer {
      * It was 8,192 columns emptied whenever it filled, less than half of one player's far view.
      */
     private final Recent cache = new Recent();
+    /** Keeps {@link Recent#shed} registered for as long as this server is alive. */
+    @SuppressWarnings("unused")
+    private final MemoryPressure.Hook pressure = MemoryPressure.keep(cache::shed);
     /** The columns kept on disk with the world (see {@link FarStore}), or null when they are not kept. */
     @Nullable private final FarStore store;
     /**
@@ -122,7 +125,11 @@ public final class FarServer {
         synchronized void put(long key, CubePayloads.FarColumnData column) {
             CubePayloads.FarColumnData old = columns.put(key, column);
             bytes += column.size() - (old == null ? 0 : old.size());
-            long most = MemoryPressure.high() ? CACHE_BYTES / 4 : CACHE_BYTES;
+            trim(MemoryPressure.high() ? CACHE_BYTES / 4 : CACHE_BYTES);
+        }
+        /** Drops columns at once when memory runs short, rather than on the next one stored. */
+        synchronized void shed() { trim(MemoryPressure.high() ? CACHE_BYTES / 4 : CACHE_BYTES); }
+        private void trim(long most) {
             for (var it = columns.values().iterator(); bytes > most && columns.size() > 1; ) {
                 bytes -= it.next().size();
                 it.remove();
@@ -353,22 +360,32 @@ public final class FarServer {
         String version = io.github.pirut.chunks3.diagnostics.BuildInfo.version(), commit = io.github.pirut.chunks3.diagnostics.BuildInfo.commit();
         boolean released = !version.equals("development") || !commit.equals("unknown");
         if (STORE.equals("false") || !released && !STORE.equals("true")) return null;
-        return new FarStore(directory, version + "|" + commit + "|" + generator.id() + "|" + Long.toHexString(registryPrint(biomes)),
+        return new FarStore(directory, version + "|" + commit + "|" + generator.id() + "|" + registryPrint(biomes),
                 STORE_BYTES, Cubic.LOGGER::info);
     }
 
     /**
-     * A number that changes when block states or biomes get other ids, as when a mod is added or removed: kept
-     * columns hold those ids, so they are only good for the registries they were made with.
+     * What the kept columns' block state and biome ids mean, as {@code blocks=<print>/<count>,biomes=<print>/<count>}:
+     * the names (and, for blocks, how many states each has) in id order. Kept columns hold those ids, so they are only
+     * good for registries that give the same names the same ids; a mod added, removed or registering in another
+     * order changes the print, as it must. The two halves are told apart so a log can say which one changed
+     * (see {@link FarStore}); the print is the same on every boot of the same mods.
      */
-    private static long registryPrint(Registry<Biome> biomes) {
-        long print = Block.BLOCK_STATE_REGISTRY.size();
+    static String registryPrint(Registry<Biome> biomes) {
+        long blocks = Block.BLOCK_STATE_REGISTRY.size();
+        int blockCount = 0;
         for (Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
-            print = print * 1_000_003L + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).hashCode();
-            print = print * 31 + block.getStateDefinition().getPossibleStates().size();
+            blocks = blocks * 1_000_003L + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).hashCode();
+            blocks = blocks * 31 + block.getStateDefinition().getPossibleStates().size();
+            blockCount++;
         }
-        for (Biome biome : biomes) print = print * 1_000_003L + String.valueOf(biomes.getKey(biome)).hashCode();
-        return print;
+        long biomeHash = 0;
+        int biomeCount = 0;
+        for (Biome biome : biomes) {
+            biomeHash = biomeHash * 1_000_003L + String.valueOf(biomes.getKey(biome)).hashCode();
+            biomeCount++;
+        }
+        return "blocks=" + Long.toHexString(blocks) + "/" + blockCount + ",biomes=" + Long.toHexString(biomeHash) + "/" + biomeCount;
     }
 
     /** A column as {@link FarStore} keeps it: everything but its key. */

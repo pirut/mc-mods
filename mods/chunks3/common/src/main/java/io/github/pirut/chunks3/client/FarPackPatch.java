@@ -32,7 +32,8 @@ public final class FarPackPatch {
             if (patch == null || patch.isBlank()) return;
             String settings = sources.apply(directory.resolve("voxy.json"));
             String jitter = FarShaders.taaOffset(settings);
-            PATCHES.put(programs, new FarShaders.PackPatch(patch, jitter, FarShaders.voxyUniforms(settings), FarShaders.voxySamplers(settings)));
+            PATCHES.put(programs, new FarShaders.PackPatch(patch, jitter, FarShaders.voxyUniforms(settings),
+                    FarShaders.voxySamplers(settings), FarShaders.voxyDrawBuffers(settings)));
             Cubic.LOGGER.info("Shader pack folder {} has Voxy fragment code ({} characters) for far terrain{}",
                     directory.getPathString(), patch.length(), jitter == null ? "" : ", with its TAA jitter");
         } catch (RuntimeException failure) {
@@ -47,7 +48,13 @@ public final class FarPackPatch {
         ProgramSet programs = pack.getProgramSet(Iris.getCurrentDimension());
         if (programs == null) return null;
         FarShaders.PackPatch voxy = PATCHES.get(programs);
+        if (voxy != null) return voxy;
         // A pack with a Distant Horizons terrain program and no Voxy code is drawn with that (see FarDhPack).
-        return voxy != null || !FarLod.dhDefined() ? voxy : FarDhPack.patch(programs);
+        if (FarLod.dhDefined()) {
+            FarShaders.PackPatch dh = FarDhPack.patch(programs);
+            if (dh != null) return dh;
+        }
+        // A pack with neither is drawn with its own solid terrain program into the already-bound G-buffer (see FarTerrainPack).
+        return FarTerrainPack.patch(programs);
     }
 }

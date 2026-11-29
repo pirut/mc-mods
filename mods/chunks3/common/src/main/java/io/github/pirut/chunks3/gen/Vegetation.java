@@ -2,6 +2,7 @@ package io.github.pirut.chunks3.gen;
 
 import static io.github.pirut.chunks3.gen.SurfaceGenerator.*;
 
+import io.github.pirut.chunks3.gen.ModdedBiomes;
 import io.github.pirut.chunks3.gen.SurfaceGenerator.Surface;
 import io.github.pirut.chunks3.gen.SurfaceGenerator.Tree;
 import java.util.ArrayList;
@@ -11,6 +12,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
@@ -29,6 +31,7 @@ import net.minecraft.world.level.block.state.properties.BambooLeaves;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.material.Fluids;
 
 /**
  * What grows on a {@link SurfaceGenerator}'s ground, as vanilla grows it: grass, ferns, flowers,
@@ -84,11 +87,26 @@ final class Vegetation {
                 } else if (h + 1 <= y0 + 15 && water[gi] + 1 >= y0) underwater(section, x0 + lx, y0, z0 + lz, h, water[gi], s);
             } else if (h + 1 + TALLEST_PLANT >= y0 && h <= y0 + 15) ground(section, x0 + lx, y0, z0 + lz, gi, height, water, s);
         }
-        trees.place(x0, y0, z0, x0 + 15, y0 + 15, z0 + 15, false, true, (x, y, z, state, kind) -> put(section, x - x0, y - y0, z - z0, state, kind));
+        placeTrees(section, x0, y0, z0, height, water);
+    }
+
+    /** Writes only trees reaching into the cube at (x0, y0, z0), used for sky cubes above ground and plants. */
+    void placeTrees(LevelChunkSection section, int x0, int y0, int z0, int[] height, int[] water) {
+        trees.place(x0, y0, z0, x0 + 15, y0 + 15, z0 + 15, false, true,
+                (x, y, z, state, kind, aquatic) -> put(section, x - x0, y - y0, z - z0, height, water, state, kind, aquatic));
     }
 
     /** How high above the ground the trees around this cube column can reach. */
     int tallest(int cx, int cz) { return trees.tallest(cx, cz); }
+
+    /** Whether any tree rooted in a neighbouring chunk reaches into chunk (cx, cz) at or above {@code y0}. */
+    boolean hasOverhangingTrees(int cx, int cz, int y0, int colMax) { return trees.hasOverhangingTrees(cx, cz, y0, colMax); }
+
+    /** Whether any local or neighbouring tree reaches into chunk {@code (cx, cz)} at or above {@code y0}. */
+    boolean hasTreesReaching(int cx, int cz, int y0, int colMax) { return trees.hasTreesReaching(cx, cz, y0, colMax); }
+
+    /** Drops cached tree chunks and ceilings when memory runs short. */
+    void shedCaches() { trees.shedCaches(); }
 
     /** Writes the trees in a box, for far terrain. */
     void trees(int x0, int y0, int z0, int x1, int y1, int z1, boolean giantsOnly, TreeShape.Sink sink) {
@@ -135,10 +153,10 @@ final class Vegetation {
         int stalkHeight = 0;
         boolean byWater = !snowy && nextToWater(gi, height, water, h);
         if (top == SNOW_BLOCK) plant = SNOW;
-        else if (byWater && roll < 150 && (soil || top == SAND || top == RED_SAND || top == DIRT || top == COARSE_DIRT || top == MUD)) {
+        else if (byWater && roll < 150 && (soil || ModdedBiomes.isSand(top) || top == DIRT || top == COARSE_DIRT || top == MUD)) {
             stalk = SUGAR_CANE;
             stalkHeight = 2 + (int) Math.floorMod(r >>> 20, 3);
-        } else if (top == SAND || top == RED_SAND) {
+        } else if (ModdedBiomes.isSand(top)) {
             // Desert scrub: dead bushes, and cacti on every other column (so no two touch) with no higher ground beside them.
             if (roll < s.grass()) plant = state(Blocks.DEAD_BUSH);
             else if (roll < s.flowers() && ((x | z) & 1) == 0 && height[gi - 1] <= h && height[gi + 1] <= h
@@ -146,14 +164,15 @@ final class Vegetation {
                 stalk = CACTUS;
                 stalkHeight = 1 + (int) Math.floorMod(r >>> 20, 3);
             }
-        } else if ((top == COARSE_DIRT || top.is(Blocks.LIGHT_GRAY_TERRACOTTA)) && (biome.is(Biomes.SAVANNA) || biome.is(Biomes.WINDSWEPT_SAVANNA)
-                || biome.is(Biomes.DESERT) || biome.is(Biomes.BADLANDS))) {
+        } else if ((top == COARSE_DIRT || s.scrub() || top.is(Blocks.PACKED_MUD) || top.is(Blocks.LIGHT_GRAY_TERRACOTTA)) && ModdedBiomes.isArid(biome)) {
             // Dry scrub on bare dirt: sagebrush and saltbush stand-ins, with a few tufts of grass.
             if (roll < s.grass() / 5) plant = state(Blocks.DEAD_BUSH);
-            else if (roll < s.grass() / 3 && top == COARSE_DIRT) plant = state(Blocks.SHORT_GRASS);
+            else if (roll < s.grass() / 3 && (top == COARSE_DIRT || s.scrub())) plant = state(Blocks.SHORT_GRASS);
         } else if (top.is(Blocks.WATER)) {
-            // Marsh pools level with the ground: lily pads.
-            if (roll < 90) plant = state(Blocks.LILY_PAD);
+            // Marsh pools level with the ground: freeze in cold biomes, lily pads in warm ones.
+            if (snowy || gen.iced(s, x, z)) {
+                if (h >= y0 && h <= y0 + 15) replaceWater(section, lx, h - y0, lz, ICE);
+            } else if (roll < 90) plant = state(Blocks.LILY_PAD);
         } else if (top == MUD) {
             if (biome.is(Biomes.MANGROVE_SWAMP) && roll < 120) plant = state(Blocks.MOSS_CARPET);
         } else if (soil) {
@@ -161,9 +180,8 @@ final class Vegetation {
             // Crops grow wild in patches: one 16-block square in many has some.
             long region = gen.mix(x >> 4, 0x50415443L, z >> 4);
             int patch = (int) Math.floorMod(r >>> 32, 100);
-            boolean jungle = biome.is(Biomes.JUNGLE) || biome.is(Biomes.SPARSE_JUNGLE) || biome.is(Biomes.BAMBOO_JUNGLE);
-            boolean taiga = biome.is(Biomes.TAIGA) || biome.is(Biomes.SNOWY_TAIGA) || biome.is(Biomes.OLD_GROWTH_SPRUCE_TAIGA)
-                    || biome.is(Biomes.OLD_GROWTH_PINE_TAIGA);
+            boolean jungle = ModdedBiomes.isJungle(biome);
+            boolean taiga = ModdedBiomes.isTaiga(biome);
             if (biome.is(Biomes.BAMBOO_JUNGLE) && roll < 300 && top != MYCELIUM) {
                 stalk = state(Blocks.BAMBOO);
                 stalkHeight = 5 + (int) Math.floorMod(r >>> 20, 10);
@@ -180,7 +198,7 @@ final class Vegetation {
             // Cold ground is under snow, with a few plants showing through.
             if (snowy && stalk == null && !(plant != null && plant.is(Blocks.SWEET_BERRY_BUSH)) && roll >= s.grass() / 3) plant = SNOW;
         }
-        if (snowy && plant == null && stalk == null && !top.is(Blocks.POWDER_SNOW) && !top.is(Blocks.ICE) && !top.is(Blocks.PACKED_ICE)) plant = SNOW;
+        if (snowy && plant == null && stalk == null && !top.is(Blocks.WATER) && !top.is(Blocks.POWDER_SNOW) && !top.is(Blocks.ICE) && !top.is(Blocks.PACKED_ICE)) plant = SNOW;
         if (plant == SNOW && top.hasProperty(SnowyDirtBlock.SNOWY) && h >= y0 && h <= y0 + 15 && section.getBlockState(lx, h - y0, lz) == top)
             section.setBlockState(lx, h - y0, lz, top.setValue(SnowyDirtBlock.SNOWY, true), false);
         int y = h + 1;
@@ -209,16 +227,16 @@ final class Vegetation {
 
     /** The flower a biome grows here; each kind grows in patches a few blocks across. */
     private BlockState flower(Holder<Biome> biome, int x, int z, long r) {
-        if (biome.is(Biomes.SWAMP)) return state(Blocks.BLUE_ORCHID);
+        if (ModdedBiomes.isWetland(biome) && !biome.is(Biomes.MANGROVE_SWAMP)) return state(Blocks.BLUE_ORCHID);
         if (biome.is(Biomes.CHERRY_GROVE)) return state(Blocks.PINK_PETALS).setValue(PinkPetalsBlock.FACING, SIDES[(int) (r >>> 40 & 3)])
                 .setValue(PinkPetalsBlock.AMOUNT, 1 + (int) (r >>> 42 & 3));
         long patch = gen.mix(x >> 3, 0x464C4F57L, z >> 3);
         if (biome.is(Biomes.SUNFLOWER_PLAINS) && Math.floorMod(patch, 10) < 6) return state(Blocks.SUNFLOWER);
         BlockState[] kinds;
         if (biome.is(Biomes.FLOWER_FOREST)) { kinds = ALL_FLOWERS; patch = gen.mix(x >> 2, 0x464C4F57L, z >> 2); }
-        else if (biome.is(Biomes.MEADOW)) kinds = MEADOW_FLOWERS;
-        else if (biome.is(Biomes.PLAINS) || biome.is(Biomes.SUNFLOWER_PLAINS)) kinds = PLAINS_FLOWERS;
-        else if (biome.is(Biomes.FOREST) || biome.is(Biomes.BIRCH_FOREST) || biome.is(Biomes.OLD_GROWTH_BIRCH_FOREST) || biome.is(Biomes.DARK_FOREST)) kinds = FOREST_FLOWERS;
+        else if (ModdedBiomes.isMeadow(biome)) kinds = MEADOW_FLOWERS;
+        else if (ModdedBiomes.isPlains(biome)) kinds = PLAINS_FLOWERS;
+        else if (ModdedBiomes.isForest(biome)) kinds = FOREST_FLOWERS;
         else kinds = DEFAULT_FLOWERS;
         return kinds[(int) Math.floorMod(patch >>> 8, kinds.length)];
     }
@@ -227,11 +245,11 @@ final class Vegetation {
 
     private void underwater(LevelChunkSection section, int x, int y0, int z, int h, int water, Surface s) {
         int depth = water - h, lx = x & 15, lz = z & 15;
-        if (depth <= 0) return;
+        if (depth <= 0 || !gen.underwaterPlants(s, x, z)) return;
         Holder<Biome> b = s.biome();
         long r = gen.mix(x, water, z);
         int roll = (int) Math.floorMod(r, 1000);
-        boolean swampy = b.is(Biomes.SWAMP) || b.is(Biomes.MANGROVE_SWAMP), river = b.is(Biomes.RIVER);
+        boolean swampy = ModdedBiomes.isWetland(b), river = b.is(Biomes.RIVER);
         if (swampy && depth <= 3 && roll < 70 || river && depth <= 2 && roll < 12) plant(section, lx, water + 1 - y0, lz, state(Blocks.LILY_PAD));
         boolean warm = b.is(Biomes.WARM_OCEAN), lukewarm = b.is(Biomes.LUKEWARM_OCEAN) || b.is(Biomes.DEEP_LUKEWARM_OCEAN);
         boolean sea = warm || lukewarm || b.is(Biomes.OCEAN) || b.is(Biomes.DEEP_OCEAN) || b.is(Biomes.COLD_OCEAN) || b.is(Biomes.DEEP_COLD_OCEAN);
@@ -309,21 +327,30 @@ final class Vegetation {
     // Placement ------------------------------------------------------------------------------------
 
     /**
-     * A tree block at a section-local position: trunks replace what is there, crowns fill air,
-     * plants and water (waterlogged where they can be), and ground blocks replace only ground.
+     * A tree block at a section-local position: trunks replace non-water (and water only for
+     * water-admitted aquatic trees), crowns fill air, plants and water (waterlogged where they
+     * can be), and ground blocks replace only dry ground unless the planted tree is aquatic.
      */
-    private static void put(LevelChunkSection section, int lx, int ly, int lz, BlockState state, byte kind) {
+    private static void put(LevelChunkSection section, int lx, int ly, int lz, int[] height, int[] water, BlockState state, byte kind, boolean aquatic) {
         BlockState here = section.getBlockState(lx, ly, lz);
-        boolean water = here.is(Blocks.WATER);
+        var fluid = here.getFluidState();
+        // Check Fluids.WATER / FLOWING_WATER alongside FluidTags.WATER so unit tests running before tag binding still detect waterlogged flora.
+        boolean inWater = fluid.is(FluidTags.WATER) || fluid.is(Fluids.WATER) || fluid.is(Fluids.FLOWING_WATER);
+        int gi = (lz + 1) * 18 + lx + 1;
         switch (kind) {
-            case TreeShape.GROUND -> { if (here.isAir() || !here.getFluidState().isEmpty()) return; }
+            case TreeShape.GROUND -> {
+                if (here.isAir() || !here.getFluidState().isEmpty()) return;
+                if (!aquatic && water[gi] != DRY && water[gi] >= height[gi]) return;
+            }
             case TreeShape.CROWN -> {
                 if (!here.isAir() && !here.canBeReplaced()) return;
-                if (water && !state.hasProperty(BlockStateProperties.WATERLOGGED)) return;
+                if (inWater && !state.hasProperty(BlockStateProperties.WATERLOGGED)) return;
             }
-            default -> {}
+            default -> {
+                if (inWater && !aquatic) return;
+            }
         }
-        if (state.hasProperty(BlockStateProperties.WATERLOGGED)) state = state.setValue(BlockStateProperties.WATERLOGGED, water);
+        if (state.hasProperty(BlockStateProperties.WATERLOGGED)) state = state.setValue(BlockStateProperties.WATERLOGGED, inWater);
         section.setBlockState(lx, ly, lz, state, false);
     }
 

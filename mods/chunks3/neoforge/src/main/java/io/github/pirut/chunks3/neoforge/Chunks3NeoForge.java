@@ -16,6 +16,7 @@ public final class Chunks3NeoForge {
     public Chunks3NeoForge(ModContainer container, Dist dist) {
         // The settings first, before any engine class reads the properties they set.
         if (dist.isClient()) NeoForgeClientEvents.construct(container);
+        io.github.pirut.chunks3.config.Chunks3Config.loadServer(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
         Cubic.LOGGER.info("Chunks3 loaded");
     }
 }

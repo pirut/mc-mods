@@ -150,8 +150,8 @@ public final class FarRenderer {
     private boolean unsupported;
     private final Long2ObjectOpenHashMap<Column> columns = new Long2ObjectOpenHashMap<>();
     /**
-     * Far terrain without a pack in its own finer depth, for the layered clouds to clip against (see
-     * {@link FarPlainDepth}): only while they draw, and not with {@code -Dchunks3.far.plainDepth=false}.
+     * Far terrain without a pack in its own finer depth, so its faces and the clouds clip against
+     * each other cleanly at any zoom (see {@link FarPlainDepth}): not with {@code -Dchunks3.far.plainDepth=false}.
      */
     private static final boolean PLAIN_DEPTH = !"false".equals(System.getProperty("chunks3.far.plainDepth"));
     @Nullable private FarPlainDepth plainDepth;
@@ -496,7 +496,7 @@ public final class FarRenderer {
             return section == null ? net.minecraft.world.level.block.Blocks.AIR.defaultBlockState() : section.getBlockState(x, row & 15, z);
         }
 
-        FarMesher.Side side() { return new FarMesher.Side(sections, bottom, drops, packet); }
+        FarMesher.Side side() { return new FarMesher.Side(sections, bottom, drops, packet, drawnCubes); }
 
         int baseY() { return bottom * Far.width(level); }
 
@@ -729,12 +729,13 @@ public final class FarRenderer {
         return total;
     }
 
-    /** The far terrain's GPU side, made on first use on the render thread; null where GL is too old. */
+    /** The far terrain's GPU side, made on first use on the render thread; null where this GL cannot draw it. */
     @Nullable private FarGpu gpu() {
         if (gpu == null && !unsupported) {
             if (!FarGpu.supported()) {
                 unsupported = true;
-                Cubic.LOGGER.warn("Far terrain needs OpenGL 3.3; it is off");
+                FarTerrainNotices.request(FarTerrainNotice.Reason.UNSUPPORTED_GL);
+                Cubic.LOGGER.warn("Far terrain needs buffer textures, integer uniforms and multi-draw; it is off");
                 return null;
             }
             gpu = new FarGpu();
@@ -1246,6 +1247,12 @@ public final class FarRenderer {
             columns.remove(column.key);
             places.remove(column);
             unlink(column);
+            // A masked neighbour now sees this evicted side as absent: neighbour at() reads air,
+            // border drops fall back to its own edge, and border seam faces/extensions can change.
+            for (int i = 0; i < 4; i++) {
+                Column side = held(column.neighbour(i));
+                if (side != null && side.drawnCubes != null) schedule(side);
+            }
             columnsVersion++;
             if (listed(column)) walkStale = true;
             dueColumns.remove(column);
@@ -1452,6 +1459,16 @@ public final class FarRenderer {
         column.drawnCubes = set;
         if (set != null) masked.add(column);
         else masked.remove(column);
+        scheduleMasked(column, lost);
+        // Cardinal neighbours with drawn cubes read this column's drawnCubes snapshot to predict
+        // its smoothing and border downhill-seam extensions; remesh them when this snapshot changes.
+        for (int i = 0; i < 4; i++) {
+            Column side = beside(column, i);
+            if (side != null && side.drawnCubes != null) scheduleMasked(side, lost);
+        }
+    }
+
+    private void scheduleMasked(Column column, boolean lost) {
         if (lost && column.drawnPick == pickSerial) {
             due(column, ticks);
             return;
@@ -1719,7 +1736,7 @@ public final class FarRenderer {
         else if (EarthView.ENABLED || FarAtmosphere.ENABLED) {
             double height = position.y - ground(bx, bz, position.y);
             if (FarAtmosphere.ENABLED) gpu.atmosphere(FarAtmosphere.blend(height));
-            if (EarthView.ENABLED) curve(gpu, height, position.z, false);
+            if (EarthView.ENABLED) curve(gpu, height, position.x, position.z, false);
         }
         // Spatial dither still runs in the shaders every frame; only timed arrivals need a new pick.
         boolean band = FADE && pack && gpu.jittered();
@@ -1768,11 +1785,10 @@ public final class FarRenderer {
         // Applying the terrain shader binds a shader pack's terrain buffers, which the far terrain draws into too.
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
-        // For the layered clouds to clip against, far terrain without a pack draws in its own finer
-        // depth, only while they draw (see #preciseDepth); it begins after the columns
-        // inside the reach, which stay in the game's depth.
-        boolean precise = PLAIN_DEPTH && !pack && camera.getFluidInCamera() == FogType.NONE && preciseDepth.getAsBoolean()
-                && gpu.preciseReady();
+        // Far terrain without a pack draws in its own finer depth, so two faces a block or ten apart
+        // kilometres out keep their order, zoomed or not (see FarPlainDepth); it begins after the
+        // columns inside the reach, which stay in the game's depth.
+        boolean precise = PLAIN_DEPTH && !pack && camera.getFluidInCamera() == FogType.NONE && gpu.preciseReady();
         float[] shade = new float[6];
         for (Direction direction : Direction.values()) shade[direction.get3DDataValue()] = world.client().getShade(direction, true);
         float reach = FarLod.nearReach();
@@ -1789,7 +1805,8 @@ public final class FarRenderer {
                 try { drawEach(gpu, nearDraws, again, near, seen, setting); }
                 finally { FarGpuTimers.end(timer, gpu.ranges, -1); }
             }
-            FarLod.beginDraw(modelView, position.x, position.y, position.z);
+            var patch = ShaderBlocks.voxyPatch();
+            FarLod.beginDraw(modelView, position.x, position.y, position.z, patch, gpu.voxyDrawBuffers(patch));
         }
         if (own && gpu.depthPrepass && FarLod.prepassReady() && gpu.prepassReady(ShaderBlocks.voxyPatch())) {
             // Depth first, then shading only the faces it kept (see FarGpu#DEPTH_PREPASS).
@@ -1852,10 +1869,10 @@ public final class FarRenderer {
                 }
             }
             // The game's depth copied from here on holds the stand-ins too, which far terrain then tests itself against and is merged with.
-            precise = preciseDepth(precise, standIns, apart) && plainDepth().begin(projection);
+            precise = preciseDepth(precise, standIns, apart) && plainDepth().begin(projection, reach);
             if (precise) {
                 farProjection = plainDepth.projection();
-                gpu.plainDepth(plainDepth.gameProjection());
+                gpu.plainDepth(plainDepth);
                 plainDepthPass = LevelPasses.current();
             }
             if (gpu.begin(pack, pack ? ShaderBlocks.voxyPatch() : null, modelView, farProjection, position, shade, frame, false, false)) {
@@ -2886,10 +2903,10 @@ public final class FarRenderer {
     }
 
     /**
-     * Whether something drawn after the far terrain (layered clouds, in Earth Platform) wants it in its own finer depth
-     * this frame (see {@link FarPlainDepth}). Nothing in Chunks3 does, so by default the far terrain keeps the game's depth.
+     * No longer read: far terrain without a pack now always draws in its own finer depth (see {@link FarPlainDepth}),
+     * so two faces kilometres out keep their order zoomed or not. Kept so mods that set it still build.
      */
-    public static volatile java.util.function.BooleanSupplier preciseDepth = () -> false;
+    @Deprecated public static volatile java.util.function.BooleanSupplier preciseDepth = () -> false;
 
     /** Radius in metres of the sphere a Mercator world is projected from: Web Mercator's, the Earth's equator. */
     private static final double SPHERE_RADIUS = 6_378_137.0;
@@ -2908,8 +2925,8 @@ public final class FarRenderer {
     public double metresPerBlock() { return metresPerBlock; }
 
     /** Sets this frame's Earth curve, and has the view culled again when the curve comes or goes. */
-    private void curve(FarGpu gpu, double height, double z, boolean pack) {
-        double blocksPerMetre = hazeScale(z);
+    private void curve(FarGpu gpu, double height, double x, double z, boolean pack) {
+        double blocksPerMetre = hazeScale(x, z);
         curvature = EarthView.curvature(height, blocksPerMetre, pack);
         // Without its own water shader, curved ground would part from flat water at every shore.
         if (curvature > 0 && FarWaterShader.get() == null) curvature = 0;
@@ -2956,6 +2973,10 @@ public final class FarRenderer {
      * more blocks farther north. 1 outside Earth worlds.
      */
     public float hazeScale(double z) {
+        return hazeScale(0.0, z);
+    }
+
+    public float hazeScale(double x, double z) {
         // A world's scale makes a block a metre at home: metres per block there is sec(home latitude).
         double scale = metresPerBlock;
         return scale > 0 ? (float) (Math.cosh(z * scale / SPHERE_RADIUS) / scale) : 1.0F;
