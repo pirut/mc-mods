@@ -22,6 +22,7 @@
     "rules.AxisPiglinMixin",
     "rules.AxisPrecipitationMixin",
     "rules.AxisRespawnAnchorMixin",
+    "rules.AxisSnowHeightMixin",
     "rules.AxisSnowMixin",
     "rules.AxisVoidDamageMixin",
     "rules.AxisWaterEvaporationMixin",

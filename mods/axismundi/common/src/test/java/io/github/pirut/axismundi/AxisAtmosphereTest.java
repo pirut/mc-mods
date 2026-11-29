@@ -70,19 +70,32 @@ class AxisAtmosphereTest {
     }
 
     @Test
-    void fogMovesTowardEachLayerAndMeetsItAtTheEdge() {
-        float[] ow = {0.75F, 0.85F, 1.0F};
-        assertArrayEquals(ow, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 64), 1.0E-6F);
-        // Inside the layers vanilla's fog stands.
-        assertArrayEquals(ow, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], -350), 1.0E-6F);
-        assertArrayEquals(ow, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 700), 1.0E-6F);
-        // At the transition edges it has reached the layer's fog.
-        assertArrayEquals(AxisAtmosphere.NETHER_FOG, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], -272.0), 1.0E-3F);
-        assertArrayEquals(AxisAtmosphere.END_FOG, AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 639.999), 1.0E-4F);
-        float[] low = AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], -150);
-        assertTrue(low[0] / low[2] > ow[0] / ow[2], "fog at -150 is reddened");
-        float[] high = AxisAtmosphere.fogColor(ow[0], ow[1], ow[2], 480);
-        assertTrue(high[2] < ow[2] && high[2] > AxisAtmosphere.END_FOG[2], "fog at 480 is part way to the End's");
+    void fogMeetsTheLayersOwnSampledFogAtBothSeams() {
+        double[] ow = {0.75, 0.85, 1.0};
+        double[] nether = {0.2, 0.03, 0.03}; // the same biome sample through NetherEffects
+        double[] end = {0.09, 0.07, 0.09};   // the same biome sample through EndEffects
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.farFogLook(64));
+        assertEquals(AxisAtmosphere.Look.NETHER, AxisAtmosphere.farFogLook(-150));
+        assertEquals(AxisAtmosphere.Look.END, AxisAtmosphere.farFogLook(480));
+        assertEquals(AxisAtmosphere.Look.OVERWORLD, AxisAtmosphere.farFogLook(-350), "inside a layer no blend");
+        assertArrayEquals(ow, AxisAtmosphere.fogBlend(ow, nether, 64), 1.0E-9);
+        // Seam continuity: just above the Nether roof the blend has reached the Nether-look sample, and at
+        // Y -273 the Nether layer draws its own sample (its local colour, kept as is).
+        double[] aboveRoof = AxisAtmosphere.fogBlend(ow, nether, -272.0);
+        double[] atRoof = AxisAtmosphere.fogBlend(nether, ow, -273.0);
+        assertArrayEquals(atRoof, aboveRoof, 1.0E-3);
+        assertArrayEquals(nether, atRoof, 1.0E-9);
+        double[] belowFloor = AxisAtmosphere.fogBlend(ow, end, 639.999);
+        double[] atFloor = AxisAtmosphere.fogBlend(end, ow, 640.0);
+        assertArrayEquals(atFloor, belowFloor, 1.0E-4);
+        assertArrayEquals(end, atFloor, 1.0E-9);
+        // Smooth in between.
+        double prev = AxisAtmosphere.fogBlend(ow, end, 319)[2];
+        for (double y = 319; y < 640; y += 0.5) {
+            double b = AxisAtmosphere.fogBlend(ow, end, y)[2];
+            assertTrue(b <= prev + 1.0E-9 && prev - b < 0.01, "smooth at " + y);
+            prev = b;
+        }
     }
 
     @Test

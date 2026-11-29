@@ -1,6 +1,14 @@
 package io.github.pirut.axismundi.mixin.client;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.llamalad7.mixinextras.sugar.Local;
+import io.github.pirut.axismundi.client.AxisClientLook;
+import net.minecraft.client.renderer.DimensionSpecialEffects;
+import net.minecraft.util.CubicSampler;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.biome.BiomeManager;
+import net.minecraft.world.phys.Vec3;
 import io.github.pirut.axismundi.AxisAtmosphere;
 import io.github.pirut.axismundi.AxisWorlds;
 import net.minecraft.client.Camera;
@@ -11,33 +19,39 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.material.FogType;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Fog through the transitions: its colour moves toward the Nether's red below and the End's dim purple above,
+ * Fog through the transitions: its colour moves toward the Nether's below and the End's above,
  * and below the Overworld it closes in toward the Nether's thick fog. Only for open air (no water, lava,
  * powder snow, blindness or darkness). Sodium and Iris read the same fog values from RenderSystem.
  */
 @Mixin(FogRenderer.class)
 abstract class AxisFogMixin {
-    @Shadow private static float fogRed;
-    @Shadow private static float fogGreen;
-    @Shadow private static float fogBlue;
 
-    /** After the biome fog has been mixed with the sky colour, before rain darkens it (open-air branch only). */
-    @Inject(method = "setupColor", at = @At(value = "INVOKE",
-            target = "Lnet/minecraft/client/multiplayer/ClientLevel;getRainLevel(F)F"))
-    private static void axismundi$fogColorByBand(Camera camera, float partialTick, ClientLevel level,
-            int renderDistanceChunks, float darkenWorld, CallbackInfo ci) {
-        if (!AxisWorlds.isAxisWorld(level)) return;
-        float[] c = AxisAtmosphere.fogColor(fogRed, fogGreen, fogBlue, camera.getPosition().y);
-        fogRed = c[0];
-        fogGreen = c[1];
-        fogBlue = c[2];
+    /**
+     * The open-air branch's biome fog sample. In a transition it is blended toward the same sample taken through
+     * the far layer's look (Nether or End {@code getBrightnessDependentFogColor}), which is exactly what that
+     * layer samples at its seam. Sunrise, sky and rain mixing then run on both sides alike, so the colour is
+     * continuous at Y -273 and Y 640.
+     */
+    @WrapOperation(method = "setupColor", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/util/CubicSampler;gaussianSampleVec3(Lnet/minecraft/world/phys/Vec3;Lnet/minecraft/util/CubicSampler$Vec3Fetcher;)Lnet/minecraft/world/phys/Vec3;"))
+    private static Vec3 axismundi$fogTowardFarLayer(Vec3 quartPos, CubicSampler.Vec3Fetcher fetcher, Operation<Vec3> original,
+            @Local(argsOnly = true) Camera camera, @Local(argsOnly = true, ordinal = 0) float partialTick,
+            @Local(argsOnly = true) ClientLevel level) {
+        Vec3 local = original.call(quartPos, fetcher);
+        if (!AxisWorlds.isAxisWorld(level)) return local;
+        double y = camera.getPosition().y;
+        DimensionSpecialEffects far = AxisClientLook.effectsOf(AxisAtmosphere.farFogLook(y));
+        if (far == null) return local;
+        BiomeManager biomes = level.getBiomeManager();
+        float brightness = Mth.clamp(Mth.cos(level.getTimeOfDay(partialTick) * (float) (Math.PI * 2)) * 2.0F + 0.5F, 0.0F, 1.0F);
+        Vec3 farFog = original.call(quartPos, (CubicSampler.Vec3Fetcher) (x, qy, z) -> far.getBrightnessDependentFogColor(
+                Vec3.fromRGB24(biomes.getNoiseBiomeAtQuart(x, qy, z).value().getFogColor()), brightness));
+        double[] c = AxisAtmosphere.fogBlend(new double[]{local.x, local.y, local.z}, new double[]{farFog.x, farFog.y, farFog.z}, y);
+        return new Vec3(c[0], c[1], c[2]);
     }
 
     @ModifyArg(method = "setupFog", at = @At(value = "INVOKE",

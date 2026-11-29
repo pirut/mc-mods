@@ -6,18 +6,14 @@ package io.github.pirut.axismundi;
  * <p>Inside the Nether and End bands the client uses vanilla's own {@code NetherEffects} and
  * {@code EndEffects}. The transition bands blend between those looks and the Overworld's by camera Y:
  * <ul>
- *   <li>Lower transition ({@code -272..-65}): fog turns Nether red and thickens, the sky fades to black, the
+ *   <li>Lower transition ({@code -272..-65}): fog moves to the Nether's colour and thickens, the sky fades to black, the
  *       stars go out and the ambient light rises to the Nether's 0.1.</li>
- *   <li>Upper transition ({@code 320..639}): the sky darkens to black, the stars come out, fog turns the End's
- *       dim purple and the lightmap moves toward the End's.</li>
+ *   <li>Upper transition ({@code 320..639}): the sky darkens to black, the stars come out, and the fog and
+ *       lightmap move toward the End's.</li>
  * </ul>
  * Each weight is 0 at the Overworld edge of its transition and 1 at the far layer's edge, on a smoothstep.
  */
 public final class AxisAtmosphere {
-    /** Vanilla nether_wastes fog colour 0x330808. */
-    public static final float[] NETHER_FOG = {0x33 / 255.0F, 0x08 / 255.0F, 0x08 / 255.0F};
-    /** Vanilla End fog colour 0xA080A0 after EndEffects.getBrightnessDependentFogColor (x 0.15). */
-    public static final float[] END_FOG = {0xA0 / 255.0F * 0.15F, 0x80 / 255.0F * 0.15F, 0xA0 / 255.0F * 0.15F};
     /** Vanilla Nether dimension ambient light. */
     public static final float NETHER_AMBIENT_LIGHT = 0.1F;
     /** Star brightness at the top of the upper transition (vanilla nights reach 0.5). */
@@ -66,21 +62,30 @@ public final class AxisAtmosphere {
     }
 
     /**
-     * Fog colour inside the transition bands, blended toward the far layer's fog. Inside the Nether and End
-     * bands it is left alone, since vanilla's effects and biomes already give the right fog there.
+     * The layer whose fog the transition fog blends toward at this camera Y: the Nether below the Overworld, the
+     * End above it, none inside the Overworld band or inside a layer.
      */
-    public static float[] fogColor(float r, float g, float b, double y) {
-        Look look = look(y);
-        if (look != Look.OVERWORLD) return new float[]{r, g, b};
-        float wn = netherWeight(y);
-        float we = endWeight(y);
-        if (wn > 0.0F) {
-            return new float[]{lerp(wn, r, NETHER_FOG[0]), lerp(wn, g, NETHER_FOG[1]), lerp(wn, b, NETHER_FOG[2])};
-        }
-        if (we > 0.0F) {
-            return new float[]{lerp(we, r, END_FOG[0]), lerp(we, g, END_FOG[1]), lerp(we, b, END_FOG[2])};
-        }
-        return new float[]{r, g, b};
+    public static Look farFogLook(double y) {
+        if (look(y) != Look.OVERWORLD) return Look.OVERWORLD;
+        if (netherWeight(y) > 0.0F) return Look.NETHER;
+        if (endWeight(y) > 0.0F) return Look.END;
+        return Look.OVERWORLD;
+    }
+
+    /**
+     * Base fog colour in the transitions: the biome fog sampled round the camera through the Overworld's look,
+     * blended toward the same sample through the far layer's look ({@code far}), as the far layer computes it.
+     * At each seam the weight reaches 1, so the colour meets what the layer itself draws there. Inside a layer
+     * the local colour (already the layer's own) is kept.
+     */
+    public static double[] fogBlend(double[] local, double[] far, double y) {
+        float w = switch (farFogLook(y)) {
+            case NETHER -> netherWeight(y);
+            case END -> endWeight(y);
+            case OVERWORLD -> 0.0F;
+        };
+        if (w <= 0.0F) return local;
+        return new double[]{local[0] + (far[0] - local[0]) * w, local[1] + (far[1] - local[1]) * w, local[2] + (far[2] - local[2]) * w};
     }
 
     /** Vanilla's thick-fog start for a foggy dimension (the Nether). */

@@ -9,6 +9,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -29,6 +31,18 @@ abstract class AxisRainRenderMixin {
         if (!AxisClientLook.active(level)) return cameraY;
         int reach = Minecraft.useFancyGraphics() ? 10 : 5;
         return Math.max(AxisBands.OVERWORLD_MIN_Y + reach, Math.min(AxisBands.OVERWORLD_MAX_Y + 1 - reach, cameraY));
+    }
+
+    /**
+     * Each rain column's biome is read at the camera's height, which above the Overworld is the upper
+     * transition's (The Void, no rain), so rain cut out before the fade. Read it inside the clipped column.
+     */
+    @WrapOperation(method = "renderSnowAndRain", require = 0, at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/level/Level;getBiome(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/core/Holder;"))
+    private Holder<Biome> axismundi$rainBiomeInColumn(Level reader, BlockPos pos, Operation<Holder<Biome>> original) {
+        if (!AxisClientLook.active(level)) return original.call(reader, pos);
+        int y = Math.max(AxisBands.OVERWORLD_MIN_Y, Math.min(AxisBands.OVERWORLD_MAX_Y, pos.getY()));
+        return original.call(reader, y == pos.getY() ? pos : new BlockPos(pos.getX(), y, pos.getZ()));
     }
 
     @WrapOperation(method = {"renderSnowAndRain", "tickRain"}, require = 0, at = @At(value = "INVOKE",

@@ -28,6 +28,16 @@ public final class AxisClientLook {
         return 64.0;
     }
 
+    /** Vanilla's effects for a far layer's look (the Overworld look gives null). */
+    @Nullable
+    public static DimensionSpecialEffects effectsOf(AxisAtmosphere.Look look) {
+        return switch (look) {
+            case NETHER -> NETHER;
+            case END -> END;
+            case OVERWORLD -> null;
+        };
+    }
+
     /** Vanilla's Nether or End effects inside those bands, the level's own (Overworld) effects elsewhere. */
     public static DimensionSpecialEffects effects(DimensionSpecialEffects own) {
         return switch (AxisAtmosphere.look(cameraY())) {
