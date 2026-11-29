@@ -50,6 +50,11 @@ import net.minecraft.util.debugchart.SampleLogger;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Monster;
+import net.minecraft.world.entity.monster.Phantom;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.stats.Stats;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.levelgen.PhantomSpawner;
 import net.minecraft.world.entity.monster.hoglin.Hoglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.flag.FeatureFlags;
@@ -282,6 +287,92 @@ class AxisBandRulesIntegrationTest {
         AxisMundi.LOGGER.info("[AxisBandRulesTest] {}", what);
     }
 
+    /** Review round 1: void damage cutoff (S4), Axis snow stays snow (S6), phantoms by band (S3). */
+    @Test
+    void voidDamageSnowAndPhantoms(@TempDir Path tempDir) throws Exception {
+        TestServer server = TestServer.boot(tempDir, WORLD_SEED + 1);
+        Throwable failure = null;
+        try {
+            ServerLevel axis = AxisWorlds.world(server);
+            assertNotNull(axis);
+
+            step("void damage");
+            onServer(server, () -> {
+                for (double y : new double[]{-460.0, -463.9, -470.0, -1000.0}) {
+                    Zombie zombie = EntityType.ZOMBIE.create(axis);
+                    assertNotNull(zombie);
+                    zombie.setPos(0.5, y, 0.5);
+                    float before = zombie.getHealth();
+                    zombie.baseTick();
+                    boolean hurt = zombie.getHealth() < before;
+                    assertEquals(y < AxisBands.VOID_DAMAGE_Y, hurt, "void damage at y=" + y);
+                }
+            });
+
+            step("snow classification");
+            onServer(server, () -> {
+                Biome hills = axis.registryAccess().registryOrThrow(Registries.BIOME).getOrThrow(Biomes.WINDSWEPT_HILLS);
+                assertTrue(hills.getBaseTemperature() >= 0.15F, "windswept hills is the case Chunks3 turns to rain");
+                assertEquals(Biome.Precipitation.SNOW,
+                        io.github.pirut.chunks3.CubicWeather.precipitation(axis, hills, Biome.Precipitation.SNOW),
+                        "Axis keeps vanilla's altitude snow");
+            });
+
+            step("phantoms by band");
+            ServerPlayer player = loginMockPlayer(server, UUID.fromString("44444444-2222-3333-4444-555555555555"), "Phantoms");
+            onServer(server, () -> {
+                server.overworld().setDayTime(18000L);
+                player.getStats().setValue(player, Stats.CUSTOM.get(Stats.TIME_SINCE_REST), Integer.MAX_VALUE);
+            });
+            tickServer(server, 3);
+            int[] rainy = onServerGet(server, () -> findRainyColumn(axis));
+            assertNotNull(rainy, "found an open-sky surface column");
+            int[][] spots = {
+                    {rainy[0], -350, rainy[1]}, {rainy[0], -150, rainy[1]}, {rainy[0], rainy[2], rainy[1]},
+                    {rainy[0], 480, rainy[1]}, {rainy[0], 700, rainy[1]}};
+            boolean[] expected = {false, false, true, true, false};
+            for (int i = 0; i < spots.length; i++) {
+                int[] spot = spots[i];
+                int spawned = onServerGet(server, () -> {
+                    BlockPos at = new BlockPos(spot[0], spot[1], spot[2]);
+                    AxisReadiness.ensureLoadedSync(axis, at, 1);
+                    AxisReadiness.ensureLoadedSync(axis, at.above(27), 2);
+                    player.teleportTo(axis, at.getX() + 0.5, at.getY(), at.getZ() + 0.5, 0.0F, 0.0F);
+                    int total = 0;
+                    for (int attempt = 0; attempt < 30; attempt++) {
+                        total += new PhantomSpawner().tick(axis, true, false);
+                    }
+                    for (Phantom phantom : axis.getEntitiesOfClass(Phantom.class, new net.minecraft.world.phys.AABB(at).inflate(64))) {
+                        phantom.discard();
+                    }
+                    return total;
+                });
+                step("phantoms at y=" + spot[1] + ": " + spawned);
+                assertEquals(expected[i], spawned > 0, "phantoms spawn for a player at y=" + spot[1]);
+            }
+            onServer(server, () -> server.getPlayerList().remove(player));
+        } catch (Throwable t) {
+            failure = t;
+            throw t;
+        } finally {
+            try {
+                server.stopAndJoin();
+            } catch (Throwable stop) {
+                if (failure == null) throw stop;
+                failure.addSuppressed(stop);
+            }
+        }
+    }
+
+    private static void tickServer(TestServer server, int ticks) throws Exception {
+        int start = server.getTickCount();
+        long deadline = System.currentTimeMillis() + 120_000;
+        while (server.getTickCount() < start + ticks) {
+            if (System.currentTimeMillis() > deadline) fail("Timed out waiting for " + ticks + " server ticks");
+            Thread.sleep(20);
+        }
+    }
+
     /** The client-only mixins are woven into their targets (class loaded, not initialised). Client dist only. */
     @Test
     void clientBlendMixinsApply() throws Exception {
@@ -381,6 +472,7 @@ class AxisBandRulesIntegrationTest {
         int[][] candidates = {{400, 400}, {400, 432}, {400, 464}, {400, 496}, {400, 528}, {0, 0}, {64, 64}, {-64, 64}, {128, 0}, {0, 128}};
         for (int[] c : candidates) {
             BlockPos probe = new BlockPos(c[0], 64, c[1]);
+            AxisReadiness.ensureLoadedSync(axis, probe, 0);
             BlockPos top = axis.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, probe);
             if (top.getY() < AxisBands.OVERWORLD_MIN_Y || top.getY() > AxisBands.OVERWORLD_MAX_Y) continue;
             AxisReadiness.ensureLoadedSync(axis, top, 0);
