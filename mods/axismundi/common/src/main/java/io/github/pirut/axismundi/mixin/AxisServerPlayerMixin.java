@@ -96,7 +96,7 @@ abstract class AxisServerPlayerMixin {
     @Inject(method = "teleportTo(DDD)V", at = @At("HEAD"))
     private void axismundi$onTeleportCoords(double x, double y, double z, CallbackInfo ci) {
         if (AxisWorlds.isAxis(this.server)) {
-            AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
+            AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this, null, x, y, z);
         }
     }
 
@@ -112,7 +112,7 @@ abstract class AxisServerPlayerMixin {
     private void axismundi$onTeleportLevel(
             ServerLevel level, double x, double y, double z, float yaw, float pitch, CallbackInfo ci) {
         if (AxisWorlds.isAxis(this.server)) {
-            AxisRespawn.onPlayerTeleportToLevel((ServerPlayer) (Object) this, level);
+            AxisRespawn.onPlayerTeleportToLevel((ServerPlayer) (Object) this, level, x, y, z);
         }
     }
 
@@ -121,7 +121,7 @@ abstract class AxisServerPlayerMixin {
             ServerLevel level, double x, double y, double z, Set<RelativeMovement> rel, float yaw, float pitch,
             CallbackInfoReturnable<Boolean> cir) {
         if (AxisWorlds.isAxis(this.server)) {
-            AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this);
+            AxisRespawn.onPlayerTeleported((ServerPlayer) (Object) this, level, x, y, z);
         }
     }
 }

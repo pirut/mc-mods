@@ -7,7 +7,9 @@ import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import java.util.WeakHashMap;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -205,17 +207,26 @@ public final class AxisWorlds {
 
     /** Default bounded deadline for sky-hold cube reads before falling back to {@link #SAFE_CEILING_HOLD_Y}. */
     private static final long DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(2);
+    private static final long STALLED_CUBE_COOLDOWN_NANOS = TimeUnit.SECONDS.toNanos(30);
     private static volatile long skyHoldLoadTimeoutNanos = DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS;
     private static final ThreadLocal<Long> SKY_HOLD_LOAD_DEADLINE_NANOS = new ThreadLocal<>();
+    /**
+     * Tracks cube keys whose synchronous {@code loadAllNow} timed out during {@link #skyHoldPosition}, keyed weakly
+     * by {@link ServerCubeWorld}, so a second sky-hold lookup (e.g. login or respawn second pass) never starts a
+     * duplicate worker read for the same stalled cube while the original read is still in flight.
+     */
+    private static final Map<ServerCubeWorld, Long2LongOpenHashMap> STALLED_SKY_HOLD_CUBES =
+            Collections.synchronizedMap(new WeakHashMap<>());
 
     /** Package-private test hook configuring the sky-hold cube read timeout (nanoseconds). */
     static void setSkyHoldLoadTimeoutNanosForTest(long timeoutNanos) {
         skyHoldLoadTimeoutNanos = timeoutNanos > 0L ? timeoutNanos : DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS;
     }
 
-    /** Package-private test hook restoring the default sky-hold cube read timeout. */
+    /** Package-private test hook restoring the default sky-hold cube read timeout and clearing stalled-cube cache. */
     static void resetSkyHoldLoadTimeoutNanosForTest() {
         skyHoldLoadTimeoutNanos = DEFAULT_SKY_HOLD_LOAD_TIMEOUT_NANOS;
+        STALLED_SKY_HOLD_CUBES.clear();
     }
 
     /** Whether a bounded sky-hold cube read deadline is currently active on this thread. */
@@ -223,10 +234,59 @@ public final class AxisWorlds {
         return SKY_HOLD_LOAD_DEADLINE_NANOS.get() != null;
     }
 
+    /** Remaining nanoseconds before the active {@link #skyHoldPosition} deadline expires, or {@link Long#MAX_VALUE}. */
+    public static long remainingSkyHoldLoadNanos() {
+        Long deadline = SKY_HOLD_LOAD_DEADLINE_NANOS.get();
+        if (deadline == null) {
+            return Long.MAX_VALUE;
+        }
+        return Math.max(0L, deadline - System.nanoTime());
+    }
+
     /** Whether an active sky-hold cube read on this thread has exceeded its bounded deadline. */
     public static boolean isSkyHoldLoadTimedOut() {
         Long deadline = SKY_HOLD_LOAD_DEADLINE_NANOS.get();
         return deadline != null && System.nanoTime() >= deadline;
+    }
+
+    private static boolean isSkyHoldCubeStalled(ServerCubeWorld cubes, long key) {
+        Long2LongOpenHashMap stalled = STALLED_SKY_HOLD_CUBES.get(cubes);
+        if (stalled == null) {
+            return false;
+        }
+        synchronized (stalled) {
+            if (!stalled.containsKey(key)) {
+                return false;
+            }
+            if (System.nanoTime() < stalled.get(key)) {
+                return true;
+            }
+            stalled.remove(key);
+            return false;
+        }
+    }
+
+    private static void clearSkyHoldCubeStalled(ServerCubeWorld cubes, long key) {
+        Long2LongOpenHashMap stalled = STALLED_SKY_HOLD_CUBES.get(cubes);
+        if (stalled == null) {
+            return;
+        }
+        synchronized (stalled) {
+            stalled.remove(key);
+        }
+    }
+
+    private static void markSkyHoldCubesStalled(ServerCubeWorld cubes, LongArrayList keys) {
+        long expiresAt = System.nanoTime() + STALLED_CUBE_COOLDOWN_NANOS;
+        Long2LongOpenHashMap stalled = STALLED_SKY_HOLD_CUBES.computeIfAbsent(cubes, k -> new Long2LongOpenHashMap());
+        synchronized (stalled) {
+            for (int i = 0; i < keys.size(); i++) {
+                long key = keys.getLong(i);
+                if (cubes.cube(key) == null) {
+                    stalled.put(key, expiresAt);
+                }
+            }
+        }
     }
 
     /** Where a waiting player is put, and whether that spot is the airborne {@linkplain AxisHold safe wait}. */
@@ -356,21 +416,34 @@ public final class AxisWorlds {
                 for (int cx = minCx; cx <= maxCx; cx++) {
                     long key = CubeKey.pack(cx, cy, cz);
                     if (cubes.cube(key) == null) {
+                        if (isSkyHoldCubeStalled(cubes, key)) {
+                            return false;
+                        }
                         if (missing == null) missing = new LongArrayList(8);
                         missing.add(key);
+                    } else {
+                        clearSkyHoldCubeStalled(cubes, key);
                     }
                 }
             }
         }
         if (missing != null && !cubes.loadAllNow(missing.toLongArray())) {
+            if (isSkyHoldLoadTimedOut()) {
+                markSkyHoldCubesStalled(cubes, missing);
+            }
             return false;
         }
         for (int cy = minCy; cy <= maxCy; cy++) {
             for (int cz = minCz; cz <= maxCz; cz++) {
                 for (int cx = minCx; cx <= maxCx; cx++) {
-                    if (cubes.cube(CubeKey.pack(cx, cy, cz)) == null) {
+                    long key = CubeKey.pack(cx, cy, cz);
+                    if (cubes.cube(key) == null) {
+                        if (missing != null && isSkyHoldLoadTimedOut()) {
+                            markSkyHoldCubesStalled(cubes, missing);
+                        }
                         return false;
                     }
+                    clearSkyHoldCubeStalled(cubes, key);
                 }
             }
         }

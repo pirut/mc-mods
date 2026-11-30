@@ -18,7 +18,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
@@ -31,6 +33,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
@@ -64,13 +67,29 @@ public final class AxisRespawn {
     public static final double PLAYER_HEIGHT = 1.8;
 
     /**
-     * Transient single-call handoff from {@code findRespawnPositionAndUseSpawnBlock} to {@code PlayerList.respawn}
+     * Transient handoff from {@code findRespawnPositionAndUseSpawnBlock} to {@code PlayerList.respawn}
      * RETURN (and {@code postDimensionTransition}), capturing the exact holding level and position so any event
      * redirect ({@code PlayerRespawnPositionEvent} / {@code PlayerRespawnEvent}) suppresses hold/handoff cleanly.
      */
     private record DeferredRespawn(ServerLevel axis, Vec3 holdPos, int sx, int sz) {}
 
-    private static final ThreadLocal<DeferredRespawn> DEFERRED_RESPAWN = new ThreadLocal<>();
+    /**
+     * Per-invocation {@code PlayerList.respawn} frame stored on a thread-local stack so a nested respawn of
+     * player B triggered from a listener during player A's respawn can never erase player A's deferred hold.
+     */
+    private static final class RespawnFrame {
+        @Nullable final ServerPlayer oldPlayer;
+        @Nullable final UUID playerUuid;
+        @Nullable DeferredRespawn deferred;
+        boolean redirected;
+
+        RespawnFrame(@Nullable ServerPlayer oldPlayer) {
+            this.oldPlayer = oldPlayer;
+            this.playerUuid = oldPlayer != null ? oldPlayer.getUUID() : null;
+        }
+    }
+
+    private static final ThreadLocal<Deque<RespawnFrame>> RESPAWN_STACK = new ThreadLocal<>();
 
     /** Per-thread state while {@code CubicEvents.arrive(level, cubes)} is executing on the server thread. */
     private static final ThreadLocal<ArriveState> ARRIVE_STATE = new ThreadLocal<>();
@@ -253,48 +272,149 @@ public final class AxisRespawn {
         }
     }
 
-    /**
-     * Clears any stale thread-local marker and releases any active Axis hold/handoff on {@code oldPlayer}
-     * at {@code PlayerList.respawn} HEAD — BEFORE vanilla copies player data/tags to the replacement player.
-     */
-    public static void beginRespawn(@Nullable ServerPlayer oldPlayer) {
-        DEFERRED_RESPAWN.remove();
-        if (oldPlayer != null) {
-            cancelHandoff(oldPlayer, true, false);
+    @Nullable
+    private static RespawnFrame findRespawnFrame(@Nullable ServerPlayer player) {
+        Deque<RespawnFrame> stack = RESPAWN_STACK.get();
+        if (stack == null || stack.isEmpty()) {
+            return null;
         }
+        if (player == null) {
+            return stack.peek();
+        }
+        UUID uuid = player.getUUID();
+        for (RespawnFrame frame : stack) {
+            if (frame.oldPlayer == player || uuid.equals(frame.playerUuid)) {
+                return frame;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static RespawnFrame popRespawnFrame(@Nullable Object expectedFrame) {
+        Deque<RespawnFrame> stack = RESPAWN_STACK.get();
+        if (stack == null || stack.isEmpty()) {
+            return expectedFrame instanceof RespawnFrame rf ? rf : null;
+        }
+        RespawnFrame popped;
+        if (expectedFrame instanceof RespawnFrame target && stack.removeFirstOccurrence(target)) {
+            popped = target;
+        } else {
+            popped = stack.pollFirst();
+        }
+        if (stack.isEmpty()) {
+            RESPAWN_STACK.remove();
+        }
+        return popped;
+    }
+
+    private static boolean matchesDeferredHold(@Nullable ServerPlayer player, @Nullable RespawnFrame frame) {
+        if (player == null || frame == null || frame.redirected || frame.deferred == null) {
+            return false;
+        }
+        DeferredRespawn deferred = frame.deferred;
+        return player.level() == deferred.axis()
+                && player.position().distanceToSqr(deferred.holdPos()) <= 1.0E-4;
     }
 
     /**
-     * Aborts any deferred respawn state when the player disconnected while {@code PlayerList.respawn} was in flight.
+     * Pushes an isolated per-invocation respawn frame and releases any active Axis hold/handoff on {@code oldPlayer}
+     * at {@code PlayerList.respawn} HEAD — BEFORE vanilla copies player data/tags to the replacement player.
+     */
+    public static Object beginRespawn(@Nullable ServerPlayer oldPlayer) {
+        Deque<RespawnFrame> stack = RESPAWN_STACK.get();
+        if (stack == null) {
+            stack = new ArrayDeque<>(2);
+            RESPAWN_STACK.set(stack);
+        }
+        RespawnFrame frame = new RespawnFrame(oldPlayer);
+        stack.push(frame);
+        if (oldPlayer != null) {
+            cancelHandoff(oldPlayer, true, false);
+        }
+        return frame;
+    }
+
+    /**
+     * Aborts deferred respawn when the player disconnected while {@code PlayerList.respawn} was in flight.
+     * If the replacement player is being saved at the sky-hold coordinates, persists a suspended {@link AxisHold}
+     * record before {@code PlayerList.remove} writes NBT so even a previously settled player resumes hold and
+     * landing on reconnect instead of falling from midair.
      */
     public static void abortDeferredRespawn(@Nullable ServerPlayer respawned) {
-        DEFERRED_RESPAWN.remove();
-        if (respawned != null) {
-            cancelHandoff(respawned, true, false);
+        abortDeferredRespawn(respawned, null);
+    }
+
+    public static void abortDeferredRespawn(@Nullable ServerPlayer respawned, @Nullable Object rawFrame) {
+        RespawnFrame frame = popRespawnFrame(rawFrame);
+        if (respawned == null) {
+            return;
         }
+        if (matchesDeferredHold(respawned, frame)) {
+            cancelHandoff(respawned, false, false);
+            AxisHold.begin(respawned);
+            AxisHold.suspendForDisconnect(respawned);
+            return;
+        }
+        cancelHandoff(respawned, true, false);
     }
 
     /**
      * Invoked at {@code PlayerList.respawn} RETURN: if this respawn took the holding path and the player was not
-     * redirected away from {@code holdPos} (e.g. by {@code PlayerRespawnPositionEvent} or {@code PlayerRespawnEvent}),
-     * hands the newly created player to {@link CubicEvents#arriveWhenReady} under unified hold/handoff ownership.
-     * Otherwise marks the player settled in {@code axismundi:world}.
+     * redirected away from {@code holdPos} (e.g. by {@code PlayerRespawnPositionEvent}, {@code PlayerRespawnEvent},
+     * or {@code teleportTo}/{@code connection.teleport}), hands the newly created player to
+     * {@link CubicEvents#arriveWhenReady} under unified hold/handoff ownership. Otherwise marks the player settled
+     * in {@code axismundi:world}.
      */
     public static void finishDeferredRespawn(@Nullable ServerPlayer respawned) {
-        DeferredRespawn deferred = DEFERRED_RESPAWN.get();
-        DEFERRED_RESPAWN.remove();
+        finishDeferredRespawn(respawned, null);
+    }
+
+    public static void finishDeferredRespawn(@Nullable ServerPlayer respawned, @Nullable Object rawFrame) {
+        RespawnFrame frame = popRespawnFrame(rawFrame);
         if (respawned == null || respawned.isRemoved()) {
             return;
         }
         if (respawned.level() instanceof ServerLevel axis && AxisWorlds.isAxisWorld(axis)) {
-            if (deferred != null
-                    && axis == deferred.axis()
-                    && respawned.position().distanceToSqr(deferred.holdPos()) <= 1.0E-4) {
+            if (matchesDeferredHold(respawned, frame)) {
+                DeferredRespawn deferred = frame.deferred;
                 queueHandoff(respawned, axis, deferred.sx(), deferred.sz(), true, false);
             } else {
                 AxisHold.markSettled(axis, respawned.getUUID());
             }
         }
+    }
+
+    private static void markRespawnRedirectedIfActive(
+            @Nullable ServerPlayer player,
+            @Nullable ServerLevel targetLevel,
+            double x,
+            double y,
+            double z,
+            boolean unconditional) {
+        if (player == null) {
+            return;
+        }
+        RespawnFrame frame = findRespawnFrame(player);
+        if (frame == null || frame.deferred == null) {
+            return;
+        }
+        if (unconditional
+                || (targetLevel != null && targetLevel != frame.deferred.axis())
+                || frame.deferred.holdPos().distanceToSqr(x, y, z) > 1.0E-4) {
+            frame.redirected = true;
+        }
+    }
+
+    /**
+     * Hook for {@code ServerGamePacketListenerImpl.teleport}: catches same-level teleports fired from
+     * {@code PlayerRespawnEvent} while {@code connection.player} still points to {@code oldPlayer}.
+     */
+    public static void onConnectionTeleported(
+            ServerPlayer player, double x, double y, double z, Set<RelativeMovement> relative) {
+        boolean movedRelatively = relative != null && !relative.isEmpty()
+                && (Math.abs(x) > 1.0E-4 || Math.abs(y) > 1.0E-4 || Math.abs(z) > 1.0E-4);
+        markRespawnRedirectedIfActive(player, null, x, y, z, movedRelatively);
     }
 
     /**
@@ -400,6 +520,13 @@ public final class AxisRespawn {
 
     /** Cancels any active Axis handoff and releases hold flags on external teleports (including {@code teleportRelative}, F3). */
     public static void onPlayerTeleported(ServerPlayer player) {
+        markRespawnRedirectedIfActive(player, null, Double.NaN, Double.NaN, Double.NaN, true);
+        cancelHandoff(player, true, true);
+    }
+
+    public static void onPlayerTeleported(
+            ServerPlayer player, @Nullable ServerLevel targetLevel, double x, double y, double z) {
+        markRespawnRedirectedIfActive(player, targetLevel, x, y, z, false);
         cancelHandoff(player, true, true);
     }
 
@@ -409,6 +536,11 @@ public final class AxisRespawn {
      * in {@code level}, cancelling the handoff and releasing hold flags on all other teleports (F3).
      */
     public static void onPlayerTeleportToLevel(ServerPlayer player, ServerLevel targetLevel) {
+        onPlayerTeleportToLevel(player, targetLevel, Double.NaN, Double.NaN, Double.NaN);
+    }
+
+    public static void onPlayerTeleportToLevel(
+            ServerPlayer player, ServerLevel targetLevel, double x, double y, double z) {
         ArriveState state = ARRIVE_STATE.get();
         LandingFrame frame = state != null ? state.landingFrames.peek() : null;
         if (frame != null
@@ -424,6 +556,7 @@ public final class AxisRespawn {
                 return;
             }
         }
+        markRespawnRedirectedIfActive(player, targetLevel, x, y, z, Double.isNaN(x));
         cancelHandoff(player, true, true);
     }
 
@@ -455,6 +588,7 @@ public final class AxisRespawn {
      * cancels any active Axis handoff and releases hold flags immediately.
      */
     public static void onPlayerChangedDimension(ServerPlayer player) {
+        markRespawnRedirectedIfActive(player, null, Double.NaN, Double.NaN, Double.NaN, true);
         ArriveState state = ARRIVE_STATE.get();
         LandingFrame frame = state != null ? state.landingFrames.peek() : null;
         if (frame != null && frame.player == player && frame.level == player.level()) {
@@ -611,6 +745,104 @@ public final class AxisRespawn {
         if (state != null) {
             state.currentEntry = entry;
         }
+    }
+
+    /**
+     * Guards {@code CubicEvents.standOn} inside {@code CubicEvents.arrive}:
+     * <ol>
+     *   <li>If the current arrival entry was cancelled mid-loop, skips {@code standOn} completely (preventing
+     *       leaf clearing or powder-snow edits) and returns a sentinel so {@code arrive} removes the entry
+     *       immediately and enters {@link #runGuardedLanding} to release its {@code ArrivalHold}.</li>
+     *   <li>For scaled players ({@code Attributes.SCALE}), verifies that all cubes overlapping the player's full
+     *       standing AABB are loaded and collision-free, relocating to a verified scaled-clear landing (or waiting
+     *       for upper cubes to load) so a scale-2 player never lands with their head inside a solid 3rd block.</li>
+     * </ol>
+     */
+    @Nullable
+    public static Vec3 runGuardedStandOn(
+            ServerCubeWorld cubes,
+            int x,
+            int z,
+            int reach,
+            boolean loadAll,
+            Supplier<Vec3> invokeStandOn) {
+        ArriveState state = ARRIVE_STATE.get();
+        if (state == null) {
+            return invokeStandOn.get();
+        }
+        Object entry = state.currentEntry;
+        ServerPlayer landingPlayer = extractArrivalPlayer(entry);
+        CommandSourceStack landingSource = extractArrivalSource(entry);
+        if (landingPlayer != null && shouldSkipLanding(state, landingPlayer, landingSource)) {
+            // Do not call standOn (no terrain mutation). Returning Vec3.ZERO routes straight to landHeld ->
+            // runGuardedLanding, which releases ArrivalHold and skips the teleport without sending a GIVE_UP error.
+            return Vec3.ZERO;
+        }
+        Vec3 stand = invokeStandOn.get();
+        if (stand == null || landingPlayer == null) {
+            return stand;
+        }
+        double halfWidth = playerHalfWidth(landingPlayer);
+        double height = playerHeight(landingPlayer);
+        if (halfWidth <= PLAYER_HALF_WIDTH + 1.0E-4 && height <= PLAYER_HEIGHT + 1.0E-4) {
+            return stand;
+        }
+        return resolveScaledLanding(state.level, cubes, landingPlayer, x, z, stand, halfWidth, height);
+    }
+
+    @Nullable
+    private static Vec3 resolveScaledLanding(
+            ServerLevel axis,
+            ServerCubeWorld cubes,
+            ServerPlayer player,
+            int x,
+            int z,
+            Vec3 stand,
+            double halfWidth,
+            double height) {
+        if (!allScaledBoxCubesLoaded(cubes, stand.x, stand.y, stand.z, halfWidth, height)) {
+            cubes.readyAround(BlockPos.containing(stand.x, stand.y + height, stand.z));
+            return null;
+        }
+        if (isPlayerBoxClear(cubes, stand.x, stand.y, stand.z, halfWidth, height)) {
+            return stand;
+        }
+        Vec3 nearby = resolveSafeOverworldSpawn(axis, x, z, halfWidth, height);
+        if (nearby != null) {
+            return nearby;
+        }
+        int baseY = Mth.floor(stand.y);
+        for (int dy = 1; dy <= 64; dy++) {
+            double candidateY = baseY + dy;
+            if (!allScaledBoxCubesLoaded(cubes, stand.x, candidateY, stand.z, halfWidth, height)) {
+                cubes.readyAround(BlockPos.containing(stand.x, candidateY + height, stand.z));
+                return null;
+            }
+            if (isPlayerBoxClear(cubes, stand.x, candidateY, stand.z, halfWidth, height)) {
+                return new Vec3(stand.x, candidateY, stand.z);
+            }
+        }
+        return AxisWorlds.skyHoldPosition(axis, x, z, player);
+    }
+
+    private static boolean allScaledBoxCubesLoaded(
+            ServerCubeWorld cubes, double cx, double standY, double cz, double halfWidth, double height) {
+        int minCx = Mth.floor(cx - halfWidth) >> 4;
+        int maxCx = Mth.floor(cx + halfWidth - 1.0E-7) >> 4;
+        int minCy = Mth.floor(standY - 1.0) >> 4;
+        int maxCy = Mth.floor(standY + height - 1.0E-7) >> 4;
+        int minCz = Mth.floor(cz - halfWidth) >> 4;
+        int maxCz = Mth.floor(cz + halfWidth - 1.0E-7) >> 4;
+        for (int cy = minCy; cy <= maxCy; cy++) {
+            for (int czCube = minCz; czCube <= maxCz; czCube++) {
+                for (int cxCube = minCx; cxCube <= maxCx; cxCube++) {
+                    if (cubes.cube(CubeKey.pack(cxCube, cy, czCube)) == null) {
+                        return false;
+                    }
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -857,7 +1089,10 @@ public final class AxisRespawn {
             }
             Optional<Vec3> found = findRespawnBlock(respawnLevel, respawnPos, angle, forced, keepInventory);
             if (found.isPresent()) {
-                DEFERRED_RESPAWN.remove();
+                RespawnFrame frame = findRespawnFrame(player);
+                if (frame != null) {
+                    frame.deferred = null;
+                }
                 Vec3 pos = found.get();
                 float yaw = faceToward(pos, respawnPos, angle);
                 return new DimensionTransition(respawnLevel, pos, Vec3.ZERO, yaw, 0.0F, false, postTransition);
@@ -925,7 +1160,10 @@ public final class AxisRespawn {
 
         Vec3 landing = resolveSafeOverworldSpawn(axis, sx, sz, player);
         if (landing != null) {
-            DEFERRED_RESPAWN.remove();
+            RespawnFrame frame = findRespawnFrame(player);
+            if (frame != null) {
+                frame.deferred = null;
+            }
             return new DimensionTransition(axis, landing, Vec3.ZERO, yaw, 0.0F, missingRespawnBlock, postTransition);
         }
 
@@ -934,12 +1172,16 @@ public final class AxisRespawn {
         // above the Overworld band (never inside blocks), held without gravity and invulnerable until the arrival lands them.
         Vec3 holdPos = AxisWorlds.skyHoldPosition(axis, sx, sz, player);
         DeferredRespawn deferred = new DeferredRespawn(axis, holdPos, sx, sz);
-        DEFERRED_RESPAWN.set(deferred);
+        RespawnFrame frame = findRespawnFrame(player);
+        if (frame != null) {
+            frame.deferred = deferred;
+        }
         DimensionTransition.PostDimensionTransition wrapped = postTransition.then(entity -> {
-            if (DEFERRED_RESPAWN.get() == deferred) {
-                DEFERRED_RESPAWN.remove();
+            if (frame != null && frame.deferred == deferred) {
+                frame.deferred = null;
             }
-            if (entity instanceof ServerPlayer sp
+            if ((frame == null || !frame.redirected)
+                    && entity instanceof ServerPlayer sp
                     && sp.level() == deferred.axis()
                     && sp.position().distanceToSqr(deferred.holdPos()) <= 1.0E-4) {
                 queueHandoff(sp, deferred.axis(), deferred.sx(), deferred.sz(), true, false);

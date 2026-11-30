@@ -1,5 +1,7 @@
 package io.github.pirut.axismundi.mixin;
 
+import com.llamalad7.mixinextras.sugar.Share;
+import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import io.github.pirut.axismundi.AxisRespawn;
 import io.github.pirut.axismundi.AxisWorlds;
 import java.util.Optional;
@@ -111,9 +113,10 @@ abstract class AxisPlayerListMixin {
             ServerPlayer oldPlayer,
             boolean keepInventory,
             Entity.RemovalReason reason,
-            CallbackInfoReturnable<ServerPlayer> cir) {
+            CallbackInfoReturnable<ServerPlayer> cir,
+            @Share("axismundi$respawnFrame") LocalRef<Object> respawnFrame) {
         if (AxisWorlds.isAxis(this.server)) {
-            AxisRespawn.beginRespawn(oldPlayer);
+            respawnFrame.set(AxisRespawn.beginRespawn(oldPlayer));
         }
     }
 
@@ -122,22 +125,24 @@ abstract class AxisPlayerListMixin {
             ServerPlayer oldPlayer,
             boolean keepInventory,
             Entity.RemovalReason reason,
-            CallbackInfoReturnable<ServerPlayer> cir) {
+            CallbackInfoReturnable<ServerPlayer> cir,
+            @Share("axismundi$respawnFrame") LocalRef<Object> respawnFrame) {
         if (!AxisWorlds.isAxis(this.server)) {
             return;
         }
+        Object frame = respawnFrame.get();
         ServerPlayer respawned = cir.getReturnValue();
         boolean disconnected = oldPlayer.hasDisconnected()
                 || (respawned != null && (respawned.hasDisconnected()
                         || respawned.connection == null
                         || !respawned.connection.isAcceptingMessages()));
         if (disconnected) {
-            AxisRespawn.abortDeferredRespawn(respawned);
+            AxisRespawn.abortDeferredRespawn(respawned, frame);
             if (respawned != null && !respawned.isRemoved()) {
                 ((PlayerList) (Object) this).remove(respawned);
             }
             return;
         }
-        AxisRespawn.finishDeferredRespawn(respawned);
+        AxisRespawn.finishDeferredRespawn(respawned, frame);
     }
 }

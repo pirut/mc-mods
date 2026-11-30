@@ -655,15 +655,34 @@ class AxisFirstSpawnReviewFixesTest {
                     AxisRespawn.queueHandoff(playerC, axis, cNewX, cNewZ, true, false);
                 }
             };
+            int bxLeaf = lx + 32;
+            int bzLeaf = lz + 32;
+            BlockPos[] leafProbePos = new BlockPos[1];
             NeoForge.EVENT_BUS.addListener(midArriveMutator);
             try {
                 onServer(server, () -> {
+                    ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
+                    assertNotNull(cubes);
+                    int bGround = Math.max(cubes.generator().surfaceY(bxLeaf, bzLeaf), cubes.generator().waterY(bxLeaf, bzLeaf));
+                    BlockPos bBase = new BlockPos(bxLeaf, bGround, bzLeaf);
+                    AxisReadiness.ensureLoadedSync(axis, bBase, 1);
+                    // Build a closed leaf canopy around (bxLeaf, bGround+1, bzLeaf) so standOn would clear leaves if invoked.
+                    for (int dx = -4; dx <= 4; dx++) {
+                        for (int dz = -4; dz <= 4; dz++) {
+                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround, bzLeaf + dz), Blocks.STONE.defaultBlockState(), 3);
+                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround + 1, bzLeaf + dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround + 2, bzLeaf + dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+                        }
+                    }
+                    leafProbePos[0] = new BlockPos(bxLeaf, bGround + 1, bzLeaf);
+                    assertTrue(axis.getBlockState(leafProbePos[0]).is(Blocks.OAK_LEAVES));
+
                     playerA.moveTo(lx + 32.5, 322.0, lz + 32.5, 0.0F, 0.0F);
                     playerB.moveTo(stayB.x, stayB.y, stayB.z, 0.0F, 0.0F);
                     playerC.moveTo(lx + 80.5, 322.0, lz + 80.5, 0.0F, 0.0F);
 
                     AxisRespawn.queueHandoff(playerA, axis, lx, lz, true, false);
-                    AxisRespawn.queueHandoff(playerB, axis, lx, lz, true, false);
+                    AxisRespawn.queueHandoff(playerB, axis, bxLeaf, bzLeaf, true, false);
                     AxisRespawn.queueHandoff(playerC, axis, lx, lz, true, false);
 
                     assertTrue(CubicEvents.arrivalPending(playerA));
@@ -695,6 +714,8 @@ class AxisFirstSpawnReviewFixesTest {
                 assertFalse(AxisRespawn.hasActiveHandoff(playerB), "B must have no active handoff");
                 assertFalse(AxisHold.isHeld(playerB), "B's AxisHold must be released");
                 assertFalse(playerB.isNoGravity() || playerB.isInvulnerable());
+                assertTrue(axis.getBlockState(leafProbePos[0]).is(Blocks.OAK_LEAVES),
+                        "Cancelled arrival for B must NOT invoke standOn or clear leaves at " + leafProbePos[0]);
 
                 // C queued a newer handoff during its own teleportTo: Cubic.arrived(C) must NOT have clobbered it!
                 assertTrue(CubicEvents.arrivalPending(playerC),
@@ -817,6 +838,30 @@ class AxisFirstSpawnReviewFixesTest {
                             "Level " + level.dimension().location() + " must have no entity for " + uuid);
                 }
             });
+
+            // Reconnect the previously settled player: because they disconnected at sky-hold during respawn,
+            // AxisHold must have been persisted so reconnect resumes hold + landing instead of falling from midair.
+            ServerPlayer rejoined = loginMockPlayer(server, uuid, "MidRespawnDisconnect");
+            onServer(server, () -> {
+                assertTrue(AxisHold.isHeld(rejoined) || CubicEvents.arrivalPending(rejoined)
+                                || AxisRespawn.isPlayerBoxClear((ServerCubeWorld) CubicLevel.of(axis),
+                                        rejoined.getX(), rejoined.getY(), rejoined.getZ()),
+                        "Reconnected player must resume hold/handoff (or land on verified ground) instead of falling from midair");
+                if (rejoined.getY() >= AxisWorlds.SKY_HOLD_Y - 1.0) {
+                    assertTrue(AxisHold.isHeld(rejoined) && rejoined.isNoGravity() && rejoined.isInvulnerable(),
+                            "Reconnected player still at sky-hold Y=" + rejoined.getY() + " must be held safely");
+                    assertTrue(CubicEvents.arrivalPending(rejoined),
+                            "Reconnected player at sky-hold must have a queued CubicEvents arrival");
+                }
+            });
+            waitUntil(server, () -> !AxisHold.isHeld(rejoined) && !CubicEvents.arrivalPending(rejoined),
+                    120_000, "reconnected player settles safely onto ground");
+            onServer(server, () -> {
+                assertTrue(rejoined.getY() < AxisWorlds.SKY_HOLD_Y,
+                        "Reconnected player must land below sky-hold, got Y=" + rejoined.getY());
+                assertFalse(rejoined.isNoGravity() || rejoined.isInvulnerable(),
+                        "Hold flags must be cleared after resumed landing");
+            });
         } finally {
             server.stopAndJoin();
         }
@@ -881,6 +926,42 @@ class AxisFirstSpawnReviewFixesTest {
                 assertNotNull(scaledLanding);
                 assertEquals(325.0, scaledLanding.y, 1.0E-6,
                         "Scaled spawn search must skip 2-block-tall gap under Y=324 and land at Y=325");
+
+                // End-to-end queued arrival check: build a 2-block-high stone overhang across the whole arrival reach
+                // at the Overworld surface (standOn sees 2 blocks of headroom at g+1..g+2, but scale-2 player's
+                // 3.6m hitbox collides with the solid roof at g+3). Axis must relocate the final landing so the
+                // landed scale-2 player has ZERO collisions.
+                int ox = spawn.getX() + 192;
+                int oz = spawn.getZ() + 192;
+                int surfY = Math.max(cubes.generator().surfaceY(ox, oz), cubes.generator().waterY(ox, oz));
+                AxisReadiness.ensureLoadedSync(axis, new BlockPos(ox, surfY, oz), 1);
+                for (int dx = -6; dx <= 6; dx++) {
+                    for (int dz = -6; dz <= 6; dz++) {
+                        int g = Math.max(cubes.generator().surfaceY(ox + dx, oz + dz), cubes.generator().waterY(ox + dx, oz + dz));
+                        axis.setBlock(new BlockPos(ox + dx, g, oz + dz), Blocks.STONE.defaultBlockState(), 3);
+                        axis.setBlock(new BlockPos(ox + dx, g + 1, oz + dz), Blocks.AIR.defaultBlockState(), 3);
+                        axis.setBlock(new BlockPos(ox + dx, g + 2, oz + dz), Blocks.AIR.defaultBlockState(), 3);
+                        axis.setBlock(new BlockPos(ox + dx, g + 3, oz + dz), Blocks.STONE.defaultBlockState(), 3);
+                        for (int clearY = g + 4; clearY <= g + 10; clearY++) {
+                            axis.setBlock(new BlockPos(ox + dx, clearY, oz + dz), Blocks.AIR.defaultBlockState(), 3);
+                        }
+                    }
+                }
+                player.moveTo(ox + 0.5, 325.0, oz + 0.5, 0.0F, 0.0F);
+                AxisRespawn.queueHandoff(player, axis, ox, oz, true, false);
+                assertTrue(CubicEvents.arrivalPending(player));
+            });
+
+            waitUntil(server, () -> !CubicEvents.arrivalPending(player), 60_000, "scaled player queued landing");
+
+            onServer(server, () -> {
+                ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
+                assertNotNull(cubes);
+                assertTrue(axis.noCollision(player, player.getBoundingBox()),
+                        "Landed scale-2 player must have zero block collisions at " + player.position()
+                                + " box=" + player.getBoundingBox());
+                assertTrue(AxisRespawn.isPlayerBoxClear(cubes, player.getX(), player.getY(), player.getZ(), 0.6, 3.6),
+                        "Landed scale-2 player's full 1.2x3.6 AABB must be clear at " + player.position());
             });
         } finally {
             server.stopAndJoin();
@@ -981,6 +1062,83 @@ class AxisFirstSpawnReviewFixesTest {
                 assertFalse(CubicEvents.arrivalPending(afterRespawnRedirect),
                         "PlayerRespawnEvent-redirected respawn must NOT queue a CubicEvents arrival");
             });
+
+            // ---- 8c. PlayerRespawnEvent calls sp.teleportTo(axis, ...) while connection.player is still oldPlayer ----
+            AtomicBoolean sameLevelTpFired = new AtomicBoolean(false);
+            Consumer<PlayerEvent.PlayerRespawnEvent> sameLevelTpRedirect = event -> {
+                if (event.getEntity() instanceof ServerPlayer sp
+                        && uuid.equals(sp.getUUID())
+                        && sameLevelTpFired.compareAndSet(false, true)) {
+                    // During PlayerRespawnEvent, connection.player is still oldPlayer; teleportTo(axis, ...) routes
+                    // through connection.teleport leaving sp.position() at holdPos. Axis must still detect it!
+                    sp.teleportTo(axis, redirectTarget.x, redirectTarget.y, redirectTarget.z, 0.0F, 0.0F);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(sameLevelTpRedirect);
+            ServerPlayer afterSameLevelTp;
+            try {
+                afterSameLevelTp = onServerGet(server, () -> {
+                    afterRespawnRedirect.kill();
+                    return server.getPlayerList().respawn(afterRespawnRedirect, false, Entity.RemovalReason.KILLED);
+                });
+            } finally {
+                NeoForge.EVENT_BUS.unregister(sameLevelTpRedirect);
+            }
+
+            onServer(server, () -> {
+                assertTrue(sameLevelTpFired.get(), "PlayerRespawnEvent same-level teleportTo must have fired");
+                assertFalse(AxisHold.isHeld(afterSameLevelTp),
+                        "Same-level teleportTo during PlayerRespawnEvent must NOT apply AxisHold");
+                assertFalse(afterSameLevelTp.isNoGravity() || afterSameLevelTp.isInvulnerable(),
+                        "Same-level teleportTo during PlayerRespawnEvent must NOT set hold flags");
+                assertFalse(AxisRespawn.hasActiveHandoff(afterSameLevelTp),
+                        "Same-level teleportTo during PlayerRespawnEvent must NOT queue Axis handoff");
+                assertFalse(CubicEvents.arrivalPending(afterSameLevelTp),
+                        "Same-level teleportTo during PlayerRespawnEvent must NOT queue CubicEvents arrival");
+            });
+
+            // ---- 8d. Nested PlayerList.respawn(playerB) inside PlayerRespawnEvent(playerA) must not erase A's hold ----
+            UUID uuidB = UUID.fromString("00000000-0000-0000-0000-000000000862");
+            ServerPlayer playerB = loginMockPlayer(server, uuidB, "NestedRespawnB");
+            waitUntil(server, () -> playerB.getTags().contains(AxisWorlds.ARRIVED_TAG), 120_000, "playerB initial arrival");
+            // playerB's initial arrival loaded coldSpawn; move default spawn to a fresh cold column so both
+            // player A and nested player B take the deferred sky-hold respawn path.
+            BlockPos freshColdSpawn = new BlockPos(spawn.getX() + 2240, 64, spawn.getZ() + 2240);
+            onServer(server, () -> server.overworld().setDefaultSpawnPos(freshColdSpawn, 0.0F));
+
+            AtomicBoolean nestedFired = new AtomicBoolean(false);
+            ServerPlayer[] respawnedB = new ServerPlayer[1];
+            Consumer<PlayerEvent.PlayerRespawnEvent> nestedListener = event -> {
+                if (event.getEntity() instanceof ServerPlayer sp
+                        && uuid.equals(sp.getUUID())
+                        && nestedFired.compareAndSet(false, true)) {
+                    playerB.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
+                    playerB.kill();
+                    respawnedB[0] = server.getPlayerList().respawn(playerB, false, Entity.RemovalReason.KILLED);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(nestedListener);
+            ServerPlayer afterNestedA;
+            try {
+                afterNestedA = onServerGet(server, () -> {
+                    afterSameLevelTp.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
+                    afterSameLevelTp.kill();
+                    return server.getPlayerList().respawn(afterSameLevelTp, false, Entity.RemovalReason.KILLED);
+                });
+            } finally {
+                NeoForge.EVENT_BUS.unregister(nestedListener);
+            }
+
+            onServer(server, () -> {
+                assertTrue(nestedFired.get(), "Nested PlayerList.respawn(B) listener must have fired inside respawn(A)");
+                assertNotNull(respawnedB[0]);
+                assertTrue(AxisHold.isHeld(afterNestedA) && afterNestedA.isNoGravity() && afterNestedA.isInvulnerable(),
+                        "Nested respawn of player B must NOT erase player A's deferred AxisHold");
+                assertTrue(AxisRespawn.hasActiveHandoff(afterNestedA) && CubicEvents.arrivalPending(afterNestedA),
+                        "Nested respawn of player B must NOT erase player A's queued arrival handoff");
+                assertTrue(AxisHold.isHeld(respawnedB[0]) && CubicEvents.arrivalPending(respawnedB[0]),
+                        "Nested player B must also keep its own deferred hold and arrival");
+            });
         } finally {
             server.stopAndJoin();
         }
@@ -1029,6 +1187,69 @@ class AxisFirstSpawnReviewFixesTest {
                             "Stalled sky-hold cube read must fall through cleanly to SAFE_CEILING_HOLD_Y");
                     assertTrue(elapsedMs < 2000L,
                             "Stalled sky-hold cube read must return within bounded timeout, took " + elapsedMs + " ms");
+
+                    // Second lookup for the same stalled cube must NOT re-enter loadAllNow or launch a duplicate worker read.
+                    syncLoads.remove(stalledKey);
+                    long secondStart = System.nanoTime();
+                    Vec3 hold2 = AxisWorlds.skyHoldPosition(axis, sx, sz);
+                    long secondMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - secondStart);
+                    assertFalse(syncLoads.containsKey(stalledKey),
+                            "Second skyHoldPosition call must NOT start a duplicate loadAllNow on stalled cube");
+                    assertTrue(hold2.y > AxisBands.END_MAX_Y,
+                            "Second skyHoldPosition call must skip stalled upper-transition cube, got Y=" + hold2.y);
+                    assertTrue(secondMs < 2000L,
+                            "Second skyHoldPosition call must stay bounded, took " + secondMs + " ms");
+
+                    // Pending UntouchedStoreQueue save with a stalled encode future must also respect the sky-hold deadline
+                    // (clamped to remainingSkyHoldLoadNanos instead of blocking for the 5-second drainTimeoutMillis).
+                    int ux = spawn.getX() + 2720;
+                    int uz = spawn.getZ() + 2720;
+                    long untouchedKey = CubeKey.pack(ux >> 4, AxisWorlds.SKY_HOLD_Y >> 4, uz >> 4);
+                    assertNull(cubes.cube(untouchedKey));
+                    try {
+                        Field qf = ServerCubeWorld.class.getDeclaredField("untouchedStores");
+                        qf.setAccessible(true);
+                        Object queue = qf.get(cubes);
+                        Field pf = queue.getClass().getDeclaredField("pending");
+                        pf.setAccessible(true);
+                        @SuppressWarnings("unchecked")
+                        Long2ObjectOpenHashMap<Object> pendingMap = (Long2ObjectOpenHashMap<Object>) pf.get(queue);
+
+                        // Construct an UntouchedStoreQueue.Entry whose attempt is already claimed by a stalled worker.
+                        Class<?> entryClass = Class.forName("io.github.pirut.chunks3.ServerCubeWorld$UntouchedStoreQueue$Entry");
+                        var ctor = entryClass.getDeclaredConstructors()[0];
+                        ctor.setAccessible(true);
+                        io.github.pirut.chunks3.Cube dummyCube =
+                                new io.github.pirut.chunks3.Cube(ux >> 4, AxisWorlds.SKY_HOLD_Y >> 4, uz >> 4, null);
+                        Object entry = ctor.newInstance(
+                                dummyCube,
+                                false,
+                                java.util.List.of(),
+                                (java.util.function.Supplier<Object>) () -> null,
+                                (java.util.concurrent.Executor) Runnable::run,
+                                (java.util.concurrent.Executor) Runnable::run);
+                        Field af = entryClass.getDeclaredField("attempt");
+                        af.setAccessible(true);
+                        Object attempt = af.get(entry);
+                        Field claimedF = attempt.getClass().getDeclaredField("claimed");
+                        claimedF.setAccessible(true);
+                        ((java.util.concurrent.atomic.AtomicBoolean) claimedF.get(attempt)).set(true);
+
+                        pendingMap.put(untouchedKey, entry);
+                        try {
+                            long uStart = System.nanoTime();
+                            Vec3 uHold = AxisWorlds.skyHoldPosition(axis, ux, uz);
+                            long uMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - uStart);
+                            assertEquals(AxisWorlds.SAFE_CEILING_HOLD_Y, uHold.y, 1.0E-6,
+                                    "Stalled UntouchedStoreQueue drain must respect sky-hold deadline and fall back to ceiling");
+                            assertTrue(uMs < 2000L,
+                                    "Stalled UntouchedStoreQueue drain must NOT wait 5s drainTimeoutMillis, took " + uMs + " ms");
+                        } finally {
+                            pendingMap.remove(untouchedKey);
+                        }
+                    } catch (ReflectiveOperationException e) {
+                        throw new RuntimeException(e);
+                    }
                 } finally {
                     AxisWorlds.resetSkyHoldLoadTimeoutNanosForTest();
                     if (syncLoads.get(stalledKey) == stalledFuture) {

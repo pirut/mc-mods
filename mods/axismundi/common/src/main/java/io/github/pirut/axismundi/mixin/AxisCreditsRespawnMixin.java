@@ -13,7 +13,9 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
+import java.util.Set;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.level.Level;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -136,6 +138,18 @@ abstract class AxisCreditsRespawnMixin {
     private void axismundi$respawned(ServerboundClientCommandPacket packet, CallbackInfo ci) {
         if (packet.getAction() == ServerboundClientCommandPacket.Action.PERFORM_RESPAWN && !this.player.wonGame) {
             AxisEndPortals.respawned(this.player);
+        }
+    }
+
+    /**
+     * Detects same-level {@code connection.teleport(...)} redirects fired during {@code PlayerRespawnEvent} while
+     * {@code connection.player} still points at {@code oldPlayer}, so Axis does not override the listener's target.
+     */
+    @Inject(method = "teleport(DDDFFLjava/util/Set;)V", at = @At("HEAD"))
+    private void axismundi$onConnectionTeleport(
+            double x, double y, double z, float yRot, float xRot, Set<RelativeMovement> relative, CallbackInfo ci) {
+        if (this.player != null && AxisWorlds.isAxis(this.player.getServer())) {
+            AxisRespawn.onConnectionTeleported(this.player, x, y, z, relative);
         }
     }
 }

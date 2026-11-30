@@ -12,6 +12,7 @@ import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -98,6 +99,26 @@ abstract class AxisCubicEventsMixin {
             AxisRespawn.setCurrentArrivalEntry(entry);
         }
         return entry;
+    }
+
+    @WrapOperation(
+            method = "arrive",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lio/github/pirut/chunks3/CubicEvents;standOn(Lio/github/pirut/chunks3/ServerCubeWorld;IIIZ)Lnet/minecraft/world/phys/Vec3;",
+                    remap = true),
+            remap = false)
+    private static @Nullable Vec3 axismundi$guardStandOn(
+            ServerCubeWorld cubes,
+            int x,
+            int z,
+            int reach,
+            boolean loadAll,
+            Operation<Vec3> original) {
+        if (!AxisRespawn.isInCubicArrive()) {
+            return original.call(cubes, x, z, reach, loadAll);
+        }
+        return AxisRespawn.runGuardedStandOn(cubes, x, z, reach, loadAll, () -> original.call(cubes, x, z, reach, loadAll));
     }
 
     @WrapOperation(

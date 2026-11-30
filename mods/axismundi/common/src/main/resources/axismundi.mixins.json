@@ -10,6 +10,7 @@
     "AxisCubicEventsMixin",
     "CubicEventsAccessor",
     "AxisServerCubeWorldMixin",
+    "AxisUntouchedStoreQueueMixin",
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
     "AxisServerPlayerMixin",
