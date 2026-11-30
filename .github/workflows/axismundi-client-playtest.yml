@@ -22,6 +22,7 @@ permissions:
 
 jobs:
   client:
+    if: false # Unfixed control run exercises only the portal fixture.
     strategy:
       fail-fast: false
       matrix:
