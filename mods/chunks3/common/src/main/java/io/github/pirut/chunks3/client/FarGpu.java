@@ -805,6 +805,7 @@ final class FarGpu {
         boolean holds(int pick, long setting) { return pick != -1 && this.pick == pick && this.setting == setting; }
 
         void close() {
+            for (Kept kept : draws) kept.close();
             draws.clear();
             count = 0;
             pick = -1;
@@ -817,6 +818,38 @@ final class FarGpu {
         int[] firsts = new int[256], counts = new int[256];
         float[] boxes = new float[256 * 6];
         float[] reaches = new float[256];
+        private IntBuffer starts, sizes;
+        private PointerBuffer offsets;
+        private boolean prepared;
+
+        /** GL 4.1 consumes client-side command arrays. Convert a recording on its first
+         * replay, then submit the same native arrays until the view changes. */
+        void replay() {
+            if (!prepared) {
+                if (sizes == null || sizes.capacity() < draws) {
+                    close();
+                    starts = MemoryUtil.memAllocInt(draws);
+                    sizes = MemoryUtil.memAllocInt(draws);
+                    if (INDEXED) offsets = MemoryUtil.memCallocPointer(draws);
+                }
+                starts.clear().limit(draws);
+                sizes.clear().limit(draws);
+                if (INDEXED) offsets.clear().limit(draws);
+                for (int i = 0; i < draws; i++) {
+                    starts.put(i, firsts[i] * (INDEXED ? 4 : 6));
+                    sizes.put(i, counts[i] * 6);
+                }
+                prepared = true;
+            }
+            if (INDEXED) GL32C.glMultiDrawElementsBaseVertex(GL11C.GL_TRIANGLES, sizes, GL11C.GL_UNSIGNED_INT, offsets, starts);
+            else GL14C.glMultiDrawArrays(GL11C.GL_TRIANGLES, starts, sizes);
+        }
+
+        void close() {
+            MemoryUtil.memFree(starts);
+            MemoryUtil.memFree(sizes);
+            MemoryUtil.memFree(offsets);
+        }
     }
 
     /** Records what is drawn from now until {@link #end}, in place of what the recording held. */
@@ -843,6 +876,7 @@ final class FarGpu {
         draw.arena = arena;
         draw.fade = drawingFade;
         draw.draws = arena.draws;
+        draw.prepared = false;
     }
 
     /**
@@ -860,18 +894,9 @@ final class FarGpu {
         for (int i = 0; i < recording.count; i++) {
             Kept draw = recording.draws.get(i);
             if (draw.fade != drawingFade) fade(draw.fade);
-            Arena arena = draw.arena;
-            arena.clearDraws();
-            if (arena.firsts.length < draw.draws) {
-                arena.firsts = new int[draw.draws];
-                arena.counts = new int[draw.draws];
-                arena.boxes = new float[draw.draws * 6];
-                arena.reaches = new float[draw.draws];
-            }
-            System.arraycopy(draw.firsts, 0, arena.firsts, 0, draw.draws);
-            System.arraycopy(draw.counts, 0, arena.counts, 0, draw.draws);
-            arena.draws = draw.draws;
-            flush();
+            faces(draw.arena);
+            draw.replay();
+            ranges += draw.draws;
         }
         end();
         return true;

@@ -29,6 +29,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.annotation.Nullable;
@@ -197,7 +198,7 @@ public final class FarRenderer {
     /** Stand-ins received, and how many the real column has replaced since. */
     private int previewsReceived, previewsReplaced;
     /** Missing columns in the order to ask for them, from the last plan, and how many of them have been looked at. */
-    private final LongArrayList plan = new LongArrayList();
+    private LongArrayList plan = new LongArrayList();
     private int planned;
     /** The player's horizontal look direction, so columns in view come before those behind. */
     private double lookX, lookZ = 1;
@@ -392,6 +393,7 @@ public final class FarRenderer {
     private final IntArrayList waterVisible = new IntArrayList(), waterSurfaces = new IntArrayList(), waterEdges = new IntArrayList();
     /** The level pass (see {@link LevelPasses}) whose water is drawn; a VR mod's second eye needs its own. */
     private int waterPass = -1;
+    private int decodedFrame = -1, plannedFrame = -1, submittedFrame = -1;
     private int ticks, frame, uploadedFrame = -1, replaced;
     /** The finest level asked for and drawn; coarser while the player is high up or fast (see {@link #finest}). */
     private int finest = Far.MIN_LEVEL;
@@ -545,7 +547,7 @@ public final class FarRenderer {
          * finer column covers (north-west, north-east, south-west, south-east); worked out the first time
          * a zoomed view asks (see {@link FarZoom}).
          */
-        @Nullable private int[] heights;
+        @Nullable private volatile int[] heights;
 
         private int[] heights() {
             if (heights != null) return heights;
@@ -796,6 +798,10 @@ public final class FarRenderer {
     public int settledInViewPercent() { return wantedInView == 0 ? 0 : (int) (100L * settledInView / wantedInView); }
 
     private boolean inView(long key, int bx, int bz) {
+        return inView(key, bx, bz, lookX, lookZ);
+    }
+
+    private static boolean inView(long key, int bx, int bz, double lookX, double lookZ) {
         int width = Far.width(Far.level(key));
         double cx = (Far.x(key) + 0.5) * width - bx, cz = (Far.z(key) + 0.5) * width - bz, length = Math.sqrt(cx * cx + cz * cz);
         return length < width || cx * lookX + cz * lookZ >= 0.5 * length;
@@ -820,7 +826,8 @@ public final class FarRenderer {
 
     /** Reads the columns and stand-ins received, in the order they came, while this tick's share of time lasts. */
     private void decode() {
-        if (decodes.size() == 0) return;
+        if (decodedFrame == frame || decodes.size() == 0) return;
+        decodedFrame = frame;
         long start = System.nanoTime();
         // A quarter of it is the stand-ins' while any wait (see FarDecodeQueue#drain).
         decodes.drain(start, DECODE_NANOS, DECODE_NANOS / 4, System::nanoTime, this::read);
@@ -971,14 +978,39 @@ public final class FarRenderer {
         int bx = player.getBlockX(), bz = player.getBlockZ();
         zoom(player);
         if (patch != null) patch.tick(zoomView != null, player.getEyePosition(), player.getLookAngle(), zoomFovFactor, curvature, FarLod.nearReach());
-        submitDue(bx, bz);
-        if (ticks % PLAN_TICKS == 0 || planNow || zoomPlans.due(ticks)) {
-            planNow = false;
-            zoomPlans.planned(ticks);
+        if (submittedFrame != frame) {
+            submittedFrame = frame;
+            submitDue(bx, bz);
+        }
+        if (ticks % PLAN_TICKS == 0 || zoomPlans.due(ticks)) planNow = true;
+        if (plannedFrame != frame && ((pendingPlan != null && pendingPlan.isDone()) || (planNow && pendingPlan == null))) {
+            plannedFrame = frame;
             long start = System.nanoTime();
-            try { plan(bx, bz, FarLead.at(bx, bz, motion.x * 20.0, motion.z * 20.0)); }
-            finally { Timings.FAR_PLAN.since(start); }
-            evict();
+            try {
+                if (pendingPlan != null) {
+                    PlanSnapshot result = pendingPlan.join();
+                    pendingPlan = null;
+                    // A completed turn may lag the eye briefly. Never reinstate a zoom after leaving
+                    // it, or a plan from before a teleport or a change of drawing distance.
+                    if ((zoomView == null) == (result.view == null) && result.finest == finest
+                            && result.outer == outer && result.hole == Far.hole()
+                            && Math.abs((long) bx - result.bx) < Far.width(Far.MAX_LEVEL)
+                            && Math.abs((long) bz - result.bz) < Far.width(Far.MAX_LEVEL)) {
+                        apply(result);
+                        evict();
+                    } else planNow = true;
+                }
+                if (planNow) {
+                    planNow = false;
+                    zoomPlans.planned(ticks);
+                    var input = new PlanSnapshot(bx, bz, FarLead.at(bx, bz, motion.x * 20, motion.z * 20),
+                            finest, Far.hole(), outer, lookX, lookZ, zoomView, player.getEyePosition(),
+                            player.getYRot(), player.getXRot(), patch == null || zoomView == null ? null : patch.ring(),
+                            columns.clone(), meshedKeys.clone(), walkSplit, zoomSplit, wantedKeys,
+                            previewsOffered && PREVIEWS, previewsAsked.clone(), ticks, new PlanResult());
+                    pendingPlan = CompletableFuture.supplyAsync(input::compute, PLANNER);
+                }
+            } finally { Timings.FAR_PLAN.since(start); }
         }
         request();
     }
@@ -1036,108 +1068,160 @@ public final class FarRenderer {
      */
     private static final boolean ZOOM = !"false".equals(System.getProperty("chunks3.far.zoom"));
 
-    /** The ground the columns held show in the zoomed view's directions, each column and each of its quarters (see {@link FarZoom.Horizon}). */
-    private FarZoom.Horizon horizon(FarZoom view) {
-        long start = System.nanoTime();
-        try { return horizonNow(view); }
-        finally { Timings.FAR_HORIZON.since(start); }
-    }
+    private static final ExecutorService PLANNER = Executors.newSingleThreadExecutor(
+            NamedThreads.numbered("Far planner", Thread.NORM_PRIORITY - 1));
+    private CompletableFuture<PlanSnapshot> pendingPlan;
+    private final LongOpenHashSet meshedKeys = new LongOpenHashSet();
+    private LongOpenHashSet wantedKeys = new LongOpenHashSet();
 
-    private FarZoom.Horizon horizonNow(FarZoom view) {
-        FarZoom.Horizon horizon = view.horizon();
-        for (Column column : columns.values()) {
-            int width = Far.width(column.level), half = width / 2;
-            if (!view.across(column.x0 + half, column.z0 + half, width)) continue;
-            horizon.add(column.x0 + half, column.z0 + half, width, column.lowY(), column.voxel());
-            for (int quarter = 0; quarter < 4; quarter++) {
-                horizon.add(column.x0 + (quarter % 2 + 0.5) * half, column.z0 + (quarter / 2 + 0.5) * half, half,
-                        column.quarter(quarter).lowY(), column.voxel());
-            }
-        }
-        horizon.finish();
-        return horizon;
-    }
+    /** Owned by one worker until completion. Column geometry is immutable after decode.
+     * The worker never reads a column's changing mesh, place, links or draw state. */
+    record PlanSnapshot(int bx, int bz, @Nullable int[] lead, int finest, int hole, int outer,
+            double lookX, double lookZ, @Nullable FarZoom view, Vec3 eye, float yaw, float pitch,
+            @Nullable FarZoom.Ring ring, Long2ObjectOpenHashMap<Column> columns, LongOpenHashSet meshed,
+            LongOpenHashSet walkSplit, LongOpenHashSet oldSplit, LongOpenHashSet oldWanted,
+            boolean previews, Long2IntOpenHashMap asked, int tick, PlanResult out) {
+        PlanSnapshot compute() {
+            LongArrayList missing = new LongArrayList();
+            // The coarsest levels' columns with nothing held, to ask quick stand-ins for.
+            LongArrayList bare = new LongArrayList();
+            LongArrayList bareLater = new LongArrayList();
+            // The two finest levels' columns in view, and those of them not held yet.
+            int[] near = new int[2];
 
-    /** Lists the missing columns, the ones a player would see change most first, and forgets requests no longer wanted. */
-    private void plan(int bx, int bz, @Nullable int[] lead) {
-        LongArrayList missing = new LongArrayList();
-        // The coarsest levels' columns with nothing held, to ask quick stand-ins for.
-        LongArrayList bare = new LongArrayList();
-        LongArrayList bareLater = new LongArrayList();
-        // The two finest levels' columns in view, and those of them not held yet.
-        int[] near = new int[2];
-        boolean previews = previewsOffered && PREVIEWS;
-        // Read once, so the plan and the requests it keeps agree on the columns wanted.
-        int hole = Far.hole(), finest = this.finest, outer = this.outer;
-        int[] counts = new int[5];
-        Far.around(bx, bz, finest, hole, outer, key -> {
-            counts[4]++;
-            int level = Far.level(key), x = Far.x(key), z = Far.z(key);
-            // Noted and answered by the places alone, never reaching the columns themselves.
-            boolean held = places.want(level, x, z, ticks);
-            if (previews && level >= Far.PREVIEW_LEVEL) {
-                // The finer levels' middles are left out: the levels inside them have stand-ins of their own. And the two
-                // finest levels have none: their real columns are the first to come, and the ground round the player is
-                // theirs. On a Mac the other levels' stand-ins, asked for at once, kept it a plain of coarse slabs for
-                // ten seconds where it had stood whole in three, so those wait until it is in.
-                if (!held && level >= BACKDROP_LEVEL) bare.add(key);
-                else if (!held && level > finest + 1 && !Far.refined(level, x, z, bx, bz, finest)) bareLater.add(key);
-                // A stand-in is drawn as any column, and its real column is still to come.
-                else { Column column = held(key); if (column != null && column.preview) missing.add(key); }
-            }
-            if (!Far.refined(level, x, z, bx, bz, finest)) {
-                if (level <= finest + 1 && inView(key, bx, bz)) { near[0]++; if (!held) near[1]++; }
-                boolean meshed = held && places.meshed(level, x, z);
-                counts[0]++;
-                if (meshed) counts[1]++;
-                if (inView(key, bx, bz)) {
-                    counts[2]++;
-                    if (meshed) counts[3]++;
-                }
-            }
-            if (!held) missing.add(key);
-        });
-        // Flying fast, the columns the levels will want a few seconds on too, ordered from where the player is now.
-        if (lead != null) Far.around(lead[0], lead[1], finest, hole, outer, key -> {
-            if (Far.kept(key, bx, bz, finest, hole, outer)) return;
-            counts[4]++;
-            if (!places.want(Far.level(key), Far.x(key), Far.z(key), ticks)) missing.add(key);
-        });
-        // Zoomed, the columns the zoomed view splits its own columns into too (see FarZoom#plan): the spot
-        // the player looks at first, down to its blocks, then the rest of the view as evenly as
-        // FarZoom.MAX_COLUMNS lets it, each column after the one it splits.
-        LongOpenHashSet zoomed = new LongOpenHashSet();
-        LongArrayList zoomMissing = new LongArrayList(), zoomBare = new LongArrayList();
-        FarZoom view = zoomView, zoom = view;
-        LongOpenHashSet split = new LongOpenHashSet();
-        if (view != null) {
-            FarZoom.Horizon horizon = horizon(view);
-            var player = Minecraft.getInstance().player;
-            float yaw = player == null ? 0 : player.getYRot(), pitch = player == null ? 0 : player.getXRot();
-            var eye = player == null ? new net.minecraft.world.phys.Vec3(view.x, view.y, view.z) : player.getEyePosition();
-            LongArrayList seen = view.plan(horizon, eye.x, eye.y, eye.z, yaw, pitch, Far.column(bx, Far.MAX_LEVEL), Far.column(bz, Far.MAX_LEVEL), outer, this::held,
-                    key -> Far.kept(key, bx, bz, finest, hole, outer), FarZoom.MAX_COLUMNS, split, patch == null ? null : patch.ring());
-            for (int i = 0; i < seen.size(); i++) {
-                long key = seen.getLong(i);
-                zoomed.add(key);
+            int[] counts = out.counts;
+            Far.around(bx, bz, finest, hole, outer, key -> {
                 counts[4]++;
-                if (!places.want(Far.level(key), Far.x(key), Far.z(key), ticks)) {
-                    zoomMissing.add(key);
-                    if (previews && Far.level(key) >= Far.PREVIEW_LEVEL) zoomBare.add(key);
-                } else {
+                int level = Far.level(key), x = Far.x(key), z = Far.z(key);
+                boolean held = want(key);
+                if (previews && level >= Far.PREVIEW_LEVEL) {
+                    // The finer levels' middles are left out: the levels inside them have stand-ins of their own. And the two
+                    // finest levels have none: their real columns are the first to come, and the ground round the player is
+                    // theirs. On a Mac the other levels' stand-ins, asked for at once, kept it a plain of coarse slabs for
+                    // ten seconds where it had stood whole in three, so those wait until it is in.
+                    if (!held && level >= BACKDROP_LEVEL) bare.add(key);
+                    else if (!held && level > finest + 1 && !Far.refined(level, x, z, bx, bz, finest)) bareLater.add(key);
                     // A stand-in is drawn as any column, and its real column is still to come.
-                    Column column = held(key);
-                    if (column != null && column.preview) zoomMissing.add(key);
+                    else { Column column = columns.get(key); if (column != null && column.preview) missing.add(key); }
+                }
+                if (!Far.refined(level, x, z, bx, bz, finest)) {
+                    if (level <= finest + 1 && inView(key, bx, bz, lookX, lookZ)) { near[0]++; if (!held) near[1]++; }
+                    boolean meshed = held && this.meshed.contains(key);
+                    counts[0]++;
+                    if (meshed) counts[1]++;
+                    if (inView(key, bx, bz, lookX, lookZ)) {
+                        counts[2]++;
+                        if (meshed) counts[3]++;
+                    }
+                }
+                if (!held) missing.add(key);
+            });
+            // Flying fast, the columns the levels will want a few seconds on too, ordered from where the player is now.
+            if (lead != null) Far.around(lead[0], lead[1], finest, hole, outer, key -> {
+                if (Far.kept(key, bx, bz, finest, hole, outer)) return;
+                counts[4]++;
+                if (!want(key)) missing.add(key);
+            });
+            // Zoomed, the columns the zoomed view splits its own columns into too (see FarZoom#plan): the spot
+            // the player looks at first, down to its blocks, then the rest of the view as evenly as
+            // FarZoom.MAX_COLUMNS lets it, each column after the one it splits.
+            LongOpenHashSet zoomed = out.zoomed;
+            LongArrayList zoomMissing = new LongArrayList(), zoomBare = new LongArrayList();
+
+            LongOpenHashSet split = out.split;
+            if (view != null) {
+                long start = System.nanoTime();
+                FarZoom.Horizon horizon = horizon();
+                Timings.FAR_HORIZON.since(start); // Worker time.
+                LongArrayList seen = view.plan(horizon, eye.x, eye.y, eye.z, yaw, pitch, Far.column(bx, Far.MAX_LEVEL), Far.column(bz, Far.MAX_LEVEL), outer, (level, x, z) -> columns.get(Far.key(level, x, z)),
+                        key -> Far.kept(key, bx, bz, finest, hole, outer), FarZoom.MAX_COLUMNS, split, ring);
+                for (int i = 0; i < seen.size(); i++) {
+                    long key = seen.getLong(i);
+                    zoomed.add(key);
+                    counts[4]++;
+                    if (!want(key)) {
+                        zoomMissing.add(key);
+                        if (previews && Far.level(key) >= Far.PREVIEW_LEVEL) zoomBare.add(key);
+                    } else {
+                        // A stand-in is drawn as any column, and its real column is still to come.
+                        Column column = columns.get(key);
+                        if (column != null && column.preview) zoomMissing.add(key);
+                    }
+                }
+
+            }
+
+            FarRequests.order(out.plan, zoomMissing, missing, key -> priority(key, bx, bz, lookX, lookZ, finest, this::childrenReady));
+            if (previews) {
+                orderPreviews(zoomBare);
+                orderPreviews(bare);
+                if (near[1] * 8 <= near[0]) orderPreviews(bareLater);
+            }
+            out.splitChanged = !split.equals(oldSplit);
+            for (long key : oldWanted) if (!out.wanted.contains(key)) out.departed.add(key);
+            return this;
+        }
+
+        private boolean want(long key) {
+            out.wanted.add(key);
+            return columns.containsKey(key);
+        }
+
+        private boolean childrenReady(int level, int x, int z, int bx, int bz) {
+            for (int dz = 0; dz < 2; dz++) for (int dx = 0; dx < 2; dx++) {
+                int child = level - 1, cx = 2 * x + dx, cz = 2 * z + dz;
+                long key = Far.key(child, cx, cz);
+                if (!meshed.contains(key) && (!(Far.refined(child, cx, cz, bx, bz, finest) || walkSplit.contains(key))
+                        || !childrenReady(child, cx, cz, bx, bz))) return false;
+            }
+            return true;
+        }
+
+        private void orderPreviews(LongArrayList keys) {
+            keys.removeIf((long key) -> asked.containsKey(key) && tick - asked.get(key) <= RETRY_TICKS);
+            Long2LongOpenHashMap rank = new Long2LongOpenHashMap(keys.size());
+            for (long key : keys) rank.put(key, standInOrder(key, bx, bz, lookX, lookZ, finest));
+            keys.unstableSort((a, b) -> Long.compare(rank.get(a), rank.get(b)));
+            out.previews.addAll(keys);
+        }
+
+        private FarZoom.Horizon horizon() {
+            FarZoom.Horizon horizon = view.horizon();
+            for (Column column : columns.values()) {
+                int width = Far.width(column.level), half = width / 2;
+                if (!view.across(column.x0 + half, column.z0 + half, width)) continue;
+                horizon.add(column.x0 + half, column.z0 + half, width, column.lowY(), column.voxel());
+                for (int quarter = 0; quarter < 4; quarter++) {
+                    horizon.add(column.x0 + (quarter % 2 + 0.5) * half, column.z0 + (quarter / 2 + 0.5) * half, half,
+                            column.quarter(quarter).lowY(), column.voxel());
                 }
             }
-            zoomSeen = seen.size();
+            horizon.finish();
+            return horizon;
         }
+    }
+
+    static final class PlanResult {
+        final int[] counts = new int[5];
+        final LongArrayList plan = new LongArrayList(), previews = new LongArrayList(), departed = new LongArrayList();
+        final LongOpenHashSet wanted = new LongOpenHashSet(), zoomed = new LongOpenHashSet(), split = new LongOpenHashSet();
+        boolean splitChanged;
+    }
+
+    private void apply(PlanSnapshot input) {
+        PlanResult out = input.out;
+        int bx = input.bx, bz = input.bz, hole = input.hole;
+        int[] lead = input.lead, counts = out.counts;
+        LongOpenHashSet zoomed = out.zoomed;
+        for (long key : out.departed) places.want(Far.level(key), Far.x(key), Far.z(key), ticks);
+        wantedKeys = out.wanted;
         // The walk splits just the columns the plan asked for the children of, and walks again when they change.
-        if (!split.equals(zoomSplit)) {
-            zoomSplit = split;
+        if (out.splitChanged || input.oldSplit != zoomSplit) {
+            zoomSplit = out.split;
             zoomVersion++;
         }
-        this.zoom = zoom;
+        this.zoom = input.view;
+        zoomSeen = zoomed.size();
         zoomWanted = zoomed.size();
         wanted = counts[0];
         planSize = counts[4];
@@ -1152,14 +1236,9 @@ public final class FarRenderer {
                 ticks - entry.getIntValue() > RETRY_TICKS, decodes.waitingReal(entry.getLongKey())));
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
         // everything else it sharpened only once the whole far view had loaded.
-        FarRequests.order(plan, zoomMissing, missing, key -> priority(key, bx, bz));
+        plan = out.plan;
         planned = 0;
-        if (previews) {
-            askPreviews(zoomBare, bx, bz);
-            askPreviews(bare, bx, bz);
-            // All but an eighth, so the few always missing at the edge while flying do not keep the rest waiting.
-            if (near[1] * 8 <= near[0]) askPreviews(bareLater, bx, bz);
-        }
+        askPreviews(out.previews);
     }
 
     /**
@@ -1175,14 +1254,11 @@ public final class FarRenderer {
      * level and in view first, nearest first, then the middles in view, which stand in for the finer
      * levels until those come; then the same behind.
      */
-    private void askPreviews(LongArrayList bare, int bx, int bz) {
+    private void askPreviews(LongArrayList bare) {
         previewsAsked.long2IntEntrySet().removeIf(entry -> ticks - entry.getIntValue() > RETRY_TICKS);
         LongArrayList ask = new LongArrayList();
-        for (int i = 0; i < bare.size(); i++) if (!previewsAsked.containsKey(bare.getLong(i)) && !decodes.contains(bare.getLong(i))) ask.add(bare.getLong(i));
+        for (int i = 0; i < bare.size(); i++) if (!columns.containsKey(bare.getLong(i)) && !previewsAsked.containsKey(bare.getLong(i)) && !decodes.contains(bare.getLong(i))) ask.add(bare.getLong(i));
         if (ask.isEmpty()) return;
-        Long2LongOpenHashMap order = new Long2LongOpenHashMap(ask.size());
-        for (int i = 0; i < ask.size(); i++) order.put(ask.getLong(i), standInOrder(ask.getLong(i), bx, bz));
-        ask.unstableSort((a, b) -> Long.compare(order.get(a), order.get(b)));
         for (int from = 0; from < ask.size(); from += CubePayloads.FarPreviewRequest.MAX_KEYS) {
             long[] keys = ask.subList(from, Math.min(ask.size(), from + CubePayloads.FarPreviewRequest.MAX_KEYS)).toLongArray();
             for (long key : keys) previewsAsked.put(key, ticks);
@@ -1200,11 +1276,15 @@ public final class FarRenderer {
      * stand-ins for it. The finer levels' middles last.
      */
     private long standInOrder(long key, int bx, int bz) {
+        return standInOrder(key, bx, bz, lookX, lookZ, finest);
+    }
+
+    private static long standInOrder(long key, int bx, int bz, double lookX, double lookZ, int finest) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
         int tier = level >= BACKDROP_LEVEL ? 0 : Far.refined(level, Far.x(key), Far.z(key), bx, bz, finest) ? 2 : 1;
-        return (inView(key, bx, bz) ? 0 : 4L << 40) + ((long) tier << 40) + ((long) (Far.MAX_LEVEL - level) << 32) + Math.min(Math.max(dx, dz), (1L << 32) - 1);
+        return (inView(key, bx, bz, lookX, lookZ) ? 0 : 4L << 40) + ((long) tier << 40) + ((long) (Far.MAX_LEVEL - level) << 32) + Math.min(Math.max(dx, dz), (1L << 32) - 1);
     }
 
     /** Whether columns never meshed go ahead of remeshes, in their own order; {@code -Dchunks3.far.firstMeshOrder=false} for comparing. */
@@ -1251,6 +1331,12 @@ public final class FarRenderer {
      * for them close up after every move. Columns out of view, and the two coarsest levels, wait.
      */
     private long priority(long key, int bx, int bz) {
+        return priority(key, bx, bz, lookX, lookZ, finest, this::childrenReady);
+    }
+
+    private interface Children { boolean at(int level, int x, int z, int bx, int bz); }
+
+    private static long priority(long key, int bx, int bz, double lookX, double lookZ, int finest, Children ready) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
@@ -1269,7 +1355,7 @@ public final class FarRenderer {
         if (!Far.refined(level, x, z, bx, bz, finest)) return order;
         int rings = Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level)));
         if (rings >= Far.hole(level) - 1) return order;
-        return level <= STAND_IN_LEVELS && !childrenReady(level, x, z, bx, bz) ? order : order + (1L << 32);
+        return level <= STAND_IN_LEVELS && !ready.at(level, x, z, bx, bz) ? order : order + (1L << 32);
     }
 
     /**
@@ -1332,12 +1418,13 @@ public final class FarRenderer {
         // every column for the unwanted ones, each reached on the heap, twice a second even standing still.
         if (excess <= 0 && (replay || ticks - oldestUnwanted <= KEEP_TICKS)) return;
         List<Column> old = new ArrayList<>();
-        for (Column column : columns.values()) if (places.lastWanted(column) != ticks) old.add(column);
+        for (Column column : columns.values()) if (!wantedKeys.contains(column.key)) old.add(column);
         old.sort(Comparator.comparingInt(places::lastWanted));
         int gone = 0;
         for (Column column : old) {
             if (excess <= 0 && (replay || ticks - places.lastWanted(column) <= KEEP_TICKS)) break;
             columns.remove(column.key);
+            meshedKeys.remove(column.key);
             places.remove(column);
             unlink(column);
             // A masked neighbour now sees this evicted side as absent: neighbour at() reads air,
@@ -1725,7 +1812,7 @@ public final class FarRenderer {
     private void upload(FarGpu gpu, boolean all) {
         long begin = System.nanoTime();
         // Every result taken counts against the time, thrown away and empty ones too (see FarUploadBudget).
-        FarUploadBudget budget = all ? null : new FarUploadBudget(begin, Math.max(UPLOAD_NANOS, pace.smoothed() / 8),
+        FarUploadBudget budget = all ? null : new FarUploadBudget(begin, UPLOAD_NANOS,
                 FarFramePace.uploadBytes(UPLOAD_BYTES, pace.smoothed()));
         FarUploadBudget.drain(built, budget, System::nanoTime, this::uploadSize, result -> take(gpu, result));
     }
@@ -1756,6 +1843,7 @@ public final class FarRenderer {
             boolean ask = QUIET_MESHES && walked && !listed && (PARTIAL_WALKS || !walkBehind) && first;
             int before = ask ? walkPath(column) : 0;
             column.meshed = true;
+            meshedKeys.add(column.key);
             places.meshed(column);
             // Meshed again it changes nothing the walk sees: whether it is meshed is all the walk reads of its mesh.
             if (!listed && (PARTIAL_WALKS || !walkBehind) && (ask ? changesWalk(column, before) : !QUIET_MESHES || !walked)) {

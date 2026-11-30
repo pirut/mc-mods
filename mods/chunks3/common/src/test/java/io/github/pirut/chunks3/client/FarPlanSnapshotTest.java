@@ -1,0 +1,33 @@
+package io.github.pirut.chunks3.client;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import io.github.pirut.chunks3.far.Far;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import net.minecraft.world.phys.Vec3;
+import org.junit.jupiter.api.Test;
+
+class FarPlanSnapshotTest {
+    @Test void movingPlanKeepsTheUnionOfCurrentAndLeadAndAgesOnlyDepartures() {
+        int bx = -17, bz = 65, finest = 5, hole = 3, outer = 6;
+        int[] lead = {8192, 512};
+        LongOpenHashSet expected = new LongOpenHashSet();
+        Far.around(bx, bz, finest, hole, outer, expected::add);
+        Far.around(lead[0], lead[1], finest, hole, outer, expected::add);
+        long retained = expected.iterator().nextLong();
+        long departed = Far.key(finest, 9000, 9000);
+        LongOpenHashSet previous = new LongOpenHashSet(new long[]{retained, departed});
+        var work = new FarRenderer.PlanSnapshot(bx, bz, lead, finest, hole, outer, 0, 1, null,
+                Vec3.ZERO, 0, 0, null, new Long2ObjectOpenHashMap<>(), new LongOpenHashSet(),
+                new LongOpenHashSet(), new LongOpenHashSet(), previous, false, new Long2IntOpenHashMap<>(),
+                20, new FarRenderer.PlanResult());
+        var result = work.compute().out();
+        assertEquals(expected, result.wanted);
+        assertEquals(expected, new LongOpenHashSet(result.plan));
+        assertEquals(expected.size(), result.plan.size());
+        assertArrayEquals(new long[]{departed}, result.departed.toLongArray());
+        assertTrue(previous.contains(retained));
+    }
+}
