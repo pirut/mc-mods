@@ -39,7 +39,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.zoomPlanTicks` | 4 | While a zoomed view turns or moves, ticks between its plans (1 to 10); zooming in still plans at the next tick | `FarRenderer` |
 | `chunks3.far.zoomSettleMs` | 8000 | Milliseconds after a zoom begins, ends or changes how far it zooms that the frame rate target (`targetFrameRate`) does not step the far sharpness, so the columns a zoom asks for don't blur the far view for minutes. Turning or moving while zoomed does not hold it. 0 never holds it | `FarRenderer`, `FarGovernor` |
 | `chunks3.far.zoomHoldMaxMs` | 30000 | The longest one such hold lasts however often the zoom changes, in milliseconds | `FarGovernor` |
-| `chunks3.far.inFlight` | 192 | Far columns a client asks for before earlier ones arrive | `FarRenderer` |
+| `chunks3.far.inFlight` | 192 | Maximum outstanding real-column requests, and separately the maximum outstanding stand-in requests | `FarRenderer` |
 | `chunks3.far.visibility` | edge of the far view | Haze distance in meters, as a real-world visibility | `FarRenderer` |
 | `chunks3.far.fade` | on | `false` makes far levels meet at a seam instead of fading into each other | `FarRenderer` |
 | `chunks3.far.zoom` | on | `false` keeps the far levels round the player alone, as before, instead of also sharpening the far terrain a zoomed view (spyglass, zoom mod) looks at | `FarRenderer` |

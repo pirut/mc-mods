@@ -21,7 +21,7 @@ class FarPlanSnapshotTest {
         LongOpenHashSet previous = new LongOpenHashSet(new long[]{retained, departed});
         var work = new FarRenderer.PlanSnapshot(bx, bz, lead, finest, hole, outer, 0, 1, null,
                 Vec3.ZERO, 0, 0, null, new Long2ObjectOpenHashMap<>(), new LongOpenHashSet(),
-                new LongOpenHashSet(), new LongOpenHashSet(), previous, false, new Long2IntOpenHashMap<>(),
+                new LongOpenHashSet(), new LongOpenHashSet(), previous, false, new Long2IntOpenHashMap(),
                 20, new FarRenderer.PlanResult());
         var result = work.compute().out();
         assertEquals(expected, result.wanted);
@@ -29,5 +29,25 @@ class FarPlanSnapshotTest {
         assertEquals(expected.size(), result.plan.size());
         assertArrayEquals(new long[]{departed}, result.departed.toLongArray());
         assertTrue(previous.contains(retained));
+    }
+
+    @Test void batchedChangesMatchTheLatestHeldAndMeshedState() {
+        var columns = new Long2ObjectOpenHashMap<String>();
+        var meshed = new LongOpenHashSet();
+        var first = new FarPlanColumns<String>();
+        first.set(1, "stand-in", true);
+        first.set(2, "old", true);
+        first.apply(columns, meshed);
+        var next = new FarPlanColumns<String>();
+        next.set(1, "real", false);
+        next.set(1, "real", true);
+        next.set(2, null, false);
+        next.set(3, "pending", false);
+        assertEquals("stand-in", columns.get(1L));
+        next.apply(columns, meshed);
+        assertEquals("real", columns.get(1L));
+        assertFalse(columns.containsKey(2L));
+        assertEquals("pending", columns.get(3L));
+        assertEquals(new LongOpenHashSet(new long[]{1}), meshed);
     }
 }
