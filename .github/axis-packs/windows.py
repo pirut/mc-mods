@@ -60,7 +60,7 @@ def prism_profile():
 
 
 def check_title(proc):
-    # A live TitleScreen and its language/accessibility buttons prove client initialization.
+    # A live TitleScreen after texture atlas creation distinguishes startup from FML discovery.
     for _ in range(100):
         if proc.poll() is not None:
             raise RuntimeError(f"ForgeWrapper client exited with {proc.returncode}")
@@ -75,6 +75,40 @@ def check_title(proc):
             proc.wait()
             return
     raise TimeoutError("ForgeWrapper never reached its title screen")
+
+
+def exercise_processor_cache(command):
+    """Isolate a damaged processor output in this runner's disposable install."""
+    patched, = (INSTALL / "libraries/net/neoforged/neoforge").glob("*/*-client.jar")
+    original_size = patched.stat().st_size
+    for attempt in ("damaged", "regenerated"):
+        evidence = WORK / "cache-test" / attempt
+        evidence.mkdir(parents=True)
+        if attempt == "damaged":
+            # Drop the ZIP central directory, as in an interrupted file copy.
+            with patched.open("r+b") as f:
+                f.truncate(original_size - 256)
+        else:
+            patched.rename(patched.with_suffix(".damaged"))
+        with (evidence / "console.log").open("w") as out:
+            proc = subprocess.Popen(command, cwd=GAME, stdout=out, stderr=subprocess.STDOUT)
+            try:
+                if attempt == "damaged":
+                    if proc.wait(timeout=180) == 0:
+                        raise RuntimeError("ForgeWrapper accepted the damaged installation")
+                else:
+                    check_title(proc)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                shutil.copytree(GAME / "logs", evidence / "logs", dirs_exist_ok=True)
+        if attempt == "damaged":
+            output = (evidence / "console.log").read_text(errors="replace")
+            for symptom in ("Cache Hit!", "Actual version: '[MISSING]'", "NoClassDefFoundError: net/minecraft/client/gui/screens/LoadingOverlay"):
+                if symptom not in output:
+                    raise RuntimeError(f"Damaged-cache control did not reproduce {symptom}")
+        print(f"Processor cache experiment: {attempt} outcome confirmed", flush=True)
 
 
 def main(label):
@@ -141,6 +175,9 @@ def main(label):
                 for path in sorted((INSTALL / "libraries").rglob("*.jar")):
                     if path.name.endswith(("-client.jar", "-srg.jar", "-extra.jar")):
                         print(path.name, path.stat().st_size, hashlib.sha1(path.read_bytes()).hexdigest())
+    if label == "original-b944312":
+        shutil.copytree(GAME / "logs", WORK / "cache-test/clean/logs")
+        exercise_processor_cache([cmd[0], "@" + str(argfile)])
     if not diagnostic:
         if "AXIS PACK PASS stepped out" not in console.read_text(errors="replace"):
             raise RuntimeError("Driver did not complete")

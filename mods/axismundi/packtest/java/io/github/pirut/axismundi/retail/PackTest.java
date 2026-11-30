@@ -27,6 +27,7 @@ public final class PackTest {
     private enum Stage { TITLE, SPAWN, MENU, BUILD, ENTER, EXIT }
     private Stage stage = Stage.TITLE;
     private int menuFrames;
+    private int ticks;
     private volatile BlockPos entry;
     private CompletableFuture<Void> built;
     private double exitZ;
@@ -37,6 +38,9 @@ public final class PackTest {
 
     public void tick(Minecraft mc) {
         var player = mc.player;
+        if (++ticks % 200 == 0 && player != null) {
+            System.out.println("AXIS " + stage + " at " + player.position() + ", entry " + entry);
+        }
         switch (stage) {
             case TITLE -> {
                 if (!(mc.screen instanceof TitleScreen) || mc.getOverlay() != null) return;
@@ -80,9 +84,19 @@ public final class PackTest {
                 stage = Stage.ENTER;
             }
             case ENTER -> {
-                if (player.getY() >= -272) return;
+                if (player.getY() >= -272) {
+                    // The vanilla shaft can take several ticks to prepare its remote cubes.
+                    // Walk into the field and wait there. Walking out cancels travel.
+                    if (mc.level.getBlockState(player.blockPosition()).is(net.minecraft.world.level.block.Blocks.NETHER_PORTAL)) {
+                        mc.options.keyUp.setDown(false);
+                    }
+                    return;
+                }
                 require(AxisWorlds.isAxisWorld(mc.level) && mc.level.noCollision(player, player.getBoundingBox()), "blocked exit");
+                System.out.println("AXIS clear portal arrival " + player.position());
                 exitZ = player.getZ();
+                player.setYRot(0);
+                mc.options.keyUp.setDown(true);
                 stage = Stage.EXIT;
             }
             case EXIT -> {

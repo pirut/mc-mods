@@ -92,6 +92,7 @@ jobs:
         with:
           name: windows-${{ matrix.pack }}
           path: |
+            ${{ runner.temp }}/axis/cache-test/
             ${{ runner.temp }}/axis/launch.args
             ${{ runner.temp }}/axis/locator.log
             ${{ runner.temp }}/axis/console.log
