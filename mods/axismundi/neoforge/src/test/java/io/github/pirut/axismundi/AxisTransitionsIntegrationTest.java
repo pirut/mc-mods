@@ -346,6 +346,22 @@ class AxisTransitionsIntegrationTest {
             int nativeY = y - band.offsetY() + dy;
             assertTrue(snap.sectionForNativeY(nativeY >> 4).states().get(x & 15, nativeY & 15, z & 15).isAir());
         }
+        boolean walkable = false;
+        for (Direction direction : Direction.Plane.HORIZONTAL) {
+            int sideX = x + direction.getStepX(), sideZ = z + direction.getStepZ();
+            var floor = gen.generate(sideX >> 4, (y - 1) >> 4, sideZ >> 4)
+                    .getBlockState(sideX & 15, (y - 1) & 15, sideZ & 15);
+            if (!floor.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP)
+                    || !floor.getFluidState().isEmpty() || floor.is(Blocks.MAGMA_BLOCK)) continue;
+            var feet = gen.generate(sideX >> 4, y >> 4, sideZ >> 4);
+            var head = (y & 15) == 15 ? gen.generate(sideX >> 4, (y + 1) >> 4, sideZ >> 4) : feet;
+            if (feet.getBlockState(sideX & 15, y & 15, sideZ & 15).isAir()
+                    && head.getBlockState(sideX & 15, (y + 1) & 15, sideZ & 15).isAir()) {
+                walkable = true;
+                break;
+            }
+        }
+        assertTrue(walkable, "No two-block-high exit beside the vine at " + new BlockPos(x, y, z));
         return y;
     }
 
@@ -367,7 +383,7 @@ class AxisTransitionsIntegrationTest {
             assertNotNull(gen, "AxisGenerator must be attached to axismundi:world");
             assertZeroFullPromotions(server, "after fresh boot");
 
-            // 1. Exact seam substitutions & S1 strict continuous-mouth vent probe (vanilla plugged seams -> mineable approaches).
+            // 1. Closed candidates retain their mineable caps and the surrounding vanilla terrain.
             BlockPos ventSliceAnchor = verifyVentsAndSeamSubstitutions(server, gen, srcNether, srcOverworld);
 
             // 2. S10: Bidirectional mineable/traversable crossings between real usable positions in source layers.

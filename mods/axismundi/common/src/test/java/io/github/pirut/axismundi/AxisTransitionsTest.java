@@ -405,7 +405,7 @@ class AxisTransitionsTest {
         int radius = AxisTransitions.MAX_VENT_EXTENT;
 
         // Generate the actual top Nether seam sections (cubeY = -18) around the vent and run the exact
-        // same decorateOpenVentNetherMouth hook that AxisGenerator.generateFromSource invokes.
+        // same decorateVentMouth hook that AxisGenerator.generateFromSource invokes.
         java.util.Map<Long, LevelChunkSection> netherSeamSections = new java.util.HashMap<>();
         int minCx = Math.floorDiv(vx - radius, 16);
         int maxCx = Math.floorDiv(vx + radius, 16);

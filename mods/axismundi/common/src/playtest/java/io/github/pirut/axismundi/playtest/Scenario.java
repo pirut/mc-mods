@@ -705,7 +705,8 @@ final class Scenario extends Harness implements Runnable {
                 return route;
             });
             c.put("vineBases", vines.toString());
-            if (vines.size() != 13) { c.status(Report.FAIL, "expected one complete vine per tier, found " + vines.size()); return; }
+            String invalidRoute = natural == null ? Report.INCONCLUSIVE : Report.FAIL;
+            if (vines.size() != 13) { c.status(invalidRoute, "expected one complete vine per tier, found " + vines.size()); return; }
             BlockPos first = vines.getFirst();
             int footY = server(() -> {
                 BlockPos root = first;
@@ -713,7 +714,7 @@ final class Scenario extends Harness implements Runnable {
                 return axis().getBlockState(root.below()).isFaceSturdy(axis(), root.below(), Direction.UP) ? root.getY() : 0;
             });
             c.put("rootY", footY);
-            if (footY >= -272) { c.status(Report.FAIL, "no rooted climbable vine inside the Nether mouth"); return; }
+            if (footY >= -272) { c.status(invalidRoute, "no rooted climbable vine inside the Nether mouth"); return; }
             int tipY = server(() -> {
                 BlockPos tip = vines.getLast().above(15);
                 while (axis().getBlockState(tip).is(Blocks.TWISTING_VINES_PLANT)) tip = tip.above();

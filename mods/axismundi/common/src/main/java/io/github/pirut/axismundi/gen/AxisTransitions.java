@@ -5,8 +5,8 @@ import io.github.pirut.axismundi.AxisWorlds;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.BiFunction;
@@ -56,8 +56,8 @@ public final class AxisTransitions {
     /** Maximum horizontal reach (stepped landings + radius + rim) of a vent from its anchor. */
     public static final int MAX_VENT_EXTENT = 9;
 
-    /** Exact multi-block mouth footprint (5-block '+' cross matching chimney radius squared 1.32). */
-    public static final int[][] VENT_MOUTH_OFFSETS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    /** The vine and its four exposed faces, checked for fluid and a walkable landing. */
+    private static final int[][] VENT_MOUTH_OFFSETS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     /** Vertical height between stepped vent landings (16 + 3 landing headroom = 19 <= 23 safe fall). */
     public static final int VENT_TIER_HEIGHT = 16;
     /** Vertical headroom of each horizontal offset landing connecting adjacent chimneys. */
@@ -341,8 +341,7 @@ public final class AxisTransitions {
     }
 
     private static int tierVineMinY(int tier) {
-        // Tier 0 starts right at Y = -272, continuing seamlessly from the twisting vine rooted on the
-        // actual solid Nether floor in cubeY = -18 (decorateOpenVentNetherMouth, N2).
+        // Tier 0 continues the source-band vine rooted on the Nether floor.
         return AxisBands.LOWER_TRANSITION_MIN_Y + tier * VENT_TIER_HEIGHT;
     }
 
@@ -369,7 +368,7 @@ public final class AxisTransitions {
 
     private static int tierVineMaxY(int tier) {
         // Tiers 0..11 rise into the next landing (feet + head) with air at inTierY=2 above the tip;
-        // top tier 12 rises flush to -65 directly beneath the verified open Overworld mouth at -64.
+        // tier 12 continues through the copied Overworld floor to the verified cave landing.
         return tier >= VENT_TIER_COUNT - 1
                 ? AxisBands.LOWER_TRANSITION_MAX_Y
                 : AxisBands.LOWER_TRANSITION_MIN_Y + (tier + 1) * VENT_TIER_HEIGHT + 1;
