@@ -279,6 +279,31 @@ final class StructureLevel implements WorldGenLevel {
 
     // Blocks -------------------------------------------------------------------------------------
 
+    // A journal of block writes, so a caller can take back everything one piece wrote (see FarStructures).
+
+    @Nullable private Long2ObjectOpenHashMap<BlockState> journal;
+    private static final BlockState UNWRITTEN = null;
+
+    /** Starts noting every block written from now, with what stood there before, until {@link #rollBack} or {@link #endJournal}. */
+    void beginJournal() { journal = new Long2ObjectOpenHashMap<>(); }
+
+    private void note(long key) {
+        if (journal != null && !journal.containsKey(key)) journal.put(key, blocks.get(key));
+    }
+
+    /** Takes back every block written since {@link #beginJournal}, as if none had been. */
+    void rollBack() {
+        if (journal == null) return;
+        for (var entry : journal.long2ObjectEntrySet()) {
+            if (entry.getValue() == UNWRITTEN) blocks.remove(entry.getLongKey());
+            else blocks.put(entry.getLongKey(), entry.getValue());
+        }
+        journal = null;
+    }
+
+    /** Keeps what was written since {@link #beginJournal}. */
+    void endJournal() { journal = null; }
+
     /** Exact real-Y placement bounds, kept separate from outward 16-block section allocation. */
     private boolean inPlacementBounds(int realY) {
         return realY >= lowest && realY <= CubeWorld.MAX_Y;
@@ -293,6 +318,7 @@ final class StructureLevel implements WorldGenLevel {
     /** Writes a plain block (no block entity) at a real position. */
     void putReal(int x, int y, int z, BlockState state) {
         if (!inPlacementBounds(y)) return;
+        note(key(x, y, z));
         blocks.put(key(x, y, z), state);
     }
 
@@ -324,6 +350,7 @@ final class StructureLevel implements WorldGenLevel {
         long key = key(r);
         BlockState old = blocks.get(key);
         if (old == null) old = terrain.block(r.getX(), r.getY(), r.getZ());
+        note(key);
         blocks.put(key, state);
         if (old.hasBlockEntity() && !state.is(old.getBlock())) blockEntities.remove(key);
         if (state.hasBlockEntity()) {

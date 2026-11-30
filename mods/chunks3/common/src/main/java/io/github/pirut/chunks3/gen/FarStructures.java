@@ -250,7 +250,10 @@ public final class FarStructures {
             } catch (RuntimeException failure) {
                 // A layout that failed is discarded, never kept as laid out, and not tried again this session.
                 made = null;
-                if (FAILED.incrementAndGet() <= 5) Cubic.LOGGER.warn("Could not lay out a structure at chunk {} for far terrain", job.chunk, failure);
+                // Expected for structures every piece of which needs the live world (monuments spawn their guardians,
+                // ocean ruins fill their chests): counted, and only logged when debugging.
+                FAILED.incrementAndGet();
+                Cubic.LOGGER.debug("Far terrain left out the structure at chunk {} ({})", job.chunk, String.valueOf(failure));
             }
             if (closed) return;
             synchronized (lock) {
@@ -315,37 +318,23 @@ public final class FarStructures {
 
     /**
      * Places a start's pieces on the far ground, chunk by chunk as worldgen does (each chunk's decoration seed with the
-     * structure's registered index), and keeps each block column's top. A piece that fails is left out; a start none
-     * of whose pieces place fails as a whole.
+     * structure's registered index), and keeps each block column's top. A piece that needs the live world is left out
+     * whole: a first placing on a level thrown away finds those pieces, and the second places only the rest. Null when
+     * nothing is left to show (an ocean monument, whose every piece spawns its guardians).
      */
     @Nullable private Tops place(StructureStart start, ChunkPos chunk) {
         BoundingBox box = start.getBoundingBox();
-        StructureLevel world = StructureLevel.detached(registries, flags, biomeRegistry, new Flat(), minY, height, seaLevel,
-                new BlockPos(chunk.getMinBlockX(), (box.minY() + box.maxY()) >> 1, chunk.getMinBlockZ()), minY, seed, RandomSource.create(seed ^ chunk.toLong()));
-        StructureManager structures = worldOptions == null ? null : new StructureManager(world, worldOptions, null);
         List<StructurePiece> pieces = start.getPieces();
         if (pieces.isEmpty()) return null;
-        BoundingBox first = pieces.get(0).getBoundingBox();
-        BlockPos middle = first.getCenter(), pivot = new BlockPos(middle.getX(), first.minY(), middle.getZ());
-        int index = decorationIndex.getOrDefault(start.getStructure(), 0);
-        WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
         java.util.Set<StructurePiece> left = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
-        for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
-            long decoration = random.setDecorationSeed(seed, cx << 4, cz << 4);
-            random.setFeatureSeed(decoration, index, GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal());
-            BoundingBox chunkBox = new BoundingBox(cx << 4, minY, cz << 4, (cx << 4) + 15, minY + height - 1, (cz << 4) + 15);
-            ChunkPos at = new ChunkPos(cx, cz);
-            for (StructurePiece piece : pieces) {
-                if (left.contains(piece) || !piece.getBoundingBox().intersects(chunkBox)) continue;
-                try { piece.postProcess(world, structures, generator, random, chunkBox, at, pivot); }
-                catch (RuntimeException needsLiveWorld) {
-                    // Left out of the far view from here on.
-                    left.add(piece);
-                    SKIPPED_PIECES.incrementAndGet();
-                }
-            }
+        placeAll(start, chunk, left);
+        if (left.size() == pieces.size()) {
+            SKIPPED_PIECES.addAndGet(left.size());
+            return null;
         }
-        if (left.size() == pieces.size()) throw new IllegalStateException("no piece of " + start.getStructure() + " could be placed detached");
+        StructureLevel world = left.isEmpty() ? lastPlaced : placeAll(start, chunk, left);
+        SKIPPED_PIECES.addAndGet(left.size());
+        lastPlaced = null;
         // Block columns: highest and lowest block above its ground, the top block, and what most of the column is.
         Long2ObjectOpenHashMap<int[]> columns = new Long2ObjectOpenHashMap<>();
         Map<Long, BlockState> topStates = new LinkedHashMap<>();
@@ -380,6 +369,44 @@ public final class FarStructures {
             i++;
         }
         return new Tops(xs, zs, bottoms, tops, topState, body, box);
+    }
+
+    /** The level {@link #placeAll} placed into last; layout thread only. */
+    @Nullable private StructureLevel lastPlaced;
+
+    /**
+     * Places every piece of a start but those in {@code left} into a fresh detached level, in worldgen's order. A piece
+     * that fails has whatever it wrote in that chunk taken back and joins {@code left}. Returns the level.
+     */
+    private StructureLevel placeAll(StructureStart start, ChunkPos chunk, java.util.Set<StructurePiece> left) {
+        BoundingBox box = start.getBoundingBox();
+        StructureLevel world = StructureLevel.detached(registries, flags, biomeRegistry, new Flat(), minY, height, seaLevel,
+                new BlockPos(chunk.getMinBlockX(), (box.minY() + box.maxY()) >> 1, chunk.getMinBlockZ()), minY, seed, RandomSource.create(seed ^ chunk.toLong()));
+        StructureManager structures = worldOptions == null ? null : new StructureManager(world, worldOptions, null);
+        List<StructurePiece> pieces = start.getPieces();
+        BoundingBox first = pieces.get(0).getBoundingBox();
+        BlockPos middle = first.getCenter(), pivot = new BlockPos(middle.getX(), first.minY(), middle.getZ());
+        int index = decorationIndex.getOrDefault(start.getStructure(), 0);
+        WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
+        for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
+            long decoration = random.setDecorationSeed(seed, cx << 4, cz << 4);
+            random.setFeatureSeed(decoration, index, GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal());
+            BoundingBox chunkBox = new BoundingBox(cx << 4, minY, cz << 4, (cx << 4) + 15, minY + height - 1, (cz << 4) + 15);
+            ChunkPos at = new ChunkPos(cx, cz);
+            for (StructurePiece piece : pieces) {
+                if (left.contains(piece) || !piece.getBoundingBox().intersects(chunkBox)) continue;
+                world.beginJournal();
+                try {
+                    piece.postProcess(world, structures, generator, random, chunkBox, at, pivot);
+                    world.endJournal();
+                } catch (RuntimeException needsLiveWorld) {
+                    world.rollBack();
+                    left.add(piece);
+                }
+            }
+        }
+        lastPlaced = world;
+        return world;
     }
 
     /** Whether a placed block shows from afar: anything solid or leafy, not air, liquids, plants or torches. */
