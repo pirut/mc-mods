@@ -24,13 +24,16 @@ public final class PackTest {
         return Boolean.getBoolean("axis.packTest") && "true".equals(System.getenv("GITHUB_ACTIONS"));
     }
 
-    private enum Stage { TITLE, SPAWN, MENU, BUILD, ENTER, EXIT, DONE }
+    private enum Stage { TITLE, SPAWN, MENU, BUILD, ENTER, EXIT, WATER_FORWARD, WATER_REVERSE, DONE }
     private Stage stage = Stage.TITLE;
     private int menuFrames;
     private int ticks;
     private volatile BlockPos entry;
     private CompletableFuture<Void> built;
     private double exitZ;
+    private final boolean water = Boolean.getBoolean("axis.waterTest");
+    private final boolean immersive = Boolean.getBoolean("axis.waterImmersive");
+    private int settled;
 
     public void afterFrame() {
         if (stage == Stage.MENU) menuFrames++;
@@ -105,7 +108,32 @@ public final class PackTest {
                 mc.options.keyUp.setDown(false);
                 stage = Stage.DONE;
                 System.out.println("AXIS PACK PASS stepped out at " + player.position());
-                mc.stop();
+                if (!water) { mc.stop(); return; }
+                mc.options.hideGui = true;
+                var server = mc.getSingleplayerServer();
+                built = server.submit(() -> WaterFixture.forward(server.getPlayerList().getPlayers().getFirst(), entry));
+                stage = Stage.WATER_FORWARD;
+            }
+            case WATER_FORWARD, WATER_REVERSE -> {
+                if (!built.isDone()) return;
+                built.join();
+                boolean reverse = stage == Stage.WATER_REVERSE;
+                var anchor = reverse && immersive ? entry.offset(-1, -400, 0) : entry;
+                if (player.position().distanceToSqr(anchor.getX()+0.75, anchor.getY(), anchor.getZ()+(reverse ? 2.5 : -2.0)) > 0.05) return;
+                if (++settled < 140) return;
+                var name = reverse ? "water-reverse" : "water-forward";
+                try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                    image.writeToFile(new java.io.File(mc.gameDirectory, "screenshots/" + name + ".png"));
+                } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                if (reverse) {
+                    stage = Stage.DONE;
+                    mc.stop();
+                } else {
+                    var server = mc.getSingleplayerServer();
+                    built = server.submit(() -> WaterFixture.reverse(server.getPlayerList().getPlayers().getFirst(), entry, immersive));
+                    settled = 0;
+                    stage = Stage.WATER_REVERSE;
+                }
             }
         }
     }

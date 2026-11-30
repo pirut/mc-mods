@@ -99,3 +99,16 @@ jobs:
             ${{ runner.temp }}/axis/game/logs/
             ${{ runner.temp }}/axis/game/crash-reports/
             ${{ runner.temp }}/axis/game/screenshots/
+
+  water:
+    needs: windows
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: windows-Fabric*
+          path: captures
+      - run: |
+          python -m pip install pillow
+          python .github/axis-packs/water.py captures

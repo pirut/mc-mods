@@ -119,6 +119,9 @@ def main(label):
     opts = runpy.run_path(str(ROOT / "mods/axismundi/neoforge/src/playtest/supervisor.py"))["OPTIONS"]
     (GAME / "options.txt").write_text("".join(f"{k}:{v}\n" for k, v in opts.items()))
     args = ["-Xmx5G", "-Dchunks3.far.detail=4", "-Daxis.packTest=true"]
+    if label.startswith("Fabric"):
+        args.append("-Daxis.waterTest=true")
+        args.append("-Daxis.waterImmersive=" + str(label == "Fabric-ImmersivePortals").lower())
     diagnostic = label in ("plain-NeoForge", "original-b944312")
     wrapper = diagnostic or label == "NeoForge"
     cb = {"setStatus": lambda s: print(s, flush=True) if not s.startswith("Download ") else None}
