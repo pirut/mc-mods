@@ -7,7 +7,7 @@
 
 - Zoom snapshots skip distant mineshaft pieces that cannot reach the requested cube and reuse cave density
   samples during structure generation. Neighboring tiles share pristine terrain and sky tops. Real patch workers
-  take priority over far meshers and skip lighting empty sky cubes. Completed tiles at a steady aim release their retarget allowance.
+  share CPU priority with far meshers and skip lighting empty sky cubes. Completed tiles at a steady aim release their retarget allowance.
 
 The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Create fixes), from build 74. Nothing
 here changes how a world made with 0.1.0-beta.3 is saved, and client and server still speak `cubic-3`.

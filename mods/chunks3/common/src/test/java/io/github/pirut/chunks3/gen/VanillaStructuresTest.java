@@ -90,16 +90,22 @@ class VanillaStructuresTest {
         var corridor = new MineshaftPieces.MineShaftCorridor(0, RandomSource.create(1),
                 new BoundingBox(-1101, 40, 1670, -1042, 42, 1672), Direction.EAST, MineshaftStructure.Type.NORMAL);
         var start = new StructureStart(shaft, new ChunkPos(-66, 104), 0, new PiecesContainer(List.of(corridor)));
-        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -65, 4, 104)); // observed padded edge
-        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -67, 4, 104)); // between chain anchors
-        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104)); // possible chain
-        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -67, 2, 104)); // corridor
-        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 0, 104)); // downward pillar
-        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -66, 6, 104)); // above chain reach
-        assertTrue(VanillaStructures.mineshaftMayWrite(start, 32, -66, 6, 104)); // translated chain
+        VanillaStructures.BaseBlock air = (x, y, z) -> Blocks.AIR.defaultBlockState();
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -65, 4, 104, air)); // observed padded edge
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -67, 4, 104, air)); // between chain anchors
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104, air)); // possible chain
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -67, 2, 104, air)); // corridor
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 0, 104, air)); // downward pillar
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -66, 6, 104, air)); // above chain reach
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 32, -66, 6, 104, air)); // translated chain
         var custom = new StructureStart(shaft, new ChunkPos(-66, 104), 0,
                 new PiecesContainer(List.of(new BoxPiece(corridor.getBoundingBox()))));
-        assertTrue(VanillaStructures.mineshaftMayWrite(custom, 0, -65, 4, 104));
+        assertTrue(VanillaStructures.mineshaftMayWrite(custom, 0, -65, 4, 104, air));
+        VanillaStructures.BaseBlock rock = (x, y, z) -> y == 59 ? Blocks.STONE.defaultBlockState() : air.get(x, y, z);
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104, rock));
+        // One unblocked anchor is enough, even if the other candidate in this chunk is buried.
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104,
+                (x, y, z) -> z == 1672 ? Blocks.WATER.defaultBlockState() : rock.get(x, y, z)));
     }
 
     // Issue #239: "No structures" world option ---------------------------------------------------

@@ -441,7 +441,13 @@ final class ZoomPatch {
         }
 
         boolean drainedAny = false;
-        for (Sourced result; (result = sourced.poll()) != null; ) {
+        for (Sourced result; (result = sourced.peek()) != null; ) {
+            // An admitted decode already holds a bounded queue slot. Leave it there while the
+            // builds ahead of it upload, instead of fetching and decoding the same tile again.
+            if (result.charged && result.generation == generation.get() && result.data != null
+                    && result.data.status() == ZoomTileData.Status.READY
+                    && store.waitingForBuildSlot(result.column, result.serverRevision)) break;
+            sourced.remove();
             drainedAny = true;
             try { take(result, eye); }
             finally { if (result.charged) pendingDecodes.decrementAndGet(); }
