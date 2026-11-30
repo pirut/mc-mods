@@ -13,8 +13,26 @@ loom {
 
 dependencies {
     implementation project(path: ':chunks3:fabric', configuration: 'namedElements')
+    modCompileOnly("maven.modrinth:immersiveportals:vOmUATGw") { transitive = false }
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
 }
 
 // Integration tests share common/src/test and run in the NeoForge project where mixins and headless server boot apply.
 tasks.named('test', Test) { enabled = false }
+
+// Optional retail regression mod. Only the dedicated test jar contains this entry point.
+sourceSets {
+    retailTest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+def testJar = tasks.register('retailTestJar', Jar) {
+    from sourceSets.retailTest.output
+    archiveClassifier = 'retail-test-dev'
+    destinationDirectory = layout.buildDirectory.dir('retail-test')
+}
+tasks.register('remapRetailTestJar', net.fabricmc.loom.task.RemapJarTask) {
+    inputFile.set(testJar.flatMap { it.archiveFile })
+    archiveClassifier = 'retail-test'
+    destinationDirectory = layout.buildDirectory.dir('retail-test')
+}

@@ -1,4 +1,6 @@
 {
+  "chunks3.pause.detail": "Detail",
+  "chunks3.pause.distance": "Far: %s km",
   "generator.chunks3.cubic": "Cubic",
   "generator.chunks3.cubic.info": "A vanilla overworld whose ground goes on down to bedrock at Y -4096",
   "chunks3.configuration.title": "Chunks3 Settings",

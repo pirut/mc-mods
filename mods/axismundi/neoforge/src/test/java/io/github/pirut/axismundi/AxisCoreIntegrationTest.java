@@ -180,10 +180,11 @@ class AxisCoreIntegrationTest {
 
             // ---- 4. S5: First login holding position in initial ClientboundPlayerPositionPacket + arrival ----
             BlockPos spawnPos = axis.getSharedSpawnPos();
-            int expectedGround = Math.max(gen.surfaceY(spawnPos.getX(), spawnPos.getZ()), gen.waterY(spawnPos.getX(), spawnPos.getZ()));
-            double expectedHoldY = expectedGround + 1.0;
+            // A cold login has no verified surface yet (the pre-extraction height estimate can sit inside the terrain),
+            // so the player waits in the sky hold, never at the raw spawn Y=64.
+            double expectedHoldY = AxisWorlds.SKY_HOLD_Y;
             assertTrue(Math.abs(expectedHoldY - 64.0) > 1.0,
-                    "S5 test precondition: seed 424242L holding Y (" + expectedHoldY + ") must differ from raw Y=64");
+                    "S5 test precondition: the holding Y (" + expectedHoldY + ") must differ from raw Y=64");
 
             MockLogin login = loginMockPlayerWithChannel(server, PLAYER_UUID, "AxisTester");
             ServerPlayer player = login.player();

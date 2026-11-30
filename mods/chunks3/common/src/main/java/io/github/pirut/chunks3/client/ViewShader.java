@@ -21,6 +21,7 @@ import net.minecraft.server.packs.resources.ResourceProvider;
 final class ViewShader {
     static final String NAME = "chunks3_view";
     private static ShaderInstance base, shader;
+    static java.util.function.Supplier<org.joml.Vector4f> portalClipPlane = () -> null;
     private static boolean failed;
 
     private ViewShader() {}
@@ -66,6 +67,9 @@ final class ViewShader {
 
     /** Sets the view on the shader, as heights from the camera (see {@link ViewHeights#relative}), cutout, and blend mode. */
     static void set(ShaderInstance shader, float[] view, float cutout, boolean translucent) {
+        var plane = portalClipPlane.get();
+        if (plane == null) shader.safeGetUniform("PortalPlane").set(0f, 0f, 0f, 1f);
+        else shader.safeGetUniform("PortalPlane").set(plane.x, plane.y, plane.z, plane.w);
         shader.safeGetUniform("VerticalView").set(view[0], view[1], view[2], view[3]);
         shader.safeGetUniform("AlphaCutout").set(cutout);
         shader.safeGetUniform("Translucent").set(translucent ? 1.0F : 0.0F);

@@ -1,10 +1,24 @@
 package io.github.pirut.axismundi.portal;
 
 import io.github.pirut.axismundi.AxisBands;
+import io.github.pirut.axismundi.AxisRespawn;
+import io.github.pirut.chunks3.CubicLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityDimensions;
+import net.minecraft.world.phys.Vec3;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.portal.CubicPortals;
 import io.github.pirut.chunks3.portal.PortalIndex;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
+import java.util.function.Predicate;
+import java.util.HashSet;
+import java.util.Comparator;
+import java.util.List;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import javax.annotation.Nullable;
 import net.minecraft.BlockUtil;
@@ -19,28 +33,19 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.level.portal.DimensionTransition;
 
-/**
- * Nether portals as vertical shafts (design §4.1, ledger S9 + N9). A lit frame in the Overworld band leads straight
- * down to the same X and Z in the Nether band, and one in the Nether band straight up; there is no 8:1 scale.
- *
- * <p>Frames pair through the Chunks3 {@link PortalIndex}, by full anchor (the lowest corner portal block), so two
- * frames stacked at the same X and Z are two frames with two links. Leaving a frame:
- * <ol>
- *   <li>its linked frame, if it still stands in the other band;</li>
- *   <li>else an unlinked frame of the same size and axis already standing at exactly the same X and Z in the other
- *       band (vanilla's "find a portal" step, in the one column that keeps X and Z);</li>
- *   <li>else a new frame, aligned with this one, placed the way vanilla's {@code PortalForcer.createPortal} places
- *       one, but only in this column: the open spot with room either side nearest the arriving height, else any open
- *       spot, else an obsidian platform and a carved chamber at the clamped height.</li>
- * </ol>
- * An aligned exit of the same size keeps an entity's X and Z exactly ({@link CubicPortals#exitPoint}); vanilla's
- * collision-free nudge then clears it of blocks. Every cube read or written is leased first ({@link AxisTrips}).
- *
- * <p>Portals in the transition bands, the End band and beyond can't be lit (as in vanilla's End), and any that are
- * there anyway lead nowhere.
- */
+/** Nether shafts search around a 1:1 target in the opposite band and persist their reciprocal frame link. */
 public final class AxisNetherPortals {
     private AxisNetherPortals() {}
+
+    private static BiPredicate<ServerLevel, BlockPos> seamless;
+
+    private static Predicate<BlockState> seamlessInterior = state -> false;
+
+    /** Optional Fabric integration claims vanilla interior blocks while their seamless pair is preparing. */
+    public static void seamless(BiPredicate<ServerLevel, BlockPos> prepare, Predicate<BlockState> interior) {
+        seamless = prepare;
+        seamlessInterior = interior;
+    }
 
     /** The band a frame anchored in {@code from} leads to, or null when a portal there leads nowhere. */
     @Nullable
@@ -71,12 +76,14 @@ public final class AxisNetherPortals {
 
     /** An entity touched a portal block: start readying its exit's cubes. */
     public static void touch(ServerLevel axis, Entity entity, BlockPos pos) {
+        if (seamless != null && seamless.test(axis, pos)) return;
         AxisTrips.touch(axis, entity, AxisTrips.Kind.NETHER, pos, AxisNetherPortals::source);
     }
 
     /** Vanilla asks where the portal at {@code pos} leads (null while the exit's cubes load). */
     @Nullable
     public static DimensionTransition destination(ServerLevel axis, Entity entity, BlockPos pos) {
+        if (seamless != null && seamless.test(axis, pos)) return null;
         return AxisTrips.destination(axis, entity, AxisTrips.Kind.NETHER, pos, false, AxisNetherPortals::source);
     }
 
@@ -93,16 +100,56 @@ public final class AxisNetherPortals {
         return new Frame(new Seek(axis, CubicPortals.anchor(from), from.axis1Size, from.axis2Size, axisDir, target, preferred));
     }
 
+    /** Prepares an equal-aperture pair as soon as a seamless frame is lit. The callback runs with both frames resident. */
+    public static CompletableFuture<Void> preparePair(ServerLevel level, BlockPos entry,
+            BiConsumer<BlockUtil.FoundRectangle, BlockUtil.FoundRectangle> connect) {
+        if (!(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return CompletableFuture.completedFuture(null);
+        var from = CubicPortals.frame(cubes, entry);
+        if (from == null || band(from) == null) return CompletableFuture.completedFuture(null);
+        var source = band(from);
+        var target = target(source);
+        var dir = cubes.getBlockState(entry).getValue(NetherPortalBlock.AXIS);
+        var seek = new Seek(level, from.minCorner, from.axis1Size, from.axis2Size, dir, target,
+                Mth.clamp(target.toWorldY(source.toNativeY(entry.getY())), target.minY(), target.maxY()));
+        var lease = cubes.lease(AxisTrips.union(footprint(from.minCorner), seek.cubes()));
+        return lease.ready().copy().orTimeout(120, TimeUnit.SECONDS).thenAcceptAsync(ready -> {
+            if (seek.frame(cubes) != null && AxisTrips.loaded(cubes, seek.cubes())) {
+                var exit = seek.select(cubes, null);
+                if (exit != null) connect.accept(from, exit);
+            }
+        }, level.getServer()).whenComplete((unused, error) -> lease.close());
+    }
+
     /** A Nether trip's source: the frame by its full anchor (S3), still standing with the entity in it (S4). */
     private record Frame(Seek seek) implements AxisTrips.Source {
         @Override public Object key() { return seek.anchor(); }
 
-        @Override public AxisTrips.Step first() { return seek; }
+        @Override public AxisTrips.Step first() {
+            BlockPos linked = CubicPortals.index(seek.axis()).linked(seek.anchor());
+            return linked == null ? seek : new Linked(seek, linked);
+        }
 
         @Override
         public boolean holds(ServerLevel axis, ServerCubeWorld cubes, Entity entity) {
             BlockUtil.FoundRectangle frame = seek.frame(cubes);
             return frame != null && entity.getBoundingBox().intersects(seek.blocks(frame));
+        }
+    }
+
+    /** Round trips need only the linked frame, even when the rest of the search region is cold. */
+    private record Linked(Seek seek, BlockPos anchor) implements AxisTrips.Step {
+        @Override public long[] cubes() { return footprint(anchor); }
+
+        @Override public AxisTrips.Outcome run(ServerLevel axis, ServerCubeWorld cubes, Entity entity) {
+            if (anchor.equals(CubicPortals.index(axis).linked(seek.anchor()))) {
+                var frame = CubicPortals.frame(cubes, anchor);
+                if (frame != null && frame.minCorner.equals(anchor) && seek.usable(cubes, entity, frame)) {
+                    // A cold saved partner is now resident. Let the integration take compatible apertures.
+                    if (seamless != null && seamless.test(axis, seek.anchor())) return new AxisTrips.Stop("converting linked shaft");
+                    return seek.arrive(cubes, frame);
+                }
+            }
+            return new AxisTrips.Next(seek);
         }
     }
 
@@ -113,17 +160,29 @@ public final class AxisNetherPortals {
         public long[] cubes() {
             PortalIndex index = CubicPortals.index(axis);
             BlockPos linked = index.linked(anchor);
-            return linked == null ? column() : AxisTrips.union(column(), footprint(linked));
+            var keys = new LongOpenHashSet();
+            // PortalForcer.createPortal searches a 16-block spiral. Include its whole ring and side tests.
+            int reach = 18 + Math.max(2, width);
+            keys.addAll(new LongArrayList(AxisTrips.box((anchor.getX()-reach)>>4, (anchor.getX()+reach)>>4,
+                    target.minCubeY()-1, target.maxCubeY()+1, (anchor.getZ()-reach)>>4, (anchor.getZ()+reach)>>4)));
+            if (linked != null) keys.addAll(new LongArrayList(footprint(linked)));
+            for (BlockPos pos : candidates(index)) {
+                // Index entries are individual portal blocks. A frame may extend in either direction from one.
+                int r = CubicPortals.MAX_FRAME;
+                keys.addAll(new LongArrayList(AxisTrips.box((pos.getX()-r)>>4, (pos.getX()+r)>>4,
+                        (pos.getY()-r)>>4, (pos.getY()+r)>>4, (pos.getZ()-r)>>4, (pos.getZ()+r)>>4)));
+            }
+            return keys.toLongArray();
         }
 
-        /** The paired column in the target band: the frame, a block either side across, and a cube above and below. */
-        private long[] column() {
-            boolean x = frameAxis == Direction.Axis.X;
-            int alongMin = (x ? anchor.getX() : anchor.getZ()) - 2, alongMax = (x ? anchor.getX() : anchor.getZ()) + width + 1;
-            int acrossMin = (x ? anchor.getZ() : anchor.getX()) - 2, acrossMax = (x ? anchor.getZ() : anchor.getX()) + 2;
-            int minX = x ? alongMin : acrossMin, maxX = x ? alongMax : acrossMax;
-            int minZ = x ? acrossMin : alongMin, maxZ = x ? acrossMax : alongMax;
-            return AxisTrips.box(minX >> 4, maxX >> 4, target.minCubeY() - 1, target.maxCubeY() + 1, minZ >> 4, maxZ >> 4);
+        private List<BlockPos> candidates(PortalIndex index) {
+            BlockPos at = new BlockPos(anchor.getX(), preferredY, anchor.getZ());
+            int radius = target == AxisBands.Band.NETHER ? 16 : 128;
+            return index.portals().stream().filter(pos -> AxisBands.ofY(pos.getY()) == target
+                    && Math.abs(pos.getX()-at.getX()) <= radius && Math.abs(pos.getZ()-at.getZ()) <= radius
+                    && axis.getWorldBorder().isWithinBounds(pos))
+                    .sorted(Comparator.<BlockPos>comparingDouble(pos -> pos.distSqr(at)).thenComparingInt(BlockPos::getY))
+                    .toList();
         }
 
         /** The entry frame as it stands now, or null when it changed (moved, resized, turned, or left its band). */
@@ -153,92 +212,63 @@ public final class AxisNetherPortals {
             long[] keys = cubes();
             if (!AxisTrips.loaded(cubes, keys)) return new AxisTrips.Next(this);
 
-            // S2: the first exit, in vanilla's order (linked, then found, then built), with room for this entity at its
-            // own X and Z; a blocked one is passed over.
+            BlockUtil.FoundRectangle exit = select(cubes, entity);
+            if (exit == null) return new AxisTrips.Stop("no clear exit frame");
+            return arrive(cubes, exit);
+        }
+
+        private AxisTrips.Arrive arrive(ServerCubeWorld cubes, BlockUtil.FoundRectangle exit) {
+            return new AxisTrips.Arrive(e -> {
+                DimensionTransition arrival = transition(cubes, e, exit);
+                if (arrival != null && e instanceof ServerPlayer player) {
+                    cubes.sendLandingTerrain(player, player.getDimensions(player.getPose()).makeBoundingBox(arrival.pos()).inflate(1));
+                }
+                return arrival;
+            });
+        }
+
+        @Nullable
+        private BlockUtil.FoundRectangle select(ServerCubeWorld cubes, @Nullable Entity entity) {
             PortalIndex index = CubicPortals.index(axis);
-            BlockUtil.FoundRectangle exit = null;
-            if (index.linked(anchor) != null) {
-                BlockUtil.FoundRectangle linked = CubicPortals.linkedFrame(axis, anchor);
-                if (linked != null && band(linked) == target && landing(axis, entity, from, linked) != null) exit = linked;
-            }
-            if (exit == null) {
-                for (BlockUtil.FoundRectangle found : adoptable(cubes, index)) {
-                    if (landing(axis, entity, from, found) != null) {
+            BlockUtil.FoundRectangle exit = CubicPortals.linkedFrame(axis, anchor);
+            // A saved partner may have another aperture. Leave that pair to ordinary shaft travel.
+            if (entity == null && exit != null && band(exit) == target && !usable(cubes, null, exit)) return null;
+            if (!usable(cubes, entity, exit)) {
+                exit = null;
+                var seen = new HashSet<BlockPos>();
+                for (BlockPos pos : candidates(index)) {
+                    var found = CubicPortals.frame(cubes, pos);
+                    if (found == null || !seen.add(found.minCorner)) continue;
+                    BlockPos owner = index.linked(found.minCorner);
+                    if (owner != null && !owner.equals(anchor) && live(cubes, owner)) continue;
+                    if (usable(cubes, entity, found)) {
                         exit = found;
                         break;
                     }
                 }
             }
-            // N2: a built exit is linked only once its landing is verified clear; else the search goes on.
-            for (int attempt = 0; exit == null && attempt < 3; attempt++) {
-                BlockUtil.FoundRectangle built = build(axis, cubes, entity, from);
-                if (built == null) break;
-                if (landing(axis, entity, from, built) != null) exit = built;
-            }
-            if (exit == null) return new AxisTrips.Stop("no clear exit frame");
-            index.link(anchor, CubicPortals.anchor(exit));
-            BlockUtil.FoundRectangle frame = exit;
-            return new AxisTrips.Arrive(e -> arrive(axis, cubes, e, frame));
+            if (exit == null) exit = build(axis, cubes, entity, entity == null ? width : 2, entity == null ? height : 3);
+            if (!usable(cubes, entity, exit)) return null;
+            index.link(anchor, exit.minCorner);
+            return exit;
         }
 
-        /**
-         * The entity's place in the exit frame. Vanilla re-centres a living entity across the portal's plane
-         * ({@code LivingEntity.getRelativePortalPosition}); a shaft keeps its X and Z exactly instead, through
-         * {@link CubicPortals#exitPoint}, at the first height in the frame with room for it ({@link #landing}). Only
-         * when there is none (an exit on the other axis, or no room at all) does it go vanilla's way.
-         */
-        private DimensionTransition arrive(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockUtil.FoundRectangle exit) {
-            DimensionTransition.PostDimensionTransition post = DimensionTransition.PLAY_PORTAL_SOUND.then(DimensionTransition.PLACE_PORTAL_TICKET);
-            BlockUtil.FoundRectangle from = frame(cubes);
-            net.minecraft.world.phys.Vec3 point = from == null ? null : landing(axis, entity, from, exit);
-            if (point == null) return CubicPortals.exit(entity, anchor, exit, axis, post);
-            return new DimensionTransition(axis, point, entity.getDeltaMovement(), entity.getYRot(), entity.getXRot(), post);
+        private boolean usable(ServerCubeWorld cubes, @Nullable Entity entity, @Nullable BlockUtil.FoundRectangle frame) {
+            if (frame == null || band(frame) != target) return false;
+            if (entity != null) return transition(cubes, entity, frame) != null;
+            // Seamless pairs have equal apertures and orientation.
+            return frame.axis1Size == width && frame.axis2Size == height
+                    && cubes.getBlockState(frame.minCorner).getValue(NetherPortalBlock.AXIS) == frameAxis;
         }
 
-        /**
-         * Where an entity coming through {@code from} lands in {@code exit} with its X and Z kept, when it has room
-         * there: its own height in the frame first, then each other height the frame allows. Null when the exit is on
-         * the other axis or blocked at every height (S2: vanilla's nudge would move it off its X and Z).
-         */
         @Nullable
-        private net.minecraft.world.phys.Vec3 landing(ServerLevel axis, Entity entity, BlockUtil.FoundRectangle from, BlockUtil.FoundRectangle exit) {
-            BlockState exitState = axis.getBlockState(exit.minCorner);
-            if (!exitState.is(Blocks.NETHER_PORTAL) || exitState.getValue(NetherPortalBlock.AXIS) != frameAxis) return null;
-            net.minecraft.world.entity.EntityDimensions size = entity.getDimensions(entity.getPose());
-            // N1: the entity's own X and Z, literally; only its height comes from its place in the frame (a frame resized
-            // at the same anchor would otherwise scale the offset sideways).
-            double own = CubicPortals.exitPoint(from, exit, frameAxis, entity.position(), size).y;
-            net.minecraft.world.phys.Vec3 point = new net.minecraft.world.phys.Vec3(entity.getX(), own, entity.getZ());
-            if (axis.noCollision(entity, size.makeBoundingBox(point))) return point;
-            int floor = exit.minCorner.getY();
-            int top = floor + (int) Math.floor(exit.axis2Size - size.height());
-            for (int y = floor; y <= top; y++) {
-                net.minecraft.world.phys.Vec3 other = new net.minecraft.world.phys.Vec3(point.x, y, point.z);
-                if (axis.noCollision(entity, size.makeBoundingBox(other))) return other;
-            }
-            return null;
-        }
-
-        /**
-         * Unlinked frames of the same size and axis standing exactly in the paired column and wholly in the target
-         * band, nearest the arrival height first.
-         */
-        private java.util.List<BlockUtil.FoundRectangle> adoptable(ServerCubeWorld cubes, PortalIndex index) {
-            java.util.List<BlockUtil.FoundRectangle> found = new java.util.ArrayList<>();
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(anchor.getX(), 0, anchor.getZ());
-            for (int y = target.minY(); y <= target.maxY(); y++) {
-                BlockState state = cubes.getBlockState(pos.setY(y));
-                if (!state.is(Blocks.NETHER_PORTAL) || state.getValue(NetherPortalBlock.AXIS) != frameAxis) continue;
-                BlockUtil.FoundRectangle frame = CubicPortals.frame(cubes, pos);
-                if (frame == null || !CubicPortals.anchor(frame).equals(pos) || frame.axis1Size != width || frame.axis2Size != height) continue;
-                if (band(frame) != target) continue;
-                BlockPos other = index.linked(pos);
-                if (other != null && live(cubes, other)) continue;
-                if (other != null) index.unlink(pos);
-                found.add(frame);
-            }
-            found.sort(java.util.Comparator.comparingInt(f -> Math.abs(f.minCorner.getY() - preferredY)));
-            return found;
+        private DimensionTransition transition(ServerCubeWorld cubes, Entity entity, BlockUtil.FoundRectangle frame) {
+            var post = DimensionTransition.PLAY_PORTAL_SOUND.then(DimensionTransition.PLACE_PORTAL_TICKET);
+            var arrival = CubicPortals.exit(entity, anchor, frame, axis, post);
+            EntityDimensions size = entity.getDimensions(entity.getPose());
+            Vec3 point = arrival.pos();
+            return AxisRespawn.isPlayerBoxClear(cubes, point.x, point.y, point.z, size.width()/2.0, size.height())
+                    && axis.noCollision(entity, size.makeBoundingBox(point)) ? arrival : null;
         }
 
         /**
@@ -254,67 +284,53 @@ public final class AxisNetherPortals {
         }
 
         /**
-         * Vanilla's {@code PortalForcer.createPortal}, kept to the one column whose frame is aligned with the entry
-         * frame (same lowest X and Z, same size and axis) and to the target band.
+         * Vanilla's 16-block site spiral and floor, side-room, and fallback tests within the target band's height range.
          */
         @Nullable
-        private BlockUtil.FoundRectangle build(ServerLevel axis, ServerCubeWorld cubes, Entity entity, BlockUtil.FoundRectangle from) {
+        private BlockUtil.FoundRectangle build(ServerLevel axis, ServerCubeWorld cubes, @Nullable Entity entity, int width, int height) {
             Direction along = Direction.get(Direction.AxisDirection.POSITIVE, frameAxis);
             Direction across = along.getClockWise();
             int top = target.maxY();
             int bottom = target.minY();
-            int x = anchor.getX(), z = anchor.getZ();
-            // Vanilla starts at the heightmap (the first open block over the column), capped at the logical top.
-            int k = Math.min(top, cubes.heightTop(Heightmap.Types.MOTION_BLOCKING, x, z, bottom, top) + 1);
-            BlockPos.MutableBlockPos m = new BlockPos.MutableBlockPos(x, k, z);
+            BlockPos goal = new BlockPos(anchor.getX(), preferredY, anchor.getZ());
             BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
             double d0 = -1.0, d1 = -1.0;
             BlockPos best = null, fallback = null;
-            for (int l = k; l >= bottom; l--) {
-                m.setY(l);
-                if (!replaceable(cubes, m)) continue;
-                int i1 = l;
-                while (l > bottom && replaceable(cubes, m.move(Direction.DOWN))) l--;
-                // The whole frame, obsidian included, stays in the band (S10).
-                if (l + height + 1 > top || l - 1 < bottom) continue;
-                int j1 = i1 - l;
-                if (j1 > 0 && j1 < height) continue;
-                m.setY(l);
-                if (!canHostFrame(cubes, m, probe, along, across, 0) || !clearOfPortals(cubes, m, along, across)
-                        || !roomForEntity(axis, entity, from, m)) continue;
-                double d2 = (double) (l - preferredY) * (l - preferredY);
-                if (canHostFrame(cubes, m, probe, along, across, -1) && canHostFrame(cubes, m, probe, along, across, 1)
-                        && (d0 == -1.0 || d0 > d2)) {
-                    d0 = d2;
-                    best = m.immutable();
-                }
-                if (d0 == -1.0 && (d1 == -1.0 || d1 > d2)) {
-                    d1 = d2;
-                    fallback = m.immutable();
+            for (BlockPos column : BlockPos.spiralAround(goal, 16, Direction.EAST, Direction.SOUTH)) {
+                if (!axis.getWorldBorder().isWithinBounds(column) || !axis.getWorldBorder().isWithinBounds(column.relative(along, width-1))) continue;
+                int k = Math.min(top, cubes.heightTop(Heightmap.Types.MOTION_BLOCKING, column.getX(), column.getZ(), bottom, top) + 1);
+                BlockPos.MutableBlockPos m = column.mutable();
+                for (int l = k; l >= bottom; l--) {
+                    m.setY(l);
+                    if (!replaceable(cubes, m)) continue;
+                    int i1 = l;
+                    while (l > bottom && replaceable(cubes, m.move(Direction.DOWN))) l--;
+                    // The whole frame, obsidian included, stays in the band (S10).
+                    if (l + height + 1 > top || l - 1 < bottom) continue;
+                    int j1 = i1 - l;
+                    if (j1 > 0 && j1 < height) continue;
+                    m.setY(l);
+                    if (!canHostFrame(cubes, m, probe, along, across, 0, width, height)
+                            || occupied(entity, m, width, height)) continue;
+                    double d2 = m.distSqr(goal);
+                    if (canHostFrame(cubes, m, probe, along, across, -1, width, height) && canHostFrame(cubes, m, probe, along, across, 1, width, height)
+                            && (d0 == -1.0 || d0 > d2)) {
+                        d0 = d2;
+                        best = m.immutable();
+                    }
+                    if (d0 == -1.0 && (d1 == -1.0 || d1 > d2)) {
+                        d1 = d2;
+                        fallback = m.immutable();
+                    }
                 }
             }
             BlockPos.MutableBlockPos set = new BlockPos.MutableBlockPos();
             if (d0 == -1.0 && d1 != -1.0) {
                 best = fallback;
                 d0 = d1;
-                // Vanilla's less roomy spot has rock beside the frame, and its collision nudge would then move an
-                // entity that comes through off-centre. Carve the sides (floor kept or filled) so X and Z hold.
-                for (int i3 = -1; i3 <= 1; i3 += 2) {
-                    for (int j3 = 0; j3 < width; j3++) {
-                        for (int k3 = -1; k3 < height; k3++) {
-                            set.setWithOffset(best, j3 * along.getStepX() + i3 * across.getStepX(), k3, j3 * along.getStepZ() + i3 * across.getStepZ());
-                            BlockState state = cubes.getBlockState(set);
-                            if (k3 < 0) {
-                                if (!state.isSolid()) axis.setBlockAndUpdate(set, Blocks.OBSIDIAN.defaultBlockState());
-                            } else if (!state.isAir()) {
-                                axis.setBlockAndUpdate(set, Blocks.AIR.defaultBlockState());
-                            }
-                        }
-                    }
-                }
             }
             if (d0 == -1.0) {
-                // No open spot in the column: a platform at the arriving height, clamped as vanilla clamps it.
+                // No open site within the spiral: a platform at the arriving height, clamped as vanilla clamps it.
                 int low = target.toWorldY(Math.max(target.toNativeY(bottom) + 1, 70));
                 int high = top - 9 - Math.max(0, height - 3);
                 if (high < low) return null;
@@ -325,8 +341,8 @@ public final class AxisNetherPortals {
                 for (int d = 0; best == null && (start - d >= low || start + d <= high); d++) {
                     for (int y : new int[]{start - d, start + d}) {
                         if (y < low || y > high) continue;
-                        BlockPos candidate = new BlockPos(x, y, z);
-                        if (clearOfPortals(cubes, candidate, along, across) && roomForEntity(axis, entity, from, candidate)) {
+                        BlockPos candidate = axis.getWorldBorder().clampToBounds(goal.relative(along, -1).atY(y));
+                        if (clearOfPortals(cubes, candidate, along, across, width, height) && !occupied(entity, candidate, width, height)) {
                             best = candidate;
                             break;
                         }
@@ -361,8 +377,16 @@ public final class AxisNetherPortals {
             return new BlockUtil.FoundRectangle(best.immutable(), width, height);
         }
 
+        private boolean occupied(@Nullable Entity entity, BlockPos origin, int width, int height) {
+            if (entity == null) return false;
+            var aperture = new net.minecraft.world.phys.AABB(origin.getX(), origin.getY(), origin.getZ(),
+                    origin.getX() + (frameAxis == Direction.Axis.X ? width : 1), origin.getY() + height,
+                    origin.getZ() + (frameAxis == Direction.Axis.Z ? width : 1));
+            return !axis.getEntityCollisions(entity, aperture).isEmpty();
+        }
+
         private boolean canHostFrame(ServerCubeWorld cubes, BlockPos origin, BlockPos.MutableBlockPos probe,
-                                     Direction along, Direction across, int offset) {
+                                     Direction along, Direction across, int offset, int width, int height) {
             for (int i = -1; i <= width; i++) {
                 for (int j = -1; j <= height; j++) {
                     probe.setWithOffset(origin, along.getStepX() * i + across.getStepX() * offset, j,
@@ -375,32 +399,17 @@ public final class AxisNetherPortals {
         }
 
         /**
-         * Whether an entity coming through {@code from} would find no collidable entity (a boat, say) at some height of
-         * its landing in a frame built at {@code origin}; the blocks there are portal and carved air once it is built (N2).
-         */
-        private boolean roomForEntity(ServerLevel axis, Entity entity, BlockUtil.FoundRectangle from, BlockPos origin) {
-            net.minecraft.world.entity.EntityDimensions size = entity.getDimensions(entity.getPose());
-            BlockUtil.FoundRectangle at = new BlockUtil.FoundRectangle(origin.immutable(), width, height);
-            double own = CubicPortals.exitPoint(from, at, frameAxis, entity.position(), size).y;
-            if (axis.getEntityCollisions(entity, size.makeBoundingBox(entity.getX(), own, entity.getZ())).isEmpty()) return true;
-            int top = origin.getY() + (int) Math.floor(height - size.height());
-            for (int y = origin.getY(); y <= top; y++) {
-                if (axis.getEntityCollisions(entity, size.makeBoundingBox(entity.getX(), y, entity.getZ())).isEmpty()) return true;
-            }
-            return false;
-        }
-
-        /**
          * Whether a frame at {@code origin}, its carved sides, and the block round them hold no Nether portal block: a
          * build there neither overwrites a standing portal nor breaks the obsidian ring of one.
          */
-        private boolean clearOfPortals(ServerCubeWorld cubes, BlockPos origin, Direction along, Direction across) {
+        private boolean clearOfPortals(ServerCubeWorld cubes, BlockPos origin, Direction along, Direction across, int width, int height) {
             BlockPos.MutableBlockPos probe = new BlockPos.MutableBlockPos();
             for (int i = -2; i <= width + 1; i++) {
                 for (int a = -2; a <= 2; a++) {
                     for (int j = -2; j <= height + 1; j++) {
                         probe.setWithOffset(origin, along.getStepX() * i + across.getStepX() * a, j, along.getStepZ() * i + across.getStepZ() * a);
-                        if (cubes.getBlockState(probe).is(Blocks.NETHER_PORTAL)) return false;
+                        BlockState state = cubes.getBlockState(probe);
+                        if (state.is(Blocks.NETHER_PORTAL) || seamlessInterior.test(state)) return false;
                     }
                 }
             }

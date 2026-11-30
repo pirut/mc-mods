@@ -788,6 +788,7 @@ class AxisDragonIntegrationTest {
         new EmbeddedChannel(connection);
         ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
         var playChannels = ChannelAttributes.getOrCreateCommonChannels(connection, ConnectionProtocol.PLAY);
+        playChannels.add(SpawnReady.TYPE.id());
         playChannels.add(CubePayloads.CubeData.TYPE.id());
         playChannels.add(CubePayloads.CubeUnload.TYPE.id());
         playChannels.add(CubePayloads.BlockChanges.TYPE.id());

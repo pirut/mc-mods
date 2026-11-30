@@ -3,9 +3,12 @@ package io.github.pirut.axismundi.playtest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import io.github.pirut.axismundi.AxisBands;
+import io.github.pirut.axismundi.AxisHold;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.axismundi.dragon.AxisDragon;
 import io.github.pirut.chunks3.Cube;
+import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.chunks3.portal.CubicPortals;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,6 +39,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.BucketItem;
@@ -260,11 +264,37 @@ final class Scenario extends Harness implements Runnable {
         report.meta("worldFolder", folder);
         type.result(dim.equals(AxisWorlds.WORLD_ID.toString()), "picked '" + chosen + "', loaded in " + (System.currentTimeMillis() - start) / 1000 + " s into " + dim);
 
-        // The player falls to the ground in creative; wait for it to land, then follow the client and server
-        // positions until they agree and the player stands clear of blocks (or 60 s pass).
-        long landed = waitFor("player on the ground", 120_000, () -> client(() -> mc.player.onGround()));
+        // From the first moment of the join to the landing, follow the player on the server every 250 ms: where it
+        // is, whether it is held (no gravity, invulnerable) and its health. The arrival is what lands it on the
+        // ground, so "landed" means arrived on the server and standing on the ground on the client.
+        List<Object[]> joinSamples = new ArrayList<>();
+        long joinT0 = System.currentTimeMillis();
+        long landed = waitFor("player on the ground", 120_000, () -> {
+            Object[] j = server(() -> {
+                ServerPlayer p = player();
+                return new Object[]{System.currentTimeMillis() - joinT0, p.position(), p.getBoundingBox(), AxisHold.isHeld(p),
+                        p.isNoGravity(), p.isInvulnerable(), p.getHealth(), p.getTags().contains(AxisWorlds.ARRIVED_TAG)};
+            });
+            joinSamples.add(j);
+            return Boolean.TRUE.equals(j[7]) && client(() -> mc.player.onGround());
+        });
         spawnCheck.put("landedMs", landed);
+        // Judge every sampled position against the terrain as it is loaded now, that the arrival has generated: the
+        // player must never have stood inside blocks, nor lost health, on the way down.
         List<String> timeline = new ArrayList<>();
+        int joinInside = 0;
+        float lowestHealth = 20.0F;
+        for (Object[] j : joinSamples) {
+            AABB box = (AABB) j[2];
+            boolean clear = server(() -> axis().noCollision(box));
+            if (!clear) joinInside++;
+            lowestHealth = Math.min(lowestHealth, (float) j[6]);
+            Vec3 jp = (Vec3) j[1];
+            timeline.add("join+" + String.format(Locale.ROOT, "%.2f", (long) j[0] / 1000.0) + "s server " + f(jp.x) + " " + f(jp.y) + " " + f(jp.z)
+                    + " clear=" + clear + (Boolean.TRUE.equals(j[3]) ? " held" : "") + (Boolean.TRUE.equals(j[4]) ? " noGravity" : "")
+                    + (Boolean.TRUE.equals(j[5]) ? " invulnerable" : "") + " health=" + j[6]);
+        }
+        spawnCheck.put("joinSamples", joinSamples.size()).put("insideBlocksBeforeLanding", joinInside).put("lowestHealthBeforeLanding", lowestHealth);
         long settledAt = -1, t0 = System.currentTimeMillis();
         int insideSamples = 0;
         for (int i = 0; i < 60; i++) {
@@ -301,10 +331,12 @@ final class Scenario extends Harness implements Runnable {
         spawn = BlockPos.containing(pos);
         report.meta("spawn", spawn.toShortString());
         boolean ok = "OVERWORLD".equals(facts.get("band")) && Boolean.TRUE.equals(facts.get("noCollision"))
-                && Boolean.TRUE.equals(facts.get("belowSolid")) && landed >= 0;
+                && Boolean.TRUE.equals(facts.get("belowSolid")) && landed >= 0 && joinInside == 0 && lowestHealth >= 20.0F;
         spawnCheck.put("render", waitRendered(RH, RV, STATION_TIMEOUT));
         around(spawnCheck, "1.1-spawn", 10, 0, 90, 180, 270);
         spawnCheck.result(ok, "spawned at " + facts.get("pos") + " (" + facts.get("band") + "), standing on " + facts.get("blockBelow")
+                + (joinInside > 0 ? "; the player was inside blocks in " + joinInside + " of " + joinSamples.size() + " samples between the join and the landing" : "; never inside blocks between the join and the landing (" + joinSamples.size() + " samples over " + landed / 1000 + " s)")
+                + (lowestHealth < 20.0F ? "; health dropped to " + lowestHealth + " on the way" : "")
                 + (insideSamples > 0 ? "; the server had the player inside blocks for " + insideSamples + " s after landing" : "")
                 + (settledAt < 0 ? "; client and server positions never agreed with the player clear of blocks within 60 s" : ""));
     }
@@ -386,11 +418,15 @@ final class Scenario extends Harness implements Runnable {
         UUID before = server(() -> player().getUUID());
         int deathsBefore = server(() -> player().getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)));
         cmd("kill @s");
-        long t = waitFor("respawn", 60_000, () -> server(() -> player().isAlive()
-                && player().getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)) > deathsBefore)
-                && client(() -> mc.player != null && mc.player.isAlive() && mc.screen == null));
+        long t = waitFor("respawn", 60_000, () -> server(() -> {
+            ServerPlayer p = srv().getPlayerList().getPlayer(before);
+            return p != null && p.isAlive()
+                    && p.getStats().getValue(net.minecraft.stats.Stats.CUSTOM.get(net.minecraft.stats.Stats.DEATHS)) > deathsBefore;
+        }) && client(() -> mc.player != null && mc.player.isAlive() && mc.screen == null));
+        server(() -> verifySingleLivePlayer(before));
         clientRun(() -> { if (mc.screen != null) mc.setScreen(null); });
         waitFor("respawned player on the ground", 30_000, () -> client(() -> mc.player != null && mc.player.onGround()));
+        server(() -> verifySingleLivePlayer(before));
         Map<String, Object> m = respawnFacts();
         m.put("respawnMs", t);
         m.put("sameUuid", before.equals(server(() -> player().getUUID())));
@@ -475,8 +511,26 @@ final class Scenario extends Harness implements Runnable {
         return n;
     }
 
+    private BlockPos occupiedPortalAnchor() {
+        var frame = CubicPortals.frame(CubicLevel.of(axis()), player().blockPosition());
+        return frame == null ? null : CubicPortals.anchor(frame);
+    }
+
+    // The fixture is built along X. Try both faces, checking the entire step and a floor within one block.
+    private Vec3 portalEgress() {
+        ServerPlayer p = player();
+        AABB box = p.getBoundingBox();
+        for (int dz : new int[]{1, -1}) {
+            if (axis().noCollision(p, box.expandTowards(0, 0, dz))
+                    && !axis().noCollision(p, box.move(0, -1.01, dz))) {
+                return p.position().add(0, 0, dz);
+            }
+        }
+        return null;
+    }
+
     private void netherPortal() throws Exception {
-        Report.Check c = report.check("5.1-nether-portal", "Nether portal at the surface: same X/Z in the Nether band, and back to the same frame");
+        Report.Check c = report.check("5.1-nether-portal", "Nether portal at the surface: nearby Nether exit with clear egress and return to the original frame");
         setFlying(false);
         c.put("advancementBefore", advancementDone(ENTER_NETHER));
         BlockPos g = ground(spawn.getX() + 24, spawn.getZ() + 12);
@@ -501,26 +555,35 @@ final class Scenario extends Harness implements Runnable {
         }
         Vec3 in = serverPos();
         c.put("entry", f(ex) + " " + (g.getY() + 1) + " " + f(ez)).put("arrival", f(in.x) + " " + f(in.y) + " " + f(in.z));
-        BlockPos exitFrame = server(() -> {
-            BlockPos at = player().blockPosition();
-            for (BlockPos q : BlockPos.betweenClosed(at.offset(-3, -3, -3), at.offset(3, 3, 3))) {
-                if (axis().getBlockState(q).is(Blocks.NETHER_PORTAL)) return q.immutable();
-            }
-            return null;
-        });
-        c.put("exitPortalBlock", exitFrame == null ? "none within 3 blocks" : exitFrame.toShortString());
+        BlockPos source = g.offset(1, 1, 0);
+        BlockPos exitFrame = server(this::occupiedPortalAnchor);
+        boolean inBand = AxisBands.ofY(Mth.floor(in.y)) == AxisBands.Band.NETHER;
+        boolean clear = server(() -> axis().noCollision(player()));
+        boolean near = false;
+        if (exitFrame != null) {
+            int dx = exitFrame.getX() - source.getX(), dz = exitFrame.getZ() - source.getZ();
+            near = Math.abs(dx) <= 16 && Math.abs(dz) <= 16;
+            c.put("anchorDx", dx).put("anchorDz", dz);
+        }
+        c.put("sourceAnchor", source.toShortString()).put("exitAnchor", String.valueOf(exitFrame))
+                .put("inNetherBand", inBand).put("arrivalClear", clear);
         waitRendered(RH, RV, 60_000);
         look(0, 0);
         shot(c, "5.1-nether-arrival", true);
-        double dx = Math.abs(in.x - ex), dz = Math.abs(in.z - ez);
-        boolean sameXZ = dx <= 1.5 && dz <= 1.5;
-        c.put("dx", dx).put("dz", dz);
-
-        // Back through the exit frame once the portal cooldown has run out.
         boolean back = false;
-        if (exitFrame != null) {
-            tp(in.x + 3, in.y, in.z + 3, 0, 0);
-            waitFor("portal cooldown", 30_000, () -> server(() -> !player().isOnPortalCooldown()));
+        Vec3 step = exitFrame == null || !clear ? null : server(this::portalEgress);
+        boolean steppedOut = false;
+        if (step != null) {
+            steppedOut = server(() -> {
+                ServerPlayer p = player();
+                p.move(MoverType.SELF, step.subtract(p.position()));
+                // Synchronize the client to the endpoint that collision resolution actually allowed.
+                p.connection.teleport(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+                return p.position().distanceTo(step) < 0.1 && axis().noCollision(p) && occupiedPortalAnchor() == null;
+            });
+        }
+        c.put("egress", String.valueOf(step)).put("steppedOut", steppedOut);
+        if (steppedOut && waitFor("portal cooldown", 30_000, () -> server(() -> !player().isOnPortalCooldown())) >= 0) {
             BlockPos ef = exitFrame;
             long backStart = System.currentTimeMillis();
             enter(ef.getX() + 0.5, ef.getY(), ef.getZ() + 0.5);
@@ -529,13 +592,12 @@ final class Scenario extends Harness implements Runnable {
             if (returned >= 0) {
                 Vec3 r = serverPos();
                 c.put("returnArrival", f(r.x) + " " + f(r.y) + " " + f(r.z));
-                back = r.x >= g.getX() + 0.5 && r.x <= g.getX() + 3.5 && Math.abs(r.z - (g.getZ() + 0.5)) <= 1.5
-                        && r.y >= g.getY() && r.y <= g.getY() + 4;
+                back = source.equals(server(this::occupiedPortalAnchor));
             }
         }
         c.put("backInSameFrame", back);
-        c.result(sameXZ && back, "Nether arrival at " + f(in.x) + " " + f(in.y) + " " + f(in.z) + " (dx " + f(dx) + ", dz " + f(dz)
-                + "); return " + (back ? "in the same frame" : "not in the same frame"));
+        c.result(near && inBand && clear && steppedOut && back, "source " + source + ", exit " + exitFrame
+                + ", Nether band " + inBand + ", clear arrival " + clear + ", stepped out " + steppedOut + ", same frame " + back);
         Report.Check adv = report.check("5.4-advancements", "\"We Need to Go Deeper\" and \"The End?\" fire once each");
         adv.put("enterNetherDoneAfterPortal", advancementDone(ENTER_NETHER));
         // Step out of the frame so later stations start clean.
@@ -1562,6 +1624,7 @@ final class Scenario extends Harness implements Runnable {
             c.status(Report.INCONCLUSIVE, "no active exit portal to jump into");
             return;
         }
+        UUID before = server(() -> player().getUUID());
         server(() -> { player().setPortalCooldown(0); return null; });
         enter(portal.getX() + 0.5, portal.getY() + 0.2, portal.getZ() + 0.5);
         long credits = waitFor("the credits", 60_000, () -> client(() -> mc.screen instanceof WinScreen));
@@ -1571,7 +1634,11 @@ final class Scenario extends Harness implements Runnable {
             shot(c, "3.8-credits", false);
             clientRun(() -> { if (mc.screen instanceof WinScreen w) w.onClose(); });
         }
-        long back = waitFor("respawn after the credits", 120_000, () -> inWorld() && server(() -> player().getY() < AxisBands.END_MIN_Y && player().isAlive()));
+        long back = waitFor("respawn after the credits", 120_000, () -> inWorld() && server(() -> {
+            ServerPlayer p = srv().getPlayerList().getPlayer(before);
+            return p != null && p.getY() < AxisBands.END_MIN_Y && p.isAlive();
+        }));
+        server(() -> verifySingleLivePlayer(before));
         waitFor("on the ground after the credits", 30_000, () -> client(() -> mc.player.onGround()));
         Map<String, Object> m = respawnFacts();
         m.forEach(c::put);

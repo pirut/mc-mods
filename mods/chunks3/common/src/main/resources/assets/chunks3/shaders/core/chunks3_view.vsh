@@ -20,14 +20,17 @@ uniform vec3 ChunkOffset;
 uniform int FogShape;
 // The heights shown, from the camera: hidden below x, shown from y to z, hidden above w.
 uniform vec4 VerticalView;
+uniform vec4 PortalPlane;
 
 out float vertexDistance;
 out vec4 vertexColor;
 out vec2 texCoord0;
 out float height;
+out float portalDistance;
 
 void main() {
     vec3 pos = Position + ChunkOffset;
+    portalDistance = dot(PortalPlane, vec4(pos, 1.0));
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
     gl_ClipDistance[0] = pos.y - VerticalView.x;
     gl_ClipDistance[1] = VerticalView.w - pos.y;

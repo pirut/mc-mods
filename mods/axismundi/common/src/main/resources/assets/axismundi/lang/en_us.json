@@ -1,4 +1,5 @@
 {
+  "axismundi.spawn.timeout": "Timed out preparing a safe spawn. Reconnect to resume.",
   "generator.axismundi.axis_mundi": "Axis Mundi",
   "advancement.axismundi.root.title": "Axis Mundi",
   "advancement.axismundi.root.description": "One world, three layers.",

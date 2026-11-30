@@ -19,6 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -39,6 +40,7 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.PlayerList;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
@@ -162,11 +164,95 @@ abstract class Harness {
         throw new IllegalStateException("the Axis Mundi level is not cubic");
     }
 
-    /** Server thread only. */
+    /** Server thread only. Verifies PlayerList membership, UUID lookup, and connection.player agree. */
     ServerPlayer player() {
-        List<ServerPlayer> players = srv().getPlayerList().getPlayers();
+        PlayerList list = srv().getPlayerList();
+        List<ServerPlayer> players = list.getPlayers();
         if (players.isEmpty()) throw new IllegalStateException("no player on the server");
-        return players.get(0);
+        if (players.size() != 1) {
+            throw new IllegalStateException("expected exactly 1 player in PlayerList, found " + players.size()
+                    + ": " + describePlayers(players, list));
+        }
+        ServerPlayer p = players.get(0);
+        ServerPlayer byUuid = list.getPlayer(p.getUUID());
+        if (byUuid != p) {
+            throw new IllegalStateException("PlayerList.getPlayers().get(0) != PlayerList.getPlayer(" + p.getUUID()
+                    + "): list=" + describePlayer(p) + ", byUuid=" + describePlayer(byUuid));
+        }
+        if (p.connection != null && p.connection.player != p) {
+            throw new IllegalStateException("PlayerList player != connection.player: list=" + describePlayer(p)
+                    + ", connection.player=" + describePlayer(p.connection.player));
+        }
+        return p;
+    }
+
+    /** Server thread only. Verifies an exact single live player after respawn (no duplicate or discarded entries). */
+    ServerPlayer verifySingleLivePlayer(UUID uuid) {
+        PlayerList list = srv().getPlayerList();
+        List<ServerPlayer> players = list.getPlayers();
+        List<ServerPlayer> matching = new ArrayList<>();
+        for (ServerPlayer candidate : players) {
+            if (uuid.equals(candidate.getUUID())) {
+                matching.add(candidate);
+            }
+        }
+        ServerPlayer byUuid = list.getPlayer(uuid);
+        if (players.size() != 1 || matching.size() != 1 || byUuid == null) {
+            throw new IllegalStateException("PlayerList membership corrupted after respawn for " + uuid
+                    + ": total=" + players.size() + ", matchingUuid=" + matching.size()
+                    + ", byUuid=" + describePlayer(byUuid) + ", all=" + describePlayers(players, list));
+        }
+        ServerPlayer p = matching.get(0);
+        if (byUuid != p) {
+            throw new IllegalStateException("PlayerList.getPlayer(" + uuid + ") disagrees with PlayerList.getPlayers(): "
+                    + "list=" + describePlayer(p) + ", byUuid=" + describePlayer(byUuid));
+        }
+        if (p.connection == null || p.connection.player != p) {
+            throw new IllegalStateException("connection.player disagrees with PlayerList after respawn for " + uuid
+                    + ": list=" + describePlayer(p)
+                    + ", connection.player=" + describePlayer(p.connection == null ? null : p.connection.player));
+        }
+        if (!p.isAlive() || p.isRemoved()) {
+            throw new IllegalStateException("respawned player is not live: " + describePlayer(p));
+        }
+        List<ServerPlayer> levelPlayers = new ArrayList<>();
+        for (ServerLevel level : srv().getAllLevels()) {
+            levelPlayers.addAll(level.players());
+            var byEntity = level.getEntity(uuid);
+            if (level == p.level()) {
+                if (byEntity != p) {
+                    throw new IllegalStateException("ServerLevel.getEntity(" + uuid + ") in "
+                            + level.dimension().location() + " disagrees with PlayerList: expected="
+                            + describePlayer(p) + ", found=" + byEntity);
+                }
+            } else if (byEntity != null) {
+                throw new IllegalStateException("Duplicate entity for " + uuid + " found in other level "
+                        + level.dimension().location() + ": " + byEntity + " (live=" + describePlayer(p) + ")");
+            }
+        }
+        if (levelPlayers.size() != 1 || levelPlayers.get(0) != p) {
+            throw new IllegalStateException("ServerLevel.players() across all levels corrupted after respawn for "
+                    + uuid + ": total=" + levelPlayers.size() + ", all=" + describePlayers(levelPlayers, list)
+                    + ", expected=" + describePlayer(p));
+        }
+        return p;
+    }
+
+    private static String describePlayers(List<ServerPlayer> players, PlayerList list) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < players.size(); i++) {
+            if (i > 0) sb.append(", ");
+            ServerPlayer p = players.get(i);
+            sb.append(describePlayer(p)).append("(byUuidMatch=").append(list.getPlayer(p.getUUID()) == p).append(")");
+        }
+        return sb.append("]").toString();
+    }
+
+    private static String describePlayer(ServerPlayer p) {
+        if (p == null) return "null";
+        boolean connMatch = p.connection != null && p.connection.player == p;
+        return "ServerPlayer{id=" + p.getId() + ",uuid=" + p.getUUID() + ",alive=" + p.isAlive()
+                + ",removed=" + p.isRemoved() + ",connMatch=" + connMatch + "}";
     }
 
     BlockState block(BlockPos pos) throws Exception {
