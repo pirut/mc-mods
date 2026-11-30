@@ -420,7 +420,7 @@ abstract class Harness {
         for (long k : c.meshed) meshed.add(k);
         int[] counts = server(() -> {
             ServerCubeWorld cubes = cubes();
-            int total = 0, serverLoaded = 0, solid = 0, missing = 0, holey = 0, absentAny = 0;
+            int total = 0, serverLoaded = 0, solid = 0, missing = 0, holey = 0, absentAny = 0, exposedSolid = 0;
             for (int x = -rh; x <= rh; x++) for (int y = -rv; y <= rv; y++) for (int z = -rh; z <= rh; z++) {
                 total++;
                 long key = CubeKey.pack(c.cx + x, c.cy + y, c.cz + z);
@@ -438,15 +438,17 @@ abstract class Harness {
                     if (n != null && n.isEmpty()) { exposed = true; break; }
                 }
                 if (!exposed) continue;
+                exposedSolid++;
                 if (!here) missing++;
                 else if (c.known && !meshed.contains(key)) holey++;
             }
-            return new int[]{total, serverLoaded, solid, missing, holey, absentAny};
+            return new int[]{total, serverLoaded, solid, missing, holey, absentAny, exposedSolid};
         });
         o.addProperty("box", (2 * rh + 1) + "x" + (2 * rv + 1) + "x" + (2 * rh + 1) + " cubes at " + c.cx + "," + c.cy + "," + c.cz);
         o.addProperty("cubes", counts[0]);
         o.addProperty("serverLoaded", counts[1]);
         o.addProperty("serverWithBlocks", counts[2]);
+        o.addProperty("exposedSolid", counts[6]);
         o.addProperty("clientPresent", present.size());
         o.addProperty("clientAbsent", counts[5]);
         o.addProperty("missingVisible", counts[3]);
@@ -454,7 +456,7 @@ abstract class Harness {
         o.addProperty("meshQueue", c.pending);
         o.addProperty("meshes", c.meshes);
         o.addProperty("meshStateKnown", c.known);
-        o.addProperty("settled", counts[3] == 0 && counts[4] == 0 && c.pending == 0 && counts[1] == counts[0]);
+        o.addProperty("settled", c.known && counts[3] == 0 && counts[4] == 0 && counts[5] == 0 && counts[1] == counts[0]);
         return o;
     }
 

@@ -30,6 +30,7 @@ public final class RetailTest implements ClientModInitializer {
     private int stage;
     private int menuFrames;
     private java.util.concurrent.CompletableFuture<Void> reload;
+    private String lastScreen;
     private boolean crossed;
     private boolean returning;
     private boolean rendered;
@@ -60,7 +61,34 @@ public final class RetailTest implements ClientModInitializer {
                     + " remote " + mc.level.getBlockState(entry.offset(-1, -400, 0))
                     + " rendered " + ImmersiveProbe.rendered() + " faces " + ImmersiveProbe.count(mc));
         }
-        if (stage == 0 && revisit) stage = 1;
+        if (revisit && stage < 2 && mc.screen != null && mc.getOverlay() == null) {
+            String title = mc.screen.getTitle().getString();
+            if (!title.equals(lastScreen)) {
+                System.out.println("AXIS TEST loading screen " + title);
+                lastScreen = title;
+            }
+            if (mc.screen instanceof net.minecraft.client.gui.screens.BackupConfirmScreen
+                    || mc.screen instanceof net.minecraft.client.gui.screens.ConfirmScreen) {
+                for (var child : mc.screen.children()) {
+                    if (child instanceof net.minecraft.client.gui.components.Button button
+                            && button.getMessage().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents label
+                            && java.util.Set.of("selectWorld.backupJoinSkipButton", "gui.proceed", "gui.yes").contains(label.getKey())) {
+                        button.onPress();
+                        return;
+                    }
+                }
+            }
+        }
+        if (stage == 0 && revisit) {
+            String world = System.getProperty("axismundi.retailWorld");
+            if (world == null || mc.player != null) stage = 1;
+            else if (mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
+                stage = 1;
+                System.out.println("AXIS TEST reopening " + world);
+                mc.createWorldOpenFlows().openWorld(world, () -> mc.setScreen(new TitleScreen()));
+            }
+            return;
+        }
         if (stage == 0 && mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
             stage++;
             String name = "Axis regression " + System.currentTimeMillis();

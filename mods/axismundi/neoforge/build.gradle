@@ -6,6 +6,7 @@ evaluationDependsOn(':chunks3:neoforge')
 def chunks3Project = project(':chunks3:neoforge')
 
 dependencies {
+    compileOnly("maven.modrinth:iris:${chunks3Project.iris_neoforge_version}") { transitive = false }
     implementation chunks3Project
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
 }
@@ -68,7 +69,8 @@ neoForge {
             loadedMods = [mods."${mod_id}", mods.chunks3, mods.axismundiplaytest]
             gameDirectory = project.file('run-playtest')
             jvmArguments.addAll(providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ').toList())
-            programArguments.addAll('--width', '1280', '--height', '720')
+            boolean softwareShaders = System.getenv('AXIS_PLAYTEST_VARIANT') == 'shader'
+            programArguments.addAll('--width', softwareShaders ? '854' : '1280', '--height', softwareShaders ? '480' : '720')
         }
     }
 }

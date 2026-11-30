@@ -783,22 +783,43 @@ final class Scenario extends Harness implements Runnable {
                 "Sodium loaded: " + sodium + ", active shader pack: " + name);
     }
 
+    private void startGlide() throws Exception {
+        cmd("gamemode survival");
+        waitFor("falling", 5000, () -> client(() -> mc.player.getDeltaMovement().y < 0));
+        clientRun(() -> mc.player.connection.send(new net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket(
+                mc.player, net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.START_FALL_FLYING)));
+    }
+
     private void elytra() throws Exception {
         Report.Check c = report.check("1.3-far-view", "Elytra glide streams terrain out to the horizon");
         Vec3 start = new Vec3(spawn.getX() + .5, 230, spawn.getZ() + .5);
         go("glide", start.x, start.y, start.z, -90, 6, true, RH, RV, STATION_TIMEOUT);
         cmd("item replace entity @s armor.chest with minecraft:elytra");
         try {
-            cmd("gamemode survival");
-            waitFor("falling", 5000, () -> client(() -> mc.player.getDeltaMovement().y < 0));
-            clientRun(() -> mc.player.connection.send(new net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket(
-                    mc.player, net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.START_FALL_FLYING)));
+            startGlide();
             long glide = waitFor("128 block glide", 30_000, () -> server(() -> player().isFallFlying() && player().getX() >= start.x + 128));
+            look(-90, 50);
+            long approach = waitFor("glide approach to terrain", 30_000, () -> server(() ->
+                    player().getY() <= cubes().generator().surfaceY(player().getBlockX(), player().getBlockZ()) + 12));
             cmd("gamemode creative");
+            waitFor("client may fly", 5000, () -> client(() -> mc.player.getAbilities().mayfly));
             setFlying(true);
-            long arrival = System.nanoTime();
-            JsonObject state = waitRendered(RH, RV, 45_000);
-            long latency = (System.nanoTime() - arrival) / 1_000_000;
+            look(-90, 8);
+            // A global mesh queue may contain work behind the player long after this arrival is complete.
+            // Count the actual exposed solid cubes at the landing, requiring three consecutive complete samples.
+            int streak = 0;
+            long arrival = System.nanoTime(), latency;
+            JsonObject state;
+            do {
+                state = renderState(RH, RV);
+                boolean complete = state.has("exposedSolid") && state.get("exposedSolid").getAsInt() > 0
+                        && state.get("meshStateKnown").getAsBoolean() && state.get("clientAbsent").getAsInt() == 0
+                        && state.get("serverLoaded").getAsInt() == state.get("cubes").getAsInt()
+                        && state.get("missingVisible").getAsInt() == 0 && state.get("holeyVisible").getAsInt() == 0;
+                streak = complete ? streak + 1 : 0;
+                latency = (System.nanoTime() - arrival) / 1_000_000;
+                if (streak < 3) sleep(250);
+            } while (streak < 3 && latency < 45_000);
             long horizon = waitFor("visible far terrain settled", 45_000, () -> client(() -> {
                 var far = io.github.pirut.chunks3.client.ClientCubeWorld.current().far();
                 // Check the centre and both sides of the forward (+X) view at the haze boundary.
@@ -816,8 +837,8 @@ final class Scenario extends Harness implements Runnable {
                 return far.drawnCount() > 0;
             }));
             shot(c, "1.3-glide-horizon", true);
-            c.put("arrivalMs", latency).put("render", state).put("horizonWaitMs", horizon).put("glideMs", glide);
-            c.result(glide >= 0 && state.get("settled").getAsBoolean() && state.get("meshStateKnown").getAsBoolean()
+            c.put("approachMs", approach).put("consecutiveCompleteSamples", streak).put("arrivalMs", latency).put("render", state).put("horizonWaitMs", horizon).put("glideMs", glide);
+            c.result(glide >= 0 && approach >= 0 && streak >= 3
                     && latency <= 45_000 && horizon >= 0, "128 block glide " + glide + " ms; arrived and meshed after " + latency + " ms; far view wait " + horizon);
         } finally {
             cmd("gamemode creative");
@@ -941,7 +962,26 @@ final class Scenario extends Harness implements Runnable {
         o.addProperty("maxFogEndRelStepAt", atEnd);
         o.addProperty("fogShapeChanges", shapeChanges);
         o.addProperty("fogShapeChangeAt", atShape);
-        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && maxLuma <= LUMA_STEP && maxEnd == 0 && shapeChanges == 0);
+        double seamLuma = maxLuma;
+        if ("shader".equals(System.getenv("AXIS_PLAYTEST_VARIANT")) && toY < 0) {
+            // Underground the upper frame includes rock, so changing viewpoint by two blocks can expose
+            // a different material. Isolate the actual boundary with two almost identical camera poses.
+            int boundary = fromY > -100 ? -64 : -273;
+            double eye = client(() -> (double) mc.player.getEyeHeight());
+            double[] luma = new double[2];
+            List<Double> heights = new ArrayList<>();
+            for (int i = 0; i < 2; i++) {
+                tp(x, boundary - eye + (i == 0 ? .03 : -.03), z, yaw, pitch);
+                setFlying(true);
+                frames(8);
+                heights.add(client(() -> mc.gameRenderer.getMainCamera().getPosition().y));
+                luma[i] = measure()[1];
+            }
+            seamLuma = heights.get(0) > boundary && heights.get(1) < boundary ? Math.abs(luma[1] - luma[0]) : 1;
+            o.add("boundaryCameraY", Report.json(heights));
+            o.addProperty("boundaryLumaStep", seamLuma);
+        }
+        o.addProperty("continuous", maxFog <= COLOUR_STEP && maxSky <= COLOUR_STEP && seamLuma <= LUMA_STEP && maxEnd == 0 && shapeChanges == 0);
         o.add("rows", rows);
         return o;
     }
@@ -1620,9 +1660,21 @@ final class Scenario extends Harness implements Runnable {
         shot(dragon, "3.2-bossbar-710", false);
         if (seen >= 0) dragonBefore = dragons().get(0).getUUID();
         // No boss bar just below the End band, nor in the Overworld.
-        tp(0.5, 620, 0.5, 0, 0);
-        setFlying(true);
-        sleep(3000);
+        go("3.2 glide below End", 80.5, 665, 80.5, -90, 40, true, 1, 1, STATION_TIMEOUT);
+        cmd("item replace entity @s armor.chest with minecraft:elytra");
+        boolean glided;
+        try {
+            startGlide();
+            glided = waitFor("glide below the End", 18_000, () -> server(() ->
+                    player().isFallFlying() && player().getY() < 639)) >= 0;
+        } finally {
+            cmd("gamemode creative");
+            waitFor("client can stop gliding", 5000, () -> client(() -> mc.player.getAbilities().mayfly));
+            setFlying(true);
+            cmd("item replace entity @s armor.chest with minecraft:air");
+        }
+        ticks(40);
+        dragon.put("glidedBelowEnd", glided).put("belowEndY", serverPos().y);
         List<String> at620 = bossBars();
         shot(dragon, "3.2-bossbar-620", false);
         tp(spawn.getX() + 0.5, spawn.getY() + 2, spawn.getZ() + 0.5, 0, 0);
@@ -1634,7 +1686,7 @@ final class Scenario extends Harness implements Runnable {
         ticks(40);
         List<String> atNether = bossBars();
         dragon.put("bossBarsInNether", atNether);
-        boolean ok = atNether.isEmpty() && seen >= 0 && facts.get("count").getAsInt() == 1 && barMs >= 0 && at620.isEmpty() && atSpawn.isEmpty();
+        boolean ok = glided && atNether.isEmpty() && seen >= 0 && facts.get("count").getAsInt() == 1 && barMs >= 0 && at620.isEmpty() && atSpawn.isEmpty();
         dragon.result(ok, facts.get("count").getAsInt() + " dragon(s); boss bar at 710 " + bars + ", at 620 " + at620 + ", at spawn " + atSpawn);
 
         // 3.3: hurt the dragon a little and watch its health while crystals stand.
@@ -1833,6 +1885,13 @@ final class Scenario extends Harness implements Runnable {
         // block crystal placement, so clear them and any dropped items first.
         c.put("clearOrbs", cmd("kill @e[type=minecraft:experience_orb]"));
         c.put("clearItems", cmd("kill @e[type=minecraft:item]"));
+        BlockPos spikeProbe = server(() -> {
+            var spike = SpikeFeature.getSpikesForLevel(axis()).getFirst();
+            return new BlockPos(spike.getCenterX(), AxisBands.END_OFFSET + spike.getHeight() - 4, spike.getCenterZ());
+        });
+        ready(spikeProbe.getX(), spikeProbe.getY(), spikeProbe.getZ(), 1, 1, STATION_TIMEOUT);
+        boolean removed = server(() -> axis().getBlockState(spikeProbe).is(Blocks.OBSIDIAN)
+                && axis().setBlockAndUpdate(spikeProbe, Blocks.AIR.defaultBlockState()));
         hold("minecraft:end_crystal", 4);
         List<String> uses = new ArrayList<>();
         for (Direction d : Direction.Plane.HORIZONTAL) {
@@ -1854,13 +1913,19 @@ final class Scenario extends Harness implements Runnable {
         c.put("crystalUses", uses);
         sleep(2000);
         c.put("respawnStageAfterPlacing", String.valueOf(server(() -> field(axis().getDragonFight(), "respawnStage"))));
+        List<BlockPos> beams = server(() -> axis().getEntitiesOfClass(EndCrystal.class, new AABB(portal).inflate(6)).stream()
+                .map(EndCrystal::getBeamTarget).filter(java.util.Objects::nonNull).toList());
+        boolean beamsInEnd = beams.size() == 4 && beams.stream().allMatch(pos -> AxisBands.ofY(pos.getY()) == AxisBands.Band.END);
+        c.put("beamTargets", beams.toString());
         shot(c, "3.7-beams", true);
         long seen = waitFor("a respawned dragon", 120_000, () -> !dragons().isEmpty());
         JsonObject f = dragonFacts();
         c.put("after", f).put("waitedMs", seen);
         double y = seen >= 0 ? server(() -> axis().getDragons().get(0).getY()) : -1;
         shot(c, "3.7-new-dragon", false);
-        c.result(seen >= 0 && y >= AxisBands.END_MIN_Y && y <= AxisBands.END_MAX_Y,
+        boolean rebuilt = removed && block(spikeProbe).is(Blocks.OBSIDIAN);
+        c.put("spikeProbe", spikeProbe.toShortString()).put("pillarRebuilt", rebuilt);
+        c.result(beamsInEnd && rebuilt && seen >= 0 && y >= AxisBands.END_MIN_Y && y <= AxisBands.END_MAX_Y,
                 seen < 0 ? "no new dragon within 120 s (stage " + c.json.getAsJsonObject("evidence").get("respawnStageAfterPlacing") + ")" : "new dragon at Y " + f(y));
         // Leave the fight resolved for the later stations.
         if (seen >= 0) {
@@ -2130,6 +2195,7 @@ final class Scenario extends Harness implements Runnable {
         cmd("weather clear");
         int shots = 0;
         axisRefInvalid.clear();
+        Map<String, String> wrongPrograms = new LinkedHashMap<>();
         JsonArray stations = new JsonArray();
         for (References.View v : referenceViews) {
             renderDistance(v.renderDistance());
@@ -2138,6 +2204,12 @@ final class Scenario extends Harness implements Runnable {
             JsonObject st = go("ref " + v.name(), v.x(), v.y(), v.z(), v.yaw(), v.pitch(), true, RH, RV, STATION_TIMEOUT);
             boolean arrived = st.has("tpMs") && st.get("tpMs").getAsLong() >= 0;
             boolean settled = st.has("render") && st.getAsJsonObject("render").get("settled").getAsBoolean();
+            if ("shader".equals(System.getenv("AXIS_PLAYTEST_VARIANT"))) {
+                String activeProgram = client(() -> Class.forName("net.irisshaders.iris.Iris")
+                        .getMethod("getCurrentDimension").invoke(null).toString());
+                st.addProperty("irisDimension", activeProgram);
+                if (!v.layer().dimension.equals(activeProgram)) wrongPrograms.put(v.name(), activeProgram);
+            }
             boolean valid = arrived && settled;
             st.addProperty("valid", valid);
             if (!valid) {
@@ -2158,6 +2230,11 @@ final class Scenario extends Harness implements Runnable {
         cmd("gamemode creative");
         setFlying(true);
         c.put("stations", stations);
+        if ("shader".equals(System.getenv("AXIS_PLAYTEST_VARIANT"))) {
+            var check = report.check("setup-layer-programs", "Iris selects the vanilla shader program for each Axis layer");
+            check.put("mismatches", wrongPrograms);
+            check.result(wrongPrograms.isEmpty(), "mismatched layer programs: " + wrongPrograms);
+        }
         if (!axisRefInvalid.isEmpty()) {
             c.put("invalid", axisRefInvalid);
             c.status(Report.FAIL, shots + "/" + referenceViews.size() + " valid Axis views; invalid: " + axisRefInvalid);

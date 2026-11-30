@@ -44,7 +44,7 @@ jobs:
       - name: Install Xvfb and Mesa
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 flite1-dev
       - name: Build the release jars and the play-test driver
         run: |
           loader="$AXIS_PLAYTEST_LOADER"
@@ -119,7 +119,7 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 flite1-dev
       - name: Create a linked shaft, install Immersive Portals 6.0.6 and traverse the saved pair
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
