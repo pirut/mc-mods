@@ -24,7 +24,7 @@ public final class PackTest {
         return Boolean.getBoolean("axis.packTest") && "true".equals(System.getenv("GITHUB_ACTIONS"));
     }
 
-    private enum Stage { TITLE, SPAWN, MENU, BUILD, ENTER, EXIT }
+    private enum Stage { TITLE, SPAWN, MENU, BUILD, ENTER, EXIT, DONE }
     private Stage stage = Stage.TITLE;
     private int menuFrames;
     private int ticks;
@@ -100,9 +100,10 @@ public final class PackTest {
                 stage = Stage.EXIT;
             }
             case EXIT -> {
-                if (Math.abs(player.getZ() - exitZ) < 0.65 || player.blockPosition().getZ() == entry.getZ()) return;
+                if (player.getZ() <= exitZ || player.getBoundingBox().minZ < entry.getZ() + 1) return;
                 require(player.getY() < -272 && mc.level.noCollision(player, player.getBoundingBox()), "could not step out");
                 mc.options.keyUp.setDown(false);
+                stage = Stage.DONE;
                 System.out.println("AXIS PACK PASS stepped out at " + player.position());
                 mc.stop();
             }
