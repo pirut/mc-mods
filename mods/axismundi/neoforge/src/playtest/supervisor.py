@@ -61,7 +61,7 @@ def stop(process):
 
 
 def scan_logs(paths):
-    """Lines at ERROR level, or exceptions, that mention axismundi, chunks3 or mixin."""
+    """Record mod errors and exceptions. Every ERROR in a graphics run is also a failure."""
     hits = []
     pattern = re.compile(r"axismundi|chunks3|mixin|iris|sodium|shader", re.IGNORECASE)
     # Known runner noise that names no mod: the narrator's missing text-to-speech library.
@@ -81,7 +81,7 @@ def scan_logs(paths):
             # classpath in a native-library message) and the dev source folders do not count.
             window = "\n".join(lines[i:i + 12])
             window = re.sub(r"(/[\w.+-]+)+(\.jar|/main)?", "<path>", window)
-            if pattern.search(window):
+            if pattern.search(window) or (error and VARIANT in ("shader", "sodium-iris")):
                 hits.append({"file": path.name, "line": i + 1, "text": line.strip()[:400]})
     # The same message repeats a lot; keep the first of each.
     seen, unique = set(), []

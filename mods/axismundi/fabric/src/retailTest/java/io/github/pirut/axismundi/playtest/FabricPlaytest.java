@@ -1,18 +1,17 @@
 package io.github.pirut.axismundi.playtest;
 
-import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 
-public final class FabricPlaytest implements ClientModInitializer {
+public final class FabricPlaytest {
     private static PlaytestMod driver;
 
     public static void afterFrame() {
         if (driver != null) driver.afterFrame();
     }
 
-    @Override public void onInitializeClient() {
+    public static void register() {
         PlaytestMod playtest = new PlaytestMod();
         if (playtest.out == null) return;
         driver = playtest;

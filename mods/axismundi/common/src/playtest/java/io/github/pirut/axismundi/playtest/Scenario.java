@@ -683,19 +683,7 @@ final class Scenario extends Harness implements Runnable {
             await(server(() -> io.github.pirut.axismundi.AxisReadiness.pinBox(axis(), lease, (x-2)>>4, (x+5)>>4,
                     -18, -4, (z-2)>>4, (z+5)>>4)), STATION_TIMEOUT);
             if (natural == null) {
-                // Vanilla's solid seam caps reject these candidates. Exercise the production open-shaft generator
-                // with two dry mouths, then climb its unmodified transition blocks in the real client.
-                var open = new AxisTransitions(transitions.seed(), (vx, vz) -> true);
-                server(() -> {
-                    for (int dx = -2; dx <= 5; dx++) for (int dz = -2; dz <= 5; dz++) {
-                        for (int y = -272; y <= -65; y++) {
-                            var pos = new BlockPos(x + dx, y, z + dz);
-                            axis().setBlock(pos, open.sampleLowerBlock(pos.getX(), y, pos.getZ()), 18);
-                        }
-                        for (int y = -64; y <= -61; y++) axis().setBlock(new BlockPos(x+dx,y,z+dz), Blocks.AIR.defaultBlockState(), 18);
-                    }
-                    return null;
-                });
+                server(() -> { VentFixture.generate(axis(), transitions.seed(), anchor); return null; });
             }
             List<BlockPos> vines = server(() -> {
                 List<BlockPos> route = new ArrayList<>();
@@ -716,7 +704,14 @@ final class Scenario extends Harness implements Runnable {
             c.put("vineBases", vines.toString());
             if (vines.size() != 13) { c.status(Report.FAIL, "expected one complete vine per tier, found " + vines.size()); return; }
             BlockPos first = vines.getFirst();
-            go("vent mouth", first.getX()+.5, -272, first.getZ()+.5, 0, 0, true, 1, 1, STATION_TIMEOUT);
+            int footY = server(() -> {
+                BlockPos root = first;
+                while (root.getY() > -288 && axis().getBlockState(root.below()).is(net.minecraft.tags.BlockTags.CLIMBABLE)) root = root.below();
+                return axis().getBlockState(root.below()).isFaceSturdy(axis(), root.below(), Direction.UP) ? root.getY() : 0;
+            });
+            c.put("rootY", footY);
+            if (footY >= -272) { c.status(Report.FAIL, "no rooted climbable vine inside the Nether mouth"); return; }
+            go("vent mouth", first.getX()+.5, footY, first.getZ()+.5, 0, 0, true, 1, 1, STATION_TIMEOUT);
             cmd("gamemode survival");
             clientRun(() -> mc.options.keyJump.setDown(true));
             int climbed = 0;
@@ -737,7 +732,7 @@ final class Scenario extends Harness implements Runnable {
                 for (int i = vines.size() - 1; i >= 0; i--) {
                     BlockPos vine = vines.get(i);
                     if (waitFor("descend vine", 20_000, () -> client(() ->
-                            mc.player.getY() <= vine.getY() + 1.4 && mc.player.onClimbable())) < 0) break;
+                            mc.player.getY() <= (vine.equals(first) ? footY : vine.getY()) + .1 && mc.player.onClimbable())) < 0) break;
                     descended++;
                     if (i > 0 && !crossLanding(vines.get(i - 1), vine, false)) break;
                 }
@@ -764,9 +759,16 @@ final class Scenario extends Harness implements Runnable {
             double cx = (Math.abs(dx) > Math.abs(dz) ? upper.getX() : lower.getX()) + .5;
             double cz = (Math.abs(dx) > Math.abs(dz) ? lower.getZ() : upper.getZ()) + .5;
             p.move(MoverType.SELF, new Vec3(cx - p.getX(), 0, cz - p.getZ()));
+            // Report the corner separately. A single diagonal position packet cuts through the solid wall,
+            // and the server correctly returns the player to the previous vine.
+            p.connection.send(new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.Pos(
+                    p.getX(), p.getY(), p.getZ(), p.onGround()));
             double x = destination.getX() + .5, z = destination.getZ() + .5;
             p.move(MoverType.SELF, new Vec3(x - p.getX(), 0, z - p.getZ()));
-            return Math.hypot(x - p.getX(), z - p.getZ()) < .1 && p.onClimbable();
+            boolean reached = Math.hypot(x - p.getX(), z - p.getZ()) < .1 && p.onClimbable();
+            if (!reached) log("vent landing {} to {} stopped at {}, climbable={}", up ? lower : upper,
+                    destination, p.position(), p.onClimbable());
+            return reached;
         });
     }
 
@@ -1046,6 +1048,7 @@ final class Scenario extends Harness implements Runnable {
             around(c, "4.1-y" + y, 0, 180, 0);
             look(180, 60);
             shot(c, "4.1-y" + y + "-down", true);
+            rock.shot("screenshots/4.1-y" + y + "-down.png");
         }
         c.put("atmosphere", fogs);
         // Fog red share and fog end, top to bottom.
@@ -1072,8 +1075,8 @@ final class Scenario extends Harness implements Runnable {
         Map<String, String> dominants = new LinkedHashMap<>();
         census.forEach((y, m) -> dominants.put(Integer.toString(y), dominant(m)));
         rock.put("dominantBlock", dominants).put("census", census);
-        boolean upper = census.get(-100).keySet().stream().anyMatch(k -> k.contains("deepslate") || k.contains("tuff"));
-        boolean middle = census.get(-180).keySet().stream().anyMatch(k -> k.contains("basalt") || k.contains("blackstone") || k.contains("magma"));
+        boolean upper = census.get(-100).keySet().containsAll(List.of("deepslate", "tuff"));
+        boolean middle = census.get(-180).keySet().containsAll(List.of("basalt", "blackstone", "magma_block", "lava"));
         boolean bottom = "netherrack".equals(dominants.get("-350")) || census.get(-350).getOrDefault("netherrack", 0) > 0;
         rock.status(upper && middle && bottom ? Report.NEEDS_EYES : Report.FAIL,
                 "dominant by Y " + dominants + (upper && middle && bottom ? "; layer order matches, screenshots need eyes" : "; expected layer missing"));
@@ -1993,6 +1996,7 @@ final class Scenario extends Harness implements Runnable {
             st.add("noon", a);
             noon.add(a);
             shot(dark, "2-y" + y + "-noon-N", true);
+            islets.shot("screenshots/2-y" + y + "-noon-N.png");
             cmd("time set 12500");
             look(90, -3);
             frames(5);
@@ -2051,12 +2055,14 @@ final class Scenario extends Harness implements Runnable {
         JsonObject noon = sweep("noon", 600, 648, climbX(), climbZ(), 180, -10);
         cmd("time set 12500");
         JsonObject sunset = sweep("sunset", 600, 648, climbX(), climbZ(), 90, -3);
+        cmd("time set 23500");
+        JsonObject sunrise = sweep("sunrise", 600, 648, climbX(), climbZ(), 270, -3);
         cmd("time set noon");
-        c.put("noon", noon).put("sunset", sunset);
+        c.put("noon", noon).put("sunrise", sunrise).put("sunset", sunset);
         c.put("thresholds", "per 2-block step: fog/sky colour <= " + COLOUR_STEP + ", sky luma <= " + LUMA_STEP
                 + "; fog end: no step over twice both neighbours and over 5% of the sweep range");
-        boolean ok = noon.get("continuous").getAsBoolean() && sunset.get("continuous").getAsBoolean();
-        c.result(ok, "noon " + describe(noon) + "; sunset " + describe(sunset));
+        boolean ok = noon.get("continuous").getAsBoolean() && sunset.get("continuous").getAsBoolean() && sunrise.get("continuous").getAsBoolean();
+        c.result(ok, "noon " + describe(noon) + "; sunset " + describe(sunset) + "; sunrise " + describe(sunrise));
     }
 
     private static String describe(JsonObject s) {
@@ -2245,6 +2251,7 @@ final class Scenario extends Harness implements Runnable {
 
     private void referenceConditions(References.View v) throws Exception {
         cmd("time set " + v.time());
+        cmd("effect clear @s minecraft:night_vision");
         if (v.name().equals("rain-y310")) {
             cmd("weather rain");
             long start = server(() -> player().serverLevel().getGameTime());

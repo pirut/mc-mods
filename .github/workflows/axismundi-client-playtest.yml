@@ -26,10 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         loader: [fabric, neoforge]
-        variant: [gameplay, visuals, sodium-iris, shader]
+        variant: [gameplay, visuals, sodium-iris, shader, shader-bands]
     env:
       AXIS_PLAYTEST_LOADER: ${{ matrix.loader }}
-      AXIS_PLAYTEST_VARIANT: ${{ matrix.variant }}
+      AXIS_PLAYTEST_VARIANT: ${{ startsWith(matrix.variant, 'shader') && 'shader' || matrix.variant }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -49,8 +49,9 @@ jobs:
         run: |
           loader="$AXIS_PLAYTEST_LOADER"
           release=jar
-          if [[ "$loader" == fabric ]]; then release=remapJar; fi
-          ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":axismundi:$loader:$release" ":axismundi:$loader:playtestClasses"
+          driver=playtestClasses
+          if [[ "$loader" == fabric ]]; then release=remapJar; driver=retailTestClasses; fi
+          ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":axismundi:$loader:$release" ":axismundi:$loader:$driver"
       - name: Release jars carry no harness
         run: |
           shopt -s nullglob
@@ -66,7 +67,7 @@ jobs:
             done
           done
       - name: Install pinned NeoForge graphics mods in the game directory
-        if: matrix.loader == 'neoforge' && (matrix.variant == 'shader' || matrix.variant == 'sodium-iris')
+        if: matrix.loader == 'neoforge' && (startsWith(matrix.variant, 'shader') || matrix.variant == 'sodium-iris')
         run: |
           mkdir -p mods/axismundi/neoforge/run-playtest/mods
           cd mods/axismundi/neoforge/run-playtest/mods
@@ -77,7 +78,7 @@ jobs:
           4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390  sodium.jar
           HASHES
       - name: Install pinned MakeUp Ultra Fast shader pack (LGPL-3.0-or-later)
-        if: matrix.variant == 'shader'
+        if: startsWith(matrix.variant, 'shader')
         run: |
           game="mods/axismundi/$AXIS_PLAYTEST_LOADER/run-playtest"
           pack="MakeUp-UltraFast-9.6b.zip"
@@ -90,11 +91,14 @@ jobs:
           AXIS_PLAYTEST_BUDGET_MIN: '24'
           AXIS_PLAYTEST_WALL_MIN: '28'
           SELECTED: ${{ inputs.sections }}
+          STATIONS: ${{ matrix.variant }}
         run: |
-          case "$AXIS_PLAYTEST_VARIANT" in
+          case "$STATIONS" in
             gameplay) sections=world-spawn,nether-portal,stacked-portals,portal-boundary,fortress,rules,end-portal,end,overworld-crystal,reload,kill,gateway,respawn-dragon,exit-portal ;;
             visuals) sections=overworld-sky,dig-crossing,descent,vent,flight,elytra,seabed,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
-            *) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
+            shader) sections=shader,reference-axis,reference-vanilla ;;
+            shader-bands) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain ;;
+            sodium-iris) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
           esac
           export AXIS_PLAYTEST_SECTIONS="${SELECTED:-$sections}"
           python3 mods/axismundi/neoforge/src/playtest/supervisor.py "$RUNNER_TEMP/axis-playtest"

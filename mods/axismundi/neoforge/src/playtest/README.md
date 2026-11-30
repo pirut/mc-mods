@@ -1,8 +1,7 @@
 # Axis Mundi client play-test (CI only)
 
 The Axis Mundi client play-test workflow runs Minecraft 1.21.1 on Linux Actions runners under Xvfb and llvmpipe.
-The scenario, evidence recorder and reference-image comparisons live in `common/src/playtest`. Each loader
-has its own development source set and adapter. The workflow inspects the Axis and Chunks3 release jars.
+The scenario, evidence recorder and reference-image comparisons live in `common/src/playtest`. NeoForge loads it from its playtest source set. Fabric uses the existing retailTest driver and shared packtest portal fixture. The workflow inspects the Axis and Chunks3 release jars.
 
 Gameplay and visuals run in parallel disposable worlds of seed 1729. Gameplay keeps the linked portal, spawn
 and dragon lifecycle stations together. Visuals includes creative flight, an equipped elytra glide, the lower
@@ -10,7 +9,7 @@ transition vent, and matched Axis/vanilla views. The vent station searches nine 
 caps close them all it labels the open-mouth generator fixture explicitly in the report.
 
 The graphics jobs repeat the visual stations with pinned Sodium and Iris, first with shaders off, then with
-MakeUp Ultra Fast 9.6b (LGPL-3.0-or-later). Fabric's portal job creates a linked shaft without Immersive
+MakeUp Ultra Fast 9.6b (LGPL-3.0-or-later). The software-rendered shader jobs split the altitude sweeps and reference images across runners. Fabric's portal job creates a linked shaft without Immersive
 Portals and reopens the same save with 6.0.6. The retail driver checks the saved link, samples the remote
 marker through the aperture and walks out and back.
 

@@ -50,7 +50,10 @@ public final class RetailTest implements ClientModInitializer {
             });
             return;
         }
-        if (!Boolean.getBoolean("axismundi.retailTest")) return;
+        if (!Boolean.getBoolean("axismundi.retailTest")) {
+            io.github.pirut.axismundi.playtest.FabricPlaytest.register();
+            return;
+        }
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         if (immersive) ImmersiveProbe.observeRenderPasses();
     }
