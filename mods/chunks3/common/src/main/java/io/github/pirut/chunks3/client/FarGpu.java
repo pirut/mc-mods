@@ -67,8 +67,8 @@ final class FarGpu {
     private final int arenaQuads;
     // Apple GL can serialize a small glBufferSubData behind draws reading another
     // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
-    private final boolean mapFaces;
-    private List<Allocation> retired = new ArrayList<>(), fenced = new ArrayList<>();
+    final boolean mapRanges;
+    private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
     private long fence;
     private final List<Arena> arenas = new ArrayList<>();
     private final TextureBuffer columns = new TextureBuffer(GL30C.GL_RGBA32I, 4096, true);
@@ -144,7 +144,7 @@ final class FarGpu {
 
     FarGpu() {
         RenderSystem.assertOnRenderThread();
-        mapFaces = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
+        mapRanges = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
                 .toLowerCase(java.util.Locale.ROOT).contains("apple");
         depthPrepass = prepassByDefault(DEPTH_PREPASS, GL11C.glGetString(GL11C.GL_VENDOR), GL11C.glGetString(GL11C.GL_RENDERER));
         vao = GL30C.glGenVertexArrays();
@@ -324,7 +324,7 @@ final class FarGpu {
         if (grid != null) {
             for (int i = 0; i < quads.length; i += 4) if ((quads[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) quads[i + 1] = start + faces;
         }
-        if (!mapFaces || !arena.buffer.writeRange(start, quads, grid)) {
+        if (!mapRanges || !arena.buffer.writeRange(start, quads, grid)) {
             if (grid != null) arena.buffer.upload(start + faces, grid);
             arena.buffer.upload(start, quads);
         }
@@ -336,19 +336,21 @@ final class FarGpu {
 
     void free(@Nullable Allocation allocation) {
         if (allocation == null) return;
-        if (mapFaces) retired.add(allocation);
+        if (mapRanges) retire(() -> allocation.arena.release(allocation.range));
         else allocation.arena.release(allocation.range);
         quadBytes -= allocation.size * 16L;
     }
 
+    void retire(Runnable release) { retired.add(release); }
+
     /** Never wait on the GPU. A range removed since the previous fence goes into
      * the next batch and stays unavailable to the allocator until that fence signals. */
     void reclaim() {
-        if (!mapFaces) return;
+        if (!mapRanges) return;
         if (fence != 0) {
             int status = GL32C.glClientWaitSync(fence, 0, 0);
             if (status != GL32C.GL_ALREADY_SIGNALED && status != GL32C.GL_CONDITION_SATISFIED) return;
-            for (Allocation allocation : fenced) allocation.arena.release(allocation.range);
+            for (Runnable release : fenced) release.run();
             fenced.clear();
             GL32C.glDeleteSync(fence);
             fence = 0;

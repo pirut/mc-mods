@@ -782,6 +782,7 @@ public final class FarRenderer {
                 return null;
             }
             gpu = new FarGpu();
+            waterBuffers.attach(gpu);
             gpu.looks(looks);
         }
         return gpu;
