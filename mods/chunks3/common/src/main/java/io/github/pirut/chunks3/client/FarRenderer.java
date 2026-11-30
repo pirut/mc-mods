@@ -391,8 +391,8 @@ public final class FarRenderer {
     static final boolean FAST_WATER = !"false".equals(System.getProperty("chunks3.far.fastWater"));
     /** Preserve water order while skipping dry columns and walls hidden by a drawn neighbor: places in {@link #shownDrawn}. */
     private final IntArrayList waterVisible = new IntArrayList(), waterSurfaces = new IntArrayList(), waterEdges = new IntArrayList();
-    /** The level pass (see {@link LevelPasses}) whose water is drawn; a VR mod's second eye needs its own. */
-    private int waterPass = -1;
+    /** Pass that owns the current column selection and water draw lists. */
+    private int preparedPass = -1;
     private int ticks, frame, uploadedFrame = -1, replaced;
     /** The finest level asked for and drawn; coarser while the player is high up or fast (see {@link #finest}). */
     private int finest = Far.MIN_LEVEL;
@@ -1852,7 +1852,8 @@ public final class FarRenderer {
     public void draw(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
         // Invalidate before fluid, closed/GPU-null, empty-view or failed-submit returns.
         drawCount.begin();
-        patchDraws = false;
+        LevelPasses.active().patchDraws = false;
+        LevelPasses.active().farPrepared = false;
         // Under water, lava or powder snow the near fog hides everything far terrain would draw;
         // drawn anyway, the sea's surface far above showed through it from the deep sea floor.
         if (camera.getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE) {
@@ -1875,7 +1876,9 @@ public final class FarRenderer {
         finally { Timings.FAR_DRAW.since(start); }
     }
 
-    private void drawColumns(FarGpu gpu, Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
+    /** Rebuild the water selection when a nested camera has overwritten the shared column lists. */
+    private int prepareColumns(FarGpu gpu, Camera camera, Frustum frustum, Matrix4f projection) {
+        preparedPass = LevelPasses.current();
         Vec3 position = camera.getPosition();
         int bx = (int) Math.floor(position.x), bz = (int) Math.floor(position.z);
         focal = Math.abs(projection.m11());
@@ -1927,6 +1930,15 @@ public final class FarRenderer {
                 view(position, frustum);
             }
         }
+        return now;
+    }
+
+    private void drawColumns(FarGpu gpu, Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
+        int now = prepareColumns(gpu, camera, frustum, projection);
+        LevelPasses.active().farPrepared = true;
+        Vec3 position = camera.getPosition();
+        var heights = ViewHeights.far(position.y);
+        boolean pack = ShaderBlocks.packInUse();
         if (shown == 0) {
             if (patch != null) patch.notDrawnThisFrame(pack ? "shader pack" : ViewHeights.far(position.y) != null ? "vertical view" : patch.shaderFailed() ? "its shader failed to build" : null);
             return;
@@ -2035,8 +2047,8 @@ public final class FarRenderer {
                 plainDepthPass = LevelPasses.current();
             }
             // The zoom patch draws, and far terrain leaves its tiles to it, only in far terrain's own depth and with an unrestricted vertical view (see ZoomMask#gate).
-            patchDraws = patch != null && patchGate(patch, precise, pack, camera, ViewHeights.far(position.y) == null);
-            if (patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
+            LevelPasses.active().patchDraws = patch != null && patchGate(patch, precise, pack, camera, ViewHeights.far(position.y) == null);
+            if (LevelPasses.active().patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
             if (gpu.begin(pack, pack ? ShaderBlocks.voxyPatch() : null, modelView, farProjection, position, shade, frame, false, false)) {
                 long timer = FarGpuTimers.begin("far opaque");
                 // Under a pack's own depth, columns wholly inside the game's blocks' reach draw no pixel there.
@@ -2054,7 +2066,7 @@ public final class FarRenderer {
                 finally { FarGpuTimers.end(timer, gpu.ranges, -1); }
                 drawCount.submitted(ranges + gpu.ranges);
             }
-            if (patchDraws) {
+            if (LevelPasses.active().patchDraws) {
                 gpu.patchMask(null);
                 long timer = FarGpuTimers.begin("zoom patch");
                 try { patch.draw(modelView, plainDepth, position, curvature, gpu.atmosphere()); }
@@ -3120,9 +3132,6 @@ public final class FarRenderer {
      */
     static boolean preciseDepth(boolean wanted, boolean standIns, boolean apart) { return wanted && (apart || !standIns); }
 
-    /** Whether the zoom patch drew in this frame's far pass, so far water leaves its tiles' water to it. */
-    private boolean patchDraws;
-
     /**
      * Whether the zoom patch draws this frame (see {@link ZoomMask#gate}), uploading its meshes first; otherwise it is
      * told why not, for the debug screen.
@@ -3220,9 +3229,9 @@ public final class FarRenderer {
         return place;
     }
 
-    public void drawWater(Camera camera, Matrix4f modelView, Matrix4f projection) {
-        if (closed || waterPass == LevelPasses.current() || camera.getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE) return;
-        waterPass = LevelPasses.current();
+    public void drawWater(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
+        if (closed || !LevelPasses.active().farPrepared || camera.getFluidInCamera() != net.minecraft.world.level.material.FogType.NONE) return;
+        if (preparedPass != LevelPasses.current()) prepareColumns(gpu(), camera, frustum, projection);
         boolean any = FAST_WATER && !waterVisible.isEmpty();
         if (!FAST_WATER)
             for (int i = 0; i < shown && !any; i++) {
@@ -3247,7 +3256,7 @@ public final class FarRenderer {
         ShaderInstance curved = curvature > 0 ? FarWaterShader.get() : null;
         // With zoom cubes (only when vertical view is unrestricted), far water leaves the tiles whose water the patch drew to it,
         // through the same shader, flat when there is no curve; with none, the game's own shader as ever.
-        ZoomMask waterMask = patch != null && patchDraws && heights == null ? patch.mask(position, curvature, true) : null;
+        ZoomMask waterMask = patch != null && LevelPasses.active().patchDraws && heights == null ? patch.mask(position, curvature, true) : null;
         ShaderInstance masked = curved == null && waterMask != null ? FarWaterShader.get() : null;
         if (curved != null) {
             shader = curved;

@@ -133,8 +133,8 @@ public final class CubeRenderer {
     private LongOpenHashSet camerasLastFrame = new LongOpenHashSet();
 
     private int ticks, drawnFrame = -1, frame;
-    /** The level passes (see {@link LevelPasses}) this renderer last culled for, drew the opaque layers in and drew the translucent ones in. */
-    private int culledPass = -1, opaquePass = -1, translucentPass = -1;
+    /** The pass whose camera owns the current visible meshes and height bounds. */
+    private int culledPass = -1;
     /**
      * How long the last frame took, and the frame time meshing and uploads keep pace with however low the frame rate
      * goes ({@link CubeWorkBudget#pace}).
@@ -748,7 +748,6 @@ public final class CubeRenderer {
     }
 
     public void drawOpaque(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
-        opaquePass = LevelPasses.current();
         prepare(camera, frustum);
         long start = System.nanoTime();
         Vec3 position = camera.getPosition();
@@ -819,17 +818,10 @@ public final class CubeRenderer {
     public int occlusionTestedCount() { return occlusionTested; }
 
     public void drawTranslucent(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
-        // Called at two stages so it draws whichever comes; once per pass, not once per frame, or a
-        // second eye got no water or glass.
-        if (translucentPass == LevelPasses.current()) return;
-        translucentPass = LevelPasses.current();
         prepare(camera, frustum);
         draw(CubeMesher.LAYERS.indexOf(RenderType.translucent()), visible, camera.getPosition(), modelView, projection, true, true);
         draw(CubeMesher.LAYERS.indexOf(RenderType.tripwire()), visible, camera.getPosition(), modelView, projection, true, true);
     }
-
-    /** Whether the opaque layers are drawn in this pass of the level already. */
-    public boolean drewOpaqueThisPass() { return opaquePass == LevelPasses.current(); }
 
     /**
      * Draws the opaque layers of every mesh inside a shader pack's shadow map into it, so near
@@ -929,6 +921,7 @@ public final class CubeRenderer {
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         Vec3 position = camera.getPosition();
         boolean any = false;
+        prepare(camera, frustum);
         LongOpenHashSet caves = caveSeen;
         VerticalView heights = ViewHeights.near(position.y);
         FlywheelCompat.sync(world.client(), world.cubes(), heights, entity -> ViewHeights.blockEntityVisible(heights, entity, dispatcher.getRenderer(entity)));
