@@ -7,6 +7,8 @@ import io.github.pirut.axismundi.AxisHold;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.axismundi.dragon.AxisDragon;
 import io.github.pirut.chunks3.Cube;
+import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.chunks3.portal.CubicPortals;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +39,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.MoverType;
 import net.minecraft.world.entity.boss.enderdragon.EndCrystal;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.item.BucketItem;
@@ -508,8 +511,26 @@ final class Scenario extends Harness implements Runnable {
         return n;
     }
 
+    private BlockPos occupiedPortalAnchor() {
+        var frame = CubicPortals.frame(CubicLevel.of(axis()), player().blockPosition());
+        return frame == null ? null : CubicPortals.anchor(frame);
+    }
+
+    // The fixture is built along X. Try both faces, checking the entire step and a floor within one block.
+    private Vec3 portalEgress() {
+        ServerPlayer p = player();
+        AABB box = p.getBoundingBox();
+        for (int dz : new int[]{1, -1}) {
+            if (axis().noCollision(p, box.expandTowards(0, 0, dz))
+                    && !axis().noCollision(p, box.move(0, -1.01, dz))) {
+                return p.position().add(0, 0, dz);
+            }
+        }
+        return null;
+    }
+
     private void netherPortal() throws Exception {
-        Report.Check c = report.check("5.1-nether-portal", "Nether portal at the surface: same X/Z in the Nether band, and back to the same frame");
+        Report.Check c = report.check("5.1-nether-portal", "Nether portal at the surface: nearby Nether exit with clear egress and return to the original frame");
         setFlying(false);
         c.put("advancementBefore", advancementDone(ENTER_NETHER));
         BlockPos g = ground(spawn.getX() + 24, spawn.getZ() + 12);
@@ -534,26 +555,35 @@ final class Scenario extends Harness implements Runnable {
         }
         Vec3 in = serverPos();
         c.put("entry", f(ex) + " " + (g.getY() + 1) + " " + f(ez)).put("arrival", f(in.x) + " " + f(in.y) + " " + f(in.z));
-        BlockPos exitFrame = server(() -> {
-            BlockPos at = player().blockPosition();
-            for (BlockPos q : BlockPos.betweenClosed(at.offset(-3, -3, -3), at.offset(3, 3, 3))) {
-                if (axis().getBlockState(q).is(Blocks.NETHER_PORTAL)) return q.immutable();
-            }
-            return null;
-        });
-        c.put("exitPortalBlock", exitFrame == null ? "none within 3 blocks" : exitFrame.toShortString());
+        BlockPos source = g.offset(1, 1, 0);
+        BlockPos exitFrame = server(this::occupiedPortalAnchor);
+        boolean inBand = AxisBands.ofY(Mth.floor(in.y)) == AxisBands.Band.NETHER;
+        boolean clear = server(() -> axis().noCollision(player()));
+        boolean near = false;
+        if (exitFrame != null) {
+            int dx = exitFrame.getX() - source.getX(), dz = exitFrame.getZ() - source.getZ();
+            near = Math.abs(dx) <= 16 && Math.abs(dz) <= 16;
+            c.put("anchorDx", dx).put("anchorDz", dz);
+        }
+        c.put("sourceAnchor", source.toShortString()).put("exitAnchor", String.valueOf(exitFrame))
+                .put("inNetherBand", inBand).put("arrivalClear", clear);
         waitRendered(RH, RV, 60_000);
         look(0, 0);
         shot(c, "5.1-nether-arrival", true);
-        double dx = Math.abs(in.x - ex), dz = Math.abs(in.z - ez);
-        boolean sameXZ = dx <= 1.5 && dz <= 1.5;
-        c.put("dx", dx).put("dz", dz);
-
-        // Back through the exit frame once the portal cooldown has run out.
         boolean back = false;
-        if (exitFrame != null) {
-            tp(in.x + 3, in.y, in.z + 3, 0, 0);
-            waitFor("portal cooldown", 30_000, () -> server(() -> !player().isOnPortalCooldown()));
+        Vec3 step = exitFrame == null || !clear ? null : server(this::portalEgress);
+        boolean steppedOut = false;
+        if (step != null) {
+            steppedOut = server(() -> {
+                ServerPlayer p = player();
+                p.move(MoverType.SELF, step.subtract(p.position()));
+                // Synchronize the client to the endpoint that collision resolution actually allowed.
+                p.connection.teleport(p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot());
+                return p.position().distanceTo(step) < 0.1 && axis().noCollision(p) && occupiedPortalAnchor() == null;
+            });
+        }
+        c.put("egress", String.valueOf(step)).put("steppedOut", steppedOut);
+        if (steppedOut && waitFor("portal cooldown", 30_000, () -> server(() -> !player().isOnPortalCooldown())) >= 0) {
             BlockPos ef = exitFrame;
             long backStart = System.currentTimeMillis();
             enter(ef.getX() + 0.5, ef.getY(), ef.getZ() + 0.5);
@@ -562,13 +592,12 @@ final class Scenario extends Harness implements Runnable {
             if (returned >= 0) {
                 Vec3 r = serverPos();
                 c.put("returnArrival", f(r.x) + " " + f(r.y) + " " + f(r.z));
-                back = r.x >= g.getX() + 0.5 && r.x <= g.getX() + 3.5 && Math.abs(r.z - (g.getZ() + 0.5)) <= 1.5
-                        && r.y >= g.getY() && r.y <= g.getY() + 4;
+                back = source.equals(server(this::occupiedPortalAnchor));
             }
         }
         c.put("backInSameFrame", back);
-        c.result(sameXZ && back, "Nether arrival at " + f(in.x) + " " + f(in.y) + " " + f(in.z) + " (dx " + f(dx) + ", dz " + f(dz)
-                + "); return " + (back ? "in the same frame" : "not in the same frame"));
+        c.result(near && inBand && clear && steppedOut && back, "source " + source + ", exit " + exitFrame
+                + ", Nether band " + inBand + ", clear arrival " + clear + ", stepped out " + steppedOut + ", same frame " + back);
         Report.Check adv = report.check("5.4-advancements", "\"We Need to Go Deeper\" and \"The End?\" fire once each");
         adv.put("enterNetherDoneAfterPortal", advancementDone(ENTER_NETHER));
         // Step out of the frame so later stations start clean.

@@ -14,7 +14,7 @@ First beta of Axis Mundi. The Nether, the Overworld and the End are stacked in o
 - Rules change by height. In the Nether layer, water evaporates, lava flows fast and far, and beds explode. Respawn anchors work only in the Nether layer. Rain and snow fall only in the Overworld layer. Piglins and hoglins zombify outside the Nether layer. Phantoms spawn over the Overworld and upper transition only. The void starts below Y -464. [verify]
 - Not in this beta: compass and clock behaviour by layer, and per-layer music. Shader packs that draw their own sky show one sky for the whole world.
 - Four advancements: Axis Mundi, Through the Floor, Above the Clouds and Dragon Overhead.
-- Nether portals take you straight down to the same X and Z, and back. There is no 8:1 shortcut. Stacked frames keep their own exits, and frames can only be lit in the Overworld and Nether layers.
+- Nether portals target the same X and Z in the opposite layer, search within 16 blocks for a new exit site, and bring you back to the original frame. There is no 8:1 shortcut. Stacked frames keep their own exits, and frames can only be lit in the Overworld and Nether layers.
 - The End portal launches you up to the End platform at Y 689. The exit fountain plays the credits, then returns you to your bed, anchor or the world spawn. End gateways work in the End layer.
 - The dragon fight happens in the End layer of the same world. [verify]
 - On a first join, or a respawn at a spawn that is not loaded yet, you wait in clear sky above the Overworld layer, unable to fall or be hurt, until your landing is ready, then land on the surface. You are never placed inside blocks.
