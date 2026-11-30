@@ -27,6 +27,7 @@ mc=$(prop minecraft_version gradle.properties "$dir/gradle.properties")
 project=$(prop modrinth_project_id "$dir/gradle.properties")
 cf_project=$(prop curseforge_project_id "$dir/gradle.properties")
 required=$(prop modrinth_required "$dir/gradle.properties")
+cf_required=$(prop curseforge_required "$dir/gradle.properties")
 tag="$mod-v$version"
 repo="${GITHUB_REPOSITORY:-pirut/mc-mods}"
 release_url="https://github.com/$repo/releases/tag/$tag"
@@ -192,6 +193,8 @@ mcv=$(id_of "$mc" "^minecraft-") ; neo=$(id_of NeoForge '^modloader$'); fab=$(id
 [ -n "$mcv" ] && [ -n "$neo" ] && [ -n "$fab" ] || { echo "::error::CurseForge is missing the $mc, NeoForge or Fabric tag."; curseforge_status="Failed (tags)"; return 1; }
 # Java and side tags only help players filter; left off if CurseForge renames them.
 extras=$(for t in "Java 21:^java$" "Client:^environment$" "Server:^environment$"; do id_of "${t%%:*}" "${t#*:}"; done | jq -sc '.')
+# curseforge_required: comma-separated CurseForge project slugs the mod needs on every loader.
+cf_deps_common=$(jq -nc --arg r "$cf_required" '$r | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(length > 0) | {slug: ., type: "requiredDependency"})')
 cf_upload() { # display-name jar game-version-ids-json relations-json
   jq -n --arg name "$1" --arg changelog "$changelog" --arg type "$type" \
     --argjson versions "$3" --argjson extras "$extras" --argjson relations "$4" \
@@ -211,10 +214,10 @@ cf_upload() { # display-name jar game-version-ids-json relations-json
 for loader in "${jars[@]}"; do
   jar="$id-$loader-$mc-$version.jar"
   if [ "$loader" = neoforge ]; then
-    cf_upload "$name $version (NeoForge)" "$jar" "[$mcv, $neo]" '[]' || return 1
+    cf_upload "$name $version (NeoForge)" "$jar" "[$mcv, $neo]" "$cf_deps_common" || return 1
   else
     cf_upload "$name $version (Fabric)" "$jar" "$(jq -nc --argjson q "${quilt:-null}" "[$mcv, $fab, \$q] | map(select(. != null))")" \
-      '[{"slug": "fabric-api", "type": "requiredDependency"}]' || return 1
+      "$(jq -c '. + [{slug: "fabric-api", type: "requiredDependency"}]' <<<"$cf_deps_common")" || return 1
   fi
 done
 
