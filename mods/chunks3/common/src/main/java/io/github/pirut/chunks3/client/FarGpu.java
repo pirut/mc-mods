@@ -70,6 +70,7 @@ final class FarGpu {
     final boolean mapRanges;
     final boolean mapUploads;
     final FarStreamPage.Batch pages = new FarStreamPage.Batch(FarStreamPage::publish);
+    final FarStreamPage.Batch waterPages = new FarStreamPage.Batch(FarStreamPage::publish);
     private int recovered;
     private boolean signaled;
     private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();

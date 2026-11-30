@@ -96,9 +96,21 @@ class FarPlanSnapshotTest {
     }
     @Test void ordinaryRingCannotHideAChangedZoomDescendant() {
         long ordinary = Far.key(2, 0, 0), zoom = Far.key(1, 0, 0);
-        var changes = new FarRenderer.ZoomWalkChanges(new LongOpenHashSet(new long[]{ordinary, zoom}), 0, 0, 1, 4, 8);
+        var changes = new FarRenderer.ZoomWalkChanges(new LongOpenHashSet(new long[]{ordinary, zoom}), new LongOpenHashSet(), 0, 0, 1, 4, 8);
         assertEquals(new LongOpenHashSet(new long[]{zoom}), changes.roots(0, 0, 1, 4, 8));
         assertEquals(new LongOpenHashSet(new long[]{ordinary}), changes.roots(1600, 0, 1, 4, 8));
+    }
+
+    @Test void workerGroupsSiblingSplitsUnderTheirNearestMeshedAncestor() {
+        long parent = Far.key(2, -4, 0), first = Far.key(1, -8, 0), second = Far.key(1, -7, 0);
+        long outside = Far.key(1, 80, 1);
+        var changed = new LongOpenHashSet(new long[]{first, second, outside});
+        var meshed = new LongOpenHashSet(new long[]{parent, Far.key(3, -2, 0)});
+        var plan = new FarRenderer.ZoomWalkChanges(changed, meshed, 0, 0, 1, 1, 8);
+        assertEquals(new LongOpenHashSet(new long[]{parent, outside}), plan.roots(0, 0, 1, 1, 8));
+        // A new mesh in a changed child after the snapshot is covered by the saved parent.
+        meshed.add(second);
+        assertEquals(new LongOpenHashSet(new long[]{parent, outside}), plan.roots(999, 0, 1, 1, 8));
     }
 
     @Test void changedAncestorCoversNestedSplitsOnEitherSideOfZero() {

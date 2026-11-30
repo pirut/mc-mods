@@ -1261,7 +1261,7 @@ public final class FarRenderer {
             }
             changedRoots(oldSplit, split, out.zoomRoots);
             changedRoots(split, oldSplit, out.zoomRoots);
-            out.walkChanges = new ZoomWalkChanges(out.zoomRoots, bx, bz, finest, hole, outer);
+            out.walkChanges = new ZoomWalkChanges(out.zoomRoots, meshed, bx, bz, finest, hole, outer);
             for (long key : oldWanted) if (!out.wanted.contains(key)) out.departed.add(key);
             return this;
         }
@@ -1320,17 +1320,30 @@ public final class FarRenderer {
         final LongOpenHashSet all, stationary;
         final int bx, bz, finest, hole, outer;
 
-        ZoomWalkChanges(LongOpenHashSet changed, int bx, int bz, int finest, int hole, int outer) {
+        ZoomWalkChanges(LongOpenHashSet changed, LongOpenHashSet meshed, int bx, int bz, int finest, int hole, int outer) {
             this.bx = bx;
             this.bz = bz;
             this.finest = finest;
             this.hole = hole;
             this.outer = outer;
-            all = changed;
+            all = new LongOpenHashSet();
             stationary = new LongOpenHashSet();
             for (var it = changed.iterator(); it.hasNext();) {
                 long key = it.nextLong();
-                if (!Far.refined(Far.level(key), Far.x(key), Far.z(key), bx, bz, finest, hole, outer)) stationary.add(key);
+                int level = Far.level(key), x = Far.x(key), z = Far.z(key);
+                long root = key;
+                // Several changed splits may reach the same first meshed ancestor. Resolve
+                // them once on the worker. If a descendant meshes meanwhile this still
+                // covers it; moveRoot resolves removals and visit state on the render thread.
+                for (int at = level; at <= Far.MAX_LEVEL; at++) {
+                    long ancestor = Far.key(at, x >> (at - level), z >> (at - level));
+                    if (meshed.contains(ancestor)) {
+                        root = ancestor;
+                        break;
+                    }
+                }
+                all.add(root);
+                if (!Far.refined(level, x, z, bx, bz, finest, hole, outer)) stationary.add(root);
             }
             dropCoveredRoots(stationary);
             dropCoveredRoots(all);
@@ -2006,11 +2019,16 @@ public final class FarRenderer {
                 largestUploadBytes = Math.max(largestUploadBytes, written);
                 largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - start);
             }
-            long publishedBytes = gpu.pages.takeBytes();
+            long publishedBytes = gpu.pages.takeBytes() + gpu.waterPages.takeBytes();
             if (budget != null) budget.spend(Math.max(written, publishedBytes));
         }
+        finishPage(gpu.pages);
+        finishPage(gpu.waterPages);
+    }
+
+    private void finishPage(FarStreamPage.Batch pages) {
         long publishStart = System.nanoTime();
-        if (gpu.pages.flush()) largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - publishStart);
+        if (pages.flush()) largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - publishStart);
     }
 
     @Nullable private Upload pendingUpload;

@@ -111,7 +111,7 @@ final class FarWaterBuffers {
         if (BATCH) move(data, buffer.format, count * 4, x - region(x), y - region(y), z - region(z));
         int destination = target.range.start() + first;
         if (buffer.page != null) {
-            gpu.pages.touch(buffer.page);
+            gpu.waterPages.touch(buffer.page);
             buffer.page.put(Math.toIntExact(buffer.bytes(destination)), data);
         } else buffer.write(data, destination, SHARED && gpu != null && gpu.mapRanges);
     }
@@ -241,6 +241,7 @@ final class FarWaterBuffers {
         final FarArenaRanges ranges;
         private final int stride;
         private int vertices, array, quads;
+        private int indexBuffer;
 
         @Nullable final FarStreamPage page;
 
@@ -283,10 +284,13 @@ final class FarWaterBuffers {
 
         Mesh mesh(FarArenaRanges.Allocation range, int indexCount) {
             // The shared quad indices reach far enough for this mesh, bound into this array alone.
-            GlStateManager._glBindVertexArray(array);
-            CubeBuffer.QuadIndices.ensure(indexCount);
-            GlStateManager._glBindVertexArray(0);
-            BufferUploader.invalidate();
+            if (indexBuffer == 0 || indexBuffer != CubeBuffer.QuadIndices.name || indexCount > CubeBuffer.QuadIndices.capacity) {
+                GlStateManager._glBindVertexArray(array);
+                CubeBuffer.QuadIndices.ensure(indexCount);
+                indexBuffer = CubeBuffer.QuadIndices.name;
+                GlStateManager._glBindVertexArray(0);
+                BufferUploader.invalidate();
+            }
             return new Mesh(this, range, indexCount);
         }
 
