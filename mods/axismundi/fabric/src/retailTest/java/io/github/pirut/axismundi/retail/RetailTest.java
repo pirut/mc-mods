@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.core.BlockPos;
@@ -31,6 +32,7 @@ public final class RetailTest implements ClientModInitializer {
     private int menuFrames;
     private java.util.concurrent.CompletableFuture<Void> reload;
     private String lastScreen;
+    private int loadingTicks;
     private boolean crossed;
     private boolean returning;
     private boolean rendered;
@@ -65,7 +67,9 @@ public final class RetailTest implements ClientModInitializer {
                     + " rendered " + ImmersiveProbe.rendered() + " faces " + ImmersiveProbe.count(mc));
         }
         if (revisit && stage < 2 && mc.screen != null && mc.getOverlay() == null) {
-            String title = mc.screen.getTitle().getString();
+            String title = mc.screen.getClass().getName() + " " + mc.screen.getTitle().getString() + " "
+                    + mc.screen.children().stream().filter(AbstractWidget.class::isInstance)
+                    .map(w -> ((AbstractWidget) w).getMessage().getString()).toList();
             if (!title.equals(lastScreen)) {
                 System.out.println("AXIS TEST loading screen " + title);
                 lastScreen = title;
@@ -82,10 +86,14 @@ public final class RetailTest implements ClientModInitializer {
                 }
             }
         }
+        if (revisit && stage <= 1 && (++loadingTicks == 1 || loadingTicks % 600 == 0)) {
+            System.out.println("AXIS TEST reopen stage " + stage + ", save " + System.getenv("AXIS_PORTAL_SAVE")
+                    + ", screen " + lastScreen + ", overlay " + mc.getOverlay() + ", player " + mc.player);
+        }
         if (stage == 0 && revisit) {
-            String world = System.getProperty("axismundi.retailWorld");
+            String world = System.getenv("AXIS_PORTAL_SAVE");
             if (world == null || mc.player != null) stage = 1;
-            else if (mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
+            else if (mc.screen != null && mc.getOverlay() == null && mc.getSingleplayerServer() == null) {
                 stage = 1;
                 System.out.println("AXIS TEST reopening " + world);
                 mc.createWorldOpenFlows().openWorld(world, () -> mc.setScreen(new TitleScreen()));

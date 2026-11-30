@@ -84,7 +84,6 @@ tasks.register('runPortalClient', productionClient) {
     jvmArgs.addAll('-Xmx6G', '-Daxismundi.retailTest=true')
     if (project.hasProperty('revisitWorld')) {
         jvmArgs.add('-Daxismundi.retailRevisit=true')
-        jvmArgs.add('-Daxismundi.retailWorld=' + project.property('revisitWorld'))
     }
 }
 tasks.withType(net.fabricmc.loom.task.prod.ClientProductionRunTask).configureEach {

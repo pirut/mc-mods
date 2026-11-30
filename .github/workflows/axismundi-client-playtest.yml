@@ -138,7 +138,8 @@ jobs:
             if [[ $phase == revisit ]]; then
               saves=("$game"/saves/*/level.dat)
               world=$(basename "$(dirname "${saves[0]}")")
-              args=(-PplaytestImmersive "-PrevisitWorld=$world")
+              export AXIS_PORTAL_SAVE="$world"
+              args=(-PplaytestImmersive -PrevisitWorld)
             fi
             timeout 12m xvfb-run -a ./gradlew --configure-on-demand :axismundi:fabric:runPortalClient "${args[@]}" | tee "$RUNNER_TEMP/portals/$phase.log"
             grep -F 'AXIS TEST PASS' "$RUNNER_TEMP/portals/$phase.log"
