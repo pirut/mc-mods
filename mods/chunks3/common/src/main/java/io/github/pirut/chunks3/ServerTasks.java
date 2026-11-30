@@ -61,13 +61,25 @@ final class ServerTasks implements Executor {
      * the wait began run at once), and marks the wait so {@link #runBudgeted} wakes bypass the per-tick budget.
      */
     void awaitDraining(BlockableEventLoop<?> server, BooleanSupplier poll, BooleanSupplier done, BooleanSupplier stop) {
-        awaiting++;
-        try {
-            await(server, () -> drain() | poll.getAsBoolean(), done, stop);
-        } finally {
-            awaiting--;
+        try (var draining = draining(poll)) {
+            await(server, draining, done, stop);
         }
     }
+
+    /** Scope of a synchronous wait. Poll both queues, even if the first one made progress. */
+    final class Draining implements BooleanSupplier, AutoCloseable {
+        private final BooleanSupplier poll;
+
+        private Draining(BooleanSupplier poll) {
+            this.poll = poll;
+            awaiting++;
+        }
+
+        @Override public boolean getAsBoolean() { return drain() | poll.getAsBoolean(); }
+        @Override public void close() { awaiting--; }
+    }
+
+    Draining draining(BooleanSupplier poll) { return new Draining(poll); }
 
     /** Any thread. Queues a task for the server thread; rejected once closed. */
     @Override public void execute(Runnable task) {

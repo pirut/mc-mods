@@ -748,7 +748,10 @@ public final class ServerCubeWorld extends CubeWorld {
         if (waits.isEmpty()) return true;
         CompletableFuture<Void> all = CompletableFuture.allOf(waits.toArray(new CompletableFuture<?>[0]));
         // Stops waiting when the server is asked to stop, so a generator that never answers can't keep it from stopping.
-        awaitServerTasks(all::isDone);
+        // Released Axis Mundi wraps this call to add its sky-hold timeout to the stop condition.
+        try (var draining = serverTasks.draining(this::pollChunkSources)) {
+            ServerTasks.await(server.getServer(), draining, all::isDone, () -> !admitting());
+        }
         for (int i = 0; i < waits.size(); i++) {
             long key = waited.getLong(i);
             if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
