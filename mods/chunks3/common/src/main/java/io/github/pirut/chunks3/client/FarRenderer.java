@@ -834,7 +834,7 @@ public final class FarRenderer {
         decodedFrame = frame;
         long start = System.nanoTime();
         // A quarter of it is the stand-ins' while any wait (see FarDecodeQueue#drain).
-        decodes.prepare(32, DecodeJob::start);
+        decodes.prepare(DECODE_AHEAD, DecodeJob::start);
         decodes.drainReady(start, DECODE_NANOS - DECODE_NANOS / 8, DECODE_NANOS / 4, System::nanoTime,
                 DecodeJob::ready, DecodeJob::install);
         // The tick's whole read, so a read past the budget shows as itself, not in a mean over columns.
@@ -844,10 +844,18 @@ public final class FarRenderer {
     }
 
     // Separate lanes keep a burst of stand-ins from occupying the real-column decoder.
-    private static final ExecutorService REAL_DECODER = Executors.newSingleThreadExecutor(
-            NamedThreads.numbered("Far column decoder", Thread.NORM_PRIORITY - 1));
-    private static final ExecutorService PREVIEW_DECODER = Executors.newSingleThreadExecutor(
-            NamedThreads.numbered("Far preview decoder", Thread.NORM_PRIORITY - 1));
+    private static final int DECODE_AHEAD = Math.clamp(Integer.getInteger("chunks3.far.decodeAhead", 32), 1, 256);
+    private static final DecodeLane REAL_DECODER = new DecodeLane("Far column decoder");
+    private static final DecodeLane PREVIEW_DECODER = new DecodeLane("Far preview decoder");
+
+    private static final class DecodeLane {
+        final ExecutorService worker;
+        final java.util.concurrent.Semaphore slots = new java.util.concurrent.Semaphore(DECODE_AHEAD);
+
+        DecodeLane(String name) {
+            worker = Executors.newSingleThreadExecutor(NamedThreads.numbered(name, Thread.NORM_PRIORITY - 1));
+        }
+    }
 
     private final class DecodeJob {
         final CubePayloads.FarColumnData payload;
@@ -856,19 +864,29 @@ public final class FarRenderer {
         DecodeJob(CubePayloads.FarColumnData payload) { this.payload = payload; }
 
         void start() {
-            if (decoded == null) decoded = CompletableFuture.supplyAsync(() -> {
-                long start = System.nanoTime();
-                try { return unpack(payload); }
-                finally { Timings.FAR_DECODE.since(start); }
-            }, payload.preview() ? PREVIEW_DECODER : REAL_DECODER);
+            if (decoded != null) return;
+            DecodeLane lane = payload.preview() ? PREVIEW_DECODER : REAL_DECODER;
+            // Replacements can remove an entry while its worker is still reading it. Charge it
+            // until it exits, so rapid resends and world changes cannot build an unbounded backlog.
+            if (!lane.slots.tryAcquire()) return;
+            decoded = CompletableFuture.supplyAsync(() -> {
+                try { return decodeColumn(); }
+                finally { lane.slots.release(); }
+            }, lane.worker);
+        }
+
+        @Nullable Column decodeColumn() {
+            long start = System.nanoTime();
+            try { return unpack(payload); }
+            finally { Timings.FAR_DECODE.since(start); }
         }
 
         boolean ready() { return decoded != null && decoded.isDone(); }
 
         void install() {
-            start(); // The flawless-frame drain also takes jobs that have not been prepared.
+            // Only the explicitly synchronous flawless-frame drain takes an unprepared job.
             Column column;
-            try { column = decoded.join(); }
+            try { column = decoded == null ? decodeColumn() : decoded.join(); }
             catch (java.util.concurrent.CompletionException failed) {
                 PerfFailures.record(PerfFailures.Stage.PACKET_DECODE, failed);
                 column = null;
