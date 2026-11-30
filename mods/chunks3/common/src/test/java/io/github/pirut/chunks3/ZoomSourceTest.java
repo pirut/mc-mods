@@ -161,12 +161,13 @@ class ZoomSourceTest {
                 return cache.section(CubeKey.pack(x, y, z), () -> super.generate(x, y, z));
             }
         };
-        tile(world, 12);
+        var firstTile = tile(world, 12);
         assertEquals(27, world.generated);
         world.save(0, 4, 0, marked(SAVED), false);
         Cube live = new Cube(1, 4, 0, marked(LIVE));
         world.live.put(live.key, live);
         var next = ZoomSource.tile(world, 1, 0, 12).get(30, TimeUnit.SECONDS);
+        assertNotSame(firstTile.biomes()[ZoomTileData.index(4, 5, 0, 0)], next.biomes()[ZoomTileData.index(4, 5, -1, 0)]);
         assertEquals(36, world.generated, "only the new strip of three columns and their roofs");
         assertEquals(LIVE, marker(next, 4, 0, 0));
         assertEquals(SAVED, marker(next, 4, -1, 0));

@@ -524,7 +524,8 @@ final class ZoomSource {
             }
             if (section == null) section = world.generate(x, y, z);
             slices[i] = BlockSlice.capture(section.getStates());
-            biomes[i] = section.getBiomes();
+            // PalettedContainer.write acquires its thread detector even for read-only serialization.
+            biomes[i] = copyBiomes(section.getBiomes());
         }
         int[][] tops = live.tops;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
