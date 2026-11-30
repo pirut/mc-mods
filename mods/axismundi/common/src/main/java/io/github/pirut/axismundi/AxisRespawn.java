@@ -154,6 +154,9 @@ public final class AxisRespawn {
         final ServerLevel axis;
         /** Exact {@link CommandSourceStack} instance queued by Axis so newer non-Axis arrivals are never pruned (F2). */
         final CommandSourceStack source;
+        final int targetX;
+        final int targetZ;
+        boolean attemptedLanding;
         final double holdX;
         final double holdY;
         final double holdZ;
@@ -164,6 +167,7 @@ public final class AxisRespawn {
         RespawnHandoff(
                 ServerLevel axis,
                 CommandSourceStack source,
+                int targetX, int targetZ,
                 double holdX,
                 double holdY,
                 double holdZ,
@@ -171,6 +175,8 @@ public final class AxisRespawn {
                 boolean markSettledOnExit) {
             this.axis = axis;
             this.source = source;
+            this.targetX = targetX;
+            this.targetZ = targetZ;
             this.holdX = holdX;
             this.holdY = holdY;
             this.holdZ = holdZ;
@@ -467,7 +473,7 @@ public final class AxisRespawn {
         }
         CommandSourceStack source = player.createCommandSourceStack();
         ACTIVE_HANDOFFS.put(player, new RespawnHandoff(
-                axis, source, player.getX(), player.getY(), player.getZ(), applyHold, markSettledOnExit));
+                axis, source, sx, sz, player.getX(), player.getY(), player.getZ(), applyHold, markSettledOnExit));
         CubicEvents.arriveWhenReady(source, player, axis, sx, sz, null);
     }
 
@@ -845,12 +851,12 @@ public final class AxisRespawn {
                 cubes.readyAround(BlockPos.containing(stand.x, candidateY + height, stand.z));
                 return null;
             }
-            if (isPlayerBoxClear(cubes, stand.x, candidateY, stand.z, halfWidth, height)) {
-                return new Vec3(stand.x, candidateY, stand.z);
+            Vec3 supported = verifySafeLanding(cubes, Mth.floor(stand.x), baseY + dy - 1, Mth.floor(stand.z), halfWidth, height);
+            if (supported != null) {
+                return supported;
             }
         }
-        // No clear spot yet: keep the hold and wait (Chunks3 gives up after ArrivalWait.TOTAL) rather than
-        // landing the player unprotected at sky height.
+        // The held arrival can try again when more terrain is available.
         return null;
     }
 
@@ -908,6 +914,9 @@ public final class AxisRespawn {
         if (matchingHandoff != null && matchingHandoff.source != landingSource) {
             matchingHandoff = null;
         }
+        if (matchingHandoff != null) {
+            matchingHandoff.attemptedLanding = true;
+        }
         LandingFrame frame = new LandingFrame(state.level, landingPlayer, landingSource, matchingHandoff);
         state.landingFrames.push(frame);
         try {
@@ -930,7 +939,7 @@ public final class AxisRespawn {
     /**
      * Marks exit from {@code CubicEvents.arrive} on the owning server thread: replays any cancellations and
      * replacement arrivals deferred during the loop, then reconciles {@link #ACTIVE_HANDOFFS} so any handoff
-     * dropped by {@code GIVE_UP}, {@code whyCalledOff}, or a cancelled {@code teleportTo} releases {@link AxisHold}.
+     * still-held player whose terrain load timed out retries, while invalidated handoffs release {@link AxisHold}.
      */
     public static void endCubicArrive(ServerLevel level) {
         ArriveState state = ARRIVE_STATE.get();
@@ -975,7 +984,16 @@ public final class AxisRespawn {
         for (Map.Entry<ServerPlayer, RespawnHandoff> entry : snapshot) {
             ServerPlayer player = entry.getKey();
             RespawnHandoff handoff = entry.getValue();
-            if (!CubicEvents.arrivalPending(player) && ACTIVE_HANDOFFS.remove(player, handoff)) {
+            if (CubicEvents.arrivalPending(player)) {
+                continue;
+            }
+            // A timed-out sky hold has no ground to release the player onto. Retry the original
+            // destination after iteration, preserving the hold until landing or explicit cancellation.
+            if (handoff.held && !handoff.attemptedLanding && !isHandoffCancelled(player, handoff)) {
+                CubicEvents.arriveWhenReady(handoff.source, player, level, handoff.targetX, handoff.targetZ, null);
+                continue;
+            }
+            if (ACTIVE_HANDOFFS.remove(player, handoff)) {
                 handoff.cancelled = true;
                 if (player.hasDisconnected()) {
                     AxisHold.suspendForDisconnect(player);

@@ -18,5 +18,5 @@ First beta of Axis Mundi. The Nether, the Overworld and the End are stacked in o
 - The End portal launches you up to the End platform at Y 689. The exit fountain plays the credits, then returns you to your bed, anchor or the world spawn. End gateways work in the End layer.
 - The dragon fight happens in the End layer of the same world. [verify]
 - On a first join, or a respawn at a spawn that is not loaded yet, you wait in clear sky above the Overworld layer, unable to fall or be hurt, until your landing is ready, then land on the surface. You are never placed inside blocks.
-- Needs Chunks3 `0.1.0-beta.3` or newer. Runs on NeoForge and Fabric for Minecraft 1.21.1.
+- Needs Chunks3 `0.1.0-beta.4` or newer. Runs on NeoForge and Fabric for Minecraft 1.21.1.
 - Known: do not install it with Earth Platform builds that bundle their own cubic engine (`0.1.0-alpha.76` and earlier). See the README.

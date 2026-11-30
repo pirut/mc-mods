@@ -743,12 +743,13 @@ class AxisFirstSpawnReviewFixesTest {
                         "All ArrivalHolds must be released immediately after cancellation");
             });
 
-            // ---- 5b. ArrivalWait.Step.GIVE_UP releases both ArrivalHold and AxisHold ----
+            // ---- 5b. A timed-out scaled sky hold retries safely and still accepts cancellation ----
             onServer(server, () -> {
                 ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
                 assertNotNull(cubes);
                 int farX = lx + 4096;
                 int farZ = lz + 4096;
+                playerA.getAttribute(Attributes.SCALE).setBaseValue(2.0);
                 playerA.moveTo(farX + 0.5, 322.0, farZ + 0.5, 0.0F, 0.0F);
                 AxisRespawn.queueHandoff(playerA, axis, farX, farZ, true, false);
                 assertTrue(AxisHold.isHeld(playerA));
@@ -778,13 +779,18 @@ class AxisFirstSpawnReviewFixesTest {
 
                 CubicEvents.tick(axis);
 
-                assertFalse(CubicEvents.arrivalPending(playerA), "GIVE_UP must drop playerA from ARRIVALS");
-                assertFalse(AxisRespawn.hasActiveHandoff(playerA), "GIVE_UP must clear playerA's active Axis handoff");
-                assertFalse(AxisHold.isHeld(playerA), "GIVE_UP must release playerA's AxisHold");
+                assertTrue(CubicEvents.arrivalPending(playerA), "Timeout must retry the sky-held arrival");
+                assertTrue(AxisRespawn.hasActiveHandoff(playerA));
+                assertTrue(AxisHold.isHeld(playerA) && playerA.isNoGravity() && playerA.isInvulnerable());
+                assertEquals(322.0, playerA.getY());
+                CubicEvents.cancelArrival(playerA);
+                assertFalse(CubicEvents.arrivalPending(playerA));
+                assertFalse(AxisRespawn.hasActiveHandoff(playerA), "Cancellation must clear playerA's active Axis handoff");
+                assertFalse(AxisHold.isHeld(playerA), "Cancellation must release playerA's AxisHold");
                 assertFalse(playerA.isNoGravity() || playerA.isInvulnerable(),
-                        "GIVE_UP must restore playerA's entity flags");
+                        "Cancellation must restore playerA's entity flags");
                 assertEquals(0, cubes.residentHolders(),
-                        "GIVE_UP must release playerA's ArrivalHold");
+                        "Cancellation must release playerA's ArrivalHold");
             });
         } finally {
             server.stopAndJoin();
