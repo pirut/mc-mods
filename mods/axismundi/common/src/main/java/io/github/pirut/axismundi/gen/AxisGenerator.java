@@ -113,6 +113,10 @@ public final class AxisGenerator implements CubeGenerator {
         this.transitions = new AxisTransitions(server, axisLevel.getSeed(), biomeRegistry, extractor);
         this.structures = new AxisStructures(server, extractor);
         this.farColumnBuilder = new AxisFarColumn(server, biomeRegistry, seaLevel);
+        this.farColumnBuilder.surface((x, z) -> {
+            int surface = surfaceY(x, z);
+            return surface < seaLevel ? Integer.MIN_VALUE : surface;
+        });
     }
 
     public static AxisGenerator open(ServerLevel axisLevel, Path folder) {

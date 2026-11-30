@@ -215,6 +215,9 @@ public final class FarFeatures {
                 int x = (cx << 4) + random.nextInt(16), z = (cz << 4) + random.nextInt(16);
                 Tree tree = profile.pick(random.nextDouble());
                 int height = tree.height(random);
+                // Only trees whose crowns reach this column; the rest belong to a neighbour's.
+                if (x + tree.radius < overlay.baseX() || x - tree.radius >= overlay.baseX() + width
+                        || z + tree.radius < overlay.baseZ() || z - tree.radius >= overlay.baseZ() + width) continue;
                 if (column.exploredAt(x, z)) continue;
                 int g = ground.top(x, z);
                 if (g == Integer.MIN_VALUE) continue;

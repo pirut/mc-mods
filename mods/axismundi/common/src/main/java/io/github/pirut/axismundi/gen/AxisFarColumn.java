@@ -374,6 +374,15 @@ public final class AxisFarColumn {
         }
     }
 
+    /** The generator's cheap surface (see {@link #surface(FarFeatures.Ground)}), or null to sample exactly. */
+    @Nullable private volatile FarFeatures.Ground surface;
+
+    /**
+     * The ground trees and buildings stand on outside the column being filled: the generator's cached surface, with
+     * water where it lies under the sea. Exact samples there would multiply a frontier sweep's cost.
+     */
+    public void surface(FarFeatures.Ground surface) { this.surface = surface; }
+
     /** Whether far columns carry trees and buildings from the seed; {@code -Daxismundi.farFeatures=false} leaves bare ground. */
     static final boolean FEATURES = !"false".equals(System.getProperty("axismundi.farFeatures"));
 
@@ -410,16 +419,19 @@ public final class AxisFarColumn {
             int h = unpackSolidY(packed), w = unpackWaterY(packed);
             return w != Integer.MIN_VALUE && w > h ? Integer.MIN_VALUE : h;
         };
+        // Outside the column, the generator's cached surface: exact noise samples there would cost a frontier sweep
+        // far more than its budget (S7), and a tree or building only reaches a block or two over the edge.
+        FarFeatures.Ground cheap = surface != null ? surface : sampled;
         FarFeatures.Ground ground = (x, z) -> {
             int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
-            if (lx < 0 || lx > 15 || lz < 0 || lz > 15) return sampled.top(x, z);
+            if (lx < 0 || lx > 15 || lz < 0 || lz > 15) return cheap.top(x, z);
             int cell = lz << 4 | lx;
             return waters[cell] != Integer.MIN_VALUE && waters[cell] > heights[cell] ? Integer.MIN_VALUE : heights[cell];
         };
         FarFeatures.Biomes biomes = (x, z) -> {
             int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
             if (lx >= 0 && lx <= 15 && lz >= 0 && lz <= 15) return quarterBiomes[(lz >> 2) << 2 | (lx >> 2)];
-            int g = sampled.top(x, z);
+            int g = cheap.top(x, z);
             return overworld.getUncachedNoiseBiome(x >> 2, Math.max(g, seaLevel) >> 2, z >> 2);
         };
         long seed = overworld.getSeed();
@@ -427,7 +439,7 @@ public final class AxisFarColumn {
         FarOverlay overlay = new FarOverlay(out, level, columnX, columnZ, AxisBands.OVERWORLD_MAX_Y + 1);
         if (level <= FarStructures.MOST_LEVEL) {
             FarStructures made = structures;
-            if (made == null) structures = made = new FarStructures(overworld, sampled, this::structureLaidOut);
+            if (made == null) structures = made = new FarStructures(overworld, cheap, this::structureLaidOut);
             made.stamp(out, overlay);
         }
         if (level <= FarFeatures.CROWN_LEVELS) FarFeatures.plant(out, overlay, seed, ground, biomes);
