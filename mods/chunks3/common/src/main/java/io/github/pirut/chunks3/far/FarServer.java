@@ -356,11 +356,20 @@ public final class FarServer {
         }
     }
 
+    /**
+     * What kept columns must match to be used again: the build, the generator and its far mode (see
+     * {@link CubeGenerator#farFingerprint}), so columns made with trees never come back with them off.
+     */
+    static String storeStamp(String version, String commit, CubeGenerator generator, String registries) {
+        String mode = generator.farFingerprint();
+        return version + "|" + commit + "|" + generator.id() + (mode.isEmpty() ? "" : "|" + mode) + "|" + registries;
+    }
+
     @Nullable private static FarStore openStore(java.nio.file.Path directory, CubeGenerator generator, Registry<Biome> biomes) {
         String version = io.github.pirut.chunks3.diagnostics.BuildInfo.version(), commit = io.github.pirut.chunks3.diagnostics.BuildInfo.commit();
         boolean released = !version.equals("development") || !commit.equals("unknown");
         if (STORE.equals("false") || !released && !STORE.equals("true")) return null;
-        return new FarStore(directory, version + "|" + commit + "|" + generator.id() + "|" + registryPrint(biomes),
+        return new FarStore(directory, storeStamp(version, commit, generator, registryPrint(biomes)),
                 STORE_BYTES, Cubic.LOGGER::info);
     }
 
@@ -546,9 +555,7 @@ public final class FarServer {
         // Read before the ground is: a column whose ground changes while it is made is then not kept.
         int epoch = store == null ? 0 : store.epoch(key);
         int level = Far.level(key);
-        FarColumn column = new FarColumn();
-        if (PACKETS) generator.farColumnCompact(level, Far.x(key), Far.z(key), column);
-        else generator.farColumn(level, Far.x(key), Far.z(key), column);
+        FarColumn column = column(key);
         byte[] runs = column.sections.isEmpty() && column.packet != null ? runs(level, Far.x(key), Far.z(key), column) : null;
         CubePayloads.FarColumnData data;
         if (runs != null) data = new CubePayloads.FarColumnData(key, column.bottom, List.of(), column.drops, runs);
@@ -565,6 +572,50 @@ public final class FarServer {
         if (store != null) store.put(key, epoch, stored(data));
         return data;
     }
+
+    /** A column as its generator makes it, told which cube columns players have edited (see {@link FarColumn#edited}). */
+    FarColumn column(long key) {
+        int level = Far.level(key);
+        FarColumn column = new FarColumn();
+        column.edited = editedColumns(level, Far.x(key), Far.z(key));
+        if (PACKETS) generator.farColumnCompact(level, Far.x(key), Far.z(key), column);
+        else generator.farColumn(level, Far.x(key), Far.z(key), column);
+        return column;
+    }
+
+    /**
+     * Which cube columns under a far column players have edited, for a generator that leaves its guessed trees out of
+     * them, by the signals far terrain already keeps, read only if asked: up to level {@link Far#EDIT_LEVELS}, saved
+     * cubes no longer as generated (as {@link #edited(int, int, int)} reads them); above it, the builds summarized for
+     * the coarse levels, so there a cleared forest can show canopy again until something is built in it.
+     */
+    private FarColumn.Edited editedColumns(int level, int columnX, int columnZ) {
+        int cubes = 1 << level, minX = columnX * cubes, minZ = columnZ * cubes;
+        LongOpenHashSet[] found = {null};
+        return (cubeX, cubeZ) -> {
+            if (cubeX < minX || cubeX >= minX + cubes || cubeZ < minZ || cubeZ >= minZ + cubes) return false;
+            if (found[0] == null) {
+                LongOpenHashSet columns = new LongOpenHashSet();
+                if (level <= Far.EDIT_LEVELS) {
+                    try {
+                        for (long cube : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
+                            CompoundTag tag = storage.read(cube);
+                            if (tag != null && !tag.getBoolean(CubeCodec.UNTOUCHED)) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
+                        }
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
+                    }
+                } else {
+                    for (long cube : builds.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1).keySet()) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
+                }
+                found[0] = columns;
+            }
+            return found[0].contains(CubeKey.pack(cubeX, 0, cubeZ));
+        };
+    }
+
+    /** For tests: waits until every summary asked for so far is kept. */
+    void settle() throws Exception { summarizer.submit(() -> {}).get(); }
 
     /**
      * A column its generator left as runs alone, ready to send that way; or null once it has been filled into

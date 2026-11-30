@@ -176,6 +176,7 @@ final class Scenario extends Harness implements Runnable {
             section("rules", this::rules, "4.6-water", "4.6-lava", "4.6-beds", "4.6-anchor", "4.6-piglins", "6.2-bed-anchor-respawn");
             section("vent", this::vent, "4.5-vents");
             section("elytra", this::elytra, "1.3-far-view");
+            section("far-terrain", this::farTerrain, "8.1-far-terrain");
             section("flight", this::flight, "1.3-flight");
             section("seabed", this::seabed, "1.3-seabed");
             section("end-portal", this::endPortal, "5.3-end-portal");
@@ -831,6 +832,68 @@ final class Scenario extends Harness implements Runnable {
         waitFor("falling", 5000, () -> client(() -> mc.player.getDeltaMovement().y < 0));
         clientRun(() -> mc.player.connection.send(new net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket(
                 mc.player, net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket.Action.START_FALL_FLYING)));
+    }
+
+    // ---- 8.1 far terrain ----------------------------------------------------------------------------------------
+
+    /** Render distance for the far-terrain stations, in chunks: short, so most of each view is Chunks3's far terrain. */
+    static final int FAR_RENDER_DISTANCE = 6;
+
+    /**
+     * Far terrain from the places it is judged from: a hill at Y 100 and 200 over spawn, a forest and a plains village
+     * seen from a few hundred blocks off, and elytra height. Each station waits for the far view to settle, holds a
+     * while (so detail made in the background arrives), shoots, and measures frame time, the far renderer's CPU time
+     * and the server's tick time standing still.
+     */
+    private void farTerrain() throws Exception {
+        Report.Check c = report.check("8.1-far-terrain", "Far terrain shows forests, structures and matching colours out to the horizon");
+        cmd("gamemode spectator");
+        cmd("time set noon");
+        cmd("weather clear");
+        renderDistance(FAR_RENDER_DISTANCE);
+        JsonArray stations = new JsonArray();
+        int sx = spawn.getX(), sz = spawn.getZ();
+        farStation(c, stations, "far-hill-y100", sx + 0.5, 100, sz + 0.5, 180, 6);
+        look(270, 6);
+        shot(c, "far-hill-y100-E", true);
+        farStation(c, stations, "far-hill-y200", sx + 0.5, 200, sz + 0.5, 180, 14);
+        int[] forest = locate("biome #minecraft:is_forest", c);
+        if (forest != null) {
+            int ground = Math.max(server(() -> cubes().generator().surfaceY(forest[0], forest[2])),
+                    server(() -> cubes().generator().surfaceY(forest[0], forest[2] + 320)));
+            c.put("forest", forest[0] + " " + forest[2]);
+            farStation(c, stations, "far-forest", forest[0] + 0.5, ground + 60, forest[2] + 320.5, 180, 10);
+        }
+        int[] village = locate("structure minecraft:village_plains", c);
+        if (village != null) {
+            int ground = Math.max(server(() -> cubes().generator().surfaceY(village[0], village[2])),
+                    server(() -> cubes().generator().surfaceY(village[0], village[2] + 260)));
+            c.put("village", village[0] + " " + village[2]);
+            farStation(c, stations, "far-village", village[0] + 0.5, ground + 45, village[2] + 260.5, 180, 9);
+        }
+        farStation(c, stations, "far-elytra", sx + 0.5, 300, sz + 0.5, 270, 22);
+        c.put("stations", stations);
+        renderDistance(5);
+        cmd("gamemode creative");
+        setFlying(true);
+        c.status(Report.NEEDS_EYES, stations.size() + " far-terrain stations shot with frame, far CPU and tick times"
+                + (forest == null ? "; no forest located" : "") + (village == null ? "; no plains village located" : ""));
+    }
+
+    private void farStation(Report.Check c, JsonArray stations, String name, double x, double y, double z, float yaw, float pitch) throws Exception {
+        JsonObject st = go(name, x, y, z, yaw, pitch, true, RH, RV, STATION_TIMEOUT);
+        st.addProperty("farSettleMs", waitFar(120_000));
+        // Detail made in the background after the first columns arrive (real cubes summarized, stand-ins replaced).
+        sleep(20_000);
+        st.addProperty("farSettleAgainMs", waitFar(60_000));
+        look(yaw, pitch);
+        frames(10);
+        shot(c, name, true);
+        st.add("perf", perf(8_000));
+        st.addProperty("farServer", server(() -> cubes().far().made() + "; " + cubes().far().builds() + "; " + cubes().far().cached() + " cached"));
+        st.addProperty("farFeatures", io.github.pirut.chunks3.gen.FarFeatures.stats());
+        log("far station {} {}", name, st);
+        stations.add(st);
     }
 
     private void elytra() throws Exception {

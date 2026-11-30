@@ -145,6 +145,86 @@ abstract class Harness {
         while (mod.frames.get() < until && System.currentTimeMillis() - start < 60_000) sleep(20);
     }
 
+    /**
+     * Frame and tick cost over {@code windowMs} of the client standing still: frame times (mean, median, 95th and
+     * 99th percentile, worst), the far renderer's own CPU time per frame (draw, water, mesh and upload, from Chunks3's
+     * timings), the integrated server's mean tick time, and the far terrain's state at the end.
+     */
+    JsonObject perf(long windowMs) throws Exception {
+        io.github.pirut.chunks3.Timings[] stages = {io.github.pirut.chunks3.Timings.FAR_DRAW, io.github.pirut.chunks3.Timings.FAR_WATER,
+                io.github.pirut.chunks3.Timings.FAR_MESH, io.github.pirut.chunks3.Timings.FAR_UPLOAD, io.github.pirut.chunks3.Timings.FAR_MAKE};
+        String[] names = {"farDraw", "farWater", "farMesh", "farUpload", "farMake"};
+        int replacedBefore = client(() -> ClientCubeWorld.current() == null ? 0 : ClientCubeWorld.current().far().replacedCount());
+        long[] before = new long[stages.length];
+        for (int i = 0; i < stages.length; i++) before[i] = stages[i].total().nanos();
+        long firstFrame = mod.frames.get();
+        sleep(windowMs);
+        long lastFrame = mod.frames.get();
+        long[] after = new long[stages.length];
+        for (int i = 0; i < stages.length; i++) after[i] = stages[i].total().nanos();
+        int count = (int) Math.min(PlaytestMod.FRAME_RING - 1, lastFrame - firstFrame - 1);
+        JsonObject o = new JsonObject();
+        o.addProperty("windowMs", windowMs);
+        o.addProperty("frames", lastFrame - firstFrame);
+        if (count > 1) {
+            double[] ms = new double[count];
+            for (int i = 0; i < count; i++) {
+                long a = mod.frameEnds[(int) ((lastFrame - count - 1 + i) % PlaytestMod.FRAME_RING)];
+                long b = mod.frameEnds[(int) ((lastFrame - count + i) % PlaytestMod.FRAME_RING)];
+                ms[i] = (b - a) / 1e6;
+            }
+            double sum = 0;
+            for (double v : ms) sum += v;
+            double[] sorted = ms.clone();
+            java.util.Arrays.sort(sorted);
+            o.addProperty("frameMsMean", round(sum / count));
+            o.addProperty("frameMsP50", round(sorted[count / 2]));
+            o.addProperty("frameMsP95", round(sorted[Math.min(count - 1, (int) (count * 0.95))]));
+            o.addProperty("frameMsP99", round(sorted[Math.min(count - 1, (int) (count * 0.99))]));
+            o.addProperty("frameMsMax", round(sorted[count - 1]));
+            o.addProperty("fps", round(1000.0 * count / sum));
+        }
+        long frames = Math.max(1, lastFrame - firstFrame);
+        for (int i = 0; i < stages.length; i++) o.addProperty(names[i] + "MsPerFrame", round((after[i] - before[i]) / 1e6 / frames));
+        o.addProperty("serverMspt", round(server(() -> srv().getAverageTickTimeNanos() / 1e6)));
+        o.add("far", farState());
+        o.addProperty("farRemeshedInWindow", client(() -> ClientCubeWorld.current() == null ? 0 : ClientCubeWorld.current().far().replacedCount()) - replacedBefore);
+        return o;
+    }
+
+    private static double round(double v) { return Math.round(v * 100) / 100.0; }
+
+    /** The far renderer's state: columns held and drawn, how much of the wanted view has settled, and its GPU memory. */
+    JsonObject farState() throws Exception {
+        return client(() -> {
+            JsonObject f = new JsonObject();
+            ClientCubeWorld w = ClientCubeWorld.current();
+            if (w == null) return f;
+            var far = w.far();
+            f.addProperty("columns", far.columnCount());
+            f.addProperty("drawn", far.drawnCount());
+            f.addProperty("settledPercent", far.settledPercent());
+            f.addProperty("settledInViewPercent", far.settledInViewPercent());
+            f.addProperty("vertexMB", far.vertexBytes() >> 20);
+            f.addProperty("draws", far.drawnRanges());
+            f.addProperty("replaced", far.replacedCount());
+            return f;
+        });
+    }
+
+    /** Waits until the far terrain in view has settled (three polls in a row at 99% or more); the wait in ms, or -1. */
+    long waitFar(long timeoutMs) {
+        int[] streak = {0};
+        return waitFor("far terrain in view settled", timeoutMs, () -> {
+            int inView = client(() -> {
+                ClientCubeWorld w = ClientCubeWorld.current();
+                return w == null ? 0 : w.far().settledInViewPercent();
+            });
+            streak[0] = inView >= 99 ? streak[0] + 1 : 0;
+            return streak[0] >= 3;
+        });
+    }
+
     /** Waits for {@code ticks} server ticks of game time. */
     void ticks(int ticks) throws Exception {
         long start = server(() -> axis().getGameTime());

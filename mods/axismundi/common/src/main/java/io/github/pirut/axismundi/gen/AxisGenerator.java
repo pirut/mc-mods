@@ -113,6 +113,8 @@ public final class AxisGenerator implements CubeGenerator {
         this.transitions = new AxisTransitions(server, axisLevel.getSeed(), biomeRegistry, extractor);
         this.structures = new AxisStructures(server, extractor);
         this.farColumnBuilder = new AxisFarColumn(server, biomeRegistry, seaLevel);
+        // Tree profiles are worked out here, on the server thread that owns the registries, before any far worker asks.
+        if (overworld != null) this.farColumnBuilder.prepareTrees(overworld);
     }
 
     public static AxisGenerator open(ServerLevel axisLevel, Path folder) {
@@ -664,6 +666,15 @@ public final class AxisGenerator implements CubeGenerator {
         return structures.findBiome(biomes, from, radius, horizontalStep);
     }
 
+    /**
+     * Far columns kept on disk with trees from the seed are never used with them switched off
+     * ({@code -Daxismundi.farFeatures=false}), nor the other way.
+     */
+    @Override
+    public String farFingerprint() {
+        return AxisFarColumn.FEATURES ? "far-features-1" : "";
+    }
+
     @Override
     public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
         if (extractor.isClosed()) return;
@@ -677,5 +688,6 @@ public final class AxisGenerator implements CubeGenerator {
         transitions.clearCache();
         structures.clearCache();
         farColumnBuilder.clearCache();
+        farColumnBuilder.close();
     }
 }

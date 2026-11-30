@@ -26,10 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         loader: [fabric, neoforge]
-        variant: [gameplay, visuals, sodium-iris, shader, shader-bands]
+        variant: [gameplay, visuals, sodium-iris, shader, shader-bands, far, far-iris]
     env:
       AXIS_PLAYTEST_LOADER: ${{ matrix.loader }}
-      AXIS_PLAYTEST_VARIANT: ${{ startsWith(matrix.variant, 'shader') && 'shader' || matrix.variant }}
+      AXIS_PLAYTEST_VARIANT: ${{ startsWith(matrix.variant, 'shader') && 'shader' || (matrix.variant == 'far-iris' && 'sodium-iris' || matrix.variant) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -67,7 +67,7 @@ jobs:
             done
           done
       - name: Install pinned NeoForge graphics mods in the game directory
-        if: matrix.loader == 'neoforge' && (startsWith(matrix.variant, 'shader') || matrix.variant == 'sodium-iris')
+        if: matrix.loader == 'neoforge' && (startsWith(matrix.variant, 'shader') || matrix.variant == 'sodium-iris' || matrix.variant == 'far-iris')
         run: |
           mkdir -p mods/axismundi/neoforge/run-playtest/mods
           cd mods/axismundi/neoforge/run-playtest/mods
@@ -99,6 +99,8 @@ jobs:
             shader) sections=shader,reference-axis,reference-vanilla ;;
             shader-bands) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain ;;
             sodium-iris) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
+            far) sections=far-terrain ;;
+            far-iris) sections=shader,far-terrain ;;
           esac
           export AXIS_PLAYTEST_SECTIONS="${SELECTED:-$sections}"
           python3 mods/axismundi/neoforge/src/playtest/supervisor.py "$RUNNER_TEMP/axis-playtest"

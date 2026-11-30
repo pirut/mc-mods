@@ -3,7 +3,9 @@ package io.github.pirut.axismundi.gen;
 import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.far.Far;
+import io.github.pirut.chunks3.far.FarOverlay;
 import io.github.pirut.chunks3.gen.FarColumn;
+import io.github.pirut.chunks3.gen.FarFeatures;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
@@ -117,6 +119,7 @@ public final class AxisFarColumn {
     public void clearCache() {
         heightCache.clear();
     }
+
 
     /** Returns total exact {@code getBaseColumn} evaluations performed since creation or reset. */
     public long exactSampleCount() {
@@ -353,6 +356,125 @@ public final class AxisFarColumn {
 
             section.recalcBlockCounts();
             out.sections.add(section.hasOnlyAir() ? null : section);
+        }
+
+        // 5. Trees from the seed, over the Overworld ground, out of cube columns players edited.
+        if (FEATURES && owMaxSec >= 0 && !cancelled.getAsBoolean()) {
+            try {
+                features(level, columnX, columnZ, out, heights, waters, quarterBiomes);
+            } catch (RuntimeException failure) {
+                // The column still stands as bare ground; the trees are only what failed.
+                if (featureFailures.getAndIncrement() < 5) {
+                    io.github.pirut.axismundi.AxisMundi.LOGGER.warn("Far column {} {} at level {} has no trees", columnX, columnZ, level, failure);
+                }
+            }
+        }
+    }
+
+    /** The trees of every Overworld biome and the rule trees stand by, made on the server thread; null until then or once closed. */
+    @Nullable private volatile Trees trees;
+
+    /**
+     * Makes ready the trees far columns guess from the seed: every biome the source Overworld can make has its tree
+     * profile worked out now, on the server thread that owns the registries, and is kept as plain values (see
+     * {@link FarFeatures.Profiles}). Does nothing with far trees switched off. Server thread only.
+     */
+    public void prepareTrees(ServerLevel overworld) {
+        if (!FEATURES) return;
+        ChunkGenerator generator = overworld.getChunkSource().getGenerator();
+        RandomState random = overworld.getChunkSource().randomState();
+        trees = new Trees(FarFeatures.Profiles.of(generator.getBiomeSource().possibleBiomes()), overworld.getSeed(),
+                random.router().initialDensityWithoutJaggedness(), generator.getBiomeSource(), random.sampler(), seaLevel);
+    }
+
+    /** Drops the trees made ready, with the world, so nothing of a closed world's biomes is held. */
+    public void close() { trees = null; }
+
+    /**
+     * Where a seed-guessed tree stands and what grows there, by one rule from the seed alone, the same whichever far
+     * column asks: a crown over a column's edge is drawn by both columns, and both must draw it the same. The ground
+     * is the noise's preliminary surface (no cube, snapshot or level is read), cached per 4 by 4 cell; the biome is
+     * the biome source's at that ground. Any thread.
+     */
+    static final class Trees {
+        final FarFeatures.Profiles profiles;
+        final long seed;
+        private final net.minecraft.world.level.levelgen.DensityFunction density;
+        private final net.minecraft.world.level.biome.BiomeSource biomeSource;
+        private final net.minecraft.world.level.biome.Climate.Sampler sampler;
+        private final int seaLevel;
+        private final HeightCache cells = new HeightCache(1 << 14);
+
+        Trees(FarFeatures.Profiles profiles, long seed, net.minecraft.world.level.levelgen.DensityFunction density,
+              net.minecraft.world.level.biome.BiomeSource biomeSource, net.minecraft.world.level.biome.Climate.Sampler sampler, int seaLevel) {
+            this.profiles = profiles;
+            this.seed = seed;
+            this.density = density;
+            this.biomeSource = biomeSource;
+            this.sampler = sampler;
+            this.seaLevel = seaLevel;
+        }
+
+        /** The preliminary surface's top block at x, z (its 4 by 4 cell's). */
+        int surface(int x, int z) {
+            int sx = x & ~3, sz = z & ~3;
+            long key = ((long) sx << 32) ^ (sz & 0xFFFF_FFFFL);
+            Long known = cells.get(key);
+            if (known != null) return (int) (long) known;
+            int start = density.compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(sx, 256, sz)) > 0.390625 ? 312 : 248, found = AxisBands.OVERWORLD_MIN_Y;
+            for (int y = start; y >= AxisBands.OVERWORLD_MIN_Y; y -= 8) {
+                if (density.compute(new net.minecraft.world.level.levelgen.DensityFunction.SinglePointContext(sx, y, sz)) > 0.390625) { found = y; break; }
+            }
+            int top = Math.max(AxisBands.OVERWORLD_MIN_Y, Math.min(AxisBands.OVERWORLD_MAX_Y, found + 4));
+            cells.put(key, top);
+            return top;
+        }
+
+        /** Where a tree stands: the surface, or none (MIN_VALUE) under the sea. */
+        int ground(int x, int z) {
+            int top = surface(x, z);
+            return top < seaLevel ? Integer.MIN_VALUE : top;
+        }
+
+        Holder<Biome> biome(int x, int z) {
+            return biomeSource.getNoiseBiome(x >> 2, Math.max(surface(x, z), seaLevel) >> 2, z >> 2, sampler);
+        }
+    }
+
+    /** Whether far columns carry trees from the seed; {@code -Daxismundi.farFeatures=false} leaves bare ground. */
+    static final boolean FEATURES = !"false".equals(System.getProperty("axismundi.farFeatures"));
+
+    private final java.util.concurrent.atomic.AtomicInteger featureFailures = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * Lays the seed's trees over a filled column (see {@link FarFeatures}): individual crowns through a
+     * {@link FarOverlay} at the finest level, canopy voxel by voxel past it. Neither is guessed into cube columns
+     * players edited ({@link FarColumn#edited}).
+     */
+    private void features(int level, int columnX, int columnZ, FarColumn out, int[] heights, int[] waters, Holder<Biome>[] quarterBiomes) {
+        Trees rule = trees;
+        if (rule == null) return;
+        int step = 1 << level, width = Far.SIZE * step;
+        int baseX = columnX * width, baseZ = columnZ * width;
+        // Canopy is decided voxel column by voxel column inside this column only: its own ground and biomes.
+        FarFeatures.Ground ground = (x, z) -> {
+            int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
+            if (lx < 0 || lx > 15 || lz < 0 || lz > 15) return rule.ground(x, z);
+            int cell = lz << 4 | lx;
+            return waters[cell] != Integer.MIN_VALUE && waters[cell] > heights[cell] ? Integer.MIN_VALUE : heights[cell];
+        };
+        FarFeatures.Biomes biomes = (x, z) -> {
+            int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
+            return lx >= 0 && lx <= 15 && lz >= 0 && lz <= 15 ? quarterBiomes[(lz >> 2) << 2 | (lx >> 2)] : rule.biome(x, z);
+        };
+        var sections = FarOverlay.sections(biomeIds, plainsBiome);
+        if (level <= FarFeatures.CROWN_LEVELS) {
+            // Crowns reach over the column's edges: where each tree stands and what it is come from the seed's rule alone.
+            FarOverlay overlay = new FarOverlay(out, level, columnX, columnZ, AxisBands.OVERWORLD_MAX_Y + 1);
+            FarFeatures.plant(out, overlay, rule.profiles, rule.seed, rule::ground, rule::biome);
+            if (!overlay.isEmpty()) overlay.apply(sections);
+        } else {
+            FarFeatures.canopy(out, level, columnX, columnZ, rule.profiles, rule.seed, ground, biomes, sections, AxisBands.OVERWORLD_MAX_Y + 1);
         }
     }
 
