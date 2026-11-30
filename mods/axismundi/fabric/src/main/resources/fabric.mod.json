@@ -14,10 +14,12 @@
   "icon": "assets/axismundi/icon.png",
   "environment": "*",
   "entrypoints": {
+    "client": ["io.github.pirut.axismundi.fabric.AxisFabricClient"],
     "main": ["io.github.pirut.axismundi.fabric.AxisMundiFabric"]
   },
   "mixins": [
-    "${mod_id}.mixins.json"
+    "${mod_id}.mixins.json",
+    "axismundi.fabric.mixins.json"
   ],
   "depends": {
     "fabricloader": ">=${loader_version}",

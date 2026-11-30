@@ -60,13 +60,13 @@ Install [Chunks3](../chunks3) `0.1.0-beta.4` or newer next to Axis Mundi. On Fab
 
 <!-- [verify] Check the dragon line against the shipped jar and cut it if the behaviour changed. The portal lines are covered by AxisPortalsIntegrationTest. -->
 
-- A Nether portal lit in the Overworld takes you straight down to the same X and Z in the Nether, and back.
+- A Nether portal lit in the Overworld searches for an exit near the same X and Z in the Nether. The linked exit brings you back.
 - The End portal launches you up to the End, which starts at Y 640.
 - The dragon fight happens in the End layer of the same world. **[verify]**
 
 There are no separate dimensions to travel to, so portals become shafts within the one world.
 
-- **Nether portals** in the Overworld band lead straight down to the same X and Z in the Nether band, and portals in the Nether band lead straight back up. There is no 8:1 shortcut. Frames link both ways by their full anchor (lowest corner portal block), so two frames stacked at the same X and Z each keep their own exit. Without a link, the exit is an unlinked frame of the same size already standing in that column, or a new one placed the way vanilla places it (nearest open spot to the arriving height, else an obsidian platform). Exit frames are aligned with the entry frame, so you come out at exactly the X and Z you went in. Frames in the transition bands or the End band can't be lit.
+- **Nether portals** use the same X and Z as their target in the opposite band. Existing frames link both ways. New exits use vanilla’s 16-block site search, checking solid footing and side clearance before falling back to a carved obsidian platform. Stored links bring you back to the entry frame. On Fabric with Immersive Portals 6.0.6, lighting a frame prepares a see-through shaft in the same world. Frames in the transition bands and End band cannot be lit.
 - **End portals** below the End band lead to the End platform at `(100, 689, 0)`: obsidian at 688, with your feet at 689 facing west. This is vanilla's own placement, raised 640 blocks.
 - **The exit fountain** (any End portal in the End band) plays the real credits the first time. Then, and on every later trip, you respawn at your bed or anchor, else at the world spawn in the Overworld band.
 - **End gateways** work only in the End band. Return gateways lead to `(100, 690, 0)`. A gateway without an exit runs vanilla's search for the outer islands, using End-band terrain only.

@@ -1,0 +1,1 @@
+{"schemaVersion":1,"id":"axisretailtest","version":"1","name":"Axis retail regression test","environment":"client","entrypoints":{"client":["io.github.pirut.axismundi.retail.RetailTest"]},"depends":{"axismundi":"*"}}

@@ -59,6 +59,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
+import net.minecraft.util.Mth;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -213,6 +214,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     private static final class Watcher {
         final ServerPlayer player;
+        LongSet portalView = LongSets.EMPTY_SET;
         final LongOpenHashSet sent = new LongOpenHashSet();
         /** Buried cubes sent as plain rock stand-ins, not made yet. */
         final LongOpenHashSet stood = new LongOpenHashSet();
@@ -1813,6 +1815,36 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    /** Retain and stream nearby cubes at the remote end of a visible same-level portal. Server thread. */
+    public void updatePortalView(ServerPlayer player, LongSet keys) {
+        Watcher watcher = watchers.get(player.getUUID());
+        if (watcher == null || watcher.player != player) return;
+        watcher.portalView = keys;
+        int budget = 12;
+        for (long key : keys) {
+            if (watcher.sent.contains(key)) continue;
+            Cube cube = cubes.get(key);
+            if (cube != null) {
+                sendCube(watcher, cube);
+                if (--budget == 0) break;
+            } else if (pending.size() < PLAYER_PENDING) request(key, true);
+        }
+    }
+
+    /** Send the authoritative landing terrain before a same-level teleport changes the client camera. */
+    public void sendLandingTerrain(ServerPlayer player, net.minecraft.world.phys.AABB bounds) {
+        Watcher watcher = watchers.get(player.getUUID());
+        if (watcher == null || watcher.player != player) return;
+        for (int x = Mth.floor(bounds.minX) >> 4; x <= Mth.floor(bounds.maxX) >> 4; x++) {
+            for (int z = Mth.floor(bounds.minZ) >> 4; z <= Mth.floor(bounds.maxZ) >> 4; z++) {
+                for (int y = Mth.floor(bounds.minY) >> 4; y <= Mth.floor(bounds.maxY) >> 4; y++) {
+                    Cube cube = cubes.get(CubeKey.pack(x, y, z));
+                    if (cube != null) sendCube(watcher, cube);
+                }
+            }
+        }
+    }
+
     /** Sends a loaded cube, and its column's tops if the player has not had them; the bytes sent. */
     private int sendCube(Watcher watcher, Cube cube) {
         if (watcher.columns.add(CubeKey.column(cube.x, cube.z))) {
@@ -1870,6 +1902,7 @@ public final class ServerCubeWorld extends CubeWorld {
         boolean flying = !sky && watcher.flying;
         for (LongIterator it = watcher.sent.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
+            if (watcher.portalView.contains(key)) continue;
             if (sky && skyNear(key, cx, cy, cz, 1)) continue;
             if (flying && watcher.surface.contains(key)) continue;
             if (!CubeOffsets.within(CubeKey.x(key) - cx, CubeKey.y(key) - cy, CubeKey.z(key) - cz, h, v)
@@ -1926,6 +1959,7 @@ public final class ServerCubeWorld extends CubeWorld {
     private boolean watched(long key, int h, int v, boolean edited) {
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         for (Watcher watcher : watchers.values()) {
+            if (watcher.portalView.contains(key)) return true;
             if (watcher.flying && watcher.surface.contains(key)) return true;
             int dx = x - (watcher.player.getBlockX() >> 4), dz = z - (watcher.player.getBlockZ() >> 4);
             // A glider's sky builds stay a little past where they are sent, so one is not read again on each pass.

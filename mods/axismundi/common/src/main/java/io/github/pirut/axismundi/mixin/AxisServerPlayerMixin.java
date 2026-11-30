@@ -1,10 +1,13 @@
 package io.github.pirut.axismundi.mixin;
 
+import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
+import io.github.pirut.axismundi.AxisHold;
 import io.github.pirut.axismundi.AxisRespawn;
 import io.github.pirut.axismundi.AxisWorlds;
 import java.util.Set;
+import net.minecraft.advancements.critereon.PlayerTrigger;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -31,6 +34,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(ServerPlayer.class)
 abstract class AxisServerPlayerMixin {
     @Shadow @Final public MinecraftServer server;
+
+    // The protected first-join position is not a place the player visited.
+    @WrapWithCondition(method = "doTick", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/advancements/critereon/PlayerTrigger;trigger(Lnet/minecraft/server/level/ServerPlayer;)V"))
+    private boolean axismundi$landBeforeLocationAdvancements(PlayerTrigger trigger, ServerPlayer player) {
+        return !AxisWorlds.isAxisWorld(player.level()) || !AxisHold.isHeld(player);
+    }
 
     @Inject(method = "adjustSpawnLocation", at = @At("HEAD"), cancellable = true)
     private void axismundi$skipSourceOverworldSpawnFudge(
