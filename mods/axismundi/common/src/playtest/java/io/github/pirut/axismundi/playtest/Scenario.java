@@ -784,7 +784,19 @@ final class Scenario extends Harness implements Runnable {
             long latency = (System.nanoTime() - arrival) / 1_000_000;
             long horizon = waitFor("visible far terrain settled", 45_000, () -> client(() -> {
                 var far = io.github.pirut.chunks3.client.ClientCubeWorld.current().far();
-                return far.drawnCount() > 0 && far.settledInViewPercent() >= 95;
+                // Check the centre and both sides of the forward (+X) view at the haze boundary.
+                Vec3 eye = mc.player.position();
+                boolean[] covered = new boolean[5];
+                double distance = io.github.pirut.chunks3.client.FarRenderer.fogStart();
+                far.forEachTop((x, z, width, top) -> {
+                    for (int i = 0; i < covered.length; i++) {
+                        double angle = Math.toRadians((i-2)*15);
+                        double hx = eye.x + distance*Math.cos(angle), hz = eye.z + distance*Math.sin(angle);
+                        if (hx >= x && hx < x+width && hz >= z && hz < z+width) covered[i] = true;
+                    }
+                });
+                for (boolean column : covered) if (!column) return false;
+                return far.drawnCount() > 0;
             }));
             shot(c, "1.3-glide-horizon", true);
             c.put("arrivalMs", latency).put("render", state).put("horizonWaitMs", horizon).put("glideMs", glide);
@@ -1083,7 +1095,7 @@ final class Scenario extends Harness implements Runnable {
         BlockState before = block(pos);
         m.put("before", before.toString());
         m.put("targetWasAir", before.isAir());
-        m.put("placedReturned", server(() -> ((BucketItem) Items.WATER_BUCKET).emptyContents(player(), axis(), pos, null, new ItemStack(Items.WATER_BUCKET))));
+        m.put("placedReturned", server(() -> ((BucketItem) Items.WATER_BUCKET).emptyContents(player(), axis(), pos, null)));
         ticks(2);
         BlockState s = block(pos);
         m.put("blockAfter", s.toString());
@@ -1281,20 +1293,25 @@ final class Scenario extends Harness implements Runnable {
         int y = server(() -> cubes().generator().surfaceY(spawn.getX(), spawn.getZ())) + 40;
         double x0 = spawn.getX() + 0.5, z = spawn.getZ() - 200.5;
         go("1.3 start", x0, y, z, -90, 15, true, RH, RV, STATION_TIMEOUT);
-        JsonArray steps = new JsonArray();
+        float speed = client(() -> mc.player.getAbilities().getFlyingSpeed());
         long flightStart = System.currentTimeMillis();
-        for (int i = 1; i <= 10; i++) {
-            double x = x0 + 50 * i;
-            int sy = Math.max(y, server(() -> cubes().generator().surfaceY((int) x, (int) z)) + 30);
-            tp(x, sy, z, -90, 15);
-            setFlying(true);
-            sleep(1000);
-            JsonObject s = renderState(RH, RV);
-            s.addProperty("x", x);
-            s.addProperty("y", sy);
-            steps.add(s);
+        boolean arrived;
+        try {
+            clientRun(() -> {
+                mc.player.getAbilities().setFlyingSpeed(.20f);
+                mc.options.keyUp.setDown(true);
+                mc.player.setSprinting(true);
+            });
+            arrived = waitFor("500 blocks of creative flight", 60_000, () -> server(() -> player().getX() >= x0 + 500)) >= 0;
+        } finally {
+            clientRun(() -> {
+                mc.options.keyUp.setDown(false);
+                mc.player.setSprinting(false);
+                mc.player.getAbilities().setFlyingSpeed(speed);
+                mc.player.setDeltaMovement(Vec3.ZERO);
+            });
         }
-        c.put("steps", steps).put("flightSeconds", (System.currentTimeMillis() - flightStart) / 1000.0).put("speedBlocksPerSecond", 500.0 / ((System.currentTimeMillis() - flightStart) / 1000.0));
+        c.put("distance", serverPos().x - x0).put("flightMs", System.currentTimeMillis() - flightStart);
         long arrive = System.currentTimeMillis();
         sleep(3000);
         JsonObject settle = renderState(RH, RV);
@@ -1305,8 +1322,8 @@ final class Scenario extends Harness implements Runnable {
         around(c, "1.3-arrived", 15, 270, 0);
         int holes = settle.get("missingVisible").getAsInt() + settle.get("holeyVisible").getAsInt();
         c.put("holesAfterSettle", holes);
-        c.status(latency >= 0 && done.get("meshStateKnown").getAsBoolean() ? Report.PASS : Report.FAIL,
-                "500 blocks in 10 steps; after a 3 s settle " + settle.get("missingVisible").getAsInt() + " visible cubes missing and "
+        c.status(arrived && latency >= 0 && latency <= 60_000 && done.get("meshStateKnown").getAsBoolean() ? Report.PASS : Report.FAIL,
+                "500 block creative flight completed: " + arrived + "; after a 3 s settle " + settle.get("missingVisible").getAsInt() + " visible cubes missing and "
                         + settle.get("holeyVisible").getAsInt() + " unmeshed; fully rendered " + (latency < 0 ? "never (60 s)" : latency + " ms") + " after arrival");
     }
 
@@ -2068,7 +2085,8 @@ final class Scenario extends Harness implements Runnable {
         cmd("time set " + v.time());
         if (v.name().equals("rain-y310")) {
             cmd("weather rain");
-            ticks(100);
+            long start = server(() -> player().serverLevel().getGameTime());
+            waitFor("rain settling", 15_000, () -> server(() -> player().serverLevel().getGameTime() >= start + 100));
         } else if (v.name().equals("end-night-vision")) {
             cmd("weather clear");
             cmd("effect give @s minecraft:night_vision infinite 0 true");

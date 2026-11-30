@@ -1,4 +1,6 @@
-package io.github.pirut.axismundi.playtest;
+package io.github.pirut.axismundi.playtest.mixin;
+
+import io.github.pirut.axismundi.playtest.FabricPlaytest;
 
 import net.minecraft.client.renderer.GameRenderer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -10,6 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class FrameMixin {
     @Inject(method = "render", at = @At("RETURN"))
     private void afterRender(CallbackInfo ci) {
-        if (FabricPlaytest.driver != null) FabricPlaytest.driver.afterFrame();
+        FabricPlaytest.afterFrame();
     }
 }

@@ -6,7 +6,11 @@ import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 
 public final class FabricPlaytest implements ClientModInitializer {
-    static PlaytestMod driver;
+    private static PlaytestMod driver;
+
+    public static void afterFrame() {
+        if (driver != null) driver.afterFrame();
+    }
 
     @Override public void onInitializeClient() {
         PlaytestMod playtest = new PlaytestMod();

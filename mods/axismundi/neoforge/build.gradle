@@ -79,10 +79,3 @@ tasks.register('packTestJar', Jar) {
     archiveClassifier = 'pack-test'
     destinationDirectory = layout.buildDirectory.dir('pack-test')
 }
-
-if (providers.gradleProperty('playtestShaders').isPresent()) {
-    dependencies {
-        runtimeOnly "maven.modrinth:iris:${chunks3Project.iris_neoforge_version}"
-        runtimeOnly "maven.modrinth:sodium:${chunks3Project.sodium_neoforge_version}"
-    }
-}

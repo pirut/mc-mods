@@ -83,6 +83,6 @@ if (providers.gradleProperty('playtestImmersive').isPresent()) {
 if (providers.gradleProperty('playtestShaders').isPresent()) {
     dependencies {
         modLocalRuntime "maven.modrinth:iris:${chunks.iris_fabric_version}"
-        modLocalRuntime "maven.modrinth:sodium:${chunks.sodium_fabric_version}"
+        modLocalRuntime 'maven.modrinth:sodium:SMxNOGZ6'
     }
 }

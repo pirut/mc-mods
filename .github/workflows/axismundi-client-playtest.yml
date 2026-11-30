@@ -63,6 +63,17 @@ jobs:
             fi
             echo "clean: $jar"
           done
+      - name: Install pinned NeoForge graphics mods in the game directory
+        if: matrix.loader == 'neoforge' && (matrix.variant == 'shader' || matrix.variant == 'sodium-iris')
+        run: |
+          mkdir -p mods/axismundi/neoforge/run-playtest/mods
+          cd mods/axismundi/neoforge/run-playtest/mods
+          curl -fsSL --retry 3 'https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar' -o iris.jar
+          curl -fsSL --retry 3 'https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar' -o sodium.jar
+          sha512sum --check <<'HASHES'
+          33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5  iris.jar
+          4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390  sodium.jar
+          HASHES
       - name: Install pinned MakeUp Ultra Fast shader pack (LGPL-3.0-or-later)
         if: matrix.variant == 'shader'
         run: |
