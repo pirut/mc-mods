@@ -130,7 +130,8 @@ public final class FarStructures {
             int spacing = placement.spacing();
             for (int rz = Math.floorDiv(minZ >> 4, spacing); rz <= Math.floorDiv(maxZ >> 4, spacing); rz++) {
                 for (int rx = Math.floorDiv(minX >> 4, spacing); rx <= Math.floorDiv(maxX >> 4, spacing); rx++) {
-                    ChunkPos chunk = placement.getPotentialStructureChunk(seed, rx, rz);
+                    // Vanilla takes any chunk of the region (it divides by the spacing itself): the region's first.
+                    ChunkPos chunk = placement.getPotentialStructureChunk(seed, rx * spacing, rz * spacing);
                     int x = chunk.getMinBlockX(), z = chunk.getMinBlockZ();
                     if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
                     Tops tops = tops(index, set, chunk);

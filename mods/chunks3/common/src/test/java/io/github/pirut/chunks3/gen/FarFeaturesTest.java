@@ -117,6 +117,19 @@ class FarFeaturesTest {
         assertEquals(0, FarFeatures.plant(explored, none, 1L, (x, z) -> 7, (x, z) -> plains == null ? null : plains));
     }
 
+    @Test void canopyGathersInGroves() {
+        // Neighbouring 8-block voxels mostly agree, and over a wide area about half falls under a 0.5 chance.
+        int agree = 0, under = 0, n = 0;
+        for (int z = 0; z < 2048; z += 8) for (int x = 0; x < 2048; x += 8) {
+            boolean here = FarFeatures.patches(7L, x, z) < 0.5, east = FarFeatures.patches(7L, x + 8, z) < 0.5;
+            if (here == east) agree++;
+            if (here) under++;
+            n++;
+        }
+        assertTrue(agree > 0.8 * n, "groves, not speckle: " + agree + " of " + n);
+        assertTrue(under > 0.35 * n && under < 0.65 * n, "about half: " + under + " of " + n);
+    }
+
     @Test void layoutIsTheSameEveryTime() {
         assertEquals(FarFeatures.chunkSeed(99L, 3, -7), FarFeatures.chunkSeed(99L, 3, -7));
         assertTrue(FarFeatures.chunkSeed(99L, 3, -7) != FarFeatures.chunkSeed(99L, -7, 3));

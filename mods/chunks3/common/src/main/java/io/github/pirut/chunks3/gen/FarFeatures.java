@@ -189,8 +189,11 @@ public final class FarFeatures {
 
     /** Most trees laid out per chunk, so a modded biome asking for hundreds costs no more than a jungle. */
     static final int MOST_PER_CHUNK = 64;
-    /** The widest voxels individual crowns are laid out for; wider ones show canopy (see {@link #canopy}). */
-    public static final int CROWN_LEVELS = 2;
+    /**
+     * The widest voxels individual crowns are laid out for (2 blocks); wider ones show canopy (see {@link #canopy}), which
+     * costs far fewer faces: a crown of 4-block voxels is one or two voxels with walls all round, a canopy patch one slab.
+     */
+    public static final int CROWN_LEVELS = 1;
 
     /**
      * Lays the trees of every chunk over and around a column into {@code overlay}, each as a crown of its leaves on a
@@ -254,8 +257,8 @@ public final class FarFeatures {
             Holder<Biome> biome = biomes.at(x, z);
             Profile profile = profile(biome);
             if (!profile.any()) continue;
+            if (patches(seed, x, z) >= profile.canopyChance()) continue;
             long hash = mix(seed, x, z, level);
-            if (unit(hash) >= profile.canopyChance()) continue;
             if (ground.top(x, z) == Integer.MIN_VALUE) continue;
             Tree tree = profile.pick(unit(hash * 0x9E3779B97F4A7C15L + 1));
             if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) { made++; CANOPY.incrementAndGet(); }
@@ -314,6 +317,28 @@ public final class FarFeatures {
         return state.is(net.minecraft.tags.BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.PODZOL)
                 || state.is(Blocks.MYCELIUM) || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.MUD) || state.is(Blocks.MOSS_BLOCK);
     }
+
+    /**
+     * Where canopy stands within a biome whose cover is partial: value noise in world space, on a 48-block lattice
+     * with an 12-block one over it, so trees gather in groves and clearings rather than a speckle of single voxels.
+     * Groves have far fewer edges to draw walls for than a speckle, and every level reads the same noise, so a grove
+     * keeps its place as the levels change. Roughly uniform in [0, 1).
+     */
+    static double patches(long seed, int x, int z) {
+        double v = 0.75 * lattice(seed, x, z, 48) + 0.25 * lattice(seed ^ 0x2545F4914F6CDD1DL, x, z, 12);
+        // Sums of smoothed lattice values bunch round the middle; spread them back towards uniform.
+        return Math.clamp(0.5 + (v - 0.5) * 1.9, 0.0, 0.999999);
+    }
+
+    private static double lattice(long seed, int x, int z, int cell) {
+        int cx = Math.floorDiv(x, cell), cz = Math.floorDiv(z, cell);
+        double fx = smooth((x - cx * cell) / (double) cell), fz = smooth((z - cz * cell) / (double) cell);
+        double a = unit(mix(seed, cx, cz, cell)), b = unit(mix(seed, cx + 1, cz, cell));
+        double c = unit(mix(seed, cx, cz + 1, cell)), d = unit(mix(seed, cx + 1, cz + 1, cell));
+        return (a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fz;
+    }
+
+    private static double smooth(double t) { return t * t * (3 - 2 * t); }
 
     // Seeds --------------------------------------------------------------------------------------
 
