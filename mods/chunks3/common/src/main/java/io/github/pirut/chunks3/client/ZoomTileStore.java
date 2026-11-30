@@ -194,8 +194,7 @@ final class ZoomTileStore<M> {
         Tile<M> tile = tiles.get(column);
         if (!accepts(tile, revision, cubeY)) return false;
         long delta = bytes - cubeReserve(tile.building) - queuedBytes;
-        if (!memory.fits(delta)) evictUnwanted(delta);
-        if (!memory.fits(delta)) {
+        if (!makeRoom(delta)) {
             fail(column, revision, now);
             return false;
         }
@@ -419,6 +418,12 @@ final class ZoomTileStore<M> {
         tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision - 1);
         tile.outcome = null;
         tile.retryAt = now;
+    }
+
+    boolean makeRoom(long bytes) {
+        if (memory.fits(bytes)) return true;
+        evictUnwanted(bytes);
+        return memory.fits(bytes);
     }
 
     /** Lets unwanted tiles go, longest unwanted first, until {@code bytes} more fit or none is left. */

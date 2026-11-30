@@ -147,6 +147,20 @@ class ServerTasksTest {
         assertEquals(0, tasks.queued());
     }
 
+    @Test void inlineWakesCannotSpendTheSameBudgetRecursively() {
+        long[] clock = {0};
+        long[] tick = {1};
+        ServerTasks[] queue = new ServerTasks[1];
+        queue[0] = new ServerTasks(() -> queue[0].runBudgeted(tick[0], 2, () -> clock[0]));
+        queue[0].execute(() -> {
+            for (int i = 0; i < 10; i++) queue[0].execute(() -> clock[0]++);
+        });
+        assertEquals(2, clock[0]);
+        assertEquals(8, queue[0].queued());
+        queue[0].runBudgeted(++tick[0], 2, () -> clock[0]);
+        assertEquals(4, clock[0]);
+    }
+
     @Test void drainWithBudgetSharesOneTickBudgetAcrossMultipleWakes() {
         long[] now = {10_000L};
         int[] wakes = {0};

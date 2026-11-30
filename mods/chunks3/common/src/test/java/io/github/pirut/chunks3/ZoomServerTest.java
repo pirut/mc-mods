@@ -374,13 +374,33 @@ class ZoomServerTest {
         server.tickHandles(List.of(carol));
         assertEquals(0, server.activeRays(), "ray slot released after CubePending exception");
 
-        // Restore working surface: Carol's next aim MUST succeed (not wedged)!
+        // The original stationary aim recovers after backoff without another packet.
         backend.surface = (x, z) -> 64;
-        server.handleAim(carol, aimFrom(carol, 2, 16, 64));
+        for (int i = 0; i < 39; i++) {
+            server.tickHandles(List.of(carol));
+            assertTrue(rayQueue.isEmpty());
+        }
         server.tickHandles(List.of(carol));
         while (!rayQueue.isEmpty()) rayQueue.remove(0).run();
         server.tickHandles(List.of(carol));
         assertTrue(carol.plans().stream().anyMatch(CubePayloads.ZoomPlan::active), "Carol recovers after ray exception");
+
+        // Retarget while a failed ray is waiting, then clear the replacement during its backoff.
+        backend.surface = (x, z) -> { throw new CubePending(new CompletableFuture<>()); };
+        carol.lookX *= -1;
+        server.handleAim(carol, aimFrom(carol, 2, 16, 64));
+        server.tickHandles(List.of(carol));
+        rayQueue.remove(0).run();
+        server.tickHandles(List.of(carol));
+        carol.lookX *= -1;
+        server.handleAim(carol, aimFrom(carol, 3, 16, 64));
+        server.tickHandles(List.of(carol));
+        rayQueue.remove(0).run();
+        server.tickHandles(List.of(carol));
+        server.handleAim(carol, CubePayloads.ZoomAim.clear(4));
+        for (int i = 0; i < 50; i++) server.tickHandles(List.of(carol));
+        assertTrue(rayQueue.isEmpty());
+        backend.surface = (x, z) -> 64;
 
         // Part 3: Reconnecting with the SAME UUID never consumes an old session's in-flight ray completion!
         UUID daveId = UUID.randomUUID();

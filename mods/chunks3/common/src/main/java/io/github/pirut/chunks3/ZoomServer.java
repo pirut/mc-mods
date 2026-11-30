@@ -173,8 +173,8 @@ public final class ZoomServer {
 
     private record PendingAim(ZoomAimValidator.Validated aim, int sequence, int capsRevision) {}
 
-    private record CompletedRay(Session session, int aimEpoch, int sequence, int capsRevision,
-                                @Nullable ZoomRay.Hit hit, long[] keys, int effectiveRadius, boolean failed) {}
+    private record CompletedRay(Session session, int aimEpoch, PendingAim request,
+                                @Nullable ZoomRay.Hit hit, long[] keys, boolean failed) {}
 
     private record CompletedTile(long column, InFlightJob job, ZoomSource.SnapshotResult result,
                                  @Nullable ZoomWire.EncodedTile encoded) {}
@@ -228,6 +228,7 @@ public final class ZoomServer {
         @Nullable ZoomAimValidator.Validated lastAim;
         boolean rayInFlight;
         @Nullable PendingAim pendingRay;
+        long rayRetryAt;
         @Nullable CubePayloads.ZoomPlan pendingPlan;
         final LongArrayList wanted = new LongArrayList();
         final LongOpenHashSet wantedSet = new LongOpenHashSet();
@@ -496,6 +497,8 @@ public final class ZoomServer {
         session.hadActiveAim = true;
         session.lastAim = validated;
         session.aimEpoch++;
+        session.pendingRay = null;
+        session.rayRetryAt = 0;
         PendingAim pending = new PendingAim(validated, aim.sequence(), capsRevision);
         if (session.rayInFlight || activeRays >= cfg.maxRaysWorld()) {
             // Coalesce rapid retargets and queue if world ray concurrency cap is full.
@@ -674,7 +677,7 @@ public final class ZoomServer {
         int start = Math.floorMod(rayCursor, n);
         for (int offset = 0; offset < n && activeRays < cfg.maxRaysWorld(); offset++) {
             Session session = active.get((start + offset) % n);
-            if (!session.rayInFlight && session.pendingRay != null) {
+            if (!session.rayInFlight && session.pendingRay != null && ticks >= session.rayRetryAt) {
                 PendingAim next = session.pendingRay;
                 session.pendingRay = null;
                 startRay(session, next);
@@ -719,15 +722,21 @@ public final class ZoomServer {
                     keys = new long[0];
                     failed = true;
                 } finally {
-                    completedRays.add(new CompletedRay(session, epoch, pending.sequence(), pending.capsRevision(), hit, keys, v.radius(), failed));
+                    completedRays.add(new CompletedRay(session, epoch, pending, hit, keys, failed));
                 }
             });
         } catch (Throwable rejected) {
             // Synchronous rejection: release ray slot immediately so rayInFlight never wedges.
             session.rayInFlight = false;
             activeRays = Math.max(0, activeRays - 1);
+            deferRay(session, pending);
             Cubic.LOGGER.debug("Zoom ray task rejected for player {}", session.id, rejected);
         }
+    }
+
+    private void deferRay(Session session, PendingAim aim) {
+        session.pendingRay = aim;
+        session.rayRetryAt = ticks + PENDING_RETRY_TICKS;
     }
 
     private void drainCompletedRays(Config cfg) {
@@ -742,10 +751,10 @@ public final class ZoomServer {
                 session.pendingRay = null;
                 startRay(session, next);
             }
-            if (ray.aimEpoch() != session.aimEpoch || ray.capsRevision() != capsRevision) continue;
+            if (ray.aimEpoch() != session.aimEpoch || ray.request().capsRevision() != capsRevision) continue;
             if (ray.failed()) {
-                // Allow the next aim with the same pose to retry once transient data (e.g. CubePending) resolves.
-                session.lastAim = null;
+                // Withdraw the previous target while the same validated request waits for another attempt.
+                deferRay(session, ray.request());
             }
 
             // Update wanted set, cancel stale in-flight subscriptions, and prune state outside wantedSet.
@@ -764,11 +773,11 @@ public final class ZoomServer {
             if (session.player.canSend(CubePayloads.ZoomPlan.TYPE)) {
                 if (ray.hit() != null && ray.keys().length > 0) {
                     queuePlan(session, new CubePayloads.ZoomPlan(
-                            ray.sequence(), ray.capsRevision(), true,
+                            ray.request().sequence(), ray.request().capsRevision(), true,
                             ray.hit().x(), ray.hit().y(), ray.hit().z(),
-                            ray.effectiveRadius(), ray.keys()));
+                            ray.request().aim().radius(), ray.keys()));
                 } else {
-                    queuePlan(session, CubePayloads.ZoomPlan.empty(ray.sequence(), ray.capsRevision()));
+                    queuePlan(session, CubePayloads.ZoomPlan.empty(ray.request().sequence(), ray.request().capsRevision()));
                 }
             }
         }

@@ -18,6 +18,8 @@ final class ServerTasks implements Executor {
     /** Asks the server thread to {@link #drain} soon; not called once closed. */
     private final Runnable wake;
     private boolean closed;
+    /** Server-thread guard for wakes executed inline during a drain. */
+    private boolean runningBudgeted;
     /** Server thread only. Nesting depth of {@link #awaitDraining} waits; while above zero the per-tick budget is bypassed. */
     private int awaiting;
     /** Server thread only. The tick the shared budget was last reset on, and the nanoseconds spent from it since. */
@@ -32,17 +34,23 @@ final class ServerTasks implements Executor {
      * budget spent before (or during) the wait would leave the very callbacks the wait needs undrained forever.
      */
     void runBudgeted(long tick, long budgetNanos, LongSupplier clock) {
-        if (awaiting > 0) {
-            drain();
-            return;
+        if (runningBudgeted) return; // The outer drain checks the queue after the callback returns.
+        runningBudgeted = true;
+        try {
+            if (awaiting > 0) {
+                drain();
+                return;
+            }
+            boolean fresh = tick != budgetTick;
+            if (fresh) {
+                budgetTick = tick;
+                spentNanos = 0L;
+            }
+            long spent = drainWithBudget(budgetNanos - spentNanos, clock, fresh);
+            if (spent >= 0L) spentNanos += spent;
+        } finally {
+            runningBudgeted = false;
         }
-        boolean fresh = tick != budgetTick;
-        if (fresh) {
-            budgetTick = tick;
-            spentNanos = 0L;
-        }
-        long spent = drainWithBudget(budgetNanos - spentNanos, clock, fresh);
-        if (spent >= 0L) spentNanos += spent;
     }
 
     /** Server thread. Whether a synchronous {@link #awaitDraining} wait is in progress. */

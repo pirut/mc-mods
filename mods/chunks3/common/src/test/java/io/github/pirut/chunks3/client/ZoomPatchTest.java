@@ -588,6 +588,53 @@ class ZoomPatchTest {
 
     private static ZoomPatch.CubeMeshes emptyMesh() { return new ZoomPatch.CubeMeshes(4, new CubeBuffer[0]); }
 
+    @Test void fullMeshCacheMakesRoomForTheRetargetBeforeDecode() {
+        ZoomMemory memory = new ZoomMemory(4L << 20);
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, memory, aims::add, retry -> {});
+        long old = CubeKey.column(1, 2), next = CubeKey.column(3, 4);
+        int seq = planned(patch, aims, old);
+        var store = patch.store();
+        long rev = store.acceptServerTile(old, 1, ZoomTileData.Status.READY, 4, 4, false, 0);
+        assertTrue(store.meshed(old, rev, 4, emptyMesh(), memory.budget(), 0));
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(seq, 1, true, 48, 64, 64, 16, new long[] {next}));
+        patch.receiveTile(new io.github.pirut.chunks3.net.CubePayloads.ZoomTile(3, 4, 2,
+                io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_READY, 0, 1, new byte[1]));
+        assertNull(store.tile(old));
+        assertFalse(patch.retryScheduled(next));
+        long accepted = store.acceptServerTile(next, 2, ZoomTileData.Status.READY, 4, 4, false, 1);
+        assertTrue(store.meshed(next, accepted, 4, emptyMesh(), 100, 1));
+        patch.close();
+    }
+
+    @Test void uploadRefusalPrecedesGpuAllocationAndRetriesTheReplacement() {
+        ZoomMemory memory = new ZoomMemory(4L << 20);
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, memory, aims::add, retry -> {});
+        long col = CubeKey.column(1, 2);
+        planned(patch, aims, col);
+        var store = patch.store();
+        long first = store.acceptServerTile(col, 1, ZoomTileData.Status.READY, 4, 4, false, 0);
+        assertTrue(store.meshed(col, first, 4, emptyMesh(), 100, 0));
+        long next = store.acceptServerTile(col, 2, ZoomTileData.Status.READY, 4, 4, false, 1);
+        CubeMesher.Layer layer = sampleLayer(0, false);
+        var built = new CubeMesher.Built(0L, 0, List.of(layer), new byte[0], 0L);
+        assertTrue(patch.publish(new ZoomPatch.Meshed(col, next, 4, built, false)));
+        // Model pressure after publication so even the native-to-GPU trade cannot fit.
+        memory.hold(memory.budget());
+        int[] uploads = {0};
+        patch.upload(l -> { uploads[0]++; return null; });
+        assertEquals(0, uploads[0]);
+        assertEquals(1, closes(layer));
+        assertEquals(0, memory.queued());
+        assertEquals(0, memory.reserved());
+        assertEquals(1, store.heldServerRevision(col));
+        assertEquals(2, patch.retryTarget(col));
+        assertTrue(patch.retryScheduled(col));
+        memory.free(memory.budget());
+        patch.close();
+    }
+
     @Test void aFailedRevisionTwoReplacementOverALiveRevisionOneStillRetriesRevisionTwo() {
         List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
         List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();

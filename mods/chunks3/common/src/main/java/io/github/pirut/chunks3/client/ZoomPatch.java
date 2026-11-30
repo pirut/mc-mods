@@ -343,7 +343,7 @@ final class ZoomPatch {
         // Bounded admission BEFORE queuing decode on Shared.MESHERS: if full/pressured, schedule a rate-limited retry.
         if (pendingDecodes.get() >= MAX_PENDING_DECODES
                 || store.inFlight() + pendingDecodes.get() >= Math.max(IN_FLIGHT * 2, MAX_PENDING_DECODES)
-                || !memory.fits(store.estimate(2))) {
+                || !store.makeRoom(store.estimate(2))) {
             scheduleRetry(column, payload.revision());
             return;
         }
@@ -792,6 +792,10 @@ final class ZoomPatch {
 
     /** Render thread, per frame: uploads finished cubes up to {@link #UPLOAD_MS} and installs complete tiles. */
     void upload() {
+        upload(ZoomPatch::uploadLayer);
+    }
+
+    void upload(LayerUploader<CubeBuffer> uploader) {
         long start = System.nanoTime(), budget = (long) (UPLOAD_MS * 1_000_000.0);
         boolean uploadedAny = false;
         for (int done = 0; ; done++) {
@@ -812,16 +816,20 @@ final class ZoomPatch {
                 if (target >= 0) scheduleRetry(result.column, target);
                 continue;
             }
-            if (!store.stands(result.column, result.revision)) {
+            long bytes = meshBytes(result.built);
+            if (!store.admit(result.column, result.revision, result.cubeY, bytes, result.queuedBytes, ticks)) {
                 result.built.free();
                 if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
-                tileReceivedAt.remove(result.column);
+                // A budget refusal cancels the matching build; a duplicate cube leaves it standing.
+                if (target >= 0 && !store.stands(result.column, result.revision)) {
+                    tileReceivedAt.remove(result.column);
+                    scheduleRetry(result.column, target);
+                }
                 continue;
             }
-            long bytes = meshBytes(result.built);
             CubeBuffer[] layers = null;
             try {
-                layers = uploadLayers(result.built.layers(), new CubeBuffer[CubeMesher.LAYERS.size()], ZoomPatch::uploadLayer, CubeBuffer::close);
+                layers = uploadLayers(result.built.layers(), new CubeBuffer[CubeMesher.LAYERS.size()], uploader, CubeBuffer::close);
             } catch (RuntimeException | Error failure) {
                 Cubic.LOGGER.warn("Zoom patch upload failed for {}, cube Y {}", CubeKey.columnX(result.column) + "," + CubeKey.columnZ(result.column), result.cubeY, failure);
                 if (result.queuedBytes > 0) memory.releaseQueued(result.queuedBytes);
