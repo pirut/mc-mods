@@ -30,16 +30,20 @@ def get(url, path, sha1):
         path.write_bytes(data)
 
 
-def prism_control():
+def prism_profile():
     # Prism supplies this classpath, the wrapper reads the official installer profile and runs its processors.
     # A CI runner has no signed-in Prism account. Exercise the Java entry point directly.
     version = "21.1.259"
     with urlopen(f"https://meta.prismlauncher.org/v1/net.neoforged/{version}.json") as r:
-        prism = json.load(r)
+        raw = r.read()
+    if hashlib.sha256(raw).hexdigest() != "92dbf3e64273df2e910906bc9b425e62cba3f718b55b48349fe679172534d1d4":
+        raise ValueError("Prism component metadata changed; review the wrapper and processor versions")
+    prism = json.loads(raw)
     libs = INSTALL / "libraries"
     for lib in prism["mavenFiles"] + prism["libraries"]:
-        group, artifact, ver, *classifier = lib["name"].split(":")
-        jar = "-".join([artifact, ver, *classifier]) + ".jar"
+        coordinate, _, extension = lib["name"].partition("@")
+        group, artifact, ver, *classifier = coordinate.split(":")
+        jar = "-".join([artifact, ver, *classifier]) + "." + (extension or "jar")
         path = libs / group.replace(".", "/") / artifact / ver / jar
         download = lib["downloads"]["artifact"]
         get(download["url"], path, download["sha1"])
@@ -55,22 +59,22 @@ def prism_control():
     return profile["id"], vanilla
 
 
-def check_control(proc):
+def check_title(proc):
     # A live TitleScreen and its language/accessibility buttons prove client initialization.
     for _ in range(100):
         if proc.poll() is not None:
-            raise RuntimeError(f"Plain ForgeWrapper client exited with {proc.returncode}")
+            raise RuntimeError(f"ForgeWrapper client exited with {proc.returncode}")
         time.sleep(5)
         log = GAME / "logs/latest.log"
         if not log.exists() or "Created:" not in log.read_text(errors="replace"):
             continue
         hist = subprocess.check_output(["jcmd", str(proc.pid), "GC.class_histogram"], text=True)
         if re.search(r"\s[1-9]\d*\s+\d+\s+net\.minecraft\.client\.gui\.screens\.TitleScreen\s", hist):
-            print("Plain NeoForge loaded Minecraft and reached TitleScreen", flush=True)
+            print("ForgeWrapper loaded Minecraft and reached TitleScreen", flush=True)
             proc.terminate()
             proc.wait()
             return
-    raise TimeoutError("Plain NeoForge never reached its title screen")
+    raise TimeoutError("ForgeWrapper never reached its title screen")
 
 
 def main(label):
@@ -81,16 +85,25 @@ def main(label):
     opts = runpy.run_path(str(ROOT / "mods/axismundi/neoforge/src/playtest/supervisor.py"))["OPTIONS"]
     (GAME / "options.txt").write_text("".join(f"{k}:{v}\n" for k, v in opts.items()))
     args = ["-Xmx5G", "-Dchunks3.far.detail=4", "-Daxis.packTest=true"]
-    control = label == "plain-NeoForge"
+    diagnostic = label in ("plain-NeoForge", "original-b944312")
+    wrapper = diagnostic or label == "NeoForge"
     cb = {"setStatus": lambda s: print(s, flush=True) if not s.startswith("Download ") else None}
-    if control:
+    if wrapper:
         launcher.install.install_minecraft_version("1.21.1", INSTALL, callback=cb)
-        version, vanilla = prism_control()
+        version, vanilla = prism_profile()
         args.append("-Dforgewrapper.librariesDir=" + str(INSTALL / "libraries"))
-    else:
+    if label == "original-b944312":
+        pack = ROOT / ".github/axis-packs/fixtures/Axis-Mundi-Playtest-b944312.mrpack"
+        if hashlib.sha256(pack.read_bytes()).hexdigest() != "99369eb0ef3254c5bb93886ce09cfd4813acd851b660020bca587a0887e7a817":
+            raise ValueError("Original reproduction pack changed")
+    elif not diagnostic:
         pack, = Path("artifacts").glob(f"Axis-Mundi-{label}-???????.mrpack")
-        launcher.mrpack.install_mrpack(pack, INSTALL, GAME, callback=cb)
-        version = launcher.mrpack.get_mrpack_launch_version(pack)
+    if label != "plain-NeoForge":
+        launcher.mrpack.install_mrpack(pack, INSTALL, GAME, callback=cb,
+                mrpack_install_options={"skipDependenciesInstall": wrapper})
+        if not wrapper:
+            version = launcher.mrpack.get_mrpack_launch_version(pack)
+    if not diagnostic:
         driver, = Path("drivers").glob("*pack-test.jar" if label == "NeoForge" else "*retail-test.jar")
         shutil.copy(driver, GAME / "mods")
         with ZipFile(pack) as archive:
@@ -100,7 +113,7 @@ def main(label):
                "gameDirectory": str(GAME), "customResolution": True, "resolutionWidth": "854",
                "resolutionHeight": "480", "executablePath": shutil.which("java"), "jvmArguments": args}
     cmd = launcher.command.get_minecraft_command(version, INSTALL, options)
-    if control:
+    if wrapper:
         cp = cmd.index("-cp") + 1
         cmd[cp] = cmd[cp].replace(str(INSTALL / "versions/1.21.1/1.21.1.jar"), str(vanilla))
     # A Java argfile also handles classpaths exceeding Windows' command-line limit.
@@ -110,8 +123,8 @@ def main(label):
     with console.open("w") as output:
         proc = subprocess.Popen([cmd[0], "@" + str(argfile)], cwd=GAME, stdout=output, stderr=subprocess.STDOUT)
         try:
-            if control:
-                check_control(proc)
+            if diagnostic:
+                check_title(proc)
             elif proc.wait(timeout=900) != 0:
                 raise RuntimeError(f"Client exited with {proc.returncode}")
         finally:
@@ -119,7 +132,16 @@ def main(label):
                 proc.kill()
                 proc.wait()
             print(console.read_text(errors="replace")[-6000:])
-    if not control:
+            if wrapper:
+                debug = GAME / "logs/debug.log"
+                if debug.exists():
+                    locator = [line for line in debug.read_text(errors="replace").splitlines()
+                               if re.search(r"locator|client provider|minecraft.*jar|corrupted.installation", line, re.I)]
+                    (WORK / "locator.log").write_text("\n".join(locator), encoding="utf-8")
+                for path in sorted((INSTALL / "libraries").rglob("*.jar")):
+                    if path.name.endswith(("-client.jar", "-srg.jar", "-extra.jar")):
+                        print(path.name, path.stat().st_size, hashlib.sha1(path.read_bytes()).hexdigest())
+    if not diagnostic:
         if "AXIS PACK PASS stepped out" not in console.read_text(errors="replace"):
             raise RuntimeError("Driver did not complete")
         png = (GAME / "screenshots/axis-pause.png").read_bytes()

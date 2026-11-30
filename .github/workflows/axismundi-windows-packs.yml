@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pack: [plain-NeoForge, NeoForge, Fabric, Fabric-ImmersivePortals]
+        pack: [plain-NeoForge, original-b944312, NeoForge, Fabric, Fabric-ImmersivePortals]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -92,6 +92,8 @@ jobs:
         with:
           name: windows-${{ matrix.pack }}
           path: |
+            ${{ runner.temp }}/axis/launch.args
+            ${{ runner.temp }}/axis/locator.log
             ${{ runner.temp }}/axis/console.log
             ${{ runner.temp }}/axis/game/logs/
             ${{ runner.temp }}/axis/game/crash-reports/

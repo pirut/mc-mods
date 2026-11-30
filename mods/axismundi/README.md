@@ -111,3 +111,9 @@ For each requested chunk column, Axis Mundi holds nine raw level-34 chunk ticket
 - Brand kit: hand-written SVG, pixel maps and scripted renders. The code, the kit scripts and the copy were written with AI coding agents.
 
 Licensed under LGPL-3.0-only. See the repo's `COPYING` and `COPYING.LESSER`.
+
+### Windows release packs
+
+Download the `axis-release-packs` artifact from the **Axis Mundi Windows packs** workflow and unzip it. In Prism Launcher, choose **Add Instance → Import** and select one of the three `.mrpack` files. Use Java 21 and select **Axis Mundi** as the world type. The Fabric packs download their pinned Fabric API and optional Immersive Portals jar during import.
+
+The workflow builds release jars and standalone test drivers separately, then runs the installed clients on Windows with Mesa llvmpipe. It exercises Prism's ForgeWrapper entry point and installer processors for NeoForge. The two diagnostic instances use the original hand-built archive and an empty mods folder, respectively. Their artifacts contain the launch arguments, console, and NeoForge discovery logs. The three release tests also save a pause-menu screenshot and require the player to walk clear of a generated portal exit.
