@@ -36,3 +36,4 @@ tasks.register('remapRetailTestJar', net.fabricmc.loom.task.RemapJarTask) {
     archiveClassifier = 'retail-test'
     destinationDirectory = layout.buildDirectory.dir('retail-test')
 }
+sourceSets.retailTest.java.srcDir '../packtest/java'
