@@ -68,10 +68,7 @@ final class FarGpu {
     // Apple GL can serialize a small glBufferSubData behind draws reading another
     // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
     final boolean mapRanges;
-    private int recovered;
-    private boolean signaled;
-    private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
-    private long fence;
+    private final FarUploadFences fences = new FarUploadFences();
     private final List<Arena> arenas = new ArrayList<>();
     private final TextureBuffer columns = new TextureBuffer(GL30C.GL_RGBA32I, 4096, true);
     /**
@@ -362,35 +359,9 @@ final class FarGpu {
         quadBytes -= allocation.size * 16L;
     }
 
-    void retire(Runnable release) { retired.add(release); }
+    void retire(Runnable release) { fences.retire(release); }
 
-    /** Never wait on the GPU. A range removed since the previous fence goes into
-     * the next batch and stays unavailable to the allocator until that fence signals. */
-    void reclaim(long deadline) {
-        if (!mapRanges) return;
-        if (fence != 0 && !signaled) {
-            int status = GL32C.glClientWaitSync(fence, 0, 0);
-            if (status != GL32C.GL_ALREADY_SIGNALED && status != GL32C.GL_CONDITION_SATISFIED) return;
-            signaled = true;
-            GL32C.glDeleteSync(fence);
-            fence = 0;
-        }
-        if (signaled) {
-            recovered = FarUploadBudget.release(fenced, recovered, deadline, System::nanoTime);
-            if (recovered != fenced.size()) return;
-            fenced.clear();
-            recovered = 0;
-            signaled = false;
-        }
-        if (!retired.isEmpty()) {
-            fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-            if (fence != 0) {
-                var spare = fenced;
-                fenced = retired;
-                retired = spare;
-            }
-        }
-    }
+    void reclaim(long deadline) { if (mapRanges) fences.reclaim(deadline); }
 
 
     // Drawing ------------------------------------------------------------------------------------
@@ -1490,7 +1461,7 @@ final class FarGpu {
 
     void close() {
         RenderSystem.assertOnRenderThread();
-        if (fence != 0) GL32C.glDeleteSync(fence);
+        fences.close();
         for (Arena arena : arenas) arena.close();
         arenas.clear();
         columns.close();
