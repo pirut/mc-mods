@@ -71,6 +71,8 @@ final class FarGpu {
     final boolean mapUploads;
     final FarStreamPage.Batch pages = new FarStreamPage.Batch(FarStreamPage::publish);
     final FarStreamPage.Batch waterPages = new FarStreamPage.Batch(FarStreamPage::publish);
+    long uploadFrame;
+    boolean flawlessUpload;
     private int recovered;
     private boolean signaled;
     private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
@@ -336,7 +338,7 @@ final class FarGpu {
                 && (range = candidate.allocate(size)) != null) { arena = candidate; break; }
         if (arena == null) {
             if (size > maxArenaQuads) return null;
-            arena = new Arena(Math.max(arenaQuads, size), mapRanges && !mapUploads && pageBytes() <= 128 * 1024 && size <= arenaQuads);
+            arena = new Arena(Math.max(arenaQuads, size), this, mapRanges && !mapUploads && pageBytes() <= 128 * 1024 && size <= arenaQuads);
             arenas.add(arena);
             range = arena.allocate(size);
             if (range == null) return null;
@@ -349,18 +351,20 @@ final class FarGpu {
     }
 
     /** Writes an exclusively reserved slice. The range is first drawn after the final slice. */
-    void write(Allocation allocation, int[] data, int texel, int count, int base, boolean relocate) {
+    boolean write(Allocation allocation, int[] data, int texel, int count, int base, boolean relocate) {
+        FarStreamPage page = allocation.arena.page;
+        if (page != null && !page.writable(uploadFrame, flawlessUpload)) return false;
         if (relocate) {
             for (int i = texel * 4; i < (texel + count) * 4; i += 4) {
                 if ((data[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) data[i + 1] = allocation.start + data.length / 4;
             }
         }
         int first = allocation.start + base + texel;
-        FarStreamPage page = allocation.arena.page;
         if (page != null) {
             pages.touch(page);
             page.put(first * 4, data, texel * 4, count * 4);
         } else allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
+        return true;
     }
 
     void free(@Nullable Allocation allocation) {
@@ -1666,9 +1670,12 @@ final class FarGpu {
 
         @Nullable final FarStreamPage page;
 
-        Arena(int quads, boolean mirror) {
+        Arena(int quads, FarGpu gpu, boolean mirror) {
             buffer = new TextureBuffer(GL30C.GL_RGBA32UI, quads, false);
-            page = mirror ? new FarStreamPage(buffer.buffer, quads * 16) : null;
+            page = mirror ? new FarStreamPage(buffer.buffer, quads * 16, name -> {
+                buffer.buffer = name;
+                buffer.attach();
+            }, gpu::retire) : null;
             free = new FarArenaRanges(quads, INDEXED_ALLOCATOR);
         }
 

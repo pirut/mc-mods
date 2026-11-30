@@ -8,11 +8,31 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FarStreamPageTest {
+    @Test void busyStoresWaitAcrossFramesAndOnlySignaledStoresReturn() {
+        var ring = new FarStreamPage.StoreRing();
+        assertEquals(0, ring.destination(1, false));
+        assertEquals(-1, ring.published(1));
+        assertEquals(0, ring.destination(1, false));
+        assertEquals(-1, ring.published(1));
+        assertEquals(1, ring.destination(2, false));
+        assertEquals(0, ring.published(2));
+        assertEquals(2, ring.destination(3, false));
+        assertEquals(1, ring.published(3));
+        assertEquals(-1, ring.destination(4, false));
+        assertEquals(2, ring.destination(4, true));
+        assertTrue(ring.orphan);
+        assertEquals(-1, ring.published(4));
+        ring.release(1);
+        assertEquals(1, ring.destination(5, false));
+        assertFalse(ring.orphan);
+        assertEquals(2, ring.published(5));
+    }
+
     @Test void switchingPagesPublishesAllSlicesAndPreservesUntouchedRanges() {
         List<Integer> snapshots = new ArrayList<>();
         FarStreamPage.Batch batch = new FarStreamPage.Batch(page -> snapshots.add(
                 page.contents().order(ByteOrder.nativeOrder()).getInt(8)));
-        try (var faces = new FarStreamPage(0, 32); var water = new FarStreamPage(0, 64)) {
+        try (var faces = new FarStreamPage(0, 32, name -> {}, Runnable::run); var water = new FarStreamPage(0, 64, name -> {}, Runnable::run)) {
             batch.touch(faces);
             faces.put(2, new int[] {71, 81}, 1, 1);
             batch.touch(faces);

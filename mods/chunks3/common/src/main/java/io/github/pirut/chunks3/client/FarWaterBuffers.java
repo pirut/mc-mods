@@ -100,13 +100,14 @@ final class FarWaterBuffers {
             if (range != null) return candidate.mesh(range, state.indexCount());
         }
         Buffer buffer = new Buffer(format, SHARED ? Math.max(page, quads) : quads,
-                SHARED && apple && !gpu.mapUploads && gpu.pageBytes() <= 128 * 1024 && quads <= page);
+                SHARED && apple && !gpu.mapUploads && gpu.pageBytes() <= 128 * 1024 && quads <= page ? gpu : null);
         buffers.add(buffer);
         return buffer.mesh(buffer.ranges.allocate(quads), state.indexCount());
     }
 
-    void write(Mesh target, FarMesher.Part part, int first, int count, int x, int y, int z) {
+    boolean write(Mesh target, FarMesher.Part part, int first, int count, int x, int y, int z) {
         Buffer buffer = target.buffer;
+        if (buffer.page != null && !buffer.page.writable(gpu.uploadFrame, gpu.flawlessUpload)) return false;
         ByteBuffer data = part.mesh().vertexBuffer().slice(first * 4 * buffer.stride, count * 4 * buffer.stride);
         if (BATCH) move(data, buffer.format, count * 4, x - region(x), y - region(y), z - region(z));
         int destination = target.range.start() + first;
@@ -114,6 +115,7 @@ final class FarWaterBuffers {
             gpu.waterPages.touch(buffer.page);
             buffer.page.put(Math.toIntExact(buffer.bytes(destination)), data);
         } else buffer.write(data, destination, SHARED && gpu != null && gpu.mapRanges);
+        return true;
     }
 
     /** Moves every corner of a mesh's vertices by whole blocks, in place. */
@@ -245,13 +247,16 @@ final class FarWaterBuffers {
 
         @Nullable final FarStreamPage page;
 
-        Buffer(VertexFormat format, int quads, boolean mirror) {
+        Buffer(VertexFormat format, int quads, @Nullable FarGpu streaming) {
             this.format = format;
             this.quads = quads;
             stride = format.getVertexSize();
             ranges = new FarArenaRanges(quads);
             vertices = GL15C.glGenBuffers();
-            page = mirror ? new FarStreamPage(vertices, Math.toIntExact(bytes(quads))) : null;
+            page = streaming == null ? null : new FarStreamPage(vertices, Math.toIntExact(bytes(quads)), name -> {
+                vertices = name;
+                point();
+            }, streaming::retire);
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, vertices);
             GL15C.glBufferData(GL31C.GL_COPY_WRITE_BUFFER, bytes(quads), GL15C.GL_DYNAMIC_DRAW);
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
