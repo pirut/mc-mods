@@ -23,23 +23,24 @@ public final class FarColumn {
     public final short[] drops = new short[256];
 
     /**
-     * For a generator whose far columns are approximate (see {@link CubeGenerator#farColumnsApproximate}): which cubes
-     * have been generated and summarized, whose features the far server lays over the column afterwards. A generator
-     * leaves its own stand-in trees and buildings out wherever they would stand in such cubes, so real ones never
-     * stand beside guessed ones, and a strip a player cleared stays clear. Null (nothing explored) when the far server
-     * does not track it, as in tests or for exact generators.
+     * Which cube columns under this column players have edited (see the far server's edit signals), so a generator
+     * that guesses trees and buildings from the seed leaves them out there. Null when nothing is known, as in tests.
      */
-    @javax.annotation.Nullable public Explored explored;
+    @javax.annotation.Nullable public Edited edited;
 
-    /** Which cubes have been summarized. Any thread. */
+    /** Which cube columns players have edited. Asked on the thread making the column. */
     @FunctionalInterface
-    public interface Explored {
-        /** Whether every cube from {@code minCubeY} to {@code maxCubeY} of cube column x, z has been summarized. */
-        boolean covered(int cubeX, int cubeZ, int minCubeY, int maxCubeY);
+    public interface Edited {
+        boolean edited(int cubeX, int cubeZ);
     }
 
-    /** Whether the cubes holding blocks {@code minY} to {@code maxY} of block column x, z have all been summarized. */
-    public boolean exploredAt(int blockX, int blockZ, int minY, int maxY) {
-        return explored != null && explored.covered(blockX >> 4, blockZ >> 4, Math.min(minY, maxY) >> 4, Math.max(minY, maxY) >> 4);
+    /** Whether the cube column holding block x, z has been edited. */
+    public boolean editedAt(int blockX, int blockZ) { return edited != null && edited.edited(blockX >> 4, blockZ >> 4); }
+
+    /** Whether any cube column under the square of blocks from x0, z0, {@code width} wide, has been edited. */
+    public boolean editedIn(int x0, int z0, int width) {
+        if (edited == null) return false;
+        for (int cz = z0 >> 4; cz <= (z0 + width - 1) >> 4; cz++) for (int cx = x0 >> 4; cx <= (x0 + width - 1) >> 4; cx++) if (edited.edited(cx, cz)) return true;
+        return false;
     }
 }

@@ -34,10 +34,9 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
  * grow there and how many per chunk: the tree configurations give the leaves, logs, trunk heights and crown sizes, and
  * the count and rarity placement modifiers the expected number per chunk, so modded biomes and trees work as vanilla's
  * do. Where trees stand is laid out from the seed per chunk, the way Distant Horizons SeedGen describes faking trees
- * realistically rather than placing vanilla's own: close in (voxels of 2 and 4 blocks) every tree is a crown of leaves
- * on its trunk; further out (8 blocks and wider) each voxel column is canopy with the chance its share of the ground is
- * under crowns, at the height those trees reach. Real generated cubes still win: where {@link FarColumn#explored} says
- * cubes exist, no tree is guessed, and the far server lays what those cubes hold over the column instead.
+ * realistically rather than placing vanilla's own: close in (2-block voxels) every tree is a crown of leaves on its
+ * trunk; further out each voxel column is canopy, in groves, with the chance its share of the ground is under crowns,
+ * at the height those trees reach. No tree is guessed into cubes players have edited (see {@link FarColumn#edited}).
  */
 public final class FarFeatures {
     private FarFeatures() {}
@@ -197,8 +196,8 @@ public final class FarFeatures {
 
     /**
      * Lays the trees of every chunk over and around a column into {@code overlay}, each as a crown of its leaves on a
-     * trunk of its log, for levels up to {@link #CROWN_LEVELS}. A tree whose trunk stands where cubes are explored, or
-     * on no ground (water), is left out.
+     * trunk of its log, for levels up to {@link #CROWN_LEVELS}. A tree on no ground (water) is left out, and so is
+     * every block column of one that stands in cubes players have edited.
      */
     public static int plant(FarColumn column, FarOverlay overlay, long seed, Ground ground, Biomes biomes) {
         int level = overlay.level(), width = Far.width(level), planted = 0;
@@ -230,8 +229,8 @@ public final class FarFeatures {
 
     /**
      * One tree on ground {@code g}: a trunk up to its crown and a round crown of leaves over it. Each block column of
-     * it is left out where the cubes it would stand in have been summarized (see {@link FarColumn#explored}): real
-     * cubes show what is there, and a guessed crown never reaches over into explored ground, a cleared strip included.
+     * it is left out where players have edited the cubes (see {@link FarColumn#edited}), so a guessed crown never
+     * stands in or reaches over into ground a player changed.
      */
     static void stand(FarColumn column, FarOverlay overlay, Tree tree, int x, int z, int g, int height) {
         int top = g + height + 1, crownBottom = Math.max(g + 1, top - tree.crown - 1), r = tree.radius;
@@ -241,10 +240,10 @@ public final class FarFeatures {
             if (d > reach) continue;
             // The crown's edges sit a block lower, so a crown reads round rather than as a box.
             int columnTop = d > r * r - r ? top - 1 : top;
-            if (column.exploredAt(x + dx, z + dz, crownBottom, columnTop)) continue;
+            if (column.editedAt(x + dx, z + dz)) continue;
             overlay.column(x + dx, z + dz, crownBottom, columnTop, tree.leaves, tree.leaves);
         }
-        if (crownBottom > g + 1 && !column.exploredAt(x, z, g + 1, crownBottom - 1)) overlay.column(x, z, g + 1, crownBottom - 1, tree.log, tree.log);
+        if (crownBottom > g + 1 && !column.editedAt(x, z)) overlay.column(x, z, g + 1, crownBottom - 1, tree.log, tree.log);
     }
 
     /**
@@ -252,7 +251,7 @@ public final class FarFeatures {
      * its biome's cover gives (see {@link Profile#canopyChance}), so a forest closes over and plains stay open;
      * its top then rises to the height those trees reach. Where the column's drop allows, the ground voxel itself turns
      * to leaves and the drop lifts it by the trees' height; otherwise a voxel of leaves stands on the ground voxel,
-     * lowered so its top is the canopy's. Voxel columns under water, explored ones and ones the overlay already built
+     * lowered so its top is the canopy's. Voxel columns under water, over edited cubes, and ones the overlay already built
      * on are left alone. Returns how many voxel columns turned to canopy.
      */
     public static int canopy(FarColumn column, int level, int columnX, int columnZ, long seed, Ground ground, Biomes biomes, FarBuilds.Sections sections, int ceiling) {
@@ -268,24 +267,11 @@ public final class FarFeatures {
             int g = ground.top(x, z);
             if (g == Integer.MIN_VALUE) continue;
             Tree tree = profile.pick(unit(hash * 0x9E3779B97F4A7C15L + 1));
-            if (explored(column, baseX + vx * voxel, baseZ + vz * voxel, voxel, g, g + tree.maxHeight + 1)) continue;
+            if (column.editedIn(baseX + vx * voxel, baseZ + vz * voxel, voxel)) continue;
             if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) { made++; CANOPY.incrementAndGet(); }
         }
         if (made > 0) for (LevelChunkSection section : column.sections) if (section != null) section.recalcBlockCounts();
         return made;
-    }
-
-    /**
-     * Whether the canopy of a voxel column from {@code x0, z0}, {@code voxel} blocks wide, would stand mostly in
-     * summarized cubes at heights {@code minY} to {@code maxY}: sampled at its middle when it is a cube or narrower,
-     * otherwise on a 4 by 4 grid over it, half or more of which must be covered.
-     */
-    static boolean explored(FarColumn column, int x0, int z0, int voxel, int minY, int maxY) {
-        if (column.explored == null) return false;
-        if (voxel <= 16) return column.exploredAt(x0 + voxel / 2, z0 + voxel / 2, minY, maxY);
-        int covered = 0, step = voxel / 4;
-        for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) if (column.exploredAt(x0 + i * step + step / 2, z0 + j * step + step / 2, minY, maxY)) covered++;
-        return covered >= 8;
     }
 
     /**

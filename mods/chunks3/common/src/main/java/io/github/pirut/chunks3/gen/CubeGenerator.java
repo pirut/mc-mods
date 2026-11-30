@@ -155,25 +155,8 @@ public interface CubeGenerator {
     default void farColumnCompact(int level, int columnX, int columnZ, FarColumn out) { farColumn(level, columnX, columnZ, out); }
 
     /**
-     * Whether {@link #farColumn} only approximates what the cubes hold: heights and surfaces worked out from the seed
-     * (with trees and structures laid out as {@link FarFeatures} and {@link FarStructures} do) rather than the very
-     * blocks {@link #generate} makes. The far server then summarizes every cube as it is first generated, trees and
-     * all, and lays what those cubes hold over the far columns at every level, so explored ground shows as it really
-     * is; {@link FarColumn#explored} tells the generator where that is, so it leaves its own trees and buildings out
-     * there. False by default: a generator whose far columns already match its cubes needs none of this.
-     */
-    default boolean farColumnsApproximate() { return false; }
-
-    /**
-     * The block height above which a far column's voxels are not this surface's ground (another layer stacked above,
-     * such as Axis Mundi's End), so trees and buildings laid over far columns stand on the ground below it. No limit
-     * by default.
-     */
-    default int farGroundCeiling() { return Integer.MAX_VALUE; }
-
-    /**
      * What sets this generator's far columns apart beyond its {@link #id}, such as whether they carry trees and
-     * buildings: far columns kept on disk are used again only while it is the same. Empty by default.
+     * buildings guessed from the seed: far columns kept on disk are used again only while it is the same. Empty by default.
      */
     default String farFingerprint() { return ""; }
 

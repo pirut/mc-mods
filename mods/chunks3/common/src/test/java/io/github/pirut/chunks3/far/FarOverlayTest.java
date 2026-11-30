@@ -135,35 +135,5 @@ class FarOverlayTest {
         assertEquals(512, FarOverlay.needed(4));
     }
 
-    // Summaries of generated cubes ---------------------------------------------------------------
-
-    private static PalettedContainer<BlockState> cube() {
-        return new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
-    }
-
-    @Test void featureSummariesKeepTreesAndBuildingsButNotGround() {
-        PalettedContainer<BlockState> states = cube();
-        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-            for (int y = 0; y < 4; y++) states.set(x, y, z, Blocks.STONE.defaultBlockState());
-            states.set(x, 4, z, Blocks.GRASS_BLOCK.defaultBlockState());
-            states.set(x, 5, z, Blocks.SHORT_GRASS.defaultBlockState());
-        }
-        // A tree: trunk 5..8 at 2, 2 with a crown 9..11 round it; a hut of cobblestone 5..7 with a plank roof at 8.
-        for (int y = 5; y <= 8; y++) states.set(2, y, 2, LOG);
-        for (int z = 1; z <= 3; z++) for (int x = 1; x <= 3; x++) for (int y = 9; y <= 11; y++) states.set(x, y, z, LEAVES);
-        for (int z = 10; z <= 11; z++) for (int x = 10; x <= 11; x++) { for (int y = 5; y <= 7; y++) states.set(x, y, z, WALL); states.set(x, 8, z, ROOF); }
-        FarBuilds.Summary summary = FarBuilds.summarizeFeatures(states);
-        assertTrue(summary != null);
-        assertEquals(13, summary.area(), "nine crown columns and four hut columns");
-        assertEquals(5, summary.low());
-        assertEquals(11, summary.tops()[2 + 16 * 2]);
-        assertEquals(8, summary.tops()[11 + 16 * 11]);
-        assertEquals(-1, summary.tops()[6 + 16 * 6], "bare grass is ground");
-        assertEquals(LEAVES, summary.block(), "the tops are mostly leaves (9 against 4 roof)");
-        PalettedContainer<BlockState> bare = cube();
-        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) bare.set(x, 0, z, Blocks.SAND.defaultBlockState());
-        assertEquals(null, FarBuilds.summarizeFeatures(bare));
-    }
-
     @SuppressWarnings("unused") private static final Object UNUSED = BuiltInRegistries.BLOCK;
 }

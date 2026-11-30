@@ -2277,13 +2277,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (cube.reshaped) {
                 cube.reshaped = false;
                 far.edited(cube.x, cube.z);
-                var copy = cube.section.getStates().copy();
-                far.summarize(cube.key, copy);
-                // Far columns that only approximate the cubes also take what an edit did to the cube's trees and buildings.
-                if (far.featuresAt(cube.key)) far.generated(cube.key, copy);
-            } else if (far.featuresAt(cube.key)) {
-                // Far columns that only approximate the cubes take each generated cube's own trees and buildings.
-                far.generated(cube.key, cube.section.getStates().copy());
+                far.summarize(cube.key, cube.section.getStates().copy());
             }
         } catch (IOException | RuntimeException failure) {
             Cubic.LOGGER.error("Could not store cube {}", CubeKey.toString(cube.key), failure);
@@ -2314,8 +2308,6 @@ public final class ServerCubeWorld extends CubeWorld {
         long key = cube.key;
         int x = cube.x, y = cube.y, z = cube.z;
         LevelChunkSection section = new LevelChunkSection(cube.section.getStates().copy(), cube.section.getBiomes());
-        // A copy nothing writes to: far terrain that only approximates the cubes reads its trees and buildings.
-        if (far.featuresAt(key)) far.generated(key, section.getStates());
         List<CompoundTag> blockEntities = new ArrayList<>();
         for (BlockEntity entity : cube.blockEntities.values()) {
             if (!entity.isRemoved()) blockEntities.add(entity.saveWithFullMetadata(server.registryAccess()));

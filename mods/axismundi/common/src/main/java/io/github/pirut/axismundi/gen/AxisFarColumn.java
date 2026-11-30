@@ -119,9 +119,17 @@ public final class AxisFarColumn {
     /** Clears the world-aligned height sample cache (called on close and by cold benchmarks). */
     public void clearCache() {
         heightCache.clear();
-        FarStructures old = structures;
-        if (old != null) old.close();
-        structures = null;
+    }
+
+    /** What far structures have done in this world, for diagnostics and the play-test. */
+    public String structureStats() {
+        FarStructures held = structures.peek();
+        return held == null ? "no far structures" : held.stats();
+    }
+
+    /** Stops laying out far structures for good, with the generator; none is made again after. */
+    public void close() {
+        structures.close();
     }
 
     /** Returns total exact {@code getBaseColumn} evaluations performed since creation or reset. */
@@ -401,7 +409,7 @@ public final class AxisFarColumn {
     }
 
     /** Structures from the source level's generator, laid out once per start and shared by every column and level. */
-    @Nullable private volatile FarStructures structures;
+    private final io.github.pirut.chunks3.util.ClosableSlot<FarStructures> structures = new io.github.pirut.chunks3.util.ClosableSlot<>();
 
     /**
      * Lays the seed's structures and trees over a filled column (see {@link FarStructures} and {@link FarFeatures}):
@@ -436,9 +444,9 @@ public final class AxisFarColumn {
         var sections = FarOverlay.sections(biomeIds, plainsBiome);
         FarOverlay overlay = new FarOverlay(out, level, columnX, columnZ, AxisBands.OVERWORLD_MAX_Y + 1);
         if (level <= FarStructures.MOST_LEVEL) {
-            FarStructures made = structures;
-            if (made == null) structures = made = new FarStructures(overworld, cheap, this::structureLaidOut);
-            made.stamp(out, overlay);
+            // One per world, made on first use under one lock, and never again once the generator closed.
+            FarStructures made = structures.get(() -> new FarStructures(overworld, cheap, this::structureLaidOut));
+            if (made != null) made.stamp(out, overlay);
         }
         if (level <= FarFeatures.CROWN_LEVELS) FarFeatures.plant(out, overlay, seed, ground, biomes);
         if (!overlay.isEmpty()) overlay.apply(sections);
