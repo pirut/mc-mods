@@ -5,8 +5,9 @@ The scenario, evidence recorder and reference-image comparisons live in `common/
 
 Gameplay and visuals run in parallel disposable worlds of seed 1729. Gameplay keeps the linked portal, spawn
 and dragon lifecycle stations together. Visuals includes creative flight, an equipped elytra glide, the lower
-transition vent, and matched Axis/vanilla views. The vent station searches nine cells. If the vanilla seam
-caps close them all it labels the open-mouth generator fixture explicitly in the report.
+transition vent, and matched Axis/vanilla views. The vent station searches candidates within 512 blocks of world spawn in distance order.
+It climbs from the natural Nether floor to the Overworld landing and descends again. If all
+candidates are sealed, the disposable fixture is diagnostic and §4.5 is inconclusive.
 
 The graphics jobs repeat the visual stations with pinned Sodium and Iris, first with shaders off, then with
 MakeUp Ultra Fast 9.6b (LGPL-3.0-or-later). The software-rendered shader jobs split the altitude sweeps and reference images across runners. Fabric's portal job creates a linked shaft without Immersive

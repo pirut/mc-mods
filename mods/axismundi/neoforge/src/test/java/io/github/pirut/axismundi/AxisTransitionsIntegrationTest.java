@@ -34,6 +34,7 @@ import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
@@ -290,6 +291,64 @@ class AxisTransitionsIntegrationTest {
                         + " highestWaterY=" + highestWaterY + " highestSolidY=" + highestSolidY);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(longs = {1729, 424242, 1, 42, -8675309})
+    void naturalVentWithin512BlocksOfSpawn(long seed) throws Exception {
+        AxisTestServer server = AxisTestServer.boot(tempDir.resolve("saves"), seed);
+        try {
+            var gen = AxisWorlds.generator(server);
+            var spawn = AxisWorlds.world(server).getSharedSpawnPos();
+            var sites = gen.transitions().nearbyCandidates(spawn, 512);
+            int tried = 0;
+            for (var anchor : sites) {
+                tried++;
+                int x = anchor.getX(), z = anchor.getZ();
+                if (!gen.transitions().isVentOpenForCell(Math.floorDiv(x, AxisTransitions.VENT_CELL_SIZE),
+                        Math.floorDiv(z, AxisTransitions.VENT_CELL_SIZE))) continue;
+                int vineX = x + 1;
+                int root = verifySourceVine(gen, AxisBands.Band.NETHER, vineX, z);
+                int tip = verifySourceVine(gen, AxisBands.Band.OVERWORLD, vineX, z);
+                int[][] offsets = {{1, 0}, {3, 1}, {2, 3}, {0, 2}};
+                for (int tier = 0; tier < 13; tier++) {
+                    int vx = x + offsets[tier % 4][0], vz = z + offsets[tier % 4][1];
+                    var section = gen.generate(vx >> 4, -17 + tier, vz >> 4);
+                    for (int y = 0; y < 16; y++) assertTrue(section.getBlockState(vx & 15, y, vz & 15).is(BlockTags.CLIMBABLE));
+                }
+                AxisMundi.LOGGER.info("[AxisVent] seed={} distance={} candidates={} root={} tip={} x={} z={}",
+                        seed, Math.hypot(x - spawn.getX(), z - spawn.getZ()), tried, root, tip, x, z);
+                return;
+            }
+            fail("No natural vent within 512 blocks of spawn on seed " + seed + " after " + tried + " candidates");
+        } finally {
+            server.stopAndJoin();
+        }
+    }
+
+    private static int verifySourceVine(AxisGenerator gen, AxisBands.Band band, int x, int z) {
+        boolean nether = band == AxisBands.Band.NETHER;
+        int step = nether ? -1 : 1;
+        int y = nether ? AxisBands.NETHER_MAX_Y : AxisBands.OVERWORLD_MIN_Y;
+        LevelChunkSection section = null;
+        for (;; y += step) {
+            if (section == null || (y >> 4) != ((y - step) >> 4)) section = gen.generate(x >> 4, y >> 4, z >> 4);
+            BlockState state = section.getBlockState(x & 15, y & 15, z & 15);
+            if (nether && !state.is(BlockTags.CLIMBABLE)) {
+                assertTrue(state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP));
+                y++;
+                break;
+            }
+            assertTrue(state.is(BlockTags.CLIMBABLE));
+            if (!nether && state.is(Blocks.TWISTING_VINES)) break;
+        }
+        assertTrue(nether ? y < AxisBands.NETHER_OFFSET + 123 : y > -60);
+        var snap = gen.extractor().getSnapshot(band, x >> 4, z >> 4);
+        for (int dy = 0; dy <= 1; dy++) {
+            int nativeY = y - band.offsetY() + dy;
+            assertTrue(snap.sectionForNativeY(nativeY >> 4).states().get(x & 15, nativeY & 15, z & 15).isAir());
+        }
+        return y;
+    }
+
     @Test
     void transitionsStructuresLocateAndFarColumnEndToEnd() throws Exception {
         Path saveRoot = tempDir.resolve("saves");
@@ -355,9 +414,6 @@ class AxisTransitionsIntegrationTest {
             ServerLevel srcOverworld) throws Exception {
         AxisTransitions transitions = gen.transitions();
 
-        // S1: On vanilla Overworld (-64 solid bedrock -> deepslate) and Nether (127 solid bedrock -> netherrack),
-        // no vent candidate has continuous dry openings through BOTH post-substitution mouths. Every candidate
-        // must therefore be rejected as an open vent and treated as a mineable approach with intact seam caps.
         int cellsChecked = 0;
         int approachesChecked = 0;
         BlockPos sliceAnchor = AxisTransitions.ventCandidateForCell(TEST_SEED, 0, 0);
@@ -366,8 +422,8 @@ class AxisTransitionsIntegrationTest {
             for (int dx = -1; dx <= 1; dx++) {
                 cellsChecked++;
                 BlockPos anchor = AxisTransitions.ventCandidateForCell(TEST_SEED, dx, dz);
-                assertFalse(transitions.isVentOpenForCell(dx, dz),
-                        "S1: Vanilla plugged seam candidate at " + anchor + " must NOT open a vent shaft");
+                if (transitions.isVentOpenForCell(dx, dz)) continue;
+                sliceAnchor = anchor;
                 if (approachesChecked < 3) {
                     int vx = anchor.getX();
                     int vz = anchor.getZ();
@@ -386,6 +442,7 @@ class AxisTransitionsIntegrationTest {
             }
         }
 
+        assertTrue(approachesChecked > 0);
         // Exact bedrock-only seam substitutions at origin AND at the candidate vent column.
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.NETHER, srcNether, 0, 0);
         assertExactSeamSubstitutions(server, gen, AxisBands.Band.OVERWORLD, srcOverworld, 0, 0);
@@ -399,7 +456,7 @@ class AxisTransitionsIntegrationTest {
                 "N2: TWISTING_VINES_PLANT must be in BlockTags.CLIMBABLE");
 
         AxisMundi.LOGGER.info(
-                "[AxisPR2Test] S1 verified across {} vanilla vent cells (all rejected as mineable approaches); exact seam substitutions verified at origin and {}",
+                "[AxisPR2Test] S1 verified across {} vanilla vent cells; exact seam substitutions verified at origin and {}",
                 cellsChecked, sliceAnchor);
         return sliceAnchor;
     }

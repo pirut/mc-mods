@@ -669,19 +669,22 @@ final class Scenario extends Harness implements Runnable {
         Report.Check c = report.check("4.5-vents", "Climb twisting vines through the lower transition");
         var generator = server(() -> (io.github.pirut.axismundi.gen.AxisGenerator) cubes().generator());
         var transitions = generator.transitions();
-        BlockPos natural = server(() -> {
-            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
-                if (transitions.isVentOpenForCell(x, z)) return AxisTransitions.ventCandidateForCell(transitions.seed(), x, z);
+        BlockPos natural = null;
+        for (var site : transitions.nearbyCandidates(server(() -> axis().getSharedSpawnPos()), 512)) {
+            if (server(() -> transitions.isVentOpenForCell(Math.floorDiv(site.getX(), AxisTransitions.VENT_CELL_SIZE),
+                    Math.floorDiv(site.getZ(), AxisTransitions.VENT_CELL_SIZE)))) {
+                natural = site;
+                break;
             }
-            return null;
-        });
+        }
         BlockPos anchor = natural != null ? natural : AxisTransitions.ventCandidateForCell(transitions.seed(), 1, 1);
         c.put("candidate", anchor.toShortString()).put("natural", natural != null);
         int x = anchor.getX(), z = anchor.getZ();
         var lease = new Object();
         try {
             await(server(() -> io.github.pirut.axismundi.AxisReadiness.pinBox(axis(), lease, (x-2)>>4, (x+5)>>4,
-                    -18, -4, (z-2)>>4, (z+5)>>4)), STATION_TIMEOUT);
+                    (AxisTransitions.MIN_NETHER_FLOOR + AxisBands.NETHER_OFFSET) >> 4,
+                    AxisTransitions.MAX_OVERWORLD_TIP >> 4, (z-2)>>4, (z+5)>>4)), STATION_TIMEOUT);
             if (natural == null) {
                 server(() -> { VentFixture.generate(axis(), transitions.seed(), anchor); return null; });
             }
@@ -706,14 +709,22 @@ final class Scenario extends Harness implements Runnable {
             BlockPos first = vines.getFirst();
             int footY = server(() -> {
                 BlockPos root = first;
-                while (root.getY() > -288 && axis().getBlockState(root.below()).is(net.minecraft.tags.BlockTags.CLIMBABLE)) root = root.below();
+                while (root.getY() > AxisTransitions.MIN_NETHER_FLOOR + AxisBands.NETHER_OFFSET && axis().getBlockState(root.below()).is(net.minecraft.tags.BlockTags.CLIMBABLE)) root = root.below();
                 return axis().getBlockState(root.below()).isFaceSturdy(axis(), root.below(), Direction.UP) ? root.getY() : 0;
             });
             c.put("rootY", footY);
             if (footY >= -272) { c.status(Report.FAIL, "no rooted climbable vine inside the Nether mouth"); return; }
+            int tipY = server(() -> {
+                BlockPos tip = vines.getLast().above(15);
+                while (axis().getBlockState(tip).is(Blocks.TWISTING_VINES_PLANT)) tip = tip.above();
+                if (!axis().getBlockState(tip).is(Blocks.TWISTING_VINES)) throw new IllegalStateException("Missing vine tip at " + tip);
+                return tip.getY();
+            });
+            c.put("tipY", tipY);
             go("vent mouth", first.getX()+.5, footY, first.getZ()+.5, 0, 0, true, 1, 1, STATION_TIMEOUT);
             cmd("gamemode survival");
             clientRun(() -> mc.options.keyJump.setDown(true));
+            cmd("effect give @s minecraft:night_vision infinite 0 true");
             int climbed = 0;
             for (BlockPos vine : vines) {
                 // Move horizontally at the landing through the open chimney centre, subject to normal collision.
@@ -721,31 +732,60 @@ final class Scenario extends Harness implements Runnable {
                 if (climbed > 0) {
                     if (!crossLanding(vines.get(climbed - 1), vine, true)) break;
                 }
-                if (waitFor("climb tier " + climbed, 20_000, () -> client(() -> mc.player.getY() >= vine.getY()+16)) < 0) break;
+                if (waitFor("climb tier " + climbed, 60_000, () -> client(() -> mc.player.getY() >= (vine.equals(vines.getLast()) ? tipY : vine.getY()+16))) < 0) break;
                 climbed++;
             }
-            shot(c, "4.5-vent-top", true);
+            if (natural != null && climbed == 13) {
+                photographVentLanding(c, first.atY(tipY), "4.5-vent-top", true);
+            } else {
+                shot(c, "4.5-vent-top", true);
+            }
             c.put("climbedTiers", climbed).put("highestY", serverPos().y);
             int descended = 0;
             clientRun(() -> mc.options.keyJump.setDown(false));
             if (climbed == vines.size()) {
                 for (int i = vines.size() - 1; i >= 0; i--) {
                     BlockPos vine = vines.get(i);
-                    if (waitFor("descend vine", 20_000, () -> client(() ->
+                    if (waitFor("descend vine", 60_000, () -> client(() ->
                             mc.player.getY() <= (vine.equals(first) ? footY : vine.getY()) + .1 && mc.player.onClimbable())) < 0) break;
                     descended++;
                     if (i > 0 && !crossLanding(vines.get(i - 1), vine, false)) break;
                 }
             }
-            shot(c, "4.5-vent-base", true);
+            if (natural != null && descended == 13) {
+                photographVentLanding(c, first.atY(footY), "4.5-vent-base", false);
+            } else {
+                shot(c, "4.5-vent-base", true);
+            }
             c.put("descendedTiers", descended).put("endY", serverPos().y);
-            c.result(climbed == 13 && descended == 13, (natural == null ? "Generated open-mouth fixture" : "Natural vent")
+            c.status(natural == null ? Report.INCONCLUSIVE : climbed == 13 && descended == 13 ? Report.PASS : Report.FAIL, (natural == null ? "Generated open-mouth fixture" : "Natural vent")
                     + ": climbed " + climbed + " and descended " + descended + " of 13 vine tiers");
         } finally {
             clientRun(() -> mc.options.keyJump.setDown(false));
+            cmd("effect clear @s minecraft:night_vision");
             cmd("gamemode creative");
             setFlying(true);
             server(() -> { io.github.pirut.axismundi.AxisReadiness.unpin(axis(), lease); return null; });
+        }
+    }
+
+    private void photographVentLanding(Report.Check check, BlockPos vine, String name, boolean returnToVine) throws Exception {
+        Direction side = server(() -> {
+            for (Direction dir : Direction.Plane.HORIZONTAL) {
+                var feet = vine.relative(dir);
+                if (axis().getBlockState(feet).isAir() && axis().getBlockState(feet.above()).isAir()
+                        && axis().getBlockState(feet.below()).isFaceSturdy(axis(), feet.below(), Direction.UP)) return dir;
+            }
+            throw new IllegalStateException("No walkable landing at " + vine);
+        });
+        clientRun(() -> mc.player.move(MoverType.SELF, new Vec3(side.getStepX(), 0, side.getStepZ())));
+        var landing = vine.relative(side);
+        if (waitFor("step off vine", 4000, () -> client(() -> mc.player.blockPosition().getX() == landing.getX()
+                && mc.player.blockPosition().getZ() == landing.getZ())) < 0) throw new IllegalStateException("Blocked vent exit");
+        look(side.getOpposite().toYRot(), returnToVine ? 42 : -30);
+        shot(check, name, true);
+        if (returnToVine) {
+            clientRun(() -> mc.player.move(MoverType.SELF, new Vec3(-side.getStepX(), 0, -side.getStepZ())));
         }
     }
 
