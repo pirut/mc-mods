@@ -1991,8 +1991,6 @@ public final class FarRenderer {
 
     private void upload(FarGpu gpu, boolean all) {
         long begin = System.nanoTime();
-        gpu.uploadFrame++;
-        gpu.flawlessUpload = all;
         gpu.reclaim(all ? Long.MAX_VALUE : begin + UPLOAD_NANOS / 4);
         // Every result taken counts against the time, thrown away and empty ones too (see FarUploadBudget).
         FarUploadBudget budget = all ? null : new FarUploadBudget(begin, UPLOAD_NANOS,
@@ -2012,7 +2010,6 @@ public final class FarRenderer {
                 pendingUpload = null;
             } else {
                 written = upload.step(gpu, owner(next));
-                if (written < 0) break; // The destination page is still in flight.
                 if (upload.part == 7) {
                     take(gpu, upload);
                     pendingUpload = null;
@@ -2022,16 +2019,8 @@ public final class FarRenderer {
                 largestUploadBytes = Math.max(largestUploadBytes, written);
                 largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - start);
             }
-            long publishedBytes = gpu.pages.takeBytes() + gpu.waterPages.takeBytes();
-            if (budget != null) budget.spend(Math.max(written, publishedBytes));
+            if (budget != null) budget.spend(written);
         }
-        finishPage(gpu.pages);
-        finishPage(gpu.waterPages);
-    }
-
-    private void finishPage(FarStreamPage.Batch pages) {
-        long publishStart = System.nanoTime();
-        if (pages.flush()) largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - publishStart);
     }
 
     @Nullable private Upload pendingUpload;
@@ -2047,7 +2036,7 @@ public final class FarRenderer {
         Upload(FarMesher.Built result) { this.result = result; this.bytes = result.version() > 0 ? result.bytes() : 0; }
 
         long step(FarGpu gpu, Column column) {
-            if (part == 0 && offset == 0 && faces == null) faces = gpu.reserve(result.quads(), result.counts(), result.grid());
+            if (part == 0 && offset == 0) faces = gpu.reserve(result.quads(), result.counts(), result.grid());
             while (part < 7) {
                 int total, stride, count;
                 if (part < 2) {
@@ -2055,16 +2044,16 @@ public final class FarRenderer {
                     total = data == null || faces == null ? 0 : data.length / 4;
                     stride = 16;
                     count = UploadSlice.count(total - offset, stride);
-                    if (count > 0 && !gpu.write(faces, data, offset, count, part == 0 ? 0 : result.quads().length / 4,
-                            part == 0 && result.grid() != null)) return -1;
+                    if (count > 0) gpu.write(faces, data, offset, count, part == 0 ? 0 : result.quads().length / 4,
+                            part == 0 && result.grid() != null);
                 } else {
                     FarMesher.Part mesh = part == 2 ? result.water() : result.waterWalls()[part - 3];
                     total = mesh == null ? 0 : mesh.mesh().drawState().vertexCount() / 4;
                     stride = mesh == null ? 1 : mesh.mesh().drawState().format().getVertexSize() * 4;
                     count = UploadSlice.count(total - offset, stride);
                     if (count > 0) {
-                        if (water[part - 2] == null) water[part - 2] = waterBuffers.reserve(mesh);
-                        if (!waterBuffers.write(water[part - 2], mesh, offset, count, column.x0, column.baseY(), column.z0)) return -1;
+                        if (offset == 0) water[part - 2] = waterBuffers.reserve(mesh);
+                        waterBuffers.write(water[part - 2], mesh, offset, count, column.x0, column.baseY(), column.z0);
                     }
                 }
                 offset += count;

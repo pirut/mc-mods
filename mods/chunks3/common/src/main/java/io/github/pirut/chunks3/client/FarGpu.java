@@ -68,11 +68,6 @@ final class FarGpu {
     // Apple GL can serialize a small glBufferSubData behind draws reading another
     // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
     final boolean mapRanges;
-    final boolean mapUploads;
-    final FarStreamPage.Batch pages = new FarStreamPage.Batch(FarStreamPage::publish);
-    final FarStreamPage.Batch waterPages = new FarStreamPage.Batch(FarStreamPage::publish);
-    long uploadFrame;
-    boolean flawlessUpload;
     private int recovered;
     private boolean signaled;
     private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
@@ -153,7 +148,6 @@ final class FarGpu {
         RenderSystem.assertOnRenderThread();
         mapRanges = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
                 .toLowerCase(java.util.Locale.ROOT).contains("apple");
-        mapUploads = mapRanges && Boolean.getBoolean("chunks3.far.appleMapUploads");
         depthPrepass = prepassByDefault(DEPTH_PREPASS, GL11C.glGetString(GL11C.GL_VENDOR), GL11C.glGetString(GL11C.GL_RENDERER));
         vao = GL30C.glGenVertexArrays();
         if (INDEXED) {
@@ -174,7 +168,7 @@ final class FarGpu {
         }
         int max = GL11C.glGetInteger(GL31C.GL_MAX_TEXTURE_BUFFER_SIZE);
         maxArenaQuads = Math.max(1 << 16, max);
-        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 128), 64, 65536) * 64 : ARENA_QUADS;
+        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 512), 64, 65536) * 64 : ARENA_QUADS;
         arenaQuads = Math.min(page, maxArenaQuads);
         version = glslVersion() + (INDEXED ? "#define EARTH_INDEXED\n" : "");
         if (version.startsWith("#version 150"))
@@ -338,7 +332,7 @@ final class FarGpu {
                 && (range = candidate.allocate(size)) != null) { arena = candidate; break; }
         if (arena == null) {
             if (size > maxArenaQuads) return null;
-            arena = new Arena(Math.max(arenaQuads, size), this, mapRanges && !mapUploads && pageBytes() <= 128 * 1024 && size <= arenaQuads);
+            arena = new Arena(Math.max(arenaQuads, size));
             arenas.add(arena);
             range = arena.allocate(size);
             if (range == null) return null;
@@ -351,20 +345,14 @@ final class FarGpu {
     }
 
     /** Writes an exclusively reserved slice. The range is first drawn after the final slice. */
-    boolean write(Allocation allocation, int[] data, int texel, int count, int base, boolean relocate) {
-        FarStreamPage page = allocation.arena.page;
-        if (page != null && !page.writable(uploadFrame, flawlessUpload)) return false;
+    void write(Allocation allocation, int[] data, int texel, int count, int base, boolean relocate) {
         if (relocate) {
             for (int i = texel * 4; i < (texel + count) * 4; i += 4) {
                 if ((data[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) data[i + 1] = allocation.start + data.length / 4;
             }
         }
         int first = allocation.start + base + texel;
-        if (page != null) {
-            pages.touch(page);
-            page.put(first * 4, data, texel * 4, count * 4);
-        } else allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
-        return true;
+        allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
     }
 
     void free(@Nullable Allocation allocation) {
@@ -1603,7 +1591,7 @@ final class FarGpu {
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
             try {
                 var target = mapped ? GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, length * 4L,
-                        GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_INVALIDATE_RANGE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
+                        GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
                 if (target != null) {
                     target.asIntBuffer().put(data, offset, length);
                     if (GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER)) return;
@@ -1668,14 +1656,8 @@ final class FarGpu {
         private PointerBuffer offsets = MemoryUtil.memAllocPointer(1024);
         int draws;
 
-        @Nullable final FarStreamPage page;
-
-        Arena(int quads, FarGpu gpu, boolean mirror) {
+        Arena(int quads) {
             buffer = new TextureBuffer(GL30C.GL_RGBA32UI, quads, false);
-            page = mirror ? new FarStreamPage(buffer.buffer, quads * 16, name -> {
-                buffer.buffer = name;
-                buffer.attach();
-            }, gpu::retire) : null;
             free = new FarArenaRanges(quads, INDEXED_ALLOCATOR);
         }
 
@@ -1757,7 +1739,6 @@ final class FarGpu {
         }
 
         void close() {
-            if (page != null) page.close();
             buffer.close();
             MemoryUtil.memFree(drawCounts);
             MemoryUtil.memFree(drawStarts);
