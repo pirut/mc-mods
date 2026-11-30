@@ -252,7 +252,14 @@ final class FarGpu {
     int slot(int x0, int baseY, int z0, int level) {
         int slot = freeSlots.isEmpty() ? nextSlot++ : freeSlots.popInt();
         columns.ensure(slot + 1);
-        columns.upload(slot, new int[] {x0, baseY, z0, level});
+        if (mapRanges && BATCH_STAMPS) {
+            int i = slot * 4;
+            columns.contents[i] = x0;
+            columns.contents[i + 1] = baseY;
+            columns.contents[i + 2] = z0;
+            columns.contents[i + 3] = level;
+            stamped.mark(slot);
+        } else columns.upload(slot, new int[] {x0, baseY, z0, level});
         return slot;
     }
 
@@ -272,9 +279,11 @@ final class FarGpu {
      */
     void stamp(int slot, int now, boolean merging) {
         if (slot < 0) return;
-        if (stamping) {
+        if (stamping || mapRanges && BATCH_STAMPS) {
             int at = slot * 4 + 3;
-            columns.contents[at] = columns.contents[at] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
+            int value = columns.contents[at] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
+            if (columns.contents[at] == value) return;
+            columns.contents[at] = value;
             stamped.mark(slot);
             return;
         }
@@ -298,7 +307,8 @@ final class FarGpu {
         if (!BATCH_STAMPS) return;
         if (!stamping) throw new IllegalStateException("Column stamp batch not open");
         stamping = false;
-        stamped.flush(columns::uploadRange);
+        if (mapRanges) stamped.flushWhole(columns::publish);
+        else stamped.flush(columns::uploadRange);
     }
 
     /**
@@ -411,6 +421,8 @@ final class FarGpu {
         blocksBound = this.ground || precise();
         if (blocksBound) bind2d(BLOCKS_UNIT, FarBlockDepth.texture(), packMode);
         bindBuffer(LOOK_UNIT, looks.texture);
+        // A newly allocated slot also needs publication on frames that reuse the walk.
+        if (mapRanges && BATCH_STAMPS) stamped.flushWhole(columns::publish);
         bindBuffer(COLUMN_UNIT, columns.texture);
         GlStateManager._activeTexture(previousActive);
         previousVao = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
@@ -1546,6 +1558,16 @@ final class FarGpu {
             buffer = bigger;
             capacity = grown;
             attach();
+        }
+
+        /** Replace the entire backing store. The driver keeps the previous store for draws
+         * already submitted. Subdata writes to scattered texels can serialize each walk
+         * behind those draws on Apple GL. The CPU mirror includes untouched and reused slots. */
+        void publish() {
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+            try {
+                GL15C.glBufferData(GL31C.GL_COPY_WRITE_BUFFER, contents, GL15C.GL_STREAM_DRAW);
+            } finally { GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0); }
         }
 
         /** A copy of one texel's ints, of a buffer that grows. */
