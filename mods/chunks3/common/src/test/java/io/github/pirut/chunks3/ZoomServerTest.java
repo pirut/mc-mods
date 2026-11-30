@@ -423,6 +423,23 @@ class ZoomServerTest {
         server.close();
     }
 
+    @Test void completingWantedTilesDoesNotSpendTheRetargetBudget() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 32;
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, 48 * 1024, 192 * 1024,
+                8, 3, 1000, 4, 128, 16L << 20);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 48, 64));
+        for (int tick = 0; tick < 100; tick++) server.tickHandles(List.of(p));
+        long[] wanted = p.plans().get(0).columns();
+        assertTrue(wanted.length > cfg.churnBurst());
+        assertEquals(wanted.length, p.tiles().size(), "a held aim must finish before any churn token refills");
+        assertEquals(wanted[0], CubeKey.column(p.tiles().get(0).cx(), p.tiles().get(0).cz()));
+        server.close();
+    }
+
     @Test void retargetingEnforcesChurnQuotaAndCancelsStaleJobs() {
         FakeBackend backend = new FakeBackend();
         backend.manualSnapshots = true;

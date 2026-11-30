@@ -73,6 +73,8 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
+import net.minecraft.world.level.levelgen.structure.structures.MineshaftPieces;
+import net.minecraft.world.level.levelgen.structure.structures.MineshaftStructure;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType;
@@ -297,6 +299,41 @@ final class VanillaStructures {
     }
 
     /**
+     * The broad start reach includes ground-settling structures. A vanilla mineshaft never settles
+     * onto the surface. Its pieces run only in chunks their own boxes intersect. The one way it
+     * writes high above the pieces is a corridor chain, directly above one of its four supports.
+     * Leave the ordinary layout and all its downward foundations intact wherever it could write.
+     */
+    static boolean mineshaftMayWrite(StructureStart start, int shift, int cx, int cy, int cz) {
+        int x = cx << 4, z = cz << 4, bottom = (cy << 4) - shift;
+        boolean above = bottom > start.getBoundingBox().maxY() + 4;
+        for (StructurePiece piece : start.getPieces()) {
+            Class<?> type = piece.getClass();
+            boolean corridor = type == MineshaftPieces.MineShaftCorridor.class;
+            if (!corridor && type != MineshaftPieces.MineShaftRoom.class && type != MineshaftPieces.MineShaftStairs.class
+                    && type != MineshaftPieces.MineShaftCrossing.class) return true;
+            BoundingBox box = piece.getBoundingBox();
+            if (!box.intersects(x, z, x + 15, z + 15)) continue;
+            if (!above || corridor && corridorSupportReaches(box, cx, bottom, cz)) return true;
+        }
+        return false;
+    }
+
+    /** Vanilla probes up to 51 blocks above the floor at local x=0 and 2, two blocks in from either end. */
+    static boolean corridorSupportReaches(BoundingBox box, int cx, int bottom, int cz) {
+        if (bottom > box.minY() - 1 + 51) return false;
+        if (box.getXSpan() == 3) {
+            return (cx == box.minX() >> 4 || cx == box.maxX() >> 4)
+                    && (cz == (box.minZ() + 2) >> 4 || cz == (box.maxZ() - 2) >> 4);
+        }
+        if (box.getZSpan() == 3) {
+            return (cz == box.minZ() >> 4 || cz == box.maxZ() >> 4)
+                    && (cx == (box.minX() + 2) >> 4 || cx == (box.maxX() - 2) >> 4);
+        }
+        return true;
+    }
+
+    /**
      * Whether a structure set lies at vanilla's fixed depths, so it is laid out in a frame with
      * vanilla's Y 64 at the local floor. Vanilla's are listed. Another mod's are if every structure
      * in the set starts at a fixed height rather than on the ground (a jigsaw start height with no
@@ -336,6 +373,9 @@ final class VanillaStructures {
         long key = SectionPos.asLong(cx, cy, cz);
         for (Start start : column(cx, cz)) {
             if (!placesInto(start.low, start.reach.maxY(), cy)) continue;
+            if (start.start.getStructure().getClass() == MineshaftStructure.class
+                    && start.start.getStructure().terrainAdaptation() == TerrainAdjustment.NONE
+                    && !mineshaftMayWrite(start.start, start.frame.shift, cx, cy, cz)) continue;
             Patch patch = overlay(start).get(key);
             if (patch == null) continue;
             for (int i = 0; i < patch.at.length; i++) {

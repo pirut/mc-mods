@@ -199,6 +199,8 @@ public final class ZoomServer {
     private static final class InFlightJob {
         final long column;
         final long startRevision;
+        final Session requester;
+        final int aimEpoch;
         final AtomicBoolean cancelled = new AtomicBoolean();
         /** Active subscribers that still want the tile's result (matched by Session identity). */
         final Set<Session> subscribers = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -206,7 +208,9 @@ public final class ZoomServer {
         final Set<Session> charged = Collections.newSetFromMap(new IdentityHashMap<>());
         boolean released;
 
-        InFlightJob(long column, long startRevision) {
+        InFlightJob(long column, long startRevision, Session requester) {
+            this.requester = requester;
+            this.aimEpoch = requester.aimEpoch;
             this.column = column;
             this.startRevision = startRevision;
         }
@@ -835,7 +839,12 @@ public final class ZoomServer {
             for (Session session : subs) {
                 if (!session.closed && sessions.get(session.id) == session && session.wantedSet.contains(done.column())) {
                     // FULL: the result is cached, so scheduleOneFor queues it once the session's ready queue drains.
-                    enqueueReady(session, done.column(), encoded, maxFrameBytes, cfg.maxReadyBytesPerSession());
+                    int queued = enqueueReady(session, done.column(), encoded, maxFrameBytes, cfg.maxReadyBytesPerSession());
+                    // Reserve against retarget churn when starting the job. A result queued for its
+                    // original aim is useful work. A cancelled, stale or superseded job stays charged.
+                    if (queued == ENQUEUED && session == job.requester && session.aimEpoch == job.aimEpoch) {
+                        session.churnTokens = Math.min(cfg.churnBurst(), session.churnTokens + 1);
+                    }
                 }
             }
         }
@@ -899,7 +908,7 @@ public final class ZoomServer {
             if (session.churnTokens < 1) return false;
 
             session.churnTokens--;
-            InFlightJob job = new InFlightJob(col, rev);
+            InFlightJob job = new InFlightJob(col, rev, session);
             job.subscribers.add(session);
             job.charged.add(session);
             inFlightByColumn.put(col, job);
