@@ -59,7 +59,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.zoom.cubes.radius` | 48 | Blocks round where the look meets the ground that zoom cubes reach, 16 to 64 (at most 64 tiles; clamped by the server's `zoomMaxPatchRadius` ceiling). Also `zoomPatchRadius` in `config/chunks3-client.properties` | `ZoomPatch`, `Chunks3Config` |
 | `chunks3.zoom.cubes.memoryMb` | 64 | MiB zoom cubes' meshes, decoded cubes and meshes on their way may hold, 8 to 2048; tiles no longer looked at go first, longest unseen first | `ZoomPatch` |
 | `chunks3.zoom.cubes.sourceWorkers` | 1–4 by core count | Threads producing zoom snapshots, 1 to 8. World and player in-flight limits still apply | `ZoomSource` |
-| `chunks3.zoom.cubes.meshWorkers` | 1–4 by core count | Client threads building real patch cube meshes, 1 to 8 | `ZoomPatch` |
+| `chunks3.zoom.cubes.meshWorkers` | 2–4 by core count | Client threads building real patch cube meshes, 1 to 8 | `ZoomPatch` |
 | `chunks3.zoom.cubes.generatedCache` | 512 | Pristine generated sections retained per server world for overlapping zoom halos, 0 to 4096. The same limit bounds sky-top columns. Zero disables retention. Live and saved edits take precedence | `ZoomSource` |
 | `chunks3.zoom.cubes.inFlight` | 4 | Zoom cubes tiles decoded and meshed at once on the client, 1 to 32 | `ZoomPatch` |
 | `chunks3.zoom.cubes.uploadMs` | 2 | Milliseconds a frame spends putting zoom cubes' meshes on the GPU, 0.1 to 50; the first mesh always goes | `ZoomPatch` |

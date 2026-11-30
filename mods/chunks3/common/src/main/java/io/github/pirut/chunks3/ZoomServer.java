@@ -231,6 +231,7 @@ public final class ZoomServer {
         boolean hadActiveAim;
         @Nullable ZoomAimValidator.Validated lastAim;
         boolean rayInFlight;
+        boolean crosshairChanged;
         @Nullable PendingAim pendingRay;
         long rayRetryAt;
         @Nullable CubePayloads.ZoomPlan pendingPlan;
@@ -761,7 +762,10 @@ public final class ZoomServer {
                 deferRay(session, ray.request());
             }
 
-            // Update wanted set, cancel stale in-flight subscriptions, and prune state outside wantedSet.
+            // A moving aim can change again before its first snapshot finishes. Lead with that
+            // crosshair before starting speculative neighbors that would hold slots even after cancellation.
+            session.crosshairChanged = !session.wanted.isEmpty() && ray.keys().length > 0
+                    && session.wanted.getLong(0) != ray.keys()[0];
             session.wanted.clear();
             session.wantedSet.clear();
             for (long key : ray.keys()) {
@@ -902,6 +906,13 @@ public final class ZoomServer {
                 continue;
             }
 
+            // Cache hits and work shared with another player can still be served above. Do not
+            // start cold snapshots for a superseded look while its replacement ray is resolving.
+            if (session.rayInFlight || session.pendingRay != null) continue;
+            if (i > 0 && session.crosshairChanged) {
+                InFlightJob center = inFlightByColumn.get(session.wanted.getLong(0));
+                if (center != null && center.subscribers.contains(session)) continue;
+            }
             // Respect per-player in-flight cap, world-wide active worker cap (including draining cancelled jobs), and churn quota.
             if (session.inFlight >= cfg.maxInFlightPlayer()) return false;
             if (activeWorkerJobs >= worldCap) return false;
