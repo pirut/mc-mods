@@ -362,7 +362,7 @@ public final class AxisFarColumn {
         }
 
         // 5. Trees and buildings from the seed, over the Overworld ground, where no real cubes stand yet.
-        if (owMaxSec >= 0 && !cancelled.getAsBoolean()) {
+        if (FEATURES && owMaxSec >= 0 && !cancelled.getAsBoolean()) {
             try {
                 features(level, columnX, columnZ, out, heights, waters, quarterBiomes, overworld, owGen, owRandom);
             } catch (RuntimeException failure) {
@@ -373,6 +373,9 @@ public final class AxisFarColumn {
             }
         }
     }
+
+    /** Whether far columns carry trees and buildings from the seed; {@code -Daxismundi.farFeatures=false} leaves bare ground. */
+    static final boolean FEATURES = !"false".equals(System.getProperty("axismundi.farFeatures"));
 
     private final java.util.concurrent.atomic.AtomicInteger featureFailures = new java.util.concurrent.atomic.AtomicInteger();
 
