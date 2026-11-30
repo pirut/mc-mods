@@ -161,9 +161,12 @@ final class ZoomSource {
         LevelChunkSection generate(int x, int y, int z);
         /** The generator's sky-blocking top at block {@code (x, z)}. */
         int skyTop(int x, int z);
-        default int[] skyTops(int cx, int cz) {
+        @Nullable default int[] skyTops(int cx, int cz, BooleanSupplier cancelled) {
             int[] tops = new int[256];
-            for (int i = 0; i < 256; i++) tops[i] = skyTop((cx << 4) + (i & 15), (cz << 4) + (i >> 4));
+            for (int z = 0; z < 16; z++) {
+                if (cancelled.getAsBoolean()) return null;
+                for (int x = 0; x < 16; x++) tops[z * 16 + x] = skyTop((cx << 4) + x, (cz << 4) + z);
+            }
             return tops;
         }
         /** Biome at block {@code (x, y, z)}, or null when unknown. */
@@ -197,10 +200,11 @@ final class ZoomSource {
             return made;
         }
 
-        int[] skyTops(long column, Supplier<int[]> generate) {
+        @Nullable int[] skyTops(long column, Supplier<int[]> generate) {
             int[] pristine = tops.getIfPresent(column);
             if (pristine == null) {
                 pristine = generate.get();
+                if (pristine == null) return null; // A cancelled skyline must never enter the cache.
                 tops.put(column, pristine);
             }
             return pristine.clone(); // fold raises the copy to include this snapshot's edits
@@ -220,8 +224,8 @@ final class ZoomSource {
             @Override public LevelChunkSection decode(CompoundTag tag) { return world.codec().read(tag).section(); }
             @Override public LevelChunkSection generate(int x, int y, int z) { return terrain.section(
                     CubeKey.pack(x, y, z), () -> generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras())); }
-            @Override public int[] skyTops(int cx, int cz) {
-                return terrain.skyTops(CubeKey.column(cx, cz), () -> World.super.skyTops(cx, cz));
+            @Override @Nullable public int[] skyTops(int cx, int cz, BooleanSupplier cancelled) {
+                return terrain.skyTops(CubeKey.column(cx, cz), () -> World.super.skyTops(cx, cz, cancelled));
             }
             @Override public int skyTop(int x, int z) { return generator.skyTopY(x, z); }
             @Override @Nullable public Holder<Biome> biome(int x, int y, int z) { return generator.biome(x, y, z); }
@@ -531,17 +535,21 @@ final class ZoomSource {
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int c = (dz + 1) * 3 + (dx + 1);
             if (tops[c] != null) continue;
-            int[] column = world.skyTops(cx + dx, cz + dz);
+            if (cancelled.getAsBoolean()) return cancelled(cx, cz, start).data();
+            int[] column = world.skyTops(cx + dx, cz + dz, cancelled);
+            if (column == null) return cancelled(cx, cz, start).data();
             fold(column, slices, range, dx, dz);
             tops[c] = column;
         }
-        BlockSlice[] roof = roof(world, cx, cz, range[1] + 1, live);
+        BlockSlice[] roof = roof(world, cx, cz, range[1] + 1, live, cancelled);
+        if (roof == null || cancelled.getAsBoolean()) return cancelled(cx, cz, start).data();
         int hidden = hide(slices, range, roof);
 
         // Materialize fresh, independently owned PalettedContainers populated ONLY with post-anti-xray states so hidden
         // ore IDs can never linger as unused entries in any serialized local palette.
         PalettedContainer<BlockState>[] states = new PalettedContainer[slices.length];
         for (int i = 0; i < slices.length; i++) {
+            if (cancelled.getAsBoolean()) return cancelled(cx, cz, start).data();
             if (slices[i] != null) states[i] = slices[i].toFreshContainer();
         }
 
@@ -591,9 +599,10 @@ final class ZoomSource {
      * same order as the served cubes): a loaded but empty cube is all air; a cube that can't be had (read or generation
      * failed, or pending) is null, which the anti-xray filter treats as occluding.
      */
-    private static BlockSlice[] roof(World world, int cx, int cz, int topY, Live live) {
+    @Nullable private static BlockSlice[] roof(World world, int cx, int cz, int topY, Live live, BooleanSupplier cancelled) {
         BlockSlice[] roof = new BlockSlice[9];
         for (int c = 0; c < 9; c++) {
+            if (cancelled.getAsBoolean()) return null;
             if (live.rawTopHalo != null && live.rawTopHalo[c] != null) { roof[c] = live.rawTopHalo[c]; continue; }
             if (live.topLoaded[c]) { roof[c] = new BlockSlice(AIR); continue; }
             int x = cx + (c % 3) - 1, z = cz + (c / 3) - 1;
