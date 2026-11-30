@@ -211,6 +211,7 @@ public final class FarRenderer {
     /** The columns the zoomed view's plan splits (see {@link FarZoom#plan}), and those the kept walk split; a new set comes with a new version. */
     private LongOpenHashSet zoomSplit = new LongOpenHashSet(), walkSplit = zoomSplit;
     private int zoomVersion, walkZoomVersion;
+    @Nullable private LongOpenHashSet changedZoomRoots;
     private float focal;
     private double spread, aspect;
     /** The columns the zoomed view wants, and those it would want but for {@link FarZoom#MAX_COLUMNS}, for the debug screen. */
@@ -1055,6 +1056,7 @@ public final class FarRenderer {
             zoomPlans.cancel();
             zoom = null;
             if (!zoomSplit.isEmpty()) {
+                changedZoomRoots = null;
                 zoomSplit = new LongOpenHashSet();
                 zoomVersion++;
             }
@@ -1175,7 +1177,8 @@ public final class FarRenderer {
                 orderPreviews(bare);
                 if (near[1] * 8 <= near[0]) orderPreviews(bareLater);
             }
-            out.splitChanged = !split.equals(oldSplit);
+            changedRoots(oldSplit, split, out.zoomRoots);
+            changedRoots(split, oldSplit, out.zoomRoots);
             for (long key : oldWanted) if (!out.wanted.contains(key)) out.departed.add(key);
             return this;
         }
@@ -1223,7 +1226,18 @@ public final class FarRenderer {
         final int[] counts = new int[5];
         final LongArrayList plan = new LongArrayList(), previews = new LongArrayList(), departed = new LongArrayList();
         final LongOpenHashSet wanted = new LongOpenHashSet(), zoomed = new LongOpenHashSet(), split = new LongOpenHashSet();
-        boolean splitChanged;
+        final LongOpenHashSet zoomRoots = new LongOpenHashSet();
+    }
+
+    /** A change can affect readiness up through its ancestors, but never another
+     * coarsest column. Compute the affected top branches with the plan on its worker. */
+    static void changedRoots(LongOpenHashSet from, LongOpenHashSet to, LongOpenHashSet roots) {
+        for (var it = from.iterator(); it.hasNext();) {
+            long key = it.nextLong();
+            if (to.contains(key)) continue;
+            int shift = Far.MAX_LEVEL - Far.level(key);
+            roots.add(Far.key(Far.MAX_LEVEL, Far.x(key) >> shift, Far.z(key) >> shift));
+        }
     }
 
     private void apply(PlanSnapshot input) {
@@ -1234,7 +1248,8 @@ public final class FarRenderer {
         for (long key : out.departed) places.want(Far.level(key), Far.x(key), Far.z(key), ticks);
         wantedKeys = out.wanted;
         // The walk splits just the columns the plan asked for the children of, and walks again when they change.
-        if (out.splitChanged || input.oldSplit != zoomSplit) {
+        if (!out.zoomRoots.isEmpty() || input.oldSplit != zoomSplit) {
+            changedZoomRoots = input.oldSplit == walkSplit && input.oldSplit == zoomSplit ? out.zoomRoots : null;
             zoomSplit = out.split;
             zoomVersion++;
         }
@@ -2335,12 +2350,13 @@ public final class FarRenderer {
 
     /** Whether all the kept walk depends on but the columns meshed and the fades it saw is as it saw it (see {@link #walkDue}). */
     private boolean walkHolds(int bx, int bz, boolean band) {
-        return walkKept(band) && Far.column(bx, walkLevel) == walkX && Far.column(bz, walkLevel) == walkZ;
+        return zoomVersion == walkZoomVersion && walkKept(band) && Far.column(bx, walkLevel) == walkX && Far.column(bz, walkLevel) == walkZ;
     }
 
     /** The same but for the camera's column, which a patch can follow (see {@link #moveRoots}). */
     private boolean walkKept(boolean band) {
-        return walked && !walkStale && finest == walkFinest && Far.hole() == walkHole && outer == walkOuter && band == walkBand && zoomVersion == walkZoomVersion;
+        return walked && !walkStale && finest == walkFinest && Far.hole() == walkHole && outer == walkOuter && band == walkBand
+                && (zoomVersion == walkZoomVersion || changedZoomRoots != null);
     }
 
     /** Whether something the kept walk does not draw yet has changed: a column meshed, or a fade it saw ended. */
@@ -2500,6 +2516,7 @@ public final class FarRenderer {
         LongArrayList changes = new LongArrayList();
         boolean moved = Far.column(bx, walkLevel) != walkX || Far.column(bz, walkLevel) != walkZ;
         if (moved && (!MOVE_PATCHES || !moveRoots(bx, bz, changes))) return false;
+        if (changedZoomRoots != null) changes.addAll(changedZoomRoots);
         for (int i = 0; i < meshRoots.size(); i++) changes.add(patchPlace(meshRoots.getLong(i)));
         for (int i = 0; i < fadeCount; i++) {
             if ((now - fadeStamps[i] & 0x7FFFFFF) >= fadeLength.ticks(fadeLevels[i])) changes.add(patchPlace(fadeColumns[i]));
@@ -2726,7 +2743,10 @@ public final class FarRenderer {
         long start = System.nanoTime();
         gpu.beginStamps();
         try {
+            walkSplit = zoomSplit;
+            walkZoomVersion = zoomVersion;
             if (!partly || !patch(bx, bz, now)) walk(bx, bz, band, now);
+            changedZoomRoots = null;
         } finally {
             gpu.endStamps();
             Timings.FAR_WALK.since(start);
@@ -2779,6 +2799,7 @@ public final class FarRenderer {
     }
 
     private void walk(int bx, int bz, boolean band, int now) {
+        changedZoomRoots = null;
         walkSplit = zoomSplit;
         walkZoomVersion = zoomVersion;
         drawn.clear();
