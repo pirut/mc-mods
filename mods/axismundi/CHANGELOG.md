@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.2
+
+- Chunks3: far terrain shows trees worked out from the seed (#70)
+
 ## 0.1.0-beta.1
 
 <!-- [verify] Dragon lines below describe the planned behaviour. Check each against the shipped jar before release and cut it if the behaviour changed. The portal lines are covered by AxisPortalsIntegrationTest. -->

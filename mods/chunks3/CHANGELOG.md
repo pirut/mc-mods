@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.5
+
+- Chunks3: far terrain shows trees worked out from the seed (#70)
+
 ## Unreleased
 
 - **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
