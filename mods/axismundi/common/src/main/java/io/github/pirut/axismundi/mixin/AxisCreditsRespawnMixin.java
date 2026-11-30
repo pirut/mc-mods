@@ -149,7 +149,7 @@ abstract class AxisCreditsRespawnMixin {
     private void axismundi$onConnectionTeleport(
             double x, double y, double z, float yRot, float xRot, Set<RelativeMovement> relative, CallbackInfo ci) {
         if (this.player != null && AxisWorlds.isAxis(this.player.getServer())) {
-            AxisRespawn.onConnectionTeleported(this.player, x, y, z, relative);
+            AxisRespawn.onConnectionTeleported(this.player, x, y, z);
         }
     }
 }

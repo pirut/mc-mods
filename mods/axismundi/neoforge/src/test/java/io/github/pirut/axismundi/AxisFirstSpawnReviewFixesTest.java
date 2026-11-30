@@ -689,10 +689,13 @@ class AxisFirstSpawnReviewFixesTest {
                     assertTrue(CubicEvents.arrivalPending(playerB));
                     assertTrue(CubicEvents.arrivalPending(playerC));
 
+                    AxisRespawn.STAND_ON_INVOKED_FOR_TEST.clear();
+                    AxisRespawn.recordStandOnForTest = true;
                     // Run arrive directly via CubicEvents.tick — must NOT throw IndexOutOfBoundsException!
                     assertDoesNotThrow(() -> CubicEvents.tick(axis));
                 });
             } finally {
+                AxisRespawn.recordStandOnForTest = false;
                 NeoForge.EVENT_BUS.unregister(midArriveMutator);
             }
 
@@ -716,6 +719,10 @@ class AxisFirstSpawnReviewFixesTest {
                 assertFalse(playerB.isNoGravity() || playerB.isInvulnerable());
                 assertTrue(axis.getBlockState(leafProbePos[0]).is(Blocks.OAK_LEAVES),
                         "Cancelled arrival for B must NOT invoke standOn or clear leaves at " + leafProbePos[0]);
+                assertFalse(AxisRespawn.STAND_ON_INVOKED_FOR_TEST.contains(playerB.getUUID()),
+                        "Cancelled arrival for B must skip CubicEvents.standOn entirely");
+                assertTrue(AxisRespawn.STAND_ON_INVOKED_FOR_TEST.contains(playerC.getUUID()),
+                        "Positive control: C's live arrival must have gone through standOn");
 
                 // C queued a newer handoff during its own teleportTo: Cubic.arrived(C) must NOT have clobbered it!
                 assertTrue(CubicEvents.arrivalPending(playerC),
@@ -1097,6 +1104,67 @@ class AxisFirstSpawnReviewFixesTest {
                         "Same-level teleportTo during PlayerRespawnEvent must NOT queue CubicEvents arrival");
             });
 
+            // ---- 8c2. PlayerRespawnEvent calls sp.connection.teleport(...) directly (only the connection hook sees it) ----
+            AtomicBoolean connTpFired = new AtomicBoolean(false);
+            Consumer<PlayerEvent.PlayerRespawnEvent> connTpRedirect = event -> {
+                if (event.getEntity() instanceof ServerPlayer sp
+                        && uuid.equals(sp.getUUID())
+                        && connTpFired.compareAndSet(false, true)) {
+                    sp.connection.teleport(redirectTarget.x, redirectTarget.y, redirectTarget.z, 0.0F, 0.0F);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(connTpRedirect);
+            ServerPlayer afterConnTp;
+            try {
+                afterConnTp = onServerGet(server, () -> {
+                    afterSameLevelTp.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
+                    afterSameLevelTp.kill();
+                    return server.getPlayerList().respawn(afterSameLevelTp, false, Entity.RemovalReason.KILLED);
+                });
+            } finally {
+                NeoForge.EVENT_BUS.unregister(connTpRedirect);
+            }
+            onServer(server, () -> {
+                assertTrue(connTpFired.get(), "PlayerRespawnEvent connection.teleport must have fired");
+                assertFalse(AxisHold.isHeld(afterConnTp),
+                        "Direct connection.teleport during PlayerRespawnEvent must NOT apply AxisHold");
+                assertFalse(AxisRespawn.hasActiveHandoff(afterConnTp) || CubicEvents.arrivalPending(afterConnTp),
+                        "Direct connection.teleport during PlayerRespawnEvent must NOT queue an Axis handoff");
+            });
+
+            // ---- 8c3. Same-spot teleports during PlayerRespawnEvent (relative flags, absolute coords) keep the hold ----
+            AtomicBoolean sameSpotFired = new AtomicBoolean(false);
+            Consumer<PlayerEvent.PlayerRespawnEvent> sameSpotTp = event -> {
+                if (event.getEntity() instanceof ServerPlayer sp
+                        && uuid.equals(sp.getUUID())
+                        && sameSpotFired.compareAndSet(false, true)) {
+                    double hx = sp.getX();
+                    double hy = sp.getY();
+                    double hz = sp.getZ();
+                    sp.teleportTo(hx, hy, hz);
+                    sp.connection.teleport(hx, hy, hz, sp.getYRot(), sp.getXRot(),
+                            net.minecraft.world.entity.RelativeMovement.ROTATION);
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(sameSpotTp);
+            ServerPlayer afterSameSpot;
+            try {
+                afterSameSpot = onServerGet(server, () -> {
+                    afterConnTp.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
+                    afterConnTp.kill();
+                    return server.getPlayerList().respawn(afterConnTp, false, Entity.RemovalReason.KILLED);
+                });
+            } finally {
+                NeoForge.EVENT_BUS.unregister(sameSpotTp);
+            }
+            onServer(server, () -> {
+                assertTrue(sameSpotFired.get(), "PlayerRespawnEvent same-spot teleport must have fired");
+                assertTrue(AxisHold.isHeld(afterSameSpot) && afterSameSpot.isNoGravity() && afterSameSpot.isInvulnerable(),
+                        "Same-spot teleport to holdPos must NOT be treated as a redirect; hold must survive");
+                assertTrue(AxisRespawn.hasActiveHandoff(afterSameSpot) && CubicEvents.arrivalPending(afterSameSpot),
+                        "Same-spot teleport to holdPos must keep the queued arrival handoff");
+            });
+
             // ---- 8d. Nested PlayerList.respawn(playerB) inside PlayerRespawnEvent(playerA) must not erase A's hold ----
             UUID uuidB = UUID.fromString("00000000-0000-0000-0000-000000000862");
             ServerPlayer playerB = loginMockPlayer(server, uuidB, "NestedRespawnB");
@@ -1121,9 +1189,9 @@ class AxisFirstSpawnReviewFixesTest {
             ServerPlayer afterNestedA;
             try {
                 afterNestedA = onServerGet(server, () -> {
-                    afterSameLevelTp.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
-                    afterSameLevelTp.kill();
-                    return server.getPlayerList().respawn(afterSameLevelTp, false, Entity.RemovalReason.KILLED);
+                    afterSameSpot.setRespawnPosition(AxisWorlds.WORLD, null, 0.0F, false, false);
+                    afterSameSpot.kill();
+                    return server.getPlayerList().respawn(afterSameSpot, false, Entity.RemovalReason.KILLED);
                 });
             } finally {
                 NeoForge.EVENT_BUS.unregister(nestedListener);
@@ -1139,6 +1207,25 @@ class AxisFirstSpawnReviewFixesTest {
                 assertTrue(AxisHold.isHeld(respawnedB[0]) && CubicEvents.arrivalPending(respawnedB[0]),
                         "Nested player B must also keep its own deferred hold and arrival");
             });
+
+            // ---- 8e. A PlayerRespawnEvent listener that throws must not leave a stale respawn frame behind ----
+            Consumer<PlayerEvent.PlayerRespawnEvent> throwing = event -> {
+                if (event.getEntity() instanceof ServerPlayer sp && uuid.equals(sp.getUUID())) {
+                    throw new IllegalStateException("test: listener failure");
+                }
+            };
+            NeoForge.EVENT_BUS.addListener(throwing);
+            try {
+                onServer(server, () -> {
+                    int before = AxisRespawn.respawnFrameDepth();
+                    assertThrows(RuntimeException.class,
+                            () -> server.getPlayerList().respawn(afterNestedA, false, Entity.RemovalReason.KILLED));
+                    assertEquals(before, AxisRespawn.respawnFrameDepth(),
+                            "A throwing respawn must unwind its respawn frame");
+                });
+            } finally {
+                NeoForge.EVENT_BUS.unregister(throwing);
+            }
         } finally {
             server.stopAndJoin();
         }

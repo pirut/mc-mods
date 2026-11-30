@@ -1,5 +1,7 @@
 package io.github.pirut.axismundi.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import io.github.pirut.axismundi.AxisRespawn;
@@ -105,6 +107,21 @@ abstract class AxisPlayerListMixin {
     private void axismundi$onPlayerDisconnected(ServerPlayer player, CallbackInfo ci) {
         if (AxisWorlds.isAxis(this.server)) {
             AxisRespawn.onPlayerDisconnected(player);
+        }
+    }
+
+    @WrapMethod(method = "respawn")
+    private ServerPlayer axismundi$unwindRespawnFrames(
+            ServerPlayer oldPlayer,
+            boolean keepInventory,
+            Entity.RemovalReason reason,
+            Operation<ServerPlayer> original) {
+        int depth = AxisRespawn.respawnFrameDepth();
+        try {
+            return original.call(oldPlayer, keepInventory, reason);
+        } finally {
+            // No-op on normal return (the RETURN inject already popped); unwinds frames if respawn threw.
+            AxisRespawn.trimRespawnFrames(depth);
         }
     }
 

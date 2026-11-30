@@ -33,7 +33,6 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Pose;
-import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
@@ -290,6 +289,29 @@ public final class AxisRespawn {
         return null;
     }
 
+    /** Current respawn-frame depth on this thread; paired with {@link #trimRespawnFrames}. */
+    public static int respawnFrameDepth() {
+        Deque<RespawnFrame> stack = RESPAWN_STACK.get();
+        return stack == null ? 0 : stack.size();
+    }
+
+    /**
+     * Drops frames pushed above {@code depth}. Called from a {@code finally} around {@code PlayerList.respawn} so a
+     * listener that throws cannot leave a stale frame (and a strong reference to the old player) on the stack.
+     */
+    public static void trimRespawnFrames(int depth) {
+        Deque<RespawnFrame> stack = RESPAWN_STACK.get();
+        if (stack == null) {
+            return;
+        }
+        while (stack.size() > depth) {
+            stack.pollFirst();
+        }
+        if (stack.isEmpty()) {
+            RESPAWN_STACK.remove();
+        }
+    }
+
     @Nullable
     private static RespawnFrame popRespawnFrame(@Nullable Object expectedFrame) {
         Deque<RespawnFrame> stack = RESPAWN_STACK.get();
@@ -409,12 +431,11 @@ public final class AxisRespawn {
     /**
      * Hook for {@code ServerGamePacketListenerImpl.teleport}: catches same-level teleports fired from
      * {@code PlayerRespawnEvent} while {@code connection.player} still points to {@code oldPlayer}.
+     * In 1.21.1 {@code x/y/z} are always absolute (the relative set only shapes the client packet), so a same-spot
+     * teleport to {@code holdPos} is not a redirect.
      */
-    public static void onConnectionTeleported(
-            ServerPlayer player, double x, double y, double z, Set<RelativeMovement> relative) {
-        boolean movedRelatively = relative != null && !relative.isEmpty()
-                && (Math.abs(x) > 1.0E-4 || Math.abs(y) > 1.0E-4 || Math.abs(z) > 1.0E-4);
-        markRespawnRedirectedIfActive(player, null, x, y, z, movedRelatively);
+    public static void onConnectionTeleported(ServerPlayer player, double x, double y, double z) {
+        markRespawnRedirectedIfActive(player, null, x, y, z, false);
     }
 
     /**
@@ -723,6 +744,9 @@ public final class AxisRespawn {
         return handoff != null && !isHandoffCancelled(player, handoff);
     }
 
+    static volatile boolean recordStandOnForTest;
+    static final Set<UUID> STAND_ON_INVOKED_FOR_TEST = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
     /** Whether {@code CubicEvents.arrive} is currently executing on this thread for an Axis world. */
     public static boolean isInCubicArrive() {
         ArriveState state = ARRIVE_STATE.get();
@@ -778,6 +802,9 @@ public final class AxisRespawn {
             // runGuardedLanding, which releases ArrivalHold and skips the teleport without sending a GIVE_UP error.
             return Vec3.ZERO;
         }
+        if (landingPlayer != null && recordStandOnForTest) {
+            STAND_ON_INVOKED_FOR_TEST.add(landingPlayer.getUUID());
+        }
         Vec3 stand = invokeStandOn.get();
         if (stand == null || landingPlayer == null) {
             return stand;
@@ -822,7 +849,9 @@ public final class AxisRespawn {
                 return new Vec3(stand.x, candidateY, stand.z);
             }
         }
-        return AxisWorlds.skyHoldPosition(axis, x, z, player);
+        // No clear spot yet: keep the hold and wait (Chunks3 gives up after ArrivalWait.TOTAL) rather than
+        // landing the player unprotected at sky height.
+        return null;
     }
 
     private static boolean allScaledBoxCubesLoaded(
