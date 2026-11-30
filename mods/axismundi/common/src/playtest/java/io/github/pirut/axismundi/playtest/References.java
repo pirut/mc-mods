@@ -84,6 +84,9 @@ final class References {
             v.add(new View("nether-y" + y + "-S", Layer.NETHER, spawnX, y, spawnZ, 0, 0, "noon", far, false));
             v.add(new View("nether-y" + y + "-down", Layer.NETHER, spawnX, y, spawnZ, 180, 60, "noon", far, false));
         }
+        v.add(new View("flight-horizon", Layer.OVERWORLD, spawnX + 500, ground + 40, spawnZ - 200, -90, 15, "noon", rd, false));
+        v.add(new View("rain-y310", Layer.OVERWORLD, spawnX, 310, spawnZ, 180, -45, "noon", rd, false));
+        v.add(new View("end-night-vision", Layer.END, climbX, 642, climbZ, 180, 20, "midnight", far, false));
         return v;
     }
 
@@ -139,6 +142,20 @@ final class References {
             }
         }
         return n == 0 ? 0 : sum / n / 255.0;
+    }
+
+    /** Frame luma standard deviation (0..1), for detecting a blank terrain pass under a shader pack. */
+    static double contrast(BufferedImage image) {
+        double sum = 0, squares = 0;
+        int n = 0;
+        for (int y = 0; y < image.getHeight(); y += 4) for (int x = 0; x < image.getWidth(); x += 4) {
+            int rgb = image.getRGB(x, y);
+            double luma = (0.2126 * ((rgb >> 16) & 255) + 0.7152 * ((rgb >> 8) & 255) + 0.0722 * (rgb & 255)) / 255;
+            sum += luma;
+            squares += luma * luma;
+            n++;
+        }
+        return Math.sqrt(Math.max(0, squares/n - (sum/n)*(sum/n)));
     }
 
     /** Writes {@code out}: the Axis shot on the left and the vanilla one on the right, with a dark bar between. */

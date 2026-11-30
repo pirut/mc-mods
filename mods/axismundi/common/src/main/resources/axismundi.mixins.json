@@ -69,6 +69,7 @@
     "client.AxisCloudMixin",
     "client.AxisClientWeatherMixin",
     "client.AxisFogMixin",
+    "client.AxisIrisDimensionMixin",
     "client.AxisLightmapMixin",
     "client.AxisRainRenderMixin",
     "client.AxisSkyCrossfadeMixin",

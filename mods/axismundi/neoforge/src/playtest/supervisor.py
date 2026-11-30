@@ -18,7 +18,9 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[5]
-GAME = REPO / "mods/axismundi/neoforge/run-playtest"
+LOADER = os.getenv("AXIS_PLAYTEST_LOADER", "neoforge")
+VARIANT = os.getenv("AXIS_PLAYTEST_VARIANT", "plain")
+GAME = REPO / "mods/axismundi" / LOADER / "run-playtest"
 BUDGET_S = int(os.environ.get("AXIS_PLAYTEST_WALL_MIN", "34")) * 60
 SHUTDOWN_LIMIT_S = 90
 
@@ -59,9 +61,9 @@ def stop(process):
 
 
 def scan_logs(paths):
-    """Lines at ERROR level, or exceptions, that mention axismundi, chunks3 or mixin."""
+    """Record mod errors and exceptions. Every ERROR in a graphics run is also a failure."""
     hits = []
-    pattern = re.compile(r"axismundi|chunks3|mixin", re.IGNORECASE)
+    pattern = re.compile(r"axismundi|chunks3|mixin|iris|sodium|shader", re.IGNORECASE)
     # Known runner noise that names no mod: the narrator's missing text-to-speech library.
     noise = re.compile(r"flite|Narrator|libflite", re.IGNORECASE)
     for path in paths:
@@ -70,14 +72,16 @@ def scan_logs(paths):
         lines = path.read_text(errors="replace").splitlines()
         for i, line in enumerate(lines):
             error = "/ERROR]" in line or "[ERROR]" in line or " ERROR " in line
-            exception = re.search(r"\b[\w.$]+(Exception|Error)\b(:|$)", line) and not line.lstrip().startswith("at ")
+            # WARN-level optional-mixin lookups mention ClassNotFoundException inline. A standalone
+            # throwable or cause begins a stack trace, while an ERROR-level message always counts.
+            exception = re.match(r"(?:Caused by: |Exception in thread \"[^\"]+\" )?[\w.$]+(?:Exception|Error)(?:[: ]|$)", line.lstrip())
             if not (error or exception) or noise.search(line):
                 continue
             # The line itself, or the stack frames right after it, must point at our code. File paths (a
             # classpath in a native-library message) and the dev source folders do not count.
             window = "\n".join(lines[i:i + 12])
             window = re.sub(r"(/[\w.+-]+)+(\.jar|/main)?", "<path>", window)
-            if pattern.search(window):
+            if pattern.search(window) or (error and VARIANT in ("shader", "sodium-iris")):
                 hits.append({"file": path.name, "line": i + 1, "text": line.strip()[:400]})
     # The same message repeats a lot; keep the first of each.
     seen, unique = set(), []
@@ -104,11 +108,14 @@ def main():
         GALLIUM_DRIVER="llvmpipe",
         ALSOFT_DRIVERS="null",
     )
+    task = "runGraphicsClient" if LOADER == "fabric" and VARIANT in ("shader", "sodium-iris") else "runPlaytestClient"
     command = [
         "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
-        "./gradlew", "--no-daemon", "--console=plain", ":axismundi:neoforge:runPlaytestClient",
+        "./gradlew", "--configure-on-demand", "--console=plain", f":axismundi:{LOADER}:{task}",
         f"-PplaytestJvmArgs={JVM_ARGS}",
     ]
+    if VARIANT in ("shader", "sodium-iris"):
+        command.append("-PplaytestShaders")
     print("+", " ".join(command), flush=True)
     start = time.monotonic()
     result = {"settings": {"options": OPTIONS, "jvm": JVM_ARGS, "xvfb": "1280x720x24", "gl": "Mesa llvmpipe (LIBGL_ALWAYS_SOFTWARE=1)"}}
@@ -130,6 +137,10 @@ def main():
                 break
             time.sleep(1)
         exit_time = time.monotonic()
+        marker = out / "quit-requested"
+        if quit_seen is None and marker.is_file():
+            # A clean client can write the marker and exit between two polls.
+            quit_seen = exit_time - max(0, time.time() - marker.stat().st_mtime)
         stop(process)
     result["exitCode"] = process.returncode
     result["wallSeconds"] = round(exit_time - start)
@@ -178,7 +189,7 @@ def main():
     upsert({
         "id": "6.5-log", "title": "No crashes, and no red errors mentioning axismundi, chunks3 or mixin in the logs",
         "status": "pass" if not hits and not crashes else "fail",
-        "summary": f"{len(hits)} distinct ERROR/exception lines mention axismundi, chunks3 or mixin; {len(crashes)} crash report(s)",
+        "summary": f"{len(hits)} distinct mod, mixin or graphics errors; {len(crashes)} crash report(s)",
         "evidence": {"hits": hits[:80], "crashReports": [c.name for c in crashes]},
         "screenshots": [],
     })
@@ -189,8 +200,8 @@ def main():
     report["summary"] = counts
     report_path.write_text(json.dumps(report, indent=2))
 
-    complete = "finished" in report.get("meta", {})
-    lines = ["## Axis Mundi client play-test (NeoForge)", "",
+    complete = "finished" in report.get("meta", {}) and "aborted" not in report["meta"] and result["exitCode"] == 0
+    lines = [f"## Axis Mundi client play-test ({LOADER}, {VARIANT})", "",
              f"Harness {'completed' if complete else 'did NOT complete'}; wall {result['wallSeconds']} s; "
              f"shutdown {result['shutdownSeconds']} s; summary {counts}", "",
              "| Check | Status | Summary |", "| --- | --- | --- |"]
@@ -204,11 +215,16 @@ def main():
     print("\n".join(lines))
     for c in checks:
         if c["status"] == "fail":
-            print(f"::warning title=Axis Mundi play-test {c['id']}::{str(c.get('summary', ''))[:500]}")
+            print(f"::error title=Axis Mundi play-test {c['id']}::{str(c.get('summary', ''))[:500]}")
     if not complete:
         tail = (out / "client-console.log").read_text(errors="replace").splitlines()[-120:]
         print("\n".join(tail), file=sys.stderr)
         sys.exit("The play-test harness did not finish; see the artifact's logs.")
+
+    unresolved = [c["id"] for c in checks if c["status"] in {"fail", "inconclusive", "not-automated"}
+                  and c.get("summary") != "skipped: section not selected"]
+    if unresolved:
+        sys.exit("Unresolved checks: " + ", ".join(unresolved))
 
 
 if __name__ == "__main__":

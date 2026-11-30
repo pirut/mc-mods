@@ -6,6 +6,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.PauseScreen;
 import net.minecraft.core.BlockPos;
@@ -30,6 +31,8 @@ public final class RetailTest implements ClientModInitializer {
     private int stage;
     private int menuFrames;
     private java.util.concurrent.CompletableFuture<Void> reload;
+    private String lastScreen;
+    private int loadingTicks;
     private boolean crossed;
     private boolean returning;
     private boolean rendered;
@@ -49,7 +52,10 @@ public final class RetailTest implements ClientModInitializer {
             });
             return;
         }
-        if (!Boolean.getBoolean("axismundi.retailTest")) return;
+        if (!Boolean.getBoolean("axismundi.retailTest")) {
+            io.github.pirut.axismundi.playtest.FabricPlaytest.register();
+            return;
+        }
         ClientTickEvents.END_CLIENT_TICK.register(this::tick);
         if (immersive) ImmersiveProbe.observeRenderPasses();
     }
@@ -59,8 +65,45 @@ public final class RetailTest implements ClientModInitializer {
             System.out.println("AXIS TEST waiting at " + mc.player.position() + " entrance " + mc.level.getBlockState(entry)
                     + " remote " + mc.level.getBlockState(entry.offset(-1, -400, 0))
                     + " rendered " + ImmersiveProbe.rendered() + " faces " + ImmersiveProbe.count(mc));
+            if (viewingTicks >= 2400) {
+                capture(mc, "axis-window-timeout");
+                throw new AssertionError("saved entrance did not display its destination within 120 seconds");
+            }
         }
-        if (stage == 0 && revisit) stage = 1;
+        if (revisit && stage < 2 && mc.screen != null && mc.getOverlay() == null) {
+            String title = mc.screen.getClass().getName() + " " + mc.screen.getTitle().getString() + " "
+                    + mc.screen.children().stream().filter(AbstractWidget.class::isInstance)
+                    .map(w -> ((AbstractWidget) w).getMessage().getString()).toList();
+            if (!title.equals(lastScreen)) {
+                System.out.println("AXIS TEST loading screen " + title);
+                lastScreen = title;
+            }
+            if (mc.screen instanceof net.minecraft.client.gui.screens.BackupConfirmScreen
+                    || mc.screen instanceof net.minecraft.client.gui.screens.ConfirmScreen) {
+                for (var child : mc.screen.children()) {
+                    if (child instanceof net.minecraft.client.gui.components.Button button
+                            && button.getMessage().getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents label
+                            && java.util.Set.of("selectWorld.backupJoinSkipButton", "gui.proceed", "gui.yes").contains(label.getKey())) {
+                        button.onPress();
+                        return;
+                    }
+                }
+            }
+        }
+        if (revisit && stage <= 1 && (++loadingTicks == 1 || loadingTicks % 600 == 0)) {
+            System.out.println("AXIS TEST reopen stage " + stage + ", save " + System.getenv("AXIS_PORTAL_SAVE")
+                    + ", screen " + lastScreen + ", overlay " + mc.getOverlay() + ", player " + mc.player);
+        }
+        if (stage == 0 && revisit) {
+            String world = System.getenv("AXIS_PORTAL_SAVE");
+            if (world == null || mc.player != null) stage = 1;
+            else if (mc.screen != null && mc.getOverlay() == null && mc.getSingleplayerServer() == null) {
+                stage = 1;
+                System.out.println("AXIS TEST reopening " + world);
+                mc.createWorldOpenFlows().openWorld(world, () -> mc.setScreen(new TitleScreen()));
+            }
+            return;
+        }
         if (stage == 0 && mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
             stage++;
             String name = "Axis regression " + System.currentTimeMillis();
@@ -97,10 +140,11 @@ public final class RetailTest implements ClientModInitializer {
                 ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
                 var level = player.serverLevel();
                 if (revisit) {
-                    entry = new BlockPos(98, 72, 30);
+                    entry = BlockPos.of(readEntry(mc));
                     var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
                     var partner = entry.offset(-1, -400, 0);
                     check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "saved reciprocal link");
+                    System.out.println("AXIS TEST saved reciprocal link " + entry + " to " + partner);
                     if (prepareWide) {
                         // Rotate and widen the source, keeping its saved anchor and partner.
                         for (int x = -1; x <= 2; x++) for (int z = -1; z <= 3; z++)
@@ -117,10 +161,14 @@ public final class RetailTest implements ClientModInitializer {
                         mc.execute(mc::stop);
                         return;
                     }
-                    player.teleportTo(level, wide ? 98.5 : 98.75, 72, seamless() ? 28 : 30.5, 0, 0);
+                    player.teleportTo(level, entry.getX() + (wide ? .5 : .75), entry.getY(), entry.getZ() + (seamless() ? -2 : .5), 0, 0);
                     return;
                 }
-                PackFixture.buildPortal(player, immersive, pos -> entry = pos)
+                PackFixture.buildPortal(player, immersive, pos -> {
+                    entry = pos;
+                    try { java.nio.file.Files.writeString(entryFile(mc), Long.toString(pos.asLong())); }
+                    catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                })
                         .exceptionally(error -> { mc.execute(() -> { throw new AssertionError(error); }); return null; });
             });
         } else if (stage == 3 && seamless() && !crossed && mc.player != null && entry != null
@@ -160,12 +208,25 @@ public final class RetailTest implements ClientModInitializer {
                 mc.getSingleplayerServer().submit(() -> {
                     var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
                     check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "original pair after round trip");
+                    System.out.println("AXIS TEST original pair after round trip " + entry + " to " + partner);
                 }).join();
             }
             System.out.println("AXIS TEST PASS");
             stage++;
             mc.stop();
         }
+    }
+
+    private static java.nio.file.Path entryFile(Minecraft mc) {
+        return mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("retail-entry.txt");
+    }
+
+    private static long readEntry(Minecraft mc) {
+        try {
+            var file = entryFile(mc);
+            // Original retail regression save predates the recorded anchor.
+            return java.nio.file.Files.exists(file) ? Long.parseLong(java.nio.file.Files.readString(file)) : new BlockPos(98, 72, 30).asLong();
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
     }
 
     private void showMenu(Minecraft mc) {
