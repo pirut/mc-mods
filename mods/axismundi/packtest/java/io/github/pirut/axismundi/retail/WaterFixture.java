@@ -22,6 +22,9 @@ final class WaterFixture {
                 level.setBlock(entry.offset(x, y, z), block.defaultBlockState(), 18);
             }
         }
+        // A second translucent material with a neutral backing.
+        level.setBlock(entry.offset(6, 1, 1), Blocks.RED_STAINED_GLASS.defaultBlockState(), 18);
+        level.setBlock(entry.offset(6, 1, 2), Blocks.WHITE_CONCRETE.defaultBlockState(), 18);
         pose(player, entry, false);
     }
 
@@ -38,7 +41,7 @@ final class WaterFixture {
     }
 
     private static void pose(ServerPlayer player, BlockPos at, boolean reverse) {
-        player.teleportTo(player.serverLevel(), at.getX()+0.75, at.getY(), at.getZ()+(reverse ? 2.5 : -2.0),
+        player.teleportTo(player.serverLevel(), at.getX()+(reverse ? 0.75 : 2.75), at.getY(), at.getZ()+(reverse ? 2.5 : -3.0),
                 reverse ? 180 : 0, 0);
     }
 }

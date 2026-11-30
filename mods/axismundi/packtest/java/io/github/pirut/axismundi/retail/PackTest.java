@@ -119,7 +119,7 @@ public final class PackTest {
                 built.join();
                 boolean reverse = stage == Stage.WATER_REVERSE;
                 var anchor = reverse && immersive ? entry.offset(-1, -400, 0) : entry;
-                if (player.position().distanceToSqr(anchor.getX()+0.75, anchor.getY(), anchor.getZ()+(reverse ? 2.5 : -2.0)) > 0.05) return;
+                if (player.position().distanceToSqr(anchor.getX()+(reverse ? 0.75 : 2.75), anchor.getY(), anchor.getZ()+(reverse ? 2.5 : -3.0)) > 0.05) return;
                 if (++settled < 140) return;
                 var name = reverse ? "water-reverse" : "water-forward";
                 try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
