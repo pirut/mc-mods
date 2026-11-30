@@ -400,6 +400,7 @@ class AxisTransitionsIntegrationTest {
 
             // 5. S8 + S9 + S15: farColumn sanity across all 8 LODs, main End, void ring, outer End, and deep ocean seabed.
             verifyFarColumnSanity(gen);
+            verifyFarTreesDeterministic(gen);
             verifyS8AllEightLodsEndPlacement(gen);
             verifyS9OceanSeabedBelowWater(server, gen, srcOverworld);
 
@@ -1029,6 +1030,43 @@ class AxisTransitionsIntegrationTest {
     // ---------------------------------------------------------------------------------------------
     // 6. Measured farColumn benchmark (reported in logs, NOT asserted)
     // ---------------------------------------------------------------------------------------------
+
+    /**
+     * Far trees come out the same whatever the source levels have extracted: a level 1 column (whose crowns reach over
+     * its edges into its neighbours) is made with every neighbouring Overworld snapshot cold, then again with all of
+     * them warm, and the two must be byte for byte the same. Checks columns until a few hold trees.
+     */
+    private static void verifyFarTreesDeterministic(AxisGenerator gen) {
+        int checked = 0, withTrees = 0;
+        for (int i = 0; i < 48 && withTrees < 3; i++) {
+            int colX = (i % 8) * 5 - 20, colZ = (i / 8) * 7 - 21;
+            gen.extractor().clearCache();
+            FarColumn cold = new FarColumn();
+            gen.farColumn(1, colX, colZ, cold);
+            // Level 1 columns are 32 blocks: two chunks a side, and one more all round for the crowns over the edges.
+            for (int cx = colX * 2 - 1; cx <= colX * 2 + 2; cx++) {
+                for (int cz = colZ * 2 - 1; cz <= colZ * 2 + 2; cz++) gen.extractor().getSnapshot(AxisBands.Band.OVERWORLD, cx, cz);
+            }
+            FarColumn warm = new FarColumn();
+            gen.farColumn(1, colX, colZ, warm);
+            checked++;
+            assertEquals(cold.bottom, warm.bottom, "far column " + colX + ", " + colZ + " bottom, cold vs warm neighbours");
+            assertArrayEquals(cold.drops, warm.drops, "far column " + colX + ", " + colZ + " drops, cold vs warm neighbours");
+            assertEquals(cold.sections.size(), warm.sections.size(), "far column " + colX + ", " + colZ + " sections");
+            boolean leaves = false;
+            for (int s = 0; s < cold.sections.size(); s++) {
+                LevelChunkSection a = cold.sections.get(s), b = warm.sections.get(s);
+                assertEquals(a == null, b == null, "far column " + colX + ", " + colZ + " section " + s);
+                if (a == null) continue;
+                assertArrayEquals(io.github.pirut.chunks3.CubeCodec.sectionBytes(a), io.github.pirut.chunks3.CubeCodec.sectionBytes(b),
+                        "far column " + colX + ", " + colZ + " section " + s + " bytes, cold vs warm neighbours");
+                leaves |= a.getStates().maybeHas(state -> state.is(BlockTags.LEAVES) || state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock);
+            }
+            if (leaves) withTrees++;
+        }
+        assertTrue(withTrees > 0, "none of " + checked + " far columns checked holds trees");
+        AxisMundi.LOGGER.info("[AxisPR2Test] far trees deterministic across warm and cold neighbours ({} columns, {} with trees)", checked, withTrees);
+    }
 
     private static void runFarColumnBenchmark(AxisGenerator gen) {
         AxisFarColumn builder = gen.farColumnBuilder();

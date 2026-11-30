@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
+  chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
+  per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows
+  each tree as a crown on its trunk; further out the canopy stands in groves at the trees' height. No tree is guessed
+  into cube columns players edited (`FarColumn.edited`), by the edit signals far terrain already keeps.
+  `CubeGenerator.farFingerprint` puts a generator's far mode in the stamp of far columns kept on disk.
+- **Known limitation:** a cleared forest can still show canopy from very far away (level 5+) until a build exists there.
+
 ## 0.1.0-beta.4
 
 The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Create fixes), from build 74. Nothing

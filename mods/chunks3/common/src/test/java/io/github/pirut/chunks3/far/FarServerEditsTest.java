@@ -33,8 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Seed-guessed far trees never come back over ground players changed: an edit that leaves nothing built (trees cut
- * down) still keeps canopy off the coarse levels, across reopening, and the coarse columns over it are made again.
+ * Seed-guessed far trees stay off what players built: above level 4 by the builds kept for the coarse levels (a
+ * cleared forest with nothing built in it can still show canopy there, a known limitation), and the kept-column stamp
+ * carries the far mode.
  */
 class FarServerEditsTest {
     private static Registry<Biome> biomes;
@@ -48,7 +49,11 @@ class FarServerEditsTest {
                 .forEach(h -> registry.register(h.key(), h.value(), RegistrationInfo.BUILT_IN));
         biomes = registry.freeze();
         forest = biomes.getHolderOrThrow(Biomes.FOREST);
+        PROFILES = FarFeatures.Profiles.of(java.util.List.of(forest));
     }
+
+    /** The forest's trees, worked out once up front, as a world does on its server thread. */
+    private static FarFeatures.Profiles PROFILES;
 
     private static final int GROUND = 63;
 
@@ -67,7 +72,7 @@ class FarServerEditsTest {
                 section.setBlockState(x, y, z, y == groundTop ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.DIRT.defaultBlockState(), false);
             section.recalcBlockCounts();
             out.sections.add(section);
-            FarFeatures.canopy(out, level, columnX, columnZ, 1729L, (x, z) -> GROUND, (x, z) -> forest,
+            FarFeatures.canopy(out, level, columnX, columnZ, PROFILES, 1729L, (x, z) -> GROUND, (x, z) -> forest,
                     FarOverlay.sections(biomes.asHolderIdMap(), forest), Integer.MAX_VALUE);
         }
     }
@@ -96,43 +101,44 @@ class FarServerEditsTest {
 
     private static boolean leafy(BlockState state) { return state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock; }
 
-    @Test void clearedGroundGetsNoCanopyBackAtTheCoarseLevels(@TempDir Path world) throws Exception {
+    /** A 32 by 32 stone platform at blocks 150..153 over cube columns 0..1, 0..1: a build the coarse levels keep. */
+    private static void platform(FarServer server) {
+        for (int cz = 0; cz < 2; cz++) for (int cx = 0; cx < 2; cx++) {
+            PalettedContainer<BlockState> states = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+            for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 6; y <= 9; y++) states.set(x, y, z, Blocks.STONE.defaultBlockState());
+            server.summarize(CubeKey.pack(cx, 9, cz), states);
+        }
+    }
+
+    @Test void noCanopyIsGuessedOverBuildsAtTheCoarseLevels(@TempDir Path world) throws Exception {
         long level5 = Far.key(5, 0, 0), level6 = Far.key(6, 0, 0);
         FarServer server = open(world);
         try {
             server.settle();
             // The forest's canopy stands everywhere at first: at level 5, voxel column 0, 0 covers cube columns 0..1.
             assertTrue(leafy(top(server.column(level5), 0, 0)), "precondition: the guessed forest is there");
-            assertTrue(leafy(top(server.column(level5), 5, 5)));
             assertTrue(leafy(top(server.column(level6), 0, 0)));
-            int before = server.rebuiltWaiting();
-            // Trees cut down in cube column 0, 0 (the cube over its ground saved with nothing left above ground).
-            server.summarize(CubeKey.pack(0, 4, 0), new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES));
+            platform(server);
             server.settle();
-            assertTrue(server.rebuiltWaiting() > before, "the coarse columns over the newly edited cube column are made again");
-            assertFalse(leafy(top(server.column(level5), 0, 0)), "no canopy painted back at level 5 over the cleared ground");
-            assertTrue(leafy(top(server.column(level5), 5, 5)), "untouched forest keeps its canopy");
+            // Above level 4 the far server's edit signal is the builds kept for the coarse levels.
+            assertFalse(leafy(top(server.column(level5), 0, 0)), "no canopy guessed at level 5 over the build");
             assertFalse(leafy(top(server.column(level6), 0, 0)), "nor at level 6, whose wider voxel covers it");
+            assertTrue(leafy(top(server.column(level5), 5, 5)), "untouched forest keeps its canopy");
             assertTrue(leafy(top(server.column(level6), 3, 3)));
-            server.flush();
-            server.settle();
         } finally { server.close(); }
-
-        FarServer again = open(world);
-        try {
-            again.settle();
-            assertFalse(leafy(top(again.column(level5), 0, 0)), "still clear after reopening");
-        } finally { again.close(); }
     }
 
-    @Test void editPresenceIsKeptOnceAndSurvivesReopening(@TempDir Path folder) {
-        FarBuilds builds = new FarBuilds(folder.resolve("builds"));
-        assertTrue(builds.markEdited(300, -5));
-        assertFalse(builds.markEdited(300, -5), "already known: nothing to remake");
-        builds.flush();
-        FarBuilds reopened = new FarBuilds(folder.resolve("builds"));
-        assertTrue(reopened.edited(300, -5));
-        assertFalse(reopened.edited(301, -5));
+    @Test void theSameColumnComesOutTheSameEveryTime(@TempDir Path world) throws Exception {
+        FarServer server = open(world);
+        try {
+            server.settle();
+            FarColumn first = server.column(Far.key(5, 2, -1)), again = server.column(Far.key(5, 2, -1));
+            assertEquals(first.sections.size(), again.sections.size());
+            for (int i = 0; i < first.sections.size(); i++) {
+                assertTrue(java.util.Arrays.equals(io.github.pirut.chunks3.CubeCodec.sectionBytes(first.sections.get(i)), io.github.pirut.chunks3.CubeCodec.sectionBytes(again.sections.get(i))), "section " + i);
+            }
+            assertTrue(java.util.Arrays.equals(first.drops, again.drops));
+        } finally { server.close(); }
     }
 
     @Test void keptColumnsCarryTheFarMode() {

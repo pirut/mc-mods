@@ -166,11 +166,16 @@ public final class FarOverlay {
         };
     }
 
-    private static BlockState most(Object2IntOpenHashMap<BlockState> weights) {
+    /**
+     * The block weighed most; between equal weights, the one with the lowest block state id, so the same features give
+     * the same voxels on every run whatever order the hash map holds them in.
+     */
+    static BlockState most(Object2IntOpenHashMap<BlockState> weights) {
         BlockState best = null;
-        int most = 0;
+        int most = 0, bestId = Integer.MAX_VALUE;
         for (Object2IntMap.Entry<BlockState> e : weights.object2IntEntrySet()) {
-            if (e.getIntValue() > most) { most = e.getIntValue(); best = e.getKey(); }
+            int weight = e.getIntValue(), id = net.minecraft.world.level.block.Block.getId(e.getKey());
+            if (weight > most || weight == most && id < bestId) { most = weight; best = e.getKey(); bestId = id; }
         }
         return best;
     }

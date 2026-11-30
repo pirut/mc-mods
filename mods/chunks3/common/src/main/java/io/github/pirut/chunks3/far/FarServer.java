@@ -348,7 +348,7 @@ public final class FarServer {
         previewWorkers.allowCoreThreadTimeOut(true);
         this.builds = new FarBuilds(storage.directory().resolveSibling("builds"));
         this.store = openStore(storage.directory().resolveSibling("far"), generator, biomes);
-        if (!builds.scanned() || !builds.editsScanned()) {
+        if (!builds.scanned()) {
             Thread scan = new Thread(this::scanOldSaves, "Far builds scan");
             scan.setDaemon(true);
             scan.setPriority(Thread.MIN_PRIORITY);
@@ -585,37 +585,37 @@ public final class FarServer {
 
     /**
      * Which cube columns under a far column players have edited, for a generator that leaves its guessed trees out of
-     * them: worked out once, and only if asked. Up to level {@link Far#EDIT_LEVELS}, saved cubes no longer as generated
-     * (as {@link #edited(int, int, int)} reads them); above it, every cube column with an edited cube, kept with the
-     * builds whether or not the edit left anything built (see {@link FarBuilds#markEdited}).
+     * them, by the signals far terrain already keeps, read only if asked: up to level {@link Far#EDIT_LEVELS}, saved
+     * cubes no longer as generated (as {@link #edited(int, int, int)} reads them); above it, the builds summarized for
+     * the coarse levels, so there a cleared forest can show canopy again until something is built in it.
      */
     private FarColumn.Edited editedColumns(int level, int columnX, int columnZ) {
         int cubes = 1 << level, minX = columnX * cubes, minZ = columnZ * cubes;
-        it.unimi.dsi.fastutil.longs.LongOpenHashSet[] saved = {null};
+        LongOpenHashSet[] found = {null};
         return (cubeX, cubeZ) -> {
             if (cubeX < minX || cubeX >= minX + cubes || cubeZ < minZ || cubeZ >= minZ + cubes) return false;
-            if (level > Far.EDIT_LEVELS) return builds.edited(cubeX, cubeZ);
-            if (saved[0] == null) {
-                it.unimi.dsi.fastutil.longs.LongOpenHashSet columns = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-                try {
-                    for (long cube : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
-                        CompoundTag tag = storage.read(cube);
-                        if (tag != null && !tag.getBoolean(CubeCodec.UNTOUCHED)) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
+            if (found[0] == null) {
+                LongOpenHashSet columns = new LongOpenHashSet();
+                if (level <= Far.EDIT_LEVELS) {
+                    try {
+                        for (long cube : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
+                            CompoundTag tag = storage.read(cube);
+                            if (tag != null && !tag.getBoolean(CubeCodec.UNTOUCHED)) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
+                        }
+                    } catch (IOException failure) {
+                        throw new java.io.UncheckedIOException(failure);
                     }
-                } catch (IOException failure) {
-                    throw new java.io.UncheckedIOException(failure);
+                } else {
+                    for (long cube : builds.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1).keySet()) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
                 }
-                saved[0] = columns;
+                found[0] = columns;
             }
-            return saved[0].contains(CubeKey.pack(cubeX, 0, cubeZ));
+            return found[0].contains(CubeKey.pack(cubeX, 0, cubeZ));
         };
     }
 
     /** For tests: waits until every summary asked for so far is kept. */
     void settle() throws Exception { summarizer.submit(() -> {}).get(); }
-
-    /** For tests: cubes whose coarse far columns wait to be made again. */
-    int rebuiltWaiting() { return rebuilt.size(); }
 
     /**
      * A column its generator left as runs alone, ready to send that way; or null once it has been filled into
@@ -778,10 +778,7 @@ public final class FarServer {
         summarizer.execute(() -> {
             try {
                 int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
-                boolean changed = builds.put(cubeKey, FarBuilds.summarize(states, x, y, z, generator::surfaceY));
-                // Edited, built on or not: the coarse columns over a newly edited cube column are made again too.
-                changed |= builds.markEdited(x, z);
-                if (changed) rebuilt.add(cubeKey);
+                if (builds.put(cubeKey, FarBuilds.summarize(states, x, y, z, generator::surfaceY))) rebuilt.add(cubeKey);
             } catch (RuntimeException failure) {
                 Cubic.LOGGER.warn("Could not summarize the build in cube {}", CubeKey.toString(cubeKey), failure);
             }
@@ -792,22 +789,17 @@ public final class FarServer {
     private void scanOldSaves() {
         long start = System.nanoTime();
         int[] counts = new int[2];
-        boolean readBuilds = !builds.scanned();
         try {
             storage.forEachSaved((cubeKey, tag) -> {
                 if (closed) throw new java.util.concurrent.CancellationException();
-                if (tag.getBoolean(CubeCodec.UNTOUCHED)) return;
-                // Presence only ever grows, so marking it here can never undo a live change.
-                if (builds.markEdited(CubeKey.x(cubeKey), CubeKey.z(cubeKey))) rebuilt.add(cubeKey);
-                if (!readBuilds || summarized.contains(cubeKey)) return;
+                if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
                 counts[0]++;
                 FarBuilds.Summary summary = FarBuilds.summarize(codec.read(tag).section().getStates(),
                         CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
                 if (summary != null && builds.putIfAbsent(cubeKey, summary)) { counts[1]++; rebuilt.add(cubeKey); }
             });
             builds.flush();
-            if (readBuilds) builds.markScanned();
-            builds.markEditsScanned();
+            builds.markScanned();
             if (counts[0] > 0) Cubic.LOGGER.info("Far terrain: read {} builds in {} edited cubes saved before, in {} ms",
                     counts[1], counts[0], (System.nanoTime() - start) / 1_000_000);
         } catch (java.util.concurrent.CancellationException stopped) {

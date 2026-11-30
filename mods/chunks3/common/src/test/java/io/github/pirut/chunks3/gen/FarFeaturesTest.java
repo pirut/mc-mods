@@ -114,7 +114,7 @@ class FarFeaturesTest {
         FarColumn edited = grass(4, 0);
         edited.edited = (x, z) -> true;
         FarOverlay none = new FarOverlay(edited, 1, 0, 0);
-        FarFeatures.plant(edited, none, 1L, (x, z) -> 7, (x, z) -> plains == null ? null : plains);
+        FarFeatures.plant(edited, none, FarFeatures.Profiles.of(java.util.List.of(plains)), 1L, (x, z) -> 7, (x, z) -> plains);
         assertTrue(none.isEmpty(), "edited everywhere: no guessed block column stands");
     }
 

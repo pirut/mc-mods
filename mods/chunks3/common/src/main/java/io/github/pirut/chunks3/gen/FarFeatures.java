@@ -90,23 +90,41 @@ public final class FarFeatures {
         public double canopyChance() { return Math.clamp((cover() - 0.15) / 0.35, 0.0, 1.0); }
     }
 
-    private static final Map<Biome, Profile> PROFILES = new IdentityHashMap<>();
+    /**
+     * The trees of every biome a world can make, worked out once, up front, on the thread that owns the registries (the
+     * server thread, as the world opens), and kept as plain values: far workers only look a biome up, never touching
+     * a feature configuration, a block state provider or a registry. One per world, dropped with it.
+     */
+    public static final class Profiles {
+        public static final Profiles NONE = new Profiles(Map.of());
+        private final Map<Biome, Profile> byBiome;
 
-    /** The trees a biome's features grow. Any thread; worked out once per biome. */
-    public static Profile profile(@Nullable Holder<Biome> biome) {
-        if (biome == null) return Profile.NONE;
-        Biome value = biome.value();
-        synchronized (PROFILES) {
-            Profile known = PROFILES.get(value);
-            if (known != null) return known;
+        private Profiles(Map<Biome, Profile> byBiome) { this.byBiome = byBiome; }
+
+        /** Works out the trees of {@code biomes}. On the thread that owns their registries only. */
+        public static Profiles of(Iterable<Holder<Biome>> biomes) {
+            Map<Biome, Profile> made = new IdentityHashMap<>();
+            for (Holder<Biome> biome : biomes) {
+                if (made.containsKey(biome.value())) continue;
+                Profile profile;
+                try { profile = read(biome.value()); }
+                catch (RuntimeException failure) {
+                    Cubic.LOGGER.debug("Could not read the trees of biome {} for far terrain ({})", biome.unwrapKey().map(Object::toString).orElse("?"), String.valueOf(failure));
+                    profile = Profile.NONE;
+                }
+                made.put(biome.value(), profile);
+            }
+            return new Profiles(java.util.Collections.unmodifiableMap(made));
         }
-        Profile made;
-        try { made = read(value); }
-        catch (RuntimeException failure) {
-            Cubic.LOGGER.debug("Could not read the trees of biome {} for far terrain", biome.unwrapKey().map(Object::toString).orElse("?"), failure);
-            made = Profile.NONE;
+
+        /** A biome's trees: none for a biome it was not made with. Any thread. */
+        public Profile get(@Nullable Holder<Biome> biome) {
+            if (biome == null) return Profile.NONE;
+            Profile known = byBiome.get(biome.value());
+            return known == null ? Profile.NONE : known;
         }
-        synchronized (PROFILES) { PROFILES.putIfAbsent(value, made); return PROFILES.get(value); }
+
+        public int size() { return byBiome.size(); }
     }
 
     private static Profile read(Biome biome) {
@@ -197,15 +215,17 @@ public final class FarFeatures {
     /**
      * Lays the trees of every chunk over and around a column into {@code overlay}, each as a crown of its leaves on a
      * trunk of its log, for levels up to {@link #CROWN_LEVELS}. A tree on no ground (water) is left out, and so is
-     * every block column of one that stands in cubes players have edited.
+     * every block column of one that stands in cubes players have edited. {@code ground} and {@code biomes} must give
+     * the same answer for a block column whichever column asks (a rule from the seed, not the column's own samples),
+     * since a crown over a column's edge is drawn by both columns and must match on both sides.
      */
-    public static int plant(FarColumn column, FarOverlay overlay, long seed, Ground ground, Biomes biomes) {
+    public static int plant(FarColumn column, FarOverlay overlay, Profiles profiles, long seed, Ground ground, Biomes biomes) {
         int level = overlay.level(), width = Far.width(level), planted = 0;
         int minChunkX = (overlay.baseX() >> 4) - 1, maxChunkX = (overlay.baseX() + width - 1 >> 4) + 1;
         int minChunkZ = (overlay.baseZ() >> 4) - 1, maxChunkZ = (overlay.baseZ() + width - 1 >> 4) + 1;
         RandomSource random = RandomSource.create(0);
         for (int cz = minChunkZ; cz <= maxChunkZ; cz++) for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-            Profile profile = profile(biomes.at((cx << 4) + 8, (cz << 4) + 8));
+            Profile profile = profiles.get(biomes.at((cx << 4) + 8, (cz << 4) + 8));
             if (!profile.any()) continue;
             random.setSeed(chunkSeed(seed, cx, cz));
             double expected = Math.min(MOST_PER_CHUNK, profile.perChunk);
@@ -254,13 +274,13 @@ public final class FarFeatures {
      * lowered so its top is the canopy's. Voxel columns under water, over edited cubes, and ones the overlay already built
      * on are left alone. Returns how many voxel columns turned to canopy.
      */
-    public static int canopy(FarColumn column, int level, int columnX, int columnZ, long seed, Ground ground, Biomes biomes, FarBuilds.Sections sections, int ceiling) {
+    public static int canopy(FarColumn column, int level, int columnX, int columnZ, Profiles profiles, long seed, Ground ground, Biomes biomes, FarBuilds.Sections sections, int ceiling) {
         int voxel = 1 << level, baseX = columnX * Far.width(level), baseZ = columnZ * Far.width(level), made = 0;
         for (int at = 0; at < 256; at++) {
             int vx = at & 15, vz = at >> 4;
             int x = baseX + vx * voxel + voxel / 2, z = baseZ + vz * voxel + voxel / 2;
             Holder<Biome> biome = biomes.at(x, z);
-            Profile profile = profile(biome);
+            Profile profile = profiles.get(biome);
             if (!profile.any()) continue;
             if (patches(seed, x, z) >= profile.canopyChance()) continue;
             long hash = mix(seed, x, z, level);

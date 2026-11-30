@@ -113,10 +113,8 @@ public final class AxisGenerator implements CubeGenerator {
         this.transitions = new AxisTransitions(server, axisLevel.getSeed(), biomeRegistry, extractor);
         this.structures = new AxisStructures(server, extractor);
         this.farColumnBuilder = new AxisFarColumn(server, biomeRegistry, seaLevel);
-        this.farColumnBuilder.surface((x, z) -> {
-            int surface = surfaceY(x, z);
-            return surface < seaLevel ? Integer.MIN_VALUE : surface;
-        });
+        // Tree profiles are worked out here, on the server thread that owns the registries, before any far worker asks.
+        if (overworld != null) this.farColumnBuilder.prepareTrees(overworld);
     }
 
     public static AxisGenerator open(ServerLevel axisLevel, Path folder) {
@@ -690,5 +688,6 @@ public final class AxisGenerator implements CubeGenerator {
         transitions.clearCache();
         structures.clearCache();
         farColumnBuilder.clearCache();
+        farColumnBuilder.close();
     }
 }
