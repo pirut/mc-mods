@@ -35,6 +35,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.firstMeshOrder` | on | Far columns never meshed go ahead of remeshes, real ones first; `false` for comparing | `FarRenderer.FIRST_MESH_ORDER` |
 | `chunks3.far.meshQueue` | on | The far meshers' queue grows with the frame time (smoothed, so one slow frame barely moves it, and by at most 128 a tick); `false` keeps it at 128 | `FarRenderer.MESH_QUEUE` |
 | `chunks3.far.appleArenaKb` | 2048 | Size of a new Apple GL face-buffer page. A single larger mesh reserves a page of its own up to the texture-buffer limit. | `FarGpu` |
+| `chunks3.far.appleTransferWorker` | true | Upload far mesh slices on a shared CGL context on Apple. The render thread polls completed batches before exposing their columns. | `AppleMeshTransfers` |
 | `chunks3.far.uploadSliceKb` | 16 | Maximum KiB per far face or water transfer before checking the frame deadline. | `UploadSlice` |
 | `chunks3.far.uploadKb` | 2048 | KiB of staged mesh data admitted per frame at 60 FPS, scaled with frame time. Transfers check the 3 ms deadline between slices. The first transfer makes progress even when stale results used the budget. | `FarRenderer` |
 | `chunks3.far.decodeAhead` | 32 | Maximum number of queued or running decode jobs in each of the real and preview lanes. | `FarRenderer` |

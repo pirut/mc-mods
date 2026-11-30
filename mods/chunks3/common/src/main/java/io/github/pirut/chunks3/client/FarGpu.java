@@ -68,6 +68,7 @@ final class FarGpu {
     // Apple GL can serialize a small glBufferSubData behind draws reading another
     // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
     final boolean mapRanges;
+    @Nullable final AppleMeshTransfers transfers;
     private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
     private long fence;
     private final List<Arena> arenas = new ArrayList<>();
@@ -146,6 +147,7 @@ final class FarGpu {
         RenderSystem.assertOnRenderThread();
         mapRanges = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
                 .toLowerCase(java.util.Locale.ROOT).contains("apple");
+        transfers = mapRanges && org.lwjgl.system.Platform.get() == org.lwjgl.system.Platform.MACOSX ? AppleMeshTransfers.open() : null;
         depthPrepass = prepassByDefault(DEPTH_PREPASS, GL11C.glGetString(GL11C.GL_VENDOR), GL11C.glGetString(GL11C.GL_RENDERER));
         vao = GL30C.glGenVertexArrays();
         if (INDEXED) {
@@ -329,6 +331,7 @@ final class FarGpu {
         if (arena == null) {
             if (size > maxArenaQuads) return null;
             arena = new Arena(Math.max(arenaQuads, size));
+            if (transfers != null) transfers.createdBuffer();
             arenas.add(arena);
             range = arena.allocate(size);
             if (range == null) return null;
@@ -348,7 +351,7 @@ final class FarGpu {
             }
         }
         int first = allocation.start + base + texel;
-        allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
+        allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges && transfers == null);
     }
 
     void free(@Nullable Allocation allocation) {
@@ -1465,6 +1468,7 @@ final class FarGpu {
     private boolean packSamplers;
 
     void close() {
+        if (transfers != null) transfers.close();
         RenderSystem.assertOnRenderThread();
         if (fence != 0) GL32C.glDeleteSync(fence);
         for (Arena arena : arenas) arena.close();

@@ -529,6 +529,21 @@ class ZoomPatchTest {
         patch.close();
     }
 
+    @Test void backgroundWindowReopensForNoHitOrAnUnsupportedTile() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add);
+        assertFalse(patch.filling());
+        long col = CubeKey.column(12, 34);
+        int sequence = planned(patch, aims, col);
+        assertTrue(patch.filling());
+        patch.store().acceptServerTile(col, 2, ZoomTileData.Status.TALL, 0, 0, false, 2);
+        assertFalse(patch.filling());
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(sequence, 1, false,
+                0, 0, 0, 0, new long[0]));
+        assertFalse(patch.filling());
+        patch.close();
+    }
+
     @Test void capsGenerationDiscardsStaleWorkAndFailedTileSchedulesRateLimitedRetry() {
         List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
         List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
