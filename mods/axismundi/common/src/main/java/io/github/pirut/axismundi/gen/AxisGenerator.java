@@ -308,10 +308,7 @@ public final class AxisGenerator implements CubeGenerator {
         // Exact approved bedrock seam substitutions at Nether roof (-277..-273) and Overworld floor (-64..-60).
         applySeamBedrockSubstitutions(band, cubeY, section);
 
-        // N2: If this top Nether cube hosts an open vent mouth, root Tier 0's twisting vine on the real Nether floor.
-        if (band == AxisBands.Band.NETHER && cubeY == AxisBands.NETHER_MAX_CUBE_Y) {
-            transitions.decorateOpenVentNetherMouth(section, cubeX, cubeY, cubeZ);
-        }
+        transitions.decorateVentMouth(section, band, cubeX, cubeY, cubeZ);
 
         // Filter & translate block entities to cube Y range.
         if (blockEntities != null) {

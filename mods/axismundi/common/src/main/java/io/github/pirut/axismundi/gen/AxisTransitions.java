@@ -2,9 +2,13 @@ package io.github.pirut.axismundi.gen;
 
 import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiFunction;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
@@ -13,6 +17,7 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.biome.Biome;
@@ -24,7 +29,6 @@ import net.minecraft.world.level.block.RotatedPillarBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
-import net.minecraft.world.level.levelgen.DensityFunction;
 
 /**
  * Procedural blended transitions for Axis Mundi (S15 + N11, design §1.4):
@@ -42,8 +46,7 @@ import net.minecraft.world.level.levelgen.DensityFunction;
  *       projected coverage near {@code Y = 600..607} with larger islets toward the top.</li>
  * </ul>
  *
- * <p>Zero unbreakable blocks are ever placed in either band, and zero blocks outside
- * {@code -272..-65} or {@code 320..639} are ever modified.
+ * <p>Zero unbreakable blocks are ever placed in either band, and source sections are edited only along verified vent vines.
  */
 public final class AxisTransitions {
     /** Horizontal cell size for deterministic candidate vent sites (multiple of 16). */
@@ -53,8 +56,8 @@ public final class AxisTransitions {
     /** Maximum horizontal reach (stepped landings + radius + rim) of a vent from its anchor. */
     public static final int MAX_VENT_EXTENT = 9;
 
-    /** Exact multi-block mouth footprint (5-block '+' cross matching chimney radius squared 1.32). */
-    public static final int[][] VENT_MOUTH_OFFSETS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    /** The vine and its four exposed faces, checked for fluid and a walkable landing. */
+    private static final int[][] VENT_MOUTH_OFFSETS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
     /** Vertical height between stepped vent landings (16 + 3 landing headroom = 19 <= 23 safe fall). */
     public static final int VENT_TIER_HEIGHT = 16;
     /** Vertical headroom of each horizontal offset landing connecting adjacent chimneys. */
@@ -86,17 +89,14 @@ public final class AxisTransitions {
     static final double[] ISLET_LAYER_MIN_R = {2.6, 3.2, 4.2, 5.4, 6.8, 8.6};
     static final double[] ISLET_LAYER_MAX_R = {4.2, 5.2, 6.6, 8.2, 10.0, 12.2};
 
-    /** Minimum consecutive dry air depth required directly at each seam mouth (S1). */
-    public static final int MIN_CONTINUOUS_MOUTH_AIR = 2;
-    /** Dry fluid-clearance check depth from each seam mouth (S1). */
-    public static final int MOUTH_FLUID_CLEARANCE = 4;
-
     private static final int VENT_CACHE_CAPACITY = 4096;
 
-    /** Predicate verifying whether both source mouths are already continuously open & dry at {@code (worldX, worldZ)}. */
+    /** World heights of the lowest and highest climbable blocks in the source bands. */
+    public record VentMouths(int rootY, int tipY) {}
+
     @FunctionalInterface
     public interface VentEndpointProbe {
-        boolean areBothEndpointsOpen(int worldX, int worldZ);
+        @Nullable VentMouths findMouths(int anchorX, int anchorZ);
     }
 
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
@@ -138,10 +138,10 @@ public final class AxisTransitions {
     @Nullable private final Holder<Biome> netherWastesBiome;
 
     private final VentEndpointProbe ventProbe;
-    private final Map<Long, Boolean> ventOpenCache = Collections.synchronizedMap(
+    private final Map<Long, Optional<VentMouths>> ventOpenCache = Collections.synchronizedMap(
             new LinkedHashMap<>(VENT_CACHE_CAPACITY + 1, 0.75F, true) {
                 @Override
-                protected boolean removeEldestEntry(Map.Entry<Long, Boolean> eldest) {
+                protected boolean removeEldestEntry(Map.Entry<Long, Optional<VentMouths>> eldest) {
                     return size() > VENT_CACHE_CAPACITY;
                 }
             });
@@ -152,7 +152,7 @@ public final class AxisTransitions {
             long seed,
             Registry<Biome> biomeRegistry,
             SourceLayerExtractor extractor) {
-        this(seed, server, biomeRegistry, (vx, vz) -> probeSourceEndpoints(server, extractor, vx, vz));
+        this(seed, server, biomeRegistry, (vx, vz) -> probeSourceEndpoints(extractor, vx, vz));
     }
 
     /** Test-friendly constructor with an injectable {@link VentEndpointProbe}. */
@@ -206,225 +206,70 @@ public final class AxisTransitions {
     // Source mouth openness checks (S1, S15 + N11)
     // ---------------------------------------------------------------------------------------------
 
-    /**
-     * Applies the approved seam bedrock substitution to a raw source block state before checking
-     * whether a mouth voxel is open: bedrock in the Nether roof seam ({@code native Y 123..127}) or
-     * Overworld floor seam ({@code native Y -64..-60}) becomes solid rock (S1).
-     */
-    static BlockState postSubstitutionState(AxisBands.Band band, BlockState raw, int nativeY) {
-        if (!raw.is(Blocks.BEDROCK)) return raw;
-        int worldY = nativeY + band.offsetY();
-        if (band == AxisBands.Band.NETHER && AxisBands.isNetherRoofSeamY(worldY)) {
-            return NETHERRACK;
-        }
-        if (band == AxisBands.Band.OVERWORLD && AxisBands.isOverworldFloorSeamY(worldY)) {
-            return DEEPSLATE;
-        }
-        return raw;
+    // Keep the base well above the vanilla lava sea and the top in deep Overworld terrain.
+    public static final int MIN_NETHER_FLOOR = 40;
+    public static final int MAX_OVERWORLD_TIP = -16;
+
+    @Nullable
+    private static VentMouths probeSourceEndpoints(SourceLayerExtractor extractor, int vx, int vz) {
+        // Tiers 0 and 12 have the same vine column. Sample the completed FEATURES terrain,
+        // including carvers and aquifers, without editing the shared source snapshots.
+        int x = tierVineX(vx, 0), z = tierVineZ(vz, 0);
+        int tip = findMouth((cx, cz) -> AxisGenerator.getOrPendingSnapshot(extractor,
+                AxisBands.Band.OVERWORLD, cx, cz), x, z, false);
+        if (tip == Integer.MIN_VALUE) return null;
+        int root = findMouth((cx, cz) -> AxisGenerator.getOrPendingSnapshot(extractor,
+                AxisBands.Band.NETHER, cx, cz), x, z, true);
+        return root == Integer.MIN_VALUE ? null : new VentMouths(root + AxisBands.NETHER_OFFSET, tip);
     }
 
-    /**
-     * Live {@link VentEndpointProbe}: checks whether BOTH the Overworld floor mouth and Nether roof
-     * mouth are continuously open and dry across the entire multi-block mouth footprint
-     * ({@link #VENT_MOUTH_OFFSETS}) after the approved seam bedrock substitutions (S1).
-     * Never modifies either source layer; blocked candidates remain mineable approaches.
-     */
-    public static boolean probeSourceEndpoints(SourceLayerExtractor extractor, int worldX, int worldZ) {
-        return probeSourceEndpoints(null, extractor, worldX, worldZ);
+    /** Find standing room beside the vine and reject fluids anywhere the bore would expose. */
+    public static int findMouth(BiFunction<Integer, Integer, SourceColumnSnapshot> lookup,
+            int x, int z, boolean nether) {
+        SourceColumnSnapshot[] columns = new SourceColumnSnapshot[VENT_MOUTH_OFFSETS.length];
+        for (int i = 0; i < columns.length; i++) {
+            int[] off = VENT_MOUTH_OFFSETS[i];
+            columns[i] = lookup.apply((x + off[0]) >> 4, (z + off[1]) >> 4);
+            if (columns[i] == null) return Integer.MIN_VALUE;
+        }
+        int start = nether ? 127 : AxisBands.OVERWORLD_MIN_Y;
+        int end = nether ? MIN_NETHER_FLOOR + 1 : MAX_OVERWORLD_TIP;
+        for (int y = start; nether ? y >= end : y <= end; y += nether ? -1 : 1) {
+            boolean landing = false;
+            for (int i = 0; i < columns.length; i++) {
+                int wx = x + VENT_MOUTH_OFFSETS[i][0], wz = z + VENT_MOUTH_OFFSETS[i][1];
+                BlockState feet = blockStateAt(columns[i], wx, y, wz);
+                if (feet == null || !feet.getFluidState().isEmpty()) return Integer.MIN_VALUE;
+                if (i == 0 && !feet.isAir() && !canBore(feet, nether, y)) return Integer.MIN_VALUE;
+                if (!feet.isAir() || i == 0) continue;
+                BlockState head = blockStateAt(columns[i], wx, y + 1, wz);
+                BlockState floor = blockStateAt(columns[i], wx, y - 1, wz);
+                landing |= head != null && head.isAir() && safeFloor(floor);
+            }
+            if (!landing || (nether ? y >= 122 : y <= -60)) continue;
+            BlockState feet = blockStateAt(columns[0], x, y, z);
+            BlockState head = blockStateAt(columns[0], x, y + 1, z);
+            if (feet.isAir() && head != null && head.isAir()
+                    && (!nether || safeFloor(blockStateAt(columns[0], x, y - 1, z)))) return y;
+        }
+        return Integer.MIN_VALUE;
     }
 
-    public static boolean probeSourceEndpoints(
-            @Nullable MinecraftServer server,
-            SourceLayerExtractor extractor,
-            int worldX,
-            int worldZ) {
-        if (extractor == null || extractor.isClosed()) return false;
-        // Fast zero-chunk-load NoiseRouter.finalDensity pre-filter across the mouth: rejects plugged
-        // columns in microseconds while every accepted candidate is strictly verified against real
-        // FEATURES snapshots after approved seam substitutions.
-        if (server != null) {
-            ServerLevel ow = AxisWorlds.sourceOverworld(server);
-            ServerLevel nether = AxisWorlds.sourceNether(server);
-            if (ow != null && !densityIndicatesOverworldOpen(ow, worldX, worldZ)) {
-                return false;
-            }
-            if (nether != null && !densityIndicatesNetherOpen(nether, worldX, worldZ)) {
-                return false;
-            }
-        }
+    private static boolean canBore(BlockState state, boolean nether, int y) {
+        if (state.is(Blocks.BEDROCK)) return nether ? y >= 123 : y <= -60;
+        return state.is(nether ? BlockTags.BASE_STONE_NETHER
+                : BlockTags.BASE_STONE_OVERWORLD);
+    }
 
-        BiFunction<Integer, Integer, SourceColumnSnapshot> owLookup =
-                (cx, cz) -> fetchSnapshotForProbe(extractor, AxisBands.Band.OVERWORLD, cx, cz);
-        if (!isOverworldMouthOpen(owLookup, worldX, worldZ)) {
-            return false;
-        }
-        BiFunction<Integer, Integer, SourceColumnSnapshot> netherLookup =
-                (cx, cz) -> fetchSnapshotForProbe(extractor, AxisBands.Band.NETHER, cx, cz);
-        return isNetherMouthOpen(netherLookup, worldX, worldZ);
+    private static boolean safeFloor(@Nullable BlockState state) {
+        return state != null && state.getFluidState().isEmpty() && !state.is(Blocks.MAGMA_BLOCK)
+                && state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP);
     }
 
     @Nullable
-    private static SourceColumnSnapshot fetchSnapshotForProbe(
-            SourceLayerExtractor extractor, AxisBands.Band band, int chunkX, int chunkZ) {
-        return AxisGenerator.getOrPendingSnapshot(extractor, band, chunkX, chunkZ);
-    }
-
-    /**
-     * Pure-math noise pre-filter checking whether vanilla Overworld {@code finalDensity} is open
-     * directly at the floor mouth ({@code native Y -64..-63}) across the mouth footprint.
-     */
-    public static boolean densityIndicatesOverworldOpen(ServerLevel sourceOverworld, int worldX, int worldZ) {
-        DensityFunction density = sourceOverworld.getChunkSource().randomState().router().finalDensity();
-        for (int[] off : VENT_MOUTH_OFFSETS) {
-            int wx = worldX + off[0];
-            int wz = worldZ + off[1];
-            for (int y = AxisBands.OVERWORLD_MIN_Y; y < AxisBands.OVERWORLD_MIN_Y + MIN_CONTINUOUS_MOUTH_AIR; y++) {
-                if (density.compute(new DensityFunction.SinglePointContext(wx, y, wz)) > 0.0) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Pure-math noise pre-filter checking whether vanilla Nether {@code finalDensity} is open
-     * directly at the roof mouth ({@code native Y 127..126}) across the mouth footprint.
-     */
-    public static boolean densityIndicatesNetherOpen(ServerLevel sourceNether, int worldX, int worldZ) {
-        DensityFunction density = sourceNether.getChunkSource().randomState().router().finalDensity();
-        int topNativeY = AxisBands.NETHER_MAX_Y - AxisBands.NETHER_OFFSET; // 127
-        for (int[] off : VENT_MOUTH_OFFSETS) {
-            int wx = worldX + off[0];
-            int wz = worldZ + off[1];
-            for (int y = topNativeY; y > topNativeY - MIN_CONTINUOUS_MOUTH_AIR; y--) {
-                if (density.compute(new DensityFunction.SinglePointContext(wx, y, wz)) > 0.0) {
-                    return false;
-                }
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Returns {@code true} iff EVERY column in the multi-block Nether roof mouth around
-     * {@code (worldX, worldZ)} has a continuous dry opening starting at {@code native Y = 127}
-     * downward after the approved seam bedrock substitutions (S1).
-     */
-    public static boolean isNetherMouthOpen(
-            BiFunction<Integer, Integer, SourceColumnSnapshot> snapshotAtChunk, int worldX, int worldZ) {
-        for (int[] off : VENT_MOUTH_OFFSETS) {
-            int wx = worldX + off[0];
-            int wz = worldZ + off[1];
-            SourceColumnSnapshot snap = snapshotAtChunk.apply(wx >> 4, wz >> 4);
-            if (!isNetherEndpointOpen(snap, wx & 15, wz & 15)) {
-                return false;
-            }
-        }
-        // N2: Require a real dry sturdy Nether floor beneath Tier 0's twisting vine column within
-        // cubeY = -18 (native Y 112..125) so the vine roots directly on the floor the player stands on.
-        int vineX = tierVineX(worldX, 0);
-        int vineZ = tierVineZ(worldZ, 0);
-        SourceColumnSnapshot vineSnap = snapshotAtChunk.apply(vineX >> 4, vineZ >> 4);
-        return hasSolidNetherVineFloor(vineSnap, vineX & 15, vineZ & 15);
-    }
-
-    /**
-     * Returns {@code true} iff {@code (localX, localZ)} has continuous dry air from {@code native Y = 127}
-     * down to a sturdy solid non-fluid floor within the top Nether section ({@code native Y 112..125},
-     * world {@code Y -288..-275}) so Tier 0's twisting vine anchors on real Nether footing (N2).
-     */
-    public static boolean hasSolidNetherVineFloor(@Nullable SourceColumnSnapshot netherSnap, int localX, int localZ) {
-        if (netherSnap == null) return false;
-        int topNativeY = AxisBands.NETHER_MAX_Y - AxisBands.NETHER_OFFSET; // 127
-        int minNativeY = topNativeY - 15;                                   // 112 (cubeY = -18)
-        for (int nativeY = topNativeY; nativeY >= minNativeY; nativeY--) {
-            BlockState raw = blockStateAt(netherSnap, localX, nativeY, localZ);
-            if (raw == null) return false;
-            BlockState effective = postSubstitutionState(AxisBands.Band.NETHER, raw, nativeY);
-            if (!effective.getFluidState().isEmpty()) {
-                return false;
-            }
-            if (effective.isAir()) {
-                continue;
-            }
-            return nativeY <= topNativeY - MIN_CONTINUOUS_MOUTH_AIR
-                    && effective.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP);
-        }
-        return false;
-    }
-
-    /**
-     * Returns {@code true} iff EVERY column in the multi-block Overworld floor mouth around
-     * {@code (worldX, worldZ)} has a continuous dry opening starting at {@code native Y = -64}
-     * upward after the approved seam bedrock substitutions (S1).
-     */
-    public static boolean isOverworldMouthOpen(
-            BiFunction<Integer, Integer, SourceColumnSnapshot> snapshotAtChunk, int worldX, int worldZ) {
-        for (int[] off : VENT_MOUTH_OFFSETS) {
-            int wx = worldX + off[0];
-            int wz = worldZ + off[1];
-            SourceColumnSnapshot snap = snapshotAtChunk.apply(wx >> 4, wz >> 4);
-            if (!isOverworldEndpointOpen(snap, wx & 15, wz & 15)) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Returns {@code true} iff the Nether source column at {@code (localX, localZ)} has a
-     * continuous dry air opening starting RIGHT at {@code native Y = 127} downward for at least
-     * {@link #MIN_CONTINUOUS_MOUTH_AIR} blocks after approved seam substitutions, with zero fluids
-     * within {@link #MOUTH_FLUID_CLEARANCE} blocks (S1).
-     */
-    public static boolean isNetherEndpointOpen(@Nullable SourceColumnSnapshot netherSnap, int localX, int localZ) {
-        if (netherSnap == null) return false;
-        int topNativeY = AxisBands.NETHER_MAX_Y - AxisBands.NETHER_OFFSET; // 127
-        for (int i = 0; i < MOUTH_FLUID_CLEARANCE; i++) {
-            int nativeY = topNativeY - i;
-            BlockState raw = blockStateAt(netherSnap, localX, nativeY, localZ);
-            if (raw == null) return false;
-            BlockState effective = postSubstitutionState(AxisBands.Band.NETHER, raw, nativeY);
-            if (!effective.getFluidState().isEmpty()) {
-                return false;
-            }
-            if (i < MIN_CONTINUOUS_MOUTH_AIR && !effective.isAir()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /**
-     * Returns {@code true} iff the Overworld source column at {@code (localX, localZ)} has a
-     * continuous dry air opening starting RIGHT at {@code native Y = -64} upward for at least
-     * {@link #MIN_CONTINUOUS_MOUTH_AIR} blocks after approved seam substitutions, with zero fluids
-     * within {@link #MOUTH_FLUID_CLEARANCE} blocks (S1).
-     */
-    public static boolean isOverworldEndpointOpen(@Nullable SourceColumnSnapshot overworldSnap, int localX, int localZ) {
-        if (overworldSnap == null) return false;
-        int botNativeY = AxisBands.OVERWORLD_MIN_Y; // -64
-        for (int i = 0; i < MOUTH_FLUID_CLEARANCE; i++) {
-            int nativeY = botNativeY + i;
-            BlockState raw = blockStateAt(overworldSnap, localX, nativeY, localZ);
-            if (raw == null) return false;
-            BlockState effective = postSubstitutionState(AxisBands.Band.OVERWORLD, raw, nativeY);
-            if (!effective.getFluidState().isEmpty()) {
-                return false;
-            }
-            if (i < MIN_CONTINUOUS_MOUTH_AIR && !effective.isAir()) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    @Nullable
-    private static BlockState blockStateAt(SourceColumnSnapshot snap, int localX, int nativeY, int localZ) {
-        SourceColumnSnapshot.SectionCopy sec = snap.sectionForNativeY(nativeY >> 4);
-        if (sec == null) return null;
-        return sec.states().get(localX & 15, nativeY & 15, localZ & 15);
+    private static BlockState blockStateAt(SourceColumnSnapshot snap, int x, int y, int z) {
+        SourceColumnSnapshot.SectionCopy sec = snap.sectionForNativeY(y >> 4);
+        return sec == null ? null : sec.states().get(x & 15, y & 15, z & 15);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -440,15 +285,35 @@ public final class AxisTransitions {
         return new BlockPos(cellX * VENT_CELL_SIZE + ox, 0, cellZ * VENT_CELL_SIZE + oz);
     }
 
+    /** Candidates in walking-distance order, bounded by a horizontal radius in blocks. */
+    public List<BlockPos> nearbyCandidates(BlockPos origin, int radius) {
+        var sites = new ArrayList<BlockPos>();
+        BlockPos center = new BlockPos(origin.getX(), 0, origin.getZ());
+        for (int x = Math.floorDiv(center.getX() - radius, VENT_CELL_SIZE);
+                x <= Math.floorDiv(center.getX() + radius, VENT_CELL_SIZE); x++) {
+            for (int z = Math.floorDiv(center.getZ() - radius, VENT_CELL_SIZE);
+                    z <= Math.floorDiv(center.getZ() + radius, VENT_CELL_SIZE); z++) {
+                BlockPos pos = ventCandidateForCell(seed, x, z);
+                if (pos.distSqr(center) <= (double) radius * radius) sites.add(pos);
+            }
+        }
+        sites.sort(Comparator.comparingDouble(center::distSqr));
+        return sites;
+    }
+
     /** Returns whether the candidate vent in cell {@code (cellX, cellZ)} is open (cached). */
     public boolean isVentOpenForCell(int cellX, int cellZ) {
-        long cellKey = (((long) cellX) << 32) ^ (cellZ & 0xFFFF_FFFFL);
-        Boolean cached = ventOpenCache.get(cellKey);
+        return mouthsForCell(cellX, cellZ).isPresent();
+    }
+
+    private Optional<VentMouths> mouthsForCell(int cellX, int cellZ) {
+        long key = (((long) cellX) << 32) ^ (cellZ & 0xFFFF_FFFFL);
+        var cached = ventOpenCache.get(key);
         if (cached != null) return cached;
         BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
-        boolean open = ventProbe.areBothEndpointsOpen(anchor.getX(), anchor.getZ());
-        ventOpenCache.put(cellKey, open);
-        return open;
+        var mouths = Optional.ofNullable(ventProbe.findMouths(anchor.getX(), anchor.getZ()));
+        ventOpenCache.put(key, mouths);
+        return mouths;
     }
 
     private static int tierForY(int y) {
@@ -476,63 +341,34 @@ public final class AxisTransitions {
     }
 
     private static int tierVineMinY(int tier) {
-        // Tier 0 starts right at Y = -272, continuing seamlessly from the twisting vine rooted on the
-        // actual solid Nether floor in cubeY = -18 (decorateOpenVentNetherMouth, N2).
+        // Tier 0 continues the source-band vine rooted on the Nether floor.
         return AxisBands.LOWER_TRANSITION_MIN_Y + tier * VENT_TIER_HEIGHT;
     }
 
-    /**
-     * When {@code (cubeX, cubeY, cubeZ)} is the top Nether cube ({@code cubeY == -18}) containing an
-     * open vent's Tier 0 twisting vine column, roots {@link Blocks#TWISTING_VINES_PLANT} directly on
-     * the real sturdy Nether floor and grows it flush up to {@code Y = -273} so it connects seamlessly
-     * into Lower Transition at {@code Y = -272} (N2). No-op when no vent is open in this cell.
-     */
-    public void decorateOpenVentNetherMouth(LevelChunkSection section, int cubeX, int cubeY, int cubeZ) {
-        if (cubeY != AxisBands.NETHER_MAX_CUBE_Y) {
+    /** Extend the two end tiers through copied rock to the dry source landings. */
+    public void decorateVentMouth(LevelChunkSection section, AxisBands.Band band, int cubeX, int cubeY, int cubeZ) {
+        int baseY = cubeY << 4;
+        if (band == AxisBands.Band.NETHER) {
+            if (baseY + 15 <= MIN_NETHER_FLOOR + AxisBands.NETHER_OFFSET) return;
+        } else if (band != AxisBands.Band.OVERWORLD || baseY > MAX_OVERWORLD_TIP) {
             return;
         }
-        int baseX = cubeX << 4;
-        int baseZ = cubeZ << 4;
-        int cellX = Math.floorDiv(baseX, VENT_CELL_SIZE);
-        int cellZ = Math.floorDiv(baseZ, VENT_CELL_SIZE);
+        int cellX = Math.floorDiv(cubeX << 4, VENT_CELL_SIZE);
+        int cellZ = Math.floorDiv(cubeZ << 4, VENT_CELL_SIZE);
         BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
-        int vineX = tierVineX(anchor.getX(), 0);
-        int vineZ = tierVineZ(anchor.getZ(), 0);
-        if (vineX < baseX || vineX >= baseX + 16 || vineZ < baseZ || vineZ >= baseZ + 16) {
-            return;
+        int x = tierVineX(anchor.getX(), 0), z = tierVineZ(anchor.getZ(), 0);
+        if ((x >> 4) != cubeX || (z >> 4) != cubeZ) return;
+        var mouths = mouthsForCell(cellX, cellZ);
+        if (mouths.isEmpty()) return;
+        int tip = mouths.get().tipY();
+        for (int y = Math.max(baseY, mouths.get().rootY()); y <= Math.min(baseY + 15, tip); y++) {
+            section.setBlockState(x & 15, y & 15, z & 15, y == tip ? TWISTING_VINES_TIP : TWISTING_VINES_PLANT, false);
         }
-        if (!isVentOpenForCell(cellX, cellZ)) {
-            return;
-        }
-        int lx = vineX & 15;
-        int lz = vineZ & 15;
-        int floorLocalY = -1;
-        for (int ly = 15; ly >= 0; ly--) {
-            BlockState s = section.getBlockState(lx, ly, lz);
-            if (!s.getFluidState().isEmpty()) {
-                return;
-            }
-            if (s.isAir()) {
-                continue;
-            }
-            if (ly <= 15 - MIN_CONTINUOUS_MOUTH_AIR
-                    && s.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP)) {
-                floorLocalY = ly;
-            }
-            break;
-        }
-        if (floorLocalY < 0) {
-            return;
-        }
-        for (int ly = floorLocalY + 1; ly < 16; ly++) {
-            section.setBlockState(lx, ly, lz, TWISTING_VINES_PLANT, false);
-        }
-        section.recalcBlockCounts();
     }
 
     private static int tierVineMaxY(int tier) {
         // Tiers 0..11 rise into the next landing (feet + head) with air at inTierY=2 above the tip;
-        // top tier 12 rises flush to -65 directly beneath the verified open Overworld mouth at -64.
+        // tier 12 continues through the copied Overworld floor to the verified cave landing.
         return tier >= VENT_TIER_COUNT - 1
                 ? AxisBands.LOWER_TRANSITION_MAX_Y
                 : AxisBands.LOWER_TRANSITION_MIN_Y + (tier + 1) * VENT_TIER_HEIGHT + 1;
@@ -554,7 +390,7 @@ public final class AxisTransitions {
                 int minY = tierVineMinY(t);
                 int maxY = tierVineMaxY(t);
                 if (y >= minY && y <= maxY) {
-                    return y == maxY ? TWISTING_VINES_TIP : TWISTING_VINES_PLANT;
+                    return y == maxY && t < VENT_TIER_COUNT - 1 ? TWISTING_VINES_TIP : TWISTING_VINES_PLANT;
                 }
             }
         }

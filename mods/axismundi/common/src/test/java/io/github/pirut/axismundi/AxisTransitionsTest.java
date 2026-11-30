@@ -32,7 +32,7 @@ class AxisTransitionsTest {
 
     @Test
     void lowerTransitionLithologyProgressesWithNoFlatShelfAndZeroUnbreakableBlocks() {
-        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> false);
+        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> null);
 
         Map<Block, Integer> bottomCounts = new HashMap<>();
         Map<Block, Integer> midCounts = new HashMap<>();
@@ -100,7 +100,7 @@ class AxisTransitionsTest {
         for (boolean netherOpen : new boolean[]{false, true}) {
             for (boolean overworldOpen : new boolean[]{false, true}) {
                 boolean bothOpen = netherOpen && overworldOpen;
-                AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> bothOpen);
+                AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> bothOpen ? new AxisTransitions.VentMouths(-275, -60) : null);
 
                 int levelsWithAir = 0;
                 int total = AxisBands.LOWER_TRANSITION_MAX_Y - AxisBands.LOWER_TRANSITION_MIN_Y + 1;
@@ -137,36 +137,8 @@ class AxisTransitionsTest {
     }
 
     @Test
-    void sourceEndpointOpennessChecksRespectAirSolidAndLava() {
-        // Synthetic Nether snapshots (native sections 0..7 -> native Y 0..127).
-        SourceColumnSnapshot solidNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8, Blocks.NETHERRACK.defaultBlockState(), null, 0, 0);
-        assertFalse(AxisTransitions.isNetherEndpointOpen(solidNether, 4, 4), "Solid Nether roof must be closed");
-
-        SourceColumnSnapshot openNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8, Blocks.NETHERRACK.defaultBlockState(),
-                Blocks.AIR.defaultBlockState(), 124, 127);
-        assertTrue(AxisTransitions.isNetherEndpointOpen(openNether, 4, 4), "Continuous dry opening at Nether roof (127 downward) must be open");
-
-        // Lava immediately below a continuous Nether opening must reject endpoint.
-        SourceColumnSnapshot lavaNether = syntheticSnapshotWithLava(AxisBands.Band.NETHER, 0, 8,
-                Blocks.NETHERRACK.defaultBlockState(), 125, 127, 124);
-        assertFalse(AxisTransitions.isNetherEndpointOpen(lavaNether, 4, 4), "Lava adjacent to Nether opening must close endpoint");
-
-        // Synthetic Overworld snapshots (native sections -4..19 -> native Y -64..319).
-        SourceColumnSnapshot solidOw = syntheticSnapshot(AxisBands.Band.OVERWORLD, -4, 24, Blocks.DEEPSLATE.defaultBlockState(), null, 0, 0);
-        assertFalse(AxisTransitions.isOverworldEndpointOpen(solidOw, 4, 4), "Solid Overworld floor must be closed");
-
-        SourceColumnSnapshot openOw = syntheticSnapshot(AxisBands.Band.OVERWORLD, -4, 24, Blocks.DEEPSLATE.defaultBlockState(),
-                Blocks.AIR.defaultBlockState(), -64, -60);
-        assertTrue(AxisTransitions.isOverworldEndpointOpen(openOw, 4, 4), "Continuous dry opening at Overworld floor (-64 upward) must be open");
-
-        SourceColumnSnapshot lavaOw = syntheticSnapshotWithLava(AxisBands.Band.OVERWORLD, -4, 24,
-                Blocks.DEEPSLATE.defaultBlockState(), -64, -62, -61);
-        assertFalse(AxisTransitions.isOverworldEndpointOpen(lavaOw, 4, 4), "Lava adjacent to Overworld opening must close endpoint");
-    }
-
-    @Test
     void upperTransitionIsletsAreSparseIncreaseTowardEndAndStayClearOfDragonArena() {
-        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> false);
+        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> null);
 
         // 1. Dragon arena exclusion cylinder (r < 128) must be 100% air.
         for (int z = -128; z <= 128; z += 4) {
@@ -239,58 +211,26 @@ class AxisTransitionsTest {
 
 
     @Test
-    void s1_ventProbeRejectsAirBehindSolidRockAndUnopenedSeamBedrock() {
-        // S1: Air pocket behind solid rock at Overworld floor (-64..-60 solid, -53..-49 air) MUST be closed.
-        SourceColumnSnapshot pluggedOw = syntheticSnapshot(AxisBands.Band.OVERWORLD, -4, 24,
-                Blocks.DEEPSLATE.defaultBlockState(), Blocks.AIR.defaultBlockState(), -53, -49);
-        assertFalse(AxisTransitions.isOverworldEndpointOpen(pluggedOw, 4, 4),
-                "S1: Air pocket behind solid Overworld rock must NOT open a vent");
-
-        // S1: Air pocket behind solid rock at Nether roof (127..123 solid, 116..119 air) MUST be closed.
-        SourceColumnSnapshot pluggedNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8,
-                Blocks.NETHERRACK.defaultBlockState(), Blocks.AIR.defaultBlockState(), 116, 119);
-        assertFalse(AxisTransitions.isNetherEndpointOpen(pluggedNether, 4, 4),
-                "S1: Air pocket behind solid Nether roof must NOT open a vent");
-
-        // S1: Bedrock at seam (-64 or 127) becomes solid deepslate/netherrack after approved substitution -> closed.
-        SourceColumnSnapshot bedrockCapOw = syntheticSnapshotWithLayer(AxisBands.Band.OVERWORLD, -4, 24,
-                Blocks.AIR.defaultBlockState(), Blocks.BEDROCK.defaultBlockState(), -64);
-        assertFalse(AxisTransitions.isOverworldEndpointOpen(bedrockCapOw, 4, 4),
-                "S1: Bedrock at -64 becomes solid deepslate after substitution and must close endpoint");
-
-        SourceColumnSnapshot bedrockCapNether = syntheticSnapshotWithLayer(AxisBands.Band.NETHER, 0, 8,
-                Blocks.AIR.defaultBlockState(), Blocks.BEDROCK.defaultBlockState(), 127);
-        assertFalse(AxisTransitions.isNetherEndpointOpen(bedrockCapNether, 4, 4),
-                "S1: Bedrock at 127 becomes solid netherrack/basalt after substitution and must close endpoint");
-
-        // S1: Multi-block mouth check — all 5 offsets of the mouth must be open; plugging a single side block closes it.
-        SourceColumnSnapshot fullAirOw = syntheticSnapshot(AxisBands.Band.OVERWORLD, -4, 24,
-                Blocks.AIR.defaultBlockState(), null, 0, 0);
-        assertTrue(AxisTransitions.isOverworldMouthOpen((cx, cz) -> fullAirOw, 4, 4),
-                "S1: Fully open 5-block Overworld mouth must pass");
-        SourceColumnSnapshot partialPlugOw = syntheticSnapshot(AxisBands.Band.OVERWORLD, -4, 24,
-                Blocks.AIR.defaultBlockState(), Blocks.DEEPSLATE.defaultBlockState(), -64, -63);
-        // syntheticSnapshot puts plug at (4, y, 4); testing mouth centered at (3, 4) puts (4, 4) at mouth offset (+1, 0)!
-        assertFalse(AxisTransitions.isOverworldMouthOpen((cx, cz) -> partialPlugOw, 3, 4),
-                "S1: Plugging a single offset of the multi-block Overworld mouth must reject the vent");
-
-        SourceColumnSnapshot openFloorNether = syntheticSnapshotWithFloor(AxisBands.Band.NETHER, 0, 8,
-                Blocks.NETHERRACK.defaultBlockState(), 124);
-        assertTrue(AxisTransitions.isNetherMouthOpen((cx, cz) -> openFloorNether, 4, 4),
-                "S1+N2: Open 5-block Nether mouth above a real solid floor (nativeY=124) must pass");
-        SourceColumnSnapshot floorlessNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8,
-                Blocks.AIR.defaultBlockState(), null, 0, 0);
-        assertFalse(AxisTransitions.isNetherMouthOpen((cx, cz) -> floorlessNether, 4, 4),
-                "N2: Floorless Nether drop with no solid vine anchor within cubeY=-18 must be rejected");
-        SourceColumnSnapshot partialPlugNether = syntheticSnapshot(AxisBands.Band.NETHER, 0, 8,
-                Blocks.AIR.defaultBlockState(), Blocks.NETHERRACK.defaultBlockState(), 126, 127);
-        assertFalse(AxisTransitions.isNetherMouthOpen((cx, cz) -> partialPlugNether, 3, 4),
-                "S1: Plugging a single offset of the multi-block Nether mouth must reject the vent");
+    void sourceMouthRequiresWalkableDryAirBeyondTheCap() {
+        for (boolean nether : new boolean[]{true, false}) {
+            var band = nether ? AxisBands.Band.NETHER : AxisBands.Band.OVERWORLD;
+            int floor = nether ? 82 : -43;
+            var rock = nether ? Blocks.NETHERRACK : Blocks.DEEPSLATE;
+            var snap = syntheticSnapshotWithFloor(band, nether ? 0 : -4, 8, rock.defaultBlockState(), floor);
+            int roof = nether ? 100 : -60;
+            for (int y = roof; y <= (nether ? 127 : -60); y++) {
+                snap.sectionForNativeY(y >> 4).states().set(4, y & 15, 4, rock.defaultBlockState());
+            }
+            assertEquals(floor + 1, AxisTransitions.findMouth((cx, cz) -> snap, 4, 4, nether));
+            int boreY = nether ? 105 : -55;
+            snap.sectionForNativeY(boreY >> 4).states().set(5, boreY & 15, 4, Blocks.LAVA.defaultBlockState());
+            assertEquals(Integer.MIN_VALUE, AxisTransitions.findMouth((cx, cz) -> snap, 4, 4, nether));
+        }
     }
 
     @Test
     void s4_openVentHasOffsetLandingsAndMaxUninterruptedDropAtMost23Blocks() {
-        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> true);
+        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> new AxisTransitions.VentMouths(-275, -60));
         BlockPos anchor = AxisTransitions.ventCandidateForCell(SEED, 0, 0);
         int vx = anchor.getX();
         int vz = anchor.getZ();
@@ -350,7 +290,7 @@ class AxisTransitionsTest {
 
     @Test
     void s5_lavaPocketsHaveSolidShellAcrossCubeBorders() {
-        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> false);
+        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> null);
         int[][] dirs = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
         // Specifically check Sol's reproducer (22, -159, 20) and a broad multi-cube volume crossing cube borders.
         int lavaChecked = 0;
@@ -378,7 +318,7 @@ class AxisTransitionsTest {
 
     @Test
     void s6_upperTransitionIsletCoverageRampsTo3To5PercentNearTopAndHitsY606To607() {
-        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> false);
+        AxisTransitions transitions = new AxisTransitions(SEED, (x, z) -> null);
         int totalCols = 0;
         int covBand336 = 0;
         int covBand432 = 0;
@@ -452,14 +392,9 @@ class AxisTransitionsTest {
         int floorNativeY = floorWorldY - AxisBands.NETHER_OFFSET; // -276 -> 124, -284 -> 116
         SourceColumnSnapshot openNetherSnap = syntheticSnapshotWithFloor(
                 AxisBands.Band.NETHER, 0, 8, Blocks.NETHERRACK.defaultBlockState(), floorNativeY);
-        SourceColumnSnapshot openOwSnap = syntheticSnapshot(
-                AxisBands.Band.OVERWORLD, -4, 24, Blocks.AIR.defaultBlockState(), null, 0, 0);
-
-        AxisTransitions openTransitions = new AxisTransitions(
-                SEED,
-                (wx, wz) -> AxisTransitions.isOverworldMouthOpen((cx, cz) -> openOwSnap, wx, wz)
-                        && AxisTransitions.isNetherMouthOpen((cx, cz) -> openNetherSnap, wx, wz));
-        AxisTransitions closedTransitions = new AxisTransitions(SEED, (x, z) -> false);
+        AxisTransitions openTransitions = new AxisTransitions(SEED,
+                (wx, wz) -> new AxisTransitions.VentMouths(floorWorldY + 1, -64));
+        AxisTransitions closedTransitions = new AxisTransitions(SEED, (x, z) -> null);
 
         BlockPos anchor = AxisTransitions.ventCandidateForCell(SEED, 0, 0);
         int vx = anchor.getX();
@@ -470,7 +405,7 @@ class AxisTransitionsTest {
         int radius = AxisTransitions.MAX_VENT_EXTENT;
 
         // Generate the actual top Nether seam sections (cubeY = -18) around the vent and run the exact
-        // same decorateOpenVentNetherMouth hook that AxisGenerator.generateFromSource invokes.
+        // same decorateVentMouth hook that AxisGenerator.generateFromSource invokes.
         java.util.Map<Long, LevelChunkSection> netherSeamSections = new java.util.HashMap<>();
         int minCx = Math.floorDiv(vx - radius, 16);
         int maxCx = Math.floorDiv(vx + radius, 16);
@@ -481,12 +416,12 @@ class AxisTransitionsTest {
         for (int cz = minCz; cz <= maxCz; cz++) {
             for (int cx = minCx; cx <= maxCx; cx++) {
                 LevelChunkSection openSec = copyStatesOnlySection(openNetherSnap.sectionForNativeY(topNetherNativeSec));
-                openTransitions.decorateOpenVentNetherMouth(openSec, cx, AxisBands.NETHER_MAX_CUBE_Y, cz);
+                openTransitions.decorateVentMouth(openSec, AxisBands.Band.NETHER, cx, AxisBands.NETHER_MAX_CUBE_Y, cz);
                 netherSeamSections.put((((long) cx) << 32) ^ (cz & 0xFFFF_FFFFL), openSec);
 
                 // Closed vent must never mutate a Nether seam section.
                 LevelChunkSection closedSec = copyStatesOnlySection(openNetherSnap.sectionForNativeY(topNetherNativeSec));
-                closedTransitions.decorateOpenVentNetherMouth(closedSec, cx, AxisBands.NETHER_MAX_CUBE_Y, cz);
+                closedTransitions.decorateVentMouth(closedSec, AxisBands.Band.NETHER, cx, AxisBands.NETHER_MAX_CUBE_Y, cz);
                 for (int ly = 0; ly < 16; ly++) {
                     for (int lz = 0; lz < 16; lz++) {
                         for (int lx = 0; lx < 16; lx++) {
@@ -512,7 +447,8 @@ class AxisTransitionsTest {
                 return openTransitions.sampleLowerBlock(x, y, z);
             }
             if (y >= AxisBands.OVERWORLD_MIN_Y && y <= AxisBands.OVERWORLD_MIN_Y + 3) {
-                return Blocks.AIR.defaultBlockState();
+                return x == vx + 1 && z == vz && y == -64 ? Blocks.TWISTING_VINES.defaultBlockState()
+                        : Blocks.AIR.defaultBlockState();
             }
             return Blocks.NETHERRACK.defaultBlockState();
         };
@@ -550,7 +486,6 @@ class AxisTransitionsTest {
 
                     // 2. Plant body must have vine directly above; tip must be MAX_AGE with air above.
                     if (state.is(Blocks.TWISTING_VINES_PLANT)) {
-                        assertTrue(y < maxY, "N2: TWISTING_VINES_PLANT at top seam must be a head tip");
                         BlockState above = world.get(x, y + 1, z);
                         assertTrue(isTwistingVine(above),
                                 "N2: TWISTING_VINES_PLANT at " + pos + " must have vine above, got " + above);
@@ -736,74 +671,4 @@ class AxisTransitionsTest {
                 new short[count][0], Map.of(), Map.of(), null, null);
     }
 
-    private static SourceColumnSnapshot syntheticSnapshotWithLayer(
-            AxisBands.Band band, int minSecY, int count, BlockState fill, BlockState layerBlock, int targetY) {
-        SourceColumnSnapshot.SectionCopy[] secs = new SourceColumnSnapshot.SectionCopy[count];
-        for (int i = 0; i < count; i++) {
-            PalettedContainer<BlockState> states = new PalettedContainer<>(
-                    Block.BLOCK_STATE_REGISTRY, fill, PalettedContainer.Strategy.SECTION_STATES);
-            int secBaseY = (minSecY + i) << 4;
-            if (targetY >= secBaseY && targetY < secBaseY + 16) {
-                int ly = targetY - secBaseY;
-                for (int lz = 0; lz < 16; lz++) {
-                    for (int lx = 0; lx < 16; lx++) {
-                        states.set(lx, ly, lz, layerBlock);
-                    }
-                }
-            }
-            secs[i] = new SourceColumnSnapshot.SectionCopy(states, null);
-        }
-        return new SourceColumnSnapshot(
-                band, 0, 0, minSecY, secs,
-                List.of(), List.of(), List.of(), List.of(),
-                new short[count][0], Map.of(), Map.of(), null, null);
-    }
-
-    private static SourceColumnSnapshot syntheticSnapshot(
-            AxisBands.Band band, int minSecY, int count,
-            BlockState fill, BlockState pocket, int pocketMinY, int pocketMaxY) {
-        SourceColumnSnapshot.SectionCopy[] secs = new SourceColumnSnapshot.SectionCopy[count];
-        for (int i = 0; i < count; i++) {
-            PalettedContainer<BlockState> states = new PalettedContainer<>(
-                    Block.BLOCK_STATE_REGISTRY, fill, PalettedContainer.Strategy.SECTION_STATES);
-            int secBaseY = (minSecY + i) << 4;
-            if (pocket != null) {
-                for (int ly = 0; ly < 16; ly++) {
-                    int wy = secBaseY + ly;
-                    if (wy >= pocketMinY && wy <= pocketMaxY) {
-                        states.set(4, ly, 4, pocket);
-                    }
-                }
-            }
-            secs[i] = new SourceColumnSnapshot.SectionCopy(states, null);
-        }
-        return new SourceColumnSnapshot(
-                band, 0, 0, minSecY, secs,
-                List.of(), List.of(), List.of(), List.of(),
-                new short[count][0], Map.of(), Map.of(), null, null);
-    }
-
-    private static SourceColumnSnapshot syntheticSnapshotWithLava(
-            AxisBands.Band band, int minSecY, int count,
-            BlockState fill, int airMinY, int airMaxY, int lavaY) {
-        SourceColumnSnapshot.SectionCopy[] secs = new SourceColumnSnapshot.SectionCopy[count];
-        for (int i = 0; i < count; i++) {
-            PalettedContainer<BlockState> states = new PalettedContainer<>(
-                    Block.BLOCK_STATE_REGISTRY, fill, PalettedContainer.Strategy.SECTION_STATES);
-            int secBaseY = (minSecY + i) << 4;
-            for (int ly = 0; ly < 16; ly++) {
-                int wy = secBaseY + ly;
-                if (wy >= airMinY && wy <= airMaxY) {
-                    states.set(4, ly, 4, Blocks.AIR.defaultBlockState());
-                } else if (wy == lavaY) {
-                    states.set(4, ly, 4, Blocks.LAVA.defaultBlockState());
-                }
-            }
-            secs[i] = new SourceColumnSnapshot.SectionCopy(states, null);
-        }
-        return new SourceColumnSnapshot(
-                band, 0, 0, minSecY, secs,
-                List.of(), List.of(), List.of(), List.of(),
-                new short[count][0], Map.of(), Map.of(), null, null);
-    }
 }
