@@ -405,7 +405,7 @@ public abstract class CubeWorld {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
         if (cube == null) return null;
         BlockEntity entity = cube.blockEntities.get(pos);
-        if (entity != null && entity.isRemoved()) { cube.blockEntities.remove(pos); entity = null; }
+        if (entity != null && entity.isRemoved()) { cube.blockEntities.remove(pos); blockEntityRemoved(entity); entity = null; }
         if (entity == null && create) {
             BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
             if (state.hasBlockEntity()) {
@@ -436,7 +436,7 @@ public abstract class CubeWorld {
         entity.setLevel(level);
         entity.clearRemoved();
         BlockEntity previous = cube.blockEntities.put(pos.immutable(), entity);
-        if (previous != null && previous != entity) { previous.setRemoved(); Platform.INSTANCE.removedBlockEntity(previous); }
+        if (previous != null && previous != entity) { previous.setRemoved(); Platform.INSTANCE.removedBlockEntity(previous); blockEntityRemoved(previous); }
         cube.markModified();
         blockEntityStored(entity);
         return true;
@@ -445,11 +445,14 @@ public abstract class CubeWorld {
     /** A block entity was stored in a cube, as LevelChunk.setBlockEntity stores one; also when it replaced another. */
     protected void blockEntityStored(BlockEntity entity) {}
 
+    /** A block entity left its cube: unloaded with the cube, removed from its block, or replaced by another. */
+    protected void blockEntityRemoved(BlockEntity entity) {}
+
     public void removeBlockEntity(BlockPos pos) {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
         if (cube != null) {
             BlockEntity removed = cube.blockEntities.remove(pos);
-            if (removed != null) { removed.setRemoved(); Platform.INSTANCE.removedBlockEntity(removed); cube.markModified(); }
+            if (removed != null) { removed.setRemoved(); Platform.INSTANCE.removedBlockEntity(removed); blockEntityRemoved(removed); cube.markModified(); }
         }
         CubeTicker ticker = tickers.remove(pos);
         if (ticker != null) ticker.retired = true;
@@ -494,6 +497,7 @@ public abstract class CubeWorld {
             if (ticker != null) ticker.retired = true;
             Platform.INSTANCE.onChunkUnloaded(entity);
             entity.setRemoved();
+            blockEntityRemoved(entity);
         }
     }
 

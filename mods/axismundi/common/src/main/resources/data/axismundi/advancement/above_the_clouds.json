@@ -1,0 +1,31 @@
+{
+  "parent": "axismundi:root",
+  "display": {
+    "icon": { "id": "minecraft:feather" },
+    "title": { "translate": "advancement.axismundi.above_the_clouds.title" },
+    "description": { "translate": "advancement.axismundi.above_the_clouds.description" },
+    "frame": "task",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "above_the_clouds": {
+      "trigger": "minecraft:location",
+      "conditions": {
+        "player": [
+          {
+            "condition": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "location": {
+                "dimension": "axismundi:world",
+                "position": { "y": { "min": 320 } }
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

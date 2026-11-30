@@ -18,7 +18,8 @@
     "FogRendererHooksMixin",
     "LevelRendererStagesMixin",
     "MinecraftHooksMixin",
-    "SpriteContentsAccess"
+    "SpriteContentsAccess",
+    "CubicParticleViewMixin"
   ],
   "injectors": {
     "defaultRequire": 1

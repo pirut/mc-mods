@@ -61,6 +61,9 @@ public final class FarLod {
     @Nullable private static Program merge, surface, smooth, deepen, sun;
     /** The water depth pass under way, which {@link #offset} sets the next column's place on. */
     @Nullable private static Program drawing;
+    private static final float[] deepenViewBounds = new float[4];
+    private static boolean deepenClipping;
+    private static int deepenClipWas;
     private static boolean failed;
     private static int drawnFrom, gameDepth, waterFrom, waterDepth, previousActive;
     private static final State saved = new State();
@@ -504,7 +507,7 @@ public final class FarLod {
      * ring around the blocks' lighter disk.) The caller draws the water, setting {@link #offset}
      * per column, then calls {@link #endDeepen}.
      */
-    static boolean beginDeepen(Matrix4fc modelView) {
+    static boolean beginDeepen(Matrix4fc modelView, @Nullable io.github.pirut.chunks3.VerticalView heights, double cameraY) {
         if (!programs()) return false;
         saved.save();
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, restoreFramebuffer);
@@ -527,6 +530,10 @@ public final class FarLod {
         GL20C.glUniform1f(GL20C.glGetUniformLocation(deepen.id, "earth_GameSteps"), steps);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(deepen.id, "earth_GameNear"), vanilla.m32() / (vanilla.m22() - 1.0F));
         GL20C.glUniform2f(GL20C.glGetUniformLocation(deepen.id, "earth_NearFar"), NEAR, FarRenderer.depthFar());
+        float[] v = ViewHeights.relative(heights, cameraY, deepenViewBounds);
+        GL20C.glUniform4f(GL20C.glGetUniformLocation(deepen.id, "earth_VerticalView"), v[0], v[1], v[2], v[3]);
+        deepenClipping = heights != null;
+        if (deepenClipping) deepenClipWas = ViewHeights.clip(true);
         return true;
     }
 
@@ -536,6 +543,10 @@ public final class FarLod {
     }
 
     static void endDeepen() {
+        if (deepenClipping) {
+            ViewHeights.restoreClip(deepenClipWas);
+            deepenClipping = false;
+        }
         unbind(SCRATCH_UNIT);
         unbind(VANILLA_UNIT);
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
@@ -590,7 +601,7 @@ public final class FarLod {
      * water once more (setting {@link #offset} per column) into it where far terrain shows it, so
      * the pack finds the water's surface in front of what lies behind it.
      */
-    static void endWater(Matrix4fc modelView, Runnable water) {
+    static void endWater(Matrix4fc modelView, @Nullable io.github.pirut.chunks3.VerticalView heights, double cameraY, Runnable water) {
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, waterFrom);
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, waterDepth, 0);
         saved.save();
@@ -614,8 +625,14 @@ public final class FarLod {
         }
         GL20C.glUniform1f(GL20C.glGetUniformLocation(surface.id, "earth_GameSteps"), waterSteps);
         GL20C.glUniform2f(GL20C.glGetUniformLocation(surface.id, "earth_NearFar"), NEAR, FarRenderer.depthFar());
+        float[] v = ViewHeights.relative(heights, cameraY, deepenViewBounds);
+        GL20C.glUniform4f(GL20C.glGetUniformLocation(surface.id, "earth_VerticalView"), v[0], v[1], v[2], v[3]);
+        int clipWas = heights != null ? ViewHeights.clip(true) : 0;
         long timer = FarGpuTimers.begin("water depth restore");
-        try { water.run(); } finally { FarGpuTimers.end(timer); }
+        try { water.run(); } finally {
+            FarGpuTimers.end(timer);
+            if (heights != null) ViewHeights.restoreClip(clipWas);
+        }
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
 
         unbind(SCRATCH_UNIT);

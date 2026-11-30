@@ -275,8 +275,11 @@ final class FarShaders {
             uniform ivec3 earth_CameraBlock;
             uniform vec3 earth_CameraFraction;
             uniform int earth_FogShape;
+            // The heights shown, from the camera (see VerticalView): hidden below x, shown from y to z, hidden above w.
+            uniform vec4 earth_VerticalView;
 
             out vec2 earth_tile;
+            out float earth_worldY;
             out float earth_distance;
             out float earth_edge;
             flat out uint earth_face;
@@ -392,6 +395,11 @@ final class FarShaders {
                     else local.zy += grow;
                 }
                 vec3 position = origin + local;
+                // Heights the vertical view hides are cut away by clip planes, under a pack too; pass uncurved height
+                // relative to the camera so the fragment shader evaluates the smooth fade and dither per fragment.
+                gl_ClipDistance[0] = position.y - earth_VerticalView.x;
+                gl_ClipDistance[1] = earth_VerticalView.w - position.y;
+                earth_worldY = position.y;
             #ifdef EARTH_CURVATURE
                 // Past the flat ground round the camera, the drop grows with the square of the distance (see EarthView).
                 float curveRadius = max(0.0, length(position.xz) - earth_Flat);
@@ -581,6 +589,26 @@ final class FarShaders {
                 return vec2(float(earth_light >> 4), float(earth_light & 15u));
             }
 
+            #ifndef EARTH_VERTICAL_VIEW
+            #define EARTH_VERTICAL_VIEW
+            uniform vec4 earth_VerticalView;
+            in float earth_worldY;
+
+            // Evaluates the active vertical view per fragment: returns 1.0 with no work inside the fully shown
+            // window, discards outside the cutoff, and smoothly dissolves coverage via IGN dither across the fade band.
+            float earth_verticalFade() {
+                float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
+                float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
+                float seen = min(below, above);
+                if (seen >= 1.0) return 1.0;
+                if (seen <= 0.0) discard;
+                float fade = seen * seen * (3.0 - 2.0 * seen);
+                float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                if (dither >= fade) discard;
+                return fade;
+            }
+            #endif
+
             #ifdef EARTH_FADE
             in vec2 earth_band;
             flat in float earth_arrived;
@@ -758,6 +786,8 @@ final class FarShaders {
                 // From high up, the air between the camera and the ground far below hazes it.
                 fog = max(fog, earth_Atmosphere * (1.0 - exp(-length(earth_position) / 18000.0)) * 0.65);
             #endif
+                float viewFade = earth_verticalFade();
+                if (viewFade < 1.0) fog = max(fog, 1.0 - viewFade);
                 if (fog > 0.0) colour.rgb = mix(colour.rgb, earth_FogColor.rgb, fog * earth_FogColor.a);
                 earth_fragColor = vec4(colour.rgb, 1.0);
             }
@@ -889,6 +919,7 @@ final class FarShaders {
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
+                earth_verticalFade();
                 vec2 levels = earth_levels();
                 vec3 tint = earth_tint;
             #ifdef EARTH_OWN_DEPTH
@@ -918,6 +949,7 @@ final class FarShaders {
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
+                earth_verticalFade();
                 colour.rgb *= earth_tint * earth_shade();
                 colour *= texture(earth_Lightmap, clamp(earth_levels() / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
                 earth_fragColor = vec4(colour.rgb, 1.0);
@@ -1103,6 +1135,7 @@ final class FarShaders {
             #ifdef EARTH_FADE
                 earth_fade();
             #endif
+                earth_verticalFade();
             #ifdef EARTH_GROUND
                 earth_ground();
             #endif
@@ -1327,7 +1360,7 @@ final class FarShaders {
                 + "\nvoid main() {\n    earth_main();\n    earth_terrainInit();\n    earth_terrainAssign();\n    earth_terrainMain();\n}\n";
     }
 
-    /** Far terrain's fade and stand-in ground discard ahead of a pack's solid terrain fragment shader. */
+    /** Far terrain's fade, vertical-view fade/clip, and stand-in ground discard ahead of a pack's solid terrain fragment shader. */
     private static final String TERRAIN_BEFORE = """
             #ifdef EARTH_GROUND
             uniform sampler2D earth_Blocks;
@@ -1349,10 +1382,30 @@ final class FarShaders {
                 if (EARTH_FADE == 1 ? dither < coarse : dither >= coarse) discard;
             }
             #endif
+            #ifndef EARTH_VERTICAL_VIEW
+            #define EARTH_VERTICAL_VIEW
+            uniform vec4 earth_VerticalView;
+            in float earth_worldY;
+
+            // Evaluates the active vertical view per fragment: returns 1.0 with no work inside the fully shown
+            // window, discards outside the cutoff, and smoothly dissolves coverage via IGN dither across the fade band.
+            float earth_verticalFade() {
+                float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
+                float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
+                float seen = min(below, above);
+                if (seen >= 1.0) return 1.0;
+                if (seen <= 0.0) discard;
+                float fade = seen * seen * (3.0 - 2.0 * seen);
+                float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                if (dither >= fade) discard;
+                return fade;
+            }
+            #endif
             void earth_terrainBefore() {
             #ifdef EARTH_FADE
                 earth_fade();
             #endif
+                earth_verticalFade();
             #ifdef EARTH_GROUND
                 earth_ground();
             #endif
@@ -1387,6 +1440,7 @@ final class FarShaders {
             #ifdef EARTH_FADE
                 earth_fade();
             #endif
+                earth_verticalFade();
                 if (texelFetch(earth_GameDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) discard;
                 if (length(earth_position.xz) < earth_NearReach) discard;
                 earth_faceDepth = gl_FragCoord.z;
@@ -1407,6 +1461,7 @@ final class FarShaders {
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
+                earth_verticalFade();
                 vec2 levels = earth_levels();
                 vec3 tint = earth_tint;
                 vec2 lost = earth_sunShadow();

@@ -1,10 +1,22 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.4
 
 The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Create fixes), from build 74. Nothing
 here changes how a world made with 0.1.0-beta.3 is saved, and client and server still speak `cubic-3`.
 
+- **Vertical view.** Opt-in per-dimension vertical view window for stacked or layered worlds. Dimensions that do not set
+  one behave as before with no overhead.
+  - `VerticalView` and `VerticalView.Policy`, configured on a `CubicDimension` via `verticalView(Policy)`: describes the
+    visible world-Y window and fade margins for near cubes and far terrain as a function of camera height.
+  - Near and far terrain clip hidden heights and smoothly dissolve fragments across the fade zone (fog + screen-space
+    dither for opaque/cutout terrain, smooth alpha fade for translucent terrain and water), evaluated per fragment.
+  - Far water tracks and culls by its own water-mesh Y bounds across colour and depth passes and clips straddling water
+    to the active vertical view.
+  - Cave occlusion culling treats cubes outside the fully shown vertical window as open so hidden rock never occludes
+    visible cubes behind it.
+  - Entities, block entities (using render bounding boxes so tall visuals like beacon beams remain visible when overlapping
+    the window), and particles are render-culled against the active vertical view without affecting simulation.
 - **Arriving somewhere.** `CubicEvents.arriveWhenReady` lands a player once the cubes about the spot are in and the
   structures there are known, so the first lookups there answer right; the cubes stay loaded while the arrival waits,
   it never lands in a cube not yet loaded (which only looks like air), and it gives up with a message after about six

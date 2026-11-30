@@ -7,6 +7,9 @@
     "MarkAndNotifyMixin",
     "TicketOwnerAccess"
   ],
+  "client": [
+    "CubicParticleViewMixin"
+  ],
   "injectors": {
     "defaultRequire": 1
   }

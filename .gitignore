@@ -3,6 +3,7 @@ build/
 run/
 run-server/
 run-floatcheck/
+run-playtest/
 runs/
 out/
 .idea/
@@ -10,4 +11,3 @@ out/
 .vscode/
 .DS_Store
 logs/
-run-playtest/

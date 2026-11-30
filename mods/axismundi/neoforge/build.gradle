@@ -1,0 +1,83 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+evaluationDependsOn(':chunks3:neoforge')
+def chunks3Project = project(':chunks3:neoforge')
+
+dependencies {
+    compileOnly("maven.modrinth:iris:${chunks3Project.iris_neoforge_version}") { transitive = false }
+    implementation chunks3Project
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}
+
+neoForge {
+    mods {
+        chunks3 { sourceSet chunks3Project.sourceSets.main }
+    }
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+        loadedMods = [mods."${mod_id}", mods.chunks3]
+    }
+}
+
+tasks.named('test', Test) {
+    maxHeapSize = '2G'
+    testLogging {
+        exceptionFormat = 'full'
+        showCauses = true
+        showStackTraces = true
+    }
+    onOutput { descriptor, event ->
+        if (event.message.contains('[AxisStream') || event.message.contains('[AxisCore') || event.message.contains('/ERROR]')) {
+            logger.lifecycle(event.message.trim())
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only client play-test (see src/playtest/README.md and .github/workflows/axismundi-client-playtest.yml).
+// The harness is its own mod (axismundiplaytest) in its own source set. It is never part of the release jar
+// (`jar` packages sourceSets.main only), is loaded only by the playtestClient run, and does nothing unless the
+// CI supervisor sets AXIS_PLAYTEST_OUT on a GitHub Actions runner. Never run it on a workstation.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    playtest {
+        java.srcDir "../common/src/playtest/java"
+        compileClasspath += sourceSets.main.output + chunks3Project.sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output + chunks3Project.sourceSets.main.output
+    }
+}
+configurations {
+    playtestImplementation.extendsFrom implementation
+    playtestCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.playtest)
+    mods {
+        axismundiplaytest { sourceSet sourceSets.playtest }
+    }
+    runs {
+        // The normal dev client never loads the harness.
+        client {
+            loadedMods = [mods."${mod_id}", mods.chunks3]
+        }
+        playtestClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.chunks3, mods.axismundiplaytest]
+            gameDirectory = project.file('run-playtest')
+            jvmArguments.addAll(providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ').toList())
+            boolean softwareShaders = System.getenv('AXIS_PLAYTEST_VARIANT') == 'shader'
+            programArguments.addAll('--width', softwareShaders ? '854' : '1280', '--height', softwareShaders ? '480' : '720')
+        }
+    }
+}
+
+sourceSets.playtest.java.srcDir '../packtest/java'
+tasks.register('packTestJar', Jar) {
+    from sourceSets.playtest.output
+    archiveClassifier = 'pack-test'
+    destinationDirectory = layout.buildDirectory.dir('pack-test')
+}

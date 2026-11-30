@@ -1,0 +1,896 @@
+package io.github.pirut.axismundi.gen;
+
+import io.github.pirut.axismundi.AxisBands;
+import io.github.pirut.axismundi.AxisWorlds;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.BiFunction;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.GrowingPlantHeadBlock;
+import net.minecraft.world.level.block.RotatedPillarBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
+
+/**
+ * Procedural blended transitions for Axis Mundi (S15 + N11, design §1.4):
+ * <ul>
+ *   <li><b>Lower Transition ({@code Y -272..-65}, cubes {@code -17..-5}):</b> blends upward from
+ *       netherrack and blackstone through basalt, magma, and enclosed lava pockets (with a full
+ *       6-neighbor solid shell across cube borders) into tuff and deepslate using a vertical blend
+ *       factor plus deterministic seeded 3D noise so there is no flat shelf at either seam. Sparse
+ *       stepped natural vents (with offset landings capping uninterrupted drops at {@code <= 23}
+ *       blocks) open strictly when BOTH source mouths are already continuously open and dry after
+ *       the approved seam substitutions; blocked candidates remain mineable approaches.</li>
+ *   <li><b>Upper Transition ({@code Y 320..639}, cubes {@code 20..39}):</b> sparse floating
+ *       end-stone and obsidian-flecked islets strictly within {@code 336..607} and outside
+ *       {@code r < 128} of {@code (0, 0)}, ramping from sparse near {@code Y = 336} to ~3-5%
+ *       projected coverage near {@code Y = 600..607} with larger islets toward the top.</li>
+ * </ul>
+ *
+ * <p>Zero unbreakable blocks are ever placed in either band, and source sections are edited only along verified vent vines.
+ */
+public final class AxisTransitions {
+    /** Horizontal cell size for deterministic candidate vent sites (multiple of 16). */
+    public static final int VENT_CELL_SIZE = 64;
+    /** Margin inside each vent cell so a stepped vent shaft never crosses a cell boundary. */
+    public static final int VENT_CELL_MARGIN = 12;
+    /** Maximum horizontal reach (stepped landings + radius + rim) of a vent from its anchor. */
+    public static final int MAX_VENT_EXTENT = 9;
+
+    /** The vine and its four exposed faces, checked for fluid and a walkable landing. */
+    private static final int[][] VENT_MOUTH_OFFSETS = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    /** Vertical height between stepped vent landings (16 + 3 landing headroom = 19 <= 23 safe fall). */
+    public static final int VENT_TIER_HEIGHT = 16;
+    /** Vertical headroom of each horizontal offset landing connecting adjacent chimneys. */
+    public static final int VENT_LANDING_HEIGHT = 3;
+    /** Horizontal step between consecutive vent chimney centers (strictly non-overlapping crosses). */
+    public static final int VENT_STEP_OFFSET = 3;
+    private static final double VENT_CHIMNEY_R2 = 1.32;
+    private static final int[][] VENT_TIER_CYCLE = {
+        {0, 0},
+        {VENT_STEP_OFFSET, 0},
+        {VENT_STEP_OFFSET, VENT_STEP_OFFSET},
+        {0, VENT_STEP_OFFSET}
+    };
+    private static final int VENT_TIER_COUNT =
+            ((AxisBands.LOWER_TRANSITION_MAX_Y - AxisBands.LOWER_TRANSITION_MIN_Y) / VENT_TIER_HEIGHT) + 1;
+
+    /** Horizontal cell size for upper-transition floating islets (multiple of 16). */
+    public static final int ISLET_CELL_SIZE = 64;
+    /** Clear cylindrical radius around (0, 0) for the dragon arena approach. */
+    public static final int ISLET_EXCLUSION_RADIUS = 128;
+    /** Strict vertical placement bounds for upper-transition islets (well below 640, above 320). */
+    public static final int ISLET_MIN_Y = 336;
+    public static final int ISLET_MAX_Y = 607;
+
+    /** Six vertical strata across {@code 336..607} with monotonically increasing probability & radii. */
+    static final int[] ISLET_LAYER_MIN_Y = {336, 384, 432, 480, 528, 576};
+    static final int[] ISLET_LAYER_MAX_Y = {383, 431, 479, 527, 575, 607};
+    static final double[] ISLET_LAYER_PROB = {0.10, 0.16, 0.26, 0.38, 0.54, 0.68};
+    static final double[] ISLET_LAYER_MIN_R = {2.6, 3.2, 4.2, 5.4, 6.8, 8.6};
+    static final double[] ISLET_LAYER_MAX_R = {4.2, 5.2, 6.6, 8.2, 10.0, 12.2};
+
+    private static final int VENT_CACHE_CAPACITY = 4096;
+
+    /** World heights of the lowest and highest climbable blocks in the source bands. */
+    public record VentMouths(int rootY, int tipY) {}
+
+    @FunctionalInterface
+    public interface VentEndpointProbe {
+        @Nullable VentMouths findMouths(int anchorX, int anchorZ);
+    }
+
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    private static final BlockState CAVE_AIR = Blocks.CAVE_AIR.defaultBlockState();
+    private static final BlockState NETHERRACK = Blocks.NETHERRACK.defaultBlockState();
+    private static final BlockState BLACKSTONE = Blocks.BLACKSTONE.defaultBlockState();
+    private static final BlockState BASALT_Y = Blocks.BASALT.defaultBlockState().setValue(RotatedPillarBlock.AXIS, Direction.Axis.Y);
+    private static final BlockState MAGMA = Blocks.MAGMA_BLOCK.defaultBlockState();
+    private static final BlockState LAVA = Blocks.LAVA.defaultBlockState();
+    private static final BlockState TUFF = Blocks.TUFF.defaultBlockState();
+    private static final BlockState DEEPSLATE = Blocks.DEEPSLATE.defaultBlockState();
+    private static final BlockState END_STONE = Blocks.END_STONE.defaultBlockState();
+    private static final BlockState OBSIDIAN = Blocks.OBSIDIAN.defaultBlockState();
+    private static final BlockState TWISTING_VINES_PLANT = Blocks.TWISTING_VINES_PLANT.defaultBlockState();
+    private static final BlockState TWISTING_VINES_TIP = Blocks.TWISTING_VINES.defaultBlockState()
+            .setValue(GrowingPlantHeadBlock.AGE, GrowingPlantHeadBlock.MAX_AGE);
+
+    private static final int[][] CARDINAL_DIRS = {
+        {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}
+    };
+
+    private final long seed;
+    private final AxisNoise lithologyNoise;
+    private final AxisNoise detailNoise;
+    private final AxisNoise basaltNoise;
+    private final AxisNoise magmaNoise;
+    private final AxisNoise pocketNoise;
+    private final AxisNoise caveNoiseA;
+    private final AxisNoise caveNoiseB;
+    private final AxisNoise chamberNoise;
+    private final AxisNoise isletNoise;
+    private final AxisNoise biomeNoise;
+
+    @Nullable private final MinecraftServer server;
+    @Nullable private final Registry<Biome> biomeRegistry;
+    @Nullable private final Holder<Biome> dripstoneCavesBiome;
+    @Nullable private final Holder<Biome> voidBiome;
+    @Nullable private final Holder<Biome> smallEndIslandsBiome;
+    @Nullable private final Holder<Biome> netherWastesBiome;
+
+    private final VentEndpointProbe ventProbe;
+    private final Map<Long, Optional<VentMouths>> ventOpenCache = Collections.synchronizedMap(
+            new LinkedHashMap<>(VENT_CACHE_CAPACITY + 1, 0.75F, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, Optional<VentMouths>> eldest) {
+                    return size() > VENT_CACHE_CAPACITY;
+                }
+            });
+
+    /** Live constructor wired to source levels and {@link SourceLayerExtractor}. */
+    public AxisTransitions(
+            MinecraftServer server,
+            long seed,
+            Registry<Biome> biomeRegistry,
+            SourceLayerExtractor extractor) {
+        this(seed, server, biomeRegistry, (vx, vz) -> probeSourceEndpoints(extractor, vx, vz));
+    }
+
+    /** Test-friendly constructor with an injectable {@link VentEndpointProbe}. */
+    public AxisTransitions(long seed, VentEndpointProbe ventProbe) {
+        this(seed, null, null, ventProbe);
+    }
+
+    private AxisTransitions(
+            long seed,
+            @Nullable MinecraftServer server,
+            @Nullable Registry<Biome> biomeRegistry,
+            VentEndpointProbe ventProbe) {
+        this.seed = seed;
+        this.server = server;
+        this.biomeRegistry = biomeRegistry;
+        this.ventProbe = ventProbe;
+
+        this.lithologyNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0x1A2B3C4D5E6F7781L));
+        this.detailNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0x2B3C4D5E6F778892L));
+        this.basaltNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0x3C4D5E6F778899A3L));
+        this.magmaNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0x4D5E6F778899AAB4L));
+        this.pocketNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0x5E6F778899AABBC5L));
+        this.caveNoiseA = new AxisNoise(AxisNoise.mix64(seed ^ 0x6F778899AABBCCD6L));
+        this.caveNoiseB = new AxisNoise(AxisNoise.mix64(seed ^ 0x778899AABBCCDDE7L));
+        this.chamberNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0x8899AABBCCDDEEF8L));
+        this.isletNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0xAABBCCDDEEFF001AL));
+        this.biomeNoise = new AxisNoise(AxisNoise.mix64(seed ^ 0xBBCCDDEEFF00112BL));
+
+        if (biomeRegistry != null) {
+            this.dripstoneCavesBiome = biomeRegistry.getHolderOrThrow(Biomes.DRIPSTONE_CAVES);
+            this.voidBiome = biomeRegistry.getHolderOrThrow(Biomes.THE_VOID);
+            this.smallEndIslandsBiome = biomeRegistry.getHolderOrThrow(Biomes.SMALL_END_ISLANDS);
+            this.netherWastesBiome = biomeRegistry.getHolderOrThrow(Biomes.NETHER_WASTES);
+        } else {
+            this.dripstoneCavesBiome = null;
+            this.voidBiome = null;
+            this.smallEndIslandsBiome = null;
+            this.netherWastesBiome = null;
+        }
+    }
+
+    public long seed() {
+        return seed;
+    }
+
+    public void clearCache() {
+        ventOpenCache.clear();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Source mouth openness checks (S1, S15 + N11)
+    // ---------------------------------------------------------------------------------------------
+
+    // Keep the base well above the vanilla lava sea and the top in deep Overworld terrain.
+    public static final int MIN_NETHER_FLOOR = 40;
+    public static final int MAX_OVERWORLD_TIP = -16;
+
+    @Nullable
+    private static VentMouths probeSourceEndpoints(SourceLayerExtractor extractor, int vx, int vz) {
+        // Tiers 0 and 12 have the same vine column. Sample the completed FEATURES terrain,
+        // including carvers and aquifers, without editing the shared source snapshots.
+        int x = tierVineX(vx, 0), z = tierVineZ(vz, 0);
+        int tip = findMouth((cx, cz) -> AxisGenerator.getOrPendingSnapshot(extractor,
+                AxisBands.Band.OVERWORLD, cx, cz), x, z, false);
+        if (tip == Integer.MIN_VALUE) return null;
+        int root = findMouth((cx, cz) -> AxisGenerator.getOrPendingSnapshot(extractor,
+                AxisBands.Band.NETHER, cx, cz), x, z, true);
+        return root == Integer.MIN_VALUE ? null : new VentMouths(root + AxisBands.NETHER_OFFSET, tip);
+    }
+
+    /** Find standing room beside the vine and reject fluids anywhere the bore would expose. */
+    public static int findMouth(BiFunction<Integer, Integer, SourceColumnSnapshot> lookup,
+            int x, int z, boolean nether) {
+        SourceColumnSnapshot[] columns = new SourceColumnSnapshot[VENT_MOUTH_OFFSETS.length];
+        for (int i = 0; i < columns.length; i++) {
+            int[] off = VENT_MOUTH_OFFSETS[i];
+            columns[i] = lookup.apply((x + off[0]) >> 4, (z + off[1]) >> 4);
+            if (columns[i] == null) return Integer.MIN_VALUE;
+        }
+        int start = nether ? 127 : AxisBands.OVERWORLD_MIN_Y;
+        int end = nether ? MIN_NETHER_FLOOR + 1 : MAX_OVERWORLD_TIP;
+        for (int y = start; nether ? y >= end : y <= end; y += nether ? -1 : 1) {
+            boolean landing = false;
+            for (int i = 0; i < columns.length; i++) {
+                int wx = x + VENT_MOUTH_OFFSETS[i][0], wz = z + VENT_MOUTH_OFFSETS[i][1];
+                BlockState feet = blockStateAt(columns[i], wx, y, wz);
+                if (feet == null || !feet.getFluidState().isEmpty()) return Integer.MIN_VALUE;
+                if (i == 0 && !feet.isAir() && !canBore(feet, nether, y)) return Integer.MIN_VALUE;
+                if (!feet.isAir() || i == 0) continue;
+                BlockState head = blockStateAt(columns[i], wx, y + 1, wz);
+                BlockState floor = blockStateAt(columns[i], wx, y - 1, wz);
+                landing |= head != null && head.isAir() && safeFloor(floor);
+            }
+            if (!landing || (nether ? y >= 122 : y <= -60)) continue;
+            BlockState feet = blockStateAt(columns[0], x, y, z);
+            BlockState head = blockStateAt(columns[0], x, y + 1, z);
+            if (feet.isAir() && head != null && head.isAir()
+                    && (!nether || safeFloor(blockStateAt(columns[0], x, y - 1, z)))) return y;
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    private static boolean canBore(BlockState state, boolean nether, int y) {
+        if (state.is(Blocks.BEDROCK)) return nether ? y >= 123 : y <= -60;
+        return state.is(nether ? BlockTags.BASE_STONE_NETHER
+                : BlockTags.BASE_STONE_OVERWORLD);
+    }
+
+    private static boolean safeFloor(@Nullable BlockState state) {
+        return state != null && state.getFluidState().isEmpty() && !state.is(Blocks.MAGMA_BLOCK)
+                && state.isFaceSturdy(EmptyBlockGetter.INSTANCE, BlockPos.ZERO, Direction.UP);
+    }
+
+    @Nullable
+    private static BlockState blockStateAt(SourceColumnSnapshot snap, int x, int y, int z) {
+        SourceColumnSnapshot.SectionCopy sec = snap.sectionForNativeY(y >> 4);
+        return sec == null ? null : sec.states().get(x & 15, y & 15, z & 15);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Deterministic candidate vent site placement & stepped offset landings (S4)
+    // ---------------------------------------------------------------------------------------------
+
+    /** Deterministic candidate vent anchor {@code (vx, 0, vz)} inside vent cell {@code (cellX, cellZ)}. */
+    public static BlockPos ventCandidateForCell(long seed, int cellX, int cellZ) {
+        long h = AxisNoise.hash2(seed ^ 0x517CC1B727220A95L, cellX, cellZ);
+        int span = VENT_CELL_SIZE - 2 * VENT_CELL_MARGIN;
+        int ox = VENT_CELL_MARGIN + AxisNoise.boundedInt(h, span);
+        int oz = VENT_CELL_MARGIN + AxisNoise.boundedInt(AxisNoise.mix64(h), span);
+        return new BlockPos(cellX * VENT_CELL_SIZE + ox, 0, cellZ * VENT_CELL_SIZE + oz);
+    }
+
+    /** Candidates in walking-distance order, bounded by a horizontal radius in blocks. */
+    public List<BlockPos> nearbyCandidates(BlockPos origin, int radius) {
+        var sites = new ArrayList<BlockPos>();
+        BlockPos center = new BlockPos(origin.getX(), 0, origin.getZ());
+        for (int x = Math.floorDiv(center.getX() - radius, VENT_CELL_SIZE);
+                x <= Math.floorDiv(center.getX() + radius, VENT_CELL_SIZE); x++) {
+            for (int z = Math.floorDiv(center.getZ() - radius, VENT_CELL_SIZE);
+                    z <= Math.floorDiv(center.getZ() + radius, VENT_CELL_SIZE); z++) {
+                BlockPos pos = ventCandidateForCell(seed, x, z);
+                if (pos.distSqr(center) <= (double) radius * radius) sites.add(pos);
+            }
+        }
+        sites.sort(Comparator.comparingDouble(center::distSqr));
+        return sites;
+    }
+
+    /** Returns whether the candidate vent in cell {@code (cellX, cellZ)} is open (cached). */
+    public boolean isVentOpenForCell(int cellX, int cellZ) {
+        return mouthsForCell(cellX, cellZ).isPresent();
+    }
+
+    private Optional<VentMouths> mouthsForCell(int cellX, int cellZ) {
+        long key = (((long) cellX) << 32) ^ (cellZ & 0xFFFF_FFFFL);
+        var cached = ventOpenCache.get(key);
+        if (cached != null) return cached;
+        BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
+        var mouths = Optional.ofNullable(ventProbe.findMouths(anchor.getX(), anchor.getZ()));
+        ventOpenCache.put(key, mouths);
+        return mouths;
+    }
+
+    private static int tierForY(int y) {
+        int rel = y - AxisBands.LOWER_TRANSITION_MIN_Y;
+        return Math.max(0, Math.floorDiv(rel, VENT_TIER_HEIGHT));
+    }
+
+    private static int tierCenterX(int vx, int tier) {
+        return vx + VENT_TIER_CYCLE[tier & 3][0];
+    }
+
+    private static int tierCenterZ(int vz, int tier) {
+        return vz + VENT_TIER_CYCLE[tier & 3][1];
+    }
+    static int tierVineX(int vx, int tier) {
+        int cx = tierCenterX(vx, tier);
+        int nextX = tierCenterX(vx, tier + 1);
+        return cx + Integer.signum(nextX - cx);
+    }
+
+    static int tierVineZ(int vz, int tier) {
+        int cz = tierCenterZ(vz, tier);
+        int nextZ = tierCenterZ(vz, tier + 1);
+        return cz + Integer.signum(nextZ - cz);
+    }
+
+    private static int tierVineMinY(int tier) {
+        // Tier 0 continues the source-band vine rooted on the Nether floor.
+        return AxisBands.LOWER_TRANSITION_MIN_Y + tier * VENT_TIER_HEIGHT;
+    }
+
+    /** Extend the two end tiers through copied rock to the dry source landings. */
+    public void decorateVentMouth(LevelChunkSection section, AxisBands.Band band, int cubeX, int cubeY, int cubeZ) {
+        int baseY = cubeY << 4;
+        if (band == AxisBands.Band.NETHER) {
+            if (baseY + 15 <= MIN_NETHER_FLOOR + AxisBands.NETHER_OFFSET) return;
+        } else if (band != AxisBands.Band.OVERWORLD || baseY > MAX_OVERWORLD_TIP) {
+            return;
+        }
+        int cellX = Math.floorDiv(cubeX << 4, VENT_CELL_SIZE);
+        int cellZ = Math.floorDiv(cubeZ << 4, VENT_CELL_SIZE);
+        BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
+        int x = tierVineX(anchor.getX(), 0), z = tierVineZ(anchor.getZ(), 0);
+        if ((x >> 4) != cubeX || (z >> 4) != cubeZ) return;
+        var mouths = mouthsForCell(cellX, cellZ);
+        if (mouths.isEmpty()) return;
+        int tip = mouths.get().tipY();
+        for (int y = Math.max(baseY, mouths.get().rootY()); y <= Math.min(baseY + 15, tip); y++) {
+            section.setBlockState(x & 15, y & 15, z & 15, y == tip ? TWISTING_VINES_TIP : TWISTING_VINES_PLANT, false);
+        }
+    }
+
+    private static int tierVineMaxY(int tier) {
+        // Tiers 0..11 rise into the next landing (feet + head) with air at inTierY=2 above the tip;
+        // tier 12 continues through the copied Overworld floor to the verified cave landing.
+        return tier >= VENT_TIER_COUNT - 1
+                ? AxisBands.LOWER_TRANSITION_MAX_Y
+                : AxisBands.LOWER_TRANSITION_MIN_Y + (tier + 1) * VENT_TIER_HEIGHT + 1;
+    }
+
+    /**
+     * Returns the twisting vine state lining one wall of each stepped vent tier (N2), or {@code null}
+     * if {@code (x, y, z)} is not part of a vine column. Every column base rests directly on solid
+     * non-magma stone inside the Lower Transition so vines survive vanilla block updates.
+     */
+    @Nullable
+    private static BlockState ventVineState(int x, int y, int z, int vx, int vz) {
+        if (y < AxisBands.LOWER_TRANSITION_MIN_Y || y > AxisBands.LOWER_TRANSITION_MAX_Y) {
+            return null;
+        }
+        int tier = tierForY(y);
+        for (int t = Math.max(0, tier - 1); t <= tier; t++) {
+            if (x == tierVineX(vx, t) && z == tierVineZ(vz, t)) {
+                int minY = tierVineMinY(t);
+                int maxY = tierVineMaxY(t);
+                if (y >= minY && y <= maxY) {
+                    return y == maxY && t < VENT_TIER_COUNT - 1 ? TWISTING_VINES_TIP : TWISTING_VINES_PLANT;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean isVentVineSupport(int x, int y, int z, int vx, int vz) {
+        if (y < AxisBands.LOWER_TRANSITION_MIN_Y || y >= AxisBands.LOWER_TRANSITION_MAX_Y) {
+            return false;
+        }
+        int aboveTier = tierForY(y + 1);
+        return y + 1 == tierVineMinY(aboveTier)
+                && x == tierVineX(vx, aboveTier)
+                && z == tierVineZ(vz, aboveTier);
+    }
+
+    /**
+     * Returns {@code true} iff {@code (x, y, z)} lies inside an open stepped vent chimney or one of
+     * its 3-block-tall horizontal offset landings (max uninterrupted vertical fall {@code <= 19}
+     * blocks, well within vanilla's 23-block safe fall limit, S4).
+     */
+    private static boolean isInsideSteppedVentAir(int x, int y, int z, int vx, int vz) {
+        int relY = y - AxisBands.LOWER_TRANSITION_MIN_Y;
+        if (relY < 0 || y > AxisBands.LOWER_TRANSITION_MAX_Y) return false;
+
+        int tier = Math.floorDiv(relY, VENT_TIER_HEIGHT);
+        int inTierY = relY - tier * VENT_TIER_HEIGHT;
+
+        // 1. Vertical chimney segment for this tier (5-block '+' cross centered at tierCenter).
+        int cx = tierCenterX(vx, tier);
+        int cz = tierCenterZ(vz, tier);
+        int dx = x - cx;
+        int dz = z - cz;
+        if (dx * dx + dz * dz <= VENT_CHIMNEY_R2) {
+            return true;
+        }
+
+        // 2. Horizontal offset landing at the bottom of tiers >= 1 (y in [tierStart .. tierStart + 2]),
+        // connecting the previous tier's chimney top to this tier's chimney base.
+        if (tier > 0 && inTierY < VENT_LANDING_HEIGHT) {
+            int px = tierCenterX(vx, tier - 1);
+            int pz = tierCenterZ(vz, tier - 1);
+            int minX = Math.min(px, cx);
+            int maxX = Math.max(px, cx);
+            int minZ = Math.min(pz, cz);
+            int maxZ = Math.max(pz, cz);
+            if (x >= minX && x <= maxX && z >= minZ && z <= maxZ) {
+                return true;
+            }
+            // Include the landing headroom right over the previous chimney mouth so transitions step cleanly.
+            int pdx = x - px;
+            int pdz = z - pz;
+            if (pdx * pdx + pdz * pdz <= VENT_CHIMNEY_R2) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isInsideVentEnvelope(int x, int z, int vx, int vz) {
+        // Covers all 4 stepped chimney centers {0, +3} plus a 3-block solid landing shell.
+        return x >= vx - 3 && x <= vx + VENT_STEP_OFFSET + 3
+                && z >= vz - 3 && z <= vz + VENT_STEP_OFFSET + 3;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Lower Transition generation (Y -272..-65, cubes -17..-5)
+    // ---------------------------------------------------------------------------------------------
+
+    public LevelChunkSection generateLower(int cubeX, int cubeY, int cubeZ) {
+        int baseX = cubeX << 4;
+        int baseY = cubeY << 4;
+        int baseZ = cubeZ << 4;
+
+        int cellX = Math.floorDiv(baseX, VENT_CELL_SIZE);
+        int cellZ = Math.floorDiv(baseZ, VENT_CELL_SIZE);
+        BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
+        int vx = anchor.getX();
+        int vz = anchor.getZ();
+
+        // Only query the vent endpoint probe for cubes horizontally near the cell's candidate site.
+        boolean nearCandidate = vx >= baseX - MAX_VENT_EXTENT && vx <= baseX + 15 + MAX_VENT_EXTENT
+                && vz >= baseZ - MAX_VENT_EXTENT && vz <= baseZ + 15 + MAX_VENT_EXTENT;
+        boolean ventOpen = nearCandidate && isVentOpenForCell(cellX, cellZ);
+
+        PalettedContainer<BlockState> states = new PalettedContainer<>(
+                Block.BLOCK_STATE_REGISTRY, DEEPSLATE, PalettedContainer.Strategy.SECTION_STATES);
+
+        for (int ly = 0; ly < 16; ly++) {
+            int wy = baseY + ly;
+            for (int lz = 0; lz < 16; lz++) {
+                int wz = baseZ + lz;
+                for (int lx = 0; lx < 16; lx++) {
+                    int wx = baseX + lx;
+                    BlockState state = sampleLowerBlock(wx, wy, wz, ventOpen, vx, vz);
+                    states.set(lx, ly, lz, state);
+                }
+            }
+        }
+
+        PalettedContainer<Holder<Biome>> biomes = buildTransitionBiomes(AxisBands.Band.LOWER_TRANSITION, baseX, baseY, baseZ);
+        LevelChunkSection section = new LevelChunkSection(states, biomes);
+        section.recalcBlockCounts();
+        return section;
+    }
+
+    /**
+     * Pure deterministic block sampler for a single Lower Transition coordinate {@code (x, y, z)}.
+     * Exposed for direct unit testing and cross-section visualization.
+     */
+    public BlockState sampleLowerBlock(int x, int y, int z) {
+        int cellX = Math.floorDiv(x, VENT_CELL_SIZE);
+        int cellZ = Math.floorDiv(z, VENT_CELL_SIZE);
+        BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
+        int vx = anchor.getX();
+        int vz = anchor.getZ();
+        boolean near = Math.abs(x - vx) <= MAX_VENT_EXTENT && Math.abs(z - vz) <= MAX_VENT_EXTENT;
+        boolean ventOpen = near && isVentOpenForCell(cellX, cellZ);
+        return sampleLowerBlock(x, y, z, ventOpen, vx, vz);
+    }
+
+    /**
+     * Evaluates whether {@code (x, y, z)} is carved air (either stepped vent or natural 3D cavern).
+     * Pure world-space function so lava-shell checks work seamlessly across all cube borders (S5).
+     */
+    private boolean isLowerCarvedAir(int x, int y, int z) {
+        if (y < AxisBands.LOWER_TRANSITION_MIN_Y || y > AxisBands.LOWER_TRANSITION_MAX_Y) {
+            return false;
+        }
+        int cellX = Math.floorDiv(x, VENT_CELL_SIZE);
+        int cellZ = Math.floorDiv(z, VENT_CELL_SIZE);
+        BlockPos anchor = ventCandidateForCell(seed, cellX, cellZ);
+        int vx = anchor.getX();
+        int vz = anchor.getZ();
+        if (Math.abs(x - vx) <= MAX_VENT_EXTENT && Math.abs(z - vz) <= MAX_VENT_EXTENT
+                && isVentOpenForCell(cellX, cellZ)) {
+            if (ventVineState(x, y, z, vx, vz) != null || isInsideSteppedVentAir(x, y, z, vx, vz)) {
+                return true;
+            }
+            if (isInsideVentEnvelope(x, z, vx, vz)) {
+                return false;
+            }
+        }
+        return isNaturalLowerCaveAir(x, y, z);
+    }
+
+    private boolean isNaturalLowerCaveAir(int x, int y, int z) {
+        double seamTaper = Math.min(1.0, Math.min(
+                (y - AxisBands.LOWER_TRANSITION_MIN_Y) / 6.0,
+                (AxisBands.LOWER_TRANSITION_MAX_Y - y) / 6.0));
+        if (seamTaper <= 0.0) return false;
+        double ca = caveNoiseA.fbm3(x * 0.025, y * 0.032, z * 0.025, 2);
+        double cb = caveNoiseB.fbm3(x * 0.025 + 31.7, y * 0.032, z * 0.025 - 19.3, 2);
+        double tunnelDist = ca * ca + cb * cb;
+        if (tunnelDist < 0.011 * seamTaper) {
+            return true;
+        }
+        double chamber = chamberNoise.fbm3(x * 0.018, y * 0.026, z * 0.018, 2);
+        return chamber > 0.68 - 0.14 * seamTaper;
+    }
+
+    BlockState sampleLowerBlock(int x, int y, int z, boolean ventOpen, int vx, int vz) {
+        double tRaw = (y - AxisBands.LOWER_TRANSITION_MIN_Y)
+                / (double) (AxisBands.LOWER_TRANSITION_MAX_Y - AxisBands.LOWER_TRANSITION_MIN_Y);
+        double warp = lithologyNoise.fbm3(x * 0.028, y * 0.020, z * 0.028, 3);
+        double t = tRaw + warp * 0.17;
+        double strata = detailNoise.noise3(x * 0.085, y * 0.055, z * 0.085);
+        double column = basaltNoise.noise2(x * 0.14, z * 0.14);
+        double magma = magmaNoise.noise3(x * 0.075, y * 0.075, z * 0.075);
+
+        // 1. Stepped natural vent shaft strictly inside -272..-65, ONLY when both mouths are open (S1, S4).
+        boolean inVentRim = false;
+        if (ventOpen) {
+            BlockState vine = ventVineState(x, y, z, vx, vz);
+            if (vine != null) {
+                return vine;
+            }
+            if (isInsideSteppedVentAir(x, y, z, vx, vz)) {
+                return CAVE_AIR;
+            }
+            if (isInsideVentEnvelope(x, z, vx, vz)) {
+                inVentRim = true;
+            }
+        }
+
+        // 2. Organic 3D caverns & tunnels (tapered smoothly over 6 blocks near both seams;
+        //    suppressed inside an open vent's landing shell so landings stay solid).
+        double seamTaper = Math.min(1.0, Math.min(
+                (y - AxisBands.LOWER_TRANSITION_MIN_Y) / 6.0,
+                (AxisBands.LOWER_TRANSITION_MAX_Y - y) / 6.0));
+        double tunnelDist = 1.0;
+        double chamber = -1.0;
+        if (!inVentRim && seamTaper > 0.0) {
+            double ca = caveNoiseA.fbm3(x * 0.025, y * 0.032, z * 0.025, 2);
+            double cb = caveNoiseB.fbm3(x * 0.025 + 31.7, y * 0.032, z * 0.025 - 19.3, 2);
+            tunnelDist = ca * ca + cb * cb;
+            if (tunnelDist < 0.011 * seamTaper) {
+                return CAVE_AIR;
+            }
+            chamber = chamberNoise.fbm3(x * 0.018, y * 0.026, z * 0.018, 2);
+            if (chamber > 0.68 - 0.14 * seamTaper) {
+                return CAVE_AIR;
+            }
+        }
+
+        // 3. Enclosed lava & magma pockets in the volcanic lower-mid zone (never touching air across
+        //    any 6-connected neighbor including cube borders, S5).
+        if (!inVentRim && y >= AxisBands.LOWER_TRANSITION_MIN_Y + 10 && y <= AxisBands.LOWER_TRANSITION_MAX_Y - 70
+                && t >= 0.06 && t <= 0.66) {
+            double pocket = pocketNoise.noise3(x * 0.068, y * 0.068, z * 0.068);
+            if (pocket > 0.60 && tunnelDist > 0.020 && chamber < 0.45 && hasSolidShell(x, y, z)) {
+                return LAVA;
+            }
+            if (pocket > 0.49) {
+                return magma > 0.05 ? MAGMA : BLACKSTONE;
+            }
+        }
+
+        // 4. Blended volcanic -> deep-stone lithology (netherrack/blackstone -> basalt/magma -> tuff/deepslate).
+        if (inVentRim) {
+            if (isVentVineSupport(x, y, z, vx, vz)) {
+                if (t < 0.35) return BLACKSTONE;
+                if (t < 0.72) return TUFF;
+                return DEEPSLATE;
+            }
+            if (magma > 0.25 && t < 0.72) return MAGMA;
+            if (t < 0.35) return column > 0.0 ? BASALT_Y : BLACKSTONE;
+            if (t < 0.72) return column > 0.1 ? BASALT_Y : TUFF;
+            return DEEPSLATE;
+        }
+
+        if (t < 0.24) {
+            // Nether roof blend: netherrack + blackstone + emerging basalt & magma.
+            if (t < 0.11 + strata * 0.10) return NETHERRACK;
+            if (column > 0.30 && t > 0.03) return BASALT_Y;
+            if (magma > 0.42 && t > 0.05) return MAGMA;
+            return strata < -0.20 ? NETHERRACK : BLACKSTONE;
+        }
+        if (t < 0.62) {
+            // Mid volcanic crust: basalt columns, blackstone, magma veins, emerging tuff.
+            if (magma > 0.35) return MAGMA;
+            if (column + strata * 0.35 > 0.05) return BASALT_Y;
+            if (t > 0.46 && strata > 0.10) return TUFF;
+            if (t < 0.34 && strata < -0.35) return NETHERRACK;
+            return BLACKSTONE;
+        }
+        if (t < 0.84) {
+            // Upper deep transition: tuff and deepslate overtaking basalt & blackstone.
+            if (t > 0.72 + strata * 0.10) return DEEPSLATE;
+            if (column > 0.36 && t < 0.76) return BASALT_Y;
+            if (strata > -0.18) return TUFF;
+            return t < 0.70 ? BLACKSTONE : DEEPSLATE;
+        }
+        // Approaching Overworld floor (-64): deepslate with subtle tuff and waning basalt veins.
+        if (t < 0.94 && strata < -0.24) return TUFF;
+        if (t < 0.90 && column > 0.48) return BASALT_Y;
+        return DEEPSLATE;
+    }
+
+    /** Verifies all 6 cardinal neighbors (across cube borders) are non-air before placing lava (S5). */
+    private boolean hasSolidShell(int x, int y, int z) {
+        for (int[] d : CARDINAL_DIRS) {
+            if (isLowerCarvedAir(x + d[0], y + d[1], z + d[2])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Upper Transition generation (Y 320..639, cubes 20..39, S6)
+    // ---------------------------------------------------------------------------------------------
+
+    /** Immutable descriptor for one deterministic floating islet inside a {@code 64x64} cell layer. */
+    record Islet(int cx, int cy, int cz, double rx, double rz, double topH, double botH) {}
+
+    @Nullable
+    Islet isletForCellLayer(int cellX, int layerIdx, int cellZ) {
+        if (layerIdx < 0 || layerIdx >= ISLET_LAYER_PROB.length) return null;
+        long h = AxisNoise.hash3(seed ^ 0x243F6A8885A308D3L, cellX, layerIdx, cellZ);
+        if (AxisNoise.unitDouble(h) >= ISLET_LAYER_PROB[layerIdx]) {
+            return null;
+        }
+        long h1 = AxisNoise.mix64(h);
+        long h2 = AxisNoise.mix64(h1);
+        long h3 = AxisNoise.mix64(h2);
+        long h4 = AxisNoise.mix64(h3);
+
+        // Keep entire islet strictly inside the 64x64 horizontal cell (margin 15 >= max radius 12.2 + 2.0 noise).
+        int margin = 15;
+        int span = ISLET_CELL_SIZE - 2 * margin;
+        int cx = cellX * ISLET_CELL_SIZE + margin + AxisNoise.boundedInt(h1, span);
+        int cz = cellZ * ISLET_CELL_SIZE + margin + AxisNoise.boundedInt(h2, span);
+
+        double minR = ISLET_LAYER_MIN_R[layerIdx];
+        double maxR = ISLET_LAYER_MAX_R[layerIdx];
+        double rx = minR + AxisNoise.unitDouble(h3) * (maxR - minR);
+        double rz = minR + AxisNoise.unitDouble(h4) * (maxR - minR);
+        double maxHoriz = Math.max(rx, rz) + 2.2;
+
+        // Keep dragon arena approach cylinder (r < 128 around 0,0) 100% clear.
+        double distSq = (double) cx * cx + (double) cz * cz;
+        double minAllowed = ISLET_EXCLUSION_RADIUS + maxHoriz;
+        if (distSq < minAllowed * minAllowed) {
+            return null;
+        }
+
+        double topH = (1.5 + layerIdx * 0.28) + AxisNoise.unitDouble(AxisNoise.mix64(h3)) * 1.4;
+        double botH = (2.6 + layerIdx * 0.55) + AxisNoise.unitDouble(AxisNoise.mix64(h4)) * 3.8;
+        int cy;
+        if (layerIdx == ISLET_LAYER_MIN_Y.length - 1) {
+            // Top stratum (576..607): center plateaus near 598..605 so islets ramp smoothly right up to 606..607 (S6).
+            int yLow = 597;
+            int yHigh = 605;
+            cy = yLow + AxisNoise.boundedInt(AxisNoise.mix64(h2 ^ h4), yHigh - yLow + 1);
+        } else {
+            int yLow = Math.max(ISLET_MIN_Y + (int) Math.ceil(botH) + 1, ISLET_LAYER_MIN_Y[layerIdx] + (int) Math.ceil(botH) + 1);
+            int yHigh = Math.min(ISLET_MAX_Y - (int) Math.ceil(topH), ISLET_LAYER_MAX_Y[layerIdx] - (int) Math.ceil(topH));
+            if (yHigh < yLow) {
+                yLow = ISLET_LAYER_MIN_Y[layerIdx] + 4;
+                yHigh = ISLET_LAYER_MAX_Y[layerIdx] - 2;
+            }
+            cy = yLow + AxisNoise.boundedInt(AxisNoise.mix64(h2 ^ h4), Math.max(1, yHigh - yLow + 1));
+        }
+        return new Islet(cx, cy, cz, rx, rz, topH, botH);
+    }
+
+    public LevelChunkSection generateUpper(int cubeX, int cubeY, int cubeZ) {
+        int baseX = cubeX << 4;
+        int baseY = cubeY << 4;
+        int baseZ = cubeZ << 4;
+
+        PalettedContainer<Holder<Biome>> biomes = buildTransitionBiomes(AxisBands.Band.UPPER_TRANSITION, baseX, baseY, baseZ);
+
+        // Fast-path outside islet vertical range (320..335 and 608..639 are guaranteed pure air).
+        if (baseY + 15 < ISLET_MIN_Y || baseY > ISLET_MAX_Y) {
+            return new LevelChunkSection(
+                    new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, AIR, PalettedContainer.Strategy.SECTION_STATES),
+                    biomes);
+        }
+
+        int cellX = Math.floorDiv(baseX, ISLET_CELL_SIZE);
+        int cellZ = Math.floorDiv(baseZ, ISLET_CELL_SIZE);
+
+        // Collect all islet layers overlapping this cube's 3D bounds (usually 0 or 1, at most 2 at a stratum boundary).
+        Islet[] overlapping = null;
+        int overlapCount = 0;
+        for (int layerIdx = 0; layerIdx < ISLET_LAYER_MIN_Y.length; layerIdx++) {
+            if (baseY + 15 < ISLET_LAYER_MIN_Y[layerIdx] || baseY > ISLET_LAYER_MAX_Y[layerIdx]) continue;
+            Islet candidate = isletForCellLayer(cellX, layerIdx, cellZ);
+            if (candidate == null) continue;
+            int padR = (int) Math.ceil(Math.max(candidate.rx, candidate.rz)) + 3;
+            int minX = candidate.cx - padR;
+            int maxX = candidate.cx + padR;
+            int minZ = candidate.cz - padR;
+            int maxZ = candidate.cz + padR;
+            int minY = candidate.cy - (int) Math.ceil(candidate.botH) - 1;
+            int maxY = Math.min(ISLET_MAX_Y, candidate.cy + (int) Math.ceil(candidate.topH) + 1);
+            if (maxX >= baseX && minX <= baseX + 15
+                    && maxZ >= baseZ && minZ <= baseZ + 15
+                    && maxY >= baseY && minY <= baseY + 15) {
+                if (overlapping == null) overlapping = new Islet[2];
+                if (overlapCount < overlapping.length) {
+                    overlapping[overlapCount++] = candidate;
+                }
+            }
+        }
+
+        PalettedContainer<BlockState> states = new PalettedContainer<>(
+                Block.BLOCK_STATE_REGISTRY, AIR, PalettedContainer.Strategy.SECTION_STATES);
+        if (overlapCount == 0) {
+            return new LevelChunkSection(states, biomes);
+        }
+
+        for (int ly = 0; ly < 16; ly++) {
+            int wy = baseY + ly;
+            if (wy < ISLET_MIN_Y || wy > ISLET_MAX_Y) continue;
+            for (int lz = 0; lz < 16; lz++) {
+                int wz = baseZ + lz;
+                for (int lx = 0; lx < 16; lx++) {
+                    int wx = baseX + lx;
+                    for (int k = 0; k < overlapCount; k++) {
+                        BlockState state = sampleIsletBlock(overlapping[k], wx, wy, wz);
+                        if (state != AIR) {
+                            states.set(lx, ly, lz, state);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        LevelChunkSection section = new LevelChunkSection(states, biomes);
+        section.recalcBlockCounts();
+        return section;
+    }
+
+    /** Pure deterministic block sampler for a single Upper Transition coordinate {@code (x, y, z)}. */
+    public BlockState sampleUpperBlock(int x, int y, int z) {
+        if (y < ISLET_MIN_Y || y > ISLET_MAX_Y) return AIR;
+        int cellX = Math.floorDiv(x, ISLET_CELL_SIZE);
+        int cellZ = Math.floorDiv(z, ISLET_CELL_SIZE);
+        for (int layerIdx = 0; layerIdx < ISLET_LAYER_MIN_Y.length; layerIdx++) {
+            if (y < ISLET_LAYER_MIN_Y[layerIdx] || y > ISLET_LAYER_MAX_Y[layerIdx]) continue;
+            Islet islet = isletForCellLayer(cellX, layerIdx, cellZ);
+            if (islet != null) {
+                BlockState state = sampleIsletBlock(islet, x, y, z);
+                if (state != AIR) return state;
+            }
+        }
+        return AIR;
+    }
+
+    private BlockState sampleIsletBlock(Islet islet, int x, int y, int z) {
+        if (y < ISLET_MIN_Y || y > ISLET_MAX_Y) return AIR;
+        double dx = (x - islet.cx) / islet.rx;
+        double dz = (z - islet.cz) / islet.rz;
+        double horiz2 = dx * dx + dz * dz;
+        if (horiz2 > 1.75) return AIR;
+
+        double dy = y - islet.cy;
+        if (dy > islet.topH + 0.5 || dy < -islet.botH - 0.5) return AIR;
+
+        double edgeWarp = isletNoise.noise3(x * 0.19, y * 0.19, z * 0.19) * 0.24;
+        double shape;
+        if (dy >= 0.0) {
+            // Flat-ish End-island top plateau.
+            double ny = dy / islet.topH;
+            shape = horiz2 + ny * ny * 1.15;
+        } else {
+            // Tapered rocky underside cone like vanilla outer End islands.
+            double ny = (-dy) / islet.botH;
+            double allowedHoriz = Math.max(0.0, 1.0 - ny * 0.88);
+            shape = horiz2 / Math.max(0.05, allowedHoriz * allowedHoriz) + ny * ny * 0.22;
+        }
+
+        if (shape + edgeWarp > 1.0) {
+            return AIR;
+        }
+
+        // Predominantly vanilla End stone with occasional obsidian flecks on the underside/core.
+        double fleck = isletNoise.noise3(x * 0.37 + 17.3, y * 0.37 - 9.1, z * 0.37 + 5.7);
+        if (dy <= 0.0 && fleck > 0.68) {
+            return OBSIDIAN;
+        }
+        return END_STONE;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Blended transition biomes
+    // ---------------------------------------------------------------------------------------------
+
+    @Nullable
+    public Holder<Biome> biome(int x, int y, int z) {
+        if (biomeRegistry == null) return null;
+        AxisBands.Band band = AxisBands.ofY(y);
+        if (band == AxisBands.Band.LOWER_TRANSITION) {
+            double t = (y - AxisBands.LOWER_TRANSITION_MIN_Y)
+                    / (double) (AxisBands.LOWER_TRANSITION_MAX_Y - AxisBands.LOWER_TRANSITION_MIN_Y);
+            double jitter = biomeNoise.noise3(x * 0.02, y * 0.02, z * 0.02) * 0.14;
+            if (t + jitter < 0.28 && server != null) {
+                ServerLevel nether = AxisWorlds.sourceNether(server);
+                if (nether != null) {
+                    return nether.getUncachedNoiseBiome(x >> 2, 31, z >> 2);
+                }
+                return netherWastesBiome;
+            }
+            if (t + jitter > 0.72 && server != null) {
+                ServerLevel ow = AxisWorlds.sourceOverworld(server);
+                if (ow != null) {
+                    return ow.getUncachedNoiseBiome(x >> 2, -16, z >> 2);
+                }
+            }
+            return dripstoneCavesBiome;
+        }
+        if (band == AxisBands.Band.UPPER_TRANSITION) {
+            double t = (y - AxisBands.UPPER_TRANSITION_MIN_Y)
+                    / (double) (AxisBands.UPPER_TRANSITION_MAX_Y - AxisBands.UPPER_TRANSITION_MIN_Y);
+            return t >= 0.75 ? smallEndIslandsBiome : voidBiome;
+        }
+        return null;
+    }
+
+    private PalettedContainer<Holder<Biome>> buildTransitionBiomes(AxisBands.Band band, int baseX, int baseY, int baseZ) {
+        Holder<Biome> fallback = band == AxisBands.Band.LOWER_TRANSITION ? dripstoneCavesBiome : voidBiome;
+        PalettedContainer<Holder<Biome>> container = new PalettedContainer<>(
+                biomeRegistry.asHolderIdMap(), fallback, PalettedContainer.Strategy.SECTION_BIOMES);
+        for (int qy = 0; qy < 4; qy++) {
+            int wy = baseY + (qy << 2) + 2;
+            for (int qz = 0; qz < 4; qz++) {
+                int wz = baseZ + (qz << 2) + 2;
+                for (int qx = 0; qx < 4; qx++) {
+                    int wx = baseX + (qx << 2) + 2;
+                    Holder<Biome> b = biome(wx, wy, wz);
+                    if (b != null) {
+                        container.set(qx, qy, qz, b);
+                    }
+                }
+            }
+        }
+        return container;
+    }
+}

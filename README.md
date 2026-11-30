@@ -12,6 +12,7 @@ own version and changelog, and is released on its own.
 | [Create: Seaworthy](mods/seaworthy) | Watertight hulls for Create Aeronautics and Sable ships: dry hulls below the waterline, displacement buoyancy, and compartments that flood through holes. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=seaworthy) |
 | [Blood Feud](mods/bloodfeud) | Mobs that remember you: the ones that watch you kill their kind rise as named Brutes, band into packs with a home and a Boss, feud with rival packs and crown Kings. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=bloodfeud) |
 | [Chunks3](mods/chunks3) | Cubic chunks as a library: other mods register dimensions up to 32,768 blocks tall, with a distant terrain renderer. The engine of Earth Platform. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=chunks3) |
+| [Axis Mundi](mods/axismundi) | The Nether below. The End above. One world. The real vanilla Nether, Overworld and End, stacked at full scale in one cubic world, with blended seams between them. Needs Chunks3. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=axismundi) |
 | [Pirut Compat](mods/pirutcompat) | Compatibility fixes for the Pirut Pack's mods: Earth Platform's cubic heights and cube loading, the WorldEdit startup freeze, the Neruina stop hang and a few dedicated-server crashes. | NeoForge | [Releases](https://github.com/pirut/mc-mods/releases?q=pirutcompat) |
 | [Pirut Lib](mods/pirutlib) | The shared library behind these mods: the same server hooks on NeoForge and Fabric, title cards, save data and spawn spots. Mods nest it, so players never install it by hand. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=pirutlib) |
 | [Earth Platform](https://github.com/pirut/earth-platform) | The real Earth in Minecraft at true scale, with real terrain and climate and a far view to the horizon. Lives in its own repo. | NeoForge, Fabric | [Modrinth](https://modrinth.com/mod/earth-platform) |
@@ -84,7 +85,8 @@ Every release goes to GitHub with the jars and their SHA-256 sums. A mod with a 
 the "Create versions" scope. `modrinth_required` lists extra Modrinth project ids the mod needs.
 
 A mod with a `curseforge_project_id` is also uploaded to CurseForge (one file per loader; the Fabric one needs
-Fabric API). That needs the `CURSEFORGE_TOKEN` repository secret: an API token from CurseForge's account
+Fabric API). `curseforge_required` lists CurseForge project slugs the mod needs on both loaders, sent as required
+dependencies. That needs the `CURSEFORGE_TOKEN` repository secret: an API token from CurseForge's account
 settings. CurseForge can't say whether it already has a version, so a release is uploaded there once, when it is
 first made; to upload a version that is already on GitHub (a first upload, or after a failure), run the Release
 workflow by hand with "Upload to CurseForge too" ticked.

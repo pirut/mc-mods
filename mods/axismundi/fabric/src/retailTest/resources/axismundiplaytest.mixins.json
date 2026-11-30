@@ -1,0 +1,5 @@
+{
+  "required": true, "package": "io.github.pirut.axismundi.playtest.mixin",
+  "compatibilityLevel": "JAVA_21", "client": ["FrameMixin"],
+  "injectors": {"defaultRequire": 1}
+}
