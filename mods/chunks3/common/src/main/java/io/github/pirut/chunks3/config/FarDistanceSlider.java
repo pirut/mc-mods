@@ -23,7 +23,7 @@ final class FarDistanceSlider extends AbstractSliderButton {
 
     int detail() { return MIN + (int) Math.round(value * (MAX - MIN)); }
 
-    @Override protected void updateMessage() { setMessage(Chunks3ConfigScreen.distanceLabel(detail())); }
+    @Override protected void updateMessage() { setMessage(Component.translatable("chunks3.pause.distance", Chunks3Config.distanceKm(detail()))); }
 
     @Override public void onClick(double mouseX, double mouseY) {
         held = true;
