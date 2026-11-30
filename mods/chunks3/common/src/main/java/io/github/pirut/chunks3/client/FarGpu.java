@@ -308,7 +308,7 @@ final class FarGpu {
     /** Whether the shader pack's far program is jittered for its TAA, so a dither changes every frame. */
     boolean jittered() { return packJittered; }
 
-    @Nullable Allocation upload(int[] quads, int[] counts, @Nullable int[] grid) {
+    @Nullable Allocation reserve(int[] quads, int[] counts, @Nullable int[] grid) {
         int faces = quads.length / 4, size = faces + (grid == null ? 0 : grid.length / 4);
         if (faces == 0) return null;
         Arena arena = null;
@@ -321,17 +321,21 @@ final class FarGpu {
             if (range == null) return null;
         }
         int start = range.start();
-        if (grid != null) {
-            for (int i = 0; i < quads.length; i += 4) if ((quads[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) quads[i + 1] = start + faces;
-        }
-        if (!mapRanges || !arena.buffer.writeRange(start, quads, grid)) {
-            if (grid != null) arena.buffer.upload(start + faces, grid);
-            arena.buffer.upload(start, quads);
-        }
         int[] firsts = new int[counts.length];
         for (int i = 0, at = start; i < counts.length; at += counts[FarMesher.STORED[i]], i++) firsts[FarMesher.STORED[i]] = at;
         quadBytes += size * 16L;
         return new Allocation(arena, range, start, size, counts.clone(), firsts, grid != null);
+    }
+
+    /** Writes an exclusively reserved slice. The range is first drawn after the final slice. */
+    void write(Allocation allocation, int[] data, int texel, int count, int base, boolean relocate) {
+        if (relocate) {
+            for (int i = texel * 4; i < (texel + count) * 4; i += 4) {
+                if ((data[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) data[i + 1] = allocation.start + data.length / 4;
+            }
+        }
+        int first = allocation.start + base + texel;
+        allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
     }
 
     void free(@Nullable Allocation allocation) {
@@ -1548,20 +1552,21 @@ final class FarGpu {
         int[] texel(int texel) { return Arrays.copyOfRange(contents, texel * 4, texel * 4 + 4); }
 
         /** The allocator owns this whole range exclusively, including on the GPU. */
-        boolean writeRange(int first, int[] quads, @Nullable int[] grid) {
-            long bytes = ((long) quads.length + (grid == null ? 0 : grid.length)) * Integer.BYTES;
+        void write(int first, int[] data, int offset, int length, boolean mapped) {
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
             try {
-                var mapped = GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, bytes,
-                        GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT);
-                if (mapped == null) return false;
-                IntBuffer ints = mapped.asIntBuffer();
-                ints.put(quads);
-                if (grid != null) ints.put(grid);
-                return GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER);
-            } finally {
-                GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
-            }
+                var target = mapped ? GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, length * 4L,
+                        GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
+                if (target != null) {
+                    target.asIntBuffer().put(data, offset, length);
+                    if (GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER)) return;
+                }
+                IntBuffer copy = MemoryUtil.memAllocInt(length);
+                try {
+                    copy.put(data, offset, length).flip();
+                    GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, copy);
+                } finally { MemoryUtil.memFree(copy); }
+            } finally { GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0); }
         }
 
         /** Writes ints starting at a texel. */

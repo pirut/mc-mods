@@ -78,6 +78,37 @@ final class FarDecodeQueue<T> {
         return n;
     }
 
+    void prepare(int limit, Consumer<T> prepare) {
+        for (var lane : java.util.List.of(real, previews)) {
+            int count = 0;
+            for (T job : lane.values()) {
+                if (count++ == limit) break;
+                prepare.accept(job);
+            }
+        }
+    }
+
+    int drainReady(long start, long nanos, long previewShare, LongSupplier clock,
+                   java.util.function.Predicate<T> ready, Consumer<T> install) {
+        long deadline = start + nanos;
+        long realDeadline = previews.isEmpty() ? deadline : deadline - previewShare;
+        int n = installReady(real, realDeadline, clock, ready, install);
+        return n + installReady(previews, deadline, clock, ready, install);
+    }
+
+    private int installReady(LinkedHashMap<Long,T> lane, long deadline, LongSupplier clock,
+                             java.util.function.Predicate<T> ready, Consumer<T> install) {
+        int count = 0;
+        for (var it = lane.values().iterator(); it.hasNext() && clock.getAsLong() - deadline < 0;) {
+            T job = it.next();
+            if (!ready.test(job)) break;
+            it.remove();
+            install.accept(job);
+            count++;
+        }
+        return count;
+    }
+
     void clear() {
         real.clear();
         previews.clear();

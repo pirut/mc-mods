@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Far faces and water upload in slices. Completed columns replace their old meshes atomically. Real and preview columns decode on separate workers, and zoom changes rewalk their nearest affected meshed branches.
+
 - Far terrain plans zoom refinement on a worker while you pan. Catch-up ticks share a frame’s decode budget,
   mesh uploads stop starting additional work after 3 ms, and repeated views reuse native multi-draw commands.
 

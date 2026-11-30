@@ -17,6 +17,38 @@ class FarDecodeQueueTest {
         return read;
     }
 
+    @Test void unfinishedRealDoesNotBlockPreparedPreviewOrLoseItsPlace() {
+        FarDecodeQueue<Integer> queue = new FarDecodeQueue<>();
+        queue.offer(1, 1, false);
+        queue.offer(2, 2, false);
+        queue.offer(3, 3, true);
+        List<Integer> prepared = new ArrayList<>(), installed = new ArrayList<>();
+        queue.prepare(1, prepared::add);
+        assertEquals(List.of(1, 3), prepared);
+        queue.drainReady(0, 4, 1, () -> 0, value -> value != 1, installed::add);
+        assertEquals(List.of(3), installed);
+        assertTrue(queue.waitingReal(1));
+        queue.drainReady(0, 4, 1, () -> now, value -> true, value -> {
+            installed.add(value);
+            now = 4;
+        });
+        assertEquals(List.of(3, 1), installed);
+        assertTrue(queue.waitingReal(2));
+    }
+
+    @Test void writesStayWithinByteBudgetAndCoverEveryQuadOnce() {
+        for (int stride : new int[]{16, 96, 128, 144}) {
+            int remaining = 10001;
+            while (remaining > 0) {
+                int quads = UploadSlice.count(remaining, stride);
+                assertTrue(quads > 0 && quads <= remaining);
+                assertTrue((long) quads * stride <= UploadSlice.BYTES);
+                remaining -= quads;
+            }
+            assertEquals(0, UploadSlice.count(0, stride));
+        }
+    }
+
     @Test void aTickReadsWhileItsShareLastsAndTheRestWait() {
         FarDecodeQueue<String> queue = new FarDecodeQueue<>();
         for (int i = 0; i < 1000; i++) queue.offer(i, "s" + i, true);

@@ -85,13 +85,19 @@ class FarPlanSnapshotTest {
         assertEquals(new LongOpenHashSet(new long[]{1}), meshed);
     }
 
-    @Test void changesAcrossNegativeTopBoundariesInvalidateBothBranchesOnlyOnce() {
+    @Test void changesRetainExactBranchesAcrossNegativeTopBoundaries() {
         long keep = Far.key(1, 0, 0);
         var before = new LongOpenHashSet(new long[]{keep, Far.key(1, -1, 1), Far.key(2, -2, 0)});
         var after = new LongOpenHashSet(new long[]{keep, Far.key(1, 128, 3)});
         var roots = new LongOpenHashSet();
         FarRenderer.changedRoots(before, after, roots);
         FarRenderer.changedRoots(after, before, roots);
-        assertEquals(new LongOpenHashSet(new long[]{Far.key(8, -1, 0), Far.key(8, 1, 0)}), roots);
+        assertEquals(new LongOpenHashSet(new long[]{Far.key(1, -1, 1), Far.key(2, -2, 0), Far.key(1, 128, 3)}), roots);
+    }
+    @Test void changedAncestorCoversNestedSplitsOnEitherSideOfZero() {
+        long ancestor = Far.key(4, -1, 0), outside = Far.key(1, 0, 0);
+        var roots = new LongOpenHashSet(new long[]{Far.key(2, -1, 0), outside, ancestor, Far.key(1, -2, 0)});
+        FarRenderer.dropCoveredRoots(roots);
+        assertEquals(new LongOpenHashSet(new long[]{ancestor, outside}), roots);
     }
 }
