@@ -24,6 +24,15 @@ class FarUploadBudgetTest {
         return taken;
     }
 
+    @Test void signaledReleasesYieldAndNeverRunTwice() {
+        long[] now = {0};
+        var tasks = java.util.List.<Runnable>of(() -> now[0]++, () -> now[0]++, () -> now[0]++);
+        int next = FarUploadBudget.release(tasks, 0, 2, () -> now[0]);
+        assertEquals(2, next);
+        assertEquals(3, FarUploadBudget.release(tasks, next, 4, () -> now[0]));
+        assertEquals(3, now[0]);
+    }
+
     @Test void theFirstUploadAlwaysGoesHoweverBigOrLate() {
         FarUploadBudget budget = new FarUploadBudget(0, 3 * MS, 2048 * KB);
         assertTrue(budget.mayStart(50 * MS, 64 * 1024 * KB));

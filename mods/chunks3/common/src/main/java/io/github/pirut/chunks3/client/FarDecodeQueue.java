@@ -78,6 +78,51 @@ final class FarDecodeQueue<T> {
         return n;
     }
 
+    /** Submit in lane order, interleaved so a short scheduling budget still feeds both workers. */
+    void prepare(int limit, long deadline, LongSupplier clock, Consumer<T> prepare) {
+        var realJobs = real.values().iterator();
+        var previewJobs = previews.values().iterator();
+        int realLeft = limit, previewLeft = limit;
+        while (clock.getAsLong() < deadline) {
+            boolean hasReal = realLeft > 0 && realJobs.hasNext();
+            boolean hasPreview = previewLeft > 0 && previewJobs.hasNext();
+            if (!hasReal && !hasPreview) break;
+            if (hasPreview && (previewNext || !hasReal)) {
+                prepare.accept(previewJobs.next());
+                previewLeft--;
+                previewNext = false;
+            } else {
+                prepare.accept(realJobs.next());
+                realLeft--;
+                previewNext = hasPreview;
+            }
+        }
+    }
+
+    private boolean previewNext;
+
+    void drainReady(long start, long nanos, long previewShare, LongSupplier clock,
+                   java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
+        long deadline = start + nanos;
+        long reserve = previews.isEmpty() ? 0 : previewShare;
+        long realWork = installReady(real, deadline - reserve, nanos - reserve, clock, ready, install);
+        // Account for the unpacking that used to run inside this budget. Moving it off-thread
+        // must not flood the meshers and compete with the real zoom patch during a pan.
+        installReady(previews, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
+    }
+
+    private long installReady(LinkedHashMap<Long,T> lane, long deadline, long credit, LongSupplier clock,
+                              java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
+        long spent = 0;
+        for (var it = lane.values().iterator(); it.hasNext() && spent < credit && clock.getAsLong() - deadline < 0;) {
+            T job = it.next();
+            if (!ready.test(job)) break;
+            it.remove();
+            spent += install.applyAsLong(job);
+        }
+        return spent;
+    }
+
     void clear() {
         real.clear();
         previews.clear();

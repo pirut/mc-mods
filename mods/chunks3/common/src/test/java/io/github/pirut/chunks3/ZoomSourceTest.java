@@ -370,6 +370,24 @@ class ZoomSourceTest {
         assertEquals(15, io.github.pirut.chunks3.zoom.ZoomReducedHalo.opacity(bottomDecoded[idxBottomOre]));
     }
 
+    @Test void retargetDuringSkylineStopsBeforeAnotherRowOrRoofAndDoesNotCachePartialTops() throws Exception {
+        var samples = new java.util.concurrent.atomic.AtomicInteger();
+        var cache = new ZoomSource.GeneratedTerrain(8);
+        Fake world = new Fake() {
+            @Override public int skyTop(int x, int z) { samples.incrementAndGet(); return 70; }
+            @Override public int[] skyTops(int cx, int cz, java.util.function.BooleanSupplier cancelled) {
+                return cache.skyTops(CubeKey.column(cx, cz), () -> super.skyTops(cx, cz, cancelled));
+            }
+        };
+        var result = ZoomSource.tile(world, 0, 0, 12, () -> samples.get() > 0, () -> 1L, Runnable::run)
+                .get(5, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(ZoomTileData.Status.FAILED, result.data().status());
+        assertEquals(16, samples.get());
+        int[] fresh = world.skyTops(-1, -1, () -> false);
+        assertEquals(256 + 16, samples.get());
+        assertEquals(70, fresh[255]);
+    }
+
     @Test void cancelledSnapshotSkipsLiveCopyAndGeneration() throws Exception {
         Fake world = new Fake();
         int[] copies = {0};

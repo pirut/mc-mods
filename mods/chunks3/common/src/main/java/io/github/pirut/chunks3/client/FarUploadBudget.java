@@ -64,4 +64,11 @@ final class FarUploadBudget {
         }
         return n;
     }
+    /** A fence can release hundreds of ranges at once. Resume at this cursor next frame
+     * instead of draining them all ahead of the first upload. Only signaled batches enter. */
+    static int release(java.util.List<Runnable> callbacks, int first, long deadline, LongSupplier clock) {
+        while (first < callbacks.size() && clock.getAsLong() < deadline) callbacks.get(first++).run();
+        return first;
+    }
+
 }

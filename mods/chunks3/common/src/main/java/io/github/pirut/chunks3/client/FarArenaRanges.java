@@ -48,6 +48,7 @@ final class FarArenaRanges {
     /** Allocates a positive range, or returns null when no contiguous free range is large enough. */
     Allocation allocate(int size) {
         if (size <= 0) throw new IllegalArgumentException("Allocation size must be positive");
+        if (size > capacity - allocated) return null;
         FreeRange fit = null;
         if (freeBySize != null) {
             // Start zero includes every equal-size range; the set then breaks ties by address.
