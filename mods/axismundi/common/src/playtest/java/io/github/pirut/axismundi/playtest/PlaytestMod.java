@@ -27,6 +27,9 @@ public final class PlaytestMod {
 
     final Path out;
     final AtomicLong frames = new AtomicLong();
+    /** When each of the last {@link #FRAME_RING} frames ended (System.nanoTime), by frame number modulo the ring. */
+    static final int FRAME_RING = 8192;
+    final long[] frameEnds = new long[FRAME_RING];
     /** Fog colour (rgba), start and end, and camera Y as set for the sky and for the terrain in the last frame drawn. */
     volatile float[] skyFog, terrainFog;
     /** Fog shape active during terrain rendering in the last frame drawn (e.g. SPHERE or CYLINDER). */
@@ -93,6 +96,8 @@ public final class PlaytestMod {
     }
 
     void afterFrame() {
+        long frame = frames.get();
+        frameEnds[(int) (frame % FRAME_RING)] = System.nanoTime();
         frames.incrementAndGet();
         Minecraft mc = Minecraft.getInstance();
         if (active == null) {
