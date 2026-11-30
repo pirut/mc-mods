@@ -40,6 +40,8 @@ public final class RetailTest implements ClientModInitializer {
     private int viewingTicks;
     private int visibleTicks;
     private volatile BlockPos entry;
+    private int settled, poseTicks;
+    private java.util.concurrent.CompletableFuture<Void> waterSetup;
 
     @Override public void onInitializeClient() {
         if (PackTest.enabled()) {
@@ -134,6 +136,11 @@ public final class RetailTest implements ClientModInitializer {
             menu.init(mc, 640, 360);
             PackFixture.checkControls(mc, menu);
             mc.setScreen(null);
+            if ("reference".equals(System.getenv("AXIS_PORTAL_WATER"))) {
+                entry = BlockPos.of(readEntry(mc));
+                startWater(mc);
+                return;
+            }
             stage++;
             var server = mc.getSingleplayerServer();
             server.execute(() -> {
@@ -211,10 +218,56 @@ public final class RetailTest implements ClientModInitializer {
                     System.out.println("AXIS TEST original pair after round trip " + entry + " to " + partner);
                 }).join();
             }
-            System.out.println("AXIS TEST PASS");
-            stage++;
-            mc.stop();
+            if (System.getenv("AXIS_PORTAL_WATER") == null) {
+                finish(mc);
+                return;
+            }
+            startWater(mc);
+        } else if (stage == 7 || stage == 8) {
+            captureWater(mc);
         }
+    }
+
+    private void startWater(Minecraft mc) {
+        mc.options.hideGui = true;
+        var server = mc.getSingleplayerServer();
+        waterSetup = server.submit(() -> WaterFixture.forward(server.getPlayerList().getPlayers().getFirst(), entry));
+        stage = 7;
+    }
+
+    private void captureWater(Minecraft mc) {
+        if (!waterSetup.isDone()) return;
+        waterSetup.join();
+        boolean reverse = stage == 8;
+        var anchor = reverse && immersive ? entry.offset(-1, -400, 0) : entry;
+        var feet = WaterFixture.feet(anchor, reverse);
+        var server = mc.getSingleplayerServer();
+        check(++poseTicks < 900, "camera failed to settle at " + feet + ", actual " + mc.player.position());
+        if (mc.player.position().distanceToSqr(feet) > 0.001) {
+            settled = 0;
+            if (poseTicks % 40 == 0) {
+                waterSetup = server.submit(() -> WaterFixture.pose(server.getPlayerList().getPlayers().getFirst(), feet, reverse));
+            }
+            return;
+        }
+        if (++settled < 140) return;
+        String name = "water-" + (reverse ? "reverse" : "forward") + ".png";
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            image.writeToFile(new java.io.File(mc.gameDirectory, "screenshots/" + name));
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+        if (reverse) {
+            finish(mc);
+        } else {
+            waterSetup = server.submit(() -> WaterFixture.reverse(server.getPlayerList().getPlayers().getFirst(), entry, immersive));
+            settled = poseTicks = 0;
+            stage = 8;
+        }
+    }
+
+    private void finish(Minecraft mc) {
+        System.out.println("AXIS TEST PASS");
+        stage = 9;
+        mc.stop();
     }
 
     private static java.nio.file.Path entryFile(Minecraft mc) {

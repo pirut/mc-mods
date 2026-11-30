@@ -169,13 +169,18 @@ public final class CubicClient {
             return;
         }
         if (stage == Stage.AFTER_CUTOUT_BLOCKS
-                || (stage == Stage.AFTER_ENTITIES && !renderer.drewOpaqueThisPass())) {
+                || (stage == Stage.AFTER_ENTITIES && !LevelPasses.active().opaque)) {
+            LevelPasses.active().opaque = true;
             renderer.drawOpaque(camera, frustum, modelView, projection);
             world.far().draw(camera, frustum, modelView, projection);
         } else if (stage == Stage.AFTER_BLOCK_ENTITIES) {
             renderer.drawBlockEntities(camera, frustum, pose, partialTick);
         } else if (stage == Stage.AFTER_TRANSLUCENT_BLOCKS || stage == Stage.AFTER_PARTICLES) {
-            world.far().drawWater(camera, modelView, projection);
+            // Both hooks cover loaders that omit one stage. A portal may have drawn both
+            // for its own camera between the caller's opaque and translucent stages.
+            if (LevelPasses.active().translucent) return;
+            LevelPasses.active().translucent = true;
+            world.far().drawWater(camera, frustum, modelView, projection);
             renderer.drawTranslucent(camera, frustum, modelView, projection);
         }
     }
