@@ -113,7 +113,7 @@ final class FarWaterBuffers {
                 // be an in-flight write to ranges the allocator considers unused.
                 for (Buffer candidate : buffers) if (candidate.format.equals(format)) {
                     var range = candidate.ranges.allocate(quads);
-                    if (range != null) return candidate.write(vertices, range, indexCount, true);
+                    if (range != null) return candidate.write(vertices, range, state.indexCount(), true);
                 }
             }
             Buffer buffer = null;
