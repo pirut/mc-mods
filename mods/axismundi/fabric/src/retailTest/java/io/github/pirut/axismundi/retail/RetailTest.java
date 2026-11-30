@@ -4,6 +4,7 @@ import io.github.pirut.axismundi.AxisReadiness;
 import io.github.pirut.axismundi.AxisWorlds;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -24,9 +25,11 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 /** Run on an isolated Fabric instance with -Daxismundi.retailTest=true. Creates a fresh disposable save. */
 public final class RetailTest implements ClientModInitializer {
     private final boolean immersive = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("immersive_portals");
+    private final boolean revisit = Boolean.getBoolean("axismundi.retailRevisit");
     private int stage;
-    private int menuTicks;
+    private int menuFrames;
     private boolean crossed;
+    private boolean returning;
     private boolean rendered;
     private int netherTicks;
     private int viewingTicks;
@@ -34,7 +37,9 @@ public final class RetailTest implements ClientModInitializer {
     private volatile BlockPos entry;
 
     @Override public void onInitializeClient() {
-        if (Boolean.getBoolean("axismundi.retailTest")) ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        if (!Boolean.getBoolean("axismundi.retailTest")) return;
+        ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+        if (immersive) ImmersiveProbe.observeRenderPasses();
     }
 
     private void tick(Minecraft mc) {
@@ -43,6 +48,7 @@ public final class RetailTest implements ClientModInitializer {
                     + " remote " + mc.level.getBlockState(entry.offset(-1, -400, 0))
                     + " rendered " + ImmersiveProbe.rendered() + " faces " + ImmersiveProbe.count(mc));
         }
+        if (stage == 0 && revisit) stage = 1;
         if (stage == 0 && mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
             stage++;
             String name = "Axis regression " + System.currentTimeMillis();
@@ -55,8 +61,10 @@ public final class RetailTest implements ClientModInitializer {
             check(mc.player.getY() < 320 && mc.level.noCollision(mc.player, mc.player.getBoundingBox()), "first visible spawn");
             check(!mc.level.getBlockState(mc.player.blockPosition().below()).isAir(), "first visible support");
             stage++;
-            mc.setScreen(new PauseScreen(true));
-        } else if (stage == 2 && mc.screen instanceof PauseScreen menu && ++menuTicks >= 5) {
+            var menu = new PauseScreen(true);
+            mc.setScreen(menu);
+            ScreenEvents.afterRender(menu).register((screen, graphics, x, y, delta) -> menuFrames++);
+        } else if (stage == 2 && mc.screen instanceof PauseScreen menu && menuFrames >= 2) {
             checkControls(mc, menu);
             capture(mc, "axis-pause");
             menu.init(mc, 640, 360);
@@ -67,6 +75,11 @@ public final class RetailTest implements ClientModInitializer {
             server.execute(() -> {
                 ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
                 var level = player.serverLevel();
+                if (revisit) {
+                    entry = new BlockPos(98, 72, 30);
+                    player.teleportTo(level, 98.75, 72, 28, 0, 0);
+                    return;
+                }
                 BlockPos pos = player.blockPosition().offset(2, 1, 0);
                 entry = pos;
                 AxisReadiness.pinBox(level, this, (pos.getX()-20)>>4, (pos.getX()+20)>>4, -26, -17,
@@ -87,6 +100,9 @@ public final class RetailTest implements ClientModInitializer {
                         level.setBlock(pos.offset(0,-1,dz), Blocks.STONE.defaultBlockState(), 3);
                         for (int dy = 0; dy <= 2; dy++) level.setBlock(pos.offset(0,dy,dz), Blocks.AIR.defaultBlockState(), 3);
                     }
+                    for (int dx = 0; dx <= 1; dx++) for (int dy = 0; dy <= 2; dy++) {
+                        level.setBlock(pos.offset(dx, dy, -4), (dy == 1 ? Blocks.EMERALD_BLOCK : Blocks.SEA_LANTERN).defaultBlockState(), 3);
+                    }
                     for (int dx = -1; dx <= 2; dx++) for (int dy = -1; dy <= 3; dy++) {
                         boolean edge = dx == -1 || dx == 2 || dy == -1 || dy == 3;
                         level.setBlock(pos.offset(dx, dy, 0), (edge ? Blocks.OBSIDIAN : Blocks.AIR).defaultBlockState(), 3);
@@ -101,7 +117,7 @@ public final class RetailTest implements ClientModInitializer {
             rendered = true;
             var remote = mc.level.getBlockState(new BlockPos(entry.getX()-1, entry.getY()-400, entry.getZ()));
             if (ImmersiveProbe.placeholder(remote)
-                    && mc.level.getBlockState(entry.offset(-1, -399, 2)).is(Blocks.DIAMOND_BLOCK) && ++visibleTicks >= 40) {
+                    && mc.level.getBlockState(entry.offset(-1, -399, 2)).is(Blocks.DIAMOND_BLOCK) && ++visibleTicks % 20 == 0 && seesMarker(mc, false)) {
                 capture(mc, "axis-immersive-window");
                 System.out.println("AXIS TEST rendered same-world aperture with remote terrain " + remote);
                 crossed = true;
@@ -114,10 +130,16 @@ public final class RetailTest implements ClientModInitializer {
             stage++;
             var server = mc.getSingleplayerServer();
             server.execute(() -> server.getPlayerList().getPlayers().getFirst().setPortalCooldown(0));
-        } else if (stage == 4 && immersive && mc.player.getY() < -272 && ++netherTicks >= 12) {
-            mc.options.keyDown.setDown(true);
+        } else if (stage == 4 && immersive && mc.player.getY() < -272 && !returning) {
+            if (++netherTicks < 12) return;
+            mc.player.setYRot(180);
+            if (netherTicks % 20 == 0 && ImmersiveProbe.rendered() && (revisit || seesMarker(mc, true))) {
+                capture(mc, "axis-return-window");
+                returning = true;
+                mc.options.keyUp.setDown(true);
+            }
         } else if (stage == 4 && mc.player.getY() > -64) {
-            mc.options.keyDown.setDown(false);
+            mc.options.keyUp.setDown(false);
             check(!immersive || rendered, "see-through portal");
             checkPortal(mc);
             check(mc.player.getBlockY() == entry.getY(), "return height");
@@ -125,6 +147,23 @@ public final class RetailTest implements ClientModInitializer {
             stage++;
             mc.stop();
         }
+    }
+
+    /** The solid cyan stripe behind the destination must actually appear in the rendered aperture. */
+    private static boolean seesMarker(Minecraft mc, boolean emerald) {
+        int matched = 0;
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            int cx = image.getWidth()/2, cy = image.getHeight()/2;
+            for (int x = cx - 24; x < cx + 24; x += 2) for (int y = cy - 12; y < cy + 12; y += 2) {
+                int abgr = image.getPixelRGBA(x, y);
+                int red = abgr & 255, green = (abgr >>> 8) & 255, blue = (abgr >>> 16) & 255;
+                boolean target = emerald ? green > blue + 35 && green > red + 35
+                        : blue > red + 18 && green > red + 18 && Math.abs(green - blue) < 50;
+                if (target) matched++;
+            }
+        }
+        System.out.println("AXIS TEST " + (emerald ? "emerald" : "diamond") + " marker visible in " + matched + "/288 aperture samples");
+        return matched > 100;
     }
 
     private static void capture(Minecraft mc, String name) {
@@ -158,6 +197,16 @@ public final class RetailTest implements ClientModInitializer {
     }
 
     private static class ImmersiveProbe {
+        private static long nextReport;
+        static void observeRenderPasses() {
+            net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents.LAST.register(context -> {
+                if (!qouteall.imm_ptl.core.render.context_management.PortalRendering.isRendering() || System.nanoTime() < nextReport) return;
+                nextReport = System.nanoTime() + 5_000_000_000L;
+                var renderer = io.github.pirut.chunks3.client.ClientCubeWorld.current().renderer();
+                System.out.println("AXIS TEST portal camera " + context.camera().getPosition() + " meshes "
+                        + renderer.visibleMeshCount() + " visible, " + renderer.pendingCount() + " pending");
+            });
+        }
         static int count(Minecraft mc) {
             return mc.level.getEntitiesOfClass(qouteall.imm_ptl.core.portal.Portal.class,
                     mc.player.getBoundingBox().inflate(16)).size();

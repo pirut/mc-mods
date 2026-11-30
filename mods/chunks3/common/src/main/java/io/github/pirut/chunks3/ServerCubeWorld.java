@@ -1827,22 +1827,30 @@ public final class ServerCubeWorld extends CubeWorld {
             if (cube != null) {
                 sendCube(watcher, cube);
                 if (--budget == 0) break;
-            } else if (pending.size() < PLAYER_PENDING) request(key, true);
+            } else if (pending.size() < PLAYER_PENDING && request(key, true) && --budget == 0) break;
         }
     }
 
-    /** Send the authoritative landing terrain before a same-level teleport changes the client camera. */
-    public void sendLandingTerrain(ServerPlayer player, net.minecraft.world.phys.AABB bounds) {
+    /** Queues a complete landing snapshot, requesting any missing cube for a reconnect. Server thread. */
+    public boolean sendLandingTerrain(ServerPlayer player, net.minecraft.world.phys.AABB bounds) {
         Watcher watcher = watchers.get(player.getUUID());
-        if (watcher == null || watcher.player != player) return;
+        if (watcher == null || watcher.player != player) return false;
+        var landing = new ArrayList<Cube>();
+        boolean ready = true;
         for (int x = Mth.floor(bounds.minX) >> 4; x <= Mth.floor(bounds.maxX) >> 4; x++) {
             for (int z = Mth.floor(bounds.minZ) >> 4; z <= Mth.floor(bounds.maxZ) >> 4; z++) {
                 for (int y = Mth.floor(bounds.minY) >> 4; y <= Mth.floor(bounds.maxY) >> 4; y++) {
-                    Cube cube = cubes.get(CubeKey.pack(x, y, z));
-                    if (cube != null) sendCube(watcher, cube);
+                    long key = CubeKey.pack(x, y, z);
+                    Cube cube = cubes.get(key);
+                    if (cube == null) {
+                        request(key, true);
+                        ready = false;
+                    } else landing.add(cube);
                 }
             }
         }
+        if (ready) for (Cube cube : landing) sendCube(watcher, cube);
+        return ready;
     }
 
     /** Sends a loaded cube, and its column's tops if the player has not had them; the bytes sent. */

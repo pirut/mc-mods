@@ -3,9 +3,10 @@ package io.github.pirut.axismundi.fabric;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.axismundi.portal.AxisNetherPortals;
 import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.CubeOffsets;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import java.util.HashSet;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.BlockUtil;
@@ -54,13 +55,16 @@ public final class ImmersiveShafts {
         ServerTickEvents.END_WORLD_TICK.register(level -> {
             if (!AxisWorlds.isAxisWorld(level) || level.getGameTime() % 4 != 0
                     || !(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return;
+            var offsets = CubeOffsets.of(Math.min(4, level.getServer().getPlayerList().getViewDistance()), 2);
             for (var player : level.players()) {
-                var remote = new LongOpenHashSet();
+                var remote = new LongLinkedOpenHashSet();
                 for (var portal : level.getEntitiesOfClass(NetherPortalEntity.class, player.getBoundingBox().inflate(32))) {
                     if (portal.getDestDim() != level.dimension()) continue;
                     BlockPos at = BlockPos.containing(portal.getDestPos());
-                    for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++)
-                        remote.add(CubeKey.pack((at.getX() >> 4)+x, (at.getY() >> 4)+y, (at.getZ() >> 4)+z));
+                    for (int i = 0; i < offsets.size(); i++) {
+                        remote.add(CubeKey.pack((at.getX() >> 4) + offsets.dx(i),
+                                (at.getY() >> 4) + offsets.dy(i), (at.getZ() >> 4) + offsets.dz(i)));
+                    }
                 }
                 cubes.updatePortalView(player, remote);
             }

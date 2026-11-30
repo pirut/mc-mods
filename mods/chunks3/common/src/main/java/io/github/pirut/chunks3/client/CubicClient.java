@@ -20,6 +20,11 @@ import org.joml.Matrix4f;
 public final class CubicClient {
     private CubicClient() {}
 
+    /** Optional camera-relative clip plane for a portal pass in the layered terrain shader. */
+    public static void setPortalClipPlane(java.util.function.Supplier<org.joml.Vector4f> plane) {
+        ViewShader.portalClipPlane = plane;
+    }
+
     private static long lastFrame;
     private static int perfTicks;
     /** Ticks between perf log lines, with {@code -Dchunks3.cubic.perf=true}. */

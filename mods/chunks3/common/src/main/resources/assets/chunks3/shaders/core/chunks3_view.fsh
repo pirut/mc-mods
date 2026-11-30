@@ -22,10 +22,12 @@ in float vertexDistance;
 in vec4 vertexColor;
 in vec2 texCoord0;
 in float height;
+in float portalDistance;
 
 out vec4 fragColor;
 
 void main() {
+    if (portalDistance < 0.0) discard;
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
     if (color.a < AlphaCutout) {
         discard;

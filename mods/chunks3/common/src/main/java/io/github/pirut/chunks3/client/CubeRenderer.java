@@ -127,6 +127,11 @@ public final class CubeRenderer {
     private int caveCulled;
     /** The cubes the last cave search reached, or null when it culled nothing; block entities use it too. */
     private @org.jetbrains.annotations.Nullable LongOpenHashSet caveSeen;
+    // Each view drawn last frame competes for the same bounded mesh budget. A portal camera can
+    // be hundreds of blocks from the player even though its nearby wall fills the screen.
+    private LongOpenHashSet camerasThisFrame = new LongOpenHashSet();
+    private LongOpenHashSet camerasLastFrame = new LongOpenHashSet();
+
     private int ticks, drawnFrame = -1, frame;
     /** The level passes (see {@link LevelPasses}) this renderer last culled for, drew the opaque layers in and drew the translucent ones in. */
     private int culledPass = -1, opaquePass = -1, translucentPass = -1;
@@ -379,6 +384,13 @@ public final class CubeRenderer {
                 double later = ViewOrder.later(dx, dz, lookX, lookZ, 1.5);
                 distance = (long) (distance * later * later);
             }
+            if (camerasLastFrame.size() > 1) {
+                for (var itCamera = camerasLastFrame.iterator(); itCamera.hasNext();) {
+                    long at = itCamera.nextLong();
+                    long x = CubeKey.x(key) - CubeKey.x(at), y = CubeKey.y(key) - CubeKey.y(at), z = CubeKey.z(key) - CubeKey.z(at);
+                    distance = Math.min(distance, x*x + 2*y*y + z*z);
+                }
+            }
             order.add(orderEntry(distance, ready.size()));
             ready.add(key);
         }
@@ -573,6 +585,7 @@ public final class CubeRenderer {
      */
     private void prepare(Camera camera, Frustum frustum) {
         Vec3 position = camera.getPosition();
+        camerasThisFrame.add(CubeKey.ofBlock(BlockPos.containing(position)));
         if (drawnFrame != frame) {
             drawnFrame = frame;
             long start = System.nanoTime();
@@ -720,6 +733,10 @@ public final class CubeRenderer {
     public int regionUsedMegabytes() { return (int) (regions.usedBytes() >> 20); }
 
     public void beginFrame() {
+        var reuse = camerasLastFrame;
+        camerasLastFrame = camerasThisFrame;
+        camerasThisFrame = reuse;
+        reuse.clear();
         lastDrawCalls = drawCalls;
         drawCalls = 0;
         frame++;

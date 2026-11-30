@@ -6,8 +6,10 @@ import io.github.pirut.axismundi.AxisHold;
 import io.github.pirut.axismundi.AxisRespawn;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
-import java.util.HashSet;
-import java.util.Set;
+import io.github.pirut.chunks3.ArrivalWait;
+import java.util.HashMap;
+import java.util.Map;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -32,21 +34,29 @@ public final class AxisMundiFabric implements ModInitializer {
         AxisMundi.init("fabric");
         if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("immersive_portals")) ImmersiveShafts.register();
         PayloadTypeRegistry.playS2C().register(SpawnReady.TYPE, StreamCodec.unit(SpawnReady.INSTANCE));
-        Set<ServerGamePacketListenerImpl> joining = new HashSet<>();
+        Map<ServerGamePacketListenerImpl, Long> joining = new HashMap<>();
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            if (AxisWorlds.isAxis(server)) joining.add(handler);
+            if (AxisWorlds.isAxis(server)) joining.put(handler, System.currentTimeMillis());
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> joining.remove(handler));
         // The landing teleport is queued before this signal on the same ordered connection.
-        ServerTickEvents.END_SERVER_TICK.register(server -> joining.removeIf(handler -> {
-            ServerPlayer player = handler.player;
-            if (AxisHold.isHeld(player) || AxisRespawn.hasActiveHandoff(player)) return false;
-            if (CubicLevel.of(player.level()) instanceof ServerCubeWorld cubes) {
-                cubes.sendLandingTerrain(player, player.getBoundingBox().inflate(1));
+        ServerTickEvents.END_SERVER_TICK.register(server -> {
+            for (var it = joining.entrySet().iterator(); it.hasNext();) {
+                var join = it.next();
+                var handler = join.getKey();
+                if (ArrivalWait.overdue(join.getValue(), System.currentTimeMillis())) {
+                    it.remove();
+                    handler.disconnect(Component.translatable("axismundi.spawn.timeout"));
+                    continue;
+                }
+                ServerPlayer player = handler.player;
+                if (AxisHold.isHeld(player) || AxisRespawn.hasActiveHandoff(player)) continue;
+                if (AxisWorlds.isAxisWorld(player.level()) && (!(CubicLevel.of(player.level()) instanceof ServerCubeWorld cubes)
+                        || !cubes.sendLandingTerrain(player, player.getBoundingBox().inflate(1)))) continue;
+                it.remove();
+                ServerPlayNetworking.send(player, SpawnReady.INSTANCE);
             }
-            ServerPlayNetworking.send(player, SpawnReady.INSTANCE);
-            return true;
-        }));
+        });
         ServerLifecycleEvents.SERVER_STOPPED.register(server -> joining.clear());
         ServerLifecycleEvents.SERVER_STARTING.register(AxisWorlds::prepareSpawnRules);
         ServerLifecycleEvents.SERVER_STOPPING.register(AxisWorlds::onServerStopping);
