@@ -96,7 +96,9 @@ final class FarWaterBuffers {
             var range = candidate.ranges.allocate(quads);
             if (range != null) return candidate.mesh(range, state.indexCount());
         }
-        Buffer buffer = new Buffer(format, SHARED ? Math.max(FIRST_QUADS, quads) : quads);
+        int page = FIRST_QUADS;
+        if (gpu != null && gpu.mapRanges) page = Math.min(page, gpu.pageBytes() / (4 * format.getVertexSize()));
+        Buffer buffer = new Buffer(format, SHARED ? Math.max(page, quads) : quads);
         buffers.add(buffer);
         return buffer.mesh(buffer.ranges.allocate(quads), state.indexCount());
     }
@@ -105,7 +107,7 @@ final class FarWaterBuffers {
         Buffer buffer = target.buffer;
         ByteBuffer data = part.mesh().vertexBuffer().slice(first * 4 * buffer.stride, count * 4 * buffer.stride);
         if (BATCH) move(data, buffer.format, count * 4, x - region(x), y - region(y), z - region(z));
-        buffer.write(data, target.range.start() + first, SHARED && gpu != null && gpu.mapRanges);
+        buffer.write(data, target.range.start() + first, SHARED && gpu != null && gpu.mapUploads);
     }
 
     /** Moves every corner of a mesh's vertices by whole blocks, in place. */

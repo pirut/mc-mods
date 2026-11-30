@@ -78,15 +78,28 @@ final class FarDecodeQueue<T> {
         return n;
     }
 
-    void prepare(int limit, Consumer<T> prepare) {
-        for (var lane : java.util.List.of(real, previews)) {
-            int count = 0;
-            for (T job : lane.values()) {
-                if (count++ == limit) break;
-                prepare.accept(job);
+    /** Submit in lane order, interleaved so a short scheduling budget still feeds both workers. */
+    void prepare(int limit, long deadline, LongSupplier clock, Consumer<T> prepare) {
+        var realJobs = real.values().iterator();
+        var previewJobs = previews.values().iterator();
+        int realLeft = limit, previewLeft = limit;
+        while (clock.getAsLong() < deadline) {
+            boolean hasReal = realLeft > 0 && realJobs.hasNext();
+            boolean hasPreview = previewLeft > 0 && previewJobs.hasNext();
+            if (!hasReal && !hasPreview) break;
+            if (hasPreview && (previewNext || !hasReal)) {
+                prepare.accept(previewJobs.next());
+                previewLeft--;
+                previewNext = false;
+            } else {
+                prepare.accept(realJobs.next());
+                realLeft--;
+                previewNext = hasPreview;
             }
         }
     }
+
+    private boolean previewNext;
 
     void drainReady(long start, long nanos, long previewShare, LongSupplier clock,
                    java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {

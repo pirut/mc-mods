@@ -17,13 +17,25 @@ class FarDecodeQueueTest {
         return read;
     }
 
+    @Test void dispatchYieldsBetweenJobsAndResumesWithTheOtherLane() {
+        var queue = new FarDecodeQueue<Integer>();
+        queue.offer(0, 10, false);
+        queue.offer(1, 20, true);
+        var starts = new java.util.ArrayList<Integer>();
+        long[] clock = {0};
+        queue.prepare(2, 1, () -> clock[0], job -> { starts.add(job); clock[0]++; });
+        assertEquals(List.of(10), starts);
+        queue.prepare(2, 2, () -> clock[0], job -> { starts.add(job); clock[0]++; });
+        assertEquals(List.of(10, 20), starts);
+    }
+
     @Test void unfinishedRealDoesNotBlockPreparedPreviewOrLoseItsPlace() {
         FarDecodeQueue<Integer> queue = new FarDecodeQueue<>();
         queue.offer(1, 1, false);
         queue.offer(2, 2, false);
         queue.offer(3, 3, true);
         List<Integer> prepared = new ArrayList<>(), installed = new ArrayList<>();
-        queue.prepare(1, prepared::add);
+        queue.prepare(1, 4, () -> 0, prepared::add);
         assertEquals(List.of(1, 3), prepared);
         queue.drainReady(0, 4, 1, () -> 0, value -> value != 1, value -> { installed.add(value); return 1; });
         assertEquals(List.of(3), installed);

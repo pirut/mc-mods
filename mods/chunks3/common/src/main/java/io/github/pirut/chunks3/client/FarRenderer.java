@@ -837,7 +837,8 @@ public final class FarRenderer {
         decodedFrame = frame;
         long start = System.nanoTime();
         // A quarter of it is the stand-ins' while any wait (see FarDecodeQueue#drain).
-        decodes.prepare(fillingPatch() ? Math.min(DECODE_AHEAD, PATCH_BACKGROUND_COLUMNS) : DECODE_AHEAD, DecodeJob::start);
+        decodes.prepare(fillingPatch() ? Math.min(DECODE_AHEAD, PATCH_BACKGROUND_COLUMNS) : DECODE_AHEAD,
+                start + DECODE_NANOS / 4, System::nanoTime, DecodeJob::start);
         decodes.drainReady(start, DECODE_NANOS - DECODE_NANOS / 8, DECODE_NANOS / 4, System::nanoTime,
                 DecodeJob::ready, DecodeJob::install);
         // The tick's whole read, so a read past the budget shows as itself, not in a mean over columns.
@@ -1977,7 +1978,7 @@ public final class FarRenderer {
 
     private void upload(FarGpu gpu, boolean all) {
         long begin = System.nanoTime();
-        gpu.reclaim();
+        gpu.reclaim(all ? Long.MAX_VALUE : begin + UPLOAD_NANOS / 4);
         // Every result taken counts against the time, thrown away and empty ones too (see FarUploadBudget).
         FarUploadBudget budget = all ? null : new FarUploadBudget(begin, UPLOAD_NANOS,
                 FarFramePace.uploadBytes(UPLOAD_BYTES, pace.smoothed()));
@@ -2141,6 +2142,18 @@ public final class FarRenderer {
         long now = System.nanoTime();
         pace.frame(now - frameStart);
         frameStart = now;
+        // At this point the previous frame has swapped. Feed the driver's copy queue before
+        // drawing the current frame's near terrain and depth passes into the same GL context.
+        if (gpu != null && gpu.mapRanges && !closed && farDrawFrame == frame - 1) uploadFrame(gpu);
+    }
+
+    private int farDrawFrame = -1;
+
+    private void uploadFrame(FarGpu gpu) {
+        uploadedFrame = frame;
+        long start = System.nanoTime();
+        upload(gpu);
+        Timings.FAR_UPLOAD.since(start);
     }
 
     /** Draws the columns for the camera's squares, using a finer level only once all four of its columns are ready. */
@@ -2159,12 +2172,8 @@ public final class FarRenderer {
             if (patch != null) patch.drawsThisFrame("far terrain not in its own depth this frame");
             return;
         }
-        if (uploadedFrame != frame) {
-            uploadedFrame = frame;
-            long start = System.nanoTime();
-            upload(gpu);
-            Timings.FAR_UPLOAD.since(start);
-        }
+        farDrawFrame = frame;
+        if (uploadedFrame != frame) uploadFrame(gpu);
         long start = System.nanoTime();
         try { drawColumns(gpu, camera, frustum, modelView, projection); }
         finally { Timings.FAR_DRAW.since(start); }

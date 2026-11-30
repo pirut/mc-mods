@@ -68,6 +68,10 @@ final class FarGpu {
     // Apple GL can serialize a small glBufferSubData behind draws reading another
     // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
     final boolean mapRanges;
+    final boolean mapUploads;
+    @Nullable private final IntBuffer staging;
+    private int recovered;
+    private boolean signaled;
     private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
     private long fence;
     private final List<Arena> arenas = new ArrayList<>();
@@ -146,6 +150,8 @@ final class FarGpu {
         RenderSystem.assertOnRenderThread();
         mapRanges = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
                 .toLowerCase(java.util.Locale.ROOT).contains("apple");
+        mapUploads = mapRanges && Boolean.getBoolean("chunks3.far.appleMapUploads");
+        staging = mapRanges && !mapUploads ? MemoryUtil.memAllocInt(UploadSlice.BYTES / Integer.BYTES) : null;
         depthPrepass = prepassByDefault(DEPTH_PREPASS, GL11C.glGetString(GL11C.GL_VENDOR), GL11C.glGetString(GL11C.GL_RENDERER));
         vao = GL30C.glGenVertexArrays();
         if (INDEXED) {
@@ -166,7 +172,7 @@ final class FarGpu {
         }
         int max = GL11C.glGetInteger(GL31C.GL_MAX_TEXTURE_BUFFER_SIZE);
         maxArenaQuads = Math.max(1 << 16, max);
-        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 2048), 64, 65536) * 64 : ARENA_QUADS;
+        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 512), 64, 65536) * 64 : ARENA_QUADS;
         arenaQuads = Math.min(page, maxArenaQuads);
         version = glslVersion() + (INDEXED ? "#define EARTH_INDEXED\n" : "");
         if (version.startsWith("#version 150"))
@@ -247,6 +253,7 @@ final class FarGpu {
     }
 
     long quadBytes() { return quadBytes; }
+    int pageBytes() { return arenaQuads * 16; }
 
     // Columns ------------------------------------------------------------------------------------
 
@@ -348,7 +355,10 @@ final class FarGpu {
             }
         }
         int first = allocation.start + base + texel;
-        allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
+        if (staging != null) {
+            staging.clear().put(data, texel * 4, count * 4).flip();
+            allocation.arena.buffer.transfer(first, staging);
+        } else allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapUploads);
     }
 
     void free(@Nullable Allocation allocation) {
@@ -362,15 +372,21 @@ final class FarGpu {
 
     /** Never wait on the GPU. A range removed since the previous fence goes into
      * the next batch and stays unavailable to the allocator until that fence signals. */
-    void reclaim() {
+    void reclaim(long deadline) {
         if (!mapRanges) return;
-        if (fence != 0) {
+        if (fence != 0 && !signaled) {
             int status = GL32C.glClientWaitSync(fence, 0, 0);
             if (status != GL32C.GL_ALREADY_SIGNALED && status != GL32C.GL_CONDITION_SATISFIED) return;
-            for (Runnable release : fenced) release.run();
-            fenced.clear();
+            signaled = true;
             GL32C.glDeleteSync(fence);
             fence = 0;
+        }
+        if (signaled) {
+            recovered = FarUploadBudget.release(fenced, recovered, deadline, System::nanoTime);
+            if (recovered != fenced.size()) return;
+            fenced.clear();
+            recovered = 0;
+            signaled = false;
         }
         if (!retired.isEmpty()) {
             fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -1465,6 +1481,7 @@ final class FarGpu {
     private boolean packSamplers;
 
     void close() {
+        if (staging != null) MemoryUtil.memFree(staging);
         RenderSystem.assertOnRenderThread();
         if (fence != 0) GL32C.glDeleteSync(fence);
         for (Arena arena : arenas) arena.close();
@@ -1575,6 +1592,14 @@ final class FarGpu {
 
         /** A copy of one texel's ints, of a buffer that grows. */
         int[] texel(int texel) { return Arrays.copyOfRange(contents, texel * 4, texel * 4 + 4); }
+
+        /** The client memory is reusable when subdata returns. The destination range stays
+         * private until all slices are present, and a retired range stays fenced before reuse. */
+        void transfer(int first, IntBuffer slice) {
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+            try { GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, slice); }
+            finally { GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0); }
+        }
 
         /** The allocator owns this whole range exclusively, including on the GPU. */
         void write(int first, int[] data, int offset, int length, boolean mapped) {
