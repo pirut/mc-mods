@@ -29,7 +29,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.annotation.Nullable;
@@ -992,11 +994,12 @@ public final class FarRenderer {
             long start = System.nanoTime();
             try {
                 if (pendingPlan != null) {
-                    PlanSnapshot result = pendingPlan.join();
+                    var done = pendingPlan;
                     pendingPlan = null;
+                    PlanSnapshot result = finished(done, this::planFailed);
                     // A completed turn may lag the eye briefly. Never reinstate a zoom after leaving
                     // it, or a plan from before a teleport or a change of drawing distance.
-                    if ((zoomView == null) == (result.view == null) && result.finest == finest
+                    if (result != null && (zoomView == null) == (result.view == null) && result.finest == finest
                             && result.outer == outer && result.hole == Far.hole()
                             && Math.abs((long) bx - result.bx) < Far.width(Far.MAX_LEVEL)
                             && Math.abs((long) bz - result.bz) < Far.width(Far.MAX_LEVEL)) {
@@ -1085,6 +1088,28 @@ public final class FarRenderer {
     private static final ExecutorService PLANNER = Executors.newSingleThreadExecutor(
             NamedThreads.numbered("Far planner", Thread.NORM_PRIORITY - 1));
     private CompletableFuture<PlanSnapshot> pendingPlan;
+    private int planFailures;
+
+    /** A finished plan's result, or null when it failed: then {@code failed} hears why. */
+    @Nullable static <T> T finished(CompletableFuture<T> plan, java.util.function.Consumer<Throwable> failed) {
+        try {
+            return plan.join();
+        } catch (CompletionException | CancellationException failure) {
+            failed.accept(failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure);
+            return null;
+        }
+    }
+
+    /**
+     * A plan that failed may have applied only part of its batch of column changes, so the
+     * planner's copy of the columns starts again from every column held, and the next tick plans afresh.
+     */
+    private void planFailed(Throwable failure) {
+        if (planFailures++ == 0) Cubic.LOGGER.error("Far plan failed; planning again from every column", failure);
+        else if (planFailures % 100 == 0) Cubic.LOGGER.warn("Far plan failed {} times: {}", planFailures, failure.toString());
+        changedColumns.whole();
+        for (Column column : columns.values()) changedColumns.set(column.key, column, column.meshed);
+    }
     // Only the planner reads or writes these two maps, in submission order. A finished
     // result can be discarded without losing the batch applied before computing it.
     private final Long2ObjectOpenHashMap<Column> plannerColumns = new Long2ObjectOpenHashMap<>();

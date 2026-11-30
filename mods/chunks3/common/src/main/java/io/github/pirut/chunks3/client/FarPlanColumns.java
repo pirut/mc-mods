@@ -10,6 +10,13 @@ import javax.annotation.Nullable;
 final class FarPlanColumns<T> {
     private final Long2ObjectOpenHashMap<T> changed = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet ready = new LongOpenHashSet();
+    private boolean whole;
+
+    /** Makes this batch the whole state: applying it first forgets every place the planner held,
+     * so the caller then sets every column it has. Used after a plan that failed part way. */
+    void whole() {
+        whole = true;
+    }
 
     void set(long key, @Nullable T column, boolean meshed) {
         changed.put(key, column);
@@ -18,6 +25,10 @@ final class FarPlanColumns<T> {
     }
 
     void apply(Long2ObjectOpenHashMap<T> columns, LongOpenHashSet meshed) {
+        if (whole) {
+            columns.clear();
+            meshed.clear();
+        }
         Long2ObjectMaps.fastForEach(changed, entry -> {
             long key = entry.getLongKey();
             T column = entry.getValue();

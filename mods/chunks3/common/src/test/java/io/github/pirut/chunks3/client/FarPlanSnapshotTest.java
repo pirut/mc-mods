@@ -7,6 +7,8 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.world.phys.Vec3;
+import java.util.ArrayList;
+import java.util.concurrent.CompletableFuture;
 import org.junit.jupiter.api.Test;
 
 class FarPlanSnapshotTest {
@@ -29,6 +31,38 @@ class FarPlanSnapshotTest {
         assertEquals(expected.size(), result.plan.size());
         assertArrayEquals(new long[]{departed}, result.departed.toLongArray());
         assertTrue(previous.contains(retained));
+    }
+
+    @Test void aFailedPlanReportsItsCauseOnceAndYieldsNoResult() {
+        var failures = new ArrayList<Throwable>();
+        var boom = new IllegalStateException("boom");
+        var failed = CompletableFuture.<String>supplyAsync(() -> { throw boom; });
+        assertNull(FarRenderer.finished(failed, failures::add));
+        var cancelled = new CompletableFuture<String>();
+        cancelled.cancel(false);
+        assertNull(FarRenderer.finished(cancelled, failures::add));
+        assertEquals("plan", FarRenderer.finished(CompletableFuture.completedFuture("plan"), failures::add));
+        assertEquals(2, failures.size());
+        assertSame(boom, failures.get(0));
+    }
+
+    @Test void aWholeBatchReplacesWhatAFailedPlanLeftHalfApplied() {
+        var columns = new Long2ObjectOpenHashMap<String>();
+        var meshed = new LongOpenHashSet();
+        // Left behind part way: a column since evicted, and one meshed that no longer is.
+        columns.put(1L, "evicted");
+        columns.put(2L, "held");
+        meshed.add(1L);
+        meshed.add(2L);
+        var whole = new FarPlanColumns<String>();
+        whole.whole();
+        whole.set(2, "held", false);
+        whole.set(3, "new", true);
+        whole.apply(columns, meshed);
+        assertFalse(columns.containsKey(1L));
+        assertEquals("held", columns.get(2L));
+        assertEquals("new", columns.get(3L));
+        assertEquals(new LongOpenHashSet(new long[]{3}), meshed);
     }
 
     @Test void batchedChangesMatchTheLatestHeldAndMeshedState() {
