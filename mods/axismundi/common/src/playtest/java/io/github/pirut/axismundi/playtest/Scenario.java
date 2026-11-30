@@ -2157,36 +2157,53 @@ final class Scenario extends Harness implements Runnable {
     private List<References.View> netherBiomeViews() throws Exception {
         Report.Check c = report.check("4.4-biomes", "Crimson forest, warped forest, soul sand valley and basalt deltas match vanilla");
         var targets = java.util.Set.of("crimson_forest", "warped_forest", "soul_sand_valley", "basalt_deltas");
-        Map<String, BlockPos> sites = server(() -> {
-            Map<String, BlockPos> found = new LinkedHashMap<>();
-            for (int radius = 0; radius <= 1024 && found.size() < targets.size(); radius += 32) {
+        Map<String, List<BlockPos>> sites = server(() -> {
+            Map<String, List<BlockPos>> found = new LinkedHashMap<>();
+            for (int radius = 0; radius <= 1024; radius += 32) {
                 for (int dx = -radius; dx <= radius; dx += 32) for (int dz = -radius; dz <= radius; dz += 32) {
                     if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
-                    int x = spawn.getX()+dx, z = spawn.getZ()+dz;
-                    var key = cubes().generator().biome(x, -336, z).unwrapKey().orElseThrow().location().getPath();
-                    if (targets.contains(key)) found.putIfAbsent(key, new BlockPos(x, -336, z));
+                    int x = spawn.getX() + dx, z = spawn.getZ() + dz;
+                    String biome = cubes().generator().biome(x, -336, z).unwrapKey().orElseThrow().location().getPath();
+                    if (!targets.contains(biome)) continue;
+                    var candidates = found.computeIfAbsent(biome, key -> new ArrayList<>());
+                    if (candidates.size() < 12) candidates.add(new BlockPos(x, -336, z));
                 }
+                if (found.size() == targets.size() && found.values().stream().allMatch(list -> list.size() == 12)) break;
             }
             return found;
         });
         List<References.View> views = new ArrayList<>();
         for (var site : sites.entrySet()) {
-            BlockPos at = site.getValue();
-            ready(at.getX(), at.getY(), at.getZ(), 1, 2, STATION_TIMEOUT);
-            BlockPos camera = server(() -> {
-                for (BlockPos q : BlockPos.betweenClosed(at.offset(-8, -20, -8), at.offset(8, 20, 8))) {
-                    if (axis().getBlockState(q).isAir() && axis().getBlockState(q.above()).isAir()
-                            && axis().getBlockState(q.above(2)).isAir() && axis().getBlockState(q.below()).isCollisionShapeFullBlock(axis(), q.below())
-                            && axis().getBiome(q).unwrapKey().orElseThrow().location().getPath().equals(site.getKey())) return q.immutable();
+            for (BlockPos at : site.getValue()) {
+                if (ready(at.getX(), at.getY(), at.getZ(), 1, 2, STATION_TIMEOUT) < 0) continue;
+                References.View view = server(() -> netherView(at, site.getKey()));
+                if (view != null) {
+                    views.add(view);
+                    break;
                 }
-                return null;
-            });
-            if (camera != null) views.add(new References.View("nether-" + site.getKey(), References.Layer.NETHER,
-                    camera.getX()+.5, camera.getY(), camera.getZ()+.5, 0, 0, "noon", 5, false));
+            }
         }
         c.put("stations", views.toString());
         c.result(views.size() == targets.size(), views.size() + " of 4 named Nether biome stations found; see matching composites");
         return views;
+    }
+
+    /** Stand on the cave floor and face an open sight line in the requested biome. */
+    private References.View netherView(BlockPos at, String biome) {
+        ServerLevel level = axis();
+        for (BlockPos q : BlockPos.betweenClosed(at.offset(-8, -20, -8), at.offset(8, 20, 8))) {
+            if (!level.getBlockState(q).isAir() || !level.getBlockState(q.above()).isAir()
+                    || !level.getBlockState(q.above(2)).isAir()
+                    || !level.getBlockState(q.below()).isCollisionShapeFullBlock(level, q.below())
+                    || !level.getBiome(q).unwrapKey().orElseThrow().location().getPath().equals(biome)) continue;
+            for (Direction look : Direction.Plane.HORIZONTAL) {
+                int clear = 0;
+                while (clear < 8 && level.getBlockState(q.above().relative(look, clear + 1)).isAir()) clear++;
+                if (clear == 8) return new References.View("nether-" + biome, References.Layer.NETHER,
+                        q.getX() + .5, q.getY(), q.getZ() + .5, look.toYRot(), 0, "noon", 5, false);
+            }
+        }
+        return null;
     }
 
     /** Shoots every reference view (see {@link References}) in the Axis Mundi world. */

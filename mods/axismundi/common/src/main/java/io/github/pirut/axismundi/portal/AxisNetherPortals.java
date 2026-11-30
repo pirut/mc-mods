@@ -120,6 +120,22 @@ public final class AxisNetherPortals {
         }, level.getServer()).whenComplete((unused, error) -> lease.close());
     }
 
+    /** Opens only the two saved apertures. A stale or resized frame stays available for ordinary portal travel. */
+    public static CompletableFuture<Void> prepareSavedPair(ServerLevel level, ServerCubeWorld cubes,
+            BlockPos anchor, BlockPos partner, BiConsumer<BlockUtil.FoundRectangle, BlockUtil.FoundRectangle> convert) {
+        var lease = cubes.lease(AxisTrips.union(footprint(anchor), footprint(partner)));
+        return lease.ready().copy().orTimeout(120, TimeUnit.SECONDS).thenAcceptAsync(ready -> {
+            var index = CubicPortals.index(level);
+            if (!partner.equals(index.linked(anchor)) || !anchor.equals(index.linked(partner))) return;
+            var from = CubicPortals.frame(cubes, anchor);
+            var to = CubicPortals.frame(cubes, partner);
+            if (from == null || to == null || !anchor.equals(from.minCorner) || !partner.equals(to.minCorner)
+                    || band(from) == null || target(band(from)) != band(to) || from.axis1Size != to.axis1Size
+                    || from.axis2Size != to.axis2Size || cubes.getBlockState(anchor) != cubes.getBlockState(partner)) return;
+            convert.accept(from, to);
+        }, level.getServer()).whenComplete((unused, error) -> lease.close());
+    }
+
     /** A Nether trip's source: the frame by its full anchor (S3), still standing with the entity in it (S4). */
     private record Frame(Seek seek) implements AxisTrips.Source {
         @Override public Object key() { return seek.anchor(); }

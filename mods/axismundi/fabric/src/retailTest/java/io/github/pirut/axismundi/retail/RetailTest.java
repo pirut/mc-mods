@@ -65,6 +65,10 @@ public final class RetailTest implements ClientModInitializer {
             System.out.println("AXIS TEST waiting at " + mc.player.position() + " entrance " + mc.level.getBlockState(entry)
                     + " remote " + mc.level.getBlockState(entry.offset(-1, -400, 0))
                     + " rendered " + ImmersiveProbe.rendered() + " faces " + ImmersiveProbe.count(mc));
+            if (viewingTicks >= 2400) {
+                capture(mc, "axis-window-timeout");
+                throw new AssertionError("saved entrance did not display its destination within 120 seconds");
+            }
         }
         if (revisit && stage < 2 && mc.screen != null && mc.getOverlay() == null) {
             String title = mc.screen.getClass().getName() + " " + mc.screen.getTitle().getString() + " "
@@ -140,6 +144,7 @@ public final class RetailTest implements ClientModInitializer {
                     var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
                     var partner = entry.offset(-1, -400, 0);
                     check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "saved reciprocal link");
+                    System.out.println("AXIS TEST saved reciprocal link " + entry + " to " + partner);
                     if (prepareWide) {
                         // Rotate and widen the source, keeping its saved anchor and partner.
                         for (int x = -1; x <= 2; x++) for (int z = -1; z <= 3; z++)
@@ -203,6 +208,7 @@ public final class RetailTest implements ClientModInitializer {
                 mc.getSingleplayerServer().submit(() -> {
                     var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
                     check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "original pair after round trip");
+                    System.out.println("AXIS TEST original pair after round trip " + entry + " to " + partner);
                 }).join();
             }
             System.out.println("AXIS TEST PASS");
