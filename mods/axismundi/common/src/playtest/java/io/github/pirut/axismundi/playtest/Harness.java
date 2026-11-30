@@ -491,7 +491,11 @@ abstract class Harness {
             List<String> names = new ArrayList<>();
             try {
                 if (bossEvents == null) {
-                    bossEvents = net.minecraft.client.gui.components.BossHealthOverlay.class.getDeclaredField("events");
+                    // The field name differs in a retail Fabric client. 1.21.1 has one Map on the overlay.
+                    var maps = java.util.Arrays.stream(net.minecraft.client.gui.components.BossHealthOverlay.class.getDeclaredFields())
+                            .filter(f -> Map.class.isAssignableFrom(f.getType())).toList();
+                    if (maps.size() != 1) throw new NoSuchFieldException("expected one boss event map, found " + maps.size());
+                    bossEvents = maps.getFirst();
                     bossEvents.setAccessible(true);
                 }
                 Map<?, LerpingBossEvent> events = (Map<?, LerpingBossEvent>) bossEvents.get(mc.gui.getBossOverlay());

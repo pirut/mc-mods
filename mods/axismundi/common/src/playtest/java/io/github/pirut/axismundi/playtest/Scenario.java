@@ -170,6 +170,7 @@ final class Scenario extends Harness implements Runnable {
             section("nether-portal", this::netherPortal, "5.1-nether-portal", "5.4-advancements");
             section("stacked-portals", this::stackedPortals, "5.2-stacked-portals");
             section("portal-boundary", this::boundaryFrame, "5.5-boundary-frame");
+            section("dig-crossing", this::digCrossing, "5.4-dig-crossing");
             section("descent", this::descent, "4.1-descent", "4.2-rock", "4.3-seam-273");
             section("fortress", this::fortress, "4.4-fortress");
             section("rules", this::rules, "4.6-water", "4.6-lava", "4.6-beds", "4.6-anchor", "4.6-piglins", "6.2-bed-anchor-respawn");
@@ -189,7 +190,7 @@ final class Scenario extends Harness implements Runnable {
             section("end-fade", this::endFade, "2.3-end-fade");
             section("night-vision", this::nightVision, "2.4-night-vision");
             section("rain", this::rain, "2.5-rain");
-            section("reference-axis", this::referenceAxis, "7.1-reference-axis");
+            section("reference-axis", this::referenceAxis, "7.1-reference-axis", "4.4-biomes");
             if (ONLY == null || ONLY.contains("end-portal")) advancementsSummary();
 
             section("reference-vanilla", this::referenceVanilla, "7.2-reference-vanilla", "7.3-sky-coverage", "7.4-compare");
@@ -723,18 +724,28 @@ final class Scenario extends Harness implements Runnable {
                 // Move horizontally at the landing through the open chimney centre, subject to normal collision.
                 // Vertical movement comes entirely from the jump key on the vine.
                 if (climbed > 0) {
-                    BlockPos prev = vines.get(climbed-1);
-                    int dx = vine.getX()-prev.getX(), dz = vine.getZ()-prev.getZ();
-                    double cx = Math.abs(dx) > Math.abs(dz) ? vine.getX()+.5 : prev.getX()+.5;
-                    double cz = Math.abs(dx) > Math.abs(dz) ? prev.getZ()+.5 : vine.getZ()+.5;
-                    if (!crossLanding(cx, cz) || !crossLanding(vine.getX()+.5, vine.getZ()+.5)) break;
+                    if (!crossLanding(vines.get(climbed - 1), vine, true)) break;
                 }
                 if (waitFor("climb tier " + climbed, 20_000, () -> client(() -> mc.player.getY() >= vine.getY()+16)) < 0) break;
                 climbed++;
             }
-            shot(c, "4.5-vent", true);
-            c.put("climbedTiers", climbed).put("endY", serverPos().y);
-            c.result(climbed == 13, (natural == null ? "Generated open-mouth fixture" : "Natural vent") + ": climbed " + climbed + " of 13 vine tiers");
+            shot(c, "4.5-vent-top", true);
+            c.put("climbedTiers", climbed).put("highestY", serverPos().y);
+            int descended = 0;
+            clientRun(() -> mc.options.keyJump.setDown(false));
+            if (climbed == vines.size()) {
+                for (int i = vines.size() - 1; i >= 0; i--) {
+                    BlockPos vine = vines.get(i);
+                    if (waitFor("descend vine", 20_000, () -> client(() ->
+                            mc.player.getY() <= vine.getY() + 1.4 && mc.player.onClimbable())) < 0) break;
+                    descended++;
+                    if (i > 0 && !crossLanding(vines.get(i - 1), vine, false)) break;
+                }
+            }
+            shot(c, "4.5-vent-base", true);
+            c.put("descendedTiers", descended).put("endY", serverPos().y);
+            c.result(climbed == 13 && descended == 13, (natural == null ? "Generated open-mouth fixture" : "Natural vent")
+                    + ": climbed " + climbed + " and descended " + descended + " of 13 vine tiers");
         } finally {
             clientRun(() -> mc.options.keyJump.setDown(false));
             cmd("gamemode creative");
@@ -743,14 +754,20 @@ final class Scenario extends Harness implements Runnable {
         }
     }
 
-    private boolean crossLanding(double x, double z) {
-        return waitFor("cross vine landing", 5000, () -> client(() -> {
+    private boolean crossLanding(BlockPos lower, BlockPos upper, boolean up) throws Exception {
+        int dx = upper.getX() - lower.getX(), dz = upper.getZ() - lower.getZ();
+        BlockPos destination = up ? upper : lower;
+        // The landing turns once at the upper chimney centre. Take both legs at the same height, through
+        // vanilla collision resolution. Vertical movement throughout the station uses player physics.
+        return client(() -> {
             var p = mc.player;
-            Vec3 delta = new Vec3(x-p.getX(), 0, z-p.getZ());
-            if (delta.length() < .08) return true;
-            p.move(MoverType.SELF, delta.length() > .25 ? delta.normalize().scale(.25) : delta);
-            return false;
-        })) >= 0;
+            double cx = (Math.abs(dx) > Math.abs(dz) ? upper.getX() : lower.getX()) + .5;
+            double cz = (Math.abs(dx) > Math.abs(dz) ? lower.getZ() : upper.getZ()) + .5;
+            p.move(MoverType.SELF, new Vec3(cx - p.getX(), 0, cz - p.getZ()));
+            double x = destination.getX() + .5, z = destination.getZ() + .5;
+            p.move(MoverType.SELF, new Vec3(x - p.getX(), 0, z - p.getZ()));
+            return Math.hypot(x - p.getX(), z - p.getZ()) < .1 && p.onClimbable();
+        });
     }
 
     private void shader() throws Exception {
@@ -939,6 +956,34 @@ final class Scenario extends Harness implements Runnable {
         double m = 0;
         for (int i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i] - b[i]));
         return m;
+    }
+
+    private void digCrossing() throws Exception {
+        Report.Check c = report.check("5.4-dig-crossing", "Mining through the Nether boundary grants the advancement once");
+        int x = spawn.getX() + 15, z = spawn.getZ();
+        ready(x, -272, z, 1, 1, STATION_TIMEOUT);
+        // Start in a fresh visual-station world, before any portal travel or visits to the Nether.
+        if (advancementDone(ENTER_NETHER)) {
+            c.status(Report.INCONCLUSIVE, "advancement was already awarded before the mining station");
+            return;
+        }
+        cmd("fill " + x + " -277 " + z + " " + x + " -268 " + z + " air");
+        cmd("setblock " + x + " -277 " + z + " netherrack");
+        BlockPos floor = new BlockPos(x, -272, z);
+        int before = advancementMessages("We Need to Go Deeper");
+        for (int i = 0; i < 2; i++) {
+            cmd("setblock " + x + " -272 " + z + " basalt");
+            tp(x + .5, -271, z + .5, 0, 90);
+            setFlying(false);
+            if (!server(() -> player().gameMode.destroyBlock(floor)) ||
+                    waitFor("fall into Nether", 8000, () -> server(() -> player().getY() < -273)) < 0) {
+                c.status(Report.FAIL, "could not break through the seam and fall into the Nether");
+                return;
+            }
+        }
+        boolean awarded = advancementDone(ENTER_NETHER);
+        int announced = advancementMessages("We Need to Go Deeper") - before;
+        c.result(awarded && announced == 1, "two mined crossings, awarded=" + awarded + ", announcements=" + announced);
     }
 
     private void descent() throws Exception {
@@ -1585,7 +1630,11 @@ final class Scenario extends Harness implements Runnable {
         sleep(3000);
         List<String> atSpawn = bossBars();
         dragon.put("bossBarsAt620", at620).put("bossBarsAtSpawn", atSpawn);
-        boolean ok = seen >= 0 && facts.get("count").getAsInt() == 1 && barMs >= 0 && at620.isEmpty() && atSpawn.isEmpty();
+        go("3.2 Nether boss bar", spawn.getX() + .5, -330, spawn.getZ() + .5, 0, 0, true, 1, 1, STATION_TIMEOUT);
+        ticks(40);
+        List<String> atNether = bossBars();
+        dragon.put("bossBarsInNether", atNether);
+        boolean ok = atNether.isEmpty() && seen >= 0 && facts.get("count").getAsInt() == 1 && barMs >= 0 && at620.isEmpty() && atSpawn.isEmpty();
         dragon.result(ok, facts.get("count").getAsInt() + " dragon(s); boss bar at 710 " + bars + ", at 620 " + at620 + ", at spawn " + atSpawn);
 
         // 3.3: hurt the dragon a little and watch its health while crystals stand.
@@ -2034,6 +2083,41 @@ final class Scenario extends Harness implements Runnable {
         return new double[]{sx + 0.5, sz + 0.5, 0};
     }
 
+    private List<References.View> netherBiomeViews() throws Exception {
+        Report.Check c = report.check("4.4-biomes", "Crimson forest, warped forest, soul sand valley and basalt deltas match vanilla");
+        var targets = java.util.Set.of("crimson_forest", "warped_forest", "soul_sand_valley", "basalt_deltas");
+        Map<String, BlockPos> sites = server(() -> {
+            Map<String, BlockPos> found = new LinkedHashMap<>();
+            for (int radius = 0; radius <= 1024 && found.size() < targets.size(); radius += 32) {
+                for (int dx = -radius; dx <= radius; dx += 32) for (int dz = -radius; dz <= radius; dz += 32) {
+                    if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
+                    int x = spawn.getX()+dx, z = spawn.getZ()+dz;
+                    var key = cubes().generator().biome(x, -336, z).unwrapKey().orElseThrow().location().getPath();
+                    if (targets.contains(key)) found.putIfAbsent(key, new BlockPos(x, -336, z));
+                }
+            }
+            return found;
+        });
+        List<References.View> views = new ArrayList<>();
+        for (var site : sites.entrySet()) {
+            BlockPos at = site.getValue();
+            ready(at.getX(), at.getY(), at.getZ(), 1, 2, STATION_TIMEOUT);
+            BlockPos camera = server(() -> {
+                for (BlockPos q : BlockPos.betweenClosed(at.offset(-8, -20, -8), at.offset(8, 20, 8))) {
+                    if (axis().getBlockState(q).isAir() && axis().getBlockState(q.above()).isAir()
+                            && axis().getBlockState(q.above(2)).isAir() && axis().getBlockState(q.below()).isCollisionShapeFullBlock(axis(), q.below())
+                            && axis().getBiome(q).unwrapKey().orElseThrow().location().getPath().equals(site.getKey())) return q.immutable();
+                }
+                return null;
+            });
+            if (camera != null) views.add(new References.View("nether-" + site.getKey(), References.Layer.NETHER,
+                    camera.getX()+.5, camera.getY(), camera.getZ()+.5, 0, 0, "noon", 5, false));
+        }
+        c.put("stations", views.toString());
+        c.result(views.size() == targets.size(), views.size() + " of 4 named Nether biome stations found; see matching composites");
+        return views;
+    }
+
     /** Shoots every reference view (see {@link References}) in the Axis Mundi world. */
     private void referenceAxis() throws Exception {
         Report.Check c = report.check("7.1-reference-axis", "Reference views shot in the Axis Mundi world");
@@ -2041,6 +2125,7 @@ final class Scenario extends Harness implements Runnable {
         double[] water = waterColumn();
         c.put("waterColumn", f(water[0]) + " " + f(water[1]) + (water[2] > 0 ? "" : " (no open water found; spawn used)"));
         referenceViews = References.views(spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5, water[0], water[1], climbX(), climbZ());
+        referenceViews.addAll(netherBiomeViews());
         cmd("gamemode spectator");
         cmd("weather clear");
         int shots = 0;
@@ -2184,6 +2269,7 @@ final class Scenario extends Harness implements Runnable {
         Map<String, Object> differences = new LinkedHashMap<>();
         Map<String, Object> coverages = new LinkedHashMap<>();
         Map<String, String> invalidPairs = new LinkedHashMap<>();
+        Map<String, Boolean> graphicsStations = new LinkedHashMap<>();
         double worst = 0;
         String worstAt = "";
         boolean allCovered = true;
@@ -2214,13 +2300,25 @@ final class Scenario extends Harness implements Runnable {
             var vanillaImage = References.read(vanillaFile);
             References.sideBySide(axisImage, vanillaImage, shotsDir.resolve(References.composite(v) + ".png"));
             compare.shot("screenshots/" + References.composite(v) + ".png");
-            differences.put(v.name(), Math.round(References.meanDifference(axisImage, vanillaImage) * 10000) / 10000.0);
+            double difference = References.meanDifference(axisImage, vanillaImage);
+            differences.put(v.name(), Math.round(difference * 10000) / 10000.0);
+            if (List.of("ow-ground-noon-N", "end-island-N", "nether-y-350-S").contains(v.name())) {
+                // Gross pipeline failures such as a flat colour or white terrain. Fine visual differences use the composites.
+                graphicsStations.put(v.name(), difference >= 0 && difference < .35 &&
+                        References.contrast(axisImage) > .005 && References.contrast(vanillaImage) > .005);
+            }
             if (v.coverage()) {
                 double a = References.skyCoverage(axisImage), n = References.skyCoverage(vanillaImage);
                 coverages.put(v.name(), Map.of("axis", Math.round(a * 10000) / 10000.0, "vanilla", Math.round(n * 10000) / 10000.0));
                 scoredCoverage++;
                 if (Math.abs(a - n) > worst) { worst = Math.abs(a - n); worstAt = v.name(); }
             }
+        }
+        if (List.of("shader", "sodium-iris").contains(System.getenv().getOrDefault("AXIS_PLAYTEST_VARIANT", ""))) {
+            Report.Check graphics = report.check("setup-layer-visuals", "The active graphics pipeline draws each layer");
+            graphics.put("byStation", graphicsStations);
+            graphics.result(graphicsStations.size() == 3 && !graphicsStations.containsValue(false),
+                    "nonblank terrain and same-layer reference comparison: " + graphicsStations);
         }
         compare.put("meanAbsDifference", differences);
         if (!invalidPairs.isEmpty()) {

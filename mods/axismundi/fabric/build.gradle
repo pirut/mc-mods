@@ -64,25 +64,53 @@ loom.mods {
     axismundiplaytest { sourceSet sourceSets.playtest }
     axisretailtest { sourceSet sourceSets.retailTest }
 }
-sourceSets.retailTest.runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
-loom.runs {
-    portalClient {
-        client()
-        source sourceSets.retailTest
-        runDir 'run-portals'
-        vmArgs '-Xmx6G', '-Daxismundi.retailTest=true'
-        if (project.hasProperty('revisitWorld')) {
-            vmArg '-Daxismundi.retailRevisit=true'
-            programArgs '--quickPlaySingleplayer', project.property('revisitWorld')
-        }
+
+// Optional renderer mods run with their published jars and nested libraries, as installed by a launcher.
+// Intermediary production names also avoid applying Iris' production mixin selectors to Mojang names.
+loom.mixin.add(sourceSets.main, 'axismundi.refmap.json')
+loom.mixin.add(sourceSets.playtest, 'axismundiplaytest.refmap.json')
+def driverJar = tasks.register('playtestJar', Jar) {
+    from sourceSets.playtest.output
+    archiveClassifier = 'playtest-dev'
+    destinationDirectory = layout.buildDirectory.dir('playtest')
+}
+def mappedDriver = tasks.register('remapPlaytestJar', net.fabricmc.loom.task.RemapJarTask) {
+    inputFile.set(driverJar.flatMap { it.archiveFile })
+    archiveClassifier = 'playtest'
+    destinationDirectory = layout.buildDirectory.dir('playtest')
+}
+configurations { playtestMods { transitive = false } }
+dependencies {
+    playtestMods "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    if (providers.gradleProperty('playtestImmersive').isPresent()) {
+        playtestMods 'maven.modrinth:immersiveportals:vOmUATGw'
+    }
+    if (providers.gradleProperty('playtestShaders').isPresent()) {
+        playtestMods "maven.modrinth:iris:${chunks.iris_fabric_version}"
+        playtestMods 'maven.modrinth:sodium:SMxNOGZ6'
     }
 }
-if (providers.gradleProperty('playtestImmersive').isPresent()) {
-    dependencies { modLocalRuntime 'maven.modrinth:immersiveportals:vOmUATGw' }
+
+def productionClient = net.fabricmc.loom.task.prod.ClientProductionRunTask
+tasks.register('runGraphicsClient', productionClient) {
+    mods.from(mappedDriver)
+    runDir = layout.projectDirectory.dir('run-playtest')
+    jvmArgs.addAll(providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ').toList())
 }
-if (providers.gradleProperty('playtestShaders').isPresent()) {
-    dependencies {
-        modLocalRuntime "maven.modrinth:iris:${chunks.iris_fabric_version}"
-        modLocalRuntime 'maven.modrinth:sodium:SMxNOGZ6'
+tasks.register('runPortalClient', productionClient) {
+    mods.from(tasks.named('remapRetailTestJar'))
+    runDir = layout.projectDirectory.dir('run-portals')
+    jvmArgs.addAll('-Xmx6G', '-Daxismundi.retailTest=true')
+    if (project.hasProperty('revisitWorld')) {
+        jvmArgs.add('-Daxismundi.retailRevisit=true')
+        programArgs.addAll('--quickPlaySingleplayer', project.property('revisitWorld').toString())
+    }
+}
+tasks.withType(net.fabricmc.loom.task.prod.ClientProductionRunTask).configureEach {
+    if (name in ['runGraphicsClient', 'runPortalClient']) {
+        mods.from(configurations.playtestMods, chunks.tasks.named('remapJar'))
+        useXVFB = false // The supervisor wraps the Gradle invocation.
+        programArgs.addAll('--version', '1.21.1', '--accessToken', '0', '--username', 'Playtest',
+                '--uuid', 'd81a793311bb4d2fb3e7a8cef663bc68', '--width', '1280', '--height', '720')
     }
 }

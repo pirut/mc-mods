@@ -72,7 +72,9 @@ def scan_logs(paths):
         lines = path.read_text(errors="replace").splitlines()
         for i, line in enumerate(lines):
             error = "/ERROR]" in line or "[ERROR]" in line or " ERROR " in line
-            exception = re.search(r"\b[\w.$]+(Exception|Error)\b(:|$)", line) and not line.lstrip().startswith("at ")
+            # WARN-level optional-mixin lookups mention ClassNotFoundException inline. A standalone
+            # throwable or cause begins a stack trace, while an ERROR-level message always counts.
+            exception = re.match(r"(?:Caused by: |Exception in thread \"[^\"]+\" )?[\w.$]+(?:Exception|Error)(?:[: ]|$)", line.lstrip())
             if not (error or exception) or noise.search(line):
                 continue
             # The line itself, or the stack frames right after it, must point at our code. File paths (a
@@ -106,9 +108,10 @@ def main():
         GALLIUM_DRIVER="llvmpipe",
         ALSOFT_DRIVERS="null",
     )
+    task = "runGraphicsClient" if LOADER == "fabric" and VARIANT in ("shader", "sodium-iris") else "runPlaytestClient"
     command = [
         "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
-        "./gradlew", "--configure-on-demand", "--console=plain", f":axismundi:{LOADER}:runPlaytestClient",
+        "./gradlew", "--configure-on-demand", "--console=plain", f":axismundi:{LOADER}:{task}",
         f"-PplaytestJvmArgs={JVM_ARGS}",
     ]
     if VARIANT in ("shader", "sodium-iris"):
@@ -134,6 +137,10 @@ def main():
                 break
             time.sleep(1)
         exit_time = time.monotonic()
+        marker = out / "quit-requested"
+        if quit_seen is None and marker.is_file():
+            # A clean client can write the marker and exit between two polls.
+            quit_seen = exit_time - max(0, time.time() - marker.stat().st_mtime)
         stop(process)
     result["exitCode"] = process.returncode
     result["wallSeconds"] = round(exit_time - start)
@@ -182,7 +189,7 @@ def main():
     upsert({
         "id": "6.5-log", "title": "No crashes, and no red errors mentioning axismundi, chunks3 or mixin in the logs",
         "status": "pass" if not hits and not crashes else "fail",
-        "summary": f"{len(hits)} distinct ERROR/exception lines mention axismundi, chunks3 or mixin; {len(crashes)} crash report(s)",
+        "summary": f"{len(hits)} distinct mod, mixin or graphics errors; {len(crashes)} crash report(s)",
         "evidence": {"hits": hits[:80], "crashReports": [c.name for c in crashes]},
         "screenshots": [],
     })

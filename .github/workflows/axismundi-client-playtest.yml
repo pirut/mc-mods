@@ -14,7 +14,7 @@ on:
       - '.github/workflows/axismundi-client-playtest.yml'
 
 concurrency:
-  group: axismundi-client-playtest-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -54,14 +54,16 @@ jobs:
       - name: Release jars carry no harness
         run: |
           shopt -s nullglob
-          jars=(mods/axismundi/"$AXIS_PLAYTEST_LOADER"/build/libs/*.jar mods/chunks3/"$AXIS_PLAYTEST_LOADER"/build/libs/*.jar)
-          [[ ${#jars[@]} -gt 0 ]] || { echo "::error::no release jars built"; exit 1; }
-          for jar in "${jars[@]}"; do
-            if unzip -l "$jar" | grep -E 'axismundi/playtest/|axismundiplaytest|PlaytestFlawless|supervisor\.py'; then
-              echo "::error::$jar contains play-test harness files"
-              exit 1
-            fi
-            echo "clean: $jar"
+          for mod in axismundi chunks3; do
+            jars=(mods/"$mod"/"$AXIS_PLAYTEST_LOADER"/build/libs/*.jar)
+            [[ ${#jars[@]} -gt 0 ]] || { echo "::error::missing $mod release jar"; exit 1; }
+            for jar in "${jars[@]}"; do
+              if unzip -Z1 "$jar" | grep -Ei 'playtest|axismundi/retail/|axisretailtest|supervisor\.py'; then
+                echo "::error::$jar contains play-test harness files"
+                exit 1
+              fi
+              echo "clean: $jar"
+            done
           done
       - name: Install pinned NeoForge graphics mods in the game directory
         if: matrix.loader == 'neoforge' && (matrix.variant == 'shader' || matrix.variant == 'sodium-iris')
@@ -91,7 +93,7 @@ jobs:
         run: |
           case "$AXIS_PLAYTEST_VARIANT" in
             gameplay) sections=world-spawn,nether-portal,stacked-portals,portal-boundary,fortress,rules,end-portal,end,overworld-crystal,reload,kill,gateway,respawn-dragon,exit-portal ;;
-            visuals) sections=overworld-sky,descent,vent,flight,elytra,seabed,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
+            visuals) sections=overworld-sky,dig-crossing,descent,vent,flight,elytra,seabed,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
             *) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
           esac
           export AXIS_PLAYTEST_SECTIONS="${SELECTED:-$sections}"
