@@ -88,25 +88,26 @@ final class FarDecodeQueue<T> {
         }
     }
 
-    int drainReady(long start, long nanos, long previewShare, LongSupplier clock,
-                   java.util.function.Predicate<T> ready, Consumer<T> install) {
+    void drainReady(long start, long nanos, long previewShare, LongSupplier clock,
+                   java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
         long deadline = start + nanos;
-        long realDeadline = previews.isEmpty() ? deadline : deadline - previewShare;
-        int n = installReady(real, realDeadline, clock, ready, install);
-        return n + installReady(previews, deadline, clock, ready, install);
+        long reserve = previews.isEmpty() ? 0 : previewShare;
+        long realWork = installReady(real, deadline - reserve, nanos - reserve, clock, ready, install);
+        // Account for the unpacking that used to run inside this budget. Moving it off-thread
+        // must not flood the meshers and compete with the real zoom patch during a pan.
+        installReady(previews, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
     }
 
-    private int installReady(LinkedHashMap<Long,T> lane, long deadline, LongSupplier clock,
-                             java.util.function.Predicate<T> ready, Consumer<T> install) {
-        int count = 0;
-        for (var it = lane.values().iterator(); it.hasNext() && clock.getAsLong() - deadline < 0;) {
+    private long installReady(LinkedHashMap<Long,T> lane, long deadline, long credit, LongSupplier clock,
+                              java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
+        long spent = 0;
+        for (var it = lane.values().iterator(); it.hasNext() && spent < credit && clock.getAsLong() - deadline < 0;) {
             T job = it.next();
             if (!ready.test(job)) break;
             it.remove();
-            install.accept(job);
-            count++;
+            spent += install.applyAsLong(job);
         }
-        return count;
+        return spent;
     }
 
     void clear() {

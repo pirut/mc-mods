@@ -263,7 +263,7 @@ final class FarWaterBuffers {
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, vertices);
             long offset = bytes(first);
             ByteBuffer target = mapped ? GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, offset, data.remaining(),
-                    GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
+                    GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_INVALIDATE_RANGE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
             if (target != null) target.put(0, data, data.position(), data.remaining());
             if (target == null || !GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER))
                 GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, offset, data);

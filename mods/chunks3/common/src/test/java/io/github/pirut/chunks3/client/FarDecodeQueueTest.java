@@ -25,14 +25,26 @@ class FarDecodeQueueTest {
         List<Integer> prepared = new ArrayList<>(), installed = new ArrayList<>();
         queue.prepare(1, prepared::add);
         assertEquals(List.of(1, 3), prepared);
-        queue.drainReady(0, 4, 1, () -> 0, value -> value != 1, installed::add);
+        queue.drainReady(0, 4, 1, () -> 0, value -> value != 1, value -> { installed.add(value); return 1; });
         assertEquals(List.of(3), installed);
         assertTrue(queue.waitingReal(1));
         queue.drainReady(0, 4, 1, () -> now, value -> true, value -> {
             installed.add(value);
             now = 4;
+            return 1;
         });
         assertEquals(List.of(3, 1), installed);
+        assertTrue(queue.waitingReal(2));
+    }
+
+    @Test void expensiveWorkerDecodesLeaveOtherRealJobsQueuedAndReservePreviews() {
+        FarDecodeQueue<Integer> queue = new FarDecodeQueue<>();
+        queue.offer(1, 1, false);
+        queue.offer(2, 2, false);
+        queue.offer(3, 3, true);
+        List<Integer> installed = new ArrayList<>();
+        queue.drainReady(0, 4, 1, () -> 0, value -> true, value -> { installed.add(value); return 5; });
+        assertEquals(List.of(1, 3), installed);
         assertTrue(queue.waitingReal(2));
     }
 

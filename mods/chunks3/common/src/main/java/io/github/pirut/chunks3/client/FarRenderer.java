@@ -385,7 +385,10 @@ public final class FarRenderer {
     private long[] fadeKeys = new long[256], fadeColumns = new long[256];
     private int fadeCount;
     /** The places whose branches are walked again for the columns meshed since the last walk (see {@link #meshRoot}). */
-    private final LongArrayList meshRoots = new LongArrayList();
+    private final LongOpenHashSet meshRoots = new LongOpenHashSet();
+    private final LongOpenHashSet dirtyPlaces = new LongOpenHashSet();
+    private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap patchRootsByKey =
+            new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
     /** The column whose visit is under way and its walk key, which the fades the visit sees are noted at. */
     @Nullable private Column visiting;
     private long visitingKey;
@@ -860,6 +863,7 @@ public final class FarRenderer {
     private final class DecodeJob {
         final CubePayloads.FarColumnData payload;
         CompletableFuture<Column> decoded;
+        long unpackNanos;
 
         DecodeJob(CubePayloads.FarColumnData payload) { this.payload = payload; }
 
@@ -878,12 +882,12 @@ public final class FarRenderer {
         @Nullable Column decodeColumn() {
             long start = System.nanoTime();
             try { return unpack(payload); }
-            finally { Timings.FAR_DECODE.since(start); }
+            finally { unpackNanos = System.nanoTime() - start; Timings.FAR_DECODE.add(unpackNanos); }
         }
 
         boolean ready() { return decoded != null && decoded.isDone(); }
 
-        void install() {
+        long install() {
             // Only the explicitly synchronous flawless-frame drain takes an unprepared job.
             Column column;
             try { column = decoded == null ? decodeColumn() : decoded.join(); }
@@ -892,6 +896,7 @@ public final class FarRenderer {
                 column = null;
             }
             applyDecoded(payload, column);
+            return unpackNanos;
         }
     }
 
@@ -2678,29 +2683,31 @@ public final class FarRenderer {
             // change to the normal refinement square as the camera moves.
             for (long key : changedZoomRoots) moveRoot(Far.level(key), Far.x(key), Far.z(key), changes);
         }
-        for (int i = 0; i < meshRoots.size(); i++) changes.add(patchPlace(meshRoots.getLong(i)));
+        dirtyPlaces.clear();
+        dirtyPlaces.addAll(meshRoots);
         for (int i = 0; i < fadeCount; i++) {
-            if ((now - fadeStamps[i] & 0x7FFFFFF) >= fadeLength.ticks(fadeLevels[i])) changes.add(patchPlace(fadeColumns[i]));
+            if ((now - fadeStamps[i] & 0x7FFFFFF) >= fadeLength.ticks(fadeLevels[i])) dirtyPlaces.add(fadeColumns[i]);
         }
-        int count = changes.size();
-        long[] keys = new long[count];
-        int[] byKey = new int[count];
-        for (int i = 0; i < count; i++) {
+        for (var it = dirtyPlaces.iterator(); it.hasNext();) changes.add(patchPlace(it.nextLong()));
+
+        patchRootsByKey.clear();
+        for (int i = 0; i < changes.size(); i++) {
             long root = changes.getLong(i);
-            keys[i] = walkKey(Far.level(root), Far.x(root), Far.z(root));
-            if (keys[i] < 0) return false;
-            byKey[i] = i;
+            long key = walkKey(Far.level(root), Far.x(root), Far.z(root));
+            // A change outside the coarsest footprint has no branch in this walk.
+            if (key >= 0) patchRootsByKey.put(key, root);
         }
-        it.unimi.dsi.fastutil.ints.IntArrays.quickSort(byKey, (a, b) -> Long.compare(keys[a], keys[b]));
-        // A branch under one walked again already is walked with it.
-        long[] roots = new long[count], sorted = new long[count];
+        long[] sorted = patchRootsByKey.keySet().toLongArray();
+        java.util.Arrays.sort(sorted);
+        long[] roots = new long[sorted.length];
         int kept = 0;
         long end = -1;
-        for (int i : byKey) {
-            if (keys[i] <= end) continue;
-            roots[kept] = changes.getLong(i);
-            sorted[kept++] = keys[i];
-            end = lastKey(keys[i], Far.level(roots[kept - 1]));
+        for (long key : sorted) {
+            if (key <= end) continue;
+            long root = patchRootsByKey.get(key);
+            roots[kept] = root;
+            sorted[kept++] = key;
+            end = lastKey(key, Far.level(root));
         }
         pickNow = now;
         walkFine = false;
