@@ -6,6 +6,7 @@ import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeOffsets;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import io.github.pirut.chunks3.portal.CubicPortals;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import java.util.HashSet;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -24,13 +25,21 @@ public final class ImmersiveShafts {
 
     private ImmersiveShafts() {}
 
-    public static void connect(ServerLevel level, BlockPos pos) {
-        if (!(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return;
-        var frame = io.github.pirut.chunks3.portal.CubicPortals.frame(cubes, pos);
-        if (frame == null) return;
+    public static boolean connect(ServerLevel level, BlockPos pos) {
+        if (!(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return false;
+        var frame = CubicPortals.frame(cubes, pos);
+        if (frame == null) return false;
+        var linked = CubicPortals.index(level).linked(frame.minCorner);
+        if (linked != null) {
+            // Ordinary travel leases a cold partner. Claim it only once both apertures can be compared.
+            var other = CubicPortals.frame(cubes, linked);
+            if (other == null || !linked.equals(other.minCorner) || frame.axis1Size != other.axis1Size
+                    || frame.axis2Size != other.axis2Size || cubes.getBlockState(frame.minCorner) != cubes.getBlockState(linked))
+                return false;
+        }
         var active = preparing.computeIfAbsent(level, key -> new HashSet<>());
         BlockPos anchor = frame.minCorner.immutable();
-        if (!active.add(anchor)) return;
+        if (!active.add(anchor)) return true;
         AxisNetherPortals.preparePair(level, anchor, (from, to) -> {
             var pair = new PortalGenInfo(level.dimension(), level.dimension(), shape(level, from), shape(level, to));
             pair.generatePlaceholderBlocks();
@@ -39,6 +48,7 @@ public final class ImmersiveShafts {
             active.remove(anchor);
             if (error != null) io.github.pirut.axismundi.AxisMundi.LOGGER.warn("Could not prepare immersive shaft at {}", anchor, error);
         }, level.getServer());
+        return true;
     }
 
     private static BlockPortalShape shape(ServerLevel level, BlockUtil.FoundRectangle frame) {

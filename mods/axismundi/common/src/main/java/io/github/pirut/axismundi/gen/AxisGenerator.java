@@ -26,6 +26,9 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import java.util.ArrayList;
@@ -59,6 +62,29 @@ import net.minecraft.world.ticks.SavedTick;
  * {@link AxisStructures}, and distant terrain to {@link AxisFarColumn}.
  */
 public final class AxisGenerator implements CubeGenerator {
+    private static final String IP_PLACEHOLDER = "immersive_portals:nether_portal_block";
+    private static final ResourceLocation PLACEHOLDER_ID =
+            ResourceLocation.parse(IP_PLACEHOLDER);
+
+    @Override
+    public CompoundTag savedBlockStates(CompoundTag blocks) {
+        if (BuiltInRegistries.BLOCK.containsKey(PLACEHOLDER_ID)) return blocks;
+        var palette = blocks.getList("palette", Tag.TAG_COMPOUND);
+        CompoundTag result = blocks;
+        for (int i = 0; i < palette.size(); i++) {
+            var state = palette.getCompound(i);
+            if (!IP_PLACEHOLDER.equals(state.getString("Name"))) continue;
+            // IP stores the plane normal. Vanilla stores the direction along the frame.
+            String normal = state.getCompound("Properties").getString("axis");
+            if (!normal.equals("x") && !normal.equals("z")) continue;
+            if (result == blocks) result = blocks.copy();
+            var restored = result.getList("palette", Tag.TAG_COMPOUND).getCompound(i);
+            restored.putString("Name", "minecraft:nether_portal");
+            restored.getCompound("Properties").putString("axis", normal.equals("x") ? "z" : "x");
+        }
+        return result;
+    }
+
     private final MinecraftServer server;
     private final Registry<Biome> biomeRegistry;
     private final SourceLayerExtractor extractor;

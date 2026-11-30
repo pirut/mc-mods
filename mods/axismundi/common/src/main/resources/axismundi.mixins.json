@@ -13,6 +13,7 @@
     "AxisUntouchedStoreQueueMixin",
     "MinecraftServerMixin",
     "AxisPlayerListMixin",
+    "AxisJoinConnectionMixin",
     "AxisServerPlayerMixin",
     "AxisDerivedLevelDataMixin",
     "AxisSetWorldSpawnCommandMixin",
@@ -64,6 +65,7 @@
   ],
   "client": [
     "client.AxisClientLevelMixin",
+    "client.AxisReceivingLevelMixin",
     "client.AxisCloudMixin",
     "client.AxisClientWeatherMixin",
     "client.AxisFogMixin",

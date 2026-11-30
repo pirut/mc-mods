@@ -1,8 +1,8 @@
-package io.github.pirut.axismundi.fabric.mixin;
+package io.github.pirut.axismundi.mixin.client;
 
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.ArrivalWait;
-import io.github.pirut.axismundi.fabric.AxisFabricClient;
+import io.github.pirut.axismundi.client.AxisFirstDisplay;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ReceivingLevelScreen;
 import net.minecraft.network.chat.Component;
@@ -20,7 +20,7 @@ abstract class AxisReceivingLevelMixin {
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void axismundi$waitForLanding(CallbackInfo ci) {
         Minecraft client = Minecraft.getInstance();
-        if (!AxisWorlds.isAxisWorld(client.level) || AxisFabricClient.ready()) return;
+        if (!AxisWorlds.isAxisWorld(client.level) || AxisFirstDisplay.ready(client.getConnection())) return;
         if (ArrivalWait.overdue(createdAt, System.currentTimeMillis()) && client.getConnection() != null) {
             client.getConnection().getConnection().disconnect(Component.translatable("axismundi.spawn.timeout"));
         }

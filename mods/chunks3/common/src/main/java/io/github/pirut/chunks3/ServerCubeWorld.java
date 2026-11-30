@@ -194,20 +194,20 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * A loaded or generated cube; a null section means generating it failed. {@code surface} marks cubes holding the
-     * ground still owed their first animals; {@code edited} marks saved cubes changed by play; {@code kept} marks fresh
-     * cubes to save as generated.
+     * ground still owed their first animals; {@code edited} marks saved cubes changed by play; {@code needsSave} marks fresh
+     * ground and migrated saved palettes to write back.
      */
     /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
     private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
-                         List<CompoundTag> entities, boolean saved, boolean edited, boolean surface, boolean kept, @Nullable RuntimeException failure, int open,
+                         List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, @Nullable RuntimeException failure, int open,
                          @Nullable CubeExtras extras, @Nullable int[] baseline) {
         Ready withBaseline(@Nullable int[] tops) {
-            return new Ready(key, x, y, z, section, blockEntities, entities, saved, edited, surface, kept, failure, open, extras, tops);
+            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops);
         }
 
         /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
         static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, failure, 0, null, null);
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null);
         }
     }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
@@ -241,7 +241,7 @@ public final class ServerCubeWorld extends CubeWorld {
         generator.attach(level);
         this.failureRetries = new FailureRetries(generator::missingData);
         this.prefetch = new NearPrefetch(generator);
-        this.codec = new CubeCodec(level.registryAccess().registryOrThrow(Registries.BIOME));
+        this.codec = new CubeCodec(level.registryAccess().registryOrThrow(Registries.BIOME), generator::savedBlockStates);
         var biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
         this.standIn = CubeCodec.sectionBytes(new LevelChunkSection(
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES),
@@ -475,8 +475,8 @@ public final class ServerCubeWorld extends CubeWorld {
             CubeCodec.Decoded decoded = codec.read(saved);
             generator.loaded(x, y, z);
             CubeExtras owed = savedExtras(saved);
-            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES), true,
-                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), false, null, openFaces(decoded.section()), owed, null);
+            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
+                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
         } catch (IOException | RuntimeException failure) {
             Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
             return null;
@@ -494,7 +494,7 @@ public final class ServerCubeWorld extends CubeWorld {
             LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
-            return new Ready(key, x, y, z, section, blockEntities, entities, false, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
+            return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
                     extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z));
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
@@ -1402,7 +1402,7 @@ public final class ServerCubeWorld extends CubeWorld {
         // Generated ground is saved, as vanilla saves every chunk it generates: a fresh cube in the surface band when it
         // unloads, and any cube once play changes it.
         cube.modified = true;
-        cube.dirty = !result.saved && result.kept;
+        cube.dirty = result.needsSave;
         cube.edited = result.edited;
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);

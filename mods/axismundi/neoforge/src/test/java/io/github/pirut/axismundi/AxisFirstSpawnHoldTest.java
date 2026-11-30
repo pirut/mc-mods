@@ -179,9 +179,36 @@ class AxisFirstSpawnHoldTest {
             ServerPlayer player;
             try {
                 first.recording = true;
-                player = loginMockPlayer(server, uuid, "FirstJoiner");
+                var login = loginMockPlayerWithChannel(server, uuid, "FirstJoiner");
+                player = login.player();
+                onServer(server, () -> {
+                    player.connection.tick(); // EmbeddedChannel has no socket event loop.
+                    assertTrue(login.channel().outboundMessages().stream().noneMatch(message ->
+                            message instanceof net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket packet
+                                    && packet.payload() instanceof SpawnReady));
+                });
                 waitUntil(server, () -> player.getTags().contains(AxisWorlds.ARRIVED_TAG), 120_000, "first-join arrival");
                 tickServer(server, 3);
+                onServer(server, () -> {
+                    player.connection.tick();
+                    login.channel().runPendingTasks();
+                    boolean landed = false;
+                    boolean terrain = false;
+                    int signals = 0;
+                    for (Object message : login.channel().outboundMessages()) {
+                        if (message instanceof net.minecraft.network.protocol.game.ClientboundPlayerPositionPacket pos
+                                && Math.abs(pos.getY() - player.getY()) < 0.1) landed = true;
+                        if (message instanceof net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket packet) {
+                            if (landed && packet.payload() instanceof io.github.pirut.chunks3.net.CubePayloads.CubeData cube
+                                    && cube.y() == (player.getBlockY() >> 4)) terrain = true;
+                            if (packet.payload() instanceof SpawnReady) {
+                                assertTrue(landed && terrain, "First display requires the landing teleport followed by terrain");
+                                signals++;
+                            }
+                        }
+                    }
+                    assertEquals(1, signals);
+                });
                 first.recording = false;
 
                 assertSafeWindow(server, axis, first, "first join");

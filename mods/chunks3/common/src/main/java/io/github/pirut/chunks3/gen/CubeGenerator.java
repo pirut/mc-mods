@@ -21,6 +21,9 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * lets the generator fetch ahead of moving players.
  */
 public interface CubeGenerator {
+    /** Adapt a saved block palette before registry decoding. The input belongs to the store and must stay immutable. */
+    default CompoundTag savedBlockStates(CompoundTag blocks) { return blocks; }
+
     String id();
     LevelChunkSection generate(int cubeX, int cubeY, int cubeZ);
     /**

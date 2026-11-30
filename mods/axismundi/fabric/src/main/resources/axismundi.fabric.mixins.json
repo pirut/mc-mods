@@ -3,6 +3,5 @@
   "package": "io.github.pirut.axismundi.fabric.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": ["AxisFireMixin", "AxisImmersiveValidityMixin", "AxisImmersiveFrameMixin"],
-  "client": ["AxisReceivingLevelMixin"],
   "injectors": {"defaultRequire": 1}
 }

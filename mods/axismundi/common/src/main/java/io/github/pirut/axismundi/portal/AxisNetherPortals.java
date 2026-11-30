@@ -13,6 +13,7 @@ import io.github.pirut.chunks3.portal.PortalIndex;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 import java.util.HashSet;
 import java.util.Comparator;
@@ -36,12 +37,12 @@ import net.minecraft.world.level.portal.DimensionTransition;
 public final class AxisNetherPortals {
     private AxisNetherPortals() {}
 
-    private static BiConsumer<ServerLevel, BlockPos> seamless;
+    private static BiPredicate<ServerLevel, BlockPos> seamless;
 
     private static Predicate<BlockState> seamlessInterior = state -> false;
 
     /** Optional Fabric integration claims vanilla interior blocks while their seamless pair is preparing. */
-    public static void seamless(BiConsumer<ServerLevel, BlockPos> prepare, Predicate<BlockState> interior) {
+    public static void seamless(BiPredicate<ServerLevel, BlockPos> prepare, Predicate<BlockState> interior) {
         seamless = prepare;
         seamlessInterior = interior;
     }
@@ -75,17 +76,14 @@ public final class AxisNetherPortals {
 
     /** An entity touched a portal block: start readying its exit's cubes. */
     public static void touch(ServerLevel axis, Entity entity, BlockPos pos) {
-        if (seamless != null) {
-            seamless.accept(axis, pos);
-            return;
-        }
+        if (seamless != null && seamless.test(axis, pos)) return;
         AxisTrips.touch(axis, entity, AxisTrips.Kind.NETHER, pos, AxisNetherPortals::source);
     }
 
     /** Vanilla asks where the portal at {@code pos} leads (null while the exit's cubes load). */
     @Nullable
     public static DimensionTransition destination(ServerLevel axis, Entity entity, BlockPos pos) {
-        if (seamless != null) return null;
+        if (seamless != null && seamless.test(axis, pos)) return null;
         return AxisTrips.destination(axis, entity, AxisTrips.Kind.NETHER, pos, false, AxisNetherPortals::source);
     }
 
@@ -145,8 +143,11 @@ public final class AxisNetherPortals {
         @Override public AxisTrips.Outcome run(ServerLevel axis, ServerCubeWorld cubes, Entity entity) {
             if (anchor.equals(CubicPortals.index(axis).linked(seek.anchor()))) {
                 var frame = CubicPortals.frame(cubes, anchor);
-                if (frame != null && frame.minCorner.equals(anchor) && seek.usable(cubes, entity, frame))
+                if (frame != null && frame.minCorner.equals(anchor) && seek.usable(cubes, entity, frame)) {
+                    // A cold saved partner is now resident. Let the integration take compatible apertures.
+                    if (seamless != null && seamless.test(axis, seek.anchor())) return new AxisTrips.Stop("converting linked shaft");
                     return seek.arrive(cubes, frame);
+                }
             }
             return new AxisTrips.Next(seek);
         }
@@ -230,6 +231,8 @@ public final class AxisNetherPortals {
         private BlockUtil.FoundRectangle select(ServerCubeWorld cubes, @Nullable Entity entity) {
             PortalIndex index = CubicPortals.index(axis);
             BlockUtil.FoundRectangle exit = CubicPortals.linkedFrame(axis, anchor);
+            // A saved partner may have another aperture. Leave that pair to ordinary shaft travel.
+            if (entity == null && exit != null && band(exit) == target && !usable(cubes, null, exit)) return null;
             if (!usable(cubes, entity, exit)) {
                 exit = null;
                 var seen = new HashSet<BlockPos>();

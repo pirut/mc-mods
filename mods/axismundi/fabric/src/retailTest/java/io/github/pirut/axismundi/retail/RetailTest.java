@@ -26,8 +26,12 @@ import net.minecraft.world.level.levelgen.WorldOptions;
 public final class RetailTest implements ClientModInitializer {
     private final boolean immersive = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("immersive_portals");
     private final boolean revisit = Boolean.getBoolean("axismundi.retailRevisit");
+    private final boolean prepareWide = Boolean.getBoolean("axismundi.prepareWide");
+    private final boolean wide = Boolean.getBoolean("axismundi.wide");
+    private boolean seamless() { return immersive && !wide; }
     private int stage;
     private int menuFrames;
+    private java.util.concurrent.CompletableFuture<Void> reload;
     private boolean crossed;
     private boolean returning;
     private boolean rendered;
@@ -43,7 +47,7 @@ public final class RetailTest implements ClientModInitializer {
     }
 
     private void tick(Minecraft mc) {
-        if (stage == 3 && immersive && entry != null && mc.player != null && ++viewingTicks % 200 == 0) {
+        if (stage == 3 && seamless() && entry != null && mc.player != null && ++viewingTicks % 200 == 0) {
             System.out.println("AXIS TEST waiting at " + mc.player.position() + " entrance " + mc.level.getBlockState(entry)
                     + " remote " + mc.level.getBlockState(entry.offset(-1, -400, 0))
                     + " rendered " + ImmersiveProbe.rendered() + " faces " + ImmersiveProbe.count(mc));
@@ -60,10 +64,19 @@ public final class RetailTest implements ClientModInitializer {
             System.out.println("AXIS TEST first visible " + mc.player.position());
             check(mc.player.getY() < 320 && mc.level.noCollision(mc.player, mc.player.getBoundingBox()), "first visible spawn");
             check(!mc.level.getBlockState(mc.player.blockPosition().below()).isAir(), "first visible support");
-            stage++;
-            var menu = new PauseScreen(true);
-            mc.setScreen(menu);
-            ScreenEvents.afterRender(menu).register((screen, graphics, x, y, delta) -> menuFrames++);
+            if (revisit && reload == null) {
+                var server = mc.getSingleplayerServer();
+                var data = server.submit(() -> server.reloadResources(server.getPackRepository().getSelectedIds()))
+                        .thenCompose(future -> future);
+                reload = java.util.concurrent.CompletableFuture.allOf(mc.reloadResourcePacks(), data);
+                stage = 6;
+                return;
+            }
+            showMenu(mc);
+        } else if (stage == 6 && reload.isDone() && mc.getOverlay() == null) {
+            reload.join();
+            System.out.println("AXIS TEST completed client resources and server data reload");
+            showMenu(mc);
         } else if (stage == 2 && mc.screen instanceof PauseScreen menu && menuFrames >= 2) {
             checkControls(mc, menu);
             capture(mc, "axis-pause");
@@ -77,7 +90,26 @@ public final class RetailTest implements ClientModInitializer {
                 var level = player.serverLevel();
                 if (revisit) {
                     entry = new BlockPos(98, 72, 30);
-                    player.teleportTo(level, 98.75, 72, 28, 0, 0);
+                    var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
+                    var partner = entry.offset(-1, -400, 0);
+                    check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "saved reciprocal link");
+                    if (prepareWide) {
+                        // Rotate and widen the source, keeping its saved anchor and partner.
+                        for (int x = -1; x <= 2; x++) for (int z = -1; z <= 3; z++)
+                            for (int y = -1; y <= 3; y++)
+                                level.setBlock(entry.offset(x, y, z), Blocks.AIR.defaultBlockState(), 18);
+                        for (int z = -1; z <= 3; z++) for (int y = -1; y <= 3; y++) {
+                            boolean edge = z == -1 || z == 3 || y == -1 || y == 3;
+                            var state = edge ? Blocks.OBSIDIAN.defaultBlockState() : Blocks.NETHER_PORTAL.defaultBlockState()
+                                    .setValue(net.minecraft.world.level.block.NetherPortalBlock.AXIS, Direction.Axis.Z);
+                            level.setBlock(entry.offset(0, y, z), state, 18);
+                        }
+                        player.teleportTo(level, 96.5, 71, 30.5, 0, 0);
+                        System.out.println("AXIS TEST saved widened rotated frame");
+                        mc.execute(mc::stop);
+                        return;
+                    }
+                    player.teleportTo(level, wide ? 98.5 : 98.75, 72, seamless() ? 28 : 30.5, 0, 0);
                     return;
                 }
                 BlockPos pos = player.blockPosition().offset(2, 1, 0);
@@ -112,7 +144,7 @@ public final class RetailTest implements ClientModInitializer {
                     player.teleportTo(level, pos.getX()+0.75, pos.getY(), pos.getZ()+(immersive ? -2.0 : 0.5), 0, 0);
                 }, server).exceptionally(error -> { mc.execute(() -> { throw new AssertionError(error); }); return null; });
             });
-        } else if (stage == 3 && immersive && !crossed && mc.player != null && entry != null
+        } else if (stage == 3 && seamless() && !crossed && mc.player != null && entry != null
                 && ImmersiveProbe.rendered()) {
             rendered = true;
             var remote = mc.level.getBlockState(new BlockPos(entry.getX()-1, entry.getY()-400, entry.getZ()));
@@ -130,7 +162,7 @@ public final class RetailTest implements ClientModInitializer {
             stage++;
             var server = mc.getSingleplayerServer();
             server.execute(() -> server.getPlayerList().getPlayers().getFirst().setPortalCooldown(0));
-        } else if (stage == 4 && immersive && mc.player.getY() < -272 && !returning) {
+        } else if (stage == 4 && seamless() && mc.player.getY() < -272 && !returning) {
             if (++netherTicks < 12) return;
             mc.player.setYRot(180);
             if (netherTicks % 20 == 0 && ImmersiveProbe.rendered() && (revisit || seesMarker(mc, true))) {
@@ -140,13 +172,28 @@ public final class RetailTest implements ClientModInitializer {
             }
         } else if (stage == 4 && mc.player.getY() > -64) {
             mc.options.keyUp.setDown(false);
-            check(!immersive || rendered, "see-through portal");
+            check(!seamless() || rendered, "see-through portal");
             checkPortal(mc);
             check(mc.player.getBlockY() == entry.getY(), "return height");
+            if (revisit) {
+                var level = mc.getSingleplayerServer().getLevel(AxisWorlds.WORLD);
+                var partner = entry.offset(-1, -400, 0);
+                mc.getSingleplayerServer().submit(() -> {
+                    var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
+                    check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "original pair after round trip");
+                }).join();
+            }
             System.out.println("AXIS TEST PASS");
             stage++;
             mc.stop();
         }
+    }
+
+    private void showMenu(Minecraft mc) {
+        stage = 2;
+        var menu = new PauseScreen(true);
+        mc.setScreen(menu);
+        ScreenEvents.afterRender(menu).register((screen, graphics, x, y, delta) -> menuFrames++);
     }
 
     /** The solid cyan stripe behind the destination must actually appear in the rendered aperture. */
@@ -188,9 +235,9 @@ public final class RetailTest implements ClientModInitializer {
         System.out.println("AXIS TEST portal " + mc.player.position() + " " + mc.level.getBlockState(mc.player.blockPosition()));
         check(AxisWorlds.isAxisWorld(mc.level), "travel left the stacked world");
         int expectedX = entry.getX() + (stage == 3 ? -1 : 0);
-        check(Math.abs(mc.player.getX() - (expectedX+0.75)) < 0.01, "portal X");
-        if (!immersive) {
-            check(mc.player.getZ() == entry.getZ()+0.5, "portal Z");
+        if (!wide) check(Math.abs(mc.player.getX() - (expectedX+0.75)) < 0.01, "portal X");
+        if (!seamless()) {
+            if (!wide) check(mc.player.getZ() == entry.getZ()+0.5, "portal Z");
             check(mc.level.getBlockState(mc.player.blockPosition()).is(Blocks.NETHER_PORTAL), "portal at client feet");
         }
         check(mc.level.noCollision(mc.player, mc.player.getBoundingBox()), "client collision");

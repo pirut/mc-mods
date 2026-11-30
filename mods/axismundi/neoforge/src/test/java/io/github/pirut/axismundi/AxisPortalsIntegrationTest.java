@@ -120,6 +120,29 @@ class AxisPortalsIntegrationTest {
         }
     }
 
+    private static void verifyUninstalledPalette(AxisGenerator gen) throws Exception {
+        var blocks = net.minecraft.nbt.TagParser.parseTag("""
+                {palette:[
+                  {Name:'immersive_portals:nether_portal_block',Properties:{axis:'x'}},
+                  {Name:'immersive_portals:nether_portal_block',Properties:{axis:'z'}},
+                  {Name:'minecraft:air'},
+                  {Name:'minecraft:cobblestone'},
+                  {Name:'immersive_portals:nether_portal_block',Properties:{axis:'y'}}
+                ],data:[L;4321L]}
+                """);
+        var original = blocks.copy();
+        var migrated = gen.savedBlockStates(blocks);
+        var palette = migrated.getList("palette", net.minecraft.nbt.Tag.TAG_COMPOUND);
+        assertEquals("minecraft:nether_portal", palette.getCompound(0).getString("Name"));
+        assertEquals("z", palette.getCompound(0).getCompound("Properties").getString("axis"));
+        assertEquals("x", palette.getCompound(1).getCompound("Properties").getString("axis"));
+        for (int i = 2; i < 5; i++)
+            assertEquals(blocks.getList("palette", net.minecraft.nbt.Tag.TAG_COMPOUND).get(i), palette.get(i));
+        assertArrayEquals(blocks.getLongArray("data"), migrated.getLongArray("data"));
+        assertEquals(original, blocks);
+        assertSame(migrated, gen.savedBlockStates(migrated));
+    }
+
     @Test
     void portalsEndEntryCreditsAndGateways(@TempDir Path tempDir) throws Exception {
         AxisTestServer server = AxisTestServer.boot(tempDir, WORLD_SEED);
@@ -128,6 +151,7 @@ class AxisPortalsIntegrationTest {
             assertNotNull(axis);
             ServerCubeWorld cubes = assertInstanceOf(ServerCubeWorld.class, CubicLevel.of(axis));
             AxisGenerator gen = AxisWorlds.generator(server);
+            verifyUninstalledPalette(gen);
             assertNotNull(gen);
 
             ServerPlayer first = loginMockPlayer(server, PLAYER_UUID, "PortalTester");
@@ -1108,6 +1132,7 @@ class AxisPortalsIntegrationTest {
             new EmbeddedChannel(connection);
             ChannelAttributes.setConnectionType(connection, ConnectionType.NEOFORGE);
             var playChannels = ChannelAttributes.getOrCreateCommonChannels(connection, ConnectionProtocol.PLAY);
+            playChannels.add(SpawnReady.TYPE.id());
             playChannels.add(CubePayloads.CubeData.TYPE.id());
             playChannels.add(CubePayloads.CubeUnload.TYPE.id());
             playChannels.add(CubePayloads.BlockChanges.TYPE.id());
