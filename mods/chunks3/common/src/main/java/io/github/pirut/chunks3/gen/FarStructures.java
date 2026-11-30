@@ -3,18 +3,30 @@ package io.github.pirut.chunks3.gen;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.far.FarOverlay;
+import io.github.pirut.chunks3.mixin.ServerStorageAccess;
+import io.github.pirut.chunks3.util.NamedThreads;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.flag.FeatureFlagSet;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.StructureManager;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LiquidBlock;
@@ -24,13 +36,16 @@ import net.minecraft.world.level.chunk.ChunkGeneratorStructureState;
 import net.minecraft.world.level.levelgen.GenerationStep;
 import net.minecraft.world.level.levelgen.LegacyRandomSource;
 import net.minecraft.world.level.levelgen.RandomState;
+import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.WorldgenRandom;
 import net.minecraft.world.level.levelgen.XoroshiroRandomSource;
 import net.minecraft.world.level.levelgen.structure.BoundingBox;
 import net.minecraft.world.level.levelgen.structure.Structure;
+import net.minecraft.world.level.levelgen.structure.StructurePiece;
 import net.minecraft.world.level.levelgen.structure.StructureSet;
 import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
+import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplateManager;
 
 /**
  * Buildings for far terrain worked out from the seed, without generating chunks, for a generator backed by a vanilla
@@ -38,63 +53,83 @@ import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStruct
  * each surface structure set starts ({@link RandomSpreadStructurePlacement#getPotentialStructureChunk} and
  * {@link net.minecraft.world.level.levelgen.structure.placement.StructurePlacement#isStructureChunk}), vanilla's own
  * {@link Structure#generate} picks the structure and lays out its pieces (a village's jigsaw), and the pieces are
- * placed into a {@link StructureLevel} standing on the far ground, so what comes out is the very blocks the structure
- * places: its roofs, walls and paths. Each block column's top is kept, and a far column lays those tops over its
- * ground through a {@link FarOverlay}, so a village shows as houses with their own roofs.
+ * placed into a detached {@link StructureLevel} standing on the far ground, so what comes out is the very blocks the
+ * structure places: its roofs, walls and paths. Each block column's top is kept, and a far column lays those tops
+ * over its ground through a {@link FarOverlay}, so a village shows as houses with their own roofs.
  *
- * <p>Distant Horizons SeedGen describes placing structures at the correct coordinates from the seed in the same
- * spirit; this does it with vanilla's placement and templates, so modded structures and data packs work too.
- * Underground sets (mineshafts, strongholds, ancient cities, trial chambers) and concentric-ring placements are left
- * out: nothing of them shows from afar. Starts and their tops are kept in a bounded cache, shared by all levels and
- * workers, so each is laid out once.
+ * <p>Nothing here touches what live world generation uses. Templates come from a template manager of this world's
+ * far terrain alone, so their caches (plain hash maps vanilla fills lazily) are never shared with worldgen threads.
+ * Pieces are placed into a level with no live world behind it and a structure manager over that level: a piece
+ * that asks for the live world (its server, chunk source, level data) fails, and is left out of the far view.
+ *
+ * <p>Layouts run on one low-priority thread per world, in the order far columns ask, and only while asked: a
+ * candidate no far column has asked for in {@link #STALE_NANOS} (the player flew away) is dropped unlaid, the queue
+ * holds at most {@link #QUEUE} candidates, and {@link #close} cancels what is left. Underground sets and
+ * concentric-ring placements are left out: nothing of them shows from afar.
  */
 public final class FarStructures {
     /** The levels buildings show at: up to 16-block voxels; wider ones would only show a village as a smudge. */
     public static final int MOST_LEVEL = 4;
     /** How far a structure's blocks reach from its start chunk's corner, in blocks: a village's spread. */
     private static final int REACH = 128;
-    private static final int CACHE = 2048;
+    /** Laid-out structures kept, least recently used out first; and most candidates where nothing starts. */
+    private static final int CACHE = 2048, NONE = 1 << 16;
+    /** Most candidates waiting to be laid out; the oldest go first when more are asked for. */
+    static final int QUEUE = 256;
+    /** A waiting candidate no far column has asked for in this long is dropped. */
+    static final long STALE_NANOS = 20_000_000_000L;
 
-    private final ServerLevel level;
     private final ChunkGenerator generator;
     private final RandomState randomState;
     private final ChunkGeneratorStructureState state;
     private final long seed;
     private final FarFeatures.Ground ground;
-    private final int seaLevel;
+    private final int seaLevel, minY, height;
+    private final RegistryAccess registries;
+    private final FeatureFlagSet flags;
+    private final Registry<Biome> biomeRegistry;
+    @Nullable private final WorldOptions worldOptions;
+    private final StructureTemplateManager templates;
+    /** Each surface structure's index among the surface structures, as vanilla seeds its decoration with it. */
+    private final Map<Structure, Integer> decorationIndex = new IdentityHashMap<>();
     private final List<Holder<StructureSet>> sets = new ArrayList<>();
-    /** Counts for diagnostics, across every world: structure sets read, candidate chunks, valid starts, starts laid out with blocks. */
-    private static final java.util.concurrent.atomic.AtomicLong SETS = new java.util.concurrent.atomic.AtomicLong(), CANDIDATES = new java.util.concurrent.atomic.AtomicLong(),
-            STARTS = new java.util.concurrent.atomic.AtomicLong(), LAID = new java.util.concurrent.atomic.AtomicLong(), FAILED = new java.util.concurrent.atomic.AtomicLong();
+    /** Told where a structure was laid out, so far columns over it are made again with it. Any thread. */
+    private final Consumer<BoundingBox> changed;
 
-    /** What far structures have done so far, for diagnostics and the play-test. */
-    public static String stats() {
-        return SETS.get() + " surface structure sets, " + CANDIDATES.get() + " candidate chunks, " + STARTS.get() + " starts, "
-                + LAID.get() + " laid out with blocks, " + FAILED.get() + " failures";
-    }
-
-    /** Failures so far, of which only the first few are logged. */
-    private final java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
-    /** Starts laid out with blocks showing, for diagnostics. */
-    private final java.util.concurrent.atomic.AtomicInteger laidOut = new java.util.concurrent.atomic.AtomicInteger();
-    /** Laid-out starts by set index and chunk, least recently used out first once there are {@link #CACHE}. */
+    /** Laid-out starts by set index and chunk, least recently used out first; guarded by {@link #lock}. */
     private final Map<Long, Tops> starts = new LinkedHashMap<>(256, 0.75F, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Long, Tops> eldest) { return size() > CACHE; }
     };
-    /** Candidate chunks where nothing starts (or nothing shows), emptied once there are {@link #NONE}. */
-    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet none = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-    private static final int NONE = 1 << 16;
+    /** Candidate chunks where nothing starts or shows, or whose layout failed; guarded by {@link #lock}. */
+    private final LongOpenHashSet none = new LongOpenHashSet();
+    /** Candidates waiting, oldest asked first; guarded by {@link #lock}. */
+    private final LinkedHashMap<Long, Job> queue = new LinkedHashMap<>();
+    private final Object lock = new Object();
+    private final Thread worker;
+    private volatile boolean closed;
+
+    private record Job(long key, StructureSet set, ChunkPos chunk, long[] asked) {}
 
     /** A start's blocks as block columns: x, z, lowest and highest block of each, and the top's block and the column's. */
     record Tops(int[] x, int[] z, int[] bottom, int[] top, BlockState[] topState, BlockState[] body, BoundingBox box) {}
 
+    /** Counts for diagnostics, across every world. */
+    private static final AtomicLong SETS = new AtomicLong(), CANDIDATES = new AtomicLong(), STARTS = new AtomicLong(), LAID = new AtomicLong(),
+            FAILED = new AtomicLong(), STALE = new AtomicLong(), SKIPPED_PIECES = new AtomicLong();
+
+    /** What far structures have done so far, for diagnostics and the play-test. */
+    public static String stats() {
+        return SETS.get() + " surface structure sets, " + CANDIDATES.get() + " candidates queued, " + STALE.get() + " dropped unasked, "
+                + STARTS.get() + " starts, " + LAID.get() + " laid out with blocks, " + SKIPPED_PIECES.get() + " pieces left out, " + FAILED.get() + " failed";
+    }
+
     /**
      * Structures of {@code level}'s generator (a level nobody plays in, or the overworld whose seed a cubic world
-     * shares), standing on {@code ground}: the far ground's top at a block column. {@code changed} hears where each
-     * structure laid out in the background stands (see {@link #tops}).
+     * shares), standing on {@code ground}: the far ground's top at a block column. Only values are taken from the
+     * level (its generator, seed, registries and options); nothing laid out reads or writes it. {@code changed}
+     * hears where each structure laid out in the background stands.
      */
-    public FarStructures(ServerLevel level, FarFeatures.Ground ground, java.util.function.Consumer<BoundingBox> changed) {
-        this.level = level;
+    public FarStructures(ServerLevel level, FarFeatures.Ground ground, Consumer<BoundingBox> changed) {
         this.changed = changed;
         this.generator = level.getChunkSource().getGenerator();
         this.randomState = level.getChunkSource().randomState();
@@ -102,25 +137,39 @@ public final class FarStructures {
         this.seed = state.getLevelSeed();
         this.ground = ground;
         this.seaLevel = generator.getSeaLevel();
+        this.minY = level.getMinBuildHeight();
+        this.height = level.getHeight();
+        this.registries = level.registryAccess();
+        this.flags = level.enabledFeatures();
+        this.biomeRegistry = registries.registryOrThrow(Registries.BIOME);
+        MinecraftServer server = level.getServer();
+        this.worldOptions = server.getWorldData() == null ? null : server.getWorldData().worldGenOptions();
+        this.templates = new StructureTemplateManager(server.getResourceManager(), ((ServerStorageAccess) (Object) server).chunks3$storageSource(),
+                server.getFixerUpper(), registries.lookupOrThrow(Registries.BLOCK));
+        int surface = 0;
+        for (Structure structure : registries.registryOrThrow(Registries.STRUCTURE)) {
+            if (structure.step() == GenerationStep.Decoration.SURFACE_STRUCTURES) decorationIndex.put(structure, surface++);
+        }
         for (Holder<StructureSet> set : state.possibleStructureSets()) {
             if (!(set.value().placement() instanceof RandomSpreadStructurePlacement)) continue;
-            boolean surface = false;
+            boolean shows = false;
             for (StructureSet.StructureSelectionEntry entry : set.value().structures()) {
-                GenerationStep.Decoration step = entry.structure().value().step();
-                surface |= step == GenerationStep.Decoration.SURFACE_STRUCTURES;
+                shows |= entry.structure().value().step() == GenerationStep.Decoration.SURFACE_STRUCTURES;
             }
-            if (surface) sets.add(set);
+            if (shows) sets.add(set);
         }
         SETS.set(sets.size());
         Cubic.LOGGER.info("Far terrain: {} surface structure sets of {} laid out from the seed", sets.size(), state.possibleStructureSets().size());
+        worker = NamedThreads.daemon("Far structures", Thread.MIN_PRIORITY).newThread(this::work);
+        worker.start();
     }
 
     /**
      * Lays the structures over and around a column into {@code overlay}, block column by block column; parts
-     * standing where cubes are explored are left to the real cubes. Returns how many block columns it laid.
+     * standing in summarized cubes are left to the real cubes. Returns how many block columns it laid.
      */
     public int stamp(FarColumn column, FarOverlay overlay) {
-        if (overlay.level() > MOST_LEVEL) return 0;
+        if (overlay.level() > MOST_LEVEL || closed) return 0;
         int width = Far.width(overlay.level()), laid = 0;
         int minX = overlay.baseX() - REACH, maxX = overlay.baseX() + width + REACH;
         int minZ = overlay.baseZ() - REACH, maxZ = overlay.baseZ() + width + REACH;
@@ -139,7 +188,7 @@ public final class FarStructures {
                     BoundingBox box = tops.box;
                     if (box.maxX() < overlay.baseX() || box.minX() >= overlay.baseX() + width || box.maxZ() < overlay.baseZ() || box.minZ() >= overlay.baseZ() + width) continue;
                     for (int i = 0; i < tops.x.length; i++) {
-                        if (column.exploredAt(tops.x[i], tops.z[i])) continue;
+                        if (column.exploredAt(tops.x[i], tops.z[i], tops.bottom[i], tops.top[i])) continue;
                         overlay.column(tops.x[i], tops.z[i], tops.bottom[i], tops.top[i], tops.body[i], tops.topState[i]);
                         laid++;
                     }
@@ -150,68 +199,83 @@ public final class FarStructures {
     }
 
     /**
-     * A start's tops if laid out already; otherwise null, and unless it is known to have none, it is laid out in the
-     * background (see {@link #LAYERS}) and {@link #changed} told where once it stands, so far columns are never held up
-     * by a village's jigsaw: they come at once without it and are made again with it.
+     * A start's tops if laid out already; otherwise null, and unless it is known to have none it is queued (or, if
+     * queued, marked as still wanted) for the layout thread, which tells {@link #changed} where it stands once done.
      */
     @Nullable private Tops tops(int index, StructureSet set, ChunkPos chunk) {
         long key = (long) index << 48 ^ chunk.toLong();
-        synchronized (starts) {
+        synchronized (lock) {
             Tops known = starts.get(key);
             if (known != null) return known;
-            if (none.contains(key) || !pending.add(key)) return null;
+            if (none.contains(key) || closed) return null;
+            Job waiting = queue.get(key);
+            if (waiting != null) {
+                waiting.asked[0] = System.nanoTime();
+                return null;
+            }
+            if (queue.size() >= QUEUE) {
+                Iterator<Job> oldest = queue.values().iterator();
+                oldest.next();
+                oldest.remove();
+                STALE.incrementAndGet();
+            }
+            queue.put(key, new Job(key, set, chunk, new long[]{System.nanoTime()}));
+            CANDIDATES.incrementAndGet();
+            lock.notifyAll();
         }
-        CANDIDATES.incrementAndGet();
-        LAYERS.execute(() -> {
-            Tops made = null;
-            try {
-                if (!closed && set.placement().isStructureChunk(state, chunk.x, chunk.z)) {
-                    // Vanilla's templates cache their filtered blocks in plain hash maps that worldgen threads share;
-                    // a clash with one is tried once more.
-                    try { made = layOut(set, chunk); }
-                    catch (java.util.ConcurrentModificationException clash) { made = layOut(set, chunk); }
-                }
-            } catch (RuntimeException failure) {
-                FAILED.incrementAndGet();
-                if (failures.getAndIncrement() < 5) Cubic.LOGGER.warn("Could not lay out a structure at chunk {} for far terrain", chunk, failure);
-            }
-            synchronized (starts) {
-                if (made != null) starts.put(key, made);
-                else {
-                    if (none.size() >= NONE) none.clear();
-                    none.add(key);
-                }
-                pending.remove(key);
-            }
-            if (made != null && !closed) changed.accept(made.box);
-        });
         return null;
     }
 
-    /** Stops laying structures out for this world. */
-    public void close() { closed = true; }
-
-    /**
-     * One low-priority thread lays structures out for every world, in the order far columns asked: each start once,
-     * kept in {@link #starts}. One thread keeps far workers free and adds no races among themselves on vanilla's
-     * template caches.
-     */
-    private static final java.util.concurrent.ExecutorService LAYERS = java.util.concurrent.Executors.newSingleThreadExecutor(
-            io.github.pirut.chunks3.util.NamedThreads.daemon("Far structures", Thread.MIN_PRIORITY));
-    /** Starts waiting to be laid out, by key. */
-    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet pending = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-    private volatile boolean closed;
-    /** Told where a structure was laid out, so far columns over it are made again with it. Any thread. */
-    private final java.util.function.Consumer<BoundingBox> changed;
-
-    @Nullable private Tops layOut(StructureSet set, ChunkPos chunk) {
-        StructureStart start = start(set, chunk);
-        if (start == null) return null;
-        STARTS.incrementAndGet();
-        Tops tops = place(start, chunk);
-        if (tops != null) LAID.incrementAndGet();
-        return tops;
+    private void work() {
+        while (!closed) {
+            Job job;
+            synchronized (lock) {
+                while (!closed && queue.isEmpty()) {
+                    try { lock.wait(); }
+                    catch (InterruptedException stop) { return; }
+                }
+                if (closed) return;
+                Iterator<Job> first = queue.values().iterator();
+                job = first.next();
+                first.remove();
+                if (System.nanoTime() - job.asked[0] > STALE_NANOS) {
+                    // Nobody asked for it lately: the columns that wanted it are gone. Asked for again, it queues again.
+                    STALE.incrementAndGet();
+                    continue;
+                }
+            }
+            Tops made = null;
+            try {
+                if (job.set.placement().isStructureChunk(state, job.chunk.x, job.chunk.z)) made = layOut(job.set, job.chunk);
+            } catch (RuntimeException failure) {
+                // A layout that failed is discarded, never kept as laid out, and not tried again this session.
+                made = null;
+                if (FAILED.incrementAndGet() <= 5) Cubic.LOGGER.warn("Could not lay out a structure at chunk {} for far terrain", job.chunk, failure);
+            }
+            if (closed) return;
+            synchronized (lock) {
+                if (made != null) starts.put(job.key, made);
+                else {
+                    if (none.size() >= NONE) none.clear();
+                    none.add(job.key);
+                }
+            }
+            if (made != null) changed.accept(made.box);
+        }
     }
+
+    /** Stops laying structures out for this world: what waits is dropped, and the layout thread ends. */
+    public void close() {
+        closed = true;
+        synchronized (lock) {
+            queue.clear();
+            lock.notifyAll();
+        }
+        worker.interrupt();
+    }
+
+    /** Candidates waiting, for tests and diagnostics. */
+    int waiting() { synchronized (lock) { return queue.size(); } }
 
     /** The structure that starts in a chunk, picked as {@code ChunkGenerator.createStructures} picks it. */
     @Nullable private StructureStart start(StructureSet set, ChunkPos chunk) {
@@ -230,8 +294,8 @@ public final class FarStructures {
             StructureSet.StructureSelectionEntry entry = entries.get(pick);
             Structure structure = entry.structure().value();
             if (structure.step() == GenerationStep.Decoration.SURFACE_STRUCTURES) {
-                StructureStart start = structure.generate(level.registryAccess(), generator, generator.getBiomeSource(), randomState,
-                        level.getServer().getStructureManager(), seed, chunk, 0, level, structure.biomes()::contains);
+                StructureStart start = structure.generate(registries, generator, generator.getBiomeSource(), randomState, templates, seed, chunk, 0,
+                        net.minecraft.world.level.LevelHeightAccessor.create(minY, height), structure.biomes()::contains);
                 if (start.isValid()) return start;
             }
             entries.remove(pick);
@@ -240,36 +304,63 @@ public final class FarStructures {
         return null;
     }
 
-    /** Places a start's pieces on the far ground and keeps each block column's top. */
+    @Nullable private Tops layOut(StructureSet set, ChunkPos chunk) {
+        StructureStart start = start(set, chunk);
+        if (start == null) return null;
+        STARTS.incrementAndGet();
+        Tops tops = place(start, chunk);
+        if (tops != null) LAID.incrementAndGet();
+        return tops;
+    }
+
+    /**
+     * Places a start's pieces on the far ground, chunk by chunk as worldgen does (each chunk's decoration seed with the
+     * structure's registered index), and keeps each block column's top. A piece that fails is left out; a start none
+     * of whose pieces place fails as a whole.
+     */
     @Nullable private Tops place(StructureStart start, ChunkPos chunk) {
         BoundingBox box = start.getBoundingBox();
-        StructureLevel world = new StructureLevel(level, new Flat(), 0, level.getMinBuildHeight(), level.getHeight(), seaLevel,
-                new BlockPos(chunk.getMinBlockX(), (box.minY() + box.maxY()) >> 1, chunk.getMinBlockZ()), level.getMinBuildHeight(), seed,
-                RandomSource.create(seed ^ chunk.toLong()));
+        StructureLevel world = StructureLevel.detached(registries, flags, biomeRegistry, new Flat(), minY, height, seaLevel,
+                new BlockPos(chunk.getMinBlockX(), (box.minY() + box.maxY()) >> 1, chunk.getMinBlockZ()), minY, seed, RandomSource.create(seed ^ chunk.toLong()));
+        StructureManager structures = worldOptions == null ? null : new StructureManager(world, worldOptions, null);
+        List<StructurePiece> pieces = start.getPieces();
+        if (pieces.isEmpty()) return null;
+        BoundingBox first = pieces.get(0).getBoundingBox();
+        BlockPos middle = first.getCenter(), pivot = new BlockPos(middle.getX(), first.minY(), middle.getZ());
+        int index = decorationIndex.getOrDefault(start.getStructure(), 0);
         WorldgenRandom random = new WorldgenRandom(new XoroshiroRandomSource(0L));
+        java.util.Set<StructurePiece> left = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
         for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
             long decoration = random.setDecorationSeed(seed, cx << 4, cz << 4);
-            random.setFeatureSeed(decoration, 0, GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal());
-            BoundingBox chunkBox = new BoundingBox(cx << 4, level.getMinBuildHeight(), cz << 4, (cx << 4) + 15, level.getMaxBuildHeight() - 1, (cz << 4) + 15);
-            try { start.placeInChunk(world, null, generator, random, chunkBox, new ChunkPos(cx, cz)); }
-            catch (java.util.ConcurrentModificationException clash) { throw clash; }
-            catch (RuntimeException failure) { FAILED.incrementAndGet(); if (failures.getAndIncrement() < 5) Cubic.LOGGER.warn("A structure piece at chunk {} {} did not place for far terrain", cx, cz, failure); }
+            random.setFeatureSeed(decoration, index, GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal());
+            BoundingBox chunkBox = new BoundingBox(cx << 4, minY, cz << 4, (cx << 4) + 15, minY + height - 1, (cz << 4) + 15);
+            ChunkPos at = new ChunkPos(cx, cz);
+            for (StructurePiece piece : pieces) {
+                if (left.contains(piece) || !piece.getBoundingBox().intersects(chunkBox)) continue;
+                try { piece.postProcess(world, structures, generator, random, chunkBox, at, pivot); }
+                catch (RuntimeException needsLiveWorld) {
+                    // Left out of the far view from here on.
+                    left.add(piece);
+                    SKIPPED_PIECES.incrementAndGet();
+                }
+            }
         }
+        if (left.size() == pieces.size()) throw new IllegalStateException("no piece of " + start.getStructure() + " could be placed detached");
         // Block columns: highest and lowest block above its ground, the top block, and what most of the column is.
         Long2ObjectOpenHashMap<int[]> columns = new Long2ObjectOpenHashMap<>();
         Map<Long, BlockState> topStates = new LinkedHashMap<>();
         Map<Long, Map<BlockState, Integer>> made = new LinkedHashMap<>();
         for (var entry : world.blocks.long2ObjectEntrySet()) {
-            BlockState state = entry.getValue();
-            if (!shows(state)) continue;
-            BlockPos at = world.at(entry.getLongKey());
-            if (at.getY() <= ground.top(at.getX(), at.getZ())) continue;
-            long column = ChunkPos.asLong(at.getX(), at.getZ());
+            BlockState blockState = entry.getValue();
+            if (!shows(blockState)) continue;
+            BlockPos pos = world.at(entry.getLongKey());
+            if (pos.getY() <= ground.top(pos.getX(), pos.getZ())) continue;
+            long column = ChunkPos.asLong(pos.getX(), pos.getZ());
             int[] span = columns.get(column);
-            if (span == null) columns.put(column, span = new int[]{at.getY(), at.getY()});
-            if (at.getY() >= span[1]) { span[1] = at.getY(); topStates.put(column, state); }
-            span[0] = Math.min(span[0], at.getY());
-            made.computeIfAbsent(column, c -> new IdentityHashMap<>()).merge(state, 1, Integer::sum);
+            if (span == null) columns.put(column, span = new int[]{pos.getY(), pos.getY()});
+            if (pos.getY() >= span[1]) { span[1] = pos.getY(); topStates.put(column, blockState); }
+            span[0] = Math.min(span[0], pos.getY());
+            made.computeIfAbsent(column, c -> new IdentityHashMap<>()).merge(blockState, 1, Integer::sum);
         }
         if (columns.isEmpty()) return null;
         int n = columns.size(), i = 0;
@@ -288,7 +379,6 @@ public final class FarStructures {
             body[i] = best;
             i++;
         }
-        if (laidOut.incrementAndGet() <= 3) Cubic.LOGGER.info("Far terrain: laid out {} at chunk {} with {} block columns", start.getStructure().getClass().getSimpleName(), chunk, n);
         return new Tops(xs, zs, bottoms, tops, topState, body, box);
     }
 

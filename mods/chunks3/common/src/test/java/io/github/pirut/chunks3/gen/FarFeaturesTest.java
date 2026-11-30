@@ -106,15 +106,43 @@ class FarFeaturesTest {
         FarFeatures.Tree oak = new FarFeatures.Tree(LEAVES, LOG, 5, 5, 2, 3, 1);
         FarOverlay overlay = new FarOverlay(column, 1, 0, 0);
         // Level 1 column covers blocks 0..31; the trunk at 4, 4 stands on ground 7.
-        FarFeatures.stand(overlay, oak, 4, 4, 7, 5);
+        FarFeatures.stand(column, overlay, oak, 4, 4, 7, 5);
         assertTrue(overlay.apply(SECTIONS) > 0);
         // Crown top is 7 + 5 + 1 = 13: voxel 6 (blocks 12..13) at voxel column 2, 2 holds leaves.
         assertEquals(LEAVES, column.sections.get(0).getBlockState(2, 6, 2));
         // Explored everywhere and water nowhere: nothing planted.
         FarColumn explored = grass(4, 0);
-        explored.explored = (x, z) -> true;
+        explored.explored = (x, z, low, high) -> true;
         FarOverlay none = new FarOverlay(explored, 1, 0, 0);
         assertEquals(0, FarFeatures.plant(explored, none, 1L, (x, z) -> 7, (x, z) -> plains == null ? null : plains));
+    }
+
+    @Test void guessedCrownsStayOutOfAClearedStrip() {
+        // Cube column 1, 0 (blocks 16..31) has been summarized from the ground up: a strip a player cleared.
+        FarColumn column = grass(4, 0);
+        column.explored = (cx, cz, low, high) -> cx == 1 && cz == 0 && low >= 0 && high <= 10;
+        FarOverlay overlay = new FarOverlay(column, 1, 0, 0);
+        // A guessed oak at 14, 4 with a crown 2 wide reaches over into the strip at 15..16.
+        FarFeatures.stand(column, overlay, new FarFeatures.Tree(LEAVES, LOG, 5, 5, 2, 3, 1), 14, 4, 7, 5);
+        overlay.apply(SECTIONS);
+        // Voxel columns 7 (blocks 14..15) keep the crown; voxel column 8 (blocks 16..17) is the strip's and stays bare.
+        assertEquals(LEAVES, column.sections.get(0).getBlockState(7, 6, 2));
+        for (int y = 4; y < 16; y++) assertEquals(Blocks.AIR.defaultBlockState(), column.sections.get(0).getBlockState(8, y, 2), "no guessed leaves in the strip at voxel " + y);
+    }
+
+    @Test void canopyUnderAnotherLayerLeavesTheSharedDropAlone() {
+        // Level 5: 32-block voxels; ground voxels 0..1, End stone at voxel 21 (block 672) over the same voxel column, drop 20.
+        FarColumn column = grass(2, 20);
+        SECTIONS.section(column, 1).setBlockState(0, 21 & 15, 0, Blocks.END_STONE.defaultBlockState(), false);
+        short before = column.drops[0];
+        assertTrue(FarFeatures.raise(column, 0, 0, 32, 7, LEAVES, SECTIONS, 320));
+        assertEquals(before, column.drops[0], "the End's rendered heights stay exactly where they were");
+        assertEquals(Blocks.END_STONE.defaultBlockState(), column.sections.get(1).getBlockState(0, 21 & 15, 0));
+        assertEquals(LEAVES, column.sections.get(0).getBlockState(0, 1, 0), "the canopy lies on the ground voxel instead");
+        // Without a layer above, the drop lifts the canopy as before.
+        FarColumn open = grass(2, 20);
+        assertTrue(FarFeatures.raise(open, 0, 0, 32, 7, LEAVES, SECTIONS, 320));
+        assertEquals(13 * Far.DROP_UNIT, Short.toUnsignedInt(open.drops[0]));
     }
 
     @Test void canopyGathersInGroves() {

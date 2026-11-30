@@ -139,6 +139,29 @@ final class StructureLevel implements WorldGenLevel {
 
     StructureLevel(@Nullable ServerLevel level, net.minecraft.core.Registry<Biome> biomeRegistry, Terrain terrain, int shift, int minY, int height, int seaLevel,
                    BlockPos anchor, int lowest, long seed, RandomSource random) {
+        this(level, null, null, biomeRegistry, terrain, shift, minY, height, seaLevel, anchor, lowest, seed, random);
+    }
+
+    /**
+     * A detached level: no live world behind it, only the registries and feature flags given, as values. Code asking
+     * it for the live world (its server, chunk source, level data, border or difficulty) gets an
+     * {@link UnsupportedOperationException}, so a caller can leave out whatever needs the live world (see
+     * {@code FarStructures}) and never reaches into a level other threads are generating.
+     */
+    static StructureLevel detached(RegistryAccess registries, FeatureFlagSet flags, net.minecraft.core.Registry<Biome> biomeRegistry, Terrain terrain,
+                                   int minY, int height, int seaLevel, BlockPos anchor, int lowest, long seed, RandomSource random) {
+        return new StructureLevel(null, registries, flags, biomeRegistry, terrain, 0, minY, height, seaLevel, anchor, lowest, seed, random);
+    }
+
+    /** Registries and feature flags of a detached level (see {@link #detached}); null for a level with a live one. */
+    @Nullable private final RegistryAccess detachedRegistries;
+    @Nullable private final FeatureFlagSet detachedFlags;
+
+    private StructureLevel(@Nullable ServerLevel level, @Nullable RegistryAccess detachedRegistries, @Nullable FeatureFlagSet detachedFlags,
+                           net.minecraft.core.Registry<Biome> biomeRegistry, Terrain terrain, int shift, int minY, int height, int seaLevel,
+                           BlockPos anchor, int lowest, long seed, RandomSource random) {
+        this.detachedRegistries = detachedRegistries;
+        this.detachedFlags = detachedFlags;
         this.level = level;
         this.biomeRegistry = biomeRegistry;
         this.placeholder = new net.minecraft.world.level.chunk.LevelChunkSection(biomeRegistry);
@@ -484,18 +507,27 @@ final class StructureLevel implements WorldGenLevel {
 
     // The rest of the level, from the real one --------------------------------------------------
 
-    @Override public ServerLevel getLevel() { return level; }
+    /** The live level, or, for a detached level, a refusal (see {@link #detached}). */
+    private ServerLevel live() {
+        if (level == null && detachedRegistries != null) throw new UnsupportedOperationException("a detached structure level has no live world");
+        return level;
+    }
+
+    @Override public ServerLevel getLevel() { return live(); }
     @Override public long getSeed() { return seed; }
     @Override public RandomSource getRandom() { return random; }
-    @Override public RegistryAccess registryAccess() { return level == null ? RegistryAccess.EMPTY : level.registryAccess(); }
-    @Override public FeatureFlagSet enabledFeatures() { return level.enabledFeatures(); }
-    @Override public LevelData getLevelData() { return level.getLevelData(); }
-    @Override public DifficultyInstance getCurrentDifficultyAt(BlockPos pos) {
-        return new DifficultyInstance(level.getDifficulty(), level.getDayTime(), 0L, level.getMoonBrightness());
+    @Override public RegistryAccess registryAccess() {
+        return level != null ? level.registryAccess() : detachedRegistries != null ? detachedRegistries : RegistryAccess.EMPTY;
     }
-    @Override public MinecraftServer getServer() { return level.getServer(); }
-    @Override public ChunkSource getChunkSource() { return level.getChunkSource(); }
-    @Override public WorldBorder getWorldBorder() { return level.getWorldBorder(); }
+    @Override public FeatureFlagSet enabledFeatures() { return level == null && detachedFlags != null ? detachedFlags : level.enabledFeatures(); }
+    @Override public LevelData getLevelData() { return live().getLevelData(); }
+    @Override public DifficultyInstance getCurrentDifficultyAt(BlockPos pos) {
+        ServerLevel live = live();
+        return new DifficultyInstance(live.getDifficulty(), live.getDayTime(), 0L, live.getMoonBrightness());
+    }
+    @Override public MinecraftServer getServer() { return live().getServer(); }
+    @Override public ChunkSource getChunkSource() { return live().getChunkSource(); }
+    @Override public WorldBorder getWorldBorder() { return live().getWorldBorder(); }
     @Override public DimensionType dimensionType() { return level == null ? ModOres.DEFAULT_DIMENSION_TYPE : level.dimensionType(); }
     @Override public boolean isClientSide() { return false; }
     @Override public long nextSubTickCount() { return 0; }

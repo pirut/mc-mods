@@ -184,21 +184,6 @@ public final class FarBuilds {
         return square != null && square.put(cubeKey, summary, true);
     }
 
-    /**
-     * Any thread: records that cube column x, z holds generated cubes at its surface, so far columns lay the cubes'
-     * own features there rather than guessed ones. True when it was not known before.
-     */
-    public boolean markExplored(int cubeX, int cubeZ) {
-        Square square = square(cubeX, cubeZ, true);
-        return square != null && square.explore(cubeX, cubeZ);
-    }
-
-    /** Any thread: whether cube column x, z holds generated cubes at its surface (see {@link #markExplored}). */
-    public boolean explored(int cubeX, int cubeZ) {
-        Square square = square(cubeX, cubeZ, false);
-        return square != null && square.explored(cubeX, cubeZ);
-    }
-
     /** Any thread: the builds in cube columns minX..maxX, minZ..maxZ, by cube key. */
     public Long2ObjectMap<Summary> in(int minX, int maxX, int minZ, int maxZ) {
         Long2ObjectOpenHashMap<Summary> found = new Long2ObjectOpenHashMap<>();
@@ -247,16 +232,11 @@ public final class FarBuilds {
     }
 
     /** Whether the saves from before these summaries existed have been read. */
-    boolean scanned() { return scanned(SCANNED); }
+    boolean scanned() { return Files.exists(directory.resolve(SCANNED)); }
 
-    /** Whether the scan named {@code marker} has run in this world. */
-    boolean scanned(String marker) { return Files.exists(directory.resolve(marker)); }
-
-    void markScanned() throws IOException { markScanned(SCANNED); }
-
-    void markScanned(String marker) throws IOException {
+    void markScanned() throws IOException {
         Files.createDirectories(directory);
-        Files.writeString(directory.resolve(marker), "Builds in every cube saved before far builds were kept have been read.\n");
+        Files.writeString(directory.resolve(SCANNED), "Builds in every cube saved before far builds were kept have been read.\n");
     }
 
     /** Any thread: writes every changed file. */
@@ -277,21 +257,7 @@ public final class FarBuilds {
         final long key;
         final Path file;
         private final Long2ObjectOpenHashMap<Summary> cubes = new Long2ObjectOpenHashMap<>();
-        /** Cube columns explored, bit (x & 255) + 256 (z & 255). */
-        private final java.util.BitSet explored = new java.util.BitSet();
         private boolean dirty;
-
-        private static int bit(int cubeX, int cubeZ) { return (cubeX & ((1 << SQUARE_SHIFT) - 1)) | (cubeZ & ((1 << SQUARE_SHIFT) - 1)) << SQUARE_SHIFT; }
-
-        synchronized boolean explore(int cubeX, int cubeZ) {
-            int bit = bit(cubeX, cubeZ);
-            if (explored.get(bit)) return false;
-            explored.set(bit);
-            dirty = true;
-            return true;
-        }
-
-        synchronized boolean explored(int cubeX, int cubeZ) { return explored.get(bit(cubeX, cubeZ)); }
 
         Square(long key, Path file) { this.key = key; this.file = file; }
 
@@ -322,7 +288,6 @@ public final class FarBuilds {
             if (!Files.exists(file)) return;
             CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
             if (root.getInt("v") != VERSION) return;
-            if (root.contains("e", Tag.TAG_LONG_ARRAY)) explored.or(java.util.BitSet.valueOf(root.getLongArray("e")));
             List<BlockState> palette = new ArrayList<>();
             for (Tag entry : root.getList("palette", Tag.TAG_COMPOUND)) {
                 palette.add(NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), (CompoundTag) entry));
@@ -345,7 +310,7 @@ public final class FarBuilds {
             synchronized (this) {
                 if (!dirty) return false;
                 dirty = false;
-                empty = cubes.isEmpty() && explored.isEmpty();
+                empty = cubes.isEmpty();
                 Map<BlockState, Integer> index = new HashMap<>();
                 ListTag palette = new ListTag(), list = new ListTag();
                 for (var entry : cubes.long2ObjectEntrySet()) {
@@ -365,7 +330,6 @@ public final class FarBuilds {
                 root.putInt("v", VERSION);
                 root.put("palette", palette);
                 root.put("cubes", list);
-                if (!explored.isEmpty()) root.putLongArray("e", explored.toLongArray());
             }
             try {
                 if (empty) { Files.deleteIfExists(file); return false; }

@@ -134,7 +134,8 @@
     "compat.PMWeatherThermodynamicsMixin",
     "compat.PMWeatherSoundingMixin",
     "compat.PMWeatherCloudsMixin",
-    "compat.PMWeatherWeatherHandlerMixin"
+    "compat.PMWeatherWeatherHandlerMixin",
+    "ServerStorageAccess"
   ],
   "client": [
     "ByteBufferBuilderCapacityMixin",

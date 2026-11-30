@@ -671,7 +671,14 @@ public final class AxisGenerator implements CubeGenerator {
     /** Far columns come from noise with trees and buildings worked out from the seed; explored cubes replace them. */
     @Override
     public boolean farColumnsApproximate() {
-        return true;
+        // Off with -Daxismundi.farFeatures=false: far columns are bare noise ground again, as before far features.
+        return AxisFarColumn.FEATURES;
+    }
+
+    /** Far columns kept on disk with trees and buildings are never used with them switched off, nor the other way. */
+    @Override
+    public String farFingerprint() {
+        return AxisFarColumn.FEATURES ? "far-features-1" : "";
     }
 
     /** Far columns also carry End islands far above; trees and buildings stand on the Overworld's ground below them. */

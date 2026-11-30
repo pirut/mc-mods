@@ -42,6 +42,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 
 /**
  * Makes far-terrain columns for players on low-priority workers, so they never hold up the cubes
@@ -67,16 +68,40 @@ public final class FarServer {
     private final boolean approximate;
     /** The block height the far ground stops at for features (see {@link CubeGenerator#farGroundCeiling}). */
     private final int ceiling;
+    /**
+     * What generated cubes hold, for an approximate generator (see {@link FarFeatureStore}); null otherwise, when
+     * nothing of it is read, written or kept.
+     */
+    @Nullable private final FarFeatureStore features;
     /** Generated cubes whose features changed what is kept, waiting for {@link #FEATURE_TICKS} to remake columns. */
     private final ConcurrentLinkedQueue<Long> featured = new ConcurrentLinkedQueue<>();
+    /** Each generated cube's latest blocks waiting to be summarized: a cube saved again before it is replaces them. */
+    private final ConcurrentHashMap<Long, PalettedContainer<BlockState>> pendingFeatures = new ConcurrentHashMap<>();
+    /** Keeps {@link FarFeatureStore#shed} registered for as long as this server is alive. */
+    @SuppressWarnings("unused") @Nullable private final MemoryPressure.Hook featurePressure;
+    /**
+     * Columns to make again because what stands on them changed (features summarized, a structure laid out), oldest
+     * first, each once: made at most {@link #REMAKES_PER_TICK} a tick so exploring never floods the far workers.
+     * Server thread.
+     */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet remakes = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+    /** Remakes being made (one at a time per column), and those asked for again meanwhile. Server thread. */
+    private final LongOpenHashSet remaking = new LongOpenHashSet(), again = new LongOpenHashSet();
+    /** Each column's revision, raised whenever what it is made from changes; a column made before is not sent. Server thread. */
+    private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap revisions = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+    /** Most remakes handed to the far workers a tick. */
+    static final int REMAKES_PER_TICK = Math.max(1, Integer.getInteger("chunks3.far.remakesPerTick", 8));
+    /** Columns sent again to a player who had them, and their bytes; remakes made and dropped as stale. */
+    private final java.util.concurrent.atomic.AtomicLong replacements = new java.util.concurrent.atomic.AtomicLong(), replacementBytes = new java.util.concurrent.atomic.AtomicLong(),
+            remade = new java.util.concurrent.atomic.AtomicLong(), staleRemakes = new java.util.concurrent.atomic.AtomicLong();
+    /** True while saves from before summaries were kept are read; only then are live summaries noted in {@link #summarized}. */
+    private volatile boolean scanning;
     /**
      * Ticks between remaking the far columns over newly generated cubes: exploring makes cubes many times a second,
      * and one remake for all of them every few seconds is plenty, since the columns near a player sit under the
      * real cubes anyway.
      */
     private static final int FEATURE_TICKS = 100;
-    /** The scan of saves made before feature summaries were kept, for approximate generators. */
-    private static final String FEATURES_SCANNED = "scanned-features-v1";
     /** Far columns made with generated cubes' features laid over them, by level, for diagnostics. */
     private final java.util.concurrent.atomic.AtomicIntegerArray featuredColumns = new java.util.concurrent.atomic.AtomicIntegerArray(Far.MAX_LEVEL + 1);
     /** Summarizes saved builds off the server thread, in the order they were saved. */
@@ -86,7 +111,7 @@ public final class FarServer {
     private final java.util.concurrent.atomic.AtomicIntegerArray builtColumns = new java.util.concurrent.atomic.AtomicIntegerArray(Far.MAX_LEVEL - Far.EDIT_LEVELS);
     /** Cube columns whose builds changed, so their coarse far columns are remade. */
     private final ConcurrentLinkedQueue<Long> rebuilt = new ConcurrentLinkedQueue<>();
-    /** Cubes summarized since the world opened, which the reading of old saves leaves alone. */
+    /** Cubes summarized live while older saves are read (see {@link #scanning}), which that reading then leaves alone. */
     private final Set<Long> summarized = ConcurrentHashMap.newKeySet();
     /**
      * Far workers kept busy: two on four to seven cores and half the cores less one on bigger machines (five on twelve, eleven on twenty-four), where fewer left most
@@ -329,7 +354,8 @@ public final class FarServer {
     private volatile boolean closed;
 
     /** A finished column for one player, or for everyone holding it when {@code player} is null. */
-    private record Made(@Nullable UUID player, CubePayloads.FarColumnData column) {}
+    /** A column made for a player, or (player null) remade for whoever holds it; column null when it came out the same. */
+    private record Made(@Nullable UUID player, @Nullable CubePayloads.FarColumnData column, long key, int revision) {}
 
     private static final class Session {
         final LongOpenHashSet queued = new LongOpenHashSet();
@@ -368,20 +394,36 @@ public final class FarServer {
         this.builds = new FarBuilds(storage.directory().resolveSibling("builds"));
         this.approximate = generator.farColumnsApproximate();
         this.ceiling = generator.farGroundCeiling();
+        this.features = approximate ? new FarFeatureStore(storage.directory().resolveSibling("features")) : null;
+        this.featurePressure = features == null ? null : MemoryPressure.keep(features::shed);
         this.store = openStore(storage.directory().resolveSibling("far"), generator, biomes);
-        if (approximate ? !builds.scanned(FEATURES_SCANNED) : !builds.scanned()) {
-            Thread scan = new Thread(this::scanOldSaves, "Far builds scan");
-            scan.setDaemon(true);
-            scan.setPriority(Thread.MIN_PRIORITY);
-            scan.start();
-        }
+        startScan();
+    }
+
+    /** Reads older saves in the background if builds or features have not been read from them yet. */
+    private void startScan() {
+        if (builds.scanned() && (features == null || features.scanned())) return;
+        scanning = true;
+        Thread scan = new Thread(this::scanOldSaves, "Far builds scan");
+        scan.setDaemon(true);
+        scan.setPriority(Thread.MIN_PRIORITY);
+        scan.start();
+    }
+
+    /**
+     * What kept columns must match to be used: the build, the generator and its far mode (see
+     * {@link CubeGenerator#farFingerprint}), so columns made with trees and buildings never come back with them off.
+     */
+    static String storeStamp(String version, String commit, CubeGenerator generator, String registries) {
+        String mode = generator.farFingerprint();
+        return version + "|" + commit + "|" + generator.id() + (mode.isEmpty() ? "" : "|" + mode) + "|" + registries;
     }
 
     @Nullable private static FarStore openStore(java.nio.file.Path directory, CubeGenerator generator, Registry<Biome> biomes) {
         String version = io.github.pirut.chunks3.diagnostics.BuildInfo.version(), commit = io.github.pirut.chunks3.diagnostics.BuildInfo.commit();
         boolean released = !version.equals("development") || !commit.equals("unknown");
         if (STORE.equals("false") || !released && !STORE.equals("true")) return null;
-        return new FarStore(directory, version + "|" + commit + "|" + generator.id() + "|" + registryPrint(biomes),
+        return new FarStore(directory, storeStamp(version, commit, generator, registryPrint(biomes)),
                 STORE_BYTES, Cubic.LOGGER::info);
     }
 
@@ -506,6 +548,7 @@ public final class FarServer {
 
     /** {@code zoomed} for a column a zoomed view asked for, which is made while the player stays within its reach. */
     private void submit(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
+        int revision = revisions.get(key);
         workers.execute(() -> {
             // After a teleport the old place's columns can be thousands deep in the queue: skip them.
             if (session != null && !(zoomed ? Far.inReach(key, session.bx, session.bz) : Far.near(key, session.bx, session.bz))) {
@@ -517,8 +560,11 @@ public final class FarServer {
             try {
                 CubePayloads.FarColumnData column = make(key, player != null);
                 // Most saved edits (grass spreading, a placed torch) change nothing at a voxel's size.
-                if (player != null || !prints.remadeSame(key)) made.add(new Made(player, column));
-                else unchanged.incrementAndGet();
+                if (player != null || !prints.remadeSame(key)) made.add(new Made(player, column, key, revision));
+                else {
+                    unchanged.incrementAndGet();
+                    if (player == null) made.add(new Made(null, null, key, revision));
+                }
                 Timings.FAR_MAKE.since(start);
             }
             catch (RuntimeException | IOException failure) {
@@ -548,13 +594,44 @@ public final class FarServer {
         }
     }
 
+    /**
+     * Server thread. Something standing over blocks minX..maxX, minZ..maxZ changed (a structure was laid out): its far
+     * columns at levels up to {@code maxLevel} are made again, each once, as the remake budget allows.
+     */
+    public void remakeArea(int minX, int minZ, int maxX, int maxZ, int maxLevel) {
+        LongOpenHashSet keys = new LongOpenHashSet();
+        for (int level = Far.MIN_LEVEL; level <= Math.min(maxLevel, Far.MAX_LEVEL); level++) {
+            int shift = level + 4;
+            for (int z = minZ >> shift; z <= maxZ >> shift; z++) for (int x = minX >> shift; x <= maxX >> shift; x++) keys.add(Far.key(level, x, z));
+        }
+        for (long key : keys) remake(key);
+    }
+
+    /** Server thread. A column is to be made again: queued once, or, while being made, made once more after. */
+    private void remake(long key) {
+        if (remaking.contains(key)) { again.add(key); return; }
+        if (!remakes.add(key)) return;
+        forget(key);
+        prints.edited(key);
+    }
+
     /** A damaged save file was set aside: what was built there is gone from the ground, so from the far columns kept too. */
-    public void savesLost() { if (store != null) store.empty(); }
+    public void savesLost() {
+        if (store != null) store.empty();
+        if (features != null) {
+            // What the lost saves held stands no more: their summaries go, and the saves that remain are read again.
+            summarizer.execute(() -> {
+                features.wipe();
+                if (!closed) startScan();
+            });
+        }
+    }
 
     /** The ground under a column changed: it is made again when next wanted, not taken from memory or the disk. */
     private void forget(long key) {
         cache.remove(key);
         if (store != null) store.remove(key);
+        revisions.addTo(key, 1);
     }
 
     private CubePayloads.FarColumnData make(long key, boolean useCache) throws IOException {
@@ -567,17 +644,12 @@ public final class FarServer {
         // Read before the ground is: a column whose ground changes while it is made is then not kept.
         int epoch = store == null ? 0 : store.epoch(key);
         int level = Far.level(key);
-        FarColumn column = new FarColumn();
-        if (approximate) column.explored = builds::explored;
-        if (PACKETS) generator.farColumnCompact(level, Far.x(key), Far.z(key), column);
-        else generator.farColumn(level, Far.x(key), Far.z(key), column);
+        FarColumn column = build(key);
         byte[] runs = column.sections.isEmpty() && column.packet != null ? runs(level, Far.x(key), Far.z(key), column) : null;
         CubePayloads.FarColumnData data;
         if (runs != null) data = new CubePayloads.FarColumnData(key, column.bottom, List.of(), column.drops, runs);
         else {
-            if (approximate) foldFeatures(level, Far.x(key), Far.z(key), column);
-            if (level <= Far.EDIT_LEVELS) foldSavedCubes(level, Far.x(key), Far.z(key), column);
-            else if (!approximate) foldBuilds(level, Far.x(key), Far.z(key), column);
+            fold(level, Far.x(key), Far.z(key), column);
             List<byte[]> sections = new ArrayList<>(column.sections.size());
             for (LevelChunkSection section : column.sections) sections.add(section == null ? new byte[0] : CubeCodec.sectionBytes(section));
             data = new CubePayloads.FarColumnData(key, column.bottom, sections, column.drops);
@@ -587,6 +659,29 @@ public final class FarServer {
         cache.put(key, data);
         if (store != null) store.put(key, epoch, stored(data));
         return data;
+    }
+
+    /** A column as its generator makes it, told which cubes are explored when its far columns are approximate. */
+    FarColumn build(long key) {
+        FarColumn column = new FarColumn();
+        if (features != null) column.explored = features::covered;
+        int level = Far.level(key);
+        if (PACKETS) generator.farColumnCompact(level, Far.x(key), Far.z(key), column);
+        else generator.farColumn(level, Far.x(key), Far.z(key), column);
+        return column;
+    }
+
+    /** Lays over a column made as sections what generated cubes hold, then, last and unfiltered, what players built. */
+    void fold(int level, int columnX, int columnZ, FarColumn column) throws IOException {
+        if (features != null) foldFeatures(level, columnX, columnZ, column);
+        if (level <= Far.EDIT_LEVELS) foldSavedCubes(level, columnX, columnZ, column);
+        else foldBuilds(level, columnX, columnZ, column);
+    }
+
+    /** For tests: waits until older saves have been read and every summary asked for so far is kept. */
+    void settle() throws Exception {
+        while (scanning) Thread.sleep(10);
+        summarizer.submit(() -> {}).get();
     }
 
     /**
@@ -733,7 +828,7 @@ public final class FarServer {
      */
     private void foldFeatures(int level, int columnX, int columnZ, FarColumn column) {
         int cubes = Math.max(1, Far.width(level) >> 4), minX = (columnX * Far.width(level)) >> 4, minZ = (columnZ * Far.width(level)) >> 4;
-        var found = builds.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1);
+        var found = features.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1);
         if (found.isEmpty()) return;
         FarOverlay overlay = new FarOverlay(column, level, columnX, columnZ, ceiling);
         for (var entry : found.long2ObjectEntrySet()) {
@@ -769,8 +864,7 @@ public final class FarServer {
      */
     public void summarize(long cubeKey, PalettedContainer<BlockState> states) {
         if (closed) return;
-        if (approximate) { generated(cubeKey, states); return; }
-        summarized.add(cubeKey);
+        if (scanning) summarized.add(cubeKey);
         summarizer.execute(() -> {
             try {
                 int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
@@ -785,25 +879,35 @@ public final class FarServer {
     public boolean approximate() { return approximate; }
 
     /**
-     * For an approximate generator: a cube was generated or saved. If it is at its column's surface, the column is
-     * marked explored and the cube's features summarized in the background, and the far columns over it are remade a
-     * little later if that changed anything. {@code states} must not change afterwards (a copy, or a cube's own blocks
-     * once stored).
+     * For an approximate generator: a cube was generated or saved. A cube in its column's surface band (checked here,
+     * so nothing else is queued) has its features summarized in the background, its height marked covered, and the far
+     * columns over it remade a little later if that changed anything. A cube saved again before its summary is made
+     * replaces the blocks waiting, so each cube is summarized once, from its latest blocks. {@code states} must not
+     * change afterwards (a copy, or a cube's own blocks once stored).
      */
     public void generated(long cubeKey, PalettedContainer<BlockState> states) {
-        if (closed || !approximate) return;
-        summarized.add(cubeKey);
+        if (closed || features == null) return;
+        int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
+        if (!atSurface(x, y, z)) return;
+        if (scanning) summarized.add(cubeKey);
+        if (pendingFeatures.put(cubeKey, states) != null) return;
         summarizer.execute(() -> {
+            // Still summarized while the world closes: the cube is saved, and its summary is owed to the next opening.
+            PalettedContainer<BlockState> latest = pendingFeatures.remove(cubeKey);
+            if (latest == null) return;
             try {
-                int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
-                if (!atSurface(x, y, z)) return;
-                boolean changed = builds.markExplored(x, z);
-                changed |= builds.put(cubeKey, FarBuilds.summarizeFeatures(states));
+                boolean changed = features.cover(x, y, z);
+                changed |= features.put(cubeKey, FarBuilds.summarizeFeatures(latest));
                 if (changed) featured.add(cubeKey);
             } catch (RuntimeException failure) {
                 Cubic.LOGGER.warn("Could not summarize the features in cube {}", CubeKey.toString(cubeKey), failure);
             }
         });
+    }
+
+    /** Whether a cube's features are summarized at all: only for an approximate generator, and only at its column's surface. */
+    public boolean featuresAt(long cubeKey) {
+        return features != null && !closed && atSurface(CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey));
     }
 
     /** Whether a cube reaches the band its column's ground and what stands on it can take: from 16 under to 64 over. */
@@ -812,35 +916,50 @@ public final class FarServer {
         return bottom + 15 >= surface - 16 && bottom <= surface + 64;
     }
 
-    /** Reads the builds in every edited cube saved before summaries were kept. */
+    /**
+     * Reads the builds in every edited cube saved before build summaries were kept and, for an approximate generator,
+     * the features of every cube at the surface saved before feature summaries were. Each cube is read here but kept
+     * on the summarizer, in order with live summaries: one a live summary reached first (see {@link #summarized}) is
+     * left alone, so a feature or build removed meanwhile never comes back.
+     */
     private void scanOldSaves() {
         long start = System.nanoTime();
-        int[] counts = new int[2];
+        boolean readBuilds = !builds.scanned(), readFeatures = features != null && !features.scanned();
+        int[] counts = new int[3];
         try {
             storage.forEachSaved((cubeKey, tag) -> {
                 if (closed) throw new java.util.concurrent.CancellationException();
-                if (summarized.contains(cubeKey)) return;
-                if (approximate) {
-                    int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
-                    if (!atSurface(x, y, z)) return;
-                    counts[0]++;
-                    boolean changed = builds.markExplored(x, z);
-                    FarBuilds.Summary found = FarBuilds.summarizeFeatures(codec.read(tag).section().getStates());
-                    if (found != null) { changed |= builds.putIfAbsent(cubeKey, found); counts[1]++; }
-                    if (changed) featured.add(cubeKey);
-                    return;
-                }
-                if (tag.getBoolean(CubeCodec.UNTOUCHED)) return;
+                int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
+                boolean untouched = tag.getBoolean(CubeCodec.UNTOUCHED), wantBuild = readBuilds && !untouched, wantFeatures = readFeatures && atSurface(x, y, z);
+                if (!wantBuild && !wantFeatures) return;
+                PalettedContainerRO<BlockState> states = codec.read(tag).section().getStates();
+                FarBuilds.Summary build = wantBuild ? FarBuilds.summarize(states, x, y, z, generator::surfaceY) : null;
+                FarBuilds.Summary feature = wantFeatures ? FarBuilds.summarizeFeatures(states) : null;
                 counts[0]++;
-                FarBuilds.Summary summary = FarBuilds.summarize(codec.read(tag).section().getStates(),
-                        CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
-                if (summary != null && builds.putIfAbsent(cubeKey, summary)) { counts[1]++; rebuilt.add(cubeKey); }
+                summarizer.execute(() -> {
+                    if (summarized.contains(cubeKey)) return;
+                    if (build != null && builds.putIfAbsent(cubeKey, build)) { counts[1]++; rebuilt.add(cubeKey); }
+                    if (wantFeatures) {
+                        boolean changed = features.cover(x, y, z);
+                        if (feature != null) { changed |= features.putIfAbsent(cubeKey, feature); counts[2]++; }
+                        if (changed) featured.add(cubeKey);
+                    }
+                });
             });
-            builds.flush();
-            if (approximate) builds.markScanned(FEATURES_SCANNED);
-            else builds.markScanned();
-            if (counts[0] > 0) Cubic.LOGGER.info("Far terrain: read {} builds in {} edited cubes saved before, in {} ms",
-                    counts[1], counts[0], (System.nanoTime() - start) / 1_000_000);
+            summarizer.execute(() -> {
+                try {
+                    builds.flush();
+                    if (readBuilds) builds.markScanned();
+                    if (readFeatures) { features.flush(); features.markScanned(); }
+                    if (counts[0] > 0) Cubic.LOGGER.info("Far terrain: read {} cubes saved before ({} builds, {} with features), in {} ms",
+                            counts[0], counts[1], counts[2], (System.nanoTime() - start) / 1_000_000);
+                } catch (IOException failure) {
+                    Cubic.LOGGER.warn("Could not mark the older saves read for far terrain", failure);
+                } finally {
+                    scanning = false;
+                    summarized.clear();
+                }
+            });
         } catch (java.util.concurrent.CancellationException stopped) {
             // The world closed first; the next opening reads them again.
         } catch (IOException | RuntimeException failure) {
@@ -849,7 +968,11 @@ public final class FarServer {
     }
 
     /** Writes the build summaries that changed. */
-    public void flush() { if (!closed) summarizer.execute(builds::flush); }
+    public void flush() {
+        if (closed) return;
+        summarizer.execute(builds::flush);
+        if (features != null) summarizer.execute(features::flush);
+    }
 
     private static boolean waterOrAir(BlockState state) { return state.isAir() || state.getBlock() == Blocks.WATER; }
 
@@ -901,19 +1024,19 @@ public final class FarServer {
     /** Sends finished columns, a few per player per tick, remakes edited ones and forgets players who left. */
     public void tick(Iterable<ServerPlayer> players) {
         ticks++;
-        for (Long key; (key = failed.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
+        for (Long key; (key = failed.poll()) != null; ) {
+            for (Session session : sessions.values()) session.unqueue(key);
+            remadeDone(key);
+        }
         if (ticks % 100 == 0) for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
         if (ticks % FEATURE_TICKS == 0) {
+            // Every column over the cubes summarized lately, each once, before any is forgotten.
             LongOpenHashSet columns = new LongOpenHashSet();
             for (Long cube; (cube = featured.poll()) != null; ) {
                 int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
                 for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) columns.add(Far.key(level, cubeX >> level, cubeZ >> level));
             }
-            for (long key : columns) {
-                forget(key);
-                prints.edited(key);
-                stale.add(key);
-            }
+            for (long key : columns) remake(key);
         }
         for (Long cube; (cube = rebuilt.poll()) != null; ) {
             int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
@@ -928,22 +1051,48 @@ public final class FarServer {
         for (CubePayloads.FarColumnData standIn; (standIn = previewsMade.poll()) != null; )
             for (Session session : sessions.values()) if (session.previewsWanted.remove(standIn.key())) session.queue(standIn);
         for (Made done; (done = made.poll()) != null; ) {
+            // Made from what stood before a newer change: never sent, and its copy in memory and on disk goes too.
+            if (done.revision != revisions.get(done.key)) {
+                staleRemakes.incrementAndGet();
+                cache.remove(done.key);
+                if (store != null) store.remove(done.key);
+                if (done.player == null) {
+                    again.add(done.key);
+                    remadeDone(done.key);
+                } else {
+                    Session session = sessions.get(done.player);
+                    if (session != null) session.unqueue(done.key);
+                }
+                continue;
+            }
             if (done.player != null) {
                 Session session = sessions.get(done.player);
                 if (session != null) session.outgoing.add(done.column);
                 continue;
             }
-            for (Session session : sessions.values()) if (session.sent.contains(done.column.key())) session.outgoing.add(done.column);
+            remadeDone(done.key);
+            if (done.column == null) continue;
+            remade.incrementAndGet();
+            for (Session session : sessions.values()) if (session.sent.contains(done.key)) session.outgoing.add(done.column);
         }
         if (!stale.isEmpty()) {
             for (LongIterator it = stale.iterator(); it.hasNext(); ) {
                 long key = it.nextLong();
-                boolean held = false;
-                for (Session session : sessions.values()) held |= session.sent.contains(key);
-                if (held) submit(null, null, key);
+                if (remaking.contains(key)) { again.add(key); continue; }
+                if (held(key)) { remaking.add(key); submit(null, null, key); }
                 else prints.dropped(key);
             }
             stale.clear();
+        }
+        // Revisions only matter while a column could be in the making; forget them once there are many.
+        if (revisions.size() > 1 << 16) revisions.keySet().removeIf(key -> !remaking.contains(key));
+        // Remakes, oldest first, a few a tick; one no player holds any more is only forgotten.
+        for (int n = 0; n < REMAKES_PER_TICK && !remakes.isEmpty(); ) {
+            long key = remakes.removeFirstLong();
+            if (!held(key)) { prints.dropped(key); continue; }
+            remaking.add(key);
+            submit(null, null, key);
+            n++;
         }
         Set<UUID> present = new HashSet<>();
         for (ServerPlayer player : players) {
@@ -966,6 +1115,10 @@ public final class FarServer {
             for (; n < SEND_PER_TICK && bytes > 0 && !session.outgoing.isEmpty(); n++) {
                 CubePayloads.FarColumnData column = session.outgoing.poll();
                 session.unqueue(column.key());
+                if (session.sent.contains(column.key())) {
+                    replacements.incrementAndGet();
+                    replacementBytes.addAndGet(column.size());
+                }
                 session.sent.add(column.key());
                 Platform.INSTANCE.sendToPlayer(player, column);
                 bytes -= column.size();
@@ -977,6 +1130,23 @@ public final class FarServer {
             }
         }
         sessions.keySet().retainAll(present);
+    }
+
+    private boolean held(long key) {
+        for (Session session : sessions.values()) if (session.sent.contains(key)) return true;
+        return false;
+    }
+
+    /** A remake of a column finished (or failed or was dropped): one asked for meanwhile is queued now. */
+    private void remadeDone(long key) {
+        if (!remaking.remove(key)) return;
+        if (again.remove(key)) remake(key);
+    }
+
+    /** Replacements sent and remakes made, for diagnostics and the play-test. */
+    public String remakes() {
+        return remade.get() + " columns remade (" + staleRemakes.get() + " dropped as stale, " + remakes.size() + " waiting), "
+                + replacements.get() + " sent again to players who had them (" + (replacementBytes.get() >> 10) + " KiB)";
     }
 
     public int cached() { return cache.size(); }
@@ -991,12 +1161,11 @@ public final class FarServer {
     public String builds() {
         StringBuilder levels = new StringBuilder();
         for (int i = 0; i < builtColumns.length(); i++) levels.append(i == 0 ? "" : ", ").append("level ").append(Far.EDIT_LEVELS + 1 + i).append(": ").append(builtColumns.get(i));
-        if (approximate) {
-            StringBuilder made = new StringBuilder();
-            for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) made.append(level == Far.MIN_LEVEL ? "" : ", ").append(featuredColumns.get(level));
-            return builds.cubes() + " generated cubes with features, laid over far columns made (" + made + ")";
-        }
-        return builds.cubes() + " cubes with builds, shown in coarse far columns made (" + levels + ")";
+        String built = builds.cubes() + " cubes with builds, shown in coarse far columns made (" + levels + ")";
+        if (features == null) return built;
+        StringBuilder made = new StringBuilder();
+        for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) made.append(level == Far.MIN_LEVEL ? "" : ", ").append(featuredColumns.get(level));
+        return built + "; " + features.cubes() + " generated cubes with features in " + features.held() + " pages held, laid over far columns made (" + made + ")";
     }
     /** Columns skipped because their player had moved far away before their turn came. */
     public int skipped() { return skipped.get(); }
@@ -1009,6 +1178,7 @@ public final class FarServer {
         previewWorkers.shutdownNow();
         // Summaries already asked for are written before the thread ends.
         summarizer.execute(builds::flush);
+        if (features != null) summarizer.execute(features::flush);
         summarizer.shutdown();
         try { summarizer.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }

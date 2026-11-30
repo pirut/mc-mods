@@ -23,19 +23,23 @@ public final class FarColumn {
     public final short[] drops = new short[256];
 
     /**
-     * For a generator whose far columns are approximate (see {@link CubeGenerator#farColumnsApproximate}): which cube
-     * columns have real generated cubes, whose summaries the far server lays over the column afterwards. A generator
-     * leaves its own stand-in trees and buildings out of those, so real ones never stand beside guessed ones. Null
-     * (nothing explored) when the far server does not track it, as in tests or for exact generators.
+     * For a generator whose far columns are approximate (see {@link CubeGenerator#farColumnsApproximate}): which cubes
+     * have been generated and summarized, whose features the far server lays over the column afterwards. A generator
+     * leaves its own stand-in trees and buildings out wherever they would stand in such cubes, so real ones never
+     * stand beside guessed ones, and a strip a player cleared stays clear. Null (nothing explored) when the far server
+     * does not track it, as in tests or for exact generators.
      */
     @javax.annotation.Nullable public Explored explored;
 
-    /** Which cube columns hold real generated cubes. Any thread. */
+    /** Which cubes have been summarized. Any thread. */
     @FunctionalInterface
     public interface Explored {
-        boolean explored(int cubeX, int cubeZ);
+        /** Whether every cube from {@code minCubeY} to {@code maxCubeY} of cube column x, z has been summarized. */
+        boolean covered(int cubeX, int cubeZ, int minCubeY, int maxCubeY);
     }
 
-    /** Whether the cube column holding block x, z is explored. */
-    public boolean exploredAt(int blockX, int blockZ) { return explored != null && explored.explored(blockX >> 4, blockZ >> 4); }
+    /** Whether the cubes holding blocks {@code minY} to {@code maxY} of block column x, z have all been summarized. */
+    public boolean exploredAt(int blockX, int blockZ, int minY, int maxY) {
+        return explored != null && explored.covered(blockX >> 4, blockZ >> 4, Math.min(minY, maxY) >> 4, Math.max(minY, maxY) >> 4);
+    }
 }

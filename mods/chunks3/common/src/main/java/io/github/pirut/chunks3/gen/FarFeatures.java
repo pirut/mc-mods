@@ -218,10 +218,9 @@ public final class FarFeatures {
                 // Only trees whose crowns reach this column; the rest belong to a neighbour's.
                 if (x + tree.radius < overlay.baseX() || x - tree.radius >= overlay.baseX() + width
                         || z + tree.radius < overlay.baseZ() || z - tree.radius >= overlay.baseZ() + width) continue;
-                if (column.exploredAt(x, z)) continue;
                 int g = ground.top(x, z);
                 if (g == Integer.MIN_VALUE) continue;
-                stand(overlay, tree, x, z, g, height);
+                stand(column, overlay, tree, x, z, g, height);
                 planted++;
                 PLANTED.incrementAndGet();
             }
@@ -229,8 +228,12 @@ public final class FarFeatures {
         return planted;
     }
 
-    /** One tree on ground {@code g}: a trunk up to its crown and a round crown of leaves over it. */
-    static void stand(FarOverlay overlay, Tree tree, int x, int z, int g, int height) {
+    /**
+     * One tree on ground {@code g}: a trunk up to its crown and a round crown of leaves over it. Each block column of
+     * it is left out where the cubes it would stand in have been summarized (see {@link FarColumn#explored}): real
+     * cubes show what is there, and a guessed crown never reaches over into explored ground, a cleared strip included.
+     */
+    static void stand(FarColumn column, FarOverlay overlay, Tree tree, int x, int z, int g, int height) {
         int top = g + height + 1, crownBottom = Math.max(g + 1, top - tree.crown - 1), r = tree.radius;
         int reach = r * r + r;
         for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++) {
@@ -238,9 +241,10 @@ public final class FarFeatures {
             if (d > reach) continue;
             // The crown's edges sit a block lower, so a crown reads round rather than as a box.
             int columnTop = d > r * r - r ? top - 1 : top;
+            if (column.exploredAt(x + dx, z + dz, crownBottom, columnTop)) continue;
             overlay.column(x + dx, z + dz, crownBottom, columnTop, tree.leaves, tree.leaves);
         }
-        if (crownBottom > g + 1) overlay.column(x, z, g + 1, crownBottom - 1, tree.log, tree.log);
+        if (crownBottom > g + 1 && !column.exploredAt(x, z, g + 1, crownBottom - 1)) overlay.column(x, z, g + 1, crownBottom - 1, tree.log, tree.log);
     }
 
     /**
@@ -256,18 +260,32 @@ public final class FarFeatures {
         for (int at = 0; at < 256; at++) {
             int vx = at & 15, vz = at >> 4;
             int x = baseX + vx * voxel + voxel / 2, z = baseZ + vz * voxel + voxel / 2;
-            if (column.exploredAt(x, z)) continue;
             Holder<Biome> biome = biomes.at(x, z);
             Profile profile = profile(biome);
             if (!profile.any()) continue;
             if (patches(seed, x, z) >= profile.canopyChance()) continue;
             long hash = mix(seed, x, z, level);
-            if (ground.top(x, z) == Integer.MIN_VALUE) continue;
+            int g = ground.top(x, z);
+            if (g == Integer.MIN_VALUE) continue;
             Tree tree = profile.pick(unit(hash * 0x9E3779B97F4A7C15L + 1));
+            if (explored(column, baseX + vx * voxel, baseZ + vz * voxel, voxel, g, g + tree.maxHeight + 1)) continue;
             if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) { made++; CANOPY.incrementAndGet(); }
         }
         if (made > 0) for (LevelChunkSection section : column.sections) if (section != null) section.recalcBlockCounts();
         return made;
+    }
+
+    /**
+     * Whether the canopy of a voxel column from {@code x0, z0}, {@code voxel} blocks wide, would stand mostly in
+     * summarized cubes at heights {@code minY} to {@code maxY}: sampled at its middle when it is a cube or narrower,
+     * otherwise on a 4 by 4 grid over it, half or more of which must be covered.
+     */
+    static boolean explored(FarColumn column, int x0, int z0, int voxel, int minY, int maxY) {
+        if (column.explored == null) return false;
+        if (voxel <= 16) return column.exploredAt(x0 + voxel / 2, z0 + voxel / 2, minY, maxY);
+        int covered = 0, step = voxel / 4;
+        for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) if (column.exploredAt(x0 + i * step + step / 2, z0 + j * step + step / 2, minY, maxY)) covered++;
+        return covered >= 8;
     }
 
     /**
@@ -283,6 +301,12 @@ public final class FarFeatures {
         if (!ground(was)) return false;
         int at = vx | vz << 4;
         double drop = Short.toUnsignedInt(column.drops[at]) / (double) Far.DROP_UNIT;
+        if (ceiling != Integer.MAX_VALUE && layerAbove(column, vx, vz, Math.floorDiv(ceiling, voxel))) {
+            // Another layer stands over this ground (Axis Mundi's End) and shares its drop: moving the drop would move
+            // that layer too. The canopy lies on the ground voxel instead, at the ground's height.
+            column.sections.get(index).setBlockState(vx, top & 15, vz, state, false);
+            return true;
+        }
         if (drop >= height) {
             column.sections.get(index).setBlockState(vx, top & 15, vz, state, false);
             column.drops[at] = drop(drop - height);
@@ -297,6 +321,20 @@ public final class FarFeatures {
         sections.section(column, aboveIndex).setBlockState(vx, above & 15, vz, state, false);
         column.drops[at] = drop(raised);
         return true;
+    }
+
+    /** Whether a voxel column holds anything at or above voxel layer {@code ceiling}. */
+    static boolean layerAbove(FarColumn column, int vx, int vz, int ceiling) {
+        for (int i = column.sections.size() - 1; i >= 0; i--) {
+            LevelChunkSection section = column.sections.get(i);
+            if (section == null || section.hasOnlyAir()) continue;
+            for (int y = 15; y >= 0; y--) {
+                int k = ((column.bottom + i) << 4) + y;
+                if (k < ceiling) return false;
+                if (!section.getBlockState(vx, y, vz).isAir()) return true;
+            }
+        }
+        return false;
     }
 
     private static short drop(double blocks) { return (short) Math.clamp(Math.round(blocks * Far.DROP_UNIT), 0, 65535); }

@@ -165,16 +165,5 @@ class FarOverlayTest {
         assertEquals(null, FarBuilds.summarizeFeatures(bare));
     }
 
-    @Test void exploredColumnsSurviveReopening(@TempDir Path folder) {
-        FarBuilds builds = new FarBuilds(folder.resolve("builds"));
-        assertTrue(builds.markExplored(300, -5));
-        assertTrue(!builds.markExplored(300, -5), "already known");
-        builds.flush();
-        FarBuilds again = new FarBuilds(folder.resolve("builds"));
-        assertTrue(again.explored(300, -5));
-        assertTrue(!again.explored(301, -5));
-        assertTrue(!again.explored(300 + 256, -5), "another square");
-    }
-
     @SuppressWarnings("unused") private static final Object UNUSED = BuiltInRegistries.BLOCK;
 }

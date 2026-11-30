@@ -396,9 +396,7 @@ public final class AxisFarColumn {
         server.execute(() -> {
             ServerLevel axis = AxisWorlds.world(server);
             if (axis == null || !(io.github.pirut.chunks3.CubicLevel.of(axis) instanceof io.github.pirut.chunks3.ServerCubeWorld cubes)) return;
-            for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
-                for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) cubes.far().edited(cx, cz);
-            }
+            cubes.far().remakeArea(box.minX(), box.minZ(), box.maxX(), box.maxZ(), FarStructures.MOST_LEVEL);
         });
     }
 

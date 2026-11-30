@@ -171,6 +171,12 @@ public interface CubeGenerator {
      */
     default int farGroundCeiling() { return Integer.MAX_VALUE; }
 
+    /**
+     * What sets this generator's far columns apart beyond its {@link #id}, such as whether they carry trees and
+     * buildings: far columns kept on disk are used again only while it is the same. Empty by default.
+     */
+    default String farFingerprint() { return ""; }
+
     /** Top block of the sea: players arrive on ground above it. */
     int seaLevel();
     /** Ground too cold or high for a new arrival to start on. */

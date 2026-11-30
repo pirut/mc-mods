@@ -892,6 +892,8 @@ final class Scenario extends Harness implements Runnable {
         st.add("perf", perf(8_000));
         st.addProperty("farServer", server(() -> cubes().far().made() + "; " + cubes().far().builds() + "; " + cubes().far().cached() + " cached"));
         st.addProperty("farFeatures", io.github.pirut.chunks3.gen.FarStructures.stats() + "; " + io.github.pirut.chunks3.gen.FarFeatures.stats());
+        // What remakes cost: columns sent again to the player and their bytes, and the client's meshes replaced.
+        st.addProperty("farRemakes", server(() -> cubes().far().remakes()));
         log("far station {} {}", name, st);
         stations.add(st);
     }

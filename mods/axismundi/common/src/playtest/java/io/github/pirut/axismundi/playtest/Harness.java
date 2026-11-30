@@ -154,6 +154,7 @@ abstract class Harness {
         io.github.pirut.chunks3.Timings[] stages = {io.github.pirut.chunks3.Timings.FAR_DRAW, io.github.pirut.chunks3.Timings.FAR_WATER,
                 io.github.pirut.chunks3.Timings.FAR_MESH, io.github.pirut.chunks3.Timings.FAR_UPLOAD, io.github.pirut.chunks3.Timings.FAR_MAKE};
         String[] names = {"farDraw", "farWater", "farMesh", "farUpload", "farMake"};
+        int replacedBefore = client(() -> ClientCubeWorld.current() == null ? 0 : ClientCubeWorld.current().far().replacedCount());
         long[] before = new long[stages.length];
         for (int i = 0; i < stages.length; i++) before[i] = stages[i].total().nanos();
         long firstFrame = mod.frames.get();
@@ -187,6 +188,7 @@ abstract class Harness {
         for (int i = 0; i < stages.length; i++) o.addProperty(names[i] + "MsPerFrame", round((after[i] - before[i]) / 1e6 / frames));
         o.addProperty("serverMspt", round(server(() -> srv().getAverageTickTimeNanos() / 1e6)));
         o.add("far", farState());
+        o.addProperty("farRemeshedInWindow", client(() -> ClientCubeWorld.current() == null ? 0 : ClientCubeWorld.current().far().replacedCount()) - replacedBefore);
         return o;
     }
 
