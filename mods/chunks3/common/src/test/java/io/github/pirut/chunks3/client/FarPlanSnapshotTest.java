@@ -94,6 +94,13 @@ class FarPlanSnapshotTest {
         FarRenderer.changedRoots(after, before, roots);
         assertEquals(new LongOpenHashSet(new long[]{Far.key(1, -1, 1), Far.key(2, -2, 0), Far.key(1, 128, 3)}), roots);
     }
+    @Test void ordinaryRingCannotHideAChangedZoomDescendant() {
+        long ordinary = Far.key(2, 0, 0), zoom = Far.key(1, 0, 0);
+        var changes = new FarRenderer.ZoomWalkChanges(new LongOpenHashSet(new long[]{ordinary, zoom}), 0, 0, 1, 4, 8);
+        assertEquals(new LongOpenHashSet(new long[]{zoom}), changes.roots(0, 0, 1, 4, 8));
+        assertEquals(new LongOpenHashSet(new long[]{ordinary}), changes.roots(1600, 0, 1, 4, 8));
+    }
+
     @Test void changedAncestorCoversNestedSplitsOnEitherSideOfZero() {
         long ancestor = Far.key(4, -1, 0), outside = Far.key(1, 0, 0);
         var roots = new LongOpenHashSet(new long[]{Far.key(2, -1, 0), outside, ancestor, Far.key(1, -2, 0)});

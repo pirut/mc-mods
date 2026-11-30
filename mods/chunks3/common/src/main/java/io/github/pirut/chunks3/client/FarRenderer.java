@@ -213,7 +213,7 @@ public final class FarRenderer {
     /** The columns the zoomed view's plan splits (see {@link FarZoom#plan}), and those the kept walk split; a new set comes with a new version. */
     private LongOpenHashSet zoomSplit = new LongOpenHashSet(), walkSplit = zoomSplit;
     private int zoomVersion, walkZoomVersion;
-    @Nullable private LongOpenHashSet changedZoomRoots;
+    @Nullable private ZoomWalkChanges changedZoomRoots;
     private float focal;
     private double spread, aspect;
     /** The columns the zoomed view wants, and those it would want but for {@link FarZoom#MAX_COLUMNS}, for the debug screen. */
@@ -837,7 +837,7 @@ public final class FarRenderer {
         decodedFrame = frame;
         long start = System.nanoTime();
         // A quarter of it is the stand-ins' while any wait (see FarDecodeQueue#drain).
-        decodes.prepare(DECODE_AHEAD, DecodeJob::start);
+        decodes.prepare(fillingPatch() ? Math.min(DECODE_AHEAD, PATCH_BACKGROUND_COLUMNS) : DECODE_AHEAD, DecodeJob::start);
         decodes.drainReady(start, DECODE_NANOS - DECODE_NANOS / 8, DECODE_NANOS / 4, System::nanoTime,
                 DecodeJob::ready, DecodeJob::install);
         // The tick's whole read, so a read past the budget shows as itself, not in a mean over columns.
@@ -1260,7 +1260,7 @@ public final class FarRenderer {
             }
             changedRoots(oldSplit, split, out.zoomRoots);
             changedRoots(split, oldSplit, out.zoomRoots);
-            dropCoveredRoots(out.zoomRoots);
+            out.walkChanges = new ZoomWalkChanges(out.zoomRoots, bx, bz, finest, hole, outer);
             for (long key : oldWanted) if (!out.wanted.contains(key)) out.departed.add(key);
             return this;
         }
@@ -1309,6 +1309,35 @@ public final class FarRenderer {
         final LongArrayList plan = new LongArrayList(), previews = new LongArrayList(), departed = new LongArrayList();
         final LongOpenHashSet wanted = new LongOpenHashSet(), zoomed = new LongOpenHashSet(), split = new LongOpenHashSet();
         final LongOpenHashSet zoomRoots = new LongOpenHashSet();
+        ZoomWalkChanges walkChanges;
+    }
+
+    /** Zoom cannot change a split already required by the ordinary rings. Filter those
+     * before dropping descendants: a redundant ancestor may surround a real zoom change.
+     * Keep the unfiltered answer for a camera that moves while this plan is on the worker. */
+    static final class ZoomWalkChanges {
+        final LongOpenHashSet all, stationary;
+        final int bx, bz, finest, hole, outer;
+
+        ZoomWalkChanges(LongOpenHashSet changed, int bx, int bz, int finest, int hole, int outer) {
+            this.bx = bx;
+            this.bz = bz;
+            this.finest = finest;
+            this.hole = hole;
+            this.outer = outer;
+            all = changed;
+            stationary = new LongOpenHashSet();
+            for (var it = changed.iterator(); it.hasNext();) {
+                long key = it.nextLong();
+                if (!Far.refined(Far.level(key), Far.x(key), Far.z(key), bx, bz, finest, hole, outer)) stationary.add(key);
+            }
+            dropCoveredRoots(stationary);
+            dropCoveredRoots(all);
+        }
+
+        LongOpenHashSet roots(int x, int z, int finest, int hole, int outer) {
+            return x == bx && z == bz && this.finest == finest && this.hole == hole && this.outer == outer ? stationary : all;
+        }
     }
 
     /** Record changed refinement decisions. The render thread resolves their meshed ancestors. */
@@ -1345,7 +1374,7 @@ public final class FarRenderer {
         wantedKeys = out.wanted;
         // The walk splits just the columns the plan asked for the children of, and walks again when they change.
         if (!out.zoomRoots.isEmpty() || input.oldSplit != zoomSplit) {
-            changedZoomRoots = input.oldSplit == walkSplit && input.oldSplit == zoomSplit ? out.zoomRoots : null;
+            changedZoomRoots = input.oldSplit == walkSplit && input.oldSplit == zoomSplit ? out.walkChanges : null;
             zoomSplit = out.split;
             zoomVersion++;
         }
@@ -1379,10 +1408,15 @@ public final class FarRenderer {
      */
     private static final boolean PREVIEWS = !"false".equals(System.getProperty("chunks3.far.previews"));
 
-    /** Keep a separate request window for previews. A flood of stand-ins otherwise
-     * queues seconds of work on both sides and competes with the real columns. */
+    /** Bound fresh background work while the crosshair and the rest of its real patch are loading. */
+    private static final int PATCH_BACKGROUND_COLUMNS = Math.max(1, Integer.getInteger("chunks3.zoom.backgroundColumns", 4));
+
+    private boolean fillingPatch() { return patch != null && patch.filling(); }
+
+    private int requestWindow() { return fillingPatch() ? Math.min(IN_FLIGHT, PATCH_BACKGROUND_COLUMNS) : IN_FLIGHT; }
+
     private void askPreviews() {
-        int room = Math.min(IN_FLIGHT - previewsAsked.size(), CubePayloads.FarPreviewRequest.MAX_KEYS);
+        int room = Math.min(requestWindow() - previewsAsked.size(), CubePayloads.FarPreviewRequest.MAX_KEYS);
         if (room <= 0 || previewCursor == previewPlan.size()) return;
         LongArrayList ask = new LongArrayList();
         int stop = Math.min(previewPlan.size(), previewCursor + room);
@@ -1434,10 +1468,11 @@ public final class FarRenderer {
 
     /** Tops the columns asked of the server back up to {@link #IN_FLIGHT}, in the plan's order; the server makes them in the order asked. */
     private void request() {
-        if (planned >= plan.size() || requested.size() >= IN_FLIGHT) return;
+        int room = requestWindow() - requested.size();
+        if (planned >= plan.size() || room <= 0) return;
         LongArrayList keys = new LongArrayList();
         // A real column received and not read yet is on its way as much as one asked for; a stand-in waiting is not.
-        planned = FarRequests.next(plan, planned, Math.min(IN_FLIGHT - requested.size(), CubePayloads.FarRequest.MAX_KEYS),
+        planned = FarRequests.next(plan, planned, Math.min(room, CubePayloads.FarRequest.MAX_KEYS),
                 FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, decodes), keys);
         for (int i = 0; i < keys.size(); i++) requested.put(keys.getLong(i), ticks);
         if (!keys.isEmpty()) Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(keys.toLongArray()));
@@ -1832,7 +1867,9 @@ public final class FarRenderer {
         // It follows the smoothed frame time, a step a tick: from one slow frame's time it jumped to 2,048 at once.
         int target = Math.max(MESHES_IN_FLIGHT, MESH_QUEUE ? (int) Math.min(2048, pace.smoothed() / 1_000_000L * MESH_THREADS) : 0);
         if (!now) meshCap = FarFramePace.meshCap(meshCap, target);
-        int free = (now ? target : meshCap) - meshing;
+        int admission = now ? target : meshCap;
+        if (!now && fillingPatch()) admission = Math.min(admission, PATCH_BACKGROUND_COLUMNS);
+        int free = admission - meshing;
         if (due.isEmpty() || free <= 0) return;
         int count = due.size();
         long[] order = new long[count];
@@ -2681,7 +2718,7 @@ public final class FarRenderer {
         if (changedZoomRoots != null) {
             // A split changes readiness only up to the first meshed ancestor, just like a
             // change to the normal refinement square as the camera moves.
-            for (long key : changedZoomRoots) moveRoot(Far.level(key), Far.x(key), Far.z(key), changes);
+            for (long key : changedZoomRoots.roots(bx, bz, finest, Far.hole(), outer)) moveRoot(Far.level(key), Far.x(key), Far.z(key), changes);
         }
         dirtyPlaces.clear();
         dirtyPlaces.addAll(meshRoots);

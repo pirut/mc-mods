@@ -1056,6 +1056,17 @@ final class ZoomPatch {
 
     // The debug screen, the far planner's ring and closing ------------------------------------------
 
+    /** Give a newly aimed real patch CPU headroom until its plan and all its tiles arrive.
+     * Even while waiting, far columns and previews retain their own nonzero request windows. */
+    boolean filling() {
+        if (!sentActiveAim || gated) return false;
+        if (lastPlanSequence < aimSequence) return true;
+        for (var tile : store.wanted()) {
+            if (tile.live == null && (tile.building != null || tile.outcome == null)) return true;
+        }
+        return false;
+    }
+
     /** The debug screen's line: cubes drawn of those wanted, the time it took, or why the patch is off. */
     String info() {
         int real = 0, known = 0, waiting = 0;
