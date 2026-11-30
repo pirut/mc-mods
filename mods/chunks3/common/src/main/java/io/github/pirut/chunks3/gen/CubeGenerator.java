@@ -21,6 +21,9 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * lets the generator fetch ahead of moving players.
  */
 public interface CubeGenerator {
+    /** Adapt a saved block palette before registry decoding. The input belongs to the store and must stay immutable. */
+    default CompoundTag savedBlockStates(CompoundTag blocks) { return blocks; }
+
     String id();
     LevelChunkSection generate(int cubeX, int cubeY, int cubeZ);
     /**
@@ -157,6 +160,12 @@ public interface CubeGenerator {
      * no sections. The runs then hold exactly what {@link #farColumn} would have filled.
      */
     default void farColumnCompact(int level, int columnX, int columnZ, FarColumn out) { farColumn(level, columnX, columnZ, out); }
+
+    /**
+     * What sets this generator's far columns apart beyond its {@link #id}, such as whether they carry trees
+     * guessed from the seed: far columns kept on disk are used again only while it is the same. Empty by default.
+     */
+    default String farFingerprint() { return ""; }
 
     /** Top block of the sea: players arrive on ground above it. */
     int seaLevel();

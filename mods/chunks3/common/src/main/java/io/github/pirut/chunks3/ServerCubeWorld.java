@@ -60,6 +60,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
+import net.minecraft.util.Mth;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
@@ -195,26 +196,27 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * A loaded or generated cube; a null section means generating it failed. {@code surface} marks cubes holding the
-     * ground still owed their first animals; {@code edited} marks saved cubes changed by play; {@code kept} marks fresh
-     * cubes to save as generated.
+     * ground still owed their first animals; {@code edited} marks saved cubes changed by play; {@code needsSave} marks fresh
+     * ground and migrated saved palettes to write back.
      */
     /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
     private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
-                         List<CompoundTag> entities, boolean saved, boolean edited, boolean surface, boolean kept, @Nullable RuntimeException failure, int open,
+                         List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, @Nullable RuntimeException failure, int open,
                          @Nullable CubeExtras extras, @Nullable int[] baseline) {
         Ready withBaseline(@Nullable int[] tops) {
-            return new Ready(key, x, y, z, section, blockEntities, entities, saved, edited, surface, kept, failure, open, extras, tops);
+            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops);
         }
 
         /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
         static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, false, failure, 0, null, null);
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null);
         }
     }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
 
     private static final class Watcher {
         final ServerPlayer player;
+        LongSet portalView = LongSets.EMPTY_SET;
         final LongOpenHashSet sent = new LongOpenHashSet();
         /** Buried cubes sent as plain rock stand-ins, not made yet. */
         final LongOpenHashSet stood = new LongOpenHashSet();
@@ -241,7 +243,7 @@ public final class ServerCubeWorld extends CubeWorld {
         generator.attach(level);
         this.failureRetries = new FailureRetries(generator::missingData);
         this.prefetch = new NearPrefetch(generator);
-        this.codec = new CubeCodec(level.registryAccess().registryOrThrow(Registries.BIOME));
+        this.codec = new CubeCodec(level.registryAccess().registryOrThrow(Registries.BIOME), generator::savedBlockStates);
         var biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
         this.standIn = CubeCodec.sectionBytes(new LevelChunkSection(
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES),
@@ -486,8 +488,8 @@ public final class ServerCubeWorld extends CubeWorld {
             CubeCodec.Decoded decoded = codec.read(saved);
             generator.loaded(x, y, z);
             CubeExtras owed = savedExtras(saved);
-            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES), true,
-                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), false, null, openFaces(decoded.section()), owed, null);
+            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
+                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
         } catch (IOException | RuntimeException failure) {
             Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
             return null;
@@ -505,7 +507,7 @@ public final class ServerCubeWorld extends CubeWorld {
             LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
-            return new Ready(key, x, y, z, section, blockEntities, entities, false, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
+            return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
                     extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z));
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
@@ -1447,7 +1449,7 @@ public final class ServerCubeWorld extends CubeWorld {
         // Generated ground is saved, as vanilla saves every chunk it generates: a fresh cube in the surface band when it
         // unloads, and any cube once play changes it.
         cube.modified = true;
-        cube.dirty = !result.saved && result.kept;
+        cube.dirty = result.needsSave;
         cube.edited = result.edited;
         trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
@@ -1863,6 +1865,44 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    /** Retain and stream nearby cubes at the remote end of a visible same-level portal. Server thread. */
+    public void updatePortalView(ServerPlayer player, LongSet keys) {
+        Watcher watcher = watchers.get(player.getUUID());
+        if (watcher == null || watcher.player != player) return;
+        watcher.portalView = keys;
+        int budget = 12;
+        for (long key : keys) {
+            if (watcher.sent.contains(key)) continue;
+            Cube cube = cubes.get(key);
+            if (cube != null) {
+                sendCube(watcher, cube);
+                if (--budget == 0) break;
+            } else if (pending.size() < PLAYER_PENDING && request(key, true) && --budget == 0) break;
+        }
+    }
+
+    /** Queues a complete landing snapshot, requesting any missing cube for a reconnect. Server thread. */
+    public boolean sendLandingTerrain(ServerPlayer player, net.minecraft.world.phys.AABB bounds) {
+        Watcher watcher = watchers.get(player.getUUID());
+        if (watcher == null || watcher.player != player) return false;
+        var landing = new ArrayList<Cube>();
+        boolean ready = true;
+        for (int x = Mth.floor(bounds.minX) >> 4; x <= Mth.floor(bounds.maxX) >> 4; x++) {
+            for (int z = Mth.floor(bounds.minZ) >> 4; z <= Mth.floor(bounds.maxZ) >> 4; z++) {
+                for (int y = Mth.floor(bounds.minY) >> 4; y <= Mth.floor(bounds.maxY) >> 4; y++) {
+                    long key = CubeKey.pack(x, y, z);
+                    Cube cube = cubes.get(key);
+                    if (cube == null) {
+                        request(key, true);
+                        ready = false;
+                    } else landing.add(cube);
+                }
+            }
+        }
+        if (ready) for (Cube cube : landing) sendCube(watcher, cube);
+        return ready;
+    }
+
     /** Sends a loaded cube, and its column's tops if the player has not had them; the bytes sent. */
     private int sendCube(Watcher watcher, Cube cube) {
         if (watcher.columns.add(CubeKey.column(cube.x, cube.z))) {
@@ -1920,6 +1960,7 @@ public final class ServerCubeWorld extends CubeWorld {
         boolean flying = !sky && watcher.flying;
         for (LongIterator it = watcher.sent.iterator(); it.hasNext(); ) {
             long key = it.nextLong();
+            if (watcher.portalView.contains(key)) continue;
             if (sky && skyNear(key, cx, cy, cz, 1)) continue;
             if (flying && watcher.surface.contains(key)) continue;
             if (!CubeOffsets.within(CubeKey.x(key) - cx, CubeKey.y(key) - cy, CubeKey.z(key) - cz, h, v)
@@ -1976,6 +2017,7 @@ public final class ServerCubeWorld extends CubeWorld {
     private boolean watched(long key, int h, int v, boolean edited) {
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         for (Watcher watcher : watchers.values()) {
+            if (watcher.portalView.contains(key)) return true;
             if (watcher.flying && watcher.surface.contains(key)) return true;
             int dx = x - (watcher.player.getBlockX() >> 4), dz = z - (watcher.player.getBlockZ() >> 4);
             // A glider's sky builds stay a little past where they are sent, so one is not read again on each pass.

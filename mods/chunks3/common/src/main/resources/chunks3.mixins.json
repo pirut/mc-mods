@@ -173,6 +173,9 @@
     "CubicVoidFogMixin",
     "GuiOverlayAccess",
     "CubicAnimateTickMixin",
+    "CubicEntityViewMixin",
+    "CubicBlockEntityViewMixin",
+    "ParticlePositionAccess",
     "CubicSectionDirtyMixin",
     "compat.SodiumSectionDirtyMixin",
     "compat.PMWeatherVolumeShaderMixin"

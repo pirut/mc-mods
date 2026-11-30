@@ -3,6 +3,7 @@ package io.github.pirut.chunks3.neoforge;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import io.github.pirut.chunks3.VerticalView;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -19,7 +20,11 @@ import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
+import io.github.pirut.chunks3.client.ViewHeights;
+import net.minecraft.world.level.block.entity.BeaconBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
 import net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions;
@@ -67,6 +72,12 @@ public final class NeoForgeClientPlatform implements ClientPlatform {
     @Override public boolean canSendToServer(CustomPacketPayload.Type<?> type) {
         var connection = Minecraft.getInstance().getConnection();
         return connection != null && connection.hasChannel(type);
+    }
+
+    @Override public <T extends BlockEntity> boolean blockEntityVisible(VerticalView view, T entity, BlockEntityRenderer<T> renderer) {
+        AABB box = renderer.getRenderBoundingBox(entity);
+        double maxY = entity instanceof BeaconBlockEntity beacon ? Math.max(box.maxY, ViewHeights.beaconBeamMaxY(beacon)) : box.maxY;
+        return view.anySeen(box.minY, maxY);
     }
 
 }

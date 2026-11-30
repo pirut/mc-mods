@@ -1,30 +1,41 @@
 # Changelog
 
+## 0.1.0-beta.6
+
+- Zoom in on distant terrain to see real blocks. The area under the crosshair sharpens first, including on supported multiplayer servers.
+- Panning while zoomed is smoother. Terrain planning and decoding run in the background, and large meshes upload a piece at a time.
+
+## 0.1.0-beta.5
+
+- Chunks3: far terrain shows trees worked out from the seed (#70)
+
 ## Unreleased
 
-- Far faces and water upload in slices. Completed columns replace their old meshes atomically. Real and preview columns decode on separate workers, and zoom changes rewalk their nearest affected meshed branches. On Apple GL, private mesh ranges receive bounded unsynchronized writes before world drawing and stay fenced until safe to reuse, and changed fade stamps publish in one table update. Background far streaming leaves capacity for the real zoom patch. Superseded tile snapshots release workers between skyline rows and roof cubes.
+- **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
+  chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
+  per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows
+  each tree as a crown on its trunk; further out the canopy stands in groves at the trees' height. No tree is guessed
+  into cube columns players edited (`FarColumn.edited`), by the edit signals far terrain already keeps.
+  `CubeGenerator.farFingerprint` puts a generator's far mode in the stamp of far columns kept on disk.
+- **Known limitation:** a cleared forest can still show canopy from very far away (level 5+) until a build exists there.
 
-- Far terrain plans zoom refinement on a worker while you pan. Catch-up ticks share a frame’s decode budget,
-  mesh uploads stop starting additional work after 3 ms, and repeated views reuse native multi-draw commands.
-
-- Zoom snapshots skip distant mineshaft pieces that cannot reach the requested cube and reuse cave density
-  samples during structure generation. Neighboring tiles share pristine terrain and sky tops. Real patch workers
-  share CPU priority with far meshers and skip lighting empty sky cubes. After a turn, the server sources the new crosshair before starting cold neighboring tiles.
-  Completed tiles at a steady aim release their retarget allowance.
+## 0.1.0-beta.4
 
 The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Create fixes), from build 74. Nothing
 here changes how a world made with 0.1.0-beta.3 is saved, and client and server still speak `cubic-3`.
 
-- **Real-cube zoom patches (default on, multiplayer-ready).** Zooming in on distant terrain now streams a bounded
-  patch of real blocks around the crosshair over optional play channels (`zoom_caps`, `zoom_aim`, `zoom_retry`, `zoom_plan`,
-  framed `zoom_tile`), keeping `FarScale` and protocol version `cubic-3` byte-identical for mixed-version servers and
-  clients. Clients send only their aim after receiving server caps; the server validates aim, marches the terrain ray
-  off-thread (with clamped curvature), reads live cubes -> `CubeStorage` -> read-only generation without adoption,
-  applies anti-xray filtering and reduced opacity/light-only outside-range halos, sends zero block-entity NBT, refreshes
-  tiles on live edits, uses the optional `ZoomRetry` (`zoom_retry`) channel to recover dropped or evicted tiles within
-  the active server plan, and enforces per-world/per-player in-flight limits, retarget churn quotas, and fair round-robin
-  bandwidth caps (`48 KiB/tick/player` and a world-wide cap). Configurable via `zoomCubes` / `zoomPatchRadius` on
-  clients and `chunks3-server.properties` on servers.
+- **Vertical view.** Opt-in per-dimension vertical view window for stacked or layered worlds. Dimensions that do not set
+  one behave as before with no overhead.
+  - `VerticalView` and `VerticalView.Policy`, configured on a `CubicDimension` via `verticalView(Policy)`: describes the
+    visible world-Y window and fade margins for near cubes and far terrain as a function of camera height.
+  - Near and far terrain clip hidden heights and smoothly dissolve fragments across the fade zone (fog + screen-space
+    dither for opaque/cutout terrain, smooth alpha fade for translucent terrain and water), evaluated per fragment.
+  - Far water tracks and culls by its own water-mesh Y bounds across colour and depth passes and clips straddling water
+    to the active vertical view.
+  - Cave occlusion culling treats cubes outside the fully shown vertical window as open so hidden rock never occludes
+    visible cubes behind it.
+  - Entities, block entities (using render bounding boxes so tall visuals like beacon beams remain visible when overlapping
+    the window), and particles are render-culled against the active vertical view without affecting simulation.
 - **Arriving somewhere.** `CubicEvents.arriveWhenReady` lands a player once the cubes about the spot are in and the
   structures there are known, so the first lookups there answer right; the cubes stay loaded while the arrival waits,
   it never lands in a cube not yet loaded (which only looks like air), and it gives up with a message after about six

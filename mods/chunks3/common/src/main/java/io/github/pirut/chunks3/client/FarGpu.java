@@ -425,6 +425,7 @@ final class FarGpu {
         this.frame = frame;
         previousProgram = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
         use(program);
+        clipWas = viewing ? ViewHeights.clip(true) : 0;
 
         int atlas = Minecraft.getInstance().getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId();
         int lightmap = RenderSystem.getShaderTexture(2);
@@ -479,6 +480,17 @@ final class FarGpu {
     }
 
     private boolean packMode, near, ground;
+    /** The vertical view far terrain draws with until set again (see {@link #verticalView}), and whether it hides any height. */
+    private final float[] viewBounds = new float[4];
+    private float[] verticalView = ViewHeights.relative(null, 0);
+    private boolean viewing;
+    private int clipWas;
+
+    /** Sets the heights shown for the draws that follow (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null shows all. */
+    void verticalView(@Nullable io.github.pirut.chunks3.VerticalView view, double cameraY) {
+        verticalView = ViewHeights.relative(view, cameraY, viewBounds);
+        viewing = view != null;
+    }
     @Nullable private FarShaders.PackPatch patch;
     private Matrix4f modelView, projection;
     private Vec3 camera;
@@ -566,6 +578,7 @@ final class FarGpu {
         GL20C.glUniform1i(program.location("earth_FogShape"), RenderSystem.getShaderFogShape().getIndex());
         GL20C.glUniform1f(program.location("earth_FogStart"), RenderSystem.getShaderFogStart());
         GL20C.glUniform1f(program.location("earth_FogEnd"), RenderSystem.getShaderFogEnd());
+        GL20C.glUniform4f(program.location("earth_VerticalView"), verticalView[0], verticalView[1], verticalView[2], verticalView[3]);
         float[] fog = RenderSystem.getShaderFogColor(), colour = RenderSystem.getShaderColor();
         GL20C.glUniform4f(program.location("earth_FogColor"), fog[0], fog[1], fog[2], fog[3]);
         GL20C.glUniform4f(program.location("earth_ColorModulator"), colour[0], colour[1], colour[2], colour[3]);
@@ -683,6 +696,7 @@ final class FarGpu {
         if (current.irisUniforms != null) current.irisUniforms.done();
         GlStateManager._glUseProgram(previousProgram);
         current = null;
+        if (viewing) ViewHeights.restoreClip(clipWas);
         if (phase == SHADE) {
             RenderSystem.depthFunc(shadeDepthFunc);
             RenderSystem.depthMask(true);
