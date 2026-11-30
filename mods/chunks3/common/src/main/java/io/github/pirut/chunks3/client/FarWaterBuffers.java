@@ -91,14 +91,16 @@ final class FarWaterBuffers {
         }
         int quads = state.vertexCount() / 4;
         if (quads == 0) return new Mesh(null, null, 0);
+        int page = FIRST_QUADS;
+        boolean apple = gpu != null && gpu.mapRanges;
+        if (apple) page = Math.min(page, gpu.pageBytes() / (4 * format.getVertexSize()));
         if (SHARED) for (Buffer candidate : buffers) {
-            if (!candidate.format.equals(format)) continue;
+            if (!candidate.format.equals(format) || apple && candidate.quads > page && candidate.quads != quads) continue;
             var range = candidate.ranges.allocate(quads);
             if (range != null) return candidate.mesh(range, state.indexCount());
         }
-        int page = FIRST_QUADS;
-        if (gpu != null && gpu.mapRanges) page = Math.min(page, gpu.pageBytes() / (4 * format.getVertexSize()));
-        Buffer buffer = new Buffer(format, SHARED ? Math.max(page, quads) : quads);
+        Buffer buffer = new Buffer(format, SHARED ? Math.max(page, quads) : quads,
+                SHARED && apple && !gpu.mapUploads && gpu.pageBytes() <= 128 * 1024 && quads <= page);
         buffers.add(buffer);
         return buffer.mesh(buffer.ranges.allocate(quads), state.indexCount());
     }
@@ -107,7 +109,11 @@ final class FarWaterBuffers {
         Buffer buffer = target.buffer;
         ByteBuffer data = part.mesh().vertexBuffer().slice(first * 4 * buffer.stride, count * 4 * buffer.stride);
         if (BATCH) move(data, buffer.format, count * 4, x - region(x), y - region(y), z - region(z));
-        buffer.write(data, target.range.start() + first, SHARED && gpu != null && gpu.mapUploads);
+        int destination = target.range.start() + first;
+        if (buffer.page != null) {
+            gpu.pages.touch(buffer.page);
+            buffer.page.put(Math.toIntExact(buffer.bytes(destination)), data);
+        } else buffer.write(data, destination, SHARED && gpu != null && gpu.mapRanges);
     }
 
     /** Moves every corner of a mesh's vertices by whole blocks, in place. */
@@ -236,12 +242,15 @@ final class FarWaterBuffers {
         private final int stride;
         private int vertices, array, quads;
 
-        Buffer(VertexFormat format, int quads) {
+        @Nullable final FarStreamPage page;
+
+        Buffer(VertexFormat format, int quads, boolean mirror) {
             this.format = format;
             this.quads = quads;
             stride = format.getVertexSize();
             ranges = new FarArenaRanges(quads);
             vertices = GL15C.glGenBuffers();
+            page = mirror ? new FarStreamPage(vertices, Math.toIntExact(bytes(quads))) : null;
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, vertices);
             GL15C.glBufferData(GL31C.GL_COPY_WRITE_BUFFER, bytes(quads), GL15C.GL_DYNAMIC_DRAW);
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
@@ -283,6 +292,7 @@ final class FarWaterBuffers {
 
         void close() {
             if (array < 0) return;
+            if (page != null) page.close();
             RenderSystem.glDeleteBuffers(vertices);
             RenderSystem.glDeleteVertexArrays(array);
             array = vertices = -1;

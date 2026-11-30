@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Far faces and water upload in slices. Completed columns replace their old meshes atomically. Real and preview columns decode on separate workers, and zoom changes rewalk their nearest affected meshed branches. On Apple GL, native staging copies feed the original GL context before world drawing, and changed fade stamps publish in one table update. Background far streaming leaves capacity for the real zoom patch.
+- Far faces and water upload in slices. Completed columns replace their old meshes atomically. Real and preview columns decode on separate workers, and zoom changes rewalk their nearest affected meshed branches. On Apple GL, shared mesh pages publish replacement stores on the original GL context before world drawing, and changed fade stamps publish in one table update. Background far streaming leaves capacity for the real zoom patch.
 
 - Far terrain plans zoom refinement on a worker while you pan. Catch-up ticks share a frame’s decode budget,
   mesh uploads stop starting additional work after 3 ms, and repeated views reuse native multi-draw commands.

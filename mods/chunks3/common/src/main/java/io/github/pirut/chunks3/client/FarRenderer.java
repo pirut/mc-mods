@@ -2006,8 +2006,11 @@ public final class FarRenderer {
                 largestUploadBytes = Math.max(largestUploadBytes, written);
                 largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - start);
             }
-            if (budget != null) budget.spend(written);
+            long publishedBytes = gpu.pages.takeBytes();
+            if (budget != null) budget.spend(Math.max(written, publishedBytes));
         }
+        long publishStart = System.nanoTime();
+        if (gpu.pages.flush()) largestUploadNanos = Math.max(largestUploadNanos, System.nanoTime() - publishStart);
     }
 
     @Nullable private Upload pendingUpload;
