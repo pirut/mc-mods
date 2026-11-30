@@ -42,6 +42,11 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
 public final class FarFeatures {
     private FarFeatures() {}
 
+    private static final java.util.concurrent.atomic.AtomicLong PLANTED = new java.util.concurrent.atomic.AtomicLong(), CANOPY = new java.util.concurrent.atomic.AtomicLong();
+
+    /** Trees planted and canopy voxel columns raised so far, for diagnostics and the play-test. */
+    public static String stats() { return PLANTED.get() + " far trees planted, " + CANOPY.get() + " canopy voxel columns"; }
+
     /** One kind of tree: its leaves and log, trunk heights, crown radius and depth, and its share of the biome's trees. */
     public record Tree(BlockState leaves, BlockState log, int minHeight, int maxHeight, int radius, int crown, double weight) {
         int height(RandomSource random) { return minHeight + (maxHeight > minHeight ? random.nextInt(maxHeight - minHeight + 1) : 0); }
@@ -212,6 +217,7 @@ public final class FarFeatures {
                 if (g == Integer.MIN_VALUE) continue;
                 stand(overlay, tree, x, z, g, height);
                 planted++;
+                PLANTED.incrementAndGet();
             }
         }
         return planted;
@@ -252,7 +258,7 @@ public final class FarFeatures {
             if (unit(hash) >= profile.canopyChance()) continue;
             if (ground.top(x, z) == Integer.MIN_VALUE) continue;
             Tree tree = profile.pick(unit(hash * 0x9E3779B97F4A7C15L + 1));
-            if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) made++;
+            if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) { made++; CANOPY.incrementAndGet(); }
         }
         if (made > 0) for (LevelChunkSection section : column.sections) if (section != null) section.recalcBlockCounts();
         return made;

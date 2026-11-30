@@ -9,7 +9,6 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -54,7 +53,7 @@ public final class FarStructures {
     public static final int MOST_LEVEL = 4;
     /** How far a structure's blocks reach from its start chunk's corner, in blocks: a village's spread. */
     private static final int REACH = 128;
-    private static final int CACHE = 1024;
+    private static final int CACHE = 2048;
 
     private final ServerLevel level;
     private final ChunkGenerator generator;
@@ -64,20 +63,39 @@ public final class FarStructures {
     private final FarFeatures.Ground ground;
     private final int seaLevel;
     private final List<Holder<StructureSet>> sets = new ArrayList<>();
-    /** Laid-out starts by set index and chunk: their block tops, or empty where none starts. */
-    private final Map<Long, Optional<Tops>> starts = new LinkedHashMap<>(256, 0.75F, true) {
-        @Override protected boolean removeEldestEntry(Map.Entry<Long, Optional<Tops>> eldest) { return size() > CACHE; }
+    /** Counts for diagnostics, across every world: structure sets read, candidate chunks, valid starts, starts laid out with blocks. */
+    private static final java.util.concurrent.atomic.AtomicLong SETS = new java.util.concurrent.atomic.AtomicLong(), CANDIDATES = new java.util.concurrent.atomic.AtomicLong(),
+            STARTS = new java.util.concurrent.atomic.AtomicLong(), LAID = new java.util.concurrent.atomic.AtomicLong(), FAILED = new java.util.concurrent.atomic.AtomicLong();
+
+    /** What far structures have done so far, for diagnostics and the play-test. */
+    public static String stats() {
+        return SETS.get() + " surface structure sets, " + CANDIDATES.get() + " candidate chunks, " + STARTS.get() + " starts, "
+                + LAID.get() + " laid out with blocks, " + FAILED.get() + " failures";
+    }
+
+    /** Failures so far, of which only the first few are logged. */
+    private final java.util.concurrent.atomic.AtomicInteger failures = new java.util.concurrent.atomic.AtomicInteger();
+    /** Starts laid out with blocks showing, for diagnostics. */
+    private final java.util.concurrent.atomic.AtomicInteger laidOut = new java.util.concurrent.atomic.AtomicInteger();
+    /** Laid-out starts by set index and chunk, least recently used out first once there are {@link #CACHE}. */
+    private final Map<Long, Tops> starts = new LinkedHashMap<>(256, 0.75F, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, Tops> eldest) { return size() > CACHE; }
     };
+    /** Candidate chunks where nothing starts (or nothing shows), emptied once there are {@link #NONE}. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet none = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    private static final int NONE = 1 << 16;
 
     /** A start's blocks as block columns: x, z, lowest and highest block of each, and the top's block and the column's. */
     record Tops(int[] x, int[] z, int[] bottom, int[] top, BlockState[] topState, BlockState[] body, BoundingBox box) {}
 
     /**
      * Structures of {@code level}'s generator (a level nobody plays in, or the overworld whose seed a cubic world
-     * shares), standing on {@code ground}: the far ground's top at a block column.
+     * shares), standing on {@code ground}: the far ground's top at a block column. {@code changed} hears where each
+     * structure laid out in the background stands (see {@link #tops}).
      */
-    public FarStructures(ServerLevel level, FarFeatures.Ground ground) {
+    public FarStructures(ServerLevel level, FarFeatures.Ground ground, java.util.function.Consumer<BoundingBox> changed) {
         this.level = level;
+        this.changed = changed;
         this.generator = level.getChunkSource().getGenerator();
         this.randomState = level.getChunkSource().randomState();
         this.state = level.getChunkSource().getGeneratorState();
@@ -93,6 +111,8 @@ public final class FarStructures {
             }
             if (surface) sets.add(set);
         }
+        SETS.set(sets.size());
+        Cubic.LOGGER.info("Far terrain: {} surface structure sets of {} laid out from the seed", sets.size(), state.possibleStructureSets().size());
     }
 
     /**
@@ -128,23 +148,68 @@ public final class FarStructures {
         return laid;
     }
 
+    /**
+     * A start's tops if laid out already; otherwise null, and unless it is known to have none, it is laid out in the
+     * background (see {@link #LAYERS}) and {@link #changed} told where once it stands, so far columns are never held up
+     * by a village's jigsaw: they come at once without it and are made again with it.
+     */
     @Nullable private Tops tops(int index, StructureSet set, ChunkPos chunk) {
         long key = (long) index << 48 ^ chunk.toLong();
         synchronized (starts) {
-            Optional<Tops> known = starts.get(key);
-            if (known != null) return known.orElse(null);
+            Tops known = starts.get(key);
+            if (known != null) return known;
+            if (none.contains(key) || !pending.add(key)) return null;
         }
-        Tops made = null;
-        try {
-            if (set.placement().isStructureChunk(state, chunk.x, chunk.z)) {
-                StructureStart start = start(set, chunk);
-                if (start != null) made = place(start, chunk);
+        CANDIDATES.incrementAndGet();
+        LAYERS.execute(() -> {
+            Tops made = null;
+            try {
+                if (!closed && set.placement().isStructureChunk(state, chunk.x, chunk.z)) {
+                    // Vanilla's templates cache their filtered blocks in plain hash maps that worldgen threads share;
+                    // a clash with one is tried once more.
+                    try { made = layOut(set, chunk); }
+                    catch (java.util.ConcurrentModificationException clash) { made = layOut(set, chunk); }
+                }
+            } catch (RuntimeException failure) {
+                FAILED.incrementAndGet();
+                if (failures.getAndIncrement() < 5) Cubic.LOGGER.warn("Could not lay out a structure at chunk {} for far terrain", chunk, failure);
             }
-        } catch (RuntimeException failure) {
-            Cubic.LOGGER.debug("Could not lay out a structure at chunk {} for far terrain", chunk, failure);
-        }
-        synchronized (starts) { starts.put(key, Optional.ofNullable(made)); }
-        return made;
+            synchronized (starts) {
+                if (made != null) starts.put(key, made);
+                else {
+                    if (none.size() >= NONE) none.clear();
+                    none.add(key);
+                }
+                pending.remove(key);
+            }
+            if (made != null && !closed) changed.accept(made.box);
+        });
+        return null;
+    }
+
+    /** Stops laying structures out for this world. */
+    public void close() { closed = true; }
+
+    /**
+     * One low-priority thread lays structures out for every world, in the order far columns asked: each start once,
+     * kept in {@link #starts}. One thread keeps far workers free and adds no races among themselves on vanilla's
+     * template caches.
+     */
+    private static final java.util.concurrent.ExecutorService LAYERS = java.util.concurrent.Executors.newSingleThreadExecutor(
+            io.github.pirut.chunks3.util.NamedThreads.daemon("Far structures", Thread.MIN_PRIORITY));
+    /** Starts waiting to be laid out, by key. */
+    private final it.unimi.dsi.fastutil.longs.LongOpenHashSet pending = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    private volatile boolean closed;
+    /** Told where a structure was laid out, so far columns over it are made again with it. Any thread. */
+    private final java.util.function.Consumer<BoundingBox> changed;
+
+    @Nullable private Tops layOut(StructureSet set, ChunkPos chunk) {
+        StructureStart start = start(set, chunk);
+        if (start == null) return null;
+        STARTS.incrementAndGet();
+        Tops tops = place(start, chunk);
+        if (tops != null) LAID.incrementAndGet();
+        return tops;
     }
 
     /** The structure that starts in a chunk, picked as {@code ChunkGenerator.createStructures} picks it. */
@@ -186,7 +251,8 @@ public final class FarStructures {
             random.setFeatureSeed(decoration, 0, GenerationStep.Decoration.SURFACE_STRUCTURES.ordinal());
             BoundingBox chunkBox = new BoundingBox(cx << 4, level.getMinBuildHeight(), cz << 4, (cx << 4) + 15, level.getMaxBuildHeight() - 1, (cz << 4) + 15);
             try { start.placeInChunk(world, null, generator, random, chunkBox, new ChunkPos(cx, cz)); }
-            catch (RuntimeException failure) { Cubic.LOGGER.debug("A structure piece at chunk {} {} did not place for far terrain", cx, cz, failure); }
+            catch (java.util.ConcurrentModificationException clash) { throw clash; }
+            catch (RuntimeException failure) { FAILED.incrementAndGet(); if (failures.getAndIncrement() < 5) Cubic.LOGGER.warn("A structure piece at chunk {} {} did not place for far terrain", cx, cz, failure); }
         }
         // Block columns: highest and lowest block above its ground, the top block, and what most of the column is.
         Long2ObjectOpenHashMap<int[]> columns = new Long2ObjectOpenHashMap<>();
@@ -221,6 +287,7 @@ public final class FarStructures {
             body[i] = best;
             i++;
         }
+        if (laidOut.incrementAndGet() <= 3) Cubic.LOGGER.info("Far terrain: laid out {} at chunk {} with {} block columns", start.getStructure().getClass().getSimpleName(), chunk, n);
         return new Tops(xs, zs, bottoms, tops, topState, body, box);
     }
 

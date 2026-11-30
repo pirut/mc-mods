@@ -119,6 +119,8 @@ public final class AxisFarColumn {
     /** Clears the world-aligned height sample cache (called on close and by cold benchmarks). */
     public void clearCache() {
         heightCache.clear();
+        FarStructures old = structures;
+        if (old != null) old.close();
         structures = null;
     }
 
@@ -361,8 +363,31 @@ public final class AxisFarColumn {
 
         // 5. Trees and buildings from the seed, over the Overworld ground, where no real cubes stand yet.
         if (owMaxSec >= 0 && !cancelled.getAsBoolean()) {
-            features(level, columnX, columnZ, out, heights, waters, quarterBiomes, overworld, owGen, owRandom);
+            try {
+                features(level, columnX, columnZ, out, heights, waters, quarterBiomes, overworld, owGen, owRandom);
+            } catch (RuntimeException failure) {
+                // The column still stands as bare ground; trees and buildings are only what failed.
+                if (featureFailures.getAndIncrement() < 5) {
+                    io.github.pirut.axismundi.AxisMundi.LOGGER.warn("Far column {} {} at level {} has no trees or buildings", columnX, columnZ, level, failure);
+                }
+            }
         }
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger featureFailures = new java.util.concurrent.atomic.AtomicInteger();
+
+    /**
+     * A structure laid out in the background now stands in {@code box}: the far columns over it, made before without
+     * it, are made again on the server thread.
+     */
+    private void structureLaidOut(net.minecraft.world.level.levelgen.structure.BoundingBox box) {
+        server.execute(() -> {
+            ServerLevel axis = AxisWorlds.world(server);
+            if (axis == null || !(io.github.pirut.chunks3.CubicLevel.of(axis) instanceof io.github.pirut.chunks3.ServerCubeWorld cubes)) return;
+            for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) {
+                for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) cubes.far().edited(cx, cz);
+            }
+        });
     }
 
     /** Structures from the source level's generator, laid out once per start and shared by every column and level. */
@@ -399,7 +424,7 @@ public final class AxisFarColumn {
         FarOverlay overlay = new FarOverlay(out, level, columnX, columnZ, AxisBands.OVERWORLD_MAX_Y + 1);
         if (level <= FarStructures.MOST_LEVEL) {
             FarStructures made = structures;
-            if (made == null) structures = made = new FarStructures(overworld, sampled);
+            if (made == null) structures = made = new FarStructures(overworld, sampled, this::structureLaidOut);
             made.stamp(out, overlay);
         }
         if (level <= FarFeatures.CROWN_LEVELS) FarFeatures.plant(out, overlay, seed, ground, biomes);
