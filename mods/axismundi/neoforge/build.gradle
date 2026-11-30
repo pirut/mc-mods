@@ -71,3 +71,10 @@ neoForge {
         }
     }
 }
+
+sourceSets.playtest.java.srcDir '../packtest/java'
+tasks.register('packTestJar', Jar) {
+    from sourceSets.playtest.output
+    archiveClassifier = 'pack-test'
+    destinationDirectory = layout.buildDirectory.dir('pack-test')
+}

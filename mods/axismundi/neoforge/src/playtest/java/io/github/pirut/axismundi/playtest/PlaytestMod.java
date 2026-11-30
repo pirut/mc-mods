@@ -51,6 +51,13 @@ public final class PlaytestMod {
     private boolean started;
 
     public PlaytestMod() {
+        if (io.github.pirut.axismundi.retail.PackTest.enabled()) {
+            out = null;
+            var test = new io.github.pirut.axismundi.retail.PackTest();
+            NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> test.tick(Minecraft.getInstance()));
+            NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> test.afterFrame());
+            return;
+        }
         String directory = System.getenv("AXIS_PLAYTEST_OUT");
         if (directory == null || !"true".equals(System.getenv("GITHUB_ACTIONS"))) {
             out = null;
