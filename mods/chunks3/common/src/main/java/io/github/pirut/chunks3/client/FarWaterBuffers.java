@@ -12,6 +12,7 @@ import java.util.List;
 import javax.annotation.Nullable;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL15C;
+import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL31C;
 import org.lwjgl.opengl.GL32C;
 import org.lwjgl.system.MemoryUtil;
@@ -64,6 +65,10 @@ final class FarWaterBuffers {
     }
 
     /** Vertex buffers by format (two only while a shader pack comes or goes), each with its vertex array. */
+    @Nullable private FarGpu gpu;
+
+    void attach(FarGpu gpu) { this.gpu = gpu; }
+
     private final List<Buffer> buffers = new ArrayList<>();
     /** The format of the last mesh put in; an emptied buffer of another format is let go. */
     @Nullable private VertexFormat latest;
@@ -102,13 +107,22 @@ final class FarWaterBuffers {
             // A builder given no quads gives no mesh, so not met in practice; drawn as nothing, as CubeBuffer drew it.
             if (quads == 0 || vertices == null) return new Mesh(null, null, 0);
             if ((dx | dy | dz) != 0) move(vertices, format, state.vertexCount(), dx, dy, dz);
+            boolean mapped = SHARED && gpu != null && gpu.mapRanges;
+            if (mapped) {
+                // Fixed buffers avoid a GPU copy on growth: such a copy would itself
+                // be an in-flight write to ranges the allocator considers unused.
+                for (Buffer candidate : buffers) if (candidate.format.equals(format)) {
+                    var range = candidate.ranges.allocate(quads);
+                    if (range != null) return candidate.write(vertices, range, state.indexCount(), true);
+                }
+            }
             Buffer buffer = null;
-            if (SHARED) for (Buffer candidate : buffers) if (candidate.format.equals(format)) { buffer = candidate; break; }
+            if (SHARED && !mapped) for (Buffer candidate : buffers) if (candidate.format.equals(format)) { buffer = candidate; break; }
             if (buffer == null) {
                 buffer = new Buffer(format, SHARED ? Math.max(FIRST_QUADS, quads) : quads);
                 buffers.add(buffer);
             }
-            return buffer.add(vertices, quads, state.indexCount());
+            return buffer.add(vertices, quads, state.indexCount(), mapped);
         }
     }
 
@@ -126,13 +140,20 @@ final class FarWaterBuffers {
     /** Lets go of a mesh's quads. */
     void free(@Nullable Mesh mesh) {
         if (mesh == null || mesh.buffer == null) return;
+        if (SHARED && gpu != null && gpu.mapRanges) gpu.retire(() -> release(mesh));
+        else release(mesh);
+    }
+
+    private void release(Mesh mesh) {
         mesh.buffer.ranges.release(mesh.range);
         letGoIfEmpty(mesh.buffer);
     }
 
     /** Deletes a buffer holding nothing, unless it is the shared one meshes of the latest format go to. */
     private void letGoIfEmpty(Buffer buffer) {
-        if (buffer.ranges.allocationCount() > 0 || SHARED && buffer.format.equals(latest)) return;
+        if (buffer.ranges.allocationCount() > 0) return;
+        if (SHARED && buffer.format.equals(latest) && buffers.stream().noneMatch(other ->
+                other != buffer && other.format.equals(latest) && other.ranges.allocationCount() == 0)) return;
         buffers.remove(buffer);
         if (bound == buffer) bound = null;
         buffer.close();
@@ -256,14 +277,23 @@ final class FarWaterBuffers {
             BufferUploader.invalidate();
         }
 
-        Mesh add(ByteBuffer data, int quads, int indexCount) {
+        Mesh add(ByteBuffer data, int quads, int indexCount, boolean mapped) {
             FarArenaRanges.Allocation range = ranges.allocate(quads);
             if (range == null) {
                 grow(quads);
                 range = ranges.allocate(quads);
             }
+            return write(data, range, indexCount, mapped);
+        }
+
+        Mesh write(ByteBuffer data, FarArenaRanges.Allocation range, int indexCount, boolean mapped) {
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, vertices);
-            GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, bytes(range.start()), data);
+            long offset = bytes(range.start());
+            ByteBuffer target = mapped ? GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, offset, data.remaining(),
+                    GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
+            if (target != null) target.put(0, data, data.position(), data.remaining());
+            if (target == null || !GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER))
+                GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, offset, data);
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
             // The shared quad indices reach far enough for this mesh, bound into this array alone.
             GlStateManager._glBindVertexArray(array);

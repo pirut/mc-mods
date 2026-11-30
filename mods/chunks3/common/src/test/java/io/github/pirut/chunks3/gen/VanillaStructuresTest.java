@@ -19,6 +19,7 @@ import java.util.stream.Stream;
 import javax.annotation.Nullable;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderSet;
 import net.minecraft.core.MappedRegistry;
@@ -56,6 +57,9 @@ import net.minecraft.world.level.levelgen.structure.StructureType;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceType;
+import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
+import net.minecraft.world.level.levelgen.structure.structures.MineshaftPieces;
+import net.minecraft.world.level.levelgen.structure.structures.MineshaftStructure;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType;
@@ -79,6 +83,29 @@ class VanillaStructuresTest {
         NoiseGeneratorSettings noise = lookup.lookupOrThrow(Registries.NOISE_SETTINGS)
                 .getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
         randomState = RandomState.create(noise, lookup.lookupOrThrow(Registries.NOISE), 1L);
+    }
+
+    @Test void surfaceSnapshotSkipsThePaddedMineshaftButPreservesItsSupports() {
+        TestStructure shaft = new TestStructure(plains, GenerationStep.Decoration.UNDERGROUND_STRUCTURES, TerrainAdjustment.NONE, 12);
+        var corridor = new MineshaftPieces.MineShaftCorridor(0, RandomSource.create(1),
+                new BoundingBox(-1101, 40, 1670, -1042, 42, 1672), Direction.EAST, MineshaftStructure.Type.NORMAL);
+        var start = new StructureStart(shaft, new ChunkPos(-66, 104), 0, new PiecesContainer(List.of(corridor)));
+        VanillaStructures.BaseBlock air = (x, y, z) -> Blocks.AIR.defaultBlockState();
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -65, 4, 104, air)); // observed padded edge
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -67, 4, 104, air)); // between chain anchors
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104, air)); // possible chain
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -67, 2, 104, air)); // corridor
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 0, 104, air)); // downward pillar
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -66, 6, 104, air)); // above chain reach
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 32, -66, 6, 104, air)); // translated chain
+        var custom = new StructureStart(shaft, new ChunkPos(-66, 104), 0,
+                new PiecesContainer(List.of(new BoxPiece(corridor.getBoundingBox()))));
+        assertTrue(VanillaStructures.mineshaftMayWrite(custom, 0, -65, 4, 104, air));
+        VanillaStructures.BaseBlock rock = (x, y, z) -> y == 59 ? Blocks.STONE.defaultBlockState() : air.get(x, y, z);
+        assertFalse(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104, rock));
+        // One unblocked anchor is enough, even if the other candidate in this chunk is buried.
+        assertTrue(VanillaStructures.mineshaftMayWrite(start, 0, -66, 4, 104,
+                (x, y, z) -> z == 1672 ? Blocks.WATER.defaultBlockState() : rock.get(x, y, z)));
     }
 
     // Issue #239: "No structures" world option ---------------------------------------------------

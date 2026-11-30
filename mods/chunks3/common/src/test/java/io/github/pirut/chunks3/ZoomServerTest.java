@@ -423,6 +423,50 @@ class ZoomServerTest {
         server.close();
     }
 
+    @Test void retargetStartsItsCrosshairBeforeColdNeighborSnapshots() {
+        FakeBackend backend = new FakeBackend();
+        backend.manualSnapshots = true;
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, 48 * 1024, 192 * 1024,
+                8, 4, 1, 16, 128, 16L << 20);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer player = new FakePlayer();
+        server.tickHandles(List.of(player));
+        server.handleAim(player, aimFrom(player, 1, 32, 64));
+        server.tickHandles(List.of(player));
+        assertEquals(4, backend.pending.size());
+        player.lookX *= -1;
+        server.handleAim(player, aimFrom(player, 2, 32, 64));
+        server.tickHandles(List.of(player));
+        var abandoned = List.copyOf(backend.pending);
+        backend.pending.clear();
+        for (var old : abandoned) backend.completeSnap(old);
+        for (int i = 0; i < 10; i++) server.tickHandles(List.of(player));
+        assertEquals(1, backend.pending.size(), "old neighbors cannot occupy the new view's workers");
+        var center = backend.pending.remove(0);
+        assertEquals(player.plans().getLast().columns()[0], CubeKey.column(center.cx, center.cz));
+        backend.completeSnap(center);
+        for (int i = 0; i < 10; i++) server.tickHandles(List.of(player));
+        assertEquals(4, backend.pending.size(), "the held view resumes full throughput");
+        server.close();
+    }
+
+    @Test void completingWantedTilesDoesNotSpendTheRetargetBudget() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 32;
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, 48 * 1024, 192 * 1024,
+                8, 3, 1000, 4, 128, 16L << 20);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 48, 64));
+        for (int tick = 0; tick < 100; tick++) server.tickHandles(List.of(p));
+        long[] wanted = p.plans().get(0).columns();
+        assertTrue(wanted.length > cfg.churnBurst());
+        assertEquals(wanted.length, p.tiles().size(), "a held aim must finish before any churn token refills");
+        assertEquals(wanted[0], CubeKey.column(p.tiles().get(0).cx(), p.tiles().get(0).cz()));
+        server.close();
+    }
+
     @Test void retargetingEnforcesChurnQuotaAndCancelsStaleJobs() {
         FakeBackend backend = new FakeBackend();
         backend.manualSnapshots = true;

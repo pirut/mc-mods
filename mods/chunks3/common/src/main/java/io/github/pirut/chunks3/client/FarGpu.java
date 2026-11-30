@@ -65,6 +65,11 @@ final class FarGpu {
     static final boolean INDEXED = !"false".equals(System.getProperty("chunks3.far.indexed"));
     private static final boolean INDEXED_ALLOCATOR = !"false".equals(System.getProperty("chunks3.far.indexedAllocator"));
     private final int arenaQuads;
+    // Apple GL can serialize a small glBufferSubData behind draws reading another
+    // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
+    final boolean mapRanges;
+    private List<Runnable> retired = new ArrayList<>(), fenced = new ArrayList<>();
+    private long fence;
     private final List<Arena> arenas = new ArrayList<>();
     private final TextureBuffer columns = new TextureBuffer(GL30C.GL_RGBA32I, 4096, true);
     /**
@@ -139,6 +144,8 @@ final class FarGpu {
 
     FarGpu() {
         RenderSystem.assertOnRenderThread();
+        mapRanges = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
+                .toLowerCase(java.util.Locale.ROOT).contains("apple");
         depthPrepass = prepassByDefault(DEPTH_PREPASS, GL11C.glGetString(GL11C.GL_VENDOR), GL11C.glGetString(GL11C.GL_RENDERER));
         vao = GL30C.glGenVertexArrays();
         if (INDEXED) {
@@ -316,9 +323,11 @@ final class FarGpu {
         int start = range.start();
         if (grid != null) {
             for (int i = 0; i < quads.length; i += 4) if ((quads[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) quads[i + 1] = start + faces;
-            arena.buffer.upload(start + faces, grid);
         }
-        arena.buffer.upload(start, quads);
+        if (!mapRanges || !arena.buffer.writeRange(start, quads, grid)) {
+            if (grid != null) arena.buffer.upload(start + faces, grid);
+            arena.buffer.upload(start, quads);
+        }
         int[] firsts = new int[counts.length];
         for (int i = 0, at = start; i < counts.length; at += counts[FarMesher.STORED[i]], i++) firsts[FarMesher.STORED[i]] = at;
         quadBytes += size * 16L;
@@ -327,9 +336,35 @@ final class FarGpu {
 
     void free(@Nullable Allocation allocation) {
         if (allocation == null) return;
-        allocation.arena.release(allocation.range);
+        if (mapRanges) retire(() -> allocation.arena.release(allocation.range));
+        else allocation.arena.release(allocation.range);
         quadBytes -= allocation.size * 16L;
     }
+
+    void retire(Runnable release) { retired.add(release); }
+
+    /** Never wait on the GPU. A range removed since the previous fence goes into
+     * the next batch and stays unavailable to the allocator until that fence signals. */
+    void reclaim() {
+        if (!mapRanges) return;
+        if (fence != 0) {
+            int status = GL32C.glClientWaitSync(fence, 0, 0);
+            if (status != GL32C.GL_ALREADY_SIGNALED && status != GL32C.GL_CONDITION_SATISFIED) return;
+            for (Runnable release : fenced) release.run();
+            fenced.clear();
+            GL32C.glDeleteSync(fence);
+            fence = 0;
+        }
+        if (!retired.isEmpty()) {
+            fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+            if (fence != 0) {
+                var spare = fenced;
+                fenced = retired;
+                retired = spare;
+            }
+        }
+    }
+
 
     // Drawing ------------------------------------------------------------------------------------
 
@@ -805,6 +840,7 @@ final class FarGpu {
         boolean holds(int pick, long setting) { return pick != -1 && this.pick == pick && this.setting == setting; }
 
         void close() {
+            for (Kept kept : draws) kept.close();
             draws.clear();
             count = 0;
             pick = -1;
@@ -817,6 +853,38 @@ final class FarGpu {
         int[] firsts = new int[256], counts = new int[256];
         float[] boxes = new float[256 * 6];
         float[] reaches = new float[256];
+        private IntBuffer starts, sizes;
+        private PointerBuffer offsets;
+        private boolean prepared;
+
+        /** GL 4.1 consumes client-side command arrays. Convert a recording on its first
+         * replay, then submit the same native arrays until the view changes. */
+        void replay() {
+            if (!prepared) {
+                if (sizes == null || sizes.capacity() < draws) {
+                    close();
+                    starts = MemoryUtil.memAllocInt(draws);
+                    sizes = MemoryUtil.memAllocInt(draws);
+                    if (INDEXED) offsets = MemoryUtil.memCallocPointer(draws);
+                }
+                starts.clear().limit(draws);
+                sizes.clear().limit(draws);
+                if (INDEXED) offsets.clear().limit(draws);
+                for (int i = 0; i < draws; i++) {
+                    starts.put(i, firsts[i] * (INDEXED ? 4 : 6));
+                    sizes.put(i, counts[i] * 6);
+                }
+                prepared = true;
+            }
+            if (INDEXED) GL32C.glMultiDrawElementsBaseVertex(GL11C.GL_TRIANGLES, sizes, GL11C.GL_UNSIGNED_INT, offsets, starts);
+            else GL14C.glMultiDrawArrays(GL11C.GL_TRIANGLES, starts, sizes);
+        }
+
+        void close() {
+            MemoryUtil.memFree(starts);
+            MemoryUtil.memFree(sizes);
+            MemoryUtil.memFree(offsets);
+        }
     }
 
     /** Records what is drawn from now until {@link #end}, in place of what the recording held. */
@@ -843,6 +911,7 @@ final class FarGpu {
         draw.arena = arena;
         draw.fade = drawingFade;
         draw.draws = arena.draws;
+        draw.prepared = false;
     }
 
     /**
@@ -860,18 +929,9 @@ final class FarGpu {
         for (int i = 0; i < recording.count; i++) {
             Kept draw = recording.draws.get(i);
             if (draw.fade != drawingFade) fade(draw.fade);
-            Arena arena = draw.arena;
-            arena.clearDraws();
-            if (arena.firsts.length < draw.draws) {
-                arena.firsts = new int[draw.draws];
-                arena.counts = new int[draw.draws];
-                arena.boxes = new float[draw.draws * 6];
-                arena.reaches = new float[draw.draws];
-            }
-            System.arraycopy(draw.firsts, 0, arena.firsts, 0, draw.draws);
-            System.arraycopy(draw.counts, 0, arena.counts, 0, draw.draws);
-            arena.draws = draw.draws;
-            flush();
+            faces(draw.arena);
+            draw.replay();
+            ranges += draw.draws;
         }
         end();
         return true;
@@ -1387,6 +1447,7 @@ final class FarGpu {
 
     void close() {
         RenderSystem.assertOnRenderThread();
+        if (fence != 0) GL32C.glDeleteSync(fence);
         for (Arena arena : arenas) arena.close();
         arenas.clear();
         columns.close();
@@ -1485,6 +1546,23 @@ final class FarGpu {
 
         /** A copy of one texel's ints, of a buffer that grows. */
         int[] texel(int texel) { return Arrays.copyOfRange(contents, texel * 4, texel * 4 + 4); }
+
+        /** The allocator owns this whole range exclusively, including on the GPU. */
+        boolean writeRange(int first, int[] quads, @Nullable int[] grid) {
+            long bytes = ((long) quads.length + (grid == null ? 0 : grid.length)) * Integer.BYTES;
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+            try {
+                var mapped = GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, bytes,
+                        GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT);
+                if (mapped == null) return false;
+                IntBuffer ints = mapped.asIntBuffer();
+                ints.put(quads);
+                if (grid != null) ints.put(grid);
+                return GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER);
+            } finally {
+                GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
+            }
+        }
 
         /** Writes ints starting at a texel. */
         void upload(int texel, int[] data) {

@@ -388,6 +388,13 @@ final class ZoomTileStore<M> {
         return build.revision;
     }
 
+    /** A fresh pushed tile can stay in the bounded decode queue until an upload frees a build slot. */
+    boolean waitingForBuildSlot(long column, long revision) {
+        if (inFlight < inFlightCap) return false;
+        Tile<M> tile = tiles.get(column);
+        return tile != null && tile.wanted && tile.building == null && heldServerRevision(column) < revision;
+    }
+
     /** The tiles drawn now: wanted and wholly made, nearest first (at most {@link #maxWanted}). */
     List<Tile<M>> active() {
         List<Tile<M>> out = new ArrayList<>();

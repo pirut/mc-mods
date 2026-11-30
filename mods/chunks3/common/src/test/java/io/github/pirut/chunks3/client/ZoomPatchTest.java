@@ -780,6 +780,33 @@ class ZoomPatchTest {
         patch.close();
     }
 
+    @Test void fullBuildQueueKeepsTheDecodedTileUntilAnUploadFreesASlot() throws InterruptedException {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(64L << 20), aims::add, retry -> {});
+        long[] columns = new long[ZoomPatch.IN_FLIGHT + 1];
+        for (int i = 0; i < columns.length; i++) columns[i] = CubeKey.column(i, 0);
+        int seq = planned(patch, aims, columns[0]);
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(seq, 1, true, 200, 64, 550, 48, columns));
+        long first = 0;
+        for (int i = 0; i < columns.length - 1; i++) {
+            long local = patch.store().acceptServerTile(columns[i], 1L, ZoomTileData.Status.READY, 4, 4, false, 0);
+            assertTrue(local > 0);
+            if (i == 0) first = local;
+        }
+        long last = columns[columns.length - 1];
+        patch.decodeAsync(last, 1L, io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_READY,
+                patch.generation(), System.nanoTime(), () -> ZoomTileData.empty(columns.length - 1, 0, 4, 4, ZoomTileData.Status.READY, 0L));
+        awaitQueued(patch, 1);
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertEquals(1, patch.pendingDecodes());
+        assertFalse(patch.retryScheduled(last));
+        assertTrue(patch.store().meshed(columns[0], first, 4, emptyMesh(), 100, 1));
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertEquals(0, patch.pendingDecodes());
+        assertEquals(1L, patch.store().heldServerRevision(last));
+        patch.close();
+    }
+
     @Test void aDecodeThatThrowsStillReleasesItsSlotAndSchedulesARetry() throws InterruptedException {
         List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
         ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, r -> {});
