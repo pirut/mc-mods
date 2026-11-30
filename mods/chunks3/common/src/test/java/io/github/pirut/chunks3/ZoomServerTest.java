@@ -84,7 +84,11 @@ class ZoomServerTest {
         double minNearReach = 0.0;
         ZoomRay.SurfaceLookup surface = (x, z) -> 64;
         final AtomicInteger snapshotCalls = new AtomicInteger();
+        final AtomicInteger terrainCalls = new AtomicInteger();
+        final java.util.Set<Long> failColumns = new java.util.HashSet<>();
         final List<PendingSnap> pending = new ArrayList<>();
+
+        @Override public double terrainHeight(int blockX, int blockZ) { terrainCalls.incrementAndGet(); return seaLevel(); }
 
         @Override public boolean offThreadSupported() { return offThread; }
         @Override public double mercatorMetresPerBlock() { return 0; }
@@ -106,6 +110,11 @@ class ZoomServerTest {
         }
 
         void completeSnap(PendingSnap snap) {
+            if (failColumns.contains(CubeKey.column(snap.cx, snap.cz))) {
+                snap.future.complete(new ZoomSource.SnapshotResult(
+                        ZoomTileData.empty(snap.cx, snap.cz, 0, -1, ZoomTileData.Status.FAILED, 100L), snap.startRevision));
+                return;
+            }
             if (returnTall) {
                 snap.future.complete(new ZoomSource.SnapshotResult(
                         ZoomTileData.empty(snap.cx, snap.cz, 0, -1, ZoomTileData.Status.TALL, 100L), snap.startRevision));
@@ -583,6 +592,280 @@ class ZoomServerTest {
         assertEquals(0, server.inFlightCount());
         assertEquals(2, bob.caps().size());
         assertFalse(bob.caps().get(1).enabled());
+        server.close();
+    }
+
+    /** Bytes each player received this tick, plus tiles completed through a client-side assembler. */
+    private static int tickBytes(FakePlayer p, int from) {
+        int bytes = 0;
+        for (int i = from; i < p.sent.size(); i++) bytes += wireBytes(p.sent.get(i));
+        return bytes;
+    }
+
+    // Council R2 B2 -------------------------------------------------------------------------------------------
+
+    @Test void legalMinimumPlayerCapUnderNearWaitingSendsLargeMultiPartTilesWithoutStalling() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 60 * 1024;
+        int playerCap = 4 * 1024, worldCap = 16 * 1024; // the legal minimums (Chunks3Config)
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, playerCap, worldCap, 8, 3, 1, 200, 128, 16L << 20);
+        assertEquals(2 * 1024, ZoomServer.maxFrameWireBytes(cfg), "frames sized for the halved minimum cap");
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.nearWaiting(true);
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 16, 64));
+        ZoomTileAssembler asm = new ZoomTileAssembler();
+        int completed = 0, idleTicksWithQueue = 0;
+        for (int t = 0; t < 400; t++) {
+            int from = p.sent.size();
+            server.tickHandles(List.of(p));
+            int bytes = tickBytes(p, from);
+            assertTrue(bytes <= playerCap / 2, "tick " + t + ": " + bytes + " > " + (playerCap / 2));
+            for (int i = from; i < p.sent.size(); i++) {
+                if (p.sent.get(i) instanceof CubePayloads.ZoomTile tile) {
+                    assertTrue(tile.wireSize() <= playerCap / 2, "frame " + tile.wireSize());
+                    if (asm.accept(tile, t) != null) completed++;
+                }
+            }
+            if (bytes == 0 && server.readyBytes(p.id()) > 0) idleTicksWithQueue++;
+        }
+        assertEquals(0, idleTicksWithQueue, "never a tick with queued frames and nothing sent: no head-of-line stall");
+        assertTrue(completed > 0);
+        assertEquals(p.plans().getLast().columns().length, completed, "every tile in the plan completes");
+        server.close();
+    }
+
+    @Test void nearWaitingTurningOnMidTransferNeverStallsOrOvershoots() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 40 * 1024;
+        int playerCap = 4 * 1024, worldCap = 16 * 1024;
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, playerCap, worldCap, 8, 3, 1, 200, 128, 16L << 20);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 16, 64));
+        ZoomTileAssembler asm = new ZoomTileAssembler();
+        int completed = 0, idleTicksWithQueue = 0;
+        boolean sawPartialBeforeSwitch = false;
+        for (int t = 0; t < 300; t++) {
+            boolean nw = t >= 4; // turns on while the first multi-part tile is mid-transfer
+            server.nearWaiting(nw);
+            int from = p.sent.size();
+            server.tickHandles(List.of(p));
+            int cap = nw ? playerCap / 2 : playerCap;
+            int bytes = tickBytes(p, from);
+            assertTrue(bytes <= cap, "tick " + t + ": " + bytes + " > " + cap);
+            for (int i = from; i < p.sent.size(); i++) {
+                if (p.sent.get(i) instanceof CubePayloads.ZoomTile tile && asm.accept(tile, t) != null) completed++;
+            }
+            if (t == 3) sawPartialBeforeSwitch = asm.pendingCount() > 0;
+            if (nw && bytes == 0 && server.readyBytes(p.id()) > 0) idleTicksWithQueue++;
+        }
+        assertTrue(sawPartialBeforeSwitch, "a tile was mid-transfer when nearWaiting turned on");
+        assertEquals(0, idleTicksWithQueue, "already-framed frames still fit the halved cap");
+        assertTrue(completed > 0);
+        assertEquals(p.plans().getLast().columns().length, completed, "every tile in the plan completes");
+        server.close();
+    }
+
+    @Test void aTileThatCannotBeFramedWithinMaxPartsIsRejectedCleanlyNotQueued() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = CubePayloads.ZoomTile.MAX_TILE_WIRE_BYTES; // 2 MiB at a 512 B frame cap: > MAX_PARTS
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, 1024, 1024, 8, 3, 1, 200, 128, 64L << 20);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 16, 64));
+        for (int t = 0; t < 20; t++) server.tickHandles(List.of(p));
+        assertEquals(0L, server.readyBytes(p.id()), "nothing unsendable queued");
+        assertTrue(p.tiles().isEmpty());
+        int calls = backend.snapshotCalls.get();
+        for (int t = 0; t < 20; t++) server.tickHandles(List.of(p));
+        assertEquals(calls, backend.snapshotCalls.get(), "rejected columns back off instead of looping");
+        server.close();
+    }
+
+    // Council R2 S6: caps change invalidates everything built under the old caps ----------------------------------
+
+    @Test void capsChangeClearsLruInFlightJobsAndQueuedTiles() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 60 * 1024;
+        int[] height = {12};
+        ZoomServer server = new ZoomServer(backend,
+                () -> new ZoomServer.Config(true, 48, height[0], 8 * 1024, 16 * 1024, 8, 3, 1, 200, 128, 16L << 20), DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 32, 64));
+        for (int t = 0; t < 3; t++) server.tickHandles(List.of(p));
+        assertTrue(server.cacheSize() > 0, "tiles cached under the old caps");
+        assertTrue(server.readyBytes(p.id()) > 0, "frames queued under the old caps");
+        int capsBefore = server.capsRevision();
+
+        height[0] = 8;
+        int from = p.sent.size();
+        server.tickHandles(List.of(p));
+        assertEquals(capsBefore + 1, server.capsRevision());
+        assertEquals(0, server.cacheSize(), "LRU cleared");
+        assertEquals(0L, server.cacheBytes());
+        assertEquals(0, server.inFlightCount(), "in-flight jobs cancelled");
+        assertEquals(0L, server.readyBytes(p.id()), "queued frames built under old caps dropped");
+        for (int i = from; i < p.sent.size(); i++) {
+            assertFalse(p.sent.get(i) instanceof CubePayloads.ZoomTile, "no old-caps tile sent after the change");
+        }
+        // The client aims again under the new caps and is served afresh.
+        server.handleAim(p, aimFrom(p, 2, 32, 64));
+        for (int t = 0; t < 3; t++) server.tickHandles(List.of(p));
+        assertTrue(p.plans().get(p.plans().size() - 1).capsRevision() == server.capsRevision());
+        server.close();
+    }
+
+    // Council R2 S8 ------------------------------------------------------------------------------------------------
+
+    @Test void clearAndIdenticalAimInOneTickResendsThePlanAndTiles() {
+        ZoomServer server = new ZoomServer(new FakeBackend(), () -> defaultConfig(true), DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 16, 64));
+        for (int t = 0; t < 20; t++) server.tickHandles(List.of(p));
+        int sent = p.tiles().size();
+        assertTrue(sent > 0);
+        server.handleAim(p, CubePayloads.ZoomAim.clear(2));
+        server.handleAim(p, aimFrom(p, 3, 16, 64));
+        for (int t = 0; t < 20; t++) server.tickHandles(List.of(p));
+        assertEquals(3, p.plans().getLast().sequence());
+        assertEquals(sent * 2, p.tiles().size());
+        server.close();
+    }
+
+    @Test void aimFloodIsCoalescedWithNoPerPacketWorkAndOneProcessedPerTick() {
+        FakeBackend backend = new FakeBackend();
+        List<Runnable> rays = new ArrayList<>();
+        ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), rays::add, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        int before = backend.terrainCalls.get();
+        for (int seq = 1; seq <= 100; seq++) {
+            server.handleAim(p, aimFrom(p, seq, 32, 64));
+            server.handleAim(p, CubePayloads.ZoomAim.clear(0)); // older clear: never overrides a newer aim
+        }
+        assertEquals(before, backend.terrainCalls.get(), "packet handler does no validation or terrain lookup");
+        assertTrue(rays.isEmpty(), "no ray started from the packet handler");
+        server.tickHandles(List.of(p));
+        assertEquals(before + 1, backend.terrainCalls.get(), "exactly one coalesced aim validated this tick");
+        assertEquals(1, rays.size());
+        rays.remove(0).run();
+        server.tickHandles(List.of(p));
+        assertEquals(100, p.plans().get(p.plans().size() - 1).sequence(), "the latest aim won");
+        // A clear is coalesced the same way and handled on the tick.
+        server.handleAim(p, CubePayloads.ZoomAim.clear(101));
+        server.tickHandles(List.of(p));
+        server.tickHandles(List.of(p));
+        CubePayloads.ZoomPlan last = p.plans().get(p.plans().size() - 1);
+        assertFalse(last.active());
+        assertEquals(101, last.sequence());
+        server.close();
+    }
+
+    @Test void readyBytesAreStrictForTheFirstEntryToo() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 12_000;
+        long maxReady = 30_000L;
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, 4 * 1024, 16 * 1024, 8, 3, 2, 1, 200, 128, 16L << 20, maxReady);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 32, 64));
+        for (int t = 0; t < 60; t++) {
+            server.tickHandles(List.of(p));
+            assertTrue(server.readyBytes(p.id()) <= maxReady, "tick " + t + " readyBytes " + server.readyBytes(p.id()));
+        }
+        assertFalse(p.tiles().isEmpty(), "tiles still flow within the limit");
+
+        // A single tile bigger than maxReadyBytes is rejected rather than bypassing the limit as the first entry.
+        FakeBackend big = new FakeBackend();
+        big.tileBodyBytes = 40_000;
+        ZoomServer strict = new ZoomServer(big, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer q = new FakePlayer();
+        strict.tickHandles(List.of(q));
+        strict.handleAim(q, aimFrom(q, 1, 32, 64));
+        for (int t = 0; t < 20; t++) {
+            strict.tickHandles(List.of(q));
+            assertEquals(0L, strict.readyBytes(q.id()));
+        }
+        assertTrue(q.tiles().isEmpty());
+        server.close();
+        strict.close();
+    }
+
+    @Test void pruningTileRevisionsKeepsActiveUneditedTilesAtTheirRevision() {
+        FakeBackend backend = new FakeBackend();
+        ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 16, 64));
+        for (int t = 0; t < 20; t++) server.tickHandles(List.of(p));
+        long[] wanted = p.plans().get(p.plans().size() - 1).columns();
+        assertTrue(wanted.length > 0);
+        long[] before = new long[wanted.length];
+        for (int i = 0; i < wanted.length; i++) before[i] = server.tileRevision(wanted[i]);
+        int tilesSent = p.tiles().size();
+        int calls = backend.snapshotCalls.get();
+        long baseBefore = server.baseRevision();
+
+        server.pruneTileRevisions();
+
+        assertTrue(server.baseRevision() > baseBefore, "base still advances monotonically");
+        for (int i = 0; i < wanted.length; i++) {
+            assertEquals(before[i], server.tileRevision(wanted[i]), "active unedited tile keeps its revision");
+        }
+        for (int t = 0; t < 10; t++) server.tickHandles(List.of(p));
+        assertEquals(tilesSent, p.tiles().size(), "no thrash: nothing re-sent after a prune");
+        assertEquals(calls, backend.snapshotCalls.get(), "no thrash: nothing re-snapshotted after a prune");
+        // An unreferenced column takes the new base.
+        assertEquals(server.baseRevision(), server.tileRevision(CubeKey.column(77_777, 77_777)));
+        assertEquals(ZoomServer.MAX_TILE_REVISIONS + ZoomServer.MAX_TILES_PER_AIM, server.tileRevisionCeiling(),
+                "ceiling scales with sessions");
+        server.close();
+    }
+
+    // Council R2 S9 ------------------------------------------------------------------------------------------------
+
+    @Test void zoomRetryNeedsTheActivePlanSequenceAndAPreviouslySentColumnAndKeepsServerBackoff() {
+        FakeBackend backend = new FakeBackend();
+        ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+        server.handleAim(p, aimFrom(p, 1, 16, 64));
+        for (int t = 0; t < 3; t++) server.tickHandles(List.of(p));
+        CubePayloads.ZoomPlan plan = p.plans().get(p.plans().size() - 1);
+        long failing = plan.columns()[plan.columns().length - 1];
+        // Re-aim with one column failing on the server so it sits in server-side backoff (never sent).
+        backend.failColumns.add(failing);
+        server.noteEdit(CubeKey.columnX(failing), CubeKey.columnZ(failing));
+        for (int t = 0; t < 15; t++) server.tickHandles(List.of(p));
+        long sentCol = plan.columns()[0];
+
+        // Wrong plan sequence: ignored, even for a sent column.
+        int sentBefore = p.tiles().size();
+        server.handleRetry(p.id(), new CubePayloads.ZoomRetry(plan.sequence() + 1, new long[] {sentCol}));
+        for (int t = 0; t < 4; t++) server.tickHandles(List.of(p));
+        assertEquals(sentBefore, p.tiles().size(), "stale/foreign plan sequence ignored");
+
+        // A column in backoff (never sent): the retry can't shorten the server's transient-failure backoff.
+        backend.failColumns.clear();
+        int callsBefore = backend.snapshotCalls.get();
+        for (int t = 0; t < 12; t++) server.tickHandles(List.of(p)); // past the retry cooldown
+        server.handleRetry(p.id(), new CubePayloads.ZoomRetry(plan.sequence(), new long[] {failing}));
+        for (int t = 0; t < 10; t++) server.tickHandles(List.of(p));
+        assertEquals(callsBefore, backend.snapshotCalls.get(), "server backoff kept: no early re-snapshot");
+
+        // The active plan sequence and a sent column: honored.
+        for (int t = 0; t < 12; t++) server.tickHandles(List.of(p));
+        int before = p.tiles().size();
+        server.handleRetry(p.id(), new CubePayloads.ZoomRetry(plan.sequence(), new long[] {sentCol}));
+        for (int t = 0; t < 4; t++) server.tickHandles(List.of(p));
+        assertTrue(p.tiles().subList(before, p.tiles().size()).stream().anyMatch(t -> CubeKey.column(t.cx(), t.cz()) == sentCol));
         server.close();
     }
 }

@@ -110,8 +110,12 @@ class ZoomSourceTest {
             LevelChunkSection section = savedSections.get(key);
             return new LevelChunkSection(section.getStates().copy(), section.getBiomes());
         }
+        /** Generation fails at and above this cube Y (null: never). */
+        @Nullable Integer failAtY;
+
         @Override public LevelChunkSection generate(int x, int y, int z) {
             if (failure != null) throw failure;
+            if (failAtY != null && y >= failAtY) throw new IllegalStateException("no generation at " + y);
             generated++;
             return marked(GENERATED);
         }
@@ -145,8 +149,9 @@ class ZoomSourceTest {
         assertEquals(LIVE, marker(data, 4, 0, 0), "a loaded cube, unsaved edits and all");
         assertEquals(SAVED, marker(data, 4, 1, 0), "a saved one");
         assertEquals(GENERATED, marker(data, 4, -1, 0), "the rest generated");
-        // 3x3 columns of two cubes, less the two that were had.
-        assertEquals(16, world.generated);
+        // 3x3 columns of two cubes, less the two that were had, plus the 3x3 roof cubes at maxY + 1 for the anti-xray
+        // filter's top boundary (nothing live or saved there either, so they are generated too).
+        assertEquals(25, world.generated);
     }
 
     @Test void aSnapshotNeverTouchesTheWorldsCubes() throws Exception {
@@ -483,5 +488,106 @@ class ZoomSourceTest {
         assertTrue(task2.step(() -> true), "mid-copy revision change aborts immediately");
         var res2 = future2.get(5, TimeUnit.SECONDS);
         assertEquals(ZoomTileData.Status.FAILED, res2.data().status(), "torn mid-copy snapshot rejected cleanly");
+    }
+
+    // Round 2 ---------------------------------------------------------------------------------------------------------
+
+    private static LevelChunkSection stone() {
+        LevelChunkSection section = new LevelChunkSection(biomes);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            section.setBlockState(x, y, z, Blocks.STONE.defaultBlockState(), false);
+        }
+        return section;
+    }
+
+    @Test void aSavedHighCubeWhoseLoadedCopyIsNowAirDoesNotRaiseTheRange() throws Exception {
+        Fake world = new Fake();
+        world.save(0, 30, 0, marked(SAVED), false);
+        assertEquals(ZoomTileData.Status.TALL, tile(world, 12).status(), "the stale save alone would be TALL");
+        // The build was mined away: loaded, edited, and all air now. Its live contents win over the stale save.
+        Cube mined = new Cube(0, 30, 0, new LevelChunkSection(biomes));
+        mined.edited = true;
+        world.live.put(mined.key, mined);
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, data.status());
+        assertEquals(5, data.maxY());
+    }
+
+    @Test void aSavedHighBuildRaisesTheRangeLoadedOrNot() throws Exception {
+        Fake world = new Fake();
+        world.save(1, 8, 0, marked(SAVED), false);
+        assertEquals(8, tile(world, 12).maxY());
+        // Loaded again (edited is restored from the save) and still built: the live copy decides, and it still counts.
+        Cube loaded = new Cube(1, 8, 0, marked(LIVE));
+        loaded.edited = true;
+        world.live.put(loaded.key, loaded);
+        ZoomTileData data = tile(world, 12);
+        assertEquals(8, data.maxY());
+        assertEquals(LIVE, marker(data, 8, 1, 0), "served from the loaded copy");
+    }
+
+    /** Stone cubes 4 and 5 in the middle column, with a diamond ore at the top face of cube 5 under (8, 16, 8). */
+    private static Fake roofWorld() {
+        Fake world = new Fake();
+        LevelChunkSection upper = stone();
+        upper.setBlockState(8, 15, 8, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        world.live.put(CubeKey.pack(0, 4, 0), new Cube(0, 4, 0, stone()));
+        world.live.put(CubeKey.pack(0, 5, 0), new Cube(0, 5, 0, upper));
+        return world;
+    }
+
+    private static BlockState roofOre(ZoomTileData data) {
+        return data.states()[ZoomTileData.index(data.minY(), 5, 0, 0)].get(8, 15, 8);
+    }
+
+    @Test void theRoofAboveTheTileIsTheAuthoritativeCubeLiveSavedOrGenerated() throws Exception {
+        // Generated air above: genuinely open, so the ore shows.
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), roofOre(tile(roofWorld(), 12)));
+
+        // A solid saved (untouched, so not raising the range) cube above: the ore is sealed and hidden.
+        Fake saved = roofWorld();
+        saved.save(0, 6, 0, stone(), true);
+        ZoomTileData data = tile(saved, 12);
+        assertEquals(5, data.maxY(), "an untouched save never raises the range");
+        assertEquals(Blocks.STONE.defaultBlockState(), roofOre(data), "a saved solid roof occludes");
+
+        saved.corruptSaved.put(CubeKey.pack(0, 6, 0), new IllegalArgumentException("unreadable roof"));
+        assertEquals(Blocks.STONE.defaultBlockState(), roofOre(tile(saved, 12)), "generated air cannot replace an unreadable save");
+
+        // The cube above can't be had (generation fails there): unknown counts as occluding.
+        Fake unknown = roofWorld();
+        unknown.failAtY = 6;
+        ZoomTileData blind = tile(unknown, 12);
+        assertEquals(ZoomTileData.Status.READY, blind.status());
+        assertEquals(Blocks.STONE.defaultBlockState(), roofOre(blind), "an unknown roof occludes");
+
+        // Loaded and empty above: all air, so the ore shows (no generation needed).
+        Fake loadedAir = roofWorld();
+        loadedAir.failAtY = 6;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            loadedAir.live.put(CubeKey.pack(dx, 6, dz), new Cube(dx, 6, dz, new LevelChunkSection(biomes)));
+        }
+        assertEquals(Blocks.DIAMOND_ORE.defaultBlockState(), roofOre(tile(loadedAir, 12)), "loaded air above is open");
+    }
+
+    @Test void aRealTilesWirePaletteNeverCarriesAHiddenOreId() throws Exception {
+        Fake world = new Fake();
+        LevelChunkSection rock = stone();
+        rock.setBlockState(8, 8, 8, Blocks.DIAMOND_ORE.defaultBlockState(), false);
+        world.live.put(CubeKey.pack(0, 4, 0), new Cube(0, 4, 0, rock));
+        world.live.put(CubeKey.pack(0, 5, 0), new Cube(0, 5, 0, stone()));
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, data.status());
+        byte[] body = io.github.pirut.chunks3.zoom.ZoomWire.encodeTile(data, 1L).body();
+        int ore = net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(Blocks.DIAMOND_ORE.defaultBlockState());
+        int rockId = net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY.getId(Blocks.STONE.defaultBlockState());
+        List<java.util.Set<Integer>> sections = io.github.pirut.chunks3.net.WirePalettes.sections(body);
+        assertFalse(sections.isEmpty());
+        boolean sawRock = false;
+        for (int i = 0; i < sections.size(); i++) {
+            assertFalse(sections.get(i).contains(ore), "section " + i + " leaks the hidden ore's id on the wire");
+            sawRock |= sections.get(i).contains(rockId);
+        }
+        assertTrue(sawRock, "the parser does see the served stone");
     }
 }

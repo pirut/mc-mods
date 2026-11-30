@@ -324,4 +324,85 @@ class ZoomTileStoreTest {
         assertTrue(store.meshed(col, local5, 4, "live-rev5", 200, 6));
         assertEquals(1, store.active().size());
     }
+
+    @Test void aTransientFailedStatusDoesNotRefuseTheReadyRetryAtTheSameRevision() {
+        ZoomTileStore<String> store = store(1 << 20, 4, 12);
+        long col = CubeKey.column(3, 4);
+        store.wantServerDriven(new LongArrayList(new long[] {col}), 1);
+        assertEquals(0L, store.acceptServerTile(col, 7L, ZoomTileData.Status.FAILED, 0, -1, false, 1));
+        assertEquals(-1L, store.heldServerRevision(col), "FAILED retires nothing");
+        long local = store.acceptServerTile(col, 7L, ZoomTileData.Status.READY, 4, 4, false, 2);
+        assertTrue(local > 0, "the server's READY retry at the same revision is taken");
+        assertTrue(store.meshed(col, local, 4, "m", 10, 2));
+        assertEquals(7L, store.heldServerRevision(col));
+        // TALL, by contrast, is terminal for its revision.
+        assertEquals(0L, store.acceptServerTile(col, 8L, ZoomTileData.Status.TALL, 0, -1, false, 3));
+        assertEquals(0L, store.acceptServerTile(col, 8L, ZoomTileData.Status.READY, 4, 4, false, 4));
+        assertEquals(8L, store.heldServerRevision(col));
+    }
+
+    @Test void serverPushedTilesHonourTheInFlightCap() {
+        ZoomTileStore<String> store = store(1 << 20, 2, 12);
+        long a = CubeKey.column(1, 0), b = CubeKey.column(2, 0), c = CubeKey.column(3, 0);
+        store.wantServerDriven(new LongArrayList(new long[] {a, b, c}), 1);
+        long la = store.acceptServerTile(a, 1L, ZoomTileData.Status.READY, 4, 4, false, 1);
+        assertTrue(la > 0);
+        assertTrue(store.acceptServerTile(b, 1L, ZoomTileData.Status.READY, 4, 4, false, 1) > 0);
+        assertEquals(2, store.inFlight());
+        assertEquals(0L, store.acceptServerTile(c, 1L, ZoomTileData.Status.READY, 4, 4, false, 1), "cap reached");
+        assertEquals(2, store.inFlight());
+        // A newer revision for a tile already building replaces its own slot, never passing the cap.
+        assertTrue(store.acceptServerTile(a, 2L, ZoomTileData.Status.READY, 4, 4, false, 2) > 0);
+        assertEquals(2, store.inFlight());
+        // Once a build lands, the slot frees.
+        assertTrue(store.meshed(b, store.tile(b).building.revision, 4, "b", 10, 3));
+        assertEquals(1, store.inFlight());
+        assertTrue(store.acceptServerTile(c, 1L, ZoomTileData.Status.READY, 4, 4, false, 3) > 0);
+    }
+
+    @Test void aGpuCommitFailureIsReportedAsFailedAndKeepsTheLiveRevision() {
+        ZoomMemory memory = new ZoomMemory(1000);
+        ZoomTileStore<String> store = new ZoomTileStore<>(memory, freed::add, 4, 12, SECTION, MESH);
+        long col = CubeKey.column(5, 5);
+        store.wantServerDriven(new LongArrayList(new long[] {col}), 1);
+        long local1 = store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 5, false, 1);
+        assertEquals(ZoomTileStore.MeshOutcome.PARTIAL, store.meshedOutcome(col, local1, 4, "r1-4", 50, 0L, 1));
+        assertEquals(ZoomTileStore.MeshOutcome.COMPLETE, store.meshedOutcome(col, local1, 5, "r1-5", 50, 0L, 1));
+        long local2 = store.acceptServerTile(col, 2L, ZoomTileData.Status.READY, 4, 5, false, 2);
+        assertTrue(local2 > local1);
+        assertEquals(ZoomTileStore.MeshOutcome.FAILED, store.meshedOutcome(col, local2, 4, "huge", 1L << 30, 0L, 2));
+        assertTrue(freed.contains("huge"));
+        assertEquals(1, store.active().size(), "rev 1 keeps drawing");
+        assertEquals("r1-4", store.active().get(0).live.meshes.get(0));
+        assertEquals(0, store.inFlight());
+        assertEquals(1L, store.heldServerRevision(col), "rev 2 is not held, so a retry for it is not suppressed");
+        // A late cube for the cancelled build is merely stale, not another failure.
+        assertEquals(ZoomTileStore.MeshOutcome.STALE, store.meshedOutcome(col, local2, 5, "late", 10, 0L, 3));
+        assertTrue(freed.contains("late"));
+        // And the server's rev 2 is taken again.
+        assertTrue(store.acceptServerTile(col, 2L, ZoomTileData.Status.READY, 4, 5, false, 4) > 0);
+    }
+
+    @Test void anInvalidatedRevisionIsStillTakenWhenRemadeAtTheSameRevision() {
+        ZoomTileStore<String> store = store(1 << 20, 4, 12);
+        long col = CubeKey.column(6, 6);
+        store.wantServerDriven(new LongArrayList(new long[] {col}), 1);
+        long local1 = store.acceptServerTile(col, 3L, ZoomTileData.Status.READY, 4, 4, false, 1);
+        assertTrue(store.meshed(col, local1, 4, "r3", 10, 1));
+        store.retireServerTile(col, 4L, 2);
+        assertTrue(store.active().isEmpty());
+        assertEquals(0L, store.acceptServerTile(col, 3L, ZoomTileData.Status.READY, 4, 4, false, 3), "below the invalidated revision");
+        long local4 = store.acceptServerTile(col, 4L, ZoomTileData.Status.READY, 4, 4, false, 3);
+        assertTrue(local4 > 0, "READY at the invalidated revision is taken");
+        assertTrue(store.meshed(col, local4, 4, "r4", 10, 3));
+        assertEquals(1, store.active().size());
+    }
+
+    @Test void anImpossibleServerHeightIsRefused() {
+        ZoomTileStore<String> store = store(1 << 20, 4, 12);
+        long col = CubeKey.column(7, 7);
+        store.wantServerDriven(new LongArrayList(new long[] {col}), 1);
+        assertEquals(0L, store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, Integer.MIN_VALUE, Integer.MAX_VALUE, false, 1));
+        assertEquals(0, store.inFlight());
+    }
 }

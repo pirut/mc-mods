@@ -550,20 +550,202 @@ class ZoomPatchTest {
                 "stale generation Meshed rejected by publish");
         assertEquals(1, closes(staleLayer), "rejected stale-generation Built freed immediately");
 
-        // Receive fresh plan for capsRevision 2 and deliver a malformed/corrupt single-part tile -> schedules ZoomRetry!
-        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(2, 2, true, 200, 64, 550, 48, new long[] {col}));
+        // The caps change purged and fenced every earlier aim: a fresh aim goes out, and only its plan is taken.
+        assertEquals(aims.get(aims.size() - 1).sequence(), patch.lastClearSequence(), "the purge's clear is the fence");
+        patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
+        int planSequence = aims.get(aims.size() - 1).sequence();
+        assertTrue(aims.get(aims.size() - 1).active());
+        assertTrue(planSequence > patch.lastClearSequence());
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(planSequence, 2, true, 200, 64, 550, 48, new long[] {col}));
         // STATUS_FAILED on wire schedules rate-limited client retry for the active plan column.
         patch.receiveTile(io.github.pirut.chunks3.net.CubePayloads.ZoomTile.statusOnly(12, 34, 1L, io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_FAILED));
         for (int t = 0; t < 35; t++) {
             patch.tick(true, eye, look, 10.0F, 0.0F, 64.0);
         }
         assertFalse(retries.isEmpty(), "client self-heals dropped/failed active-plan tile via rate-limited ZoomRetry");
-        assertEquals(2, retries.get(0).planSequence());
+        assertEquals(planSequence, retries.get(0).planSequence());
         assertEquals(col, retries.get(0).columns()[0]);
 
         // Unzooming clears retries & pending assembler state cleanly.
         patch.tick(false, eye, look, 1.0F, 0.0F, 64.0);
         assertEquals(0, patch.assembler().pendingCount());
+        patch.close();
+    }
+
+    // Round 2: retry targets, plan fencing, decode slots -------------------------------------------------------------
+
+    private static final Vec3 EYE = new Vec3(0, 80, 0), LOOK = new Vec3(1, -0.05, 0).normalize();
+
+    /** A patch with zoom on, aimed, and holding a plan for {@code col}; returns the plan's sequence. */
+    private static int planned(ZoomPatch patch, List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims, long col) {
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(true, true, 64, 12, 1));
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        int seq = aims.get(aims.size() - 1).sequence();
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(seq, 1, true, 200, 64, 550, 48, new long[] {col}));
+        assertEquals(1, patch.store().wanted().size());
+        return seq;
+    }
+
+    private static ZoomPatch.CubeMeshes emptyMesh() { return new ZoomPatch.CubeMeshes(4, new CubeBuffer[0]); }
+
+    @Test void aFailedRevisionTwoReplacementOverALiveRevisionOneStillRetriesRevisionTwo() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, retries::add);
+        long col = CubeKey.column(3, 9);
+        int seq = planned(patch, aims, col);
+        ZoomTileStore<ZoomPatch.CubeMeshes> store = patch.store();
+        long local1 = store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 4, false, 0);
+        assertTrue(store.meshed(col, local1, 4, emptyMesh(), 100, 0));
+        long local2 = store.acceptServerTile(col, 2L, ZoomTileData.Status.READY, 4, 4, false, 0);
+        assertTrue(local2 > local1);
+        assertFalse(patch.installMesh(new ZoomPatch.Meshed(col, local2, 4, null, false, 0L), emptyMesh(), 1L << 40, 2L),
+                "the GPU commit cannot fit");
+        assertEquals(1, store.active().size(), "rev 1 keeps drawing");
+        assertEquals(2L, patch.retryTarget(col));
+        assertTrue(patch.retryScheduled(col));
+        for (int t = 0; t < 35; t++) patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertFalse(retries.isEmpty(), "an older live revision on screen is not success");
+        assertEquals(seq, retries.get(0).planSequence());
+        assertArrayEquals(new long[] {col}, retries.get(0).columns());
+        patch.close();
+    }
+
+    @Test void aRetryIsMootOnceTheTileHoldsTheTargetRevision() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, retries::add);
+        long col = CubeKey.column(4, 9);
+        planned(patch, aims, col);
+        ZoomTileStore<ZoomPatch.CubeMeshes> store = patch.store();
+        long local1 = store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 4, false, 0);
+        assertFalse(patch.installMesh(new ZoomPatch.Meshed(col, local1, 4, null, false, 0L), emptyMesh(), 1L << 40, 1L));
+        assertTrue(patch.retryScheduled(col));
+        // The server's own retry lands rev 1 before the client's backoff is due.
+        long again = store.acceptServerTile(col, 1L, ZoomTileData.Status.READY, 4, 4, false, 1);
+        assertTrue(store.meshed(col, again, 4, emptyMesh(), 100, 1));
+        for (int t = 0; t < 35; t++) patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertTrue(retries.isEmpty(), "held at the target revision: no retry");
+        assertFalse(patch.retryScheduled(col));
+        patch.close();
+    }
+
+    @Test void anAssemblerDropOfAWantedPartialSchedulesARetryForItsRevision() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, retries::add);
+        long col = CubeKey.column(5, 9);
+        planned(patch, aims, col);
+        patch.receiveTile(new io.github.pirut.chunks3.net.CubePayloads.ZoomTile(5, 9, 6L,
+                io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_READY, 0, 2, new byte[64]));
+        assertEquals(1, patch.assembler().pendingCount());
+        assertFalse(patch.retryScheduled(col));
+        patch.assembler().prune(null, System.nanoTime() + 2 * io.github.pirut.chunks3.zoom.ZoomTileAssembler.TIMEOUT_NANOS);
+        assertEquals(0, patch.assembler().pendingCount());
+        assertTrue(patch.retryScheduled(col), "a lost frame no longer waits for a whole new aim");
+        assertEquals(6L, patch.retryTarget(col));
+        for (int t = 0; t < 160; t++) patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertTrue(retries.size() >= 2, "an ignored early retry does not strand the tile");
+        patch.close();
+    }
+
+    @Test void aFailedStatusThenReadyAtTheSameRevisionEndsTheRetryLoop() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomRetry> retries = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, retries::add);
+        long col = CubeKey.column(6, 9);
+        planned(patch, aims, col);
+        patch.receiveTile(io.github.pirut.chunks3.net.CubePayloads.ZoomTile.statusOnly(6, 9, 3L,
+                io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_FAILED));
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertTrue(patch.retryScheduled(col));
+        // The server re-makes rev 3 and sends READY at the same revision: taken, not refused as already retired.
+        long local = patch.store().acceptServerTile(col, 3L, ZoomTileData.Status.READY, 4, 4, false, 2);
+        assertTrue(local > 0);
+        assertTrue(patch.store().meshed(col, local, 4, emptyMesh(), 100, 2));
+        for (int t = 0; t < 60; t++) patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertTrue(retries.isEmpty(), "no ZoomRetry loop once rev 3 is held");
+        assertFalse(patch.retryScheduled(col));
+        patch.close();
+    }
+
+    @Test void aPlanForAnAimWithdrawnByAGateBlinkIsRefused() {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, r -> {});
+        long col = CubeKey.column(7, 9);
+        patch.receiveCaps(new io.github.pirut.chunks3.net.CubePayloads.ZoomCaps(true, true, 64, 12, 1));
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        int stale = aims.get(0).sequence();
+        patch.drawsThisFrame("blink");
+        patch.drawsThisFrame(null);
+        assertTrue(patch.lastClearSequence() >= stale);
+        // The server's late answer to the withdrawn aim arrives: it must not repopulate the wanted set.
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(stale, 1, true, 200, 64, 550, 48, new long[] {col}));
+        assertTrue(patch.store().wanted().isEmpty(), "stale plan refused");
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        int fresh = aims.get(aims.size() - 1).sequence();
+        assertTrue(aims.get(aims.size() - 1).active());
+        assertTrue(fresh > patch.lastClearSequence());
+        patch.receivePlan(new io.github.pirut.chunks3.net.CubePayloads.ZoomPlan(fresh, 1, true, 200, 64, 550, 48, new long[] {col}));
+        assertEquals(1, patch.store().wanted().size(), "the new aim's plan is taken");
+        // Unzooming fences again.
+        patch.tick(false, EYE, LOOK, 1.0F, 0.0F, 64.0);
+        assertTrue(patch.lastClearSequence() >= fresh);
+        patch.close();
+    }
+
+    private static void awaitQueued(ZoomPatch patch, int n) throws InterruptedException {
+        long deadline = System.nanoTime() + 10_000_000_000L;
+        while (patch.queuedSourced() < n) {
+            assertTrue(System.nanoTime() < deadline, "decode never finished");
+            Thread.sleep(2);
+        }
+    }
+
+    @Test void aFinishedDecodeHoldsItsSlotUntilConsumedOrDiscarded() throws InterruptedException {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, r -> {});
+        long col = CubeKey.column(8, 9);
+        planned(patch, aims, col);
+        ZoomTileData failed = ZoomTileData.empty(8, 9, 0, -1, ZoomTileData.Status.FAILED, 0L);
+        byte ready = io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_READY;
+
+        patch.decodeAsync(col, 1L, ready, patch.generation(), System.nanoTime(), () -> failed);
+        awaitQueued(patch, 1);
+        assertEquals(1, patch.pendingDecodes(), "the worker is done, but the result is not yet consumed");
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertEquals(0, patch.pendingDecodes(), "consumed by the tick");
+        assertEquals(0, patch.queuedSourced());
+
+        // Unzoom discards a finished decode and releases its slot.
+        patch.decodeAsync(col, 2L, ready, patch.generation(), System.nanoTime(), () -> failed);
+        awaitQueued(patch, 1);
+        assertEquals(1, patch.pendingDecodes());
+        patch.tick(false, EYE, LOOK, 1.0F, 0.0F, 64.0);
+        assertEquals(0, patch.pendingDecodes(), "discarded on unzoom");
+
+        // A purge (gate off) does too.
+        planned(patch, aims, col);
+        patch.decodeAsync(col, 3L, ready, patch.generation(), System.nanoTime(), () -> failed);
+        awaitQueued(patch, 1);
+        patch.drawsThisFrame("gate");
+        assertEquals(0, patch.pendingDecodes(), "discarded on purge");
+        patch.close();
+    }
+
+    @Test void aDecodeThatThrowsStillReleasesItsSlotAndSchedulesARetry() throws InterruptedException {
+        List<io.github.pirut.chunks3.net.CubePayloads.ZoomAim> aims = new ArrayList<>();
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20), aims::add, r -> {});
+        long col = CubeKey.column(9, 9);
+        planned(patch, aims, col);
+        patch.decodeAsync(col, 4L, io.github.pirut.chunks3.net.CubePayloads.ZoomTile.STATUS_READY, patch.generation(),
+                System.nanoTime(), () -> { throw new IllegalStateException("corrupt"); });
+        awaitQueued(patch, 1);
+        assertEquals(1, patch.pendingDecodes());
+        patch.tick(true, EYE, LOOK, 10.0F, 0.0F, 64.0);
+        assertEquals(0, patch.pendingDecodes());
+        assertTrue(patch.retryScheduled(col));
+        assertEquals(4L, patch.retryTarget(col));
         patch.close();
     }
 }

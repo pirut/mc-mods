@@ -334,7 +334,10 @@ public final class CubePayloads {
         public static final byte STATUS_FAILED = 3;
         public static final int MAX_HEIGHT = 32;
         public static final int MAX_COORD = 2_000_000;
-        public static final int MAX_PARTS = 128;
+        /** Absolute cube-Y bound well within CubeKey's 20-bit signed Y and block-Y shift (Integer.MAX_VALUE >> 4). */
+        public static final int MAX_CUBE_Y = 500_000;
+        /** Matches MAX_TILE_WIRE_BYTES (2 MiB) at the minimum 2 KiB frame cap (~1976 payload bytes/frame => <= 1062 parts). */
+        public static final int MAX_PARTS = 1100;
         public static final int MAX_PART_BYTES = 48 * 1024;
         public static final int MAX_TILE_WIRE_BYTES = 2 * 1024 * 1024;
         public static final int FRAME_OVERHEAD = 36;
@@ -353,7 +356,7 @@ public final class CubePayloads {
             }
         }, buf -> {
             int cx = buf.readVarInt(), cz = buf.readVarInt();
-            if (Math.abs(cx) > MAX_COORD || Math.abs(cz) > MAX_COORD) {
+            if (cx < -MAX_COORD || cx > MAX_COORD || cz < -MAX_COORD || cz > MAX_COORD) {
                 throw new IllegalArgumentException("ZoomTile coords out of bounds: " + cx + "," + cz);
             }
             long revision = buf.readVarLong();

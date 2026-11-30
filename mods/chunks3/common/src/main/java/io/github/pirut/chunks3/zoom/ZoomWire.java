@@ -55,6 +55,9 @@ public final class ZoomWire {
 
     /** Serializes a READY {@link ZoomTileData}'s body (heights, sections, reduced halos, 3x3 tops, hidden count). */
     public static byte[] encodeBody(ZoomTileData data) {
+        if (data.minY() < -CubePayloads.ZoomTile.MAX_CUBE_Y || data.maxY() > CubePayloads.ZoomTile.MAX_CUBE_Y) {
+            throw new IllegalArgumentException("ZoomTile Y out of bounds: " + data.minY() + ".." + data.maxY());
+        }
         long heightLong = (long) data.maxY() - (long) data.minY() + 1L;
         if (data.maxY() < data.minY() || heightLong < 1L || heightLong > CubePayloads.ZoomTile.MAX_HEIGHT) {
             throw new IllegalArgumentException("ZoomTile height out of bounds: " + data.minY() + ".." + data.maxY());
@@ -114,17 +117,14 @@ public final class ZoomWire {
         if (status != CubePayloads.ZoomTile.STATUS_READY) {
             return List.of(CubePayloads.ZoomTile.statusOnly(cx, cz, revision, status));
         }
-        int overhead = CubePayloads.ZoomTile.FRAME_OVERHEAD + 32;
+        // Worst-case exact header overhead: FRAME_OVERHEAD(36) + cx(5) + cz(5) + rev(10) + status(1) + idx(5) + count(5) + len(5) = 72.
+        int overhead = CubePayloads.ZoomTile.FRAME_OVERHEAD + 36;
         int maxPayload = Math.clamp(maxFrameWireBytes - overhead, 256, CubePayloads.ZoomTile.MAX_PART_BYTES);
         int total = body.length;
         int partCount = Math.max(1, (total + maxPayload - 1) / maxPayload);
         if (partCount > CubePayloads.ZoomTile.MAX_PARTS) {
-            // Raise payload chunk size within MAX_PART_BYTES if needed to respect MAX_PARTS.
-            maxPayload = Math.min(CubePayloads.ZoomTile.MAX_PART_BYTES, (total + CubePayloads.ZoomTile.MAX_PARTS - 1) / CubePayloads.ZoomTile.MAX_PARTS);
-            partCount = Math.max(1, (total + maxPayload - 1) / maxPayload);
-            if (partCount > CubePayloads.ZoomTile.MAX_PARTS) {
-                throw new IllegalArgumentException("ZoomTile exceeds max frame count: " + partCount);
-            }
+            // Never raise maxPayload above maxFrameWireBytes - overhead, or frames would exceed the active send cap.
+            throw new IllegalArgumentException("ZoomTile exceeds max frame count: " + partCount + " > " + CubePayloads.ZoomTile.MAX_PARTS);
         }
         List<CubePayloads.ZoomTile> frames = new ArrayList<>(partCount);
         for (int i = 0; i < partCount; i++) {
@@ -140,7 +140,8 @@ public final class ZoomWire {
     @SuppressWarnings("unchecked")
     public static ZoomTileData decodeBody(int cx, int cz, byte[] body, Registry<Biome> biomes) {
         long start = System.nanoTime();
-        if (Math.abs(cx) > CubePayloads.ZoomTile.MAX_COORD || Math.abs(cz) > CubePayloads.ZoomTile.MAX_COORD) {
+        if (cx < -CubePayloads.ZoomTile.MAX_COORD || cx > CubePayloads.ZoomTile.MAX_COORD
+                || cz < -CubePayloads.ZoomTile.MAX_COORD || cz > CubePayloads.ZoomTile.MAX_COORD) {
             throw new IllegalArgumentException("ZoomTile coords out of bounds: " + cx + "," + cz);
         }
         if (body == null || body.length == 0 || body.length > CubePayloads.ZoomTile.MAX_TILE_WIRE_BYTES) {
@@ -151,6 +152,9 @@ public final class ZoomWire {
             FriendlyByteBuf buf = new FriendlyByteBuf(raw);
             int minY = buf.readVarInt();
             int maxY = buf.readVarInt();
+            if (minY < -CubePayloads.ZoomTile.MAX_CUBE_Y || maxY > CubePayloads.ZoomTile.MAX_CUBE_Y) {
+                throw new IllegalArgumentException("ZoomTile Y out of bounds: " + minY + ".." + maxY);
+            }
             long heightLong = (long) maxY - (long) minY + 1L;
             if (maxY < minY || heightLong < 1L || heightLong > CubePayloads.ZoomTile.MAX_HEIGHT) {
                 throw new IllegalArgumentException("ZoomTile height out of bounds: " + minY + ".." + maxY);

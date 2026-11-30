@@ -607,7 +607,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
                 this::admitting).start(nearThreads, syncWorkers);
         try {
-            if (server.getServer().isSameThread()) ServerTasks.await(server.getServer(), this::pollChunkSources, batch::isOver, () -> !admitting());
+            if (server.getServer().isSameThread()) awaitServerTasks(batch::isOver);
             else batch.await();
         } finally {
             // Over, or the wait ended (for the stop, or a task run during it threw): nothing more is attempted.
@@ -746,7 +746,7 @@ public final class ServerCubeWorld extends CubeWorld {
         if (waits.isEmpty()) return true;
         CompletableFuture<Void> all = CompletableFuture.allOf(waits.toArray(new CompletableFuture<?>[0]));
         // Stops waiting when the server is asked to stop, so a generator that never answers can't keep it from stopping.
-        ServerTasks.await(server.getServer(), this::pollChunkSources, all::isDone, () -> !admitting());
+        awaitServerTasks(all::isDone);
         for (int i = 0; i < waits.size(); i++) {
             long key = waited.getLong(i);
             if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
@@ -799,21 +799,20 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /** Per-tick time budget for generator tasks posted to the server thread; shutdown drains without limit. */
     private static final long SERVER_TASKS_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
-    private long serverTasksBudgetTick = -1L;
-    private long serverTasksSpentNanos = 0L;
     /** Live edited cube keys grouped by column, so zoom snapshots scan unsaved high builds with saved parity. */
     private final Long2ObjectOpenHashMap<LongOpenHashSet> liveEditedByColumn = new Long2ObjectOpenHashMap<>();
 
+    /**
+     * Server thread. Every synchronous wait goes through here: generator tasks drain without the per-tick budget for
+     * as long as the wait lasts (the tick can't advance while it blocks), along with every level's chunk source.
+     */
+    private void awaitServerTasks(java.util.function.BooleanSupplier done) {
+        serverTasks.awaitDraining(server.getServer(), this::pollChunkSources, done, () -> !admitting());
+    }
+
     private void runServerTasks() {
         if (!server.getServer().isSameThread()) return;
-        boolean freshTick = ticks != serverTasksBudgetTick;
-        if (freshTick) {
-            serverTasksBudgetTick = ticks;
-            serverTasksSpentNanos = 0L;
-        }
-        long remaining = SERVER_TASKS_BUDGET_NANOS - serverTasksSpentNanos;
-        long spent = serverTasks.drainWithBudget(remaining, System::nanoTime, freshTick);
-        if (spent >= 0L) serverTasksSpentNanos += spent;
+        serverTasks.runBudgeted(ticks, SERVER_TASKS_BUDGET_NANOS, System::nanoTime);
     }
 
     private void trackLiveEdited(Cube cube) {
@@ -877,6 +876,8 @@ public final class ServerCubeWorld extends CubeWorld {
     public void stopping() {
         if (stopping) return;
         stopping = true;
+        // Zoom goes first: its jobs and sessions are cancelled before server tasks seal and the generator stops.
+        zoom.close();
         // Chunky workers waiting for the server thread's turn would otherwise sit out their wait (up to 30 s) as it stops.
         pregenerateWaits.stop();
         // Parked cubes are let go, and their data arriving later wakes nothing.
@@ -2348,6 +2349,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     public void close() {
         if (closed) return;
+        // stopping() closes zoom first, before generator.serverStopping(), storage shutdown and generator.detach().
         stopping();
         // An interrupt on this thread must not cut the last save short: hold it, close everything, hand it back.
         boolean interrupted = Thread.interrupted();
@@ -2364,7 +2366,6 @@ public final class ServerCubeWorld extends CubeWorld {
                 catch (InterruptedException interrupt) { interrupted = true; }
             }
             topPrimer.cancelAll();
-            zoom.close();
             tickets.close();
             resident.clear();
             for (Cube cube : cubes.values()) store(cube, true);

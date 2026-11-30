@@ -11,7 +11,8 @@ here changes how a world made with 0.1.0-beta.3 is saved, and client and server 
   clients. Clients send only their aim after receiving server caps; the server validates aim, marches the terrain ray
   off-thread (with clamped curvature), reads live cubes -> `CubeStorage` -> read-only generation without adoption,
   applies anti-xray filtering and reduced opacity/light-only outside-range halos, sends zero block-entity NBT, refreshes
-  tiles on live edits, and enforces per-world/per-player in-flight limits, retarget churn quotas, and fair round-robin
+  tiles on live edits, uses the optional `ZoomRetry` (`zoom_retry`) channel to recover dropped or evicted tiles within
+  the active server plan, and enforces per-world/per-player in-flight limits, retarget churn quotas, and fair round-robin
   bandwidth caps (`48 KiB/tick/player` and a world-wide cap). Configurable via `zoomCubes` / `zoomPatchRadius` on
   clients and `chunks3-server.properties` on servers.
 - **Arriving somewhere.** `CubicEvents.arriveWhenReady` lands a player once the cubes about the spot are in and the

@@ -81,32 +81,7 @@ class ZoomProtocolTest {
 
     /** Parses the raw wire block-state palette IDs written by {@link net.minecraft.world.level.chunk.LevelChunkSection#write}. */
     private static Set<Integer> readRawSectionPaletteIds(byte[] sectionBytes) {
-        Set<Integer> ids = new HashSet<>();
-        if (sectionBytes.length == 0) return ids;
-        ByteBuf raw = Unpooled.wrappedBuffer(sectionBytes);
-        try {
-            FriendlyByteBuf f = new FriendlyByteBuf(raw);
-            f.readShort(); // nonEmptyBlockCount
-            int bits = f.readByte() & 0xFF;
-            if (bits == 0) {
-                ids.add(f.readVarInt());
-            } else if (bits <= 8) {
-                int paletteLen = f.readVarInt();
-                for (int i = 0; i < paletteLen; i++) ids.add(f.readVarInt());
-            } else {
-                long[] data = f.readLongArray();
-                int perLong = 64 / bits;
-                long mask = (1L << bits) - 1L;
-                for (int i = 0; i < 4096; i++) {
-                    int li = i / perLong;
-                    int shift = (i % perLong) * bits;
-                    ids.add((int) ((data[li] >>> shift) & mask));
-                }
-            }
-            return ids;
-        } finally {
-            raw.release();
-        }
+        return WirePalettes.section(sectionBytes);
     }
 
     @Test void farScaleAndProtocolVersionRemainByteIdentical() {
@@ -441,5 +416,129 @@ class ZoomProtocolTest {
         badParts.writeVarInt(3);
         badParts.writeByteArray(new byte[] {1});
         assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(badParts));
+    }
+
+    // Council R2 B5: signed coordinate checks and absolute Y bounds before any section is decoded --------------
+
+    private static byte[] bodyWithY(int minY, int maxY) {
+        RegistryFriendlyByteBuf b = buf();
+        b.writeVarInt(minY);
+        b.writeVarInt(maxY);
+        b.writeVarInt(0);
+        byte[] out = new byte[b.readableBytes()];
+        b.readBytes(out);
+        return out;
+    }
+
+    private static RegistryFriendlyByteBuf tileFrame(int cx, int cz) {
+        RegistryFriendlyByteBuf b = buf();
+        b.writeVarInt(cx);
+        b.writeVarInt(cz);
+        b.writeVarLong(1L);
+        b.writeByte(CubePayloads.ZoomTile.STATUS_READY);
+        b.writeVarInt(0);
+        b.writeVarInt(1);
+        b.writeByteArray(new byte[] {1});
+        return b;
+    }
+
+    @Test void integerMinValueCoordinatesAreRejectedBySignedChecks() {
+        // Math.abs(Integer.MIN_VALUE) is negative and used to slip past "> MAX_COORD".
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(tileFrame(Integer.MIN_VALUE, 0)));
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(tileFrame(0, Integer.MIN_VALUE)));
+        assertThrows(IllegalArgumentException.class, () -> CubePayloads.ZoomTile.CODEC.decode(tileFrame(CubePayloads.ZoomTile.MAX_COORD + 1, 0)));
+        assertEquals(-CubePayloads.ZoomTile.MAX_COORD, CubePayloads.ZoomTile.CODEC.decode(tileFrame(-CubePayloads.ZoomTile.MAX_COORD, 0)).cx());
+        byte[] body = bodyWithY(4, 4);
+        assertThrows(IllegalArgumentException.class, () -> ZoomWire.decodeBody(Integer.MIN_VALUE, 0, body, biomes));
+        assertThrows(IllegalArgumentException.class, () -> ZoomWire.decodeBody(0, Integer.MIN_VALUE, body, biomes));
+    }
+
+    @Test void outOfRangeAbsoluteTileYIsRejectedBeforeDecodingSections() {
+        int max = CubePayloads.ZoomTile.MAX_CUBE_Y;
+        assertTrue(max <= CubeKeyLimits.MAX_CUBE_Y && ((long) max << 4) + 15 < Integer.MAX_VALUE, "block-Y shift never overflows");
+        // A 2-cube-high range at the very top of int would pass the height check and wrap an inclusive Y loop forever.
+        for (int[] range : new int[][] {
+                {Integer.MAX_VALUE - 1, Integer.MAX_VALUE}, {Integer.MAX_VALUE, Integer.MAX_VALUE},
+                {Integer.MIN_VALUE, Integer.MIN_VALUE + 1}, {max, max + 1}, {-max - 1, -max}}) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                    () -> ZoomWire.decodeBody(0, 0, bodyWithY(range[0], range[1]), biomes), "range " + range[0] + ".." + range[1]);
+            assertTrue(e.getMessage().contains("Y out of bounds"), e.getMessage());
+        }
+        ZoomTileData huge = ZoomTileData.empty(0, 0, Integer.MAX_VALUE - 1, Integer.MAX_VALUE, ZoomTileData.Status.READY, 0L);
+        assertThrows(IllegalArgumentException.class, () -> ZoomWire.encodeBody(huge));
+    }
+
+    /** CubeKey packs Y in 20 signed bits. */
+    private static final class CubeKeyLimits {
+        static final int MAX_CUBE_Y = (1 << 19) - 1;
+    }
+
+    // Council R2 B2: framing agrees with MAX_PARTS at the legal minimum frame cap, and never raises the part size ------
+
+    @Test void maxTileBodyFramesWithinMaxPartsAtTheMinimumTwoKibFrameCap() {
+        int minFrame = 2 * 1024; // the legal minimum 4 KiB player cap, halved under nearWaiting
+        byte[] maxBody = new byte[CubePayloads.ZoomTile.MAX_TILE_WIRE_BYTES];
+        List<CubePayloads.ZoomTile> frames = ZoomWire.frame(-1_999_999, 1_999_999, Long.MAX_VALUE, CubePayloads.ZoomTile.STATUS_READY, maxBody, minFrame);
+        assertTrue(frames.size() <= CubePayloads.ZoomTile.MAX_PARTS, "frames=" + frames.size());
+        int total = 0;
+        for (CubePayloads.ZoomTile f : frames) {
+            assertTrue(f.wireSize() <= minFrame, "frame " + f.partIndex() + " wireSize " + f.wireSize() + " > " + minFrame);
+            RegistryFriendlyByteBuf wire = buf();
+            CubePayloads.ZoomTile.CODEC.encode(wire, f);
+            assertEquals(f.data().length, CubePayloads.ZoomTile.CODEC.decode(wire).data().length, "decodes under MAX_PARTS");
+            wire.release();
+            total += f.data().length;
+        }
+        assertEquals(maxBody.length, total);
+        // A body that needs more than MAX_PARTS frames at this cap is refused, never framed with oversized parts.
+        assertThrows(IllegalArgumentException.class,
+                () -> ZoomWire.frame(0, 0, 1L, CubePayloads.ZoomTile.STATUS_READY, new byte[CubePayloads.ZoomTile.MAX_TILE_WIRE_BYTES], 1024));
+    }
+
+    // Council R2 B3a: an expired partial is never evicted underneath its own frame (byte counter leak) ----------
+
+    @Test void expiredPartialUnderPressureNeverLeaksBufferedBytesAndReportsDrops() {
+        List<long[]> drops = new ArrayList<>();
+        ZoomTileAssembler asm = new ZoomTileAssembler((col, rev) -> drops.add(new long[] {col, rev}));
+        int part = CubePayloads.ZoomTile.MAX_PART_BYTES;
+        long a = CubeKey.column(1, 1), b = CubeKey.column(2, 2);
+        assertNull(asm.accept(new CubePayloads.ZoomTile(1, 1, 7L, CubePayloads.ZoomTile.STATUS_READY, 0, 2, new byte[part]), 0L));
+        // Fill the aggregate buffer with several legal, incomplete tiles. No single tile can hold 8 MiB.
+        int partsPerColumn = CubePayloads.ZoomTile.MAX_TILE_WIRE_BYTES / part;
+        long remaining = ZoomTileAssembler.MAX_TOTAL_BYTES - part;
+        for (int i = 0; remaining > 0; i++) {
+            int length = (int) Math.min(remaining, part);
+            int cx = 2 + i / partsPerColumn;
+            assertNull(asm.accept(new CubePayloads.ZoomTile(cx, 2, 3L, CubePayloads.ZoomTile.STATUS_READY,
+                    i % partsPerColumn, partsPerColumn + 1, new byte[length]), 0L));
+            remaining -= length;
+        }
+        assertEquals(ZoomTileAssembler.MAX_TOTAL_BYTES, asm.bufferedBytes());
+        // Long after the timeout, A's last part arrives while the buffer is under pressure.
+        long later = ZoomTileAssembler.TIMEOUT_NANOS + 1L;
+        assertNull(asm.accept(new CubePayloads.ZoomTile(1, 1, 7L, CubePayloads.ZoomTile.STATUS_READY, 1, 2, new byte[part]), later),
+                "A's stale part 0 expired, so its part 1 starts a fresh partial instead of completing a detached one");
+        assertEquals(1, asm.pendingCount());
+        assertEquals(part, asm.bufferedBytes(), "only A's fresh part is buffered: zero leaked bytes");
+        assertTrue(drops.stream().anyMatch(d -> d[0] == a && d[1] == 7L), "expired A reported for retry");
+        assertTrue(drops.stream().anyMatch(d -> d[0] == b && d[1] == 3L), "expired B evicted and reported for retry");
+        asm.remove(a);
+        assertEquals(0L, asm.bufferedBytes(), "counter returns exactly to zero");
+        assertEquals(0, asm.pendingCount());
+    }
+
+    @Test void capacityEvictionNeverEvictsTheIncomingColumnAndReportsVictims() {
+        List<Long> dropped = new ArrayList<>();
+        ZoomTileAssembler asm = new ZoomTileAssembler((col, rev) -> dropped.add(col));
+        for (int i = 0; i < ZoomTileAssembler.MAX_PENDING; i++) {
+            assertNull(asm.accept(new CubePayloads.ZoomTile(i, 0, 1L, CubePayloads.ZoomTile.STATUS_READY, 0, 2, new byte[64]), i));
+        }
+        // Column 0 is oldest, but touching it again moves it to the back of the LRU.
+        assertNull(asm.accept(new CubePayloads.ZoomTile(0, 0, 1L, CubePayloads.ZoomTile.STATUS_READY, 0, 3, new byte[64]), 100L));
+        assertTrue(dropped.isEmpty(), "a newer framing of the same column replaces it without a drop");
+        assertNull(asm.accept(new CubePayloads.ZoomTile(999, 0, 1L, CubePayloads.ZoomTile.STATUS_READY, 0, 2, new byte[64]), 101L));
+        assertEquals(List.of(CubeKey.column(1, 0)), dropped, "the least recently used OTHER column is evicted and reported");
+        assertEquals(ZoomTileAssembler.MAX_PENDING, asm.pendingCount());
+        assertEquals(64L * ZoomTileAssembler.MAX_PENDING, asm.bufferedBytes());
     }
 }

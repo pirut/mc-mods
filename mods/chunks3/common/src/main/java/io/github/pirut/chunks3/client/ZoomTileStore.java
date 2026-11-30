@@ -211,11 +211,31 @@ final class ZoomTileStore<M> {
     }
 
     boolean meshed(long column, long revision, int cubeY, M mesh, long bytes, long queuedBytes, long now) {
+        return meshedOutcome(column, revision, cubeY, mesh, bytes, queuedBytes, now) == MeshOutcome.COMPLETE;
+    }
+
+    /** What became of one cube's mesh handed to {@link #meshedOutcome}. */
+    enum MeshOutcome {
+        /** Kept; the tile's build still waits on other cubes. */
+        PARTIAL,
+        /** Kept, and it was the last: the tile draws. */
+        COMPLETE,
+        /** Freed: its ask no longer stands (superseded, cancelled, or a duplicate). Nothing to retry. */
+        STALE,
+        /** Freed, and the build cancelled: its GPU bytes could not be committed within the budget. Worth a retry. */
+        FAILED
+    }
+
+    /**
+     * One cube's mesh is in. Distinguishes a build still waiting on cubes from one that failed to commit its GPU memory
+     * (the build is cancelled, earlier live version kept, and the caller should schedule a retry if still wanted).
+     */
+    MeshOutcome meshedOutcome(long column, long revision, int cubeY, M mesh, long bytes, long queuedBytes, long now) {
         Tile<M> tile = tiles.get(column);
         if (!accepts(tile, revision, cubeY)) {
             if (queuedBytes > 0) memory.releaseQueued(queuedBytes);
             freer.free(mesh);
-            return false;
+            return MeshOutcome.STALE;
         }
         Build<M> build = tile.building;
         long reserve = cubeReserve(build);
@@ -226,13 +246,13 @@ final class ZoomTileStore<M> {
                 if (queuedBytes > 0) memory.releaseQueued(queuedBytes);
                 freer.free(mesh);
                 fail(column, revision, now);
-                return false;
+                return MeshOutcome.FAILED;
             }
         }
         build.reserved -= reserve;
         build.meshes.set(cubeY - build.minY, mesh);
         build.bytes += bytes;
-        if (--build.left > 0) return false;
+        if (--build.left > 0) return MeshOutcome.PARTIAL;
         if (build.reserved > 0) {
             memory.release(build.reserved);
             build.reserved = 0;
@@ -243,7 +263,23 @@ final class ZoomTileStore<M> {
         tile.building = null;
         tile.stale = false;
         inFlight--;
-        return true;
+        return MeshOutcome.COMPLETE;
+    }
+
+    /** The server revision a tile already holds: drawn, being made, or retired as TALL; -1 when none. */
+    long heldServerRevision(long column) {
+        Tile<M> tile = tiles.get(column);
+        if (tile == null) return -1L;
+        long held = tile.retiredServerRevision > 0 ? tile.retiredServerRevision : -1L;
+        if (tile.live != null) held = Math.max(held, tile.live.serverRevision);
+        if (tile.building != null) held = Math.max(held, tile.building.serverRevision);
+        return held;
+    }
+
+    /** The server revision of a tile's build in flight, or -1. */
+    long buildingServerRevision(long column, long revision) {
+        Tile<M> tile = tiles.get(column);
+        return tile != null && tile.building != null && tile.building.revision == revision ? tile.building.serverRevision : -1L;
     }
 
     private boolean accepts(@Nullable Tile<M> tile, long revision, int cubeY) {
@@ -315,21 +351,27 @@ final class ZoomTileStore<M> {
         if (tile == null || !tile.wanted) return 0L;
         if (status != ZoomTileData.Status.READY || maxY < minY) {
             cancel(tile);
-            // Retire any live mesh and mask immediately when the tile becomes TALL or INVALIDATED so far LOD resumes.
+            // Retire any live mesh and mask immediately when the tile becomes TALL or FAILED so far LOD resumes.
             if (tile.live != null && (status == ZoomTileData.Status.TALL || status == ZoomTileData.Status.FAILED)) {
                 free(tile.live);
                 tile.live = null;
             }
             tile.outcome = status;
-            tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision);
+            // Only terminal TALL retires the revision. A transient FAILED must not: the server retries and sends READY
+            // at the same revision, which would otherwise be refused forever (and loop ZoomRetry).
+            if (status == ZoomTileData.Status.TALL) tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision);
             tile.retryAt = now + (status == ZoomTileData.Status.TALL ? TALL_RETRY : FAILED_RETRY);
             return 0L;
         }
+        long heightLong = (long) maxY - (long) minY + 1L;
+        if (heightLong < 1L || heightLong > io.github.pirut.chunks3.net.CubePayloads.ZoomTile.MAX_HEIGHT) return 0L;
         if (tile.retiredServerRevision >= serverRevision) return 0L;
         if (tile.live != null && tile.live.serverRevision >= serverRevision && tile.building == null) return 0L;
         if (tile.building != null && tile.building.serverRevision >= serverRevision) return 0L;
+        // The in-flight build cap holds for server-pushed tiles too (a replaced build frees its own slot first).
+        if (tile.building == null && inFlight >= inFlightCap) return 0L;
         if (tile.building != null) cancel(tile);
-        int height = maxY - minY + 1;
+        int height = (int) heightLong;
         long reserve = estimate(height);
         if (!memory.fits(reserve)) evictUnwanted(reserve);
         if (!memory.reserve(reserve)) return 0L;
@@ -372,7 +414,9 @@ final class ZoomTileStore<M> {
             free(tile.live);
             tile.live = null;
         }
-        tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision);
+        // Invalidated at serverRevision: that revision's data is gone, but a READY at the same revision (re-made) or
+        // later is still taken, so only revisions below it are retired.
+        tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision - 1);
         tile.outcome = null;
         tile.retryAt = now;
     }

@@ -208,14 +208,14 @@ final class ZoomSource {
         WORKERS.execute(() -> {
             if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
             try {
-                int[] range = range(world, cx, cz, cap, cancelled);
+                Range found = range(world, cx, cz, cap, cancelled);
                 if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
-                if (range == null) {
+                if (found == null) {
                     // Carry authoritative startRevision (>= 1) so ZoomServer sends STATUS_TALL once and never loops.
                     out.complete(new SnapshotResult(ZoomTileData.empty(cx, cz, 0, -1, ZoomTileData.Status.TALL, System.nanoTime() - start), startRevision));
                     return;
                 }
-                LiveCopyJob copyJob = new LiveCopyJob(world, cx, cz, range, cap, start, cancelled, revisionOnServer, out);
+                LiveCopyJob copyJob = new LiveCopyJob(world, cx, cz, found.base(), found.savedHigh(), cap, start, cancelled, revisionOnServer, out);
                 copyScheduler.accept(copyJob::step);
             } catch (Throwable failure) {
                 out.complete(new SnapshotResult(failed(world, cx, cz, failure, start), startRevision));
@@ -247,8 +247,15 @@ final class ZoomSource {
         return biome != null && (biome.is(BiomeTags.IS_FOREST) || biome.is(BiomeTags.IS_JUNGLE) || biome.is(BiomeTags.IS_TAIGA));
     }
 
-    /** Worker. The generator's range for the tile, raised for tall-tree biomes (within cap) and edited cubes saved above it; null when it passes the cap. */
-    @Nullable private static int[] range(World world, int cx, int cz, int cap, BooleanSupplier cancelled) throws IOException {
+    /**
+     * The generator's range for a tile (raised for tall-tree biomes within cap), and the saved edited non-air cubes
+     * above it. Those only raise the range on the server thread, and only when not loaded: a loaded cube's live
+     * contents win over its stale save (a high build removed in live memory must not keep the tile TALL).
+     */
+    private record Range(int[] base, LongList savedHigh) {}
+
+    /** Worker. The tile's {@link Range}; null when the generator's range alone passes the cap. */
+    @Nullable private static Range range(World world, int cx, int cz, int cap, BooleanSupplier cancelled) throws IOException {
         int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
         boolean tallTrees = false;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
@@ -266,6 +273,7 @@ final class ZoomSource {
             if (!ZoomTiles.tooTall(taller, cap)) range = taller;
         }
         LongList saved = world.savedIn(cx - 1, cx + 1, cz - 1, cz + 1);
+        LongArrayList savedHigh = new LongArrayList();
         for (int i = 0; i < saved.size(); i++) {
             if (cancelled.getAsBoolean()) return null;
             long key = saved.getLong(i);
@@ -276,15 +284,14 @@ final class ZoomSource {
             try { decoded = world.decode(tag); }
             catch (RuntimeException unreadable) { continue; }
             if (decoded.hasOnlyAir()) continue;
-            range = ZoomTiles.raise(range, CubeKey.y(key));
-            if (ZoomTiles.tooTall(range, cap)) return null;
+            savedHigh.add(key);
         }
-        return range;
+        return new Range(range, savedHigh);
     }
 
     /** What the server thread copied: immutable voxel slices, fresh biome copies, optional live outside-range halos, tops, and revision. */
     private record Live(int[] range, BlockSlice[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
-                        int[][] tops, @Nullable BlockSlice[] rawTopHalo,
+                        int[][] tops, @Nullable BlockSlice[] rawTopHalo, boolean[] topLoaded,
                         @Nullable BlockSlice[] rawBottomHalo, boolean tall, long revision) {}
 
     /**
@@ -300,6 +307,13 @@ final class ZoomSource {
         final CompletableFuture<SnapshotResult> out;
 
         int[] range;
+        /** Saved edited non-air cubes above the generator range (see {@link Range}); then live cubes that may raise it. */
+        final LongList savedHigh;
+        LongList liveCandidates;
+        int heightCursor;
+        boolean heightsDone;
+        /** Per 3x3 column: whether the cube at {@code maxY + 1} was loaded (even if empty) when copied. */
+        final boolean[] topLoaded = new boolean[9];
         boolean initialized;
         boolean tall;
         long capturedRevision;
@@ -312,13 +326,14 @@ final class ZoomSource {
         @Nullable BlockSlice[] rawTop;
         @Nullable BlockSlice[] rawBottom;
 
-        LiveCopyJob(World world, int cx, int cz, int[] range, int cap, long start,
+        LiveCopyJob(World world, int cx, int cz, int[] range, LongList savedHigh, int cap, long start,
                     BooleanSupplier cancelled, LongSupplier revisionOnServer,
                     CompletableFuture<SnapshotResult> out) {
             this.world = world;
             this.cx = cx;
             this.cz = cz;
             this.range = range;
+            this.savedHigh = savedHigh;
             this.cap = cap;
             this.start = start;
             this.cancelled = cancelled;
@@ -336,27 +351,44 @@ final class ZoomSource {
                 if (!initialized) {
                     initialized = true;
                     capturedRevision = revisionOnServer.getAsLong();
-                    // Unified edited-height scan: check ALL live edited cubes in the 3x3 columns at any height above range[1].
-                    LongList liveEdited = world.liveEditedIn(cx - 1, cx + 1, cz - 1, cz + 1);
-                    for (int i = 0; i < liveEdited.size(); i++) {
-                        long key = liveEdited.getLong(i);
+                    // Every live edited cube in the 3x3 columns, at any height; a bounded fallback scan of the cap's
+                    // heights for Worlds that do not index them.
+                    LongList edited = world.liveEditedIn(cx - 1, cx + 1, cz - 1, cz + 1);
+                    if (edited.isEmpty()) {
+                        LongArrayList fallback = new LongArrayList();
+                        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+                            for (int y = range[1] + 1; y <= range[0] + cap; y++) fallback.add(CubeKey.pack(cx + dx, y, cz + dz));
+                        }
+                        edited = fallback;
+                    }
+                    liveCandidates = edited;
+                }
+
+                // Abort immediately if an edit occurred on the server thread while we were slicing across ticks.
+                if (revisionOnServer.getAsLong() != capturedRevision) {
+                    out.complete(new SnapshotResult(
+                            ZoomTileData.empty(cx, cz, range[0], range[1], ZoomTileData.Status.FAILED, System.nanoTime() - start),
+                            capturedRevision));
+                    return true;
+                }
+
+                int steps = 0;
+                if (!heightsDone) {
+                    // Sliced height scan under the same per-tick copy budget. A saved cube above the range counts only
+                    // when it is not loaded; a loaded cube counts only when edited and not air (its live contents win).
+                    int total = savedHigh.size() + liveCandidates.size();
+                    while (heightCursor < total && !ZoomTiles.tooTall(range, cap)) {
+                        if (steps > 0 && !hasBudget.getAsBoolean()) return false;
+                        int i = heightCursor++;
+                        steps++;
+                        long key = i < savedHigh.size() ? savedHigh.getLong(i) : liveCandidates.getLong(i - savedHigh.size());
                         int y = CubeKey.y(key);
                         if (y <= range[1]) continue;
                         Cube cube = world.live(key);
-                        if (cube != null && cube.edited && !cube.isEmpty()) {
-                            range = ZoomTiles.raise(range, y);
-                            if (ZoomTiles.tooTall(range, cap)) break;
-                        }
+                        boolean counts = cube == null ? i < savedHigh.size() : cube.edited && !cube.isEmpty();
+                        if (counts) range = ZoomTiles.raise(range, y);
                     }
-                    // Fallback scan within [range[1] + 1, range[0] + cap] for Worlds that do not override liveEditedIn.
-                    if (liveEdited.isEmpty() && !ZoomTiles.tooTall(range, cap)) {
-                        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
-                            for (int y = range[1] + 1; y <= range[0] + cap; y++) {
-                                Cube cube = world.live(CubeKey.pack(cx + dx, y, cz + dz));
-                                if (cube != null && cube.edited && !cube.isEmpty()) range = ZoomTiles.raise(range, y);
-                            }
-                        }
-                    }
+                    heightsDone = true;
                     tall = ZoomTiles.tooTall(range, cap);
                     if (tall) {
                         out.complete(new SnapshotResult(
@@ -371,15 +403,6 @@ final class ZoomSource {
                     tops = new int[9][];
                 }
 
-                // Abort immediately if an edit occurred on the server thread while we were slicing across ticks.
-                if (revisionOnServer.getAsLong() != capturedRevision) {
-                    out.complete(new SnapshotResult(
-                            ZoomTileData.empty(cx, cz, range[0], range[1], ZoomTileData.Status.FAILED, System.nanoTime() - start),
-                            capturedRevision));
-                    return true;
-                }
-
-                int steps = 0;
                 while (cubeCursor < totalCubes) {
                     if (steps > 0 && !hasBudget.getAsBoolean()) return false;
                     int idx = cubeCursor++;
@@ -402,6 +425,7 @@ final class ZoomSource {
                     int dz = (c / 3) - 1;
                     int dx = (c % 3) - 1;
                     Cube above = world.live(CubeKey.pack(cx + dx, topY, cz + dz));
+                    topLoaded[c] = above != null;
                     if (above != null && !above.isEmpty()) {
                         if (rawTop == null) rawTop = new BlockSlice[9];
                         rawTop[c] = BlockSlice.capture(above.section.getStates());
@@ -423,7 +447,7 @@ final class ZoomSource {
                     return true;
                 }
 
-                Live live = new Live(range, states, biomes, tops, rawTop, rawBottom, false, capturedRevision);
+                Live live = new Live(range, states, biomes, tops, rawTop, topLoaded, rawBottom, false, capturedRevision);
                 WORKERS.execute(() -> {
                     if (cancelled.getAsBoolean()) { out.complete(cancelled(cx, cz, start)); return; }
                     try { out.complete(new SnapshotResult(finish(world, cx, cz, live, start, cancelled), live.revision)); }
@@ -469,7 +493,8 @@ final class ZoomSource {
             fold(column, slices, range, dx, dz);
             tops[c] = column;
         }
-        int hidden = hide(slices, range, tops, live.rawTopHalo);
+        BlockSlice[] roof = roof(world, cx, cz, range[1] + 1, live);
+        int hidden = hide(slices, range, roof);
 
         // Materialize fresh, independently owned PalettedContainers populated ONLY with post-anti-xray states so hidden
         // ore IDs can never linger as unused entries in any serialized local palette.
@@ -520,13 +545,34 @@ final class ZoomSource {
     }
 
     /**
-     * The anti-xray filter over the whole 3x3 box the tile serves, halo included. Above {@code maxY}, consults the
-     * actual cube above if known, or confirms open sky against the column's authoritative {@code skyTop}; otherwise
-     * treats unknown out-of-range top boundaries as occluding.
+     * Worker. The authoritative cube at {@code topY = maxY + 1} for each 3x3 column, live -> saved -> generated (the
+     * same order as the served cubes): a loaded but empty cube is all air; a cube that can't be had (read or generation
+     * failed, or pending) is null, which the anti-xray filter treats as occluding.
      */
-    private static int hide(BlockSlice[] slices, int[] range, int[][] tops, @Nullable BlockSlice[] rawTopHalo) {
+    private static BlockSlice[] roof(World world, int cx, int cz, int topY, Live live) {
+        BlockSlice[] roof = new BlockSlice[9];
+        for (int c = 0; c < 9; c++) {
+            if (live.rawTopHalo != null && live.rawTopHalo[c] != null) { roof[c] = live.rawTopHalo[c]; continue; }
+            if (live.topLoaded[c]) { roof[c] = new BlockSlice(AIR); continue; }
+            int x = cx + (c % 3) - 1, z = cz + (c / 3) - 1;
+            try {
+                CompoundTag tag = world.read(CubeKey.pack(x, topY, z));
+                LevelChunkSection section = tag == null ? world.generate(x, topY, z) : world.decode(tag);
+                roof[c] = BlockSlice.capture(section.getStates());
+            } catch (IOException | RuntimeException unavailable) {
+                roof[c] = null; // Unknown roof: occluding, so an ore under an unloaded overhang stays hidden.
+            }
+        }
+        return roof;
+    }
+
+    /**
+     * The anti-xray filter over the whole 3x3 box the tile serves, halo included. Above {@code maxY}, a voxel is open
+     * only when the authoritative cube there ({@link #roof}) is known and its {@code y = 0} voxel does not occlude; an
+     * unknown cube above counts as occluding. Generated surface estimates are never taken as proof of open sky.
+     */
+    private static int hide(BlockSlice[] slices, int[] range, BlockSlice[] roof) {
         int height = (range[1] - range[0] + 1) * 16;
-        int topBlockY = (range[1] << 4) + 15;
         return ZoomAntiXray.filter(new ZoomAntiXray.Box<BlockState>() {
             @Override public int width() { return 48; }
             @Override public int height() { return height; }
@@ -540,15 +586,8 @@ final class ZoomSource {
                 if (cube != null) cube.set(x & 15, y & 15, z & 15, value);
             }
         }, ZoomSource::occludes, state -> !state.isAir(), y -> (range[0] << 4) + y < 0 ? DEEPSLATE : STONE, (x, z) -> {
-            int c = (z >> 4) * 3 + (x >> 4);
-            if (rawTopHalo != null && rawTopHalo[c] != null) {
-                return occludes(rawTopHalo[c].get(x & 15, 0, z & 15));
-            }
-            int[] colTop = tops[c];
-            if (colTop != null && topBlockY >= colTop[((z & 15) << 4) | (x & 15)]) {
-                return false; // Confirmed open sky above maxY.
-            }
-            return true; // Unknown / solid overhang above maxY counts as occluding.
+            BlockSlice above = roof[(z >> 4) * 3 + (x >> 4)];
+            return above == null || occludes(above.get(x & 15, 0, z & 15));
         });
     }
 

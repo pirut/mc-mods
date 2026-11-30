@@ -87,10 +87,15 @@ public final class ZoomServer {
     /** Default bounded server-side LRU cache capacity (tiles and total wire bytes). */
     static final int DEFAULT_MAX_CACHE_TILES = 512;
     static final long DEFAULT_MAX_CACHE_BYTES = 32L * 1024 * 1024;
-    /** Max encoded tile bytes queued per session awaiting outbound wire pacing (2 MiB). */
-    static final long MAX_READY_BYTES_PER_SESSION = 2L * 1024 * 1024;
-    /** Max entries kept in tileRevisions before pruning unreferenced columns and advancing baseRevision. */
+    /**
+     * Max framed tile wire bytes queued per session awaiting outbound pacing (3 MiB). Strictly enforced, first entry
+     * included, so it must hold one {@link CubePayloads.ZoomTile#MAX_TILE_WIRE_BYTES} body plus its worst-case framing.
+     */
+    static final long MAX_READY_BYTES_PER_SESSION = 3L * 1024 * 1024;
+    /** Base entries kept in tileRevisions before pruning (plus {@link #MAX_TILES_PER_AIM} per session, see {@link #tileRevisionCeiling}). */
     static final int MAX_TILE_REVISIONS = 16_384;
+    /** {@link #enqueueReady} outcomes. */
+    private static final int ENQUEUED = 0, READY_FULL = 1, READY_REJECTED = 2;
     /** Retry cooldown for transient PENDING or FAILED tiles (ticks). */
     private static final int PENDING_RETRY_TICKS = 40;
     private static final int FAILED_RETRY_TICKS = 100;
@@ -213,6 +218,11 @@ public final class ZoomServer {
         boolean closed;
         int capsSentRevision = -1;
         int lastSequence = Integer.MIN_VALUE;
+        /** Latest raw aim/clear from the packet handler, coalesced and processed at most once per tick in {@link #tickHandles}. */
+        @Nullable CubePayloads.ZoomAim pendingAim;
+        boolean pendingClear;
+        /** Sequence of the last {@link CubePayloads.ZoomPlan} queued for this session; {@link CubePayloads.ZoomRetry} must match it. */
+        int activePlanSequence = Integer.MIN_VALUE;
         int aimEpoch = 0;
         boolean hadActiveAim;
         @Nullable ZoomAimValidator.Validated lastAim;
@@ -360,9 +370,18 @@ public final class ZoomServer {
                 session.retryAfter.remove(col);
             }
         }
-        if (tileRevisions.size() > MAX_TILE_REVISIONS) {
+        if (tileRevisions.size() > tileRevisionCeiling()) {
             pruneTileRevisions();
         }
+    }
+
+    /**
+     * Explicit ceiling on {@link #tileRevisions}: a base plus one aim's worth of columns per session, so the columns a
+     * prune must keep (every session's wanted, sent and queued columns, in-flight jobs and the LRU) always fit below it
+     * and pruning can never thrash on every edit.
+     */
+    int tileRevisionCeiling() {
+        return MAX_TILE_REVISIONS + sessions.size() * MAX_TILES_PER_AIM;
     }
 
     /** Prunes unreferenced columns from {@link #tileRevisions} and advances {@link #baseRevision} monotonically. */
@@ -375,6 +394,10 @@ public final class ZoomServer {
             for (long col : session.sentRevision.keySet()) keep.add(col);
             for (long col : session.readyToSend.keySet()) keep.add(col);
         }
+        // Pin every kept column still at the old default BEFORE raising the base, so active unedited tiles keep their
+        // revision (and their LRU entries and sentRevision stay valid) instead of all being re-served at once.
+        long oldBase = baseRevision;
+        for (long col : keep) tileRevisions.putIfAbsent(col, oldBase);
         long newBase = ++revisionSeq;
         baseRevision = newBase;
         tileRevisions.defaultReturnValue(newBase);
@@ -404,12 +427,28 @@ public final class ZoomServer {
         handleAim(session.player, aim);
     }
 
-    /** Server thread. Handles a C2S {@link CubePayloads.ZoomAim} for a {@link PlayerHandle}. */
+    /**
+     * Server thread (packet handler). O(1): only records the latest aim or clear on the session. Validation, the
+     * terrain lookup and any clear work happen in {@link #tickHandles}, at most once per session per tick, so a client
+     * flooding aims can't buy server-thread work per packet.
+     */
     void handleAim(PlayerHandle player, CubePayloads.ZoomAim aim) {
         if (closed) return;
-        Config cfg = configSupplier.get();
-        Session session = sessions.computeIfAbsent(player.id(), k -> new Session(player, cfg.churnBurst()));
+        Session session = sessions.get(player.id());
+        if (session == null) {
+            session = new Session(player, configSupplier.get().churnBurst());
+            sessions.put(player.id(), session);
+        }
         session.player = player;
+        CubePayloads.ZoomAim previous = session.pendingAim;
+        if (aim.sequence() < session.lastSequence || previous != null && aim.sequence() < previous.sequence()) return;
+        session.pendingAim = aim;
+        if (!aim.active()) session.pendingClear = true;
+    }
+
+    /** Server thread, from {@link #tickHandles}. Processes one coalesced aim or clear for {@code session}. */
+    private void processAim(Session session, CubePayloads.ZoomAim aim, Config cfg) {
+        PlayerHandle player = session.player;
         if (!isEnabled(cfg) || !player.canSend(CubePayloads.ZoomTile.TYPE)) {
             clearSessionWork(session);
             return;
@@ -424,7 +463,7 @@ public final class ZoomServer {
             session.pendingRay = null;
             clearSessionWork(session);
             if (wasActive && player.canSend(CubePayloads.ZoomPlan.TYPE)) {
-                session.pendingPlan = CubePayloads.ZoomPlan.empty(aim.sequence(), capsRevision);
+                queuePlan(session, CubePayloads.ZoomPlan.empty(aim.sequence(), capsRevision));
             }
             return;
         }
@@ -448,7 +487,7 @@ public final class ZoomServer {
             session.pendingRay = null;
             clearSessionWork(session);
             if (wasActive && player.canSend(CubePayloads.ZoomPlan.TYPE)) {
-                session.pendingPlan = CubePayloads.ZoomPlan.empty(aim.sequence(), capsRevision);
+                queuePlan(session, CubePayloads.ZoomPlan.empty(aim.sequence(), capsRevision));
             }
             return;
         }
@@ -472,11 +511,16 @@ public final class ZoomServer {
         handleRetry(player.getUUID(), retry);
     }
 
-    /** Server thread. Handles a rate-limited C2S {@link CubePayloads.ZoomRetry}; strictly intersects active plan. */
+    /**
+     * Server thread. Handles a rate-limited C2S {@link CubePayloads.ZoomRetry}: only for the session's active plan
+     * sequence, and only for columns of that plan already sent to this session. Server-side transient-failure backoff
+     * ({@code retryAfter}) is left alone, so a client can't shorten it.
+     */
     void handleRetry(UUID playerId, CubePayloads.ZoomRetry retry) {
         if (closed) return;
         Session session = sessions.get(playerId);
         if (session == null || session.closed) return;
+        if (retry.planSequence() != session.activePlanSequence) return;
         if (ticks < session.nextRetryAllowedTick) return;
         session.nextRetryAllowedTick = ticks + RETRY_COOLDOWN_TICKS;
         long[] cols = retry.columns();
@@ -484,11 +528,15 @@ public final class ZoomServer {
         int limit = Math.min(cols.length, CubePayloads.ZoomRetry.MAX_COLUMNS);
         for (int i = 0; i < limit; i++) {
             long col = cols[i];
-            // Strictly intersect with the server's active wanted set: client can never request arbitrary coords.
-            if (!session.wantedSet.contains(col)) continue;
+            // Strictly intersect with the active plan and with what was already delivered to this session.
+            if (!session.wantedSet.contains(col) || !session.sentRevision.containsKey(col)) continue;
             session.sentRevision.remove(col);
-            session.retryAfter.remove(col);
         }
+    }
+
+    private static void queuePlan(Session session, CubePayloads.ZoomPlan plan) {
+        session.pendingPlan = plan;
+        session.activePlanSequence = plan.sequence();
     }
 
     /** Server thread. Per-tick driver for real {@link ServerPlayer}s in this world. */
@@ -515,16 +563,7 @@ public final class ZoomServer {
             lastCapsRadius = cfg.maxPatchRadius();
             lastCapsHeight = cfg.maxTileHeight();
             capsRevision++;
-            if (!enabled) {
-                for (Session session : sessions.values()) {
-                    session.hadActiveAim = false;
-                    session.aimEpoch++;
-                    session.lastAim = null;
-                    session.pendingRay = null;
-                    session.pendingPlan = null;
-                    clearSessionWork(session);
-                }
-            }
+            invalidateForCapsChange();
         }
 
         // 1. Sync sessions and broadcast ZoomCaps to capable players on join / dimension enter / config change.
@@ -548,6 +587,23 @@ public final class ZoomServer {
             }
         }
         if (departed != null) for (UUID id : departed) removePlayer(id);
+
+        // At most one coalesced aim or clear per session per tick (validation and terrain lookups happen here).
+        for (Session session : sessions.values()) {
+            CubePayloads.ZoomAim aim = session.pendingAim;
+            if (aim == null) continue;
+            session.pendingAim = null;
+            if (session.pendingClear && aim.active()) {
+                // The client discarded its tiles even when it re-aimed before the server tick.
+                session.lastAim = null;
+                session.aimEpoch++;
+                session.pendingPlan = null;
+                session.pendingRay = null;
+                clearSessionWork(session);
+            }
+            session.pendingClear = false;
+            if (!session.closed) processAim(session, aim, cfg);
+        }
 
         // 2. Drain sliced live-cube copies on the server thread under a strict per-tick time budget.
         drainLiveCopies();
@@ -686,7 +742,7 @@ public final class ZoomServer {
                 session.pendingRay = null;
                 startRay(session, next);
             }
-            if (ray.aimEpoch() != session.aimEpoch) continue;
+            if (ray.aimEpoch() != session.aimEpoch || ray.capsRevision() != capsRevision) continue;
             if (ray.failed()) {
                 // Allow the next aim with the same pose to retry once transient data (e.g. CubePending) resolves.
                 session.lastAim = null;
@@ -707,12 +763,12 @@ public final class ZoomServer {
 
             if (session.player.canSend(CubePayloads.ZoomPlan.TYPE)) {
                 if (ray.hit() != null && ray.keys().length > 0) {
-                    session.pendingPlan = new CubePayloads.ZoomPlan(
+                    queuePlan(session, new CubePayloads.ZoomPlan(
                             ray.sequence(), ray.capsRevision(), true,
                             ray.hit().x(), ray.hit().y(), ray.hit().z(),
-                            ray.effectiveRadius(), ray.keys());
+                            ray.effectiveRadius(), ray.keys()));
                 } else {
-                    session.pendingPlan = CubePayloads.ZoomPlan.empty(ray.sequence(), ray.capsRevision());
+                    queuePlan(session, CubePayloads.ZoomPlan.empty(ray.sequence(), ray.capsRevision()));
                 }
             }
         }
@@ -769,6 +825,7 @@ public final class ZoomServer {
             }
             for (Session session : subs) {
                 if (!session.closed && sessions.get(session.id) == session && session.wantedSet.contains(done.column())) {
+                    // FULL: the result is cached, so scheduleOneFor queues it once the session's ready queue drains.
                     enqueueReady(session, done.column(), encoded, maxFrameBytes, cfg.maxReadyBytesPerSession());
                 }
             }
@@ -806,10 +863,12 @@ public final class ZoomServer {
             // Check bounded server LRU cache first (free of worker & churn cost!).
             CachedTile cached = getCache(col, rev);
             if (cached != null) {
-                if (enqueueReady(session, col, cached.encoded(), maxFrameBytes, cfg.maxReadyBytesPerSession())) {
+                int queued = enqueueReady(session, col, cached.encoded(), maxFrameBytes, cfg.maxReadyBytesPerSession());
+                if (queued == ENQUEUED) {
                     cacheHits++;
                     return true;
                 }
+                if (queued == READY_REJECTED) continue; // backed off in enqueueReady; try the next column
                 return false;
             }
 
@@ -883,9 +942,13 @@ public final class ZoomServer {
         return false;
     }
 
-    private int maxFrameWireBytes(Config cfg) {
-        int cap = Math.min(effectivePlayerByteCap(cfg), effectiveWorldByteCap(cfg));
-        return Math.min(ZoomWire.DEFAULT_MAX_FRAME_WIRE_BYTES, Math.max(512, cap));
+    /**
+     * Frame size for new tiles, against the stable MINIMUM send cap (both caps halved, as under {@code nearWaiting}),
+     * so {@code nearWaiting} turning on mid-transfer can never leave an already-framed tile too big to send.
+     */
+    static int maxFrameWireBytes(Config cfg) {
+        int minCap = Math.min(cfg.bytesPerTickPlayer() / 2, cfg.bytesPerTickWorld() / 2);
+        return Math.clamp(minCap, 512, ZoomWire.DEFAULT_MAX_FRAME_WIRE_BYTES);
     }
 
     private void sendFair(List<Session> active, Config cfg) {
@@ -904,10 +967,11 @@ public final class ZoomServer {
                 if (plan != null) {
                     int planBytes = plan.wireSize();
                     if (planBytes <= session.byteBudget && planBytes <= worldBudget) {
-                        session.pendingPlan = null;
-                        session.player.send(plan);
+                        // Debit before sending, so a send that throws or re-enters can never overshoot the caps.
                         session.byteBudget -= planBytes;
                         worldBudget -= planBytes;
+                        session.player.send(plan);
+                        if (session.pendingPlan == plan) session.pendingPlan = null;
                         progress = true;
                         continue;
                     }
@@ -926,12 +990,19 @@ public final class ZoomServer {
                 if (chosen == null) continue;
                 CubePayloads.ZoomTile frame = chosen.frames.get(chosen.nextPart);
                 int size = frame.wireSize();
+                if (size > effectivePlayerByteCap(cfg) || size > effectiveWorldByteCap(cfg)) {
+                    // Framed under an older, larger config: it could never fit even a fresh tick's budget. Drop it
+                    // (head-of-line would stall forever); the cached tile is re-framed at today's cap next tick.
+                    removeReady(session, chosen.column);
+                    continue;
+                }
                 // Strict pacing: NEVER overshoot session.byteBudget or worldBudget!
                 if (size > session.byteBudget || size > worldBudget) continue;
 
-                session.player.send(frame);
+                // Debit before sending, so a send that throws or re-enters can never overshoot the caps.
                 session.byteBudget -= size;
                 worldBudget -= size;
+                session.player.send(frame);
                 chosen.nextPart++;
                 if (chosen.nextPart >= chosen.frames.size()) {
                     removeReady(session, chosen.column);
@@ -943,18 +1014,40 @@ public final class ZoomServer {
         sendCursor = (start + 1) % n;
     }
 
-    private boolean enqueueReady(Session session, long col, ZoomWire.EncodedTile encoded, int maxFrameBytes, long maxReadyBytes) {
-        List<CubePayloads.ZoomTile> frames = encoded.frames(maxFrameBytes);
+    /**
+     * Queues a tile's frames for paced sending. {@link #READY_FULL}: the session's ready bytes are spent for now (it
+     * stays cached and is queued later). {@link #READY_REJECTED}: the tile can never be queued under this config (it
+     * needs more than {@link CubePayloads.ZoomTile#MAX_PARTS} frames, a frame passes the minimum send cap, or it alone
+     * passes {@code maxReadyBytes}); the column backs off like a failure instead of queuing an unsendable frame.
+     */
+    private int enqueueReady(Session session, long col, ZoomWire.EncodedTile encoded, int maxFrameBytes, long maxReadyBytes) {
+        List<CubePayloads.ZoomTile> frames;
+        try {
+            frames = encoded.frames(maxFrameBytes);
+        } catch (IllegalArgumentException tooManyParts) {
+            Cubic.LOGGER.debug("Zoom tile {} cannot be framed at {} bytes", col, maxFrameBytes, tooManyParts);
+            session.retryAfter.put(col, ticks + FAILED_RETRY_TICKS);
+            return READY_REJECTED;
+        }
+        for (CubePayloads.ZoomTile frame : frames) {
+            if (frame.wireSize() > maxFrameBytes) {
+                session.retryAfter.put(col, ticks + FAILED_RETRY_TICKS);
+                return READY_REJECTED;
+            }
+        }
         QueuedTile queued = new QueuedTile(col, encoded.revision(), frames);
+        if (queued.totalBytes > maxReadyBytes) {
+            session.retryAfter.put(col, ticks + FAILED_RETRY_TICKS);
+            return READY_REJECTED;
+        }
         QueuedTile existing = session.readyToSend.get(col);
         long delta = queued.totalBytes - (existing == null ? 0L : existing.totalBytes);
-        if (existing == null && session.readyBytes + delta > maxReadyBytes && !session.readyToSend.isEmpty()) {
-            return false;
-        }
+        // Strict, first entry included: readyBytes never passes maxReadyBytes.
+        if (session.readyBytes + delta > maxReadyBytes) return READY_FULL;
         if (existing != null) session.readyBytes = Math.max(0L, session.readyBytes - existing.totalBytes);
         session.readyToSend.put(col, queued);
         session.readyBytes += queued.totalBytes;
-        return true;
+        return ENQUEUED;
     }
 
     private void removeReady(Session session, long col) {
@@ -1001,6 +1094,28 @@ public final class ZoomServer {
         session.retryAfter.clear();
         cancelUnwantedFor(session);
         // Note: session.inFlight remains accurately charged for any draining worker jobs until they exit.
+    }
+
+    /**
+     * Server caps changed (enabled, radius or tile height): nothing built, cached or queued under the old caps may be
+     * served. Clears the LRU, cancels every in-flight job (their slots stay charged until the workers exit), and resets
+     * each session's aim, plan and queues; clients purge on the new caps revision and aim again.
+     */
+    private void invalidateForCapsChange() {
+        lru.clear();
+        cacheBytes = 0L;
+        for (InFlightJob job : new ArrayList<>(inFlightByColumn.values())) cancelJob(job);
+        for (Session session : sessions.values()) {
+            session.hadActiveAim = false;
+            session.aimEpoch++;
+            session.lastAim = null;
+            session.pendingRay = null;
+            session.pendingPlan = null;
+            session.pendingAim = null;
+            session.pendingClear = false;
+            session.activePlanSequence = Integer.MIN_VALUE;
+            clearSessionWork(session);
+        }
     }
 
     private void cancelJob(InFlightJob job) {
@@ -1092,5 +1207,6 @@ public final class ZoomServer {
     int capsRevision() { return capsRevision; }
     int tileRevisionMapSize() { return tileRevisions.size(); }
     long baseRevision() { return baseRevision; }
+    long readyBytes(UUID playerId) { Session s = sessions.get(playerId); return s == null ? 0L : s.readyBytes; }
     int revisionPrunes() { return revisionPrunes; }
 }

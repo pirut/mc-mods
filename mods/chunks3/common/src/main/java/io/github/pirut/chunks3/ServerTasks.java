@@ -18,8 +18,48 @@ final class ServerTasks implements Executor {
     /** Asks the server thread to {@link #drain} soon; not called once closed. */
     private final Runnable wake;
     private boolean closed;
+    /** Server thread only. Nesting depth of {@link #awaitDraining} waits; while above zero the per-tick budget is bypassed. */
+    private int awaiting;
+    /** Server thread only. The tick the shared budget was last reset on, and the nanoseconds spent from it since. */
+    private long budgetTick = Long.MIN_VALUE;
+    private long spentNanos;
 
     ServerTasks(Runnable wake) { this.wake = wake; }
+
+    /**
+     * Server thread. Runs queued tasks from the budget shared by every wake within {@code tick}. While the server
+     * thread is blocked in {@link #awaitDraining} the tick cannot advance, so the budget is bypassed then: otherwise a
+     * budget spent before (or during) the wait would leave the very callbacks the wait needs undrained forever.
+     */
+    void runBudgeted(long tick, long budgetNanos, LongSupplier clock) {
+        if (awaiting > 0) {
+            drain();
+            return;
+        }
+        boolean fresh = tick != budgetTick;
+        if (fresh) {
+            budgetTick = tick;
+            spentNanos = 0L;
+        }
+        long spent = drainWithBudget(budgetNanos - spentNanos, clock, fresh);
+        if (spent >= 0L) spentNanos += spent;
+    }
+
+    /** Server thread. Whether a synchronous {@link #awaitDraining} wait is in progress. */
+    boolean awaiting() { return awaiting > 0; }
+
+    /**
+     * Server thread. {@link #await} that also drains this queue without budget on every poll (so tasks queued before
+     * the wait began run at once), and marks the wait so {@link #runBudgeted} wakes bypass the per-tick budget.
+     */
+    void awaitDraining(BlockableEventLoop<?> server, BooleanSupplier poll, BooleanSupplier done, BooleanSupplier stop) {
+        awaiting++;
+        try {
+            await(server, () -> drain() | poll.getAsBoolean(), done, stop);
+        } finally {
+            awaiting--;
+        }
+    }
 
     /** Any thread. Queues a task for the server thread; rejected once closed. */
     @Override public void execute(Runnable task) {
