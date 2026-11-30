@@ -664,6 +664,18 @@ public final class AxisGenerator implements CubeGenerator {
         return structures.findBiome(biomes, from, radius, horizontalStep);
     }
 
+    /** Far columns come from noise with trees and buildings worked out from the seed; explored cubes replace them. */
+    @Override
+    public boolean farColumnsApproximate() {
+        return true;
+    }
+
+    /** Far columns also carry End islands far above; trees and buildings stand on the Overworld's ground below them. */
+    @Override
+    public int farGroundCeiling() {
+        return AxisBands.OVERWORLD_MAX_Y + 1;
+    }
+
     @Override
     public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
         if (extractor.isClosed()) return;

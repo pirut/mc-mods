@@ -1,0 +1,325 @@
+package io.github.pirut.chunks3.gen;
+
+import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.far.Far;
+import io.github.pirut.chunks3.far.FarBuilds;
+import io.github.pirut.chunks3.far.FarOverlay;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.HolderSet;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.levelgen.GenerationStep;
+import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
+import net.minecraft.world.level.levelgen.feature.configurations.HugeMushroomFeatureConfiguration;
+import net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration;
+import net.minecraft.world.level.levelgen.placement.PlacedFeature;
+import net.minecraft.world.level.levelgen.placement.PlacementModifier;
+import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
+
+/**
+ * Trees for far terrain worked out from the seed, without generating chunks, for a generator whose far columns come
+ * from noise (see {@link CubeGenerator#farColumnsApproximate}). Each biome's own vegetation features say which trees
+ * grow there and how many per chunk: the tree configurations give the leaves, logs, trunk heights and crown sizes, and
+ * the count and rarity placement modifiers the expected number per chunk, so modded biomes and trees work as vanilla's
+ * do. Where trees stand is laid out from the seed per chunk, the way Distant Horizons SeedGen describes faking trees
+ * realistically rather than placing vanilla's own: close in (voxels of 2 and 4 blocks) every tree is a crown of leaves
+ * on its trunk; further out (8 blocks and wider) each voxel column is canopy with the chance its share of the ground is
+ * under crowns, at the height those trees reach. Real generated cubes still win: where {@link FarColumn#explored} says
+ * cubes exist, no tree is guessed, and the far server lays what those cubes hold over the column instead.
+ */
+public final class FarFeatures {
+    private FarFeatures() {}
+
+    /** One kind of tree: its leaves and log, trunk heights, crown radius and depth, and its share of the biome's trees. */
+    public record Tree(BlockState leaves, BlockState log, int minHeight, int maxHeight, int radius, int crown, double weight) {
+        int height(RandomSource random) { return minHeight + (maxHeight > minHeight ? random.nextInt(maxHeight - minHeight + 1) : 0); }
+        double meanHeight() { return (minHeight + maxHeight) / 2.0; }
+    }
+
+    /** The trees of a biome and how many grow per chunk on average. */
+    public record Profile(List<Tree> trees, double perChunk) {
+        public static final Profile NONE = new Profile(List.of(), 0);
+        public boolean any() { return perChunk > 0 && !trees.isEmpty(); }
+
+        /** A tree kind picked by weight with {@code u} in [0, 1). */
+        public Tree pick(double u) {
+            double total = 0;
+            for (Tree tree : trees) total += tree.weight;
+            double at = u * total;
+            for (Tree tree : trees) if ((at -= tree.weight) < 0) return tree;
+            return trees.get(trees.size() - 1);
+        }
+
+        /** The weighted mean crown radius, in blocks. */
+        public double radius() {
+            double total = 0, sum = 0;
+            for (Tree tree : trees) { total += tree.weight; sum += tree.weight * tree.radius; }
+            return total == 0 ? 0 : sum / total;
+        }
+
+        /**
+         * The share of the ground under crowns, as for trees scattered at random with this many per 16x16 chunk:
+         * 1 - e^(-density x crown area), so sparse plains trees leave the ground mostly bare and a jungle closes over.
+         */
+        public double cover() {
+            double r = radius() + 0.5;
+            return any() ? 1 - Math.exp(-perChunk / 256.0 * Math.PI * r * r) : 0;
+        }
+
+        /**
+         * The chance a coarse voxel column reads as canopy. From afar the gaps between crowns close (each crown hides
+         * the ground behind it), so ground half under crowns already reads as forest, while ground a sixth or less under
+         * them (plains with a scatter of trees) reads as open: a ramp from 15% to 50% cover, saturating above.
+         */
+        public double canopyChance() { return Math.clamp((cover() - 0.15) / 0.35, 0.0, 1.0); }
+    }
+
+    private static final Map<Biome, Profile> PROFILES = new IdentityHashMap<>();
+
+    /** The trees a biome's features grow. Any thread; worked out once per biome. */
+    public static Profile profile(@Nullable Holder<Biome> biome) {
+        if (biome == null) return Profile.NONE;
+        Biome value = biome.value();
+        synchronized (PROFILES) {
+            Profile known = PROFILES.get(value);
+            if (known != null) return known;
+        }
+        Profile made;
+        try { made = read(value); }
+        catch (RuntimeException failure) {
+            Cubic.LOGGER.debug("Could not read the trees of biome {} for far terrain", biome.unwrapKey().map(Object::toString).orElse("?"), failure);
+            made = Profile.NONE;
+        }
+        synchronized (PROFILES) { PROFILES.putIfAbsent(value, made); return PROFILES.get(value); }
+    }
+
+    private static Profile read(Biome biome) {
+        List<HolderSet<PlacedFeature>> steps = biome.getGenerationSettings().features();
+        int vegetal = GenerationStep.Decoration.VEGETAL_DECORATION.ordinal();
+        if (steps.size() <= vegetal) return Profile.NONE;
+        List<Tree> trees = new ArrayList<>();
+        double perChunk = 0;
+        for (Holder<PlacedFeature> holder : steps.get(vegetal)) {
+            PlacedFeature placed = holder.value();
+            List<Tree> kinds = new ArrayList<>();
+            placed.getFeatures().forEach(feature -> { Tree tree = tree(feature); if (tree != null) kinds.add(tree); });
+            if (kinds.isEmpty()) continue;
+            double count = expectedCount(placed.placement());
+            if (count <= 0) continue;
+            perChunk += count;
+            for (Tree kind : kinds) trees.add(new Tree(kind.leaves, kind.log, kind.minHeight, kind.maxHeight, kind.radius, kind.crown, count / kinds.size()));
+        }
+        return trees.isEmpty() ? Profile.NONE : new Profile(List.copyOf(trees), perChunk);
+    }
+
+    /** A tree kind from a configured feature, or null for anything that is not a tree. */
+    @Nullable static Tree tree(ConfiguredFeature<?, ?> feature) {
+        RandomSource random = RandomSource.create(42L);
+        if (feature.config() instanceof TreeConfiguration tree) {
+            BlockState leaves = tree.foliageProvider.getState(random, BlockPos.ZERO), log = tree.trunkProvider.getState(random, BlockPos.ZERO);
+            int min = Integer.MAX_VALUE, max = 0, radius = 0, crown = 0;
+            for (int i = 0; i < 16; i++) {
+                int height = tree.trunkPlacer.getTreeHeight(random);
+                min = Math.min(min, height);
+                max = Math.max(max, height);
+                radius += tree.foliagePlacer.foliageRadius(random, height);
+                crown += tree.foliagePlacer.foliageHeight(random, height, tree);
+            }
+            return new Tree(leaves, log, min, max, Math.clamp(Math.round(radius / 16f), 1, 8), Math.clamp(Math.round(crown / 16f), 1, 16), 1);
+        }
+        if (feature.config() instanceof HugeMushroomFeatureConfiguration mushroom) {
+            BlockState cap = mushroom.capProvider.getState(random, BlockPos.ZERO), stem = mushroom.stemProvider.getState(random, BlockPos.ZERO);
+            return new Tree(cap, stem, 5, 7, Math.max(2, mushroom.foliageRadius), 2, 1);
+        }
+        return null;
+    }
+
+    /**
+     * How many times a placed feature runs per chunk on average: its count and rarity modifiers sampled at many places
+     * (noise counts vary with place); every other modifier (in square, heightmap, biome and survival filters) is taken
+     * to pass. A modifier that fails without a level is taken to pass too.
+     */
+    static double expectedCount(List<PlacementModifier> modifiers) {
+        RandomSource random = RandomSource.create(1729L);
+        int samples = 64;
+        long total = 0;
+        for (int s = 0; s < samples; s++) {
+            BlockPos origin = new BlockPos((s * 7919 % 211 - 105) * 640, 64, (s * 104729 % 199 - 99) * 640);
+            Stream<BlockPos> positions = Stream.of(origin);
+            for (PlacementModifier modifier : modifiers) {
+                PlacementModifierType<?> type = modifier.type();
+                if (type != PlacementModifierType.COUNT && type != PlacementModifierType.RARITY_FILTER
+                        && type != PlacementModifierType.NOISE_THRESHOLD_COUNT && type != PlacementModifierType.NOISE_BASED_COUNT) continue;
+                positions = positions.flatMap(pos -> {
+                    try { return modifier.getPositions(null, random, pos).toList().stream(); }
+                    catch (RuntimeException needsLevel) { return Stream.of(pos); }
+                });
+            }
+            total += positions.count();
+        }
+        return total / (double) samples;
+    }
+
+    // Laying trees out ---------------------------------------------------------------------------
+
+    /** The far ground at a block column: its top block's height, or {@link Integer#MIN_VALUE} where none grows (water, nothing). */
+    @FunctionalInterface
+    public interface Ground { int top(int x, int z); }
+
+    /** The biome at a block column's surface. */
+    @FunctionalInterface
+    public interface Biomes { @Nullable Holder<Biome> at(int x, int z); }
+
+    /** Most trees laid out per chunk, so a modded biome asking for hundreds costs no more than a jungle. */
+    static final int MOST_PER_CHUNK = 64;
+    /** The widest voxels individual crowns are laid out for; wider ones show canopy (see {@link #canopy}). */
+    public static final int CROWN_LEVELS = 2;
+
+    /**
+     * Lays the trees of every chunk over and around a column into {@code overlay}, each as a crown of its leaves on a
+     * trunk of its log, for levels up to {@link #CROWN_LEVELS}. A tree whose trunk stands where cubes are explored, or
+     * on no ground (water), is left out.
+     */
+    public static int plant(FarColumn column, FarOverlay overlay, long seed, Ground ground, Biomes biomes) {
+        int level = overlay.level(), width = Far.width(level), planted = 0;
+        int minChunkX = (overlay.baseX() >> 4) - 1, maxChunkX = (overlay.baseX() + width - 1 >> 4) + 1;
+        int minChunkZ = (overlay.baseZ() >> 4) - 1, maxChunkZ = (overlay.baseZ() + width - 1 >> 4) + 1;
+        RandomSource random = RandomSource.create(0);
+        for (int cz = minChunkZ; cz <= maxChunkZ; cz++) for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            Profile profile = profile(biomes.at((cx << 4) + 8, (cz << 4) + 8));
+            if (!profile.any()) continue;
+            random.setSeed(chunkSeed(seed, cx, cz));
+            double expected = Math.min(MOST_PER_CHUNK, profile.perChunk);
+            int count = (int) expected + (random.nextDouble() < expected - (int) expected ? 1 : 0);
+            for (int i = 0; i < count; i++) {
+                int x = (cx << 4) + random.nextInt(16), z = (cz << 4) + random.nextInt(16);
+                Tree tree = profile.pick(random.nextDouble());
+                int height = tree.height(random);
+                if (column.exploredAt(x, z)) continue;
+                int g = ground.top(x, z);
+                if (g == Integer.MIN_VALUE) continue;
+                stand(overlay, tree, x, z, g, height);
+                planted++;
+            }
+        }
+        return planted;
+    }
+
+    /** One tree on ground {@code g}: a trunk up to its crown and a round crown of leaves over it. */
+    static void stand(FarOverlay overlay, Tree tree, int x, int z, int g, int height) {
+        int top = g + height + 1, crownBottom = Math.max(g + 1, top - tree.crown - 1), r = tree.radius;
+        int reach = r * r + r;
+        for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++) {
+            int d = dx * dx + dz * dz;
+            if (d > reach) continue;
+            // The crown's edges sit a block lower, so a crown reads round rather than as a box.
+            int columnTop = d > r * r - r ? top - 1 : top;
+            overlay.column(x + dx, z + dz, crownBottom, columnTop, tree.leaves, tree.leaves);
+        }
+        if (crownBottom > g + 1) overlay.column(x, z, g + 1, crownBottom - 1, tree.log, tree.log);
+    }
+
+    /**
+     * Canopy for levels past {@link #CROWN_LEVELS}, voxel column by voxel column: one is under crowns with the chance
+     * its biome's cover gives (see {@link Profile#canopyChance}), so a forest closes over and plains stay open;
+     * its top then rises to the height those trees reach. Where the column's drop allows, the ground voxel itself turns
+     * to leaves and the drop lifts it by the trees' height; otherwise a voxel of leaves stands on the ground voxel,
+     * lowered so its top is the canopy's. Voxel columns under water, explored ones and ones the overlay already built
+     * on are left alone. Returns how many voxel columns turned to canopy.
+     */
+    public static int canopy(FarColumn column, int level, int columnX, int columnZ, long seed, Ground ground, Biomes biomes, FarBuilds.Sections sections, int ceiling) {
+        int voxel = 1 << level, baseX = columnX * Far.width(level), baseZ = columnZ * Far.width(level), made = 0;
+        for (int at = 0; at < 256; at++) {
+            int vx = at & 15, vz = at >> 4;
+            int x = baseX + vx * voxel + voxel / 2, z = baseZ + vz * voxel + voxel / 2;
+            if (column.exploredAt(x, z)) continue;
+            Holder<Biome> biome = biomes.at(x, z);
+            Profile profile = profile(biome);
+            if (!profile.any()) continue;
+            long hash = mix(seed, x, z, level);
+            if (unit(hash) >= profile.canopyChance()) continue;
+            if (ground.top(x, z) == Integer.MIN_VALUE) continue;
+            Tree tree = profile.pick(unit(hash * 0x9E3779B97F4A7C15L + 1));
+            if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) made++;
+        }
+        if (made > 0) for (LevelChunkSection section : column.sections) if (section != null) section.recalcBlockCounts();
+        return made;
+    }
+
+    /**
+     * Lifts voxel column vx, vz's top by {@code height} blocks of {@code state}: the top voxel turns to it and the
+     * drop shrinks, or one voxel of it is added on top with the drop that puts its top there. False where the top is
+     * not dry ground (water, a build, nothing) or the height cannot be reached within one voxel.
+     */
+    static boolean raise(FarColumn column, int vx, int vz, int voxel, int height, BlockState state, FarBuilds.Sections sections, int ceiling) {
+        int top = topVoxel(column, vx, vz, ceiling == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.floorDiv(ceiling, voxel));
+        if (top == Integer.MIN_VALUE) return false;
+        int index = (top >> 4) - column.bottom;
+        BlockState was = column.sections.get(index).getBlockState(vx, top & 15, vz);
+        if (!ground(was)) return false;
+        int at = vx | vz << 4;
+        double drop = Short.toUnsignedInt(column.drops[at]) / (double) Far.DROP_UNIT;
+        if (drop >= height) {
+            column.sections.get(index).setBlockState(vx, top & 15, vz, state, false);
+            column.drops[at] = drop(drop - height);
+            return true;
+        }
+        // One more voxel: its top must reach the canopy, (top + 2) * voxel - drop' = (top + 1) * voxel - drop + height.
+        double raised = voxel + drop - height;
+        if (raised < 0) raised = 0;
+        int above = top + 1, aboveIndex = (above >> 4) - column.bottom;
+        if (aboveIndex >= Far.MAX_SECTIONS || above >= (ceiling == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.floorDiv(ceiling, voxel))) return false;
+        if (aboveIndex < column.sections.size() && column.sections.get(aboveIndex) != null && !column.sections.get(aboveIndex).getBlockState(vx, above & 15, vz).isAir()) return false;
+        sections.section(column, aboveIndex).setBlockState(vx, above & 15, vz, state, false);
+        column.drops[at] = drop(raised);
+        return true;
+    }
+
+    private static short drop(double blocks) { return (short) Math.clamp(Math.round(blocks * Far.DROP_UNIT), 0, 65535); }
+
+    /** The highest voxel of a voxel column that is not air below voxel layer {@code ceiling}, as an absolute voxel layer, or MIN_VALUE. */
+    private static int topVoxel(FarColumn column, int vx, int vz, int ceiling) {
+        for (int i = column.sections.size() - 1; i >= 0; i--) {
+            LevelChunkSection section = column.sections.get(i);
+            if (section == null || section.hasOnlyAir()) continue;
+            for (int y = 15; y >= 0; y--) {
+                int k = ((column.bottom + i) << 4) + y;
+                if (k < ceiling && !section.getBlockState(vx, y, vz).isAir()) return k;
+            }
+        }
+        return Integer.MIN_VALUE;
+    }
+
+    /** Ground canopy can stand on: not water, ice, leaves or a build. */
+    static boolean ground(BlockState state) {
+        if (state.isAir() || state.getBlock() instanceof LiquidBlock || state.getBlock() instanceof LeavesBlock) return false;
+        return state.is(net.minecraft.tags.BlockTags.DIRT) || state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.PODZOL)
+                || state.is(Blocks.MYCELIUM) || state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.MUD) || state.is(Blocks.MOSS_BLOCK);
+    }
+
+    // Seeds --------------------------------------------------------------------------------------
+
+    static long chunkSeed(long seed, int cx, int cz) { return mix(seed ^ 0x5DEECE66DL, cx, cz, 0); }
+
+    static long mix(long seed, int x, int z, int salt) {
+        long h = seed ^ (x * 0x9E3779B97F4A7C15L) ^ (z * 0xC2B2AE3D27D4EB4FL) ^ ((long) salt << 56);
+        h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
+        h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
+        return h ^ (h >>> 31);
+    }
+
+    /** A hash as a uniform double in [0, 1). */
+    static double unit(long hash) { return (hash >>> 11) * 0x1.0p-53; }
+}

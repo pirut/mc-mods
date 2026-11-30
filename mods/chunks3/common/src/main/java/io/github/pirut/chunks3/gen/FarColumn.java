@@ -21,4 +21,21 @@ public final class FarColumn {
      * or water height; from 0 up to one voxel.
      */
     public final short[] drops = new short[256];
+
+    /**
+     * For a generator whose far columns are approximate (see {@link CubeGenerator#farColumnsApproximate}): which cube
+     * columns have real generated cubes, whose summaries the far server lays over the column afterwards. A generator
+     * leaves its own stand-in trees and buildings out of those, so real ones never stand beside guessed ones. Null
+     * (nothing explored) when the far server does not track it, as in tests or for exact generators.
+     */
+    @javax.annotation.Nullable public Explored explored;
+
+    /** Which cube columns hold real generated cubes. Any thread. */
+    @FunctionalInterface
+    public interface Explored {
+        boolean explored(int cubeX, int cubeZ);
+    }
+
+    /** Whether the cube column holding block x, z is explored. */
+    public boolean exploredAt(int blockX, int blockZ) { return explored != null && explored.explored(blockX >> 4, blockZ >> 4); }
 }

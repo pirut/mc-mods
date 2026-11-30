@@ -110,6 +110,61 @@ public final class FarBuilds {
         return new Summary(tops, low, best);
     }
 
+    /**
+     * What a generated cube holds that the far terrain's ground does not (see {@code CubeGenerator#farColumnsApproximate}):
+     * trees, buildings and anything else standing on natural ground. Leaves and logs count, and so does every solid
+     * block that is not natural ground (stone, dirt, sand, snow, ice and the like); the block a summary is mostly made
+     * of is the one most of its block columns' tops are, so a forest reads as its leaves and a village as its roofs.
+     * Null when the cube holds none.
+     */
+    @Nullable
+    public static Summary summarizeFeatures(PalettedContainerRO<BlockState> states) {
+        Map<BlockState, Integer> seen = new IdentityHashMap<>();
+        byte[] tops = new byte[256];
+        java.util.Arrays.fill(tops, (byte) -1);
+        int low = 16;
+        boolean any = false;
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            BlockState top = null;
+            for (int y = 0; y < 16; y++) {
+                BlockState state = states.get(x, y, z);
+                if (!feature(state)) continue;
+                any = true;
+                low = Math.min(low, y);
+                tops[x + 16 * z] = (byte) y;
+                top = state;
+            }
+            if (top != null) seen.merge(top, 1, Integer::sum);
+        }
+        if (!any) return null;
+        BlockState best = Blocks.OAK_LEAVES.defaultBlockState();
+        int most = 0;
+        for (var entry : seen.entrySet()) if (entry.getValue() > most) { most = entry.getValue(); best = entry.getKey(); }
+        return new Summary(tops, low, best);
+    }
+
+    /** Whether a generated block is a feature standing on the ground rather than the ground itself. */
+    static boolean feature(BlockState state) {
+        if (state.isAir() || state.getBlock() instanceof LiquidBlock) return false;
+        if (state.getBlock() instanceof LeavesBlock || state.is(net.minecraft.tags.BlockTags.LOGS)) return true;
+        return state.blocksMotion() && !natural(state);
+    }
+
+    /** Ground the world generates: stone, dirt, sand, snow, ice, ores and the like, by tag or, before tags are bound, by block. */
+    static boolean natural(BlockState state) {
+        if (state.is(net.minecraft.tags.BlockTags.OVERWORLD_CARVER_REPLACEABLES) || state.is(net.minecraft.tags.BlockTags.NETHER_CARVER_REPLACEABLES)
+                || state.is(net.minecraft.tags.BlockTags.ICE) || state.is(net.minecraft.tags.BlockTags.SNOW)) return true;
+        if (NATURAL.contains(state.getBlock())) return true;
+        String name = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath();
+        return name.endsWith("_ore") || name.endsWith("terracotta") && !name.contains("glazed");
+    }
+
+    private static final Set<net.minecraft.world.level.block.Block> NATURAL = Set.of(Blocks.STONE, Blocks.DEEPSLATE, Blocks.GRANITE, Blocks.DIORITE,
+            Blocks.ANDESITE, Blocks.TUFF, Blocks.CALCITE, Blocks.DRIPSTONE_BLOCK, Blocks.BEDROCK, Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.COARSE_DIRT,
+            Blocks.PODZOL, Blocks.ROOTED_DIRT, Blocks.MUD, Blocks.MYCELIUM, Blocks.MOSS_BLOCK, Blocks.SAND, Blocks.RED_SAND, Blocks.GRAVEL,
+            Blocks.SANDSTONE, Blocks.RED_SANDSTONE, Blocks.CLAY, Blocks.SNOW_BLOCK, Blocks.POWDER_SNOW, Blocks.ICE, Blocks.PACKED_ICE, Blocks.BLUE_ICE,
+            Blocks.NETHERRACK, Blocks.BASALT, Blocks.BLACKSTONE, Blocks.SOUL_SAND, Blocks.SOUL_SOIL, Blocks.END_STONE, Blocks.OBSIDIAN, Blocks.MAGMA_BLOCK);
+
     /** Whether a block counts as part of a build from afar. */
     static boolean built(BlockState state) {
         return !state.isAir() && !(state.getBlock() instanceof LiquidBlock) && !(state.getBlock() instanceof LeavesBlock) && state.blocksMotion();
@@ -127,6 +182,21 @@ public final class FarBuilds {
     boolean putIfAbsent(long cubeKey, Summary summary) {
         Square square = square(CubeKey.x(cubeKey), CubeKey.z(cubeKey), true);
         return square != null && square.put(cubeKey, summary, true);
+    }
+
+    /**
+     * Any thread: records that cube column x, z holds generated cubes at its surface, so far columns lay the cubes'
+     * own features there rather than guessed ones. True when it was not known before.
+     */
+    public boolean markExplored(int cubeX, int cubeZ) {
+        Square square = square(cubeX, cubeZ, true);
+        return square != null && square.explore(cubeX, cubeZ);
+    }
+
+    /** Any thread: whether cube column x, z holds generated cubes at its surface (see {@link #markExplored}). */
+    public boolean explored(int cubeX, int cubeZ) {
+        Square square = square(cubeX, cubeZ, false);
+        return square != null && square.explored(cubeX, cubeZ);
     }
 
     /** Any thread: the builds in cube columns minX..maxX, minZ..maxZ, by cube key. */
@@ -177,11 +247,16 @@ public final class FarBuilds {
     }
 
     /** Whether the saves from before these summaries existed have been read. */
-    boolean scanned() { return Files.exists(directory.resolve(SCANNED)); }
+    boolean scanned() { return scanned(SCANNED); }
 
-    void markScanned() throws IOException {
+    /** Whether the scan named {@code marker} has run in this world. */
+    boolean scanned(String marker) { return Files.exists(directory.resolve(marker)); }
+
+    void markScanned() throws IOException { markScanned(SCANNED); }
+
+    void markScanned(String marker) throws IOException {
         Files.createDirectories(directory);
-        Files.writeString(directory.resolve(SCANNED), "Builds in every cube saved before far builds were kept have been read.\n");
+        Files.writeString(directory.resolve(marker), "Builds in every cube saved before far builds were kept have been read.\n");
     }
 
     /** Any thread: writes every changed file. */
@@ -202,7 +277,21 @@ public final class FarBuilds {
         final long key;
         final Path file;
         private final Long2ObjectOpenHashMap<Summary> cubes = new Long2ObjectOpenHashMap<>();
+        /** Cube columns explored, bit (x & 255) + 256 (z & 255). */
+        private final java.util.BitSet explored = new java.util.BitSet();
         private boolean dirty;
+
+        private static int bit(int cubeX, int cubeZ) { return (cubeX & ((1 << SQUARE_SHIFT) - 1)) | (cubeZ & ((1 << SQUARE_SHIFT) - 1)) << SQUARE_SHIFT; }
+
+        synchronized boolean explore(int cubeX, int cubeZ) {
+            int bit = bit(cubeX, cubeZ);
+            if (explored.get(bit)) return false;
+            explored.set(bit);
+            dirty = true;
+            return true;
+        }
+
+        synchronized boolean explored(int cubeX, int cubeZ) { return explored.get(bit(cubeX, cubeZ)); }
 
         Square(long key, Path file) { this.key = key; this.file = file; }
 
@@ -233,6 +322,7 @@ public final class FarBuilds {
             if (!Files.exists(file)) return;
             CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
             if (root.getInt("v") != VERSION) return;
+            if (root.contains("e", Tag.TAG_LONG_ARRAY)) explored.or(java.util.BitSet.valueOf(root.getLongArray("e")));
             List<BlockState> palette = new ArrayList<>();
             for (Tag entry : root.getList("palette", Tag.TAG_COMPOUND)) {
                 palette.add(NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), (CompoundTag) entry));
@@ -255,7 +345,7 @@ public final class FarBuilds {
             synchronized (this) {
                 if (!dirty) return false;
                 dirty = false;
-                empty = cubes.isEmpty();
+                empty = cubes.isEmpty() && explored.isEmpty();
                 Map<BlockState, Integer> index = new HashMap<>();
                 ListTag palette = new ListTag(), list = new ListTag();
                 for (var entry : cubes.long2ObjectEntrySet()) {
@@ -275,6 +365,7 @@ public final class FarBuilds {
                 root.putInt("v", VERSION);
                 root.put("palette", palette);
                 root.put("cubes", list);
+                if (!explored.isEmpty()) root.putLongArray("e", explored.toLongArray());
             }
             try {
                 if (empty) { Files.deleteIfExists(file); return false; }

@@ -60,6 +60,25 @@ public final class FarServer {
     private final IdMap<Holder<Biome>> biomeIds;
     /** What players built, for the coarse levels whose voxels cover several cubes. */
     private final FarBuilds builds;
+    /**
+     * Whether this world's far columns only approximate its cubes (see {@link CubeGenerator#farColumnsApproximate}):
+     * then every generated cube's features are summarized and laid over the far columns at every level.
+     */
+    private final boolean approximate;
+    /** The block height the far ground stops at for features (see {@link CubeGenerator#farGroundCeiling}). */
+    private final int ceiling;
+    /** Generated cubes whose features changed what is kept, waiting for {@link #FEATURE_TICKS} to remake columns. */
+    private final ConcurrentLinkedQueue<Long> featured = new ConcurrentLinkedQueue<>();
+    /**
+     * Ticks between remaking the far columns over newly generated cubes: exploring makes cubes many times a second,
+     * and one remake for all of them every few seconds is plenty, since the columns near a player sit under the
+     * real cubes anyway.
+     */
+    private static final int FEATURE_TICKS = 100;
+    /** The scan of saves made before feature summaries were kept, for approximate generators. */
+    private static final String FEATURES_SCANNED = "scanned-features-v1";
+    /** Far columns made with generated cubes' features laid over them, by level, for diagnostics. */
+    private final java.util.concurrent.atomic.AtomicIntegerArray featuredColumns = new java.util.concurrent.atomic.AtomicIntegerArray(Far.MAX_LEVEL + 1);
     /** Summarizes saved builds off the server thread, in the order they were saved. */
     private final java.util.concurrent.ExecutorService summarizer = java.util.concurrent.Executors.newSingleThreadExecutor(
             NamedThreads.daemon("Far builds", Thread.MIN_PRIORITY));
@@ -347,8 +366,10 @@ public final class FarServer {
         this.blocks = generator.farBlocks();
         previewWorkers.allowCoreThreadTimeOut(true);
         this.builds = new FarBuilds(storage.directory().resolveSibling("builds"));
+        this.approximate = generator.farColumnsApproximate();
+        this.ceiling = generator.farGroundCeiling();
         this.store = openStore(storage.directory().resolveSibling("far"), generator, biomes);
-        if (!builds.scanned()) {
+        if (approximate ? !builds.scanned(FEATURES_SCANNED) : !builds.scanned()) {
             Thread scan = new Thread(this::scanOldSaves, "Far builds scan");
             scan.setDaemon(true);
             scan.setPriority(Thread.MIN_PRIORITY);
@@ -547,14 +568,16 @@ public final class FarServer {
         int epoch = store == null ? 0 : store.epoch(key);
         int level = Far.level(key);
         FarColumn column = new FarColumn();
+        if (approximate) column.explored = builds::explored;
         if (PACKETS) generator.farColumnCompact(level, Far.x(key), Far.z(key), column);
         else generator.farColumn(level, Far.x(key), Far.z(key), column);
         byte[] runs = column.sections.isEmpty() && column.packet != null ? runs(level, Far.x(key), Far.z(key), column) : null;
         CubePayloads.FarColumnData data;
         if (runs != null) data = new CubePayloads.FarColumnData(key, column.bottom, List.of(), column.drops, runs);
         else {
+            if (approximate) foldFeatures(level, Far.x(key), Far.z(key), column);
             if (level <= Far.EDIT_LEVELS) foldSavedCubes(level, Far.x(key), Far.z(key), column);
-            else foldBuilds(level, Far.x(key), Far.z(key), column);
+            else if (!approximate) foldBuilds(level, Far.x(key), Far.z(key), column);
             List<byte[]> sections = new ArrayList<>(column.sections.size());
             for (LevelChunkSection section : column.sections) sections.add(section == null ? new byte[0] : CubeCodec.sectionBytes(section));
             data = new CubePayloads.FarColumnData(key, column.bottom, sections, column.drops);
@@ -703,6 +726,29 @@ public final class FarServer {
         }
     }
 
+    /**
+     * Lays the features of the generated cubes under a column over it, at any level (see {@link FarOverlay}): what
+     * those cubes hold above their ground (trees, buildings, builds) stands on the far ground block column by block
+     * column, so explored land shows its real forests and villages where the generator could only guess.
+     */
+    private void foldFeatures(int level, int columnX, int columnZ, FarColumn column) {
+        int cubes = Math.max(1, Far.width(level) >> 4), minX = (columnX * Far.width(level)) >> 4, minZ = (columnZ * Far.width(level)) >> 4;
+        var found = builds.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1);
+        if (found.isEmpty()) return;
+        FarOverlay overlay = new FarOverlay(column, level, columnX, columnZ, ceiling);
+        for (var entry : found.long2ObjectEntrySet()) {
+            long cube = entry.getLongKey();
+            FarBuilds.Summary summary = entry.getValue();
+            int baseX = CubeKey.x(cube) << 4, baseY = CubeKey.y(cube) << 4, baseZ = CubeKey.z(cube) << 4;
+            byte[] tops = summary.tops();
+            for (int i = 0; i < 256; i++) {
+                if (tops[i] < 0) continue;
+                overlay.column(baseX + (i & 15), baseZ + (i >> 4), baseY + summary.low(), baseY + tops[i], summary.block(), summary.block());
+            }
+        }
+        if (overlay.apply(this::section) > 0) featuredColumns.incrementAndGet(level);
+    }
+
     /** Stands the summarized builds under a coarse column on its ground. */
     private void foldBuilds(int level, int columnX, int columnZ, FarColumn column) {
         int cubes = 1 << level, minX = columnX * cubes, minZ = columnZ * cubes;
@@ -723,6 +769,7 @@ public final class FarServer {
      */
     public void summarize(long cubeKey, PalettedContainer<BlockState> states) {
         if (closed) return;
+        if (approximate) { generated(cubeKey, states); return; }
         summarized.add(cubeKey);
         summarizer.execute(() -> {
             try {
@@ -734,6 +781,37 @@ public final class FarServer {
         });
     }
 
+    /** Whether far columns lay generated cubes' features over themselves (see {@link CubeGenerator#farColumnsApproximate}). */
+    public boolean approximate() { return approximate; }
+
+    /**
+     * For an approximate generator: a cube was generated or saved. If it is at its column's surface, the column is
+     * marked explored and the cube's features summarized in the background, and the far columns over it are remade a
+     * little later if that changed anything. {@code states} must not change afterwards (a copy, or a cube's own blocks
+     * once stored).
+     */
+    public void generated(long cubeKey, PalettedContainer<BlockState> states) {
+        if (closed || !approximate) return;
+        summarized.add(cubeKey);
+        summarizer.execute(() -> {
+            try {
+                int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
+                if (!atSurface(x, y, z)) return;
+                boolean changed = builds.markExplored(x, z);
+                changed |= builds.put(cubeKey, FarBuilds.summarizeFeatures(states));
+                if (changed) featured.add(cubeKey);
+            } catch (RuntimeException failure) {
+                Cubic.LOGGER.warn("Could not summarize the features in cube {}", CubeKey.toString(cubeKey), failure);
+            }
+        });
+    }
+
+    /** Whether a cube reaches the band its column's ground and what stands on it can take: from 16 under to 64 over. */
+    private boolean atSurface(int cubeX, int cubeY, int cubeZ) {
+        int surface = generator.surfaceY((cubeX << 4) + 8, (cubeZ << 4) + 8), bottom = cubeY << 4;
+        return bottom + 15 >= surface - 16 && bottom <= surface + 64;
+    }
+
     /** Reads the builds in every edited cube saved before summaries were kept. */
     private void scanOldSaves() {
         long start = System.nanoTime();
@@ -741,14 +819,26 @@ public final class FarServer {
         try {
             storage.forEachSaved((cubeKey, tag) -> {
                 if (closed) throw new java.util.concurrent.CancellationException();
-                if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
+                if (summarized.contains(cubeKey)) return;
+                if (approximate) {
+                    int x = CubeKey.x(cubeKey), y = CubeKey.y(cubeKey), z = CubeKey.z(cubeKey);
+                    if (!atSurface(x, y, z)) return;
+                    counts[0]++;
+                    boolean changed = builds.markExplored(x, z);
+                    FarBuilds.Summary found = FarBuilds.summarizeFeatures(codec.read(tag).section().getStates());
+                    if (found != null) { changed |= builds.putIfAbsent(cubeKey, found); counts[1]++; }
+                    if (changed) featured.add(cubeKey);
+                    return;
+                }
+                if (tag.getBoolean(CubeCodec.UNTOUCHED)) return;
                 counts[0]++;
                 FarBuilds.Summary summary = FarBuilds.summarize(codec.read(tag).section().getStates(),
                         CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
                 if (summary != null && builds.putIfAbsent(cubeKey, summary)) { counts[1]++; rebuilt.add(cubeKey); }
             });
             builds.flush();
-            builds.markScanned();
+            if (approximate) builds.markScanned(FEATURES_SCANNED);
+            else builds.markScanned();
             if (counts[0] > 0) Cubic.LOGGER.info("Far terrain: read {} builds in {} edited cubes saved before, in {} ms",
                     counts[1], counts[0], (System.nanoTime() - start) / 1_000_000);
         } catch (java.util.concurrent.CancellationException stopped) {
@@ -813,6 +903,18 @@ public final class FarServer {
         ticks++;
         for (Long key; (key = failed.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
         if (ticks % 100 == 0) for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
+        if (ticks % FEATURE_TICKS == 0) {
+            LongOpenHashSet columns = new LongOpenHashSet();
+            for (Long cube; (cube = featured.poll()) != null; ) {
+                int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
+                for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) columns.add(Far.key(level, cubeX >> level, cubeZ >> level));
+            }
+            for (long key : columns) {
+                forget(key);
+                prints.edited(key);
+                stale.add(key);
+            }
+        }
         for (Long cube; (cube = rebuilt.poll()) != null; ) {
             int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
             for (int level = Far.EDIT_LEVELS + 1; level <= Far.MAX_LEVEL; level++) {
@@ -889,6 +991,11 @@ public final class FarServer {
     public String builds() {
         StringBuilder levels = new StringBuilder();
         for (int i = 0; i < builtColumns.length(); i++) levels.append(i == 0 ? "" : ", ").append("level ").append(Far.EDIT_LEVELS + 1 + i).append(": ").append(builtColumns.get(i));
+        if (approximate) {
+            StringBuilder made = new StringBuilder();
+            for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) made.append(level == Far.MIN_LEVEL ? "" : ", ").append(featuredColumns.get(level));
+            return builds.cubes() + " generated cubes with features, laid over far columns made (" + made + ")";
+        }
         return builds.cubes() + " cubes with builds, shown in coarse far columns made (" + levels + ")";
     }
     /** Columns skipped because their player had moved far away before their turn came. */

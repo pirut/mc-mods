@@ -3,7 +3,10 @@ package io.github.pirut.axismundi.gen;
 import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.chunks3.far.Far;
+import io.github.pirut.chunks3.far.FarOverlay;
 import io.github.pirut.chunks3.gen.FarColumn;
+import io.github.pirut.chunks3.gen.FarFeatures;
+import io.github.pirut.chunks3.gen.FarStructures;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
@@ -116,6 +119,7 @@ public final class AxisFarColumn {
     /** Clears the world-aligned height sample cache (called on close and by cold benchmarks). */
     public void clearCache() {
         heightCache.clear();
+        structures = null;
     }
 
     /** Returns total exact {@code getBaseColumn} evaluations performed since creation or reset. */
@@ -354,6 +358,53 @@ public final class AxisFarColumn {
             section.recalcBlockCounts();
             out.sections.add(section.hasOnlyAir() ? null : section);
         }
+
+        // 5. Trees and buildings from the seed, over the Overworld ground, where no real cubes stand yet.
+        if (owMaxSec >= 0 && !cancelled.getAsBoolean()) {
+            features(level, columnX, columnZ, out, heights, waters, quarterBiomes, overworld, owGen, owRandom);
+        }
+    }
+
+    /** Structures from the source level's generator, laid out once per start and shared by every column and level. */
+    @Nullable private volatile FarStructures structures;
+
+    /**
+     * Lays the seed's structures and trees over a filled column (see {@link FarStructures} and {@link FarFeatures}):
+     * buildings and individual crowns through a {@link FarOverlay} at the finer levels, canopy voxel by voxel past
+     * them. Real generated cubes win: {@link FarColumn#explored} keeps both out of explored ground.
+     */
+    private void features(int level, int columnX, int columnZ, FarColumn out, int[] heights, int[] waters, Holder<Biome>[] quarterBiomes,
+                          ServerLevel overworld, ChunkGenerator owGen, RandomState owRandom) {
+        int step = 1 << level, width = Far.SIZE * step;
+        int baseX = columnX * width, baseZ = columnZ * width;
+        FarFeatures.Ground sampled = (x, z) -> {
+            long packed = sampleOverworldColumn(owGen, owRandom, x & ~3, z & ~3);
+            int h = unpackSolidY(packed), w = unpackWaterY(packed);
+            return w != Integer.MIN_VALUE && w > h ? Integer.MIN_VALUE : h;
+        };
+        FarFeatures.Ground ground = (x, z) -> {
+            int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
+            if (lx < 0 || lx > 15 || lz < 0 || lz > 15) return sampled.top(x, z);
+            int cell = lz << 4 | lx;
+            return waters[cell] != Integer.MIN_VALUE && waters[cell] > heights[cell] ? Integer.MIN_VALUE : heights[cell];
+        };
+        FarFeatures.Biomes biomes = (x, z) -> {
+            int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
+            if (lx >= 0 && lx <= 15 && lz >= 0 && lz <= 15) return quarterBiomes[(lz >> 2) << 2 | (lx >> 2)];
+            int g = sampled.top(x, z);
+            return overworld.getUncachedNoiseBiome(x >> 2, Math.max(g, seaLevel) >> 2, z >> 2);
+        };
+        long seed = overworld.getSeed();
+        var sections = FarOverlay.sections(biomeIds, plainsBiome);
+        FarOverlay overlay = new FarOverlay(out, level, columnX, columnZ, AxisBands.OVERWORLD_MAX_Y + 1);
+        if (level <= FarStructures.MOST_LEVEL) {
+            FarStructures made = structures;
+            if (made == null) structures = made = new FarStructures(overworld, sampled);
+            made.stamp(out, overlay);
+        }
+        if (level <= FarFeatures.CROWN_LEVELS) FarFeatures.plant(out, overlay, seed, ground, biomes);
+        if (!overlay.isEmpty()) overlay.apply(sections);
+        if (level > FarFeatures.CROWN_LEVELS) FarFeatures.canopy(out, level, columnX, columnZ, seed, ground, biomes, sections, AxisBands.OVERWORLD_MAX_Y + 1);
     }
 
     /** Functional sampler returning packed {@code (waterY << 32) | (solidY & 0xFFFFFFFFL)} at world {@code (wx, wz)}. */
