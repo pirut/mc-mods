@@ -68,7 +68,7 @@ class ZoomSourceTest {
         return section;
     }
 
-    private static final class Fake implements ZoomSource.World {
+    private static class Fake implements ZoomSource.World {
         final Map<Long, Cube> live = new HashMap<>();
         final Map<Long, CompoundTag> saved = new HashMap<>();
         final Map<Long, LevelChunkSection> savedSections = new HashMap<>();
@@ -152,6 +152,27 @@ class ZoomSourceTest {
         // 3x3 columns of two cubes, less the two that were had, plus the 3x3 roof cubes at maxY + 1 for the anti-xray
         // filter's top boundary (nothing live or saved there either, so they are generated too).
         assertEquals(25, world.generated);
+    }
+
+    @Test void overlappingHalosReusePristineGenerationAndStillPreferWorldEdits() throws Exception {
+        var cache = new ZoomSource.GeneratedTerrain(128);
+        Fake world = new Fake() {
+            @Override public LevelChunkSection generate(int x, int y, int z) {
+                return cache.section(CubeKey.pack(x, y, z), () -> super.generate(x, y, z));
+            }
+        };
+        tile(world, 12);
+        assertEquals(27, world.generated);
+        world.save(0, 4, 0, marked(SAVED), false);
+        Cube live = new Cube(1, 4, 0, marked(LIVE));
+        world.live.put(live.key, live);
+        var next = ZoomSource.tile(world, 1, 0, 12).get(30, TimeUnit.SECONDS);
+        assertEquals(36, world.generated, "only the new strip of three columns and their roofs");
+        assertEquals(LIVE, marker(next, 4, 0, 0));
+        assertEquals(SAVED, marker(next, 4, -1, 0));
+        int[] first = cache.skyTops(0, () -> new int[256]);
+        first[0] = 100;
+        assertEquals(0, cache.skyTops(0, () -> { throw new AssertionError("cached"); })[0]);
     }
 
     @Test void aSnapshotNeverTouchesTheWorldsCubes() throws Exception {

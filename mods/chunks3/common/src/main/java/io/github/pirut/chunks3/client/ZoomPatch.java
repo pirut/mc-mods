@@ -108,10 +108,11 @@ final class ZoomPatch {
     /** Made with the first patch, never with zoom cubes off. */
     private static final class Shared {
         static final AtomicInteger THREADS = new AtomicInteger();
-        static final ExecutorService MESHERS = Executors.newFixedThreadPool(2, task -> {
+        static final ExecutorService MESHERS = Executors.newFixedThreadPool(Math.clamp(Integer.getInteger(
+                "chunks3.zoom.cubes.meshWorkers", Math.clamp(Runtime.getRuntime().availableProcessors() / 3, 1, 4)), 1, 8), task -> {
             Thread thread = new Thread(task, "Chunks3 zoom mesher " + THREADS.incrementAndGet());
             thread.setDaemon(true);
-            thread.setPriority(Thread.MIN_PRIORITY);
+            thread.setPriority(Thread.NORM_PRIORITY - 1);
             return thread;
         });
         /** A stone cube under a tile's range when no reduced bottom halo is provided. */

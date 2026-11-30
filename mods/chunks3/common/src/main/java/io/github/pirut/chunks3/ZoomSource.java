@@ -1,5 +1,7 @@
 package io.github.pirut.chunks3;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.CubePending;
@@ -19,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
@@ -48,13 +51,14 @@ import net.minecraft.world.level.chunk.PalettedContainerRO;
  */
 final class ZoomSource {
     private static final AtomicInteger THREAD = new AtomicInteger();
-    /** Small pool of low-priority daemon workers so zoom reads and generation never starve gameplay cubes. */
+    /** Snapshot workers share the per-player and per-world admission caps. Reserve processors for gameplay. */
     private static final ExecutorService WORKERS = Executors.newFixedThreadPool(
-            Math.max(1, Math.min(2, Runtime.getRuntime().availableProcessors() / 4)),
+            Math.clamp(Integer.getInteger("chunks3.zoom.cubes.sourceWorkers",
+                    Math.clamp(Runtime.getRuntime().availableProcessors() / 3, 1, 4)), 1, 8),
             task -> {
                 Thread thread = new Thread(task, "Zoom patch worker-" + THREAD.incrementAndGet());
                 thread.setDaemon(true);
-                thread.setPriority(Thread.NORM_PRIORITY - 2);
+                thread.setPriority(Thread.NORM_PRIORITY - 1);
                 return thread;
             });
 
@@ -157,6 +161,11 @@ final class ZoomSource {
         LevelChunkSection generate(int x, int y, int z);
         /** The generator's sky-blocking top at block {@code (x, z)}. */
         int skyTop(int x, int z);
+        default int[] skyTops(int cx, int cz) {
+            int[] tops = new int[256];
+            for (int i = 0; i < 256; i++) tops[i] = skyTop((cx << 4) + (i & 15), (cz << 4) + (i >> 4));
+            return tops;
+        }
         /** Biome at block {@code (x, y, z)}, or null when unknown. */
         @Nullable default Holder<Biome> biome(int x, int y, int z) { return null; }
         /** Server thread only: the live cube if loaded, else null. */
@@ -169,9 +178,39 @@ final class ZoomSource {
         boolean missingData(Throwable failure);
     }
 
+    /** Per-world pristine generator output shared by overlapping 3×3 halos. Saved and live data
+     * are resolved before this fallback. Failed generation is retried and the filter edits private copies. */
+    static final class GeneratedTerrain {
+        private final Cache<Long, LevelChunkSection> sections;
+        private final Cache<Long, int[]> tops;
+
+        GeneratedTerrain(int cubes) {
+            sections = CacheBuilder.newBuilder().maximumSize(cubes).build();
+            tops = CacheBuilder.newBuilder().maximumSize(cubes).build();
+        }
+
+        LevelChunkSection section(long key, Supplier<LevelChunkSection> generate) {
+            LevelChunkSection found = sections.getIfPresent(key);
+            if (found != null) return found;
+            LevelChunkSection made = generate.get();
+            sections.put(key, made);
+            return made;
+        }
+
+        int[] skyTops(long column, Supplier<int[]> generate) {
+            int[] pristine = tops.getIfPresent(column);
+            if (pristine == null) {
+                pristine = generate.get();
+                tops.put(column, pristine);
+            }
+            return pristine.clone(); // fold raises the copy to include this snapshot's edits
+        }
+    }
+
     /** Adapts a live {@link ServerCubeWorld} to {@link World}. */
     static World of(ServerCubeWorld world) {
         CubeGenerator generator = world.generator();
+        GeneratedTerrain terrain = new GeneratedTerrain(Math.clamp(Integer.getInteger("chunks3.zoom.cubes.generatedCache", 512), 0, 4096));
         return new World() {
             @Override public int lowestTop(int cx, int cz) { return generator.lowestSurface(cx, cz); }
             @Override public int highestTop(int cx, int cz) { return generator.highestSurface(cx, cz); }
@@ -179,7 +218,11 @@ final class ZoomSource {
             @Override public LongList liveEditedIn(int minX, int maxX, int minZ, int maxZ) { return world.liveEditedIn(minX, maxX, minZ, maxZ); }
             @Override @Nullable public CompoundTag read(long key) throws IOException { return world.storage().read(key); }
             @Override public LevelChunkSection decode(CompoundTag tag) { return world.codec().read(tag).section(); }
-            @Override public LevelChunkSection generate(int x, int y, int z) { return generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras()); }
+            @Override public LevelChunkSection generate(int x, int y, int z) { return terrain.section(
+                    CubeKey.pack(x, y, z), () -> generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras())); }
+            @Override public int[] skyTops(int cx, int cz) {
+                return terrain.skyTops(CubeKey.column(cx, cz), () -> World.super.skyTops(cx, cz));
+            }
             @Override public int skyTop(int x, int z) { return generator.skyTopY(x, z); }
             @Override @Nullable public Holder<Biome> biome(int x, int y, int z) { return generator.biome(x, y, z); }
             @Override @Nullable public Cube live(long key) { return world.cubes.get(key); }
@@ -487,9 +530,7 @@ final class ZoomSource {
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int c = (dz + 1) * 3 + (dx + 1);
             if (tops[c] != null) continue;
-            int[] column = new int[256];
-            int x0 = (cx + dx) << 4, z0 = (cz + dz) << 4;
-            for (int b = 0; b < 256; b++) column[b] = world.skyTop(x0 + (b & 15), z0 + (b >> 4));
+            int[] column = world.skyTops(cx + dx, cz + dz);
             fold(column, slices, range, dx, dz);
             tops[c] = column;
         }
