@@ -1954,6 +1954,13 @@ public final class FarRenderer {
         }
         // Spatial dither still runs in the shaders every frame; only timed arrivals need a new pick.
         boolean band = FADE && pack && gpu.jittered();
+        // Vanilla prepares its culling frustum with max(render FOV, configured FOV).
+        // In a spyglass that still queues the whole unzoomed cone. Use the projection
+        // actually sent to the far shaders, including any view bob and camera tilt.
+        if (zoomView != null && !pack && frustum.getClass() == Frustum.class) {
+            frustum = new Frustum(modelView, projection);
+            frustum.prepare(position.x, position.y, position.z);
+        }
         FrustumAccess plain = frustum.getClass() == Frustum.class && frustum instanceof FrustumAccess view ? view : null;
         // The fade clock, read once for the frame: a walk is due, and is walked, by the same time.
         int now = FarGpu.now();
