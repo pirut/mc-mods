@@ -84,6 +84,9 @@ final class References {
             v.add(new View("nether-y" + y + "-S", Layer.NETHER, spawnX, y, spawnZ, 0, 0, "noon", far, false));
             v.add(new View("nether-y" + y + "-down", Layer.NETHER, spawnX, y, spawnZ, 180, 60, "noon", far, false));
         }
+        v.add(new View("flight-horizon", Layer.OVERWORLD, spawnX + 500, ground + 40, spawnZ - 200, -90, 15, "noon", rd, false));
+        v.add(new View("rain-y310", Layer.OVERWORLD, spawnX, 310, spawnZ, 180, -45, "noon", rd, false));
+        v.add(new View("end-night-vision", Layer.END, climbX, 642, climbZ, 180, 20, "midnight", far, false));
         return v;
     }
 

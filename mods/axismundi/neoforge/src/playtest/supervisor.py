@@ -18,7 +18,9 @@ import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[5]
-GAME = REPO / "mods/axismundi/neoforge/run-playtest"
+LOADER = os.getenv("AXIS_PLAYTEST_LOADER", "neoforge")
+VARIANT = os.getenv("AXIS_PLAYTEST_VARIANT", "plain")
+GAME = REPO / "mods/axismundi" / LOADER / "run-playtest"
 BUDGET_S = int(os.environ.get("AXIS_PLAYTEST_WALL_MIN", "34")) * 60
 SHUTDOWN_LIMIT_S = 90
 
@@ -61,7 +63,7 @@ def stop(process):
 def scan_logs(paths):
     """Lines at ERROR level, or exceptions, that mention axismundi, chunks3 or mixin."""
     hits = []
-    pattern = re.compile(r"axismundi|chunks3|mixin", re.IGNORECASE)
+    pattern = re.compile(r"axismundi|chunks3|mixin|iris|sodium|shader", re.IGNORECASE)
     # Known runner noise that names no mod: the narrator's missing text-to-speech library.
     noise = re.compile(r"flite|Narrator|libflite", re.IGNORECASE)
     for path in paths:
@@ -106,9 +108,11 @@ def main():
     )
     command = [
         "xvfb-run", "-a", "-s", "-screen 0 1280x720x24",
-        "./gradlew", "--no-daemon", "--console=plain", ":axismundi:neoforge:runPlaytestClient",
+        "./gradlew", "--configure-on-demand", "--console=plain", f":axismundi:{LOADER}:runPlaytestClient",
         f"-PplaytestJvmArgs={JVM_ARGS}",
     ]
+    if VARIANT in ("shader", "sodium-iris"):
+        command.append("-PplaytestShaders")
     print("+", " ".join(command), flush=True)
     start = time.monotonic()
     result = {"settings": {"options": OPTIONS, "jvm": JVM_ARGS, "xvfb": "1280x720x24", "gl": "Mesa llvmpipe (LIBGL_ALWAYS_SOFTWARE=1)"}}
@@ -189,8 +193,8 @@ def main():
     report["summary"] = counts
     report_path.write_text(json.dumps(report, indent=2))
 
-    complete = "finished" in report.get("meta", {})
-    lines = ["## Axis Mundi client play-test (NeoForge)", "",
+    complete = "finished" in report.get("meta", {}) and "aborted" not in report["meta"] and result["exitCode"] == 0
+    lines = [f"## Axis Mundi client play-test ({LOADER}, {VARIANT})", "",
              f"Harness {'completed' if complete else 'did NOT complete'}; wall {result['wallSeconds']} s; "
              f"shutdown {result['shutdownSeconds']} s; summary {counts}", "",
              "| Check | Status | Summary |", "| --- | --- | --- |"]
@@ -204,11 +208,16 @@ def main():
     print("\n".join(lines))
     for c in checks:
         if c["status"] == "fail":
-            print(f"::warning title=Axis Mundi play-test {c['id']}::{str(c.get('summary', ''))[:500]}")
+            print(f"::error title=Axis Mundi play-test {c['id']}::{str(c.get('summary', ''))[:500]}")
     if not complete:
         tail = (out / "client-console.log").read_text(errors="replace").splitlines()[-120:]
         print("\n".join(tail), file=sys.stderr)
         sys.exit("The play-test harness did not finish; see the artifact's logs.")
+
+    unresolved = [c["id"] for c in checks if c["status"] in {"fail", "inconclusive", "not-automated"}
+                  and c.get("summary") != "skipped: section not selected"]
+    if unresolved:
+        sys.exit("Unresolved checks: " + ", ".join(unresolved))
 
 
 if __name__ == "__main__":

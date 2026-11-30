@@ -37,3 +37,52 @@ tasks.register('remapRetailTestJar', net.fabricmc.loom.task.RemapJarTask) {
     destinationDirectory = layout.buildDirectory.dir('retail-test')
 }
 sourceSets.retailTest.java.srcDir '../packtest/java'
+
+def chunks = project(':chunks3:fabric')
+sourceSets {
+    playtest {
+        java.srcDir '../common/src/playtest/java'
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output + chunks.sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output + chunks.sourceSets.main.output
+    }
+}
+loom {
+    runs {
+        playtestClient {
+            client()
+            source sourceSets.playtest
+            runDir 'run-playtest'
+            vmArgs providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ')
+            programArgs '--width', '1280', '--height', '720'
+        }
+    }
+}
+
+// Loom groups each mod's resource and class directories on the development classpath.
+loom.mods {
+    axismundi { sourceSet sourceSets.main }
+    axismundiplaytest { sourceSet sourceSets.playtest }
+    axisretailtest { sourceSet sourceSets.retailTest }
+}
+sourceSets.retailTest.runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+loom.runs {
+    portalClient {
+        client()
+        source sourceSets.retailTest
+        runDir 'run-portals'
+        vmArgs '-Xmx6G', '-Daxismundi.retailTest=true'
+        if (project.hasProperty('revisitWorld')) {
+            vmArg '-Daxismundi.retailRevisit=true'
+            programArgs '--quickPlaySingleplayer', project.property('revisitWorld')
+        }
+    }
+}
+if (providers.gradleProperty('playtestImmersive').isPresent()) {
+    dependencies { modLocalRuntime 'maven.modrinth:immersiveportals:vOmUATGw' }
+}
+if (providers.gradleProperty('playtestShaders').isPresent()) {
+    dependencies {
+        modLocalRuntime "maven.modrinth:iris:${chunks.iris_fabric_version}"
+        modLocalRuntime "maven.modrinth:sodium:${chunks.sodium_fabric_version}"
+    }
+}

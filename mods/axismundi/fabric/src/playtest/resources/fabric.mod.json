@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1, "id": "axismundiplaytest", "version": "1.0", "environment": "client",
+  "entrypoints": {
+    "client": ["io.github.pirut.axismundi.playtest.FabricPlaytest"],
+    "frex_flawless_frames": ["io.github.pirut.axismundi.playtest.PlaytestFlawless::acceptController"]
+  },
+  "mixins": ["axismundiplaytest.mixins.json"],
+  "depends": {"axismundi": "*"}
+}

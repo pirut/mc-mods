@@ -43,6 +43,7 @@ tasks.named('test', Test) {
 // ---------------------------------------------------------------------------------------------------------------
 sourceSets {
     playtest {
+        java.srcDir "../common/src/playtest/java"
         compileClasspath += sourceSets.main.output + chunks3Project.sourceSets.main.output
         runtimeClasspath += sourceSets.main.output + chunks3Project.sourceSets.main.output
     }
@@ -77,4 +78,11 @@ tasks.register('packTestJar', Jar) {
     from sourceSets.playtest.output
     archiveClassifier = 'pack-test'
     destinationDirectory = layout.buildDirectory.dir('pack-test')
+}
+
+if (providers.gradleProperty('playtestShaders').isPresent()) {
+    dependencies {
+        runtimeOnly "maven.modrinth:iris:${chunks3Project.iris_neoforge_version}"
+        runtimeOnly "maven.modrinth:sodium:${chunks3Project.sodium_neoforge_version}"
+    }
 }

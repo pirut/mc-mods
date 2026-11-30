@@ -14,14 +14,6 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.contents.TranslatableContents;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.client.event.ClientChatReceivedEvent;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.RenderFrameEvent;
-import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
-import net.neoforged.neoforge.client.event.ScreenshotEvent;
-import net.neoforged.neoforge.common.NeoForge;
 import org.slf4j.Logger;
 
 /**
@@ -29,7 +21,6 @@ import org.slf4j.Logger;
  * {@code AXIS_PLAYTEST_OUT} on a GitHub Actions runner: then, once the title screen is up, it starts {@link Scenario}
  * on its own thread. Render-thread work (screenshots, fog sampling, chat) happens in the event listeners here.
  */
-@Mod(value = PlaytestMod.MOD_ID, dist = Dist.CLIENT)
 public final class PlaytestMod {
     static final String MOD_ID = "axismundiplaytest";
     static final Logger LOG = LogUtils.getLogger();
@@ -51,13 +42,6 @@ public final class PlaytestMod {
     private boolean started;
 
     public PlaytestMod() {
-        if (io.github.pirut.axismundi.retail.PackTest.enabled()) {
-            out = null;
-            var test = new io.github.pirut.axismundi.retail.PackTest();
-            NeoForge.EVENT_BUS.addListener((ClientTickEvent.Post event) -> test.tick(Minecraft.getInstance()));
-            NeoForge.EVENT_BUS.addListener((RenderFrameEvent.Post event) -> test.afterFrame());
-            return;
-        }
         String directory = System.getenv("AXIS_PLAYTEST_OUT");
         if (directory == null || !"true".equals(System.getenv("GITHUB_ACTIONS"))) {
             out = null;
@@ -70,11 +54,6 @@ public final class PlaytestMod {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
-        NeoForge.EVENT_BUS.addListener(this::afterFrame);
-        NeoForge.EVENT_BUS.addListener(this::stage);
-        NeoForge.EVENT_BUS.addListener(this::screenshot);
-        NeoForge.EVENT_BUS.addListener(this::chat);
-        NeoForge.EVENT_BUS.addListener(this::tick);
         LOG.info("Axis Mundi play-test driver armed, writing to {}", out);
     }
 
@@ -99,7 +78,7 @@ public final class PlaytestMod {
         return c.done;
     }
 
-    private void tick(ClientTickEvent.Post event) {
+    void tick() {
         if (started) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
@@ -113,7 +92,7 @@ public final class PlaytestMod {
         }
     }
 
-    private void afterFrame(RenderFrameEvent.Post event) {
+    void afterFrame() {
         frames.incrementAndGet();
         Minecraft mc = Minecraft.getInstance();
         if (active == null) {
@@ -130,16 +109,13 @@ public final class PlaytestMod {
         Capture c = active;
         active = null;
         try {
-            if (c.save) {
-                grabbing = c;
-                Screenshot.grab(out.toFile(), c.name + ".png", mc.getMainRenderTarget(),
-                        message -> c.done.complete(c.stats != null ? c.stats : new double[0]));
-                grabbing = null;
-            } else {
-                try (NativeImage image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
-                    c.stats = stats(image);
+            try (NativeImage image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+                if (c.save) {
+                    Path file = out.resolve("screenshots").resolve(c.name + ".png");
+                    Files.createDirectories(file.getParent());
+                    image.writeToFile(file);
                 }
-                c.done.complete(c.stats);
+                c.done.complete(stats(image));
             }
         } catch (Throwable t) {
             c.done.completeExceptionally(t);
@@ -147,14 +123,6 @@ public final class PlaytestMod {
             mc.options.hideGui = savedHideGui;
             PlaytestFlawless.set(false);
         }
-    }
-
-    /** The capture whose {@link Screenshot#grab} call is running; grab fires {@link ScreenshotEvent} synchronously. */
-    private Capture grabbing;
-
-    private void screenshot(ScreenshotEvent event) {
-        Capture c = grabbing;
-        if (c != null) c.stats = stats(event.getImage());
     }
 
     /** Mean luma of the whole frame, its top 40% (mostly sky) and bottom 40%, and the mean r, g, b; 0..1. */
@@ -179,23 +147,18 @@ public final class PlaytestMod {
         return new double[]{all / n, top / Math.max(1, nt), bottom / Math.max(1, nb), r / n, g / n, b / n};
     }
 
-    private void stage(RenderLevelStageEvent event) {
-        if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SKY) {
-            skyFog = fog(event);
-        } else if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_SOLID_BLOCKS) {
-            terrainFog = fog(event);
+    void sampleFog(boolean sky, double cameraY) {
+        float[] c = RenderSystem.getShaderFogColor();
+        float[] sample = {c[0], c[1], c[2], c[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(), (float) cameraY};
+        if (sky) skyFog = sample;
+        else {
+            terrainFog = sample;
             terrainFogShape = RenderSystem.getShaderFogShape().name();
         }
     }
 
-    private static float[] fog(RenderLevelStageEvent event) {
-        float[] c = RenderSystem.getShaderFogColor();
-        return new float[]{c[0], c[1], c[2], c[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(),
-                (float) event.getCamera().getPosition().y};
-    }
-
-    private void chat(ClientChatReceivedEvent event) {
-        String key = event.getMessage().getContents() instanceof TranslatableContents t ? t.getKey() : "";
-        chat.add(new String[]{Long.toString(System.currentTimeMillis()), key, event.getMessage().getString()});
+    void chat(net.minecraft.network.chat.Component message) {
+        String key = message.getContents() instanceof TranslatableContents t ? t.getKey() : "";
+        chat.add(new String[]{Long.toString(System.currentTimeMillis()), key, message.getString()});
     }
 }

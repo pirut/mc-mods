@@ -97,7 +97,7 @@ public final class RetailTest implements ClientModInitializer {
                 ServerPlayer player = server.getPlayerList().getPlayers().getFirst();
                 var level = player.serverLevel();
                 if (revisit) {
-                    entry = new BlockPos(98, 72, 30);
+                    entry = BlockPos.of(readEntry(mc));
                     var index = io.github.pirut.chunks3.portal.CubicPortals.index(level);
                     var partner = entry.offset(-1, -400, 0);
                     check(partner.equals(index.linked(entry)) && entry.equals(index.linked(partner)), "saved reciprocal link");
@@ -117,10 +117,14 @@ public final class RetailTest implements ClientModInitializer {
                         mc.execute(mc::stop);
                         return;
                     }
-                    player.teleportTo(level, wide ? 98.5 : 98.75, 72, seamless() ? 28 : 30.5, 0, 0);
+                    player.teleportTo(level, entry.getX() + (wide ? .5 : .75), entry.getY(), entry.getZ() + (seamless() ? -2 : .5), 0, 0);
                     return;
                 }
-                PackFixture.buildPortal(player, immersive, pos -> entry = pos)
+                PackFixture.buildPortal(player, immersive, pos -> {
+                    entry = pos;
+                    try { java.nio.file.Files.writeString(entryFile(mc), Long.toString(pos.asLong())); }
+                    catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
+                })
                         .exceptionally(error -> { mc.execute(() -> { throw new AssertionError(error); }); return null; });
             });
         } else if (stage == 3 && seamless() && !crossed && mc.player != null && entry != null
@@ -166,6 +170,18 @@ public final class RetailTest implements ClientModInitializer {
             stage++;
             mc.stop();
         }
+    }
+
+    private static java.nio.file.Path entryFile(Minecraft mc) {
+        return mc.getSingleplayerServer().getWorldPath(net.minecraft.world.level.storage.LevelResource.ROOT).resolve("retail-entry.txt");
+    }
+
+    private static long readEntry(Minecraft mc) {
+        try {
+            var file = entryFile(mc);
+            // Original retail regression save predates the recorded anchor.
+            return java.nio.file.Files.exists(file) ? Long.parseLong(java.nio.file.Files.readString(file)) : new BlockPos(98, 72, 30).asLong();
+        } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
     }
 
     private void showMenu(Minecraft mc) {
