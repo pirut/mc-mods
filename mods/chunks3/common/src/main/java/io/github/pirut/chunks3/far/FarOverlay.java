@@ -8,13 +8,13 @@ import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
- * What stands on a far column's ground (tree crowns, buildings, anything above the generated surface), gathered
+ * What stands on a far column's ground (tree crowns, anything above the generated surface), gathered
  * block column by block column and then laid over the column's voxels at its level. It is how the far terrain
  * keeps vertical features at every level: a voxel above the ground fills once the blocks standing in it fill at
  * least 1/{@link #FILL} of it, so a lone tree shows as a crown of 2- or 4-block voxels near by and a forest as a
  * canopy of 8-block ones further out, while a single tree never swells into a 32-block cube. The topmost voxel of
- * each feature takes the block its tops are mostly made of (leaves, roofs), the voxels under it the feature's
- * body, so from a hill a forest reads as leaves and a village as roofs.
+ * each feature takes the block its tops are mostly made of, the voxels under it the feature's body, so from a hill
+ * a forest reads as its leaves over its trunks.
  *
  * <p>Each block is placed in the voxel it falls in once its voxel column is lowered by the column's drop (see
  * {@link Far}), as {@link FarBuilds#fold} places builds, so features stand on the far ground at their real

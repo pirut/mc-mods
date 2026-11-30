@@ -23,7 +23,6 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | Flag | Default | What it does | Read in |
 | --- | --- | --- | --- |
 | `chunks3.far.detail` | 11 | How far fine far terrain reaches, 4 to 48 (past 24 is the extreme range). Same as the `detail` setting. It is the value the game starts with: the settings file never overrides it, but the pause menu's far view slider and Sodium's Distance option still change it while playing | `Far.detail()` |
-| `chunks3.far.remakesPerTick` | 8 | Most far columns made again a tick because what they are made from changed (a saved edit, a build, a far structure laid out); the rest wait their turn in one queue, each once, one make at a time per column | `FarServer` |
 | `chunks3.far.textured` | from settings | Far levels drawn with block textures; coarser ones use flat colors. Same as the `texturedLevels` setting | `FarRenderer` |
 | `chunks3.far.threads` | (cores - 2) / 2, 2 to 12 | Server workers that make far columns | `FarServer.WORKERS` |
 | `chunks3.far.mostThreads` | workers + 24, up to 64 | Most far columns made at once; only `far.threads` of them use the processor, the rest wait on downloads | `FarServer.MOST_WORKERS` |

@@ -24,7 +24,7 @@ public final class FarColumn {
 
     /**
      * Which cube columns under this column players have edited (see the far server's edit signals), so a generator
-     * that guesses trees and buildings from the seed leaves them out there. Null when nothing is known, as in tests.
+     * that guesses trees from the seed leaves them out there. Null when nothing is known, as in tests.
      */
     @javax.annotation.Nullable public Edited edited;
 

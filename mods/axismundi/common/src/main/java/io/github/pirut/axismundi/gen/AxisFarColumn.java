@@ -6,7 +6,6 @@ import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.far.FarOverlay;
 import io.github.pirut.chunks3.gen.FarColumn;
 import io.github.pirut.chunks3.gen.FarFeatures;
-import io.github.pirut.chunks3.gen.FarStructures;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.LongAdder;
@@ -121,16 +120,6 @@ public final class AxisFarColumn {
         heightCache.clear();
     }
 
-    /** What far structures have done in this world, for diagnostics and the play-test. */
-    public String structureStats() {
-        FarStructures held = structures.peek();
-        return held == null ? "no far structures" : held.stats();
-    }
-
-    /** Stops laying out far structures for good, with the generator; none is made again after. */
-    public void close() {
-        structures.close();
-    }
 
     /** Returns total exact {@code getBaseColumn} evaluations performed since creation or reset. */
     public long exactSampleCount() {
@@ -369,14 +358,14 @@ public final class AxisFarColumn {
             out.sections.add(section.hasOnlyAir() ? null : section);
         }
 
-        // 5. Trees and buildings from the seed, over the Overworld ground, where no real cubes stand yet.
+        // 5. Trees from the seed, over the Overworld ground, out of cube columns players edited.
         if (FEATURES && owMaxSec >= 0 && !cancelled.getAsBoolean()) {
             try {
                 features(level, columnX, columnZ, out, heights, waters, quarterBiomes, overworld, owGen, owRandom);
             } catch (RuntimeException failure) {
-                // The column still stands as bare ground; trees and buildings are only what failed.
+                // The column still stands as bare ground; the trees are only what failed.
                 if (featureFailures.getAndIncrement() < 5) {
-                    io.github.pirut.axismundi.AxisMundi.LOGGER.warn("Far column {} {} at level {} has no trees or buildings", columnX, columnZ, level, failure);
+                    io.github.pirut.axismundi.AxisMundi.LOGGER.warn("Far column {} {} at level {} has no trees", columnX, columnZ, level, failure);
                 }
             }
         }
@@ -386,35 +375,20 @@ public final class AxisFarColumn {
     @Nullable private volatile FarFeatures.Ground surface;
 
     /**
-     * The ground trees and buildings stand on outside the column being filled: the generator's cached surface, with
+     * The ground trees stand on outside the column being filled: the generator's cached surface, with
      * water where it lies under the sea. Exact samples there would multiply a frontier sweep's cost.
      */
     public void surface(FarFeatures.Ground surface) { this.surface = surface; }
 
-    /** Whether far columns carry trees and buildings from the seed; {@code -Daxismundi.farFeatures=false} leaves bare ground. */
+    /** Whether far columns carry trees from the seed; {@code -Daxismundi.farFeatures=false} leaves bare ground. */
     static final boolean FEATURES = !"false".equals(System.getProperty("axismundi.farFeatures"));
 
     private final java.util.concurrent.atomic.AtomicInteger featureFailures = new java.util.concurrent.atomic.AtomicInteger();
 
     /**
-     * A structure laid out in the background now stands in {@code box}: the far columns over it, made before without
-     * it, are made again on the server thread.
-     */
-    private void structureLaidOut(net.minecraft.world.level.levelgen.structure.BoundingBox box) {
-        server.execute(() -> {
-            ServerLevel axis = AxisWorlds.world(server);
-            if (axis == null || !(io.github.pirut.chunks3.CubicLevel.of(axis) instanceof io.github.pirut.chunks3.ServerCubeWorld cubes)) return;
-            cubes.far().remakeArea(box.minX(), box.minZ(), box.maxX(), box.maxZ(), FarStructures.MOST_LEVEL);
-        });
-    }
-
-    /** Structures from the source level's generator, laid out once per start and shared by every column and level. */
-    private final io.github.pirut.chunks3.util.ClosableSlot<FarStructures> structures = new io.github.pirut.chunks3.util.ClosableSlot<>();
-
-    /**
-     * Lays the seed's structures and trees over a filled column (see {@link FarStructures} and {@link FarFeatures}):
-     * buildings and individual crowns through a {@link FarOverlay} at the finer levels, canopy voxel by voxel past
-     * them. Real generated cubes win: {@link FarColumn#explored} keeps both out of explored ground.
+     * Lays the seed's trees over a filled column (see {@link FarFeatures}): individual crowns through a
+     * {@link FarOverlay} at the finest level, canopy voxel by voxel past it. Neither is guessed into cube columns
+     * players edited ({@link FarColumn#edited}).
      */
     private void features(int level, int columnX, int columnZ, FarColumn out, int[] heights, int[] waters, Holder<Biome>[] quarterBiomes,
                           ServerLevel overworld, ChunkGenerator owGen, RandomState owRandom) {
@@ -426,7 +400,7 @@ public final class AxisFarColumn {
             return w != Integer.MIN_VALUE && w > h ? Integer.MIN_VALUE : h;
         };
         // Outside the column, the generator's cached surface: exact noise samples there would cost a frontier sweep
-        // far more than its budget (S7), and a tree or building only reaches a block or two over the edge.
+        // far more than its budget (S7), and a crown only reaches a block or two over the edge.
         FarFeatures.Ground cheap = surface != null ? surface : sampled;
         FarFeatures.Ground ground = (x, z) -> {
             int lx = (x - baseX) >> level, lz = (z - baseZ) >> level;
@@ -443,11 +417,6 @@ public final class AxisFarColumn {
         long seed = overworld.getSeed();
         var sections = FarOverlay.sections(biomeIds, plainsBiome);
         FarOverlay overlay = new FarOverlay(out, level, columnX, columnZ, AxisBands.OVERWORLD_MAX_Y + 1);
-        if (level <= FarStructures.MOST_LEVEL) {
-            // One per world, made on first use under one lock, and never again once the generator closed.
-            FarStructures made = structures.get(() -> new FarStructures(overworld, cheap, this::structureLaidOut));
-            if (made != null) made.stamp(out, overlay);
-        }
         if (level <= FarFeatures.CROWN_LEVELS) FarFeatures.plant(out, overlay, seed, ground, biomes);
         if (!overlay.isEmpty()) overlay.apply(sections);
         if (level > FarFeatures.CROWN_LEVELS) FarFeatures.canopy(out, level, columnX, columnZ, seed, ground, biomes, sections, AxisBands.OVERWORLD_MAX_Y + 1);

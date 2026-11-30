@@ -129,6 +129,22 @@ public final class FarBuilds {
         return square != null && square.put(cubeKey, summary, true);
     }
 
+    /**
+     * Any thread: records that a cube in cube column x, z was edited. Kept even when the edit left nothing built (trees
+     * cut down, ground dug away), so far terrain that guesses trees from the seed never paints them back there. True
+     * when the column was not known to be edited before.
+     */
+    public boolean markEdited(int cubeX, int cubeZ) {
+        Square square = square(cubeX, cubeZ, true);
+        return square != null && square.markEdited(cubeX, cubeZ);
+    }
+
+    /** Any thread: whether any cube in cube column x, z was ever edited (see {@link #markEdited}). */
+    public boolean edited(int cubeX, int cubeZ) {
+        Square square = square(cubeX, cubeZ, false);
+        return square != null && square.edited(cubeX, cubeZ);
+    }
+
     /** Any thread: the builds in cube columns minX..maxX, minZ..maxZ, by cube key. */
     public Long2ObjectMap<Summary> in(int minX, int maxX, int minZ, int maxZ) {
         Long2ObjectOpenHashMap<Summary> found = new Long2ObjectOpenHashMap<>();
@@ -176,6 +192,17 @@ public final class FarBuilds {
         }
     }
 
+    /** Written once every edited cube saved before edit presence was kept has been read. */
+    private static final String EDITS_SCANNED = "edits-scanned-v1";
+
+    /** Whether the saves from before edit presence was kept have been read. */
+    boolean editsScanned() { return Files.exists(directory.resolve(EDITS_SCANNED)); }
+
+    void markEditsScanned() throws IOException {
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve(EDITS_SCANNED), "Every edited cube saved before edit presence was kept has been read.\n");
+    }
+
     /** Whether the saves from before these summaries existed have been read. */
     boolean scanned() { return Files.exists(directory.resolve(SCANNED)); }
 
@@ -202,7 +229,21 @@ public final class FarBuilds {
         final long key;
         final Path file;
         private final Long2ObjectOpenHashMap<Summary> cubes = new Long2ObjectOpenHashMap<>();
+        /** Cube columns with an edited cube, bit (x & 255) + 256 (z & 255). */
+        private final java.util.BitSet edited = new java.util.BitSet();
         private boolean dirty;
+
+        private static int bit(int cubeX, int cubeZ) { return (cubeX & ((1 << SQUARE_SHIFT) - 1)) | (cubeZ & ((1 << SQUARE_SHIFT) - 1)) << SQUARE_SHIFT; }
+
+        synchronized boolean markEdited(int cubeX, int cubeZ) {
+            int bit = bit(cubeX, cubeZ);
+            if (edited.get(bit)) return false;
+            edited.set(bit);
+            dirty = true;
+            return true;
+        }
+
+        synchronized boolean edited(int cubeX, int cubeZ) { return edited.get(bit(cubeX, cubeZ)); }
 
         Square(long key, Path file) { this.key = key; this.file = file; }
 
@@ -233,6 +274,7 @@ public final class FarBuilds {
             if (!Files.exists(file)) return;
             CompoundTag root = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
             if (root.getInt("v") != VERSION) return;
+            if (root.contains("e", Tag.TAG_LONG_ARRAY)) edited.or(java.util.BitSet.valueOf(root.getLongArray("e")));
             List<BlockState> palette = new ArrayList<>();
             for (Tag entry : root.getList("palette", Tag.TAG_COMPOUND)) {
                 palette.add(NbtUtils.readBlockState(BuiltInRegistries.BLOCK.asLookup(), (CompoundTag) entry));
@@ -255,7 +297,7 @@ public final class FarBuilds {
             synchronized (this) {
                 if (!dirty) return false;
                 dirty = false;
-                empty = cubes.isEmpty();
+                empty = cubes.isEmpty() && edited.isEmpty();
                 Map<BlockState, Integer> index = new HashMap<>();
                 ListTag palette = new ListTag(), list = new ListTag();
                 for (var entry : cubes.long2ObjectEntrySet()) {
@@ -275,6 +317,7 @@ public final class FarBuilds {
                 root.putInt("v", VERSION);
                 root.put("palette", palette);
                 root.put("cubes", list);
+                if (!edited.isEmpty()) root.putLongArray("e", edited.toLongArray());
             }
             try {
                 if (empty) { Files.deleteIfExists(file); return false; }

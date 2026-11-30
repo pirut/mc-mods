@@ -669,7 +669,7 @@ public final class AxisGenerator implements CubeGenerator {
     }
 
     /**
-     * Far columns kept on disk with trees and buildings from the seed are never used with them switched off
+     * Far columns kept on disk with trees from the seed are never used with them switched off
      * ({@code -Daxismundi.farFeatures=false}), nor the other way.
      */
     @Override
@@ -690,6 +690,5 @@ public final class AxisGenerator implements CubeGenerator {
         transitions.clearCache();
         structures.clearCache();
         farColumnBuilder.clearCache();
-        farColumnBuilder.close();
     }
 }
