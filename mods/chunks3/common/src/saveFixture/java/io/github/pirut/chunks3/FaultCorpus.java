@@ -43,7 +43,9 @@ public final class FaultCorpus {
 
     public static void register() {
         Cubic.register(EARTH_LEVEL, (level, folder) -> new HighlandsGenerator(SEED, level.registryAccess().registryOrThrow(Registries.BIOME)))
-                .tickOwnership(CubicDimension.TickOwnership.CUBE).retainIncompleteSaves(!"native-save".equals(System.getenv("EARTH_FAULT_MODE")));
+                .tickOwnership("native-save".equals(System.getenv("EARTH_FAULT_MODE"))
+                        ? CubicDimension.TickOwnership.CARRIER : CubicDimension.TickOwnership.CUBE)
+                .retainIncompleteSaves(!"native-save".equals(System.getenv("EARTH_FAULT_MODE")));
     }
 
     private FaultCorpus() {}
@@ -84,7 +86,7 @@ public final class FaultCorpus {
             Files.createDirectories(out);
             ServerLevel level = server.getLevel(EARTH_LEVEL);
             if (level == null) throw new IllegalStateException("Missing cubic level");
-            if (Cubic.dimension(level.dimension()).tickOwnership() != CubicDimension.TickOwnership.CUBE) throw new AssertionError("fixture registration");
+            if (!mode.equals("native-save") && Cubic.dimension(level.dimension()).tickOwnership() != CubicDimension.TickOwnership.CUBE) throw new AssertionError("fixture registration");
             Path folder = DimensionType.getStorageFolder(level.dimension(), server.getWorldPath(LevelResource.ROOT));
             ((ServerCubeWorld) CubicLevel.of(level)).close();
             ((CubicLevel) level).chunks3$setCubes(null);
