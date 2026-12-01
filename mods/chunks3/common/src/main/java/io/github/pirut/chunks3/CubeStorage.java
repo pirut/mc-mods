@@ -559,6 +559,7 @@ public final class CubeStorage {
                         }
                     }
                     if (rawOnly.contains(key)) {
+                        Cubic.LOGGER.error("Declined queued write to read-only saved cube {} in {}", CubeKey.toString(key), file);
                         early.remove(key, tag);
                         continue;
                     }
@@ -634,7 +635,7 @@ public final class CubeStorage {
          */
         void put(long key, CompoundTag tag) throws IOException {
             if (rawOnly.contains(key)) throw new IOException("Read-only saved cube " + CubeKey.toString(key));
-            if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) throw new IOException(diagnostic(key));
+            if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
                 try {

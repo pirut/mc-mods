@@ -12,6 +12,28 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RawTickMigrationTest {
+    @Test void noncanonicalAndRemappedPalettesAreWritable() {
+        var biomes = SaveTestRegistries.biomes();
+        CubeCodec codec = new CubeCodec(biomes, raw -> {
+            CompoundTag mapped = raw.copy();
+            for (var entry : mapped.getList("palette", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+                CompoundTag state = (CompoundTag) entry;
+                if (state.getString("Name").equals("immersive_portals:nether_portal_block"))
+                    state.putString("Name", "minecraft:nether_portal");
+            }
+            return mapped;
+        });
+        LevelChunkSection section = new LevelChunkSection(biomes);
+        var raw = codec.writeGenerated(0, 0, 0, section, List.of());
+        var blocks = raw.getCompound("blocks");
+        blocks.getList("palette", net.minecraft.nbt.Tag.TAG_COMPOUND).getCompound(0)
+                .putString("Name", "immersive_portals:nether_portal_block");
+        blocks.putLongArray("data", new long[256]);
+        var cube = codec.read(CubeKey.pack(0, 0, 0), raw, true);
+        assertFalse(cube.partial());
+        assertEquals(Blocks.NETHER_PORTAL, cube.section().getBlockState(0, 0, 0).getBlock());
+    }
+
     @Test void nativeCubeStaysWritableAndReadingItDoesNotRewriteItsRegion(@TempDir Path dir) throws Exception {
         var biomes = SaveTestRegistries.biomes();
         CubeCodec codec = new CubeCodec(biomes);
@@ -90,7 +112,7 @@ class RawTickMigrationTest {
         for (int reopen = 0; reopen < 2; reopen++) {
             CubeStorage storage = new CubeStorage(dir);
             storage.read(key, saved -> {
-                assertTrue(codec.read(key, saved).partial());
+                assertTrue(codec.read(key, saved, true).partial());
                 return reader.read(key, saved);
             }, SavedCubeTicks::patch);
             storage.retainRaw(key);
