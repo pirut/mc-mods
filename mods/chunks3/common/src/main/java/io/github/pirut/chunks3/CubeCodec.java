@@ -131,10 +131,12 @@ public final class CubeCodec {
                 || !tag.contains("z", Tag.TAG_INT) || tag.getInt("z") != CubeKey.z(key)) {
             throw new IllegalArgumentException("Invalid version or coordinates for cube " + CubeKey.toString(key));
         }
-        return read(tag);
+        return read(tag, true);
     }
 
-    public Decoded read(CompoundTag tag) {
+    public Decoded read(CompoundTag tag) { return read(tag, false); }
+
+    private Decoded read(CompoundTag tag, boolean verifyRoundTrip) {
         CompoundTag original = tag.getCompound("blocks");
         CompoundTag blocks = savedBlockStates.apply(original);
         var blockResult = STATES.parse(NbtOps.INSTANCE, blocks);
@@ -144,8 +146,8 @@ public final class CubeCodec {
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
         section.recalcBlockCounts();
         boolean partial = blockResult.error().isPresent() || biomeResult.error().isPresent()
-                || !blocks.equals(STATES.encodeStart(NbtOps.INSTANCE, states).result().orElse(null))
-                || !tag.getCompound("biomes").equals(biomes.encodeStart(NbtOps.INSTANCE, biomeData).result().orElse(null));
+                || verifyRoundTrip && (!blocks.equals(STATES.encodeStart(NbtOps.INSTANCE, states).result().orElse(null))
+                || !tag.getCompound("biomes").equals(biomes.encodeStart(NbtOps.INSTANCE, biomeData).result().orElse(null)));
         return new Decoded(section, tags(tag, "block_entities"), blocks != original, partial);
     }
 

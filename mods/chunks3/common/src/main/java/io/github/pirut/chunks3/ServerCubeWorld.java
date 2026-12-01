@@ -1491,18 +1491,20 @@ public final class ServerCubeWorld extends CubeWorld {
         for (CompoundTag tag : result.blockEntities) {
             BlockPos pos = BlockEntity.getPosFromTag(tag);
             BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
-            BlockEntity entity;
             try {
-                entity = blockEntity(pos, state, tag, server.registryAccess());
+                BlockEntity entity = blockEntity(pos, state, tag, server.registryAccess());
+                if (result.fromDisk && !CubeExtras.DUMMY.equals(tag.getString("id"))) {
+                    if (entity == null || !cube.contains(pos) || !entity.getType().isValid(state)
+                            || !net.minecraft.nbt.NbtUtils.compareNbt(tag, entity.saveWithFullMetadata(server.registryAccess()), false)) {
+                        cube.readOnly = true;
+                    }
+                }
+                if (entity != null && cube.blockEntities.put(pos, entity) != null && result.fromDisk) cube.readOnly = true;
             } catch (RuntimeException failure) {
                 if (!result.fromDisk) throw failure;
-                Cubic.LOGGER.warn("Could not restore saved block entity at {}", pos, failure);
+                Cubic.LOGGER.warn("Could not round-trip saved block entity at {}", pos, failure);
                 cube.readOnly = true;
-                continue;
             }
-            if (result.fromDisk && !CubeExtras.DUMMY.equals(tag.getString("id")) && (entity == null || !cube.contains(pos) || !entity.getType().isValid(state)
-                    || !net.minecraft.nbt.NbtUtils.compareNbt(tag, entity.saveWithFullMetadata(server.registryAccess()), false))) cube.readOnly = true;
-            if (entity != null && cube.blockEntities.put(pos, entity) != null) cube.readOnly = true;
         }
         if (cube.readOnly) {
             storage.retainRaw(cube.key);
