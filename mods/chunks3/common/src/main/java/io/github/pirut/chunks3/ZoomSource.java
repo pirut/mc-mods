@@ -157,6 +157,10 @@ final class ZoomSource {
         @Nullable CompoundTag read(long key) throws IOException;
         /** Decodes a saved tag's blocks and biomes into a fresh section (no block entities). */
         LevelChunkSection decode(CompoundTag tag);
+        default LevelChunkSection savedSection(long key, boolean editedOnly) throws IOException {
+            CompoundTag tag = read(key);
+            return tag == null || editedOnly && tag.getBoolean(CubeCodec.UNTOUCHED) ? null : decode(tag);
+        }
         /** Generates a fresh section off-thread without adopting it into the world. */
         LevelChunkSection generate(int x, int y, int z);
         /** The generator's sky-blocking top at block {@code (x, z)}. */
@@ -221,6 +225,9 @@ final class ZoomSource {
             @Override public LongList savedIn(int minX, int maxX, int minZ, int maxZ) throws IOException { return world.storage().savedIn(minX, maxX, minZ, maxZ); }
             @Override public LongList liveEditedIn(int minX, int maxX, int minZ, int maxZ) { return world.liveEditedIn(minX, maxX, minZ, maxZ); }
             @Override @Nullable public CompoundTag read(long key) throws IOException { return world.storage().read(key); }
+            @Override public LevelChunkSection savedSection(long key, boolean editedOnly) throws IOException {
+                return world.storage().read(key, raw -> editedOnly && raw.getBoolean(CubeCodec.UNTOUCHED) ? null : world.codec().read(key, raw).section());
+            }
             @Override public LevelChunkSection decode(CompoundTag tag) { return world.codec().read(tag).section(); }
             @Override public LevelChunkSection generate(int x, int y, int z) { return terrain.section(
                     CubeKey.pack(x, y, z), () -> generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras())); }
@@ -325,12 +332,8 @@ final class ZoomSource {
             if (cancelled.getAsBoolean()) return null;
             long key = saved.getLong(i);
             if (CubeKey.y(key) <= range[1]) continue;
-            CompoundTag tag = world.read(key);
-            if (tag == null || tag.getBoolean(CubeCodec.UNTOUCHED)) continue;
-            LevelChunkSection decoded;
-            try { decoded = world.decode(tag); }
-            catch (RuntimeException unreadable) { continue; }
-            if (decoded.hasOnlyAir()) continue;
+            LevelChunkSection decoded = world.savedSection(key, true);
+            if (decoded == null || decoded.hasOnlyAir()) continue;
             savedHigh.add(key);
         }
         return new Range(range, savedHigh);
@@ -520,12 +523,7 @@ final class ZoomSource {
             int i = ZoomTileData.index(range[0], y, dx, dz);
             if (slices[i] != null) continue;
             int x = cx + dx, z = cz + dz;
-            LevelChunkSection section = null;
-            CompoundTag tag = world.read(CubeKey.pack(x, y, z));
-            if (tag != null) {
-                try { section = world.decode(tag); }
-                catch (RuntimeException unreadable) { section = null; }
-            }
+            LevelChunkSection section = world.savedSection(CubeKey.pack(x, y, z), false);
             if (section == null) section = world.generate(x, y, z);
             slices[i] = BlockSlice.capture(section.getStates());
             // PalettedContainer.write acquires its thread detector even for read-only serialization.
@@ -599,18 +597,18 @@ final class ZoomSource {
      * same order as the served cubes): a loaded but empty cube is all air; a cube that can't be had (read or generation
      * failed, or pending) is null, which the anti-xray filter treats as occluding.
      */
-    @Nullable private static BlockSlice[] roof(World world, int cx, int cz, int topY, Live live, BooleanSupplier cancelled) {
+    @Nullable private static BlockSlice[] roof(World world, int cx, int cz, int topY, Live live, BooleanSupplier cancelled) throws IOException {
         BlockSlice[] roof = new BlockSlice[9];
         for (int c = 0; c < 9; c++) {
             if (cancelled.getAsBoolean()) return null;
             if (live.rawTopHalo != null && live.rawTopHalo[c] != null) { roof[c] = live.rawTopHalo[c]; continue; }
             if (live.topLoaded[c]) { roof[c] = new BlockSlice(AIR); continue; }
             int x = cx + (c % 3) - 1, z = cz + (c / 3) - 1;
+            LevelChunkSection saved = world.savedSection(CubeKey.pack(x, topY, z), false);
             try {
-                CompoundTag tag = world.read(CubeKey.pack(x, topY, z));
-                LevelChunkSection section = tag == null ? world.generate(x, topY, z) : world.decode(tag);
+                LevelChunkSection section = saved == null ? world.generate(x, topY, z) : saved;
                 roof[c] = BlockSlice.capture(section.getStates());
-            } catch (IOException | RuntimeException unavailable) {
+            } catch (RuntimeException unavailable) {
                 roof[c] = null; // Unknown roof: occluding, so an ore under an unloaded overhang stays hidden.
             }
         }

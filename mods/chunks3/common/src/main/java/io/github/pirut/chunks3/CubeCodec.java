@@ -124,19 +124,21 @@ public final class CubeCodec {
      * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
      * the cube (someone's build) survives instead of the whole cube being regenerated.
      */
-    Decoded read(long key, CompoundTag tag) {
+    public Decoded read(long key, CompoundTag tag) { return read(key, tag, true); }
+
+    Decoded read(long key, CompoundTag tag, boolean inspectPalette) {
         if (!tag.contains("v", Tag.TAG_INT) || tag.getInt("v") != VERSION
                 || !tag.contains("x", Tag.TAG_INT) || tag.getInt("x") != CubeKey.x(key)
                 || !tag.contains("y", Tag.TAG_INT) || tag.getInt("y") != CubeKey.y(key)
                 || !tag.contains("z", Tag.TAG_INT) || tag.getInt("z") != CubeKey.z(key)) {
             throw new IllegalArgumentException("Invalid version or coordinates for cube " + CubeKey.toString(key));
         }
-        return read(tag, true);
+        return read(tag, inspectPalette);
     }
 
     public Decoded read(CompoundTag tag) { return read(tag, false); }
 
-    private Decoded read(CompoundTag tag, boolean verifyRoundTrip) {
+    private Decoded read(CompoundTag tag, boolean inspectPalette) {
         CompoundTag original = tag.getCompound("blocks");
         CompoundTag blocks = savedBlockStates.apply(original);
         var blockResult = STATES.parse(NbtOps.INSTANCE, blocks);
@@ -145,10 +147,29 @@ public final class CubeCodec {
         var biomeData = biomeResult.promotePartial(error -> missing(tag, error)).getOrThrow();
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
         section.recalcBlockCounts();
-        boolean partial = blockResult.error().isPresent() || biomeResult.error().isPresent()
-                || verifyRoundTrip && (!blocks.equals(STATES.encodeStart(NbtOps.INSTANCE, states).result().orElse(null))
-                || !tag.getCompound("biomes").equals(biomes.encodeStart(NbtOps.INSTANCE, biomeData).result().orElse(null)));
+        boolean partial = inspectPalette && (blockResult.error().isPresent() || biomeResult.error().isPresent()
+                || incompletePalette(blocks, tag.getCompound("biomes")));
         return new Decoded(section, tags(tag, "block_entities"), blocks != original, partial);
+    }
+
+    private boolean incompletePalette(CompoundTag blocks, CompoundTag biomeTag) {
+        for (Tag value : blocks.getList("palette", Tag.TAG_COMPOUND)) {
+            CompoundTag entry = (CompoundTag) value;
+            var name = net.minecraft.resources.ResourceLocation.tryParse(entry.getString("Name"));
+            if (name == null) return true;
+            var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(name);
+            if (block.isEmpty()) return true;
+            CompoundTag properties = entry.getCompound("Properties");
+            for (String key : properties.getAllKeys()) {
+                var property = block.get().getStateDefinition().getProperty(key);
+                if (property == null || property.getValue(properties.getString(key)).isEmpty()) return true;
+            }
+        }
+        for (Tag value : biomeTag.getList("palette", Tag.TAG_STRING)) {
+            var name = net.minecraft.resources.ResourceLocation.tryParse(value.getAsString());
+            if (name == null || !biomeRegistry.containsKey(name)) return true;
+        }
+        return false;
     }
 
     private static void missing(CompoundTag tag, String error) {

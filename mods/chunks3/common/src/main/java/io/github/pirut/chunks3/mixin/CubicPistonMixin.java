@@ -15,6 +15,13 @@ import org.spongepowered.asm.mixin.injection.At;
  */
 @Mixin(PistonBaseBlock.class)
 abstract class CubicPistonMixin {
+    @org.spongepowered.asm.mixin.injection.Inject(method = "isPushable", at = @At("HEAD"), cancellable = true)
+    private static void chunks3$protectMove(net.minecraft.world.level.block.state.BlockState state, Level level,
+            net.minecraft.core.BlockPos pos, net.minecraft.core.Direction move, boolean destroy,
+            net.minecraft.core.Direction piston, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> info) {
+        if (CubicLevel.readOnlyAt(level, pos) || CubicLevel.readOnlyAt(level, pos.relative(move))) info.setReturnValue(false);
+    }
+
     @WrapOperation(method = "isPushable", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/Level;getMinBuildHeight()I"))
     private static int chunks3$cubicBottom(Level level, Operation<Integer> original) {
         return CubicLevel.of(level) != null ? CubeWorld.MIN_Y : original.call(level);

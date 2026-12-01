@@ -19,15 +19,51 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FarQuarantineTest {
-    @Test void unattendedStartupAndFarReadsPreserveBuildsAcrossRestart(@TempDir Path world) throws Exception {
-        var biomes = SaveTestRegistries.biomes();
-        var generator = new CubeGenerator() {
+    private static CubeGenerator generator() {
+        return new CubeGenerator() {
             public String id() { return "quarantine-fixture"; }
             public int surfaceY(int x, int z) { return 0; }
             public int seaLevel() { return 0; }
             public LevelChunkSection generate(int x, int y, int z) { throw new AssertionError("Unexpected generation"); }
             public void farColumn(int level, int x, int z, FarColumn column) {}
         };
+    }
+
+    @Test void badCubeDoesNotHideHealthyBuildsInThisOrAnotherRegion(@TempDir Path world) throws Exception {
+        var biomes = SaveTestRegistries.biomes();
+        var codec = new CubeCodec(biomes);
+        Path saves = world.resolve("cubes");
+        CubeStorage seed = new CubeStorage(saves);
+        int[] xs = {8000, 8001, 8016};
+        LevelChunkSection section = new LevelChunkSection(biomes);
+        section.setBlockState(1, 8, 3, Blocks.DIAMOND_BLOCK.defaultBlockState());
+        for (int x : xs) {
+            var tag = codec.writeGenerated(x, 0, 0, section, List.of());
+            tag.remove(CubeCodec.UNTOUCHED);
+            if (x == xs[0]) tag.putString("blocks", "undecodable");
+            seed.put(CubeKey.pack(x, 0, 0), tag);
+        }
+        seed.close();
+        CubeStorage storage = new CubeStorage(saves);
+        FarServer far = new FarServer(generator(), storage, codec, biomes,
+                new FarStore(world.resolve("far"), "fixture", 1L << 24, ignored -> {}));
+        try {
+            far.settle();
+            assertTrue(storage.protectedSave(CubeKey.pack(xs[0], 0, 0)));
+            FarBuilds index = new FarBuilds(world.resolve("builds"));
+            assertFalse(index.scanned());
+            for (int x : new int[]{xs[1], xs[2]}) {
+                assertEquals(Blocks.DIAMOND_BLOCK.defaultBlockState(), index.in(x, x, 0, 0).get(CubeKey.pack(x, 0, 0)).block());
+            }
+        } finally {
+            far.close();
+            storage.close();
+        }
+    }
+
+    @Test void unattendedStartupAndFarReadsPreserveBuildsAcrossRestart(@TempDir Path world) throws Exception {
+        var biomes = SaveTestRegistries.biomes();
+        var generator = generator();
         int x = 8000, z = -8000;
         long key = CubeKey.pack(x, 0, z), column = Far.key(0, x, z);
         Path cubes = Files.createDirectory(world.resolve("cubes"));
