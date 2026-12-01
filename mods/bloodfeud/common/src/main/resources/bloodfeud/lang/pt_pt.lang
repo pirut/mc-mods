@@ -111,6 +111,7 @@ news.rose.in={0} ergueu-se {1|em}.
 news.wrecked={0} matou os construtores {2|de} {1|de}.
 news.returned={0} voltou dos mortos.
 news.hunting={0} deixou {1} para caçar alguém.
+news.joined={0} juntou-se {1|a}.
 news.formed.two={0} e {1} formaram {2}, com {3} como Chefe.
 news.formed.one={0} juntou seguidores: {1}.
 news.grew=Ergueu-se um novo Bruto {0|em}: {1}.
