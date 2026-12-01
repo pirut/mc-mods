@@ -12,6 +12,38 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RawTickMigrationTest {
+    @Test void nativeCubeStaysWritableAndReadingItDoesNotRewriteItsRegion(@TempDir Path dir) throws Exception {
+        var biomes = SaveTestRegistries.biomes();
+        CubeCodec codec = new CubeCodec(biomes);
+        LevelChunkSection section = new LevelChunkSection(biomes);
+        section.setBlockState(1, 0, 0, Blocks.DIAMOND_BLOCK.defaultBlockState());
+        CompoundTag raw = codec.writeGenerated(0, 0, 0, section, List.of());
+        var extras = new io.github.pirut.chunks3.gen.CubeExtras();
+        extras.postProcess(net.minecraft.core.BlockPos.ZERO);
+        extras.blockTicks().add(new net.minecraft.world.ticks.SavedTick<>(Blocks.SAND, net.minecraft.core.BlockPos.ZERO,
+                5, net.minecraft.world.ticks.TickPriority.HIGH));
+        raw.put("extras", extras.save());
+        CubeStorage seed = new CubeStorage(dir);
+        long key = CubeKey.pack(0, 0, 0);
+        seed.put(key, raw);
+        seed.close();
+        Path region = dir.resolve("r.0.0.0.nbt");
+        byte[] bytes = java.nio.file.Files.readAllBytes(region);
+        CubeStorage reopened = new CubeStorage(dir);
+        SavedCubeTicks reader = new SavedCubeTicks();
+        reopened.read(key, saved -> {
+            assertFalse(codec.read(key, saved).partial());
+            return reader.read(key, saved);
+        }, (saved, owed) -> {
+            assertEquals(extras.blockTicks(), owed.blockTicks());
+            assertEquals(extras.postProcess(), owed.postProcess());
+            return SavedCubeTicks.patch(saved, owed);
+        });
+        reopened.close();
+        assertArrayEquals(bytes, java.nio.file.Files.readAllBytes(region));
+        assertTrue(reader.counts().isEmpty());
+    }
+
     @Test void unavailableContentsSurviveTickConversionAndTwoReopens(@TempDir Path dir) throws Exception {
         var biomes = SaveTestRegistries.biomes();
         CubeCodec codec = new CubeCodec(biomes);
