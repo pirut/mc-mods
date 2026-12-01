@@ -301,6 +301,23 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeGenerator generator() { return generator; }
 
     /** The save this world reads its cubes from, for read-only snapshots ({@link ZoomSource}). */
+    /** Check saved members before a bulk section exchange can modify either end. */
+    public boolean writableTransfer(BlockPos min, BlockPos max) {
+        if (!retainIncompleteSaves) return true;
+        try {
+            for (long key : storage.savedIn(min.getX() >> 4, max.getX() >> 4, min.getZ() >> 4, max.getZ() >> 4)) {
+                int y = CubeKey.y(key);
+                if (y < (min.getY() >> 4) || y > (max.getY() >> 4)) continue;
+                Cube cube = loadNow(CubeKey.x(key), y, CubeKey.z(key));
+                if (cube == null || cube.readOnly) return false;
+            }
+            return true;
+        } catch (IOException failure) {
+            Cubic.LOGGER.warn("Cannot check spatial transfer in {}", server.dimension().location(), failure);
+            return false;
+        }
+    }
+
     String checkLoginSave(long key) {
         try { storage.validateSaved(key); return null; }
         catch (IOException ex) { return server.dimension().location() + ": " + storage.diagnostic(key); }
