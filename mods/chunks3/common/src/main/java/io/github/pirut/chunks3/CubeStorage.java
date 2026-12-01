@@ -237,6 +237,12 @@ public final class CubeStorage {
         return region(cubeKey).get(cubeKey, decoder, patch);
     }
 
+    /** Called by the full saved-cube decoder while get holds this region's lock. */
+    void validated(long key, CompoundTag raw) {
+        Region region = region(key);
+        if (region.lock.isHeldByCurrentThread() && region.cubes.get(key) == raw) region.replaced.add(key);
+    }
+
     void validateSaved(long key) throws IOException {
         read(key, raw -> { validateReplacement.accept(key, raw); return true; });
     }

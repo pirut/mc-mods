@@ -499,6 +499,7 @@ public final class ServerCubeWorld extends CubeWorld {
             Ready result = storage.read(key, saved -> {
                 CubeCodec.Decoded decoded = codec.read(key, saved, retainIncompleteSaves);
                 CubeExtras owed = savedTicks.read(key, saved);
+                storage.validated(key, saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
                         !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null,
                         decoded.partial() || retainIncompleteSaves && unknownFields(saved), true, tickOwnership.resolve(saved));
