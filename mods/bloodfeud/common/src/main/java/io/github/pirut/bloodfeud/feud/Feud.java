@@ -1252,11 +1252,15 @@ public final class Feud {
 
     /** Why its miners dig {@code r}, for the pack's mind. */
     public String digWhy(Pack p, Resource r) {
-        if (r == null) return "nothing to dig";
+        return digWhy(p, r, Lang.english());
+    }
+
+    public String digWhy(Pack p, Resource r, Lang lang) {
+        if (r == null) return lang.t("dig.nothing");
         int i = r.ordinal();
         double want = tuning.want(i);
-        return p.stores[i] < want ? "short of " + r.title + " (" + fmt(p.stores[i]) + " of " + fmt(want) + ")"
-                : "the most " + r.title + " at its face";
+        return p.stores[i] < want ? lang.t("dig.short", lang.resource(r), fmt(p.stores[i]), fmt(want))
+                : lang.t("dig.most", lang.resource(r));
     }
 
     private static String fmt(double v) {

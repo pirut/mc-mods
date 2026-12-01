@@ -49,10 +49,22 @@ public final class Lang {
         return code.equals(PORTUGUESE);
     }
 
+    /**
+     * The table's files, read in this order: the engine's words, then the game's, the commands', the Ledger book's and
+     * the Ledger screen's (one file each, so each part can be translated on its own).
+     */
+    static final String[] PARTS = {"", ".game", ".commands", ".ledger", ".screen"};
+
     static Map<String, String> read(String code) {
         Map<String, String> out = new HashMap<>();
-        try (InputStream in = Lang.class.getResourceAsStream("/bloodfeud/lang/" + code + ".lang")) {
-            if (in == null) return out;
+        for (String part : PARTS) readInto(out, code + part);
+        return out;
+    }
+
+    private static void readInto(Map<String, String> out, String file) {
+        String code = file;
+        try (InputStream in = Lang.class.getResourceAsStream("/bloodfeud/lang/" + file + ".lang")) {
+            if (in == null) return;
             BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
             for (String line; (line = r.readLine()) != null; ) {
                 if (line.isBlank() || line.stripLeading().startsWith("#")) continue;
@@ -63,7 +75,6 @@ public final class Lang {
         } catch (IOException e) {
             throw new IllegalStateException("can't read the " + code + " language table", e);
         }
-        return out;
     }
 
     /** The text for a key, or null when neither this language nor English has it. */
@@ -275,7 +286,8 @@ public final class Lang {
                 String first = map.get("first:" + english.substring(0, dash)), second = map.get("second:" + english.substring(dash + 1));
                 if (first != null && second != null) return t("epithet.made", second, first);
             }
-            return english;
+            for (Scar sc : Scar.values()) if (sc.epithet.equals(english) && raw("scar.epithet." + sc.key()) != null) pt = raw("scar.epithet." + sc.key());
+            if (pt == null) return english;
         }
         int bar = pt.indexOf('|');
         return bar < 0 ? pt : feminine ? pt.substring(bar + 1) : pt.substring(0, bar);
@@ -336,5 +348,53 @@ public final class Lang {
             }
         }
         return english;
+    }
+
+    // ---------------------------------------------------------------- the names everyone uses
+
+    /** "the Mossy Ravine Pack", "o Clã da Ravina Musgosa": with its article, lower case (cap it at a sentence start). */
+    public String title(Pack p) {
+        return packTitle(p.place, p.family).with(this, null);
+    }
+
+    public Noun clan(Pack p) {
+        return Msg.Clan.of(p);
+    }
+
+    /** A Brute's name and epithet: "Grak the Cruel", "Grak, o Cruel". */
+    public String name(Brute b) {
+        return bruteName(b.name, b.epithet, b.family);
+    }
+
+    /** "Mossy Ravine", "Ravina Musgosa" (no article). */
+    public String placeName(String english) {
+        return place(english).name();
+    }
+
+    public String rank(Rank r) {
+        return t("rank." + r.name().toLowerCase(Locale.ROOT));
+    }
+
+    /** "Camp", "Acampamento": the settlement level as a title. */
+    public String tier(SettlementTier t) {
+        return t("tier.title." + t.key);
+    }
+
+    public String trait(Trait t) {
+        return t("trait." + t.key());
+    }
+
+    public String traitText(Trait t) {
+        return t("trait." + t.key() + ".text");
+    }
+
+    /** "the Rotten", "os Podres". */
+    public String family(Family f) {
+        return new Msg.Term("family." + f.key()).with(this, null);
+    }
+
+    /** "stone", "pedra". */
+    public String resource(io.github.pirut.bloodfeud.feud.strategy.Resource r) {
+        return new Msg.Term("res." + r.key()).bare(this);
     }
 }
