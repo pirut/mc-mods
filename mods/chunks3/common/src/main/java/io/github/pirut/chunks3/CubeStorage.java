@@ -509,6 +509,10 @@ public final class CubeStorage {
                             continue;
                         }
                     }
+                    if (rawOnly.contains(key)) {
+                        early.remove(key, tag);
+                        continue;
+                    }
                     replaced.add(key);
                 }
                 all.put(key, tag);

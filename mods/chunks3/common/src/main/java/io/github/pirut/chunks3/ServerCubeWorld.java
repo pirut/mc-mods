@@ -253,7 +253,7 @@ public final class ServerCubeWorld extends CubeWorld {
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
         storage.beforeReplacement((key, raw) -> {
-            codec.read(key, raw);
+            if (codec.read(key, raw).partial() || unknownFields(raw)) storage.retainRaw(key);
             savedTicks.read(key, raw);
         });
         storage.onProblem(problem -> {
@@ -509,6 +509,10 @@ public final class ServerCubeWorld extends CubeWorld {
             "block_entities", "entities", "untouched", "unpopulated", "extras", "block_ticks", "fluid_ticks");
 
     private static boolean unknownFields(CompoundTag raw) {
+        for (String name : java.util.List.of("entities", "block_entities")) {
+            if (raw.contains(name) && (!(raw.get(name) instanceof net.minecraft.nbt.ListTag tags)
+                    || !tags.isEmpty() && tags.getElementType() != net.minecraft.nbt.Tag.TAG_COMPOUND)) return true;
+        }
         return !CUBE_FIELDS.containsAll(raw.getAllKeys())
                 || !java.util.Set.of("post_process", "block_ticks", "fluid_ticks").containsAll(raw.getCompound("extras").getAllKeys());
     }
@@ -1486,8 +1490,17 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
         for (CompoundTag tag : result.blockEntities) {
             BlockPos pos = BlockEntity.getPosFromTag(tag);
-            BlockEntity entity = blockEntity(pos, cube.get(pos.getX(), pos.getY(), pos.getZ()), tag, server.registryAccess());
-            if (result.fromDisk && !CubeExtras.DUMMY.equals(tag.getString("id")) && (entity == null
+            BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
+            BlockEntity entity;
+            try {
+                entity = blockEntity(pos, state, tag, server.registryAccess());
+            } catch (RuntimeException failure) {
+                if (!result.fromDisk) throw failure;
+                Cubic.LOGGER.warn("Could not restore saved block entity at {}", pos, failure);
+                cube.readOnly = true;
+                continue;
+            }
+            if (result.fromDisk && !CubeExtras.DUMMY.equals(tag.getString("id")) && (entity == null || !cube.contains(pos) || !entity.getType().isValid(state)
                     || !net.minecraft.nbt.NbtUtils.compareNbt(tag, entity.saveWithFullMetadata(server.registryAccess()), false))) cube.readOnly = true;
             if (entity != null && cube.blockEntities.put(pos, entity) != null) cube.readOnly = true;
         }

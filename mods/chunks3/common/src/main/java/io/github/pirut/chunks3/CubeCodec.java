@@ -143,7 +143,9 @@ public final class CubeCodec {
         var biomeData = biomeResult.promotePartial(error -> missing(tag, error)).getOrThrow();
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
         section.recalcBlockCounts();
-        boolean partial = blockResult.error().isPresent() || biomeResult.error().isPresent();
+        boolean partial = blockResult.error().isPresent() || biomeResult.error().isPresent()
+                || !blocks.equals(STATES.encodeStart(NbtOps.INSTANCE, states).result().orElse(null))
+                || !tag.getCompound("biomes").equals(biomes.encodeStart(NbtOps.INSTANCE, biomeData).result().orElse(null));
         return new Decoded(section, tags(tag, "block_entities"), blocks != original, partial);
     }
 
