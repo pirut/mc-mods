@@ -7,6 +7,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,7 +55,14 @@ class CubeStorageTest {
         cold.put(CUBE, marked(99));
         cold.close();
         assertArrayEquals(bytes, Files.readAllBytes(file), "a cold write must validate the existing cube first");
-        long neighbour = CubeKey.pack(2, 10, -4);
+        long west = CubeKey.pack(2, 10, -4), east = CubeKey.pack(4, 10, -4);
+        LevelChunkSection edits = new LevelChunkSection(biomes);
+        edits.setBlockState(1, 2, 3, Blocks.GOLD_BLOCK.defaultBlockState());
+        CompoundTag westEdit = codec.writeGenerated(2, 10, -4, edits, List.of());
+        westEdit.remove(CubeCodec.UNTOUCHED);
+        edits.setBlockState(1, 2, 3, Blocks.DIAMOND_BLOCK.defaultBlockState());
+        CompoundTag eastEdit = codec.writeGenerated(4, 10, -4, edits, List.of());
+        eastEdit.remove(CubeCodec.UNTOUCHED);
         for (boolean shared : List.of(false, true)) {
             CubeStorage storage = new CubeStorage(directory);
             assertEquals(original, storage.read(CUBE));
@@ -69,7 +78,10 @@ class CubeStorageTest {
                 assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
                 try {
                     storage.put(CUBE, marked(99));
-                    if (shared) storage.put(neighbour, marked(2));
+                    if (shared) {
+                        storage.put(west, westEdit);
+                        storage.put(east, eastEdit);
+                    }
                     storage.flushLater();
                 } finally { queued.countDown(); }
                 load.get();
@@ -81,7 +93,9 @@ class CubeStorageTest {
         }
         CubeStorage reopened = new CubeStorage(directory);
         assertEquals(original, reopened.read(CUBE));
-        assertEquals(marked(2), reopened.read(neighbour));
+        assertThrows(IOException.class, () -> reopened.read(CUBE, raw -> codec.read(CUBE, raw)));
+        assertEquals(Blocks.GOLD_BLOCK.defaultBlockState(), reopened.read(west, raw -> codec.read(west, raw)).section().getBlockState(1, 2, 3));
+        assertEquals(Blocks.DIAMOND_BLOCK.defaultBlockState(), reopened.read(east, raw -> codec.read(east, raw)).section().getBlockState(1, 2, 3));
         reopened.close();
     }
 
