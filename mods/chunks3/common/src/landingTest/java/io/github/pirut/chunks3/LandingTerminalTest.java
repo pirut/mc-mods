@@ -33,15 +33,18 @@ class LandingTerminalTest {
 
     private static final ArrivalWait.Wait WAITED = new ArrivalWait.Wait(120, 40);
 
-    @Test void theFirstEndingIsTheOnlyOne() {
-        Hears hears = new Hears();
-        LandingTerminal terminal = new LandingTerminal(hears);
-        assertTrue(terminal.finish(Landing.Outcome.LANDED, WAITED));
-        // Every other way the engine can end a request (a guard that skipped the landing, an unload racing a landing) is told nothing.
-        for (Landing.Outcome later : Landing.Outcome.values()) assertFalse(terminal.finish(later, ArrivalWait.Wait.NEW));
-        assertEquals(List.of(new Landing.Result(Landing.Outcome.LANDED, WAITED)), hears.heard);
-        assertTrue(terminal.finished());
-        assertTrue(hears.heard.get(0).landed());
+    @Test void everyTerminalOutcomeIsDeliveredExactlyOnce() {
+        for (Landing.Outcome first : Landing.Outcome.values()) {
+            Hears hears = new Hears();
+            LandingTerminal terminal = new LandingTerminal(hears);
+            assertTrue(terminal.finish(first, WAITED), first.name());
+            for (Landing.Outcome later : Landing.Outcome.values()) {
+                assertFalse(terminal.finish(later, ArrivalWait.Wait.NEW), first + " followed by " + later);
+            }
+            assertTrue(terminal.finished());
+            assertEquals(List.of(new Landing.Result(first, WAITED)), hears.heard);
+            assertEquals(first == Landing.Outcome.LANDED, hears.heard.getFirst().landed());
+        }
     }
 
     @Test void aRequestThatThrowsStillEndsOnceAndItsAnswerIsNotRethrown() {

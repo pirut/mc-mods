@@ -448,13 +448,10 @@ final class Scenario extends Harness implements Runnable {
     }
 
     /**
-     * 2d: arrival requests that bring a {@link Landing}. Each hears exactly one outcome: the first of two requests made in
-     * one server task is REPLACED, a request cancelled before any pass is CANCELLED, one whose move declines is VETOED
-     * (the player stays), and one whose move wraps the engine's teleport LANDED, once, with its listeners told. The queue
-     * and the holds are empty after.
+     * Exercise each terminal path with the server's real queue. The quit/rejoin case in 2a covers disconnect.
      */
     private void landingRequests() throws Exception {
-        Report.Check c = report.check("2d-landing-request", "Arrival requests with a Landing hear one outcome each: replaced, cancelled, vetoed, landed");
+        Report.Check c = report.check("2d-landing-request", "Each landing request receives exactly one terminal result and releases its hold");
         Map<String, List<Landing.Outcome>> heard = new java.util.concurrent.ConcurrentHashMap<>();
         java.util.function.Function<String, Landing> hearing = name ->
                 Landing.hearing(r -> heard.computeIfAbsent(name, k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(r.outcome()));
