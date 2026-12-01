@@ -18,6 +18,13 @@
   into cube columns players edited (`FarColumn.edited`), by the edit signals far terrain already keeps.
   `CubeGenerator.farFingerprint` puts a generator's far mode in the stamp of far columns kept on disk.
 - **Known limitation:** a cleared forest can still show canopy from very far away (level 5+) until a build exists there.
+- **Arrival requests that bring their own landing.** `CubicEvents.arriveWhenReady(source, player, level, x, z, view, landing)`
+  takes a `Landing`: its `move` makes the teleport (or declines it, for a fare the player can no longer pay), and its
+  `finished` hears once how the request ended, on the server thread, after the arrival's cubes are let go: `LANDED`,
+  `VETOED`, `MOVE_FAILED`, `TIMED_OUT`, `REPLACED` by a newer request, `CANCELLED`, `CALLED_OFF` (died or changed
+  dimension), `LOGGED_OUT`, `UNLOADED`, `SAVED_DATA_FAILED` or `REJECTED` (never queued). It is told after the pass over the waiting arrivals,
+  so it may ask for or cancel another. `Landing.startWait` lets a new try of the same place keep its clock. Requests with
+  no `Landing`, the old overloads, `cancelArrival`, `arrivalPending` and the hooks Axis Mundi puts on them behave as before.
 
 ## 0.1.0-beta.4
 

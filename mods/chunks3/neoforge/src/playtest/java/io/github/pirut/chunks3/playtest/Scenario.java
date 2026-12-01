@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
+import io.github.pirut.chunks3.Landing;
 import io.github.pirut.chunks3.Timings;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import java.lang.reflect.Field;
@@ -28,6 +29,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
@@ -149,8 +151,8 @@ final class Scenario extends Harness implements Runnable {
         section("join", this::coldJoin, "1-cold-join");
         if (!inWorld()) throw new IllegalStateException("never got into the world");
         section("setup", this::setup);
-        if (scenarios.contains("travel")) section("travel", this::travel, "2a-quit-while-arriving", "2b-arrival");
-        else skip("2a-quit-while-arriving", "2b-arrival");
+        if (scenarios.contains("travel")) section("travel", this::travel, "2a-quit-while-arriving", "2b-arrival", "2d-landing-request");
+        else skip("2a-quit-while-arriving", "2b-arrival", "2d-landing-request");
         if (scenarios.contains("zoom")) {
             section("zoom", this::zoom, "3-zoom");
         } else {
@@ -440,6 +442,67 @@ final class Scenario extends Harness implements Runnable {
                 : String.format(Locale.ROOT, "landed after %.1f s at %s on %s; holds %s, queued %s; far in view %s%%",
                 landedMs / 1000.0, arrivedPos, facts.get("blockBelow"), facts.get("residentHolders"), facts.get("queuedArrivals"),
                 farAt.has("settledInViewPercent") ? farAt.get("settledInViewPercent").getAsString() : "?"));
+        landingRequests();
+    }
+
+    /**
+     * 2d: arrival requests that bring a {@link Landing}. Each hears exactly one outcome: the first of two requests made in
+     * one server task is REPLACED, a request cancelled before any pass is CANCELLED, one whose move declines is VETOED
+     * (the player stays), and one whose move wraps the engine's teleport LANDED, once, with its listeners told. The queue
+     * and the holds are empty after.
+     */
+    private void landingRequests() throws Exception {
+        Report.Check c = report.check("2d-landing-request", "Arrival requests with a Landing hear one outcome each: replaced, cancelled, vetoed, landed");
+        Map<String, List<Landing.Outcome>> heard = new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.function.Function<String, Landing> hearing = name ->
+                Landing.hearing(r -> heard.computeIfAbsent(name, k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(r.outcome()));
+        int tx = spawn.getX() + TRIP + 40, tz = spawn.getZ();
+        int[] arrivedListener = {0};
+        Cubic.onArrival(p -> arrivedListener[0]++);
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, hearing.apply("replaced"));
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, hearing.apply("cancelled"));
+            CubicEvents.cancelArrival(p);
+            return null;
+        });
+        Vec3 before = server(() -> player().position());
+        int arrivalsBefore = arrivedListener[0];
+        Landing declines = new Landing() {
+            @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { return false; }
+            @Override public void finished(Landing.Result r) { hearing.apply("vetoed").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, declines);
+            return null;
+        });
+        long vetoedMs = waitFor("the declined request to end", 300_000, () -> heard.containsKey("vetoed"));
+        Vec3 after = server(() -> player().position());
+        int[] moves = {0};
+        Landing wraps = new Landing() {
+            @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { moves[0]++; Landing.teleport(p, l, stand, yaw); return true; }
+            @Override public void finished(Landing.Result r) { hearing.apply("landed").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, wraps);
+            return null;
+        });
+        long landedMs = waitFor("the wrapped request to land", 300_000, () -> heard.containsKey("landed"));
+        sleep(2000);
+        Map<String, Object> facts = groundFacts();
+        c.put("heard", heard.toString()).put("vetoedMs", vetoedMs).put("landedMs", landedMs).put("moves", moves[0])
+                .put("arrivalListenerCalls", arrivedListener[0] - arrivalsBefore).put("afterLanding", facts);
+        boolean once = heard.get("replaced") != null && heard.get("replaced").equals(List.of(Landing.Outcome.REPLACED))
+                && heard.get("cancelled") != null && heard.get("cancelled").equals(List.of(Landing.Outcome.CANCELLED))
+                && heard.get("vetoed") != null && heard.get("vetoed").equals(List.of(Landing.Outcome.VETOED))
+                && heard.get("landed") != null && heard.get("landed").equals(List.of(Landing.Outcome.LANDED));
+        boolean stayed = before.distanceToSqr(after) < 1.0;
+        boolean clean = moves[0] == 1 && arrivedListener[0] - arrivalsBefore == 1
+                && Integer.valueOf(0).equals(facts.get("residentHolders")) && Integer.valueOf(0).equals(facts.get("queuedArrivals"));
+        c.result(once && stayed && clean, "heard " + heard + "; the player " + (stayed ? "stayed" : "moved") + " when declined; move calls " + moves[0]
+                + ", arrival listeners " + (arrivedListener[0] - arrivalsBefore) + ", holds " + facts.get("residentHolders") + ", queued " + facts.get("queuedArrivals"));
     }
 
     private List<String> chatSince(int mark) {
