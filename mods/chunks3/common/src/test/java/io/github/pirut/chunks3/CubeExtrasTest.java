@@ -86,7 +86,7 @@ class CubeExtrasTest {
         // As it is read back when first visited, after a restart.
         CompoundTag saved = new CubeStorage(folder).read(key);
         assertNotNull(saved);
-        CubeExtras owed = ServerCubeWorld.savedExtras(saved);
+        CubeExtras owed = new SavedCubeTicks().read(key, saved);
         assertNotNull(owed, "the extras are still owed after the reload");
         assertSameExtras(sample(), owed);
         CubeCodec.Decoded decoded = codec.read(saved);
@@ -97,7 +97,7 @@ class CubeExtrasTest {
         assertEquals(CHEST, entity.getBlockPos());
 
         // A cube saved with nothing owed reads as owing nothing.
-        assertNull(ServerCubeWorld.savedExtras(codec.writeGenerated(CX, CY, CZ, section, List.of())));
+        assertNull(new SavedCubeTicks().read(key, codec.writeGenerated(CX, CY, CZ, section, List.of())));
     }
 
     @Test void dummyTagsAndRealTags() {
