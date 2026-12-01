@@ -74,3 +74,6 @@ neoForge {
         }
     }
 }
+
+// Picker policy tests are loader-neutral and run on both loader test tasks.
+sourceSets.test.java.srcDir '../common/src/presetTest/java'
