@@ -67,8 +67,11 @@ final class SavedCubeTicks {
                     else if ((pos.getX() >> 4) != CubeKey.x(key) || (pos.getY() >> 4) != CubeKey.y(key)
                             || (pos.getZ() >> 4) != CubeKey.z(key) || pos.getY() < CubeWorld.MIN_Y || pos.getY() > CubeWorld.MAX_Y)
                         reason = "outside owning cube";
+                    else if (TickPriority.byValue(entry.getInt(priority)).getValue() != entry.getInt(priority))
+                        reason = "invalid priority";
                     else {
-                        valid.add(new SavedTick<>(type, pos, entry.getInt(delay), TickPriority.byValue(entry.getInt(priority))));
+                        int ticks = entry.getInt(delay);
+                        valid.add(new SavedTick<>(type, pos, legacy ? Math.max(0, ticks) : ticks, TickPriority.byValue(entry.getInt(priority))));
                         continue;
                     }
                 }
