@@ -74,3 +74,5 @@ neoForge {
         }
     }
 }
+
+sourceSets.test.java.srcDir("../common/src/geographyTest/java")

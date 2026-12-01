@@ -25,3 +25,5 @@ dependencies {
 // own under fabric/src/test compiles and runs.
 def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }
+
+sourceSets.test.java.srcDir("../common/src/geographyTest/java")

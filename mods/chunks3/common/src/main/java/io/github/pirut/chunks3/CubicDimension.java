@@ -21,6 +21,7 @@ public final class CubicDimension {
     private final ResourceKey<Level> key;
     private final Generators generators;
     private final boolean adopted;
+    private volatile java.util.function.Function<Level, ClientGeography> geography = level -> null;
     private volatile IntSupplier cloudHeight = () -> 0;
     private volatile SkylightPolicy skylight = SkylightPolicy.DEFAULT;
     @javax.annotation.Nullable private volatile int[] spawnBands;
@@ -31,6 +32,14 @@ public final class CubicDimension {
         this.generators = generators;
         this.adopted = adopted;
     }
+
+    /** Register a resolver for the exact client level being queried, including nested renders and reconnects. */
+    public CubicDimension clientGeography(java.util.function.Function<Level, ClientGeography> resolver) {
+        geography = java.util.Objects.requireNonNull(resolver);
+        return this;
+    }
+
+    @javax.annotation.Nullable ClientGeography geography(Level level) { return geography.apply(level); }
 
     public ResourceKey<Level> key() { return key; }
     public Generators generators() { return generators; }

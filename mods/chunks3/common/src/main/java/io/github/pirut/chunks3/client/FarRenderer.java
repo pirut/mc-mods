@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3.client;
 
+import io.github.pirut.chunks3.ClientGeography;
 import io.github.pirut.chunks3.Cubic;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
@@ -3449,9 +3450,6 @@ public final class FarRenderer {
      */
     @Deprecated public static volatile java.util.function.BooleanSupplier preciseDepth = () -> false;
 
-    /** Radius in metres of the sphere a Mercator world is projected from: Web Mercator's, the Earth's equator. */
-    private static final double SPHERE_RADIUS = 6_378_137.0;
-
     /** Sets a Mercator world's metres per block at the equator (0 for a world that is not one), from the server. */
     public void scale(double metresPerBlock, boolean previews, boolean blocks) {
         this.metresPerBlock = metresPerBlock;
@@ -3549,9 +3547,7 @@ public final class FarRenderer {
     }
 
     public float hazeScale(double x, double z) {
-        // A world's scale makes a block a metre at home: metres per block there is sec(home latitude).
-        double scale = metresPerBlock;
-        return scale > 0 ? (float) (Math.cosh(z * scale / SPHERE_RADIUS) / scale) : 1.0F;
+        return ClientGeography.hazeScale(ClientGeography.of(world.client()), metresPerBlock, x, z);
     }
 
     /** Draws the visible columns' water see-through, farthest first, before the near cubes' own water. */

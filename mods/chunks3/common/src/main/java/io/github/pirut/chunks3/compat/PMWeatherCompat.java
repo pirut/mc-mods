@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.compat;
 
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.ClientGeography;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import javax.annotation.Nullable;
@@ -62,7 +63,10 @@ public final class PMWeatherCompat {
     public static double latitude(Level level, double x, double z) {
         CubeWorld cubes = CubicLevel.of(level);
         if (cubes == null || !Double.isFinite(x) || !Double.isFinite(z)) return Double.NaN;
-        return cubes.latitude(x, z);
+        ClientGeography geography = ClientGeography.of(level);
+        if (geography == null) return cubes.latitude(x, z);
+        var point = geography.point(x, z);
+        return point == null ? Double.NaN : point.latitude();
     }
 
     /** Returns -1 in the Southern Hemisphere of a world with latitudes and +1 elsewhere. */
@@ -78,6 +82,8 @@ public final class PMWeatherCompat {
 
     /** The cubic world's sea level: its generator's on the server, the level's own on the client. */
     public static int seaLevel(Level level) {
+        ClientGeography geography = ClientGeography.of(level);
+        if (geography != null) return geography.seaLevel();
         return CubicLevel.of(level) instanceof ServerCubeWorld server ? server.generator().seaLevel() : level.getSeaLevel();
     }
 
@@ -91,16 +97,20 @@ public final class PMWeatherCompat {
     public static WeatherProfile profile(Level level, double x, double y, double z) {
         CubeWorld cubes = CubicLevel.of(level);
         if (cubes == null) return null;
-        double lat = latitude(level, x, z);
+        if (!Double.isFinite(x) || !Double.isFinite(z)) return null;
+        ClientGeography geography = ClientGeography.of(level);
+        var point = geography == null ? null : geography.point(x, z);
+        if (geography != null && point == null) return null;
+        double lat = point == null ? cubes.latitude(x, z) : point.latitude();
         if (!Double.isFinite(lat)) return null;
         double sampleY = Double.isFinite(y) ? y : surfaceY(level, Mth.floor(x), Mth.floor(z));
         WeatherProfile.Climate climate = null;
-        double lon = Double.NaN;
+        double lon = point == null ? Double.NaN : point.longitude();
         if (cubes instanceof ServerCubeWorld server) {
             climate = server.generator().climate(x, sampleY, z);
             lon = server.generator().longitude(x, z);
         }
-        double elevMetres = Math.max(0.0, sampleY - seaLevel(level));
+        double elevMetres = Math.max(0.0, sampleY - (geography == null ? seaLevel(level) : geography.seaLevel()));
         return WeatherProfile.of(lat, Double.isFinite(lon) ? lon : 0.0, elevMetres, yearFraction(level), climate);
     }
 
