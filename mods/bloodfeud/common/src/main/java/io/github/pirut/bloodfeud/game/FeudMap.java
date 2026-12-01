@@ -93,7 +93,7 @@ public final class FeudMap {
         for (Mark m : shown) {
             int color = m.enemy ? 0xFF5555 : DyeColor.byId(m.color).getTextColor();
             lore.add(Component.literal(m.enemy ? "✖ " : "⚑ ").withStyle(Style.EMPTY.withItalic(false).withColor(color))
-                    .append(Component.literal(m.label + " (" + FeudCommand.where(px, pz, m.x, m.z) + ")")
+                    .append(Component.literal(m.label + " (" + FeudCommand.where(px, pz, m.x, m.z, lang) + ")")
                             .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY))));
         }
         if (shown.size() < marks.size()) lore.add(grey(lang.t("map.more", marks.size() - shown.size())));
