@@ -113,6 +113,7 @@ public final class ServerCubeWorld extends CubeWorld {
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
     private final boolean retainIncompleteSaves;
     private final CubicDimension.TickOwnership tickOwnership;
+    private final CubeOwnedTicks cubeTicks = new CubeOwnedTicks();
     private final SavedCubeTicks savedTicks = new SavedCubeTicks();
     public java.util.Map<String, Long> droppedSavedTicks() { return savedTicks.counts(); }
     private final FailureRetries failureRetries;
@@ -400,7 +401,14 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    @Override protected void adopt(Cube cube) {
+        super.adopt(cube);
+        cubeTicks.noteResidencyChange();
+    }
+
     @Override protected void forget(Cube cube) {
+        cubeTicks.remove(cube.key);
+        cubeTicks.noteResidencyChange();
         super.forget(cube);
         long col = CubeKey.column(cube.x, cube.z);
         LongOpenHashSet editedSet = liveEditedByColumn.get(col);
@@ -1544,7 +1552,8 @@ public final class ServerCubeWorld extends CubeWorld {
             Cubic.LOGGER.warn("{}", message);
         }
         if (result.extras != null && !result.extras.isEmpty()) {
-            owedExtras.put(result.key, result.extras);
+            cubeTicks.adopt(cube, result.extras, result.fromDisk);
+            if (!result.extras.isEmpty()) owedExtras.put(result.key, result.extras);
             // Its save records what is owed, so it is written as it changes, never left to a write still in flight.
             cube.syncSave = true;
         }
@@ -1626,7 +1635,8 @@ public final class ServerCubeWorld extends CubeWorld {
     /** What a cube still owes the world, to save with it; null when nothing. */
     @Nullable private CompoundTag owedTag(long key) {
         CubeExtras owed = owedExtras.get(key);
-        return owed == null || owed.isEmpty() ? null : owed.save();
+        var pending = cubeTicks.get(key);
+        return CubeOwnedTicks.owedTag(owed, pending);
     }
 
     /** Records a near-cube generation failure under {@link PerfFailures.Stage#NEAR_GENERATION} with backoff and rate-limited logging. */
@@ -1761,6 +1771,14 @@ public final class ServerCubeWorld extends CubeWorld {
         leaseAllowance.reset(pending.size());
         if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); },
                 key -> storage.protectedSave(key) ? server.dimension().location() + ": " + storage.diagnostic(key) : null);
+        if (!cubeTicks.isEmpty() && server.tickRateManager().runsNormally()) {
+            cubeTicks.tick(cubes::containsKey, (x, z) -> server.shouldTickBlocksAt(ChunkPos.asLong(x, z)),
+                    tick -> CubeOwnedTicks.runIfLiveBlockTick(tick, cubes::get, cubes::containsKey,
+                            (state, pos) -> state.tick(server, pos, server.getRandom())),
+                    tick -> CubeOwnedTicks.runIfLiveFluidTick(tick, cubes::get, cubes::containsKey,
+                            (state, pos) -> state.tick(server, pos)),
+                    key -> CubeOwnedTicks.markCubeUnsaved(key, cubes::get));
+        }
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
