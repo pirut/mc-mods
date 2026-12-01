@@ -379,6 +379,96 @@ public final class FeudGameTests implements FabricGameTest {
         });
     }
 
+    /**
+     * WORK.md, far faces: a settled pack short of ore, with nothing to dig within 40 blocks of home and an outcrop
+     * with iron ore 64 blocks out. Its miners must find it, walk there, dig and bring the ore home, changing no block.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 5 * MINUTES, batch = "far")
+    public void minersGoFarWhenNothingIsNear(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, campsWas = BloodFeud.config().buildCamps;
+        boolean daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        BloodFeud.config().buildCamps = false;
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(400, 0, 400); // clear of the other tests' ground
+        CampBuilder.Sight sight = (s, l, origin, r) -> (origin.getX() == c.getX() && origin.getZ() == c.getZ())
+                || CampBuilder.seenByPlayer(s, l, origin, r);
+        int radius = Miners.FARTHEST + 16;
+        Runnable cleanUp = () -> {
+            Live l = Live.get(server);
+            l.miners.setSight(CampBuilder::seenByPlayer);
+            forceAround(level, c, radius, false);
+            l.configureStrategy(strategyWas);
+            BloodFeud.config().buildCamps = campsWas;
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        live.miners.setSight(sight);
+        forceAround(level, c, radius, true);
+        Integer y0 = SiteFinder.findSurfaceY(level, c.getX(), c.getZ());
+        if (y0 == null) {
+            cleanUp.run();
+            h.fail("no surface at " + c);
+        }
+        int y = y0;
+        Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 9);
+        pack.settling = false;
+        pack.siteSet = true;
+        pack.siteX = c.getX();
+        pack.siteY = y;
+        pack.siteZ = c.getZ();
+        pack.builtTier = 1;
+        pack.ruined = false;
+        int ore = Resource.ORE.ordinal();
+        pack.stores[ore] = 0;
+        pack.face[ore] = 2.0;
+        // a 3 × 3 × 3 block of rock 63 to 65 blocks out, iron ore on the side facing home: far out, faces are looked
+        // for one column in three each way, so a natural face (a cliff, a cave mouth) is found and a lone thin one may not
+        BlockPos rock = c.offset(64, 0, 0);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dy = 0; dy <= 2; dy++) {
+                    boolean iron = dx == -1 && dz == 0 && dy <= 1;
+                    level.setBlockAndUpdate(new BlockPos(rock.getX() + dx, y + dy, rock.getZ() + dz),
+                            (iron ? Blocks.IRON_ORE : Blocks.STONE).defaultBlockState());
+                }
+            }
+        }
+        int low = y - 2, high = y + 4;
+        BlockState[] before = new BlockState[(2 * 8 + 1) * (2 * 8 + 1) * (high - low + 1)];
+        snapshot(level, rock, 8, low, high, before, null);
+        UUID id = pack.id;
+        long start = level.getGameTime();
+        boolean[] out = {false};
+        h.onEachTick(() -> {
+            try {
+                Live l = Live.get(server);
+                Pack p = l.feud().pack(id);
+                if (p == null) h.fail("the pack is gone");
+                long t = level.getGameTime() - start;
+                if (!out[0] && l.miners.count(id) > 0) {
+                    out[0] = true;
+                    BloodFeud.LOG.info("[gametest] far: {} sent a miner after {} ticks", p.title(), t);
+                }
+                if (p.stores[ore] > 0) {
+                    String changed = snapshot(level, rock, 8, low, high, null, before);
+                    if (changed != null) h.fail("a block changed at the far outcrop: " + changed);
+                    BloodFeud.LOG.info("[gametest] far: ore from 64 blocks out reached home after {} ticks (stores {}, face {})",
+                            t, p.stores[ore], p.face[ore]);
+                    cleanUp.run();
+                    h.succeed();
+                } else if (t > 5 * MINUTES - 40) {
+                    h.fail("no ore came home from 64 blocks out: " + l.miners.report() + " " + l.miners.who());
+                }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
     /** Keeps the ground round a place ticking, entities included, as a player standing there does (or stops). */
     private static void forceAround(ServerLevel level, BlockPos at, int radius, boolean on) {
         int r = (radius + 15) >> 4;

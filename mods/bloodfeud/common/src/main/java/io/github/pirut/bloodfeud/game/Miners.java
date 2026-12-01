@@ -42,22 +42,32 @@ import java.util.UUID;
 final class Miners {
     /** Carried by a miner while it works. */
     static final String TAG = "bloodfeud.miner";
-    /** Near home, and as far out as a miner goes for a face. */
-    static final int NEAR = 8, FAR = 40;
+    /**
+     * Faces are looked for from {@link #NEAR} to {@link #FAR} blocks of home, every column, and then, for packs with no
+     * rock near them, out to {@link #FARTHEST} blocks, one column in {@link #FAR_STEP} each way (natural faces, cliffs and
+     * caves, come in clusters, and this reads a ninth of the columns).
+     */
+    static final int NEAR = 8, FAR = 40, FARTHEST = 96, FAR_STEP = 3;
     /** How deep under the surface a column is read for a face. */
     static final int DEPTH = 16;
     /** Columns read for faces each tick, all packs together. */
     static final int SCAN_COLUMNS_PER_TICK = 8;
     /** After reading every column of its ground, a pack rests its search this long before it reads them again. */
     static final long SEARCH_REST = 1200;
-    /** Every column between {@link #NEAR} and {@link #FAR} of home, nearest first: the order faces are looked for in. */
+    /** The columns faces are looked for in, nearest first: every one out to {@link #FAR}, then the far lattice. */
     static final int[][] RING = ring();
     /** Faces a pack keeps in mind, per kind. */
     static final int FACES = 4;
     /** Taken from the face into the load each second of digging. */
     static final double DIG_PER_SECOND = 0.1;
-    /** A walk to a face that takes longer than this gives the face up; a walk home, longer, delivers anyway. */
-    static final long WALK_TIMEOUT = 600, HOME_TIMEOUT = 1800;
+    /**
+     * A walk to a face that takes longer than {@link #walkLimit} gives the face up; a walk home three times as long
+     * delivers anyway. Mobs walk some 4 blocks a second; the limit leaves room for detours.
+     */
+    static long walkLimit(Mob mob, BlockPos to) {
+        double dx = mob.getX() - (to.getX() + 0.5), dz = mob.getZ() - (to.getZ() + 0.5);
+        return 600 + (long) (12 * Math.sqrt(dx * dx + dz * dz));
+    }
     /** A pack nobody has seen for this long sends its miners back in. */
     static final long UNSEEN_LEAVE = 600;
     /** A miner not found for this long (unloaded) has left. */
@@ -89,6 +99,8 @@ final class Miners {
         /** When it last asked for a path, and how many of its asks for this walk found none. */
         long lastPath = Long.MIN_VALUE / 2;
         int failedPaths;
+        /** How long the walk it is on may take. */
+        long limit = 600;
         boolean cracked;
 
         Miner(UUID id, UUID pack, long now) {
@@ -247,16 +259,17 @@ final class Miners {
                 m.digs = f.digFor(p);
                 if (m.digs == null || carried >= Feud.LOAD - 1e-9) {
                     if (carried <= 0) return false;
-                    goHome(m, gt);
+                    goHome(m, mob, site, gt);
                     return true;
                 }
                 BlockPos[] at = pickFace(level, site, m.digs, mob);
-                if (at == null) return carried > 0 ? goHome(m, gt) : gt - m.since < WALK_TIMEOUT;
+                if (at == null) return carried > 0 ? goHome(m, mob, site, gt) : gt - m.since < 600;
                 m.face = at[0];
                 m.stand = at[1];
                 m.state = State.GOING;
                 m.since = gt;
                 m.failedPaths = 0;
+                m.limit = walkLimit(mob, m.stand);
                 walk(mob, m, m.stand, gt);
             }
             case GOING -> {
@@ -265,7 +278,7 @@ final class Miners {
                     mob.getNavigation().stop();
                     m.state = State.DIGGING;
                     m.since = gt;
-                } else if (gt - m.since > WALK_TIMEOUT) {
+                } else if (gt - m.since > m.limit) {
                     forget(site, m.face);
                     return seekAgain(site, m, gt);
                 } else if (m.failedPaths >= MAX_FAILED_PATHS) { // no way there from here
@@ -304,14 +317,14 @@ final class Miners {
                     double got = m.digs == null ? 0 : f.dig(p, m.id, m.digs, DIG_PER_SECOND);
                     if (got < 1e-9) { // full, or the face is bare
                         uncrack(level, m, mob);
-                        return goHome(m, gt);
+                        return goHome(m, mob, site, gt);
                     }
                 }
             }
             case HOME -> {
                 BlockPos home = site.origin;
                 double dx = mob.getX() - (home.getX() + 0.5), dz = mob.getZ() - (home.getZ() + 0.5);
-                if (dx * dx + dz * dz <= HOME_REACH * HOME_REACH || gt - m.since > HOME_TIMEOUT
+                if (dx * dx + dz * dz <= HOME_REACH * HOME_REACH || gt - m.since > m.limit
                         || m.failedPaths >= MAX_FAILED_PATHS) { // home, or no way home: it gets there all the same
                     if (f.delivered(p, m.id) > 0) {
                         delivered++;
@@ -341,9 +354,10 @@ final class Miners {
         if (!mob.getNavigation().moveTo(to.getX() + 0.5, to.getY(), to.getZ() + 0.5, 1.0)) m.failedPaths++;
     }
 
-    private static boolean goHome(Miner m, long gt) {
+    private static boolean goHome(Miner m, Mob mob, Site site, long gt) {
         m.state = State.HOME;
         m.since = gt;
+        m.limit = 3 * walkLimit(mob, site.origin);
         m.failedPaths = 0;
         m.face = null;
         return true;
@@ -370,8 +384,18 @@ final class Miners {
     private static BlockPos[] pickFace(ServerLevel level, Site site, Resource r, Mob mob) {
         Kind want = kindFor(r);
         BlockPos[] best = nearestFace(level, site.faces.get(want), want, mob);
-        if (best == null && want != Kind.STONE) best = nearestFace(level, site.faces.get(Kind.STONE), Kind.STONE, mob);
+        if (want != Kind.STONE && (best == null || far(site, best[0]))) {
+            // no ore near: rock near home beats ore far off (a seam behind the rock); only with neither near do they go far
+            BlockPos[] rock = nearestFace(level, site.faces.get(Kind.STONE), Kind.STONE, mob);
+            if (rock != null && (best == null || !far(site, rock[0]))) best = rock;
+        }
         return best;
+    }
+
+    /** Whether a face is out past {@link #FAR} from home. */
+    static boolean far(Site site, BlockPos face) {
+        double dx = face.getX() - site.origin.getX(), dz = face.getZ() - site.origin.getZ();
+        return dx * dx + dz * dz > (double) FAR * FAR;
     }
 
     private static BlockPos[] nearestFace(ServerLevel level, List<BlockPos> faces, Kind kind, Mob mob) {
@@ -520,7 +544,8 @@ final class Miners {
             Pack p = f.pack(e.getKey());
             ServerLevel level = p == null ? null : live.level(p.dimension);
             if (level == null) continue;
-            for (int k = 0; k < 2 && budget > 0 && !full(site); k++) {
+            int share = Math.max(2, SCAN_COLUMNS_PER_TICK / searching.size()); // one pack alone uses the whole budget
+            for (int k = 0; k < share && budget > 0 && !full(site); k++) {
                 budget--;
                 used++;
                 int[] off = RING[site.cursor];
@@ -543,17 +568,22 @@ final class Miners {
     }
 
     private static int[][] ring() {
-        List<int[]> l = new ArrayList<>();
-        for (int dx = -FAR; dx <= FAR; dx++) {
-            for (int dz = -FAR; dz <= FAR; dz++) {
+        java.util.Comparator<int[]> nearest = java.util.Comparator.<int[]>comparingInt(o -> o[0] * o[0] + o[1] * o[1])
+                .thenComparingDouble(o -> Math.atan2(o[1], o[0]));
+        List<int[]> near = new ArrayList<>(), far = new ArrayList<>();
+        for (int dx = -FARTHEST; dx <= FARTHEST; dx++) {
+            for (int dz = -FARTHEST; dz <= FARTHEST; dz++) {
                 int d2 = dx * dx + dz * dz;
-                if (d2 >= NEAR * NEAR && d2 <= FAR * FAR) l.add(new int[]{dx, dz});
+                if (d2 >= NEAR * NEAR && d2 <= FAR * FAR) near.add(new int[]{dx, dz});
+                else if (d2 > FAR * FAR && d2 <= FARTHEST * FARTHEST && dx % FAR_STEP == 0 && dz % FAR_STEP == 0) far.add(new int[]{dx, dz});
             }
         }
-        l.sort(java.util.Comparator.<int[]>comparingInt(o -> o[0] * o[0] + o[1] * o[1])
-                .thenComparingDouble(o -> Math.atan2(o[1], o[0])));
-        return l.toArray(new int[0][]);
+        near.sort(nearest);
+        far.sort(nearest);
+        near.addAll(far);
+        return near.toArray(new int[0][]);
     }
+
 
     private static void readColumn(ServerLevel level, Site site, int x, int z) {
         if (!level.hasChunk(x >> 4, z >> 4)) return;
