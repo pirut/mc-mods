@@ -529,37 +529,48 @@ final class Miners {
 
     // ---------------------------------------------------------------- looking for faces, a few columns a tick
 
-    /** Round the sites in turn, a couple of columns each, so no pack's long search starves the others. */
+    /**
+     * Packs with no face at all read first, in turn, the whole budget shared among them; the others, which already
+     * have somewhere to dig and only look for more (rare ore is seldom found, so their list is seldom full), get what
+     * is left. Otherwise a pack with nothing near waits behind every other pack's endless search (D-42).
+     */
     private void scan(Feud f, long gt) {
         int budget = SCAN_COLUMNS_PER_TICK, used = 0;
-        List<Map.Entry<UUID, Site>> searching = new ArrayList<>();
+        List<Map.Entry<UUID, Site>> hungry = new ArrayList<>(), rest = new ArrayList<>();
         for (Map.Entry<UUID, Site> e : sites.entrySet()) {
             Site site = e.getValue();
             if (site.origin == null || gt < site.restUntil || gt - site.lastSeen > 40 || full(site)) continue;
-            searching.add(e);
+            (none(site) ? hungry : rest).add(e);
         }
-        for (int i = 0; i < searching.size() && budget > 0; i++) {
-            Map.Entry<UUID, Site> e = searching.get((scanTurn + i) % searching.size());
-            Site site = e.getValue();
-            Pack p = f.pack(e.getKey());
-            ServerLevel level = p == null ? null : live.level(p.dimension);
-            if (level == null) continue;
-            int share = Math.max(2, SCAN_COLUMNS_PER_TICK / searching.size()); // one pack alone uses the whole budget
-            for (int k = 0; k < share && budget > 0 && !full(site); k++) {
-                budget--;
-                used++;
-                int[] off = RING[site.cursor];
-                readColumn(level, site, site.origin.getX() + off[0], site.origin.getZ() + off[1]);
-                if (++site.cursor >= RING.length) { // read it all: rest, then read again (the ground may have changed)
-                    site.cursor = 0;
-                    site.restUntil = gt + SEARCH_REST;
-                    break;
+        for (List<Map.Entry<UUID, Site>> group : List.of(hungry, rest)) {
+            for (int i = 0; i < group.size() && budget > 0; i++) {
+                Map.Entry<UUID, Site> e = group.get((scanTurn + i) % group.size());
+                Site site = e.getValue();
+                Pack p = f.pack(e.getKey());
+                ServerLevel level = p == null ? null : live.level(p.dimension);
+                if (level == null) continue;
+                int share = Math.max(2, budget / (group.size() - i)); // one pack alone uses the whole budget
+                for (int k = 0; k < share && budget > 0 && !full(site); k++) {
+                    budget--;
+                    used++;
+                    int[] off = RING[site.cursor];
+                    readColumn(level, site, site.origin.getX() + off[0], site.origin.getZ() + off[1]);
+                    if (++site.cursor >= RING.length) { // read it all: rest, then read again (the ground may have changed)
+                        site.cursor = 0;
+                        site.restUntil = gt + SEARCH_REST;
+                        break;
+                    }
                 }
             }
         }
         scanTurn++;
         columnsRead += used;
         mostColumnsInATick = Math.max(mostColumnsInATick, used);
+    }
+
+    private static boolean none(Site site) {
+        for (List<BlockPos> l : site.faces.values()) if (!l.isEmpty()) return false;
+        return true;
     }
 
     private static boolean full(Site site) {
@@ -683,6 +694,11 @@ final class Miners {
             if (site == null) sb.append("-");
             else for (Kind k : Kind.values()) sb.append(k.name().toLowerCase(java.util.Locale.ROOT)).append(':')
                     .append(site.faces.getOrDefault(k, List.of()).size()).append(k == Kind.RARE ? "" : ",");
+            if (site != null) {
+                int farFaces = 0;
+                for (List<BlockPos> l : site.faces.values()) for (BlockPos b : l) if (far(site, b)) farFaces++;
+                sb.append(" farFaces=").append(farFaces).append(" read=").append(site.cursor).append('/').append(RING.length);
+            }
             for (Resource r : new Resource[]{Resource.STONE, Resource.ORE, Resource.RARE_ORE}) {
                 String k = r == Resource.RARE_ORE ? "rare" : r.key();
                 double carried = 0;

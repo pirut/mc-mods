@@ -875,15 +875,26 @@ def scenario_mine(args):
             raise BridgeError("fewer than 5 camps got built: " + cmd("bloodfeud bridge works", quiet=True))
         wait_nights(1)  # what the ground gave lies at the face
         cmd("time set 1000", quiet=True)
+        # packs with somewhere to dig send miners at once; packs with nothing near search out to 96 blocks first, which
+        # takes minutes with 20 packs: wait until every pack has had miners out once, or --settle seconds
         t0 = time.time()
-        while time.time() - t0 < 120:
+        ever = set()
+        checkpoints = {}
+        while time.time() - t0 < args.settle:
             head, rows = mine_rows()
-            if int(head.get("miners", 0)) >= len(sites):
+            ever |= {k for k, _, _ in sites if int(rows.get(k, {}).get("miners", 0)) > 0}
+            for mark in (60, 180, 300, 480):
+                if time.time() - t0 >= mark and mark not in checkpoints:
+                    checkpoints[mark] = len(ever)
+            if len(ever) >= len(sites):
                 break
             time.sleep(3)
         head, rows = mine_rows()
-        out_now = sum(1 for k, _, _ in sites if int(rows.get(k, {}).get("miners", 0)) > 0)
-        log.append(f"after {time.time() - t0:.0f} s: {head.get('miners')} miners out, packs with miners {out_now} of {len(sites)}")
+        out_now = len(ever)
+        far_faces = sum(int(rows.get(k, {}).get("farFaces", 0)) for k, _, _ in sites)
+        far_packs = sum(1 for k, _, _ in sites if int(rows.get(k, {}).get("farFaces", 0)) > 0)
+        log.append(f"after {time.time() - t0:.0f} s: {head.get('miners')} miners out; packs that sent miners: {out_now} of {len(sites)} "
+                   f"(by 60/180/300/480 s: {checkpoints}); far faces (past 40 blocks): {far_faces} in {far_packs} packs")
         write(os.path.join(d, "mine-start.txt"), cmd("bloodfeud bridge mine", quiet=True) + "\n" + cmd("bloodfeud bridge mine who", quiet=True))
         # AC-32: the tick with every pack's miners at work in sight
         cmd("bloodfeud bridge perf reset", quiet=True)
@@ -966,7 +977,7 @@ def scenario_mine(args):
             f"AC-32: {'PASS' if cost_ok else 'FAIL'} (miners at work; mod p95 {perf['modTickP95Ms']} ms < 5, at most {columns} columns a tick)",
             f"AC-30: {'PASS' if kill_ok else 'FAIL'} (a miner killed: loads lost {before_head['lost']} -> {after_head['lost']}, held changed in {len(drops)} pack)",
             f"AC-31: {'PASS' if restart_ok else 'FAIL'} (held unchanged across a real restart in {len(held_before) - len(moved) - len(missing)} of {len(held_before)} packs; {again} miners out again)",
-            f"miners out at once: {miners_before}; packs with miners: {out_now} of {len(sites)}",
+            f"miners out at once: {miners_before}; packs that sent miners: {out_now} of {len(sites)}; far faces in {far_packs} packs",
             "A/B: " + ab,
         ]
         log += verdicts
@@ -1107,6 +1118,7 @@ def main(argv):
     sc.add_argument("--min-done", type=int, default=20)
     sc.add_argument("--sizes", default="100,300,600", help="army: how many mobs, comma-separated")
     sc.add_argument("--window", type=int, default=20, help="army: seconds measured per mode")
+    sc.add_argument("--settle", type=int, default=480, help="mine: seconds to wait for every pack to send miners")
     sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
     sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")
     a = p.parse_args(argv)
