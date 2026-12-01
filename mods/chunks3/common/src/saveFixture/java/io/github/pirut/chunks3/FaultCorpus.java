@@ -482,22 +482,20 @@ public final class FaultCorpus {
         tag.remove("blocks");
         store.put(key, tag);
         store.close();
-        Map<String, Object> before = Map.of("regionFiles", regionHashes(run));
-        emit(run, "damaged.seeded", before);
+        var before = regionHashes(run);
+        emit(run, "damaged.seeded", Map.of("regionFiles", before));
         open(run);
-        emit(run, "damaged.opened", Map.of("cubeLoaded", run.world.loadNow(CUBES[0][0], CUBES[0][1], CUBES[0][2]) != null, "durable", durable(run)));
-        // Is the region still byte-identical after a save and a close, with the engine having regenerated a stand-in?
+        String problem = run.world.checkLoginSave(key);
+        if (problem == null || !problem.contains(CubeKey.toString(key)) || !problem.contains("restore"))
+            throw new AssertionError("Missing saved login diagnostic: " + problem);
+        if (run.world.loadNow(CUBES[0][0], CUBES[0][1], CUBES[0][2]) != null)
+            throw new AssertionError("Adopted a replacement for the damaged cube");
         run.world.save();
-        emit(run, "damaged.saved-unedited", Map.of("regionFiles", regionHashes(run)));
-        // Edit the regenerated stand-in, as a player would, and save.
-        var cube = run.world.loadNow(CUBES[0][0], CUBES[0][1], CUBES[0][2]);
-        cube.set(1, 1, 1, Blocks.STONE.defaultBlockState(), false);
-        cube.markModified();
-        run.world.save();
-        emit(run, "damaged.saved-after-edit", Map.of("regionFiles", regionHashes(run), "durable", durable(run)));
         run.world.close();
         ((CubicLevel) run.level).chunks3$setCubes(null);
-        emit(run, "damaged.closed", Map.of("regionFiles", regionHashes(run)));
+        var after = regionHashes(run);
+        if (!before.equals(after)) throw new AssertionError("Changed damaged save");
+        emit(run, "damaged.closed", Map.of("regionFiles", after, "loginProblem", problem));
     }
 
     private static Map<String, Object> regionHashes(Run run) throws Exception {
