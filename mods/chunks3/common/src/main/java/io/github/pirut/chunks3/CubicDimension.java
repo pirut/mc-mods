@@ -39,6 +39,16 @@ public final class CubicDimension {
 
     private volatile TickOwnership tickOwnership = TickOwnership.CARRIER;
 
+    private boolean retainIncompleteSaves;
+
+    /** Preserve raw cubes if required mod content is unavailable when this dimension loads. */
+    public CubicDimension retainIncompleteSaves(boolean enabled) {
+        retainIncompleteSaves = enabled;
+        return this;
+    }
+
+    public boolean retainIncompleteSaves() { return retainIncompleteSaves; }
+
     public CubicDimension tickOwnership(TickOwnership policy) {
         this.tickOwnership = java.util.Objects.requireNonNull(policy);
         return this;

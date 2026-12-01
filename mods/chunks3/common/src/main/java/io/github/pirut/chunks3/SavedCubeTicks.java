@@ -60,6 +60,7 @@ final class SavedCubeTicks {
         }
         if (!raw.contains("block_ticks") && !raw.contains("fluid_ticks") && nested.equals(old)) return raw;
         CompoundTag updated = raw.copy();
+        if (owed != null && hasTicks(owed)) owner.write(updated);
         updated.remove("block_ticks");
         updated.remove("fluid_ticks");
         if (!nested.isEmpty()) updated.put("extras", nested);
