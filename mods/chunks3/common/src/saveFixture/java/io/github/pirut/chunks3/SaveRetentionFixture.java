@@ -98,6 +98,26 @@ public final class SaveRetentionFixture {
                     require(originals.get(x).equals(reopened.read(CubeKey.pack(x, Y, 0))), "changed raw cube " + x + " on boot " + boot);
             } finally { reopened.close(); }
         }
+        // After the three unchanged round trips, prove a gameplay edit to the vanilla cube survives a save.
+        BlockPos edit = new BlockPos(10, 16 * Y, 0);
+        var writable = new ServerCubeWorld(level, generator);
+        ((CubicLevel) level).chunks3$setCubes(writable);
+        try {
+            require(writable.loadNow(0, Y, 0) != null, "reopen vanilla cube for edit");
+            require(writable.setBlockState(edit, Blocks.GOLD_BLOCK.defaultBlockState(), false) != null, "vanilla edit declined");
+            writable.save();
+        } finally {
+            writable.close();
+            ((CubicLevel) level).chunks3$setCubes(null);
+        }
+        CubeStorage verify = new CubeStorage(directory);
+        try {
+            long key = CubeKey.pack(0, Y, 0);
+            var saved = codec.read(key, verify.read(key));
+            require(saved.section().getBlockState(10, 0, 0).is(Blocks.GOLD_BLOCK), "vanilla edit lost");
+            require(saved.blockEntities().size() == BLOCKS.length, "vanilla block entities lost on edit");
+            require(saved.blockEntities().stream().anyMatch(tag -> tag.getLong("LootTableSeed") == 1234567L), "chest loot seed lost");
+        } finally { verify.close(); }
     }
 
     private static void require(boolean condition, String message) {
