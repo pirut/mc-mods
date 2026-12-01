@@ -11,6 +11,7 @@ loom {
 }
 
 dependencies {
+    testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
     // The far renderer reads shader packs through Iris when it is installed; never bundled.
     modCompileOnly("maven.modrinth:iris:${iris_fabric_version}") { transitive = false }
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
@@ -25,3 +26,5 @@ dependencies {
 // own under fabric/src/test compiles and runs.
 def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }
+
+sourceSets.test.java.srcDir("../common/src/saveTest/java")
