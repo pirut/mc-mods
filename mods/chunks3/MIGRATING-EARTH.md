@@ -123,8 +123,23 @@ Earth gets its own mixin config (say `earthplatform.earth.mixins.json`) with the
 
 ## What players and server owners notice
 
-- Flags: engine `-Dearthplatform.*` flags become `-Dchunks3.*` (`docs/FLAGS.md` needs the rename; Earth's
-  `EarthMixinPlugin` can copy old spellings across, as #114 did).
+- Flags: engine `-Dearthplatform.*` flags become `-Dchunks3.*` (`docs/FLAGS.md` needs the rename). Chunks3 copies an old
+  spelling across itself, before any class reads a flag: `LegacyFlags` and its inventory `legacy-flags.csv` (every
+  flag Earth read, with its read site, default and whether it changes what a world generates or saves). A
+  `-Dchunks3.*` flag given too wins. Earth's own flags (`earth.*`, `clouds.*`, `map.pace`, `far.fastDrowned`,
+  `far.fastReach`, the `rivers`, `cogs`, `climate` and `copernicus` speedups) stay Earth's and are left alone; any other
+  old flag is warned about once, in the log and to operators, and startup stops only for a flag that changes the
+  world and has no twin. `tools/legacy_flag_inventory.py --earth <checkout> --check` compares the inventory with
+  Earth's read sites; run it from Earth's CI. `EarthMixinPlugin` no longer needs to copy spellings.
+- **Older settings.** Earth ships a `ConfigImporter` (`META-INF/services/io.github.pirut.chunks3.config.ConfigImporter`,
+  found by whichever Chunks3 jar the loader selects, in either load order). It reads `earthplatform-client.toml` and
+  `earthplatform-common.toml` and answers, by name in the settings files, `farDetail`, `farSharpness` (BALANCED when
+  the TOML has none: Earth's own default, not Chunks3's FAST), `farSmooth`, `farTargetFps`, `farTexturedLevels`, each
+  engine switch's key and `chunkLoaderCubeLimit`. Chunks3 offers the values to its two files once (see `ConfigImport`):
+  explicit values in edited files stay, missing keys and untouched generated default files receive imported values, the write is staged and
+  atomic, and `config/chunks3-import.properties` records it afterwards. Chunks3 stays the only writer of its files.
+  Entry points call `Chunks3Config.startup(configDir, client)` first thing, on NeoForge in the constructor and on
+  Fabric in the main entry point (which runs before the client's, even on a client).
 - The local performance log moves from `earthplatform/perf/` to `chunks3/perf/`.
 - Thread names say "Cube worker" and "Far terrain" instead of "Earth cube worker" and "Earth far terrain"; the
   damaged save file chat line starts "Chunks3:" instead of "Earth Platform:".

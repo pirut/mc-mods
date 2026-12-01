@@ -14,9 +14,10 @@ import net.neoforged.fml.common.Mod;
 @Mod(Cubic.MOD_ID)
 public final class Chunks3NeoForge {
     public Chunks3NeoForge(ModContainer container, Dist dist) {
-        // The settings first, before any engine class reads the properties they set.
+        // The settings first, before any engine class reads the properties they set: the old flags, an importer's older
+        // settings, then the client's file (on a client) and the server's.
+        io.github.pirut.chunks3.config.Chunks3Config.startup(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get(), dist.isClient());
         if (dist.isClient()) NeoForgeClientEvents.construct(container);
-        io.github.pirut.chunks3.config.Chunks3Config.loadServer(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
         Cubic.LOGGER.info("Chunks3 loaded");
     }
 }

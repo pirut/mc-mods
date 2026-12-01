@@ -1,16 +1,18 @@
 package io.github.pirut.chunks3.config;
 
 import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.config.ConfigImporter.Side;
 import io.github.pirut.chunks3.far.Far;
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import net.minecraft.network.chat.Component;
 
@@ -27,6 +29,9 @@ import net.minecraft.network.chat.Component;
  */
 public final class Chunks3Config {
     private Chunks3Config() {}
+
+    // Before any field below, and so before Far reads its properties: the old -Dearthplatform.* engine flags set their twins.
+    static { LegacyFlags.aliasOnce(); }
 
     /** An integer setting, kept in range. */
     public static final class IntValue {
@@ -150,8 +155,10 @@ public final class Chunks3Config {
      */
     public static final IntValue CHUNK_LOADER_CUBES = new IntValue("chunkLoaderCubeLimit", DEFAULT_CHUNK_LOADER_CUBES, 0, 262_144);
 
-    private static final String FILE = "chunks3-client.properties", SERVER_FILE = "chunks3-server.properties";
+    static final String CLIENT_FILE = "chunks3-client.properties", SERVER_FILE = "chunks3-server.properties";
     private static Path file;
+    /** The config folders already started (see {@link #startup}), by side. */
+    private static Path startedClient, startedServer;
     /** The command-line values, taken before this class sets any property. */
     private static final Properties COMMAND_LINE = new Properties();
 
@@ -167,12 +174,43 @@ public final class Chunks3Config {
     }
 
     /**
+     * What each loader's first entry point calls, before anything else of the engine runs: the old
+     * {@code -Dearthplatform.*} engine flags are aliased (a listed flag that changes the world and has no twin stops
+     * startup), a {@link ConfigImporter}'s older settings are offered to the files once, and then the settings are
+     * read: the client's ({@link #load}) when {@code client}, then the server's ({@link #loadServer}). Calling it
+     * again for the same folder does nothing, so a loader's server and client entry points may both call it: Fabric
+     * runs its main entry point first even on a client.
+     *
+     * @throws IllegalStateException when a flag that changes the world cannot be aliased
+     */
+    public static synchronized void startup(Path configDir, boolean client) {
+        LegacyFlags.startup();
+        Path folder = configDir.toAbsolutePath().normalize();
+        if (client && !folder.equals(startedClient)) {
+            ConfigImport.run(configDir, Side.CLIENT);
+            load(configDir);
+            startedClient = folder;
+        }
+        if (!folder.equals(startedServer)) {
+            ConfigImport.run(configDir, Side.SERVER);
+            loadServer(configDir);
+            startedServer = folder;
+        }
+    }
+
+    /** For tests: lets {@link #startup} run again. */
+    static synchronized void forgetStartup() {
+        startedClient = null;
+        startedServer = null;
+    }
+
+    /**
      * Reads the settings file and hands its values to the engine, before any class that reads them
      * initializes: each loader's entry point calls this first thing. A missing file leaves the defaults
      * and writes them out, so the file is there to edit.
      */
     public static synchronized void load(Path configDir) {
-        file = configDir.resolve(FILE);
+        file = configDir.resolve(CLIENT_FILE);
         Properties saved = new Properties();
         boolean found = Files.isRegularFile(file);
         if (found) {
@@ -220,33 +258,105 @@ public final class Chunks3Config {
         SERVER_ZOOM_BYTES_PER_PLAYER.set(readInt(saved, SERVER_ZOOM_BYTES_PER_PLAYER, System.getProperty("chunks3.server.zoom.bytesPerPlayer")));
         SERVER_ZOOM_BYTES_PER_WORLD.set(readInt(saved, SERVER_ZOOM_BYTES_PER_WORLD, System.getProperty("chunks3.server.zoom.bytesPerWorld")));
         if (found) return;
-        List<String> lines = List.of(
+        try {
+            Map<String, String> now = new LinkedHashMap<>();
+            now.put(CHUNK_LOADER_CUBES.key, Integer.toString(CHUNK_LOADER_CUBES.get()));
+            now.put(SERVER_ZOOM_ENABLED.key, Boolean.toString(SERVER_ZOOM_ENABLED.get()));
+            now.put(SERVER_ZOOM_MAX_RADIUS.key, Integer.toString(SERVER_ZOOM_MAX_RADIUS.get()));
+            now.put(SERVER_ZOOM_MAX_HEIGHT.key, Integer.toString(SERVER_ZOOM_MAX_HEIGHT.get()));
+            now.put(SERVER_ZOOM_BYTES_PER_PLAYER.key, Integer.toString(SERVER_ZOOM_BYTES_PER_PLAYER.get()));
+            now.put(SERVER_ZOOM_BYTES_PER_WORLD.key, Integer.toString(SERVER_ZOOM_BYTES_PER_WORLD.get()));
+            AtomicFiles.write(at, serverLines(now));
+        } catch (IOException failure) {
+            Cubic.LOGGER.warn("Could not save {}", at, failure);
+        }
+    }
+
+    /** The server settings file as Chunks3 writes it, with each key's value from {@code values}. */
+    static List<String> serverLines(Map<String, String> values) {
+        return List.of(
                 "# Chunks3 server settings. A -Dchunks3.* property given on the command line wins over this file.",
                 "",
                 "# Most cubes (16x16x16 blocks) chunk loaders may keep loaded while no player is near: /forceload, Nether portal",
                 "# tickets and mods' chunk loaders. A forced chunk keeps 117 cubes (its ring, 96 blocks up and down); loaders past",
                 "# the limit keep only their vanilla chunk, and operators are told. 0 keeps none. Default " + DEFAULT_CHUNK_LOADER_CUBES + ".",
-                CHUNK_LOADER_CUBES.key + "=" + CHUNK_LOADER_CUBES.get(),
+                CHUNK_LOADER_CUBES.key + "=" + values.get(CHUNK_LOADER_CUBES.key),
                 "",
                 "# Real-cube zoom patches: allow clients to receive real block snapshots around their zoomed crosshair.",
                 "# Anti-xray filtering is always applied; no block-entity NBT is ever sent. Default true.",
-                SERVER_ZOOM_ENABLED.key + "=" + SERVER_ZOOM_ENABLED.get(),
+                SERVER_ZOOM_ENABLED.key + "=" + values.get(SERVER_ZOOM_ENABLED.key),
                 "# Maximum zoom patch radius in blocks a client may request (16 to 64). Default " + DEFAULT_ZOOM_MAX_RADIUS + ".",
-                SERVER_ZOOM_MAX_RADIUS.key + "=" + SERVER_ZOOM_MAX_RADIUS.get(),
+                SERVER_ZOOM_MAX_RADIUS.key + "=" + values.get(SERVER_ZOOM_MAX_RADIUS.key),
                 "# Maximum height in cubes (16 blocks each) per zoom tile (2 to 16); taller tiles stay LOD. Default " + DEFAULT_ZOOM_MAX_HEIGHT + ".",
-                SERVER_ZOOM_MAX_HEIGHT.key + "=" + SERVER_ZOOM_MAX_HEIGHT.get(),
+                SERVER_ZOOM_MAX_HEIGHT.key + "=" + values.get(SERVER_ZOOM_MAX_HEIGHT.key),
                 "# Bandwidth cap per player per tick in bytes for zoom tiles (default " + DEFAULT_ZOOM_BYTES_PER_PLAYER + " = 48 KiB).",
-                SERVER_ZOOM_BYTES_PER_PLAYER.key + "=" + SERVER_ZOOM_BYTES_PER_PLAYER.get(),
+                SERVER_ZOOM_BYTES_PER_PLAYER.key + "=" + values.get(SERVER_ZOOM_BYTES_PER_PLAYER.key),
                 "# World-wide bandwidth cap per tick in bytes for zoom tiles across all players (default " + DEFAULT_ZOOM_BYTES_PER_WORLD + " = 192 KiB).",
-                SERVER_ZOOM_BYTES_PER_WORLD.key + "=" + SERVER_ZOOM_BYTES_PER_WORLD.get());
-        try {
-            Files.createDirectories(at.getParent());
-            try (Writer out = Files.newBufferedWriter(at, StandardCharsets.UTF_8)) {
-                for (String line : lines) out.write(line + "\n");
-            }
-        } catch (IOException failure) {
-            Cubic.LOGGER.warn("Could not save {}", at, failure);
+                SERVER_ZOOM_BYTES_PER_WORLD.key + "=" + values.get(SERVER_ZOOM_BYTES_PER_WORLD.key));
+    }
+
+    /** Every setting of a side at Chunks3's own default, by its name in the file, as the file spells the value. */
+    static Map<String, String> defaults(Side side) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (side == Side.CLIENT) {
+            out.put(FAR_DETAIL.key, Integer.toString(FAR_DETAIL.defaultValue));
+            out.put(FAR_SHARPNESS.key, FAR_SHARPNESS.defaultValue.name().toLowerCase(Locale.ROOT));
+            out.put(FAR_SMOOTH.key, FAR_SMOOTH.defaultValue.name().toLowerCase(Locale.ROOT));
+            out.put(FAR_TARGET_FPS.key, Integer.toString(FAR_TARGET_FPS.defaultValue));
+            out.put(FAR_TEXTURED_LEVELS.key, Integer.toString(FAR_TEXTURED_LEVELS.defaultValue));
+            out.put(ZOOM_PATCH_RADIUS.key, Integer.toString(ZOOM_PATCH_RADIUS.defaultValue));
+            for (EngineToggles.Toggle toggle : EngineToggles.ALL) out.put(toggle.key(), Boolean.toString(toggle.defaultValue()));
+        } else {
+            out.put(CHUNK_LOADER_CUBES.key, Integer.toString(CHUNK_LOADER_CUBES.defaultValue));
+            out.put(SERVER_ZOOM_ENABLED.key, Boolean.toString(SERVER_ZOOM_ENABLED.defaultValue));
+            out.put(SERVER_ZOOM_MAX_RADIUS.key, Integer.toString(SERVER_ZOOM_MAX_RADIUS.defaultValue));
+            out.put(SERVER_ZOOM_MAX_HEIGHT.key, Integer.toString(SERVER_ZOOM_MAX_HEIGHT.defaultValue));
+            out.put(SERVER_ZOOM_BYTES_PER_PLAYER.key, Integer.toString(SERVER_ZOOM_BYTES_PER_PLAYER.defaultValue));
+            out.put(SERVER_ZOOM_BYTES_PER_WORLD.key, Integer.toString(SERVER_ZOOM_BYTES_PER_WORLD.defaultValue));
         }
+        return out;
+    }
+
+    /**
+     * A value for a setting as the file would spell it, or null when it is not a value of that setting or the
+     * name is not one of the side's. A number past its range is kept in range, as {@code set} does; text that
+     * is not a number, a boolean or one of the enum's names is refused.
+     */
+    static String normalize(Side side, String key, String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (side == Side.CLIENT) {
+            if (key.equals(FAR_DETAIL.key)) return clamped(FAR_DETAIL, value);
+            if (key.equals(FAR_TARGET_FPS.key)) return clamped(FAR_TARGET_FPS, value);
+            if (key.equals(FAR_TEXTURED_LEVELS.key)) return clamped(FAR_TEXTURED_LEVELS, value);
+            if (key.equals(ZOOM_PATCH_RADIUS.key)) return clamped(ZOOM_PATCH_RADIUS, value);
+            if (key.equals(FAR_SHARPNESS.key)) return named(Sharpness.class, value);
+            if (key.equals(FAR_SMOOTH.key)) return named(FarSmooth.class, value);
+            for (EngineToggles.Toggle toggle : EngineToggles.ALL) if (key.equals(toggle.key())) return bool(value);
+            return null;
+        }
+        if (key.equals(CHUNK_LOADER_CUBES.key)) return clamped(CHUNK_LOADER_CUBES, value);
+        if (key.equals(SERVER_ZOOM_ENABLED.key)) return bool(value);
+        if (key.equals(SERVER_ZOOM_MAX_RADIUS.key)) return clamped(SERVER_ZOOM_MAX_RADIUS, value);
+        if (key.equals(SERVER_ZOOM_MAX_HEIGHT.key)) return clamped(SERVER_ZOOM_MAX_HEIGHT, value);
+        if (key.equals(SERVER_ZOOM_BYTES_PER_PLAYER.key)) return clamped(SERVER_ZOOM_BYTES_PER_PLAYER, value);
+        if (key.equals(SERVER_ZOOM_BYTES_PER_WORLD.key)) return clamped(SERVER_ZOOM_BYTES_PER_WORLD, value);
+        return null;
+    }
+
+    private static String clamped(IntValue setting, String value) {
+        try { return Integer.toString(Math.clamp(Integer.parseInt(value), setting.min, setting.max)); }
+        catch (NumberFormatException wrong) { return null; }
+    }
+
+    private static String bool(String value) {
+        if ("true".equalsIgnoreCase(value)) return "true";
+        return "false".equalsIgnoreCase(value) ? "false" : null;
+    }
+
+    private static <E extends Enum<E>> String named(Class<E> type, String value) {
+        try { return Enum.valueOf(type, value.toUpperCase(Locale.ROOT)).name().toLowerCase(Locale.ROOT); }
+        catch (IllegalArgumentException wrong) { return null; }
     }
 
     private static int readInt(Properties saved, IntValue setting, String commandLine) {
@@ -309,6 +419,23 @@ public final class Chunks3Config {
     /** Writes the settings file. Safe to call from any screen; a failure is logged, never thrown. */
     public static synchronized void save() {
         if (file == null) return;
+        Map<String, String> now = new LinkedHashMap<>();
+        now.put(FAR_DETAIL.key, Integer.toString(FAR_DETAIL.get()));
+        now.put(FAR_SHARPNESS.key, FAR_SHARPNESS.get().name().toLowerCase(Locale.ROOT));
+        now.put(FAR_SMOOTH.key, FAR_SMOOTH.get().name().toLowerCase(Locale.ROOT));
+        now.put(FAR_TARGET_FPS.key, Integer.toString(FAR_TARGET_FPS.get()));
+        now.put(FAR_TEXTURED_LEVELS.key, Integer.toString(FAR_TEXTURED_LEVELS.get()));
+        now.put(ZOOM_PATCH_RADIUS.key, Integer.toString(ZOOM_PATCH_RADIUS.get()));
+        for (EngineToggles.Toggle toggle : EngineToggles.ALL) now.put(toggle.key(), Boolean.toString(EngineToggles.get(toggle)));
+        try {
+            AtomicFiles.write(file, clientLines(now));
+        } catch (IOException failure) {
+            Cubic.LOGGER.warn("Could not save {}", file, failure);
+        }
+    }
+
+    /** The client settings file as Chunks3 writes it, with each key's value from {@code values}. */
+    static List<String> clientLines(Map<String, String> values) {
         List<String> lines = new ArrayList<>();
         lines.add("# Chunks3 client settings. Changed from Mods > Chunks3 > Config, Mod Menu, Sodium's Video Settings or the pause menu.");
         lines.add("# A -Dchunks3.* property given on the command line wins over this file.");
@@ -316,31 +443,23 @@ public final class Chunks3Config {
         lines.add("# How far the far terrain reaches, 4 to " + Far.MAX_DETAIL + ": 4 is about " + distanceKm(4) + " km, " + Far.DEFAULT_DETAIL
                 + " (the default) about " + distanceKm(Far.DEFAULT_DETAIL) + " km, " + Far.NORMAL_DETAIL + " about " + distanceKm(Far.NORMAL_DETAIL)
                 + " km, past that the extreme range. Applies at once.");
-        lines.add(FAR_DETAIL.key + "=" + FAR_DETAIL.get());
+        lines.add(FAR_DETAIL.key + "=" + values.get(FAR_DETAIL.key));
         lines.add("# How close coarser far levels take over: fast, balanced, sharp, sharpest, extreme or ultra. Default fast. Applies at once.");
-        lines.add(FAR_SHARPNESS.key + "=" + FAR_SHARPNESS.get().name().toLowerCase(Locale.ROOT));
+        lines.add(FAR_SHARPNESS.key + "=" + values.get(FAR_SHARPNESS.key));
         lines.add("# Smooth far ground from 32-block voxels out: cubic_worlds (the default: Cubic worlds alone), on or off. Applies as a world opens.");
-        lines.add(FAR_SMOOTH.key + "=" + FAR_SMOOTH.get().name().toLowerCase(Locale.ROOT));
+        lines.add(FAR_SMOOTH.key + "=" + values.get(FAR_SMOOTH.key));
         lines.add("# A frame rate to hold (0 for off): far sharpness steps down while the game runs slower than this.");
-        lines.add(FAR_TARGET_FPS.key + "=" + FAR_TARGET_FPS.get());
+        lines.add(FAR_TARGET_FPS.key + "=" + values.get(FAR_TARGET_FPS.key));
         lines.add("# How many far levels are drawn with block textures (0 to " + Far.MAX_LEVEL + "); coarser ones use flat colours. Applies at the next start.");
-        lines.add(FAR_TEXTURED_LEVELS.key + "=" + FAR_TEXTURED_LEVELS.get());
+        lines.add(FAR_TEXTURED_LEVELS.key + "=" + values.get(FAR_TEXTURED_LEVELS.key));
         lines.add("# Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64; clamped by server ceiling). Applies at once.");
-        lines.add(ZOOM_PATCH_RADIUS.key + "=" + ZOOM_PATCH_RADIUS.get());
+        lines.add(ZOOM_PATCH_RADIUS.key + "=" + values.get(ZOOM_PATCH_RADIUS.key));
         for (EngineToggles.Group group : EngineToggles.Group.values()) {
             lines.add("");
             lines.add("# " + group.label + " (true or false; these apply at the next start)");
-            for (EngineToggles.Toggle toggle : EngineToggles.of(group))
-                lines.add(toggle.key() + "=" + EngineToggles.get(toggle));
+            for (EngineToggles.Toggle toggle : EngineToggles.of(group)) lines.add(toggle.key() + "=" + values.get(toggle.key()));
         }
-        try {
-            Files.createDirectories(file.getParent());
-            try (Writer out = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-                for (String line : lines) out.write(line + "\n");
-            }
-        } catch (IOException failure) {
-            Cubic.LOGGER.warn("Could not save {}", file, failure);
-        }
+        return lines;
     }
 
     /** How far the far terrain reaches with a detail setting, in kilometres of blocks. */

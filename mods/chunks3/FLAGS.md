@@ -10,6 +10,14 @@ also set by the settings files; a value given on the command line wins over the 
 These are Earth Platform's engine flags (its `docs/FLAGS.md`), renamed from `earthplatform.*` to `chunks3.*`, with
 Earth's own (its map data, clouds and flight) left out. Each port from Earth checks this list against the code.
 
+## Old Earth Platform flags
+
+`-Dearthplatform.*` engine flags still work: each is read as the `chunks3.*` flag of the same name after the prefix,
+before anything reads it, and the `chunks3.*` one wins when both are given. The full list, with each flag's old read
+site, default and whether it changes what a world generates or saves, is `legacy-flags.csv`. Earth Platform's own flags
+(map data, clouds, travel) stay Earth's. Any other `earthplatform.*` flag is ignored with one warning in the log and to
+operators; a removed flag that changes the world would stop startup, and none is.
+
 ## World data
 
 | Flag | Default | What it does | Read in |

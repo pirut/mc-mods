@@ -119,6 +119,20 @@ public final class CubicEvents {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) {
             cubes.tick();
             arrive(level, cubes);
+            if (io.github.pirut.chunks3.config.LegacyFlags.hasNotes()) tellStartupNotes(level.getServer());
+        }
+    }
+
+    /** What startup found wrong with the old engine flags given (see {@code LegacyFlags}), said once to the operators, as the damaged-save notice is. */
+    private static void tellStartupNotes(net.minecraft.server.MinecraftServer host) {
+        List<ServerPlayer> told = new ArrayList<>();
+        for (ServerPlayer player : host.getPlayerList().getPlayers()) {
+            if (player.hasPermissions(2) || host.isSingleplayerOwner(player.getGameProfile())) told.add(player);
+        }
+        if (told.isEmpty()) return;
+        for (String note; (note = io.github.pirut.chunks3.config.LegacyFlags.takeNote()) != null; ) {
+            Component line = Component.literal("Chunks3: " + note).withStyle(ChatFormatting.YELLOW);
+            for (ServerPlayer player : told) player.sendSystemMessage(line);
         }
     }
 

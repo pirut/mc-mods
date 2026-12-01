@@ -30,9 +30,8 @@ import net.neoforged.neoforge.event.level.LevelEvent;
 public final class NeoForgeClientEvents {
     private NeoForgeClientEvents() {}
 
-    /** From the mod's constructor on the client: the settings, read before the engine's classes, and the config screen (Mods > Chunks3 > Config). */
+    /** From the mod's constructor on the client, after {@code Chunks3Config.startup} has read the settings: the config screen (Mods > Chunks3 > Config). */
     static void construct(net.neoforged.fml.ModContainer container) {
-        Chunks3Config.load(net.neoforged.fml.loading.FMLPaths.CONFIGDIR.get());
         container.registerExtensionPoint(net.neoforged.neoforge.client.gui.IConfigScreenFactory.class,
                 (net.neoforged.neoforge.client.gui.IConfigScreenFactory) (mod, parent) -> new Chunks3ConfigScreen(parent));
     }

@@ -1,0 +1,126 @@
+# Earth Platform engine flags (-Dearthplatform.*) and what Chunks3 does with each. Rebuilt and checked by tools/legacy_flag_inventory.py.
+# disposition: alias (the old flag sets its chunks3.* twin when the twin is not given), retained (Earth keeps reading it; not an engine flag), removed (no twin).
+# worldImpact: none, generation or save. A removed flag that is not none stops startup; any other unknown flag is warned about once.
+old,new,disposition,worldImpact,earthReadSite,chunks3ReadSite,default,note
+earthplatform.climate.rowChunks,,retained,none,EngineToggles,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.clouds.layered,,retained,none,"EarthClouds,EarthConfig",,false,Earth keeps this flag; it is not an engine flag
+earthplatform.clouds.opacity,,retained,none,"CloudVolume,EarthConfig",,0.72,Earth keeps this flag; it is not an engine flag
+earthplatform.clouds.quality,,retained,none,"CloudVolume,EarthConfig",,high,Earth keeps this flag; it is not an engine flag
+earthplatform.cogs.fastRead,,retained,none,EngineToggles,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.copernicus.fastWeight,,retained,none,EngineToggles,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.cubes.caveCull,chunks3.cubes.caveCull,alias,none,CubeCaves,CubeCaves,on,
+earthplatform.cubes.caveLine,chunks3.cubes.caveLine,alias,none,CubeCaves,CubeCaves,on,
+earthplatform.cubes.checkMesh,chunks3.cubes.checkMesh,alias,none,CubeMesher,CubeMesher,false,
+earthplatform.cubes.fastBlobs,chunks3.cubes.fastBlobs,alias,generation,Underground,Underground,on,Cubes identical either way
+earthplatform.cubes.fastLight,chunks3.cubes.fastLight,alias,generation,CubeLight,CubeLight,on,Lighting of generated cubes; same result either way
+earthplatform.cubes.occlusion,chunks3.cubes.occlusion,alias,none,CubeOcclusion,CubeOcclusion,off,
+earthplatform.cubes.occlusionFront,chunks3.cubes.occlusionFront,alias,none,CubeOcclusion,CubeOcclusion,on,
+earthplatform.cubes.plainRandom,chunks3.cubes.plainRandom,alias,generation,"CubeMesher,Underground","CubeMesher,Underground",on,"Draws veins, cave plants and structure plans; both sources give the same numbers"
+earthplatform.cubes.regions,chunks3.cubes.regions,alias,none,CubeRegions,CubeRegions,on,
+earthplatform.cubes.reusePose,chunks3.cubes.reusePose,alias,none,CubeMesher,CubeMesher,on,
+earthplatform.cubes.reuseSnapshots,chunks3.cubes.reuseSnapshots,alias,none,CubeRenderer,CubeRenderer,false,
+earthplatform.cubes.shadowCaves,chunks3.cubes.shadowCaves,alias,none,CubeRenderer,CubeRenderer,on,
+earthplatform.cubes.shadowCull,chunks3.cubes.shadowCull,alias,none,CubeRenderer,CubeRenderer,on,
+earthplatform.cubes.skipBuried,chunks3.cubes.skipBuried,alias,none,CubeMesher,CubeMesher,on,
+earthplatform.cubes.skipInterior,chunks3.cubes.skipInterior,alias,none,CubeMesher,CubeMesher,false,
+earthplatform.cubic.buried,chunks3.cubic.buried,alias,save,ServerCubeWorld,ServerCubeWorld,false,Decides which buried cubes are made and saved
+earthplatform.cubic.bytesPerTick,chunks3.cubic.bytesPerTick,alias,none,Throttle,Throttle,262144,
+earthplatform.cubic.flightSurface,chunks3.cubic.flightSurface,alias,none,SurfaceFlight,SurfaceFlight,false,
+earthplatform.cubic.lightmapRing,chunks3.cubic.lightmapRing,alias,none,CubicLightmapTexture,CubicLightmapTexture,on,
+earthplatform.cubic.perf,chunks3.cubic.perf,alias,none,Timings,Timings,false,
+earthplatform.cubic.perfTicks,chunks3.cubic.perfTicks,alias,none,CubicClient,CubicClient,100,
+earthplatform.cubic.trace,chunks3.cubic.trace,alias,none,Cubic,Cubic,false,
+earthplatform.earth.3dep,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.canopy,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.coarseDirt,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.copernicus,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.everyLayer,,retained,none,EngineToggles,,false,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.forests,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.gsi,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.home,,retained,none,EarthSettings,,Yosemite Valley,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.hrdem,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.ign,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.imagery,,retained,none,"CubicSettings,EarthConfig",,false,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.maps,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.offline,,retained,none,"CubicSettings,EarthConfig,EarthStatus",,false,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.prepareLog,,retained,none,EarthGenerator,,false,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.realms,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.rema,,retained,none,CubicSettings,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.earth.transfers,,retained,none,CubicSettings,,many,Earth keeps this flag; it is not an engine flag
+earthplatform.far.atmosphere,chunks3.far.atmosphere,alias,none,FarAtmosphere,FarAtmosphere,false,
+earthplatform.far.batchStamps,chunks3.far.batchStamps,alias,none,FarGpu,FarGpu,on,
+earthplatform.far.batchWater,chunks3.far.batchWater,alias,none,FarWaterBuffers,FarWaterBuffers,on,
+earthplatform.far.blockTextures,chunks3.far.blockTextures,alias,none,FarShaders,FarShaders,false,
+earthplatform.far.buildFill,chunks3.far.buildFill,alias,none,FarBuilds,FarBuilds,8,
+earthplatform.far.cacheCoverage,chunks3.far.cacheCoverage,alias,none,FarMesher,FarMesher,on,
+earthplatform.far.cachePick,chunks3.far.cachePick,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.checkMask,chunks3.far.checkMask,alias,none,FarRenderer,FarRenderer,false,
+earthplatform.far.checkPackets,chunks3.far.checkPackets,alias,none,FarServer,FarServer,false,
+earthplatform.far.checkWalk,chunks3.far.checkWalk,alias,none,FarRenderer,FarRenderer,false,
+earthplatform.far.coarseWalks,chunks3.far.coarseWalks,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.coverFrom,chunks3.far.coverFrom,alias,none,FarMesher,FarMesher,1,
+earthplatform.far.cruiseSmooth,chunks3.far.cruiseSmooth,alias,none,FarAtmosphere,FarAtmosphere,on,
+earthplatform.far.cullTree,chunks3.far.cullTree,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.curvature,chunks3.far.curvature,alias,none,EarthView,EarthView,false,
+earthplatform.far.depthPrepass,chunks3.far.depthPrepass,alias,none,FarGpu,FarGpu,auto,
+earthplatform.far.detail,chunks3.far.detail,alias,none,"EarthConfig,Far","Chunks3Config,Far",11,Same as the farDetail setting; the command line wins over the settings file
+earthplatform.far.dhPacks,chunks3.far.dhPacks,alias,none,FarDhPack,FarDhPack,on,
+earthplatform.far.fade,chunks3.far.fade,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.fastDrowned,,retained,none,EarthGenerator,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.far.fastReach,,retained,none,EarthGenerator,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.far.fastWater,chunks3.far.fastWater,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.firstMeshOrder,chunks3.far.firstMeshOrder,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.giveWay,chunks3.far.giveWay,alias,none,FarServer,FarServer,on,
+earthplatform.far.gpuSampleEvery,chunks3.far.gpuSampleEvery,alias,none,FarGpuTimers,FarGpuTimers,120,
+earthplatform.far.gpuTimers,chunks3.far.gpuTimers,alias,none,FarGpuTimers,FarGpuTimers,false,
+earthplatform.far.hiddenCull,chunks3.far.hiddenCull,alias,none,FarHiddenCull,FarHiddenCull,on,
+earthplatform.far.inFlight,chunks3.far.inFlight,alias,none,FarRenderer,FarRenderer,192,
+earthplatform.far.indexed,chunks3.far.indexed,alias,none,FarGpu,FarGpu,on,
+earthplatform.far.indexedAllocator,chunks3.far.indexedAllocator,alias,none,FarGpu,FarGpu,on,
+earthplatform.far.linkColumns,chunks3.far.linkColumns,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.lodDepth,chunks3.far.lodDepth,alias,none,FarLod,FarLod,on,
+earthplatform.far.maskChanges,chunks3.far.maskChanges,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.meshQueue,chunks3.far.meshQueue,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.mostThreads,chunks3.far.mostThreads,alias,none,FarServer,FarServer,"workers + 24, up to 64",
+earthplatform.far.movePatches,chunks3.far.movePatches,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.nearGround,chunks3.far.nearGround,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.partialWalks,chunks3.far.partialWalks,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.plainDepth,chunks3.far.plainDepth,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.previewLevel,chunks3.far.previewLevel,alias,none,Far,Far,1,
+earthplatform.far.previewThreads,chunks3.far.previewThreads,alias,none,FarServer,FarServer,"cores - 2, at least the far workers, at most 8",
+earthplatform.far.previews,chunks3.far.previews,alias,none,"EarthGenerator,FarRenderer","FarRenderer,OverworldGenerator",on,
+earthplatform.far.queryCull,chunks3.far.queryCull,alias,none,FarQueryCull,FarQueryCull,off,
+earthplatform.far.queryCull.debug,chunks3.far.queryCull.debug,alias,none,FarQueryCull,FarQueryCull,false,
+earthplatform.far.quietMeshes,chunks3.far.quietMeshes,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.recentLooks,chunks3.far.recentLooks,alias,none,FarLooks,FarLooks,on,
+earthplatform.far.replayPrepass,chunks3.far.replayPrepass,alias,none,FarGpu,FarGpu,on,
+earthplatform.far.reuseDraws,chunks3.far.reuseDraws,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.reuseOrder,chunks3.far.reuseOrder,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.reuseWalk,chunks3.far.reuseWalk,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.runMesher,chunks3.far.runMesher,alias,none,FarMesher,FarMesher,on,
+earthplatform.far.sentInPlace,chunks3.far.sentInPlace,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.sharedWater,chunks3.far.sharedWater,alias,none,FarWaterBuffers,FarWaterBuffers,on,
+earthplatform.far.skipNear,chunks3.far.skipNear,alias,none,FarNearSkip,FarNearSkip,on,
+earthplatform.far.smooth,chunks3.far.smooth,alias,none,FarMesher,FarMesher,false,Same as the farSmooth setting; the command line wins over the settings file
+earthplatform.far.smoothFrom,chunks3.far.smoothFrom,alias,none,FarMesher,FarMesher,5,
+earthplatform.far.splitRanges,chunks3.far.splitRanges,alias,none,FarGpu,FarGpu,false,
+earthplatform.far.store,chunks3.far.store,alias,none,FarServer,FarServer,auto,"Far cache on disk beside the cubes; derived data, never a save"
+earthplatform.far.storeMb,chunks3.far.storeMb,alias,none,FarServer,FarServer,2048,Far cache size; derived data
+earthplatform.far.surfacePackets,chunks3.far.surfacePackets,alias,none,FarServer,FarServer,true,
+earthplatform.far.terrainPacks,chunks3.far.terrainPacks,alias,none,FarTerrainPack,FarTerrainPack,on,
+earthplatform.far.textured,chunks3.far.textured,alias,none,"EarthConfig,FarRenderer","Chunks3Config,FarRenderer",from settings,Same as the farTexturedLevels setting; the command line wins over the settings file
+earthplatform.far.threads,chunks3.far.threads,alias,none,FarServer,FarServer,"(cores - 2) / 2, 2 to 12",
+earthplatform.far.trackBytes,chunks3.far.trackBytes,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.twoPhase,chunks3.far.twoPhase,alias,none,FarHiddenCull,FarHiddenCull,off,
+earthplatform.far.viewMargin,chunks3.far.viewMargin,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.visibility,chunks3.far.visibility,alias,none,FarRenderer,FarRenderer,edge of the far view,
+earthplatform.far.zoom,chunks3.far.zoom,alias,none,FarRenderer,FarRenderer,on,
+earthplatform.far.zoomColumns,chunks3.far.zoomColumns,alias,none,FarZoom,FarZoom,8000,
+earthplatform.far.zoomSteps,chunks3.far.zoomSteps,alias,none,FarZoom,FarZoom,14,
+earthplatform.iris.overworld,chunks3.iris.overworld,alias,none,CubicIrisDimensionMixin,CubicIrisDimensionMixin,true,
+earthplatform.map.pace,,retained,none,EarthFlight,,1,Earth keeps this flag; it is not an engine flag
+earthplatform.perfLog,chunks3.perfLog,alias,none,BuildInfo,BuildInfo,on,
+earthplatform.photon.compat,chunks3.photon.compat,alias,none,PhotonCompat,PhotonCompat,auto,
+earthplatform.rivers.fastSample,,retained,none,EngineToggles,,on,Earth keeps this flag; it is not an engine flag
+earthplatform.view.behind,chunks3.view.behind,alias,none,ViewOrder,ViewOrder,4,
+earthplatform.view.order,chunks3.view.order,alias,none,ViewOrder,ViewOrder,on,
