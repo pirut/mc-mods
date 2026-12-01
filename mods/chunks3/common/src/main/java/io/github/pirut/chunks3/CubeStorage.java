@@ -60,7 +60,9 @@ import net.minecraft.nbt.NbtIo;
  * interrupts until they are done, then hand the interrupt back.
  */
 public final class CubeStorage {
-    public record Problem(Path file, @Nullable Long cube) {}
+    public record Problem(Path file, @Nullable Path keptAs, @Nullable Long cube) {
+        public Problem(Path file, @Nullable Path keptAs) { this(file, keptAs, null); }
+    }
 
     private java.util.function.BiConsumer<Long, CompoundTag> validateReplacement = (key, raw) -> {};
 
@@ -503,7 +505,7 @@ public final class CubeStorage {
                         try { validateReplacement.accept(key, previous); }
                         catch (RuntimeException failure) {
                             failedKeys.add(key);
-                            problems.accept(new Problem(file, key));
+                            problems.accept(new Problem(file, null, key));
                             Cubic.LOGGER.error("{}", diagnostic(key), failure);
                             early.remove(key, tag);
                             continue;
@@ -554,7 +556,7 @@ public final class CubeStorage {
                     return value;
                 } catch (RuntimeException failure) {
                     failedKeys.add(key);
-                    problems.accept(new Problem(file, key));
+                    problems.accept(new Problem(file, null, key));
                     throw new IOException(diagnostic(key), failure);
                 }
             }
