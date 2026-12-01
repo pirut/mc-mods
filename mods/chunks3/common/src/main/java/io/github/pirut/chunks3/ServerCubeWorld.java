@@ -259,7 +259,8 @@ public final class ServerCubeWorld extends CubeWorld {
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
         storage.beforeReplacement((key, raw) -> {
-            if (codec.read(key, raw, retainIncompleteSaves).partial() || retainIncompleteSaves && unknownFields(raw)) storage.retainRaw(key);
+            var decoded = codec.read(key, raw, retainIncompleteSaves);
+            if (retainIncompleteSaves && protectionReason(key, raw, decoded) != null) storage.retainRaw(key);
             tickOwnership.resolve(raw);
             savedTicks.validate(key, raw);
         });
@@ -524,8 +525,7 @@ public final class ServerCubeWorld extends CubeWorld {
             Ready result = storage.read(key, saved -> {
                 CubeCodec.Decoded decoded = codec.read(key, saved, retainIncompleteSaves);
                 CubeExtras owed = savedTicks.read(key, saved);
-                String protection = decoded.partial() ? "unavailable palette entry or invalid block properties"
-                        : retainIncompleteSaves && unknownFields(saved) ? "unrecognized saved fields" : null;
+                String protection = retainIncompleteSaves ? protectionReason(key, saved, decoded) : null;
                 if (protection != null) storage.retainRaw(key);
                 storage.validated(key, saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
@@ -1533,16 +1533,9 @@ public final class ServerCubeWorld extends CubeWorld {
             boolean inspect = result.fromDisk && retainIncompleteSaves;
             try {
                 BlockEntity entity = blockEntity(pos, state, tag, server.registryAccess());
-                String issue = null;
-                if (inspect) {
-                    if (entity == null) issue = "unknown or uninstantiable block entity";
-                    else if (!cube.contains(pos)) issue = "block entity outside cube";
-                    else if (!entity.getType().isValid(state)) issue = "invalid block state for block entity";
-                    else if (cube.blockEntities.containsKey(pos)) issue = "duplicate block entity position";
-                    else if (incompleteInventory(tag)) issue = "unavailable item or component in block entity inventory";
-                }
-                if (issue != null) protection = issue + " " + tag.getString("id") + " at " + pos;
-                else if (entity != null) cube.blockEntities.put(pos, entity);
+                if (inspect && entity == null && protection == null)
+                    protection = "could not instantiate block entity " + tag.getString("id") + " at " + pos;
+                if (entity != null) cube.blockEntities.put(pos, entity);
             } catch (RuntimeException failure) {
                 if (!inspect) throw failure;
                 protection = "could not load block entity " + tag.getString("id") + " at " + pos + ": " + failure;
@@ -1673,6 +1666,29 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /** Lines about bad region files, waiting for an operator (or a singleplayer world's owner) to be online. */
+    private static String protectionReason(long key, CompoundTag raw, CubeCodec.Decoded decoded) {
+        if (decoded.partial()) return "unavailable palette entry or invalid block properties";
+        if (unknownFields(raw)) return "unrecognized saved fields";
+        java.util.HashSet<BlockPos> positions = new java.util.HashSet<>();
+        for (CompoundTag tag : decoded.blockEntities()) {
+            BlockPos pos = BlockEntity.getPosFromTag(tag);
+            String id = tag.getString("id");
+            if (!tag.contains("x", net.minecraft.nbt.Tag.TAG_INT) || !tag.contains("y", net.minecraft.nbt.Tag.TAG_INT)
+                    || !tag.contains("z", net.minecraft.nbt.Tag.TAG_INT) || CubeKey.pack(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4) != key)
+                return "invalid block entity position " + pos;
+            if (!positions.add(pos)) return "duplicate block entity at " + pos;
+            if (!CubeExtras.DUMMY.equals(id)) {
+                var name = net.minecraft.resources.ResourceLocation.tryParse(id);
+                var type = name == null ? null : net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getOptional(name).orElse(null);
+                if (type == null) return "unknown block entity " + id + " at " + pos;
+                if (!type.isValid(decoded.section().getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15)))
+                    return "invalid block state for " + id + " at " + pos;
+            }
+            if (incompleteInventory(tag)) return "unavailable inventory item or component in " + id + " at " + pos;
+        }
+        return null;
+    }
+
     private static boolean incompleteInventory(CompoundTag tag) {
         for (var value : tag.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
             CompoundTag stack = (CompoundTag) value;
