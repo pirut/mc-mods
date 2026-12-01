@@ -641,6 +641,92 @@ def scenario_restart(args):
         say("saved in " + d)
 
 
+def scenario_showcase(args):
+    """A world to play in, made by the mod itself: packs of several families round spawn, left to settle, build their
+    camps and spend a few nights scheming. It is then made a single-player world (cheats on, Creative) and zipped,
+    ready to drop in .minecraft/saves. The packs only act within 2000 blocks of a player, so they all live near spawn."""
+    import shutil
+    import zipfile
+    import nbt
+    world = "showcase"
+    start(world=world, seed=args.seed, fresh=True, strategy="on")
+    packs_text = ""
+    try:
+        cmd("gamerule doDaylightCycle false", quiet=True)
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        # Three Rotten packs close together (rivals of one family: one may end up King), and other families round them.
+        layout = [("rotten", 420, 80, 3, 10), ("rotten", 640, -260, 2, 8), ("rotten", 380, -520, 2, 6),
+                  ("bones", -120, -560, 3, 10), ("bones", -520, -380, 2, 6),
+                  ("illagers", 300, 520, 3, 10), ("illagers", -700, 300, 2, 8),
+                  ("spiders", -320, 640, 2, 8), ("witches", -620, -40, 2, 6),
+                  ("rotten", 820, 260, 2, 6), ("bones", 120, -900, 2, 6), ("spiders", 700, 650, 2, 6)]
+        for fam, dx, dz, brutes, grunts in layout:
+            out = cmd(f"bloodfeud bridge pack {fam} {sx + dx} {sz + dz} {brutes} {grunts}", quiet=True)
+            if not out.startswith("pack "):
+                raise BridgeError("couldn't make a pack: " + out)
+        say("packs made; letting them settle and build (this takes a few minutes)")
+        t0 = time.time()
+        nights = 0
+        while time.time() - t0 < args.timeout:
+            time.sleep(20)  # real time for site searches and builds between nights
+            if nights < args.nights:
+                wait_nights(1)
+                nights += 1
+                check_log()
+            works = cmd("bloodfeud bridge works", quiet=True)
+            building = "building=true" in works
+            if nights >= args.nights and not building:
+                break
+        packs_text = cmd("bloodfeud bridge packs", quiet=True)
+        minds = cmd("bloodfeud bridge minds", quiet=True)
+        status_text = cmd("bloodfeud bridge status", quiet=True)
+        say(status_text)
+        # Hand it over as a world to play: day, mobs, the default game mode Creative.
+        cmd("gamerule doDaylightCycle true", quiet=True)
+        cmd("gamerule doMobSpawning true", quiet=True)
+        cmd("defaultgamemode creative", quiet=True)
+        day = int(kv(status_text)["dayTime"])
+        cmd(f"time add {(24000 - day % 24000 + 1000) % 24000 or 24000}", quiet=True)  # next morning, never back
+        cmd("save-all flush", quiet=True)
+        check_log()
+    finally:
+        stop()
+    src = os.path.join(RUN_DIR, world)
+    level = os.path.join(src, "level.dat")
+    root, name = nbt.load(level)
+    data = root["Data"].value
+    data["allowCommands"] = nbt.Tag(nbt.BYTE, 1)
+    data["GameType"] = nbt.Tag(nbt.INT, 1)
+    data["LevelName"] = nbt.Tag(nbt.STRING, args.world_name)
+    nbt.save(level, root, name)
+    os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
+    folder = args.world_name.replace("/", "-")
+    zpath = os.path.join(ROOT, "dist", args.zip)
+    rows = [kv(l) for l in packs_text.splitlines() if l.startswith("pack ")]
+    readme = [f"{args.world_name} — um mundo do Blood Feud para Minecraft Java 1.21.1 (semente {args.seed}).",
+              "",
+              f"Copia a pasta \"{folder}\" para .minecraft/saves/ e abre-a no Minecraft 1.21.1 com o Blood Feud",
+              "(Fabric + Fabric API, ou NeoForge). Cheats ligados, modo Criativo.",
+              "",
+              f"Packs à volta do spawn ({sx}, {sz}); os que têm tier construído já têm acampamento:",
+              ""]
+    for r in rows:
+        readme.append(f"  {r['name']:<28} {r['family']:<9} casa {r['home']:<12} tier {r['tier']:<10} "
+                      f"construído {r['builtTier']}  grunts {r['grunts']}  Brutes {r['members']}")
+    readme += ["", "O que pensam ao fim destas noites (/bloodfeud mind mostra o mesmo, junto de cada pack):", "", minds]
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for base, _, files in os.walk(src):
+            for f in files:
+                if f == "session.lock":
+                    continue
+                full = os.path.join(base, f)
+                z.write(full, os.path.join(folder, os.path.relpath(full, src)))
+        z.writestr("LEIA-ME.txt", "\n".join(readme) + "\n")
+    say(f"world: {zpath} ({os.path.getsize(zpath) // 1024} KB)")
+
+
 # ---------------------------------------------------------------- command line
 
 def main(argv):
@@ -663,12 +749,14 @@ def main(argv):
     r.add_argument("--debug", action="store_true", help="also the mod's DEBUG lines (logs/debug.log)")
     sub.add_parser("status")
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
     sc.add_argument("--timeout", type=int, default=600)
     sc.add_argument("--min-done", type=int, default=20)
+    sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
+    sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")
     a = p.parse_args(argv)
     try:
         if a.what == "start":
@@ -686,8 +774,9 @@ def main(argv):
             print(status())
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1}[a.name]
-            {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart}[a.name](a)
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12}[a.name]
+            {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
+             "showcase": scenario_showcase}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1
