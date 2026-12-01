@@ -828,7 +828,10 @@ def scenario_mine(args):
     d = out_dir("mine")
     log = []
     sites = []
-    start(world="mine", seed=args.seed, fresh=True, strategy="on")
+    # /forceload on new ground generates its chunks right away on the server thread; on a small machine one command can
+    # take over a minute, and the watchdog would stop the server for it. Setup only: the cost is measured after.
+    no_watchdog = {"max-tick-time": "-1"}
+    start(world="mine", seed=args.seed, fresh=True, strategy="on", props=no_watchdog)
     try:
         for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
             cmd("gamerule " + rule, quiet=True)
@@ -924,7 +927,7 @@ def scenario_mine(args):
     finally:
         stop()
     # AC-31: a real stop and start. The clock stands still (no night), so nothing should change what each pack holds.
-    start(world="mine", seed=args.seed, fresh=False, strategy="on")
+    start(world="mine", seed=args.seed, fresh=False, strategy="on", props=no_watchdog)
     try:
         head, rows = mine_rows()
         moved = [f"{k}: {held_before[k]} -> {rows[k]['held']}" for k in held_before
