@@ -574,7 +574,8 @@ convertem-se como sempre.
 (c) É o que o mod já faz aos piglins (`setImmuneToZombification`). Testado no GameTest `packZombiesDontDrown`: na mesma
 piscina, um zombie selvagem vira afogado (ao fim de 331 ticks) e o do pack continua o mesmo. Nos jars finais dos dois
 carregadores, o `prod-check` chama `/bloodfeud bridge form`, que pede a conversão a um zombie e a um esqueleto do pack e
-a dois selvagens.
+a dois selvagens: em 2026-12-01 passou nos dois servidores reais (Fabric e NeoForge, jars finais), com o zombie e o
+esqueleto do pack a recusar a conversão e os selvagens a começá-la.
 (d) Alternativa rejeitada: deixar converter e passar a identidade do Brute para o mob novo (um Brute afogado). Pede
 reaplicar atributos, efeitos e o registo do mod a uma entidade nova a meio do jogo, em dois carregadores com eventos
 diferentes (o Fabric nem permite cancelar). Fica como ideia, se o utilizador quiser Brutes que mudam com o sítio.
