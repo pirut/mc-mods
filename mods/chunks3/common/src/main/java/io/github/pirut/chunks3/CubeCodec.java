@@ -70,7 +70,10 @@ public final class CubeCodec {
         public net.minecraft.world.ticks.SavedTick<T> saved() { return new net.minecraft.world.ticks.SavedTick<>(type, pos, delay, priority); }
     }
 
-    public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated) {
+    public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated, boolean partial) {
+        public Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated) {
+            this(section, blockEntities, migrated, false);
+        }
         public Decoded(LevelChunkSection section, List<CompoundTag> blockEntities) {
             this(section, blockEntities, false);
         }
@@ -116,31 +119,59 @@ public final class CubeCodec {
         return list;
     }
 
-    /**
-     * Any thread. Block entities stay as tags until the owner thread adopts the cube. Blocks and biomes
-     * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
-     * the cube (someone's build) survives instead of the whole cube being regenerated.
-     */
-    public Decoded read(long key, CompoundTag tag) {
+    /** Reads a saved cube and verifies its header against its actual region key. */
+    public Decoded read(long key, CompoundTag tag) { return read(key, tag, false); }
+
+    Decoded read(long key, CompoundTag tag, boolean inspectPalette) {
         if (!tag.contains("v", Tag.TAG_INT) || tag.getInt("v") != VERSION
                 || !tag.contains("x", Tag.TAG_INT) || tag.getInt("x") != CubeKey.x(key)
                 || !tag.contains("y", Tag.TAG_INT) || tag.getInt("y") != CubeKey.y(key)
                 || !tag.contains("z", Tag.TAG_INT) || tag.getInt("z") != CubeKey.z(key)) {
             throw new IllegalArgumentException("Invalid version or coordinates for cube " + CubeKey.toString(key));
         }
-        return read(tag);
+        return read(tag, inspectPalette);
     }
 
-    public Decoded read(CompoundTag tag) {
+    /**
+     * Any thread. Block entities stay as tags until the owner thread adopts the cube. Blocks and biomes
+     * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
+     * the cube (someone's build) survives instead of the whole cube being regenerated.
+     */
+    public Decoded read(CompoundTag tag) { return read(tag, false); }
+
+    private Decoded read(CompoundTag tag, boolean inspectPalette) {
         CompoundTag original = tag.getCompound("blocks");
         CompoundTag blocks = savedBlockStates.apply(original);
-        PalettedContainer<BlockState> states = STATES.parse(NbtOps.INSTANCE, blocks)
-                .promotePartial(error -> missing(tag, error)).getOrThrow();
-        PalettedContainerRO<Holder<Biome>> biomeData = biomes.parse(NbtOps.INSTANCE, tag.get("biomes"))
-                .promotePartial(error -> missing(tag, error)).getOrThrow();
+        var blockResult = STATES.parse(NbtOps.INSTANCE, blocks);
+        var states = blockResult.promotePartial(error -> missing(tag, error)).getOrThrow();
+        var biomeResult = biomes.parse(NbtOps.INSTANCE, tag.get("biomes"));
+        var biomeData = biomeResult.promotePartial(error -> missing(tag, error)).getOrThrow();
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
         section.recalcBlockCounts();
-        return new Decoded(section, tags(tag, "block_entities"), blocks != original);
+        boolean partial = inspectPalette && (blockResult.error().isPresent() || biomeResult.error().isPresent()
+                || incompletePalette(blocks, tag.getCompound("biomes")));
+        return new Decoded(section, tags(tag, "block_entities"), blocks != original, partial);
+    }
+
+    private boolean incompletePalette(CompoundTag blocks, CompoundTag biomeTag) {
+        for (Tag value : blocks.getList("palette", Tag.TAG_COMPOUND)) {
+            CompoundTag entry = (CompoundTag) value;
+            var name = net.minecraft.resources.ResourceLocation.tryParse(entry.getString("Name"));
+            if (name == null) return true;
+            var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(name);
+            if (block.isEmpty()) return true;
+            if (entry.contains("Properties") && !entry.contains("Properties", Tag.TAG_COMPOUND)) return true;
+            CompoundTag properties = entry.getCompound("Properties");
+            for (String key : properties.getAllKeys()) {
+                var property = block.get().getStateDefinition().getProperty(key);
+                if (!properties.contains(key, Tag.TAG_STRING) || property == null || property.getValue(properties.getString(key)).isEmpty()) return true;
+            }
+        }
+        for (Tag value : biomeTag.getList("palette", Tag.TAG_STRING)) {
+            var name = net.minecraft.resources.ResourceLocation.tryParse(value.getAsString());
+            if (name == null || !biomeRegistry.containsKey(name)) return true;
+        }
+        return false;
     }
 
     private static void missing(CompoundTag tag, String error) {

@@ -10,6 +10,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -68,6 +69,10 @@ public final class CubeStorage {
     void beforeReplacement(java.util.function.BiConsumer<Long, CompoundTag> validator) { validateReplacement = validator; }
 
     private final Set<Long> failedKeys = ConcurrentHashMap.newKeySet();
+
+    private final Set<Long> rawOnly = ConcurrentHashMap.newKeySet();
+
+    void retainRaw(long key) { rawOnly.add(key); }
 
     public boolean protectedSave(long key) {
         Region region = regions.get(regionKey(key));
@@ -232,6 +237,10 @@ public final class CubeStorage {
 
     /** Null means absent. Failed reads throw and fence writes before releasing the region lock. */
     public <T> T read(long cubeKey, Function<CompoundTag, T> decoder) throws IOException {
+        return read(cubeKey, decoder, (raw, value) -> raw);
+    }
+
+    <T> T read(long cubeKey, Function<CompoundTag, T> decoder, BiFunction<CompoundTag, T, CompoundTag> patch) throws IOException {
         try {
             listRegions();
         } catch (IOException | RuntimeException failure) {
@@ -240,7 +249,7 @@ public final class CubeStorage {
         }
         if (failedKeys.contains(cubeKey)) throw new IOException(diagnostic(cubeKey));
         if (!known.contains(regionKey(cubeKey))) return null;
-        return region(cubeKey).get(cubeKey, decoder);
+        return region(cubeKey).get(cubeKey, decoder, patch);
     }
 
     /** Called by the full saved-cube decoder while get holds this region's lock. */
@@ -553,7 +562,7 @@ public final class CubeStorage {
             for (var entry : early.entrySet()) {
                 long key = entry.getKey();
                 CompoundTag tag = entry.getValue();
-                if (blocked || failedKeys.contains(key)) {
+                if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) {
                     rejectQueued(key, tag);
                     continue;
                 }
@@ -568,6 +577,10 @@ public final class CubeStorage {
                             rejectQueued(key, tag);
                             continue;
                         }
+                    }
+                    if (rawOnly.contains(key)) {
+                        rejectQueued(key, tag);
+                        continue;
                     }
                     replaced.add(key);
                 }
@@ -597,14 +610,21 @@ public final class CubeStorage {
             finally { lock.unlock(); }
         }
 
-        <T> T get(long key, Function<CompoundTag, T> decoder) throws IOException {
+        <T> T get(long key, Function<CompoundTag, T> decoder, BiFunction<CompoundTag, T, CompoundTag> patch) throws IOException {
             lock.lock();
             try {
                 CompoundTag raw = open().get(key);
                 if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
                 if (raw == null) return null;
                 try {
-                    return decoder.apply(raw);
+                    T value = decoder.apply(raw);
+                    CompoundTag updated = patch.apply(raw, value);
+                    if (updated != raw) {
+                        cubes.put(key, updated);
+                        pending.add(key);
+                        dirty = true;
+                    }
+                    return value;
                 } catch (RuntimeException failure) {
                     markFailed(key);
                     problems.accept(new Problem(file, null, key));
@@ -633,12 +653,13 @@ public final class CubeStorage {
          * until its next user: the owner thread never reads a file or waits on one being read.
          */
         void put(long key, CompoundTag tag) throws IOException {
+            if (rawOnly.contains(key)) throw new IOException("Read-only saved cube " + CubeKey.toString(key));
             if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
                 try {
                     open();
-                    if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
+                    if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) throw new IOException(diagnostic(key));
                 }
                 finally { lock.unlock(); }
             }
