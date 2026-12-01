@@ -74,3 +74,6 @@ neoForge {
         }
     }
 }
+
+// Public-consumer CAVES fixtures use only public Minecraft APIs and run on both loaders.
+sourceSets.test.java.srcDir file('../common/src/cavesTest/java')

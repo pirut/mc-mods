@@ -107,6 +107,14 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      */
     protected boolean vanillaCaves() { return false; }
 
+    /**
+     * Whether the mineshaft overlay may be skipped by the engine's reach shortcut. Existing
+     * Chunks3/Axis generators keep their current optimization. Consumers preserving an older
+     * full-overlay contract (Earth) must return false until complete overlay parity is proven.
+     * This does not disable mineshafts or change the world's Generate Structures setting.
+     */
+    protected boolean mineshaftShortcut() { return true; }
+
     /** Pinned in a new Earth world's settings when it is made with vanilla's caves. */
     public static final String VANILLA_CAVES = "vanilla-1.21";
 
@@ -925,6 +933,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
 
     /** What vanilla structure code reads of this world: the terrain before structures. */
     private final class StructureHost implements VanillaStructures.Host {
+        @Override public boolean mineshaftShortcut() { return SurfaceGenerator.this.mineshaftShortcut(); }
         @Override public int ground(int x, int z) { return surfaceY(x, z); }
         @Override public int water(int x, int z) { return waterY(x, z); }
         @Override public Holder<Biome> biome(int x, int y, int z) { return biomeAt(x, y, z); }
