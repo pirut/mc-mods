@@ -43,6 +43,23 @@ class BridgeError(Exception):
     pass
 
 
+def find_jdk():
+    """Gradle needs a JDK (with javac), not just a Java runtime. If JAVA_HOME doesn't point to one, use the JDK whose
+    javac is on PATH (inside `guix shell -m tools/bridge/manifest.scm`, the openjdk@21:jdk output)."""
+    home = os.environ.get("JAVA_HOME")
+    if home and os.path.exists(os.path.join(home, "bin", "javac")):
+        return
+    import shutil
+    javac = shutil.which("javac")
+    if javac:
+        os.environ["JAVA_HOME"] = os.path.dirname(os.path.dirname(os.path.realpath(javac)))
+    else:
+        print("[bridge] warning: no javac on PATH and no JDK in JAVA_HOME; Gradle may not build", flush=True)
+
+
+find_jdk()
+
+
 def say(msg):
     print(f"[bridge] {msg}", flush=True)
 
@@ -866,6 +883,8 @@ def prod_check(loader, keep=False):
             raise BridgeError("stack trace through the mod: " + traces[0][0])
         if "aot=true" not in results[0]:
             raise BridgeError("the Clojure probe didn't run from AOT classes: " + results[0])
+        if "doctrine same=true" not in results[0]:
+            raise BridgeError("the symbolic doctrine in the jar didn't match the Java one: " + results[0])
         say(f"C0.1 on a real {loader} server: PASS ({jar})")
     finally:
         try:

@@ -10,6 +10,37 @@ public final class ClojureProbe {
     private ClojureProbe() {
     }
 
+    /**
+     * The real doctrine, from the jar: the symbolic commander gives the same plans and orders as the Java reference on a
+     * small battle, and how long loading it took.
+     */
+    public static String doctrine() {
+        long t0 = System.nanoTime();
+        Commander symbolic = SymbolicCommander.load();
+        long loaded = System.nanoTime();
+        Commander reference = new DoctrineCommander();
+        java.util.List<Field.Band> bands = new java.util.ArrayList<>();
+        int id = 0;
+        for (int b = 0; b < 6; b++) {
+            java.util.List<Field.Unit> units = new java.util.ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                units.add(new Field.Unit(id++, Field.Role.values()[i % 4], b * 30 + i, b * -20 + i * 2, i % 5 == 0 ? 0.2 : 0.9));
+            }
+            bands.add(new Field.Band(b, b * 30, b * -20, b == 5 ? 0.2 : 0.8, units));
+        }
+        Field field = new Field(1, true, new Field.Enemy(40, 15, 0.9, Field.Weapon.BOW, true, false), bands);
+        java.util.List<Field.BandPlan> plans = ClojureRuntime.call(() -> symbolic.plan(field, 7));
+        boolean same = plans.equals(reference.plan(field, 7));
+        int orders = 0;
+        for (Field.BandPlan plan : reference.plan(field, 7)) {
+            java.util.List<Field.Order> got = ClojureRuntime.call(() -> symbolic.lead(field, plan, 7));
+            same &= got.equals(reference.lead(field, plan, 7));
+            orders += got.size();
+        }
+        return String.format(java.util.Locale.ROOT, "doctrine same=%s plans=%d orders=%d loadMs=%.1f", same, plans.size(),
+                orders, (loaded - t0) / 1e6);
+    }
+
     /** What the probe says, how long starting Clojure and loading the namespace took, and whether it came from AOT. */
     public static String run() {
         long t0 = System.nanoTime();

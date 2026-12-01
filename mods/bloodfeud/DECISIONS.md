@@ -396,6 +396,26 @@ as ordens de alguns mobs uma fração de segundo, o que um combate aguenta.
 - **Por verificar:** em terreno real com água, perderam-se mobs (de 300 para 92) durante o teste. A hipótese é que os
   husks submersos se convertem em zombies (a entidade original desaparece); no mundo plano não se perdeu nenhum.
 
+### D-33 O jar do Fabric não remapeava as classes do Clojure
+
+(a) No PC do utilizador (Guix), `prod-check fabric` falhou no `remapJar` do Loom: `ArrayIndexOutOfBoundsException:
+Index -1 out of bounds for length 2` em `tinyremapper.AsmClassRemapper$AsmMethodRemapper.processLocals`. Reproduzido
+aqui depois de uma compilação limpa: o `prod-check` anterior tinha passado antes de a doutrina entrar na compilação AOT,
+e depois disso só tinham corrido os testes, que não geram o jar remapeado. O erro era nosso, não do ambiente dele. (b)
+Depois da compilação AOT, `clojure.gradle` retira das classes do Clojure só as tabelas de variáveis locais (com ASM
+9.7.1); os números de linha ficam. (c) O tiny-remapper não aguenta as tabelas de variáveis locais que o Clojure escreve
+para a doutrina; essas classes não usam nada do Minecraft, por isso não há nada nelas a remapear, e os nomes de
+variáveis locais só servem a depuradores. Depois disso, os dois jars compilam de raiz e passam no `prod-check`. (d) Pôr
+as classes do Clojure num jar aninhado à parte evitava o remapeamento, mas obrigava a mais uma peça de build por loader.
+
+O `prod-check` passou também a verificar a doutrina verdadeira dentro do jar (o Clojure e o Java dão os mesmos 6 planos
+e 72 ordens numa pequena batalha), e não só a sonda; e a ponte passou a encontrar sozinha o JDK (com `javac`) quando o
+`JAVA_HOME` aponta para um Java sem compilador, como no Guix fora do `guix shell`.
+
+Resultados do C0.3 no PC do utilizador (mundo plano, 4 threads de líderes): com 300 mobs, parte do mod p50 2,1–2,5 ms,
+p95 3,3–3,9 ms e pior 4,4–4,8 ms; com 600 mobs, p95 3,7 ms e pior 7,5–9,5 ms; 600 mobs parados custam ao jogo 9,2 ms
+por tick (p50). Mesma conclusão que no D-32: o portão falha no pior tick e cumpre-se no p95.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |

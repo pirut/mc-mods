@@ -104,7 +104,8 @@ public final class Bridge {
                 .then(Commands.literal("clojure").executes(c -> {
                     // Feasibility test C0.1: the Clojure runtime and an AOT-compiled namespace, inside the mod.
                     try {
-                        return reply(c, List.of(io.github.pirut.bloodfeud.feud.tactics.ClojureProbe.run()));
+                        return reply(c, List.of(io.github.pirut.bloodfeud.feud.tactics.ClojureProbe.run(),
+                                io.github.pirut.bloodfeud.feud.tactics.ClojureProbe.doctrine()));
                     } catch (Throwable e) {
                         BloodFeud.LOG.error("Blood Feud: the Clojure probe failed", e);
                         return fail(c, "clojure probe failed: " + e);
