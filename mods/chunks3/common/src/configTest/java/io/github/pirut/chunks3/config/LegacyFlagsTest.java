@@ -112,11 +112,17 @@ class LegacyFlagsTest {
         assertTrue(LegacyFlags.apply(same, LegacyFlags.inventory()).warnings().isEmpty(), "the same value twice says nothing");
     }
 
-    @Test void anUnknownOldFlagIsWarnedAboutOnceAndStartupSucceeds() {
+    @Test void anUnknownOldFlagIsWarnedAboutOnceAndStartupSucceeds(@TempDir Path dir) {
         System.setProperty("earthplatform.far.removedLongAgo", "1");
         System.setProperty("earthplatform.far.gpuTimers", "true");
         LegacyFlags.reset(null);
-        LegacyFlags.Report report = assertDoesNotThrow(LegacyFlags::startup);
+        for (boolean client : new boolean[] {false, true}) {
+            Path config = dir.resolve(client ? "client" : "dedicated");
+            assertDoesNotThrow(() -> Chunks3Config.startup(config, client));
+            assertTrue(Files.isRegularFile(config.resolve("chunks3-server.properties")));
+            assertEquals(client, Files.isRegularFile(config.resolve("chunks3-client.properties")));
+        }
+        LegacyFlags.Report report = LegacyFlags.startup();
         assertEquals("true", System.getProperty("chunks3.far.gpuTimers"), "an old performance flag still works");
         assertEquals(1, report.warnings().size());
         assertTrue(report.warnings().getFirst().contains("earthplatform.far.removedLongAgo"));
