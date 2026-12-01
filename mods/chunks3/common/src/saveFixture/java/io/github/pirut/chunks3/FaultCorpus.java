@@ -1,6 +1,8 @@
 package io.github.pirut.chunks3;
 
 import com.google.gson.Gson;
+import net.minecraft.world.level.chunk.storage.RegionFile;
+import java.nio.channels.FileChannel;
 
 import io.github.pirut.chunks3.gen.*;
 import java.nio.file.*;
@@ -252,26 +254,28 @@ public final class FaultCorpus {
         }
         for (int barrier = 0; barrier < 200 && !carriersTicking(run); barrier++) run.level.getChunkSource().tick(() -> true, true);
         if (!carriersTicking(run)) throw new IllegalStateException("Carriers not ticking");
-        ((CubicLevel) run.level).chunks3$setCubes(null);
-        var chunks=run.level.getChunkSource();
-        var clock=run.server.tickRateManager();
-        boolean wasFrozen=clock.isFrozen();clock.setFrozen(true);clock.tick();
-        long until=System.nanoTime()+java.util.concurrent.TimeUnit.MINUTES.toNanos(3);
-        try {
-            run.server.managedBlock(()->{
-                boolean ok=true;
-                for(int[] c:CUBES){
-                    long k=net.minecraft.world.level.ChunkPos.asLong(c[0],c[2]);
-                    ok &= run.level.areEntitiesLoaded(k) && chunks.isPositionTicking(k);
-                }
-                if(!ok){
-                    if(System.nanoTime()>until) throw new IllegalStateException("frozen carrier readiness timeout");
-                    chunks.pollTask();run.level.tick(()->true);
-                }
-                return ok;
-            });
-        } finally {clock.setFrozen(wasFrozen);clock.tick();}
-        ((CubicLevel) run.level).chunks3$setCubes(run.world);
+        if (Boolean.parseBoolean(System.getenv("EARTH_FAULT_ALIGN"))) {
+            ((CubicLevel) run.level).chunks3$setCubes(null);
+            var chunks=run.level.getChunkSource();
+            var clock=run.server.tickRateManager();
+            boolean wasFrozen=clock.isFrozen();clock.setFrozen(true);clock.tick();
+            long until=System.nanoTime()+java.util.concurrent.TimeUnit.MINUTES.toNanos(3);
+            try {
+                run.server.managedBlock(()->{
+                    boolean ok=true;
+                    for(int[] c:CUBES){
+                        long k=net.minecraft.world.level.ChunkPos.asLong(c[0],c[2]);
+                        ok &= run.level.areEntitiesLoaded(k) && chunks.isPositionTicking(k);
+                    }
+                    if(!ok){
+                        if(System.nanoTime()>until) throw new IllegalStateException("frozen carrier readiness timeout");
+                        chunks.pollTask();run.level.tick(()->true);
+                    }
+                    return ok;
+                });
+            } finally {clock.setFrozen(wasFrozen);clock.tick();}
+            ((CubicLevel) run.level).chunks3$setCubes(run.world);
+        }
         for (int[] c : CUBES) {
             if (run.world.loadNow(c[0], c[1], c[2]) == null) throw new IllegalStateException("Missing fixture cube");
             for (int[] d : new int[][]{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}})
@@ -347,18 +351,28 @@ public final class FaultCorpus {
         boundary(run, "io.ready");
         Path cubes = run.active, carrier = folder.resolve("region");
 
-        // 1. The carrier save cannot write: the region directory is read-only.
-        Path carrierFile = Files.isDirectory(carrier) ? carrier : null;
-        String carrierResult = "carrier region directory missing";
-        if (carrierFile != null) {
-            setWritable(carrier, false);
-            try { run.level.getChunkSource().save(true); carrierResult = "returned normally"; }
-            catch (Throwable failure) { carrierResult = "threw " + failure; }
-            finally { setWritable(carrier, true); }
-        }
-        emit(run, "io.carrier-save-unwritable", Map.of("result", carrierResult, "afterwards", snapshot(run)));
+        // 1a. A carrier save of chunks that are not dirty writes nothing (the cube-owned effects never mark them dirty); marking them dirty writes their tick lists.
+        emit(run, "io.carrier-hashes-before", Map.of("carrierFiles", carrierFiles(run)));
+        run.level.getChunkSource().save(true);
+        emit(run, "io.carrier-save-clean-chunks", Map.of("carrierFiles", carrierFiles(run)));
+        dirtyCarriers(run);
+        run.level.getChunkSource().save(true);
+        emit(run, "io.carrier-save-after-setUnsaved", Map.of("carrierFiles", carrierFiles(run), "liveFluidTicks", run.level.getFluidTicks().count()));
+
+        // 1b. The carrier save cannot write: the open region channels of the carrier files throw on every write (reflection on vanilla's RegionFile).
+        for (int t = 0; t < 2; t++) step(run);
+        dirtyCarriers(run);
+        Map<RegionFile, FileChannel> original = failCarrierWrites(run, true);
+        String carrierResult;
+        try { run.level.getChunkSource().save(true); carrierResult = "returned normally"; }
+        catch (Throwable failure) { carrierResult = "threw " + failure; }
+        emit(run, "io.carrier-save-write-failing", Map.of("result", carrierResult, "replacedRegionFiles", original.size(), "afterwards", snapshot(run)));
         CubicEvents.save(run.level);
         emit(run, "io.cube-save-after-failed-carrier-save", snapshot(run));
+        restoreCarrierWrites(original);
+        dirtyCarriers(run);
+        run.level.getChunkSource().save(true);
+        emit(run, "io.carrier-save-retried", snapshot(run));
 
         // 2. The cube save cannot write: the cube region directory is read-only.
         for (int t = 0; t < 2; t++) step(run);
@@ -374,6 +388,74 @@ public final class FaultCorpus {
         run.world.close();
         ((CubicLevel) run.level).chunks3$setCubes(null);
         emit(run, "io.closed", snapshot(run));
+    }
+
+    private static void dirtyCarriers(Run run) {
+        for (int[] c : CUBES) run.level.getChunk(c[0], c[2]).setUnsaved(true);
+    }
+
+    /** Finds a field of the given type on the object or its superclasses. */
+    private static Object fieldOfType(Object target, Class<?> type) throws Exception {
+        for (Class<?> c = target.getClass(); c != null; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field f : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(f.getModifiers()) || !type.isAssignableFrom(f.getType())) continue;
+                f.setAccessible(true);
+                Object value = f.get(target);
+                if (value != null) return value;
+            }
+        }
+        throw new IllegalStateException("No " + type.getSimpleName() + " field in " + target.getClass());
+    }
+
+    /** Swaps the file channel of every cached carrier RegionFile for one whose writes throw; returns what to put back. */
+    private static Map<RegionFile, FileChannel> failCarrierWrites(Run run, boolean fail) throws Exception {
+        Object worker = fieldOfType(run.level.getChunkSource().chunkMap, net.minecraft.world.level.chunk.storage.IOWorker.class);
+        Object storage = fieldOfType(worker, net.minecraft.world.level.chunk.storage.RegionFileStorage.class);
+        Object cache = fieldOfType(storage, it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap.class);
+        Map<RegionFile, FileChannel> original = new IdentityHashMap<>();
+        for (Object value : ((it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap<?>) cache).values()) {
+            if (!(value instanceof RegionFile region)) continue;
+            java.lang.reflect.Field f = null;
+            for (java.lang.reflect.Field candidate : RegionFile.class.getDeclaredFields())
+                if (FileChannel.class.isAssignableFrom(candidate.getType()) && !java.lang.reflect.Modifier.isStatic(candidate.getModifiers())) f = candidate;
+            if (f == null) throw new IllegalStateException("RegionFile has no FileChannel field");
+            f.setAccessible(true);
+            FileChannel before = (FileChannel) f.get(region);
+            original.put(region, before);
+            f.set(region, new FailingChannel(before));
+        }
+        return original;
+    }
+
+    private static void restoreCarrierWrites(Map<RegionFile, FileChannel> original) throws Exception {
+        for (var entry : original.entrySet()) {
+            for (java.lang.reflect.Field f : RegionFile.class.getDeclaredFields())
+                if (FileChannel.class.isAssignableFrom(f.getType()) && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) { f.setAccessible(true); f.set(entry.getKey(), entry.getValue()); }
+        }
+    }
+
+    /** Delegates everything, but every write fails the way a full or failing disk would. */
+    private static final class FailingChannel extends FileChannel {
+        private final FileChannel inner;
+        FailingChannel(FileChannel inner) { this.inner = inner; }
+        private static java.io.IOException failure() { return new java.io.IOException("injected: carrier region write failed"); }
+        @Override public int read(java.nio.ByteBuffer dst) throws java.io.IOException { return inner.read(dst); }
+        @Override public long read(java.nio.ByteBuffer[] dsts, int offset, int length) throws java.io.IOException { return inner.read(dsts, offset, length); }
+        @Override public int write(java.nio.ByteBuffer src) throws java.io.IOException { throw failure(); }
+        @Override public long write(java.nio.ByteBuffer[] srcs, int offset, int length) throws java.io.IOException { throw failure(); }
+        @Override public long position() throws java.io.IOException { return inner.position(); }
+        @Override public FileChannel position(long newPosition) throws java.io.IOException { inner.position(newPosition); return this; }
+        @Override public long size() throws java.io.IOException { return inner.size(); }
+        @Override public FileChannel truncate(long size) throws java.io.IOException { throw failure(); }
+        @Override public void force(boolean metaData) throws java.io.IOException { throw failure(); }
+        @Override public long transferTo(long position, long count, java.nio.channels.WritableByteChannel target) throws java.io.IOException { return inner.transferTo(position, count, target); }
+        @Override public long transferFrom(java.nio.channels.ReadableByteChannel src, long position, long count) throws java.io.IOException { throw failure(); }
+        @Override public int read(java.nio.ByteBuffer dst, long position) throws java.io.IOException { return inner.read(dst, position); }
+        @Override public int write(java.nio.ByteBuffer src, long position) throws java.io.IOException { throw failure(); }
+        @Override public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws java.io.IOException { return inner.map(mode, position, size); }
+        @Override public java.nio.channels.FileLock lock(long position, long size, boolean shared) throws java.io.IOException { return inner.lock(position, size, shared); }
+        @Override public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) throws java.io.IOException { return inner.tryLock(position, size, shared); }
+        @Override protected void implCloseChannel() throws java.io.IOException { inner.close(); }
     }
 
     private static void setWritable(Path path, boolean writable) throws Exception {
