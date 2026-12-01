@@ -1648,7 +1648,8 @@ public final class ServerCubeWorld extends CubeWorld {
         // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
         // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
         leaseAllowance.reset(pending.size());
-        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); });
+        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); },
+                key -> storage.protectedSave(key) ? server.dimension().location() + ": " + storage.diagnostic(key) : null);
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
