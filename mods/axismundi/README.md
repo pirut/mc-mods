@@ -114,9 +114,11 @@ Licensed under LGPL-3.0-only. See the repo's `COPYING` and `COPYING.LESSER`.
 
 ### Windows release packs
 
-Download the `axis-release-packs` artifact from the **Axis Mundi Windows packs** workflow and unzip it. In Prism Launcher, choose **Add Instance → Import** and select one of the three `.mrpack` files. Use Java 21 and select **Axis Mundi** as the world type. The Fabric packs download their pinned Fabric API and optional Immersive Portals jar during import.
+Download the `axis-release-packs` artifact from the **Axis Mundi Windows packs** workflow and unzip it. In Prism Launcher, choose **Add Instance → Import** and select the `.mrpack` you want. Use Java 21 and select **Axis Mundi** as the world type. The Fabric packs download their pinned Fabric API and optional Immersive Portals jar during import.
 
-The workflow builds release jars and standalone test drivers separately, then runs the installed clients on Windows with Mesa llvmpipe. It exercises Prism's ForgeWrapper entry point and installer processors for NeoForge. The two diagnostic instances use the original hand-built archive and an empty mods folder, respectively. Their artifacts contain the launch arguments, console, and NeoForge discovery logs. The three release tests also save a pause-menu screenshot and require the player to walk clear of a generated portal exit.
+For the Pirut Pack maps, HUD, inventory and performance mods, import `Axis-Mundi-Pirut-QOL-<sha>.mrpack`. This variant installs pinned release jars for Axis Mundi and Chunks3, alongside the QOL mods on NeoForge 21.1.267. Shader and resource packs can be added separately.
+
+The workflow builds release jars and standalone test drivers separately, then runs the installed clients on Windows with Mesa llvmpipe. It exercises Prism's ForgeWrapper entry point and installer processors for NeoForge. The two diagnostic instances use the original hand-built archive and an empty mods folder, respectively. Their artifacts contain the launch arguments, console, and NeoForge discovery logs. The release tests also save a pause-menu screenshot and require the player to walk clear of a generated portal exit.
 
 **If Prism reports Minecraft as `[MISSING]` followed by a `LoadingOverlay` error:** close the game. In Prism's launcher data folder, rename `libraries/net/neoforged/neoforge/21.1.259/neoforge-21.1.259-client.jar` to `neoforge-21.1.259-client.jar.damaged`, then launch the same instance again. ForgeWrapper rebuilds the missing processor output. This repair leaves the instance and saves in place.
 
