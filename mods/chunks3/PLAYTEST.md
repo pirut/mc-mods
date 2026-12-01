@@ -55,7 +55,7 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
    2 km arrival to completion, checks landing/holds/far terrain, and captures east/west screenshots.
    The pending request must receive exactly one `LOGGED_OUT` result on disconnect. Check
    `2d-landing-request` queues separate requests for replacement, cancellation, timeout at a cold destination,
-   an acknowledged move that leaves the player in place, a veto and a successful teleport. The check compares
+   a damaged destination rejected by the storage decoder, an acknowledged move that leaves the player in place, a veto and a successful teleport. The check compares
    each callback list with its single expected outcome and verifies that only the successful move calls the
    arrival listener. The final holder and queued arrival counts must both be zero.
    - **Chunky (`2-chunky`)**: recorded as `skipped` because Chunky is not present in the dev environment.

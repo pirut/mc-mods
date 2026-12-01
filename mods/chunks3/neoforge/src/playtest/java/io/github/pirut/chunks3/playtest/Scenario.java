@@ -3,6 +3,9 @@ package io.github.pirut.chunks3.playtest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.pirut.chunks3.CubeCodec;
+import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.CubeStorage;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.Landing;
@@ -467,6 +470,14 @@ final class Scenario extends Harness implements Runnable {
         });
         Vec3 before = server(() -> player().position());
         int arrivalsBefore = arrivedListener[0];
+        server(() -> {
+            int damagedX = tx + 40000;
+            quarantineDestination(damagedX, tz);
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), damagedX, tz, null, hearing.apply("quarantine"));
+            return null;
+        });
+        waitFor("quarantined request to end", 60_000, () -> heard.containsKey("quarantine"));
         Landing expired = new Landing() {
             @Override public io.github.pirut.chunks3.ArrivalWait.Wait startWait() {
                 return new io.github.pirut.chunks3.ArrivalWait.Wait(io.github.pirut.chunks3.ArrivalWait.TOTAL, -1);
@@ -515,7 +526,8 @@ final class Scenario extends Harness implements Runnable {
         Map<String, Object> facts = groundFacts();
         c.put("heard", heard.toString()).put("vetoedMs", vetoedMs).put("landedMs", landedMs).put("moves", moves[0])
                 .put("arrivalListenerCalls", arrivedListener[0] - arrivalsBefore).put("afterLanding", facts);
-        boolean once = List.of(Landing.Outcome.MOVE_FAILED).equals(heard.get("failed"))
+        boolean once = List.of(Landing.Outcome.SAVED_DATA_FAILED).equals(heard.get("quarantine"))
+                && List.of(Landing.Outcome.MOVE_FAILED).equals(heard.get("failed"))
                 && List.of(Landing.Outcome.TIMED_OUT).equals(heard.get("timeout"))
                 && heard.get("replaced") != null && heard.get("replaced").equals(List.of(Landing.Outcome.REPLACED))
                 && heard.get("cancelled") != null && heard.get("cancelled").equals(List.of(Landing.Outcome.CANCELLED))
@@ -526,6 +538,26 @@ final class Scenario extends Harness implements Runnable {
                 && Integer.valueOf(0).equals(facts.get("residentHolders")) && Integer.valueOf(0).equals(facts.get("queuedArrivals"));
         c.result(once && stayed && clean, "heard " + heard + "; the player " + (stayed ? "stayed" : "moved") + " when declined; move calls " + moves[0]
                 + ", arrival listeners " + (arrivedListener[0] - arrivalsBefore) + ", holds " + facts.get("residentHolders") + ", queued " + facts.get("queuedArrivals"));
+    }
+
+    /** Seed a previously empty cube in the disposable playtest world and exercise the storage decoder's quarantine. */
+    private void quarantineDestination(int x, int z) throws Exception {
+        var world = cubes();
+        var generator = world.generator();
+        BlockPos ground = new BlockPos(x, Math.max(generator.surfaceY(x, z), generator.waterY(x, z)), z);
+        long key = CubeKey.pack(x >> 4, ground.getY() >> 4, z >> 4);
+        var access = world.getClass().getDeclaredMethod("storage");
+        access.setAccessible(true);
+        CubeStorage store = (CubeStorage) access.invoke(world);
+        if (store.read(key) != null) throw new AssertionError("The quarantine fixture requires an empty cube");
+        store.put(key, new net.minecraft.nbt.CompoundTag());
+        var codec = new CubeCodec(level().registryAccess().registryOrThrow(Registries.BIOME));
+        try {
+            store.read(key, tag -> codec.read(key, tag));
+            throw new AssertionError("The storage decoder accepted a cube with no header");
+        } catch (java.io.IOException expected) {
+            if (world.arrivalSaveFailure(ground) == null) throw expected;
+        }
     }
 
     private List<String> chatSince(int mark) {
