@@ -11,6 +11,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.List;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.junit.jupiter.api.Test;
@@ -33,6 +34,16 @@ class FarQuarantineTest {
         Path file = cubes.resolve("r.1000.0.-1000.nbt");
         byte[] damage = {3, 1, 4}, kept = {9, 2, 6}, tops = new byte[256];
         Arrays.fill(tops, (byte) 8);
+        long restoredKey = CubeKey.pack(x + 1, 0, z);
+        CubeCodec codec = new CubeCodec(biomes);
+        LevelChunkSection section = new LevelChunkSection(biomes);
+        section.setBlockState(2, 9, 4, Blocks.DIAMOND_BLOCK.defaultBlockState());
+        var edited = codec.writeGenerated(x + 1, 0, z, section, List.of());
+        edited.remove(CubeCodec.UNTOUCHED);
+        CubeStorage oldWorld = new CubeStorage(cubes);
+        oldWorld.put(restoredKey, edited);
+        oldWorld.close();
+        byte[] backup = Files.readAllBytes(file);
         Files.write(file, damage);
         Path index = world.resolve("builds");
         FarBuilds seed = new FarBuilds(index);
@@ -47,12 +58,14 @@ class FarQuarantineTest {
         for (int boot = 0; boot < 2; boot++) {
             CubeStorage storage = new CubeStorage(cubes);
             FarStore store = new FarStore(cache, "fixture", 1L << 24, ignored -> {});
-            FarServer far = new FarServer(generator, storage, new CubeCodec(biomes), biomes, store);
+            FarServer far = new FarServer(generator, storage, codec, biomes, store);
             try {
                 far.settle();
                 store.flush();
                 assertTrue(storage.protectedSave(key));
-                assertFalse(new FarBuilds(index).scanned());
+                FarBuilds partial = new FarBuilds(index);
+                assertFalse(partial.scanned());
+                assertFalse(partial.in(x + 1, x + 1, z, z).containsKey(restoredKey));
                 assertThrows(UncheckedIOException.class, () -> far.column(column).edited.edited(x, z));
                 assertThrows(IOException.class, () -> far.edited(0, x, z));
                 assertThrows(IOException.class, () -> far.foldSavedCubes(0, x, z, new FarColumn()));
@@ -67,6 +80,24 @@ class FarQuarantineTest {
             assertArrayEquals(tops, build.tops());
             assertEquals(3, build.low());
             assertEquals(Blocks.GOLD_BLOCK.defaultBlockState(), build.block());
+        }
+
+        Files.write(file, backup);
+        CubeStorage repaired = new CubeStorage(cubes);
+        FarServer far = new FarServer(generator, repaired, codec, biomes, new FarStore(cache, "fixture", 1L << 24, ignored -> {}));
+        try {
+            far.settle();
+            FarBuilds complete = new FarBuilds(index);
+            assertTrue(complete.scanned());
+            var restored = complete.in(x + 1, x + 1, z, z).get(restoredKey);
+            assertNotNull(restored);
+            assertEquals(Blocks.DIAMOND_BLOCK.defaultBlockState(), restored.block());
+            assertEquals(9, restored.low());
+            assertEquals(9, restored.tops()[2 + 16 * 4]);
+            assertEquals(1, restored.area());
+        } finally {
+            far.close();
+            repaired.close();
         }
     }
 }
