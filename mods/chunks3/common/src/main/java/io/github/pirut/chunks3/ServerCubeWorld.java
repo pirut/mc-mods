@@ -207,14 +207,14 @@ public final class ServerCubeWorld extends CubeWorld {
     /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
     private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
                          List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, @Nullable RuntimeException failure, int open,
-                         @Nullable CubeExtras extras, @Nullable int[] baseline, boolean readOnly, boolean fromDisk, CubicDimension.TickOwnership owner) {
+                         @Nullable CubeExtras extras, @Nullable int[] baseline, @Nullable String protection, boolean fromDisk, CubicDimension.TickOwnership owner) {
         Ready withBaseline(@Nullable int[] tops) {
-            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops, readOnly, fromDisk, owner);
+            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops, protection, fromDisk, owner);
         }
 
         /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
         static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null, false, false, CubicDimension.TickOwnership.CARRIER);
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null, null, false, CubicDimension.TickOwnership.CARRIER);
         }
     }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
@@ -507,9 +507,13 @@ public final class ServerCubeWorld extends CubeWorld {
             Ready result = storage.read(key, saved -> {
                 CubeCodec.Decoded decoded = codec.read(key, saved, retainIncompleteSaves);
                 CubeExtras owed = savedTicks.read(key, saved);
+                String protection = decoded.partial() ? "unavailable palette entry or invalid block properties"
+                        : retainIncompleteSaves && unknownFields(saved) ? "unrecognized saved fields" : null;
+                if (protection != null) storage.retainRaw(key);
+                storage.validated(key, saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
                         !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null,
-                        decoded.partial() || retainIncompleteSaves && unknownFields(saved), true, tickOwnership.resolve(saved));
+                        protection, true, tickOwnership.resolve(saved));
             }, (raw, loaded) -> SavedCubeTicks.patch(raw, loaded.extras, loaded.owner));
             if (result != null) generator.loaded(x, y, z);
             return result;
@@ -543,7 +547,7 @@ public final class ServerCubeWorld extends CubeWorld {
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
-                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z), false, false, tickOwnership);
+                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z), null, false, tickOwnership);
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
         }
@@ -1500,13 +1504,12 @@ public final class ServerCubeWorld extends CubeWorld {
         // unloads, and any cube once play changes it.
         cube.modified = true;
         cube.tickOwnership = result.owner;
-        cube.readOnly = result.readOnly;
         cube.dirty = result.needsSave;
         cube.edited = result.edited;
         trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
-        String protection = result.readOnly ? "incomplete palette or unrecognized saved fields" : null;
+        String protection = result.protection;
         for (CompoundTag tag : result.blockEntities) {
             BlockPos pos = BlockEntity.getPosFromTag(tag);
             BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());

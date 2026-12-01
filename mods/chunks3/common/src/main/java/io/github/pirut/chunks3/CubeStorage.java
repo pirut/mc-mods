@@ -237,6 +237,12 @@ public final class CubeStorage {
         return region(cubeKey).get(cubeKey, decoder, patch);
     }
 
+    /** Called by the full saved-cube decoder while get holds this region's lock. */
+    void validated(long key, CompoundTag raw) {
+        Region region = region(key);
+        if (region.lock.isHeldByCurrentThread() && region.cubes.get(key) == raw) region.replaced.add(key);
+    }
+
     void validateSaved(long key) throws IOException {
         read(key, raw -> { validateReplacement.accept(key, raw); return true; });
     }
@@ -553,6 +559,7 @@ public final class CubeStorage {
                         }
                     }
                     if (rawOnly.contains(key)) {
+                        Cubic.LOGGER.error("Declined queued write to read-only saved cube {} in {}", CubeKey.toString(key), file);
                         early.remove(key, tag);
                         continue;
                     }
@@ -628,7 +635,7 @@ public final class CubeStorage {
          */
         void put(long key, CompoundTag tag) throws IOException {
             if (rawOnly.contains(key)) throw new IOException("Read-only saved cube " + CubeKey.toString(key));
-            if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) throw new IOException(diagnostic(key));
+            if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
                 try {
