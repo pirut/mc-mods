@@ -808,6 +808,133 @@ def scenario_army(args):
     say(verdict + "; saved in " + d)
 
 
+def mine_rows():
+    """`bloodfeud bridge mine` as (head, {pack id prefix: row})."""
+    lines = cmd("bloodfeud bridge mine", quiet=True).splitlines()
+    head = kv(lines[0]) if lines else {}
+    rows = {}
+    for line in lines[1:]:
+        m = re.match(r"pack (\S+)", line)
+        if m:
+            rows[m.group(1)[:8]] = {"line": line, **kv(line)}
+    return head, rows
+
+
+def scenario_mine(args):
+    """WORK.md: AC-30, AC-31 and AC-32 on a real server, on real ground. Camps are built round spawn, a night fills
+    their faces, a watcher by each makes it seen; the miners go out on their own. Then: the tick cost with every pack
+    mining in sight (AC-32), a miner killed (its load leaves the pack, AC-30), and a real stop and start (what they
+    carried is back at the face, and they go out again, AC-31)."""
+    d = out_dir("mine")
+    log = []
+    sites = []
+    start(world="mine", seed=args.seed, fresh=True, strategy="on")
+    try:
+        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
+            cmd("gamerule " + rule, quiet=True)
+        cmd("time set 1000", quiet=True)
+        sx, sz = spawn_point()
+        import math
+        # camps on a ring round spawn, 130 blocks apart and more: built off screen (no one watches yet), so quickly
+        for i in range(args.packs):
+            a = 2 * math.pi * i / args.packs
+            r = 400 + 150 * (i % 3)
+            x, z = sx + int(math.cos(a) * r), sz + int(math.sin(a) * r)
+            out = cmd(f"bloodfeud bridge camp illagers {x} {z} camp", quiet=True)
+            if "error=" in out or "id=" not in out:
+                log.append(f"no camp at {x},{z}: {out}")
+                continue
+            sites.append((kv(out)["id"][:8], x, z))
+        log.append(f"camps asked for: {len(sites)} of {args.packs}")
+        t0 = time.time()
+        while time.time() - t0 < args.timeout:
+            built = [l for l in cmd("bloodfeud bridge works", quiet=True).splitlines()
+                     if l.startswith("works id=") and int(kv(l)["builtTier"]) >= 1]
+            if len(built) >= len(sites):
+                break
+            time.sleep(2)
+        built_ids = {kv(l)["id"] for l in cmd("bloodfeud bridge works", quiet=True).splitlines()
+                     if l.startswith("works id=") and int(kv(l)["builtTier"]) >= 1}
+        sites = [s_ for s_ in sites if s_[0] in built_ids]
+        log.append(f"camps built: {len(sites)}")
+        if len(sites) < 5:
+            raise BridgeError("fewer than 5 camps got built: " + cmd("bloodfeud bridge works", quiet=True))
+        wait_nights(1)  # what the ground gave lies at the face
+        cmd("time set 1000", quiet=True)
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
+            cmd(f"forceload add {x - 48} {z - 48} {x + 48} {z + 48}", quiet=True)
+        t0 = time.time()
+        while time.time() - t0 < 120:
+            head, rows = mine_rows()
+            if int(head.get("miners", 0)) >= len(sites):
+                break
+            time.sleep(3)
+        head, rows = mine_rows()
+        out_now = sum(1 for k, _, _ in sites if int(rows.get(k, {}).get("miners", 0)) > 0)
+        log.append(f"after {time.time() - t0:.0f} s: {head.get('miners')} miners out, packs with miners {out_now} of {len(sites)}")
+        write(os.path.join(d, "mine-start.txt"), cmd("bloodfeud bridge mine", quiet=True) + "\n" + cmd("bloodfeud bridge mine who", quiet=True))
+        # AC-32: the tick with every pack's miners at work in sight
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(args.window)
+        perf_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        perf = {**kv(perf_lines[0]), **kv(perf_lines[2])}
+        head, rows = mine_rows()
+        log.append("perf: " + " ".join(f"{k}={perf[k]}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
+                                                                  "modTickP95Ms", "longestModTickMs")))
+        log.append("mine: " + " ".join(f"{k}={v}" for k, v in head.items()))
+        cost_ok = float(perf["modTickP95Ms"]) < 5 and int(head["mostColumnsInATick"]) <= 8
+        # AC-30: a miner killed with something in its load
+        before_head, before = mine_rows()
+        killed = cmd("kill @e[tag=bloodfeud.miner,limit=1,sort=random]", quiet=True)
+        time.sleep(2)
+        after_head, after = mine_rows()
+        lost_one = int(after_head["lost"]) > int(before_head["lost"])
+        drops = []
+        for k in before:
+            if k in after and abs(float(after[k]["held"]) - float(before[k]["held"])) > 1e-3:
+                drops.append(f"{k}: held {before[k]['held']} -> {after[k]['held']}")
+        log.append(f"killed: {killed.strip()}; lost loads {before_head['lost']} -> {after_head['lost']}; {drops}")
+        kill_ok = (not lost_one and not drops) or (lost_one and len(drops) == 1)  # an empty-handed miner loses nothing
+        held_before = {k: float(r["held"]) for k, r in after.items()}
+        miners_before = int(after_head["miners"])
+        check_log()
+    finally:
+        stop()
+    # AC-31: a real stop and start. The clock stands still (no night), so nothing should change what each pack holds.
+    start(world="mine", seed=args.seed, fresh=False, strategy="on")
+    try:
+        head, rows = mine_rows()
+        moved = [f"{k}: {held_before[k]} -> {rows[k]['held']}" for k in held_before
+                 if k in rows and abs(float(rows[k]["held"]) - held_before[k]) > 1e-3]
+        missing = [k for k in held_before if k not in rows]
+        log.append(f"after the restart: {len(rows)} packs with something at the face, moved {moved}, missing {missing}")
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
+        t0 = time.time()
+        while time.time() - t0 < 120 and int(mine_rows()[0].get("miners", 0)) == 0:
+            time.sleep(3)
+        again = int(mine_rows()[0].get("miners", 0))
+        log.append(f"miners out again after the restart: {again} (before the stop: {miners_before})")
+        check_log()
+        restart_ok = not moved and not missing and again > 0
+        verdicts = [
+            f"AC-32: {'PASS' if cost_ok else 'FAIL'} (mod p95 {perf['modTickP95Ms']} ms < 5, at most {head.get('mostColumnsInATick', '?')} columns a tick)",
+            f"AC-30: {'PASS' if kill_ok else 'FAIL'} (a miner killed: loads lost {before_head['lost']} -> {after_head['lost']}, held changed in {len(drops)} pack)",
+            f"AC-31: {'PASS' if restart_ok else 'FAIL'} (held unchanged across a real restart in {len(held_before) - len(moved) - len(missing)} of {len(held_before)} packs; {again} miners out again)",
+            f"miners out at once: {miners_before}; packs with miners: {out_now} of {len(sites)}",
+        ]
+        log += verdicts
+        write(os.path.join(d, "verdict.txt"), "\n".join(verdicts))
+    finally:
+        write(os.path.join(d, "mine.txt"), "\n".join(log))
+        print("\n".join(log))
+        stop()
+        say("saved in " + d)
+
+
 def prod_check(loader, keep=False):
     """C0.1 against the real thing: a dedicated server installed from the loader's own installer, with the mod's
     built jar in mods/ exactly as a player installs it (nested Kawa runtime included), the probe run over RCON.
@@ -924,7 +1051,7 @@ def main(argv):
     pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
     pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army", "mine"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
@@ -953,9 +1080,9 @@ def main(argv):
             prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0, "mine": 20}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
-             "showcase": scenario_showcase, "army": scenario_army}[a.name](a)
+             "showcase": scenario_showcase, "army": scenario_army, "mine": scenario_mine}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

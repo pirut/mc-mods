@@ -18,6 +18,13 @@ public final class Pack {
     public final java.util.Map<UUID, io.github.pirut.bloodfeud.feud.strategy.Tie> playerTies = new java.util.HashMap<>();
     /** What it keeps in store, by {@link io.github.pirut.bloodfeud.feud.strategy.Resource} ({@code stores[FOOD]} is its provisions). */
     public final double[] stores = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /**
+     * Stone, ore and rare ore its ground gave that nobody has brought home yet, by resource: its miners carry it home
+     * while a player watches; what is left goes into {@link #stores} at the start of the next night (WORK.md).
+     */
+    public final double[] face = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** What each of its miners out right now carries, by the miner's id. Saved as part of {@link #face}. */
+    public final java.util.Map<UUID, double[]> loads = new java.util.LinkedHashMap<>();
     /** What its ground gives a night, or null until the terrain has been read for its home. Not saved. */
     public double[] yields;
     /** Where {@link #yields} was read (home x, z), so a move reads it again. */

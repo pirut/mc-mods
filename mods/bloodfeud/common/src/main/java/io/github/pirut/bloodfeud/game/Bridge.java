@@ -121,16 +121,19 @@ public final class Bridge {
                             // A site near a watcher counts as seen: its crew builds it in the open, at the configured
                             // rate, as in front of a player (CampBuilder.Sight is the seam meant for tests).
                             Live l = live(c);
-                            l.campBuilder().setSight((server, level, origin, radius) -> {
+                            io.github.pirut.bloodfeud.game.camp.CampBuilder.Sight watched = (server, level, origin, radius) -> {
                                 for (Feud.PlayerSpot w : l.watchers) {
                                     if (Math.hypot(w.x() - origin.getX(), w.z() - origin.getZ()) <= SIGHT_RANGE + radius) return true;
                                 }
                                 return false;
-                            });
+                            };
+                            l.campBuilder().setSight(watched);
+                            l.miners.setSight(watched); // the miners go out under the same eyes
                             return reply(c, List.of("sight=watchers range=" + SIGHT_RANGE));
                         }))
                         .then(Commands.literal("real").executes(c -> {
                             live(c).campBuilder().setSight(io.github.pirut.bloodfeud.game.camp.CampBuilder::seenByPlayer);
+                            live(c).miners.setSight(io.github.pirut.bloodfeud.game.camp.CampBuilder::seenByPlayer);
                             return reply(c, List.of("sight=real"));
                         })))
                 .then(Commands.literal("log").then(Commands.argument("level", StringArgumentType.word()).executes(c -> {
@@ -140,6 +143,8 @@ public final class Bridge {
                     return reply(c, List.of("log=" + level));
                 })))
                 .then(Commands.literal("minds").executes(c -> reply(c, minds(live(c)))))
+                .then(Commands.literal("mine").executes(c -> reply(c, live(c).miners.report()))
+                        .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
                 .then(Commands.literal("terrain").then(Commands.literal("clear").executes(c -> {
                     live(c).terrain().clear();

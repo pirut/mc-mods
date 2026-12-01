@@ -10,6 +10,11 @@
   (caves included) off the server thread. Upkeep, tribute to Kings, and settlement upgrades that cost stone, ore and a
   food surplus. Rare ore makes a Boss stronger.
 - **Splits**: a Brute bound to a player it hunts can walk out of an ambitious, bitter pack and found its own.
+- **Miners you can watch, and rob.** What a pack's ground gives in stone and ore has to be carried home. While you can
+  see a pack's settlement, two or three of its grunts walk out with pickaxes to real stone or ore nearby, dig at it
+  (the cracks, swings and sounds only: they never take or change a block) and carry it home. Kill a miner on its way
+  and it drops what it carried (cobblestone, raw iron, the odd diamond), and the pack has lost it. What nobody carries
+  home reaches the pack's stores the next night anyway. `/bloodfeud mind` says what its miners dig and why.
 - Every choice goes in the pack's story with its reason; the Ledger (book and screen) shows each pack's mind.
 - New commands `/bloodfeud mind` and `/bloodfeud strategy [on|off]`; new settings `strategy`, `strategyAsync` and
   `tuning.*`. With `strategy=false` the feud plays exactly as in beta.3 (tested night by night against it).

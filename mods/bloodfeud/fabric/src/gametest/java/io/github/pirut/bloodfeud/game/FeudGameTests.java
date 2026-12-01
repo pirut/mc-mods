@@ -16,7 +16,13 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
+import io.github.pirut.bloodfeud.feud.strategy.Resource;
 
 import java.util.UUID;
 
@@ -219,5 +225,178 @@ public final class FeudGameTests implements FabricGameTest {
             live.watchers.clear();
             live.configureStrategy(strategyWas); // the other batches play by the settings they started with
         }
+    }
+
+    /**
+     * AC-29, AC-30, AC-31 (WORK.md) in one server's life. A settled pack short of ore, with ore and stone at its face,
+     * beside a stone outcrop with iron ore in it that a stand-in watcher can see. Its miners must go out, dig at the
+     * ore, carry it home (the stores grow by what they carry, nothing else changes), and not change a single block. A
+     * miner killed with a load drops it as raw iron and the pack has lost exactly that load. At a restart what the
+     * others carry is back at the face, and the miners go out again.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 4 * MINUTES, batch = "mine")
+    public void minersDigCarryHomeAndDropWhatTheyCarry(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, campsWas = BloodFeud.config().buildCamps;
+        boolean daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        BloodFeud.config().buildCamps = false; // no build, so any changed block would be a miner's
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server); // no night: the face stays as set
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(60, 0, 160);
+        CampBuilder.Sight sight = (s, l, origin, r) -> (origin.getX() == c.getX() && origin.getZ() == c.getZ())
+                || CampBuilder.seenByPlayer(s, l, origin, r);
+        Runnable cleanUp = () -> {
+            Live l = Live.get(server);
+            l.miners.setSight(CampBuilder::seenByPlayer);
+            forceAround(level, c, Miners.FAR + 16, false);
+            l.configureStrategy(strategyWas);
+            BloodFeud.config().buildCamps = campsWas;
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        live.miners.setSight(sight);
+        forceAround(level, c, Miners.FAR + 16, true);
+        Integer y = SiteFinder.findSurfaceY(level, c.getX(), c.getZ());
+        if (y == null) {
+            cleanUp.run();
+            h.fail("no surface at " + c);
+        }
+        Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 9);
+        pack.settling = false;
+        pack.siteSet = true;
+        pack.siteX = c.getX();
+        pack.siteY = y;
+        pack.siteZ = c.getZ();
+        pack.builtTier = 1;
+        pack.ruined = false;
+        int ore = Resource.ORE.ordinal(), stone = Resource.STONE.ordinal();
+        pack.stores[ore] = 0;
+        pack.stores[stone] = 9;
+        pack.face[ore] = 3.0; // enough for several trips: one to see home, one to be robbed
+        pack.face[stone] = 0.5;
+        // the outcrop, 10 blocks east of home: a 3 × 3 wall of stone with two iron ore blocks in it
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dy = 0; dy <= 2; dy++) {
+                boolean iron = dz == 0 && dy <= 1;
+                level.setBlockAndUpdate(new BlockPos(c.getX() + 10, y + dy, c.getZ() + dz),
+                        (iron ? Blocks.IRON_ORE : Blocks.STONE).defaultBlockState());
+            }
+        }
+        int span = Miners.FAR, low = y - 2, high = y + 4;
+        BlockState[] before = new BlockState[(2 * span + 1) * (2 * span + 1) * (high - low + 1)];
+        snapshot(level, c, span, low, high, before, null);
+        UUID id = pack.id;
+        double startHeld = Feud.held(pack, Resource.ORE);
+        int[] phase = {0};
+        long start = level.getGameTime();
+        double[] kill = new double[4]; // ore held before, load, x, z
+        h.onEachTick(() -> {
+            try {
+                Live l = Live.get(server);
+                Feud f = l.feud();
+                Pack p = f.pack(id);
+                if (p == null) h.fail("the pack is gone");
+                long t = level.getGameTime() - start;
+                switch (phase[0]) {
+                    case 0 -> { // AC-29: miners go out
+                        if (l.miners.count(id) > 0) {
+                            BloodFeud.LOG.info("[gametest] {} sent {} miners after {} ticks", p.title(), l.miners.count(id), t);
+                            phase[0] = 1;
+                        } else if (t > 400) h.fail("no miner went out in 20 s: " + l.miners.report());
+                    }
+                    case 1 -> { // AC-29: what they dig reaches the stores, and nothing is made or lost on the way
+                        double held = Feud.held(p, Resource.ORE);
+                        if (Math.abs(held - startHeld) > 1e-9) h.fail("ore held went from " + startHeld + " to " + held);
+                        if (p.stores[ore] > 0) {
+                            if (p.face[ore] >= 3.0) h.fail("ore reached the stores without leaving the face");
+                            BloodFeud.LOG.info("[gametest] ore home after {} ticks: stores {}, face {}", t, p.stores[ore], p.face[ore]);
+                            phase[0] = 2;
+                        }
+                    }
+                    case 2 -> { // AC-30: kill a miner that carries at least half a unit of ore
+                        for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(c).inflate(64))) {
+                            if (!m.isAlive() || !l.miners.isMiner(m.getUUID())) continue;
+                            double load = f.load(p, m.getUUID())[ore];
+                            if (load < 0.5) continue;
+                            kill[0] = Feud.held(p, Resource.ORE);
+                            kill[1] = load;
+                            kill[2] = m.getX();
+                            kill[3] = m.getZ();
+                            m.kill();
+                            phase[0] = 3;
+                            break;
+                        }
+                    }
+                    case 3 -> { // the load fell where the miner died, and the pack lost exactly that
+                        double held = Feud.held(p, Resource.ORE);
+                        if (Math.abs(held - (kill[0] - kill[1])) > 1e-9) {
+                            h.fail("after the kill the pack holds " + held + " ore, not " + kill[0] + " - " + kill[1]);
+                        }
+                        int iron = 0;
+                        AABB where = new AABB(kill[2] - 3, level.getMinBuildHeight(), kill[3] - 3, kill[2] + 3, level.getMaxBuildHeight(), kill[3] + 3);
+                        for (ItemEntity it : level.getEntitiesOfClass(ItemEntity.class, where)) {
+                            if (it.getItem().is(Items.RAW_IRON)) iron += it.getItem().getCount();
+                        }
+                        double want = kill[1] * 2;
+                        if (iron < Math.floor(want) || iron > Math.ceil(want) || iron == 0) {
+                            h.fail("a miner with " + kill[1] + " ore dropped " + iron + " raw iron");
+                        }
+                        BloodFeud.LOG.info("[gametest] a miner killed with {} ore dropped {} raw iron", kill[1], iron);
+                        String changed = snapshot(level, c, span, low, high, null, before);
+                        if (changed != null) h.fail("a block changed round the camp: " + changed);
+                        // AC-31: a restart; what the others carry is back at the face, and they go out again
+                        double atFace = p.face[ore];
+                        for (double[] load : p.loads.values()) atFace += load[ore];
+                        restart(server, l);
+                        Live after = Live.get(server);
+                        after.miners.setSight(sight);
+                        Pack q = after.feud().pack(id);
+                        if (q == null || !q.loads.isEmpty()) h.fail("loads survived the restart");
+                        if (Math.abs(q.face[ore] - atFace) > 1e-9) h.fail("after the restart the face holds " + q.face[ore] + " ore, not " + atFace);
+                        phase[0] = 4;
+                    }
+                    case 4 -> {
+                        if (l.miners.count(id) > 0) {
+                            String changed = snapshot(level, c, span, low, high, null, before);
+                            if (changed != null) h.fail("a block changed round the camp: " + changed);
+                            BloodFeud.LOG.info("[gametest] after the restart the miners went out again; {}", l.miners.report());
+                            cleanUp.run();
+                            h.succeed();
+                        }
+                    }
+                    default -> {
+                    }
+                }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /** Keeps the ground round a place ticking, entities included, as a player standing there does (or stops). */
+    private static void forceAround(ServerLevel level, BlockPos at, int radius, boolean on) {
+        int r = (radius + 15) >> 4;
+        for (int x = (at.getX() >> 4) - r; x <= (at.getX() >> 4) + r; x++) {
+            for (int z = (at.getZ() >> 4) - r; z <= (at.getZ() >> 4) + r; z++) level.setChunkForced(x, z, on);
+        }
+    }
+
+    /** Records the blocks round {@code c} into {@code into}, or compares them with {@code with}: the first change, or null. */
+    private static String snapshot(ServerLevel level, BlockPos c, int span, int low, int high, BlockState[] into, BlockState[] with) {
+        int i = 0;
+        BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
+        for (int dx = -span; dx <= span; dx++) {
+            for (int dz = -span; dz <= span; dz++) {
+                for (int y = low; y <= high; y++) {
+                    BlockState s = level.getBlockState(at.set(c.getX() + dx, y, c.getZ() + dz));
+                    if (into != null) into[i] = s;
+                    else if (with[i] != s) return at.toShortString() + " " + with[i] + " -> " + s;
+                    i++;
+                }
+            }
+        }
+        return null;
     }
 }

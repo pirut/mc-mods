@@ -502,6 +502,57 @@ No PC do utilizador (Guix, OpenJDK 21.0.2, 16 núcleos), em 2026-12-01, tudo pas
 
 O C0 está completo com o Kawa, que fica como fundação da sala de guerra.
 
+## Trabalho visível — mineiros (WORK.md)
+
+### D-38 Mineiros que se veem, sem mexer no terreno, com carga que se pode roubar
+
+(a) O F8 pede papéis visíveis: a estratégia decide *o quê*, os mobs fazem-no à vista, o progresso fica no pack e
+interromper tem consequências. Havia quatro tensões:
+1. **Os construtores já existiam.** O D-15 dizia que os construtores animados "não foram feitos", e isso estava errado:
+   desde a beta.2 (upstream #32) uma equipa do pack anda até cada sítio e põe o bloco; matá-la para a obra e o progresso
+   fica gravado (`Pack.Works`, AC-24). O D-15 fica como estava, corrigido por esta entrada. O que faltava eram os
+   mineiros.
+2. **"Não tocar" em `game/camp/*`** (tabela "Onde modificar" do blueprint) contra trabalho visível que lá vive.
+3. **Escavar a sério ou só animar**, e **o que acontece quando o jogador interfere**: decisões de jogo, perguntadas ao
+   utilizador. Escolheu **só animação** e **roubar a carga**.
+4. **Ligar a extração visível à economia abstrata sem a duplicar**, com o mesmo resultado para um pack que ninguém vê.
+
+(b) O que escolhi:
+- Os mineiros vivem num ficheiro novo, `game/Miners.java`. De `game/camp/*` só uso o que já era público (`Sight`,
+  `seenByPlayer`, `safeToStand`, `outfitCrew`); não alterei nenhuma linha lá.
+- **A face.** No motor, a pedra, o minério e o minério raro que o terreno dá numa noite vão para `Pack.face` e não
+  diretamente para as reservas. Os mineiros levam-nos para casa às cargas (`Feud.dig`, `delivered`); o que ninguém
+  levou entra nas reservas no início da noite seguinte. Morrer perde a carga (`loadLost`, e o jogo deixa-a cair: 8
+  pedregulhos por unidade de pedra, 2 ferros brutos por unidade de minério, 1 diamante por unidade de minério raro);
+  sair sem morrer devolve-a à face (`loadBack`). Os mineiros escavam o que falta mais ao pack (`digFor`) e a mente do
+  pack diz o quê e porquê.
+- **Animação só.** Rachas que crescem no bloco, o braço a bater e o som do bloco; nenhum bloco é tirado nem trocado. A
+  face tem de ser pedra ou minério natural com um lado livre onde um mob caiba; sem minério à mão, escavam pedra também
+  para o minério (um veio por trás da rocha).
+- **Qualquer morte deixa cair a carga**, não só a morte por um jogador: é a regra mais simples de ver, e uma carga
+  perdida para um creeper também é uma perda real.
+- **Nenhum mineiro sobrevive a um reinício.** Ao gravar, as cargas somam-se à face; o mob gravado no chunk é descartado
+  ao carregar (é um grunt que o `Live` já não conhece, a regra que já existia). O pack volta a mandar mineiros.
+- **Procura de faces:** um anel de colunas entre 8 e 40 blocos de casa, da mais perto para a mais longe, no máximo 8
+  colunas por tick para todos os packs juntos, 2 de cada vez por pack, à vez; cada coluna lê 16 blocos a partir da
+  superfície, só em chunks carregados.
+
+(c) Porquê: as contas ficam no motor puro (INV-2), testadas sem Minecraft (AC-27, AC-28). Os campos novos são
+opcionais e um mundo antigo carrega com a face vazia (INV-8). Com a estratégia desligada não há face nem mineiros
+(INV-3). Para um pack que ninguém vê, a economia é a mesma com uma noite de atraso na pedra e no minério. Corri os
+testes existentes depois da mudança, sem alterar nenhum, e todos passaram (AC-05, AC-22, o laboratório e a equivalência
+com o motor antigo incluídos). A mudança em `feud/` é a funcionalidade pedida, não a correção de um erro; a regra "não
+mexer no motor salvo erro" era da tarefa da ponte.
+
+(d) Alternativas rejeitadas:
+- Dar rendimento extra aos packs que estão a ser vistos: enriquecia os packs perto do jogador e mudava o equilíbrio.
+- Mineiros como teatro, sem consequências: contraria o F8 ("interromper tem consequências reais").
+- Tirar a carga das reservas quando o mineiro sai: seria fingir que ele a escavou.
+- Gravar os mineiros e as cargas por mob: mais estado frágil, e os construtores também são recontratados.
+- Escavar a sério: o utilizador preferiu não mudar o terreno.
+
+O A15 fica resolvido em parte: o jogador pode roubar minério aos mineiros. Intercetar caravanas continua por fazer.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -520,6 +571,6 @@ O C0 está completo com o Kawa, que fica como fundação da sala de guerra.
 | A12 | Resolvido | O custo de guerra (`raidCost`) mantém-se |
 | A13 | Resolvido | Economia abstrata substituída por recursos tipados (D-5) |
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
-| A15 | Em aberto | Intercetar caravanas: não feito |
+| A15 | Em parte | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: não feito |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
 | A17 | Resolvido | O Clojure (EPL-1.0) foi trocado pelo Kawa (MIT), compatível com LGPL/GPL (D-35) |

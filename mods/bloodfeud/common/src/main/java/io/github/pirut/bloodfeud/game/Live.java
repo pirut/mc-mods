@@ -159,6 +159,8 @@ public final class Live {
     final Map<UUID, Long> lastCrit = new HashMap<>();
     /** Reads the ground round pack homes for the strategic layer, off the server thread. */
     private final BiomeTerrain terrain = new BiomeTerrain(this::level);
+    /** The packs' miners (WORK.md). */
+    final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
     private io.github.pirut.bloodfeud.feud.strategy.StrategyRunner strategyJob;
     /** Longest the server waits for off-thread decisions when a new night starts before deciding them itself. */
@@ -251,6 +253,21 @@ public final class Live {
         return mob;
     }
 
+    /** A grunt hired to mine: hired as a builder is (no loot, no experience, no burning), near the site. */
+    Mob hireMiner(ServerLevel level, Pack pack, BlockPos near) {
+        return hireBuilder(level, pack, near, Miners.NEAR);
+    }
+
+    /** A grunt that left the world for good: if it ever loads again, it is dropped. */
+    void forgetGrunt(UUID id) {
+        grunts.remove(id);
+        gruntLevel.remove(id);
+    }
+
+    void changed() {
+        data.changed();
+    }
+
     public static Live get(MinecraftServer server) {
         if (instance == null || instance.server != server) instance = new Live(server);
         return instance;
@@ -264,6 +281,7 @@ public final class Live {
     public static void stopped() {
         if (instance != null) {
             for (Active a : instance.active.values()) a.bar.removeAllPlayers();
+            instance.miners.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
@@ -424,6 +442,7 @@ public final class Live {
             bruteDied(mob, b, source);
             return;
         }
+        miners.died(mob); // drops what it carried
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -619,6 +638,7 @@ public final class Live {
         if (army != null) army.tick(gt);
         if (strategyJob != null) settleStrategy(false);
         campBuilder.tick(server, data, gt);
+        miners.tick(server, gt);
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
         long nightIndex = Math.floorDiv(now() - 13000, Feud.DAY);
