@@ -160,10 +160,11 @@ public final class CubeCodec {
             if (name == null) return true;
             var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(name);
             if (block.isEmpty()) return true;
+            if (entry.contains("Properties") && !entry.contains("Properties", Tag.TAG_COMPOUND)) return true;
             CompoundTag properties = entry.getCompound("Properties");
             for (String key : properties.getAllKeys()) {
                 var property = block.get().getStateDefinition().getProperty(key);
-                if (property == null || property.getValue(properties.getString(key)).isEmpty()) return true;
+                if (!properties.contains(key, Tag.TAG_STRING) || property == null || property.getValue(properties.getString(key)).isEmpty()) return true;
             }
         }
         for (Tag value : biomeTag.getList("palette", Tag.TAG_STRING)) {
