@@ -9,8 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.util.function.Function;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,10 +43,8 @@ import net.minecraft.nbt.NbtIo;
  * a cube in a region with no file costs nothing, and regions read a while ago are let go once
  * saved, so memory stays flat however far players travel.
  *
- * <p>A region file that can't be decoded is set aside as {@code <name>.corrupt-<time>} and its area
- * generated again, so new edits there save normally. One that can't be read at all (permissions, a
- * failing disk) is left exactly as it is and never written for the rest of the session, so fixing it
- * and restarting brings its contents back.
+ * <p>An unreadable region stays in place. A failed cube decoder protects just that key, allowing
+ * the original compound to accompany healthy neighbours in subsequent region snapshots.
  *
  * <p>Closing and {@link #flush} give up only on work that has <em>stalled</em>: a region whose read or write has
  * not completed for the stall timeout (30 s). Healthy regions are written by a few threads at once and may take
@@ -62,10 +59,19 @@ import net.minecraft.nbt.NbtIo;
  * interrupts until they are done, then hand the interrupt back.
  */
 public final class CubeStorage {
-    /** A region file that could not be read: set aside as {@code keptAs}, or left alone and not saved to when that is null. */
-    public record Problem(Path file, @Nullable Path keptAs) {}
+    public record Problem(Path file, @Nullable Long cube) {}
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    private final Set<Long> failedKeys = ConcurrentHashMap.newKeySet();
+
+    public boolean protectedSave(long key) {
+        Region region = regions.get(regionKey(key));
+        return failedKeys.contains(key) || region != null && region.blocked;
+    }
+
+    String diagnostic(long key) {
+        return "Cannot load saved cube " + CubeKey.toString(key) + " in " + fileOf(regionKey(key))
+                + ". Stop the server and restore the required mods or recover the region from backup before restarting.";
+    }
 
     private static final int REGION_SHIFT = 3;
     /** How long a saved region stays in memory after it was last used. */
@@ -145,11 +151,12 @@ public final class CubeStorage {
     }
 
     private static Map<Long, CompoundTag> parse(byte[] bytes) throws IOException {
-        CompoundTag all = NbtIo.readCompressed(new ByteArrayInputStream(bytes), NbtAccounter.unlimitedHeap()).getCompound("cubes");
+        CompoundTag root = NbtIo.readCompressed(new ByteArrayInputStream(bytes), NbtAccounter.unlimitedHeap());
+        if (!(root.get("cubes") instanceof CompoundTag all)) throw new IOException("Invalid cubes container");
         Map<Long, CompoundTag> cubes = new HashMap<>();
         for (String name : all.getAllKeys()) {
-            try { cubes.put(Long.parseLong(name), all.getCompound(name)); }
-            catch (NumberFormatException ignored) {}
+            if (!(all.get(name) instanceof CompoundTag cube)) throw new IOException("Invalid cube " + name);
+            cubes.put(Long.parseLong(name), cube);
         }
         return cubes;
     }
@@ -168,9 +175,14 @@ public final class CubeStorage {
 
     /** Any thread. */
     @Nullable public CompoundTag read(long cubeKey) throws IOException {
+        return read(cubeKey, Function.identity());
+    }
+
+    /** Null means absent. Failed reads throw and fence writes before releasing the region lock. */
+    <T> T read(long cubeKey, Function<CompoundTag, T> decoder) throws IOException {
         listRegions();
         if (!known.contains(regionKey(cubeKey))) return null;
-        return region(cubeKey).get(cubeKey);
+        return region(cubeKey).get(cubeKey, decoder);
     }
 
     /** Owner thread: replaces the stored form of one cube; written by the next {@link #flush}. */
@@ -214,7 +226,7 @@ public final class CubeStorage {
         if (listed) return;
         synchronized (this) {
             if (listed) return;
-            if (Files.isDirectory(directory)) {
+            if (!Files.notExists(directory)) {
                 try (Stream<Path> files = Files.list(directory)) {
                     files.forEach(file -> {
                         String[] parts = file.getFileName().toString().split("\\.");
@@ -455,7 +467,7 @@ public final class CubeStorage {
             catch (NoSuchFileException absent) { loaded = true; return cubes; }
             catch (IOException failure) { block(failure); loaded = true; return cubes; }
             try { cubes = parse(bytes); }
-            catch (IOException | RuntimeException failure) { setAside(failure); }
+            catch (IOException | RuntimeException failure) { block(failure); }
             loaded = true;
             return cubes;
         }
@@ -467,6 +479,10 @@ public final class CubeStorage {
             for (var entry : early.entrySet()) {
                 long key = entry.getKey();
                 CompoundTag tag = entry.getValue();
+                if (blocked || failedKeys.contains(key)) {
+                    early.remove(key, tag);
+                    continue;
+                }
                 all.put(key, tag);
                 pending.add(key);
                 dirty = true;
@@ -474,32 +490,6 @@ public final class CubeStorage {
                 early.remove(key, tag);
             }
             return all;
-        }
-
-        /** Keeps the damaged file under a new name and starts the region empty, so its area generates again and saves normally. */
-        private void setAside(Exception failure) {
-            String stamp = LocalDateTime.now().format(STAMP);
-            Path kept = file.resolveSibling(file.getFileName() + ".corrupt-" + stamp);
-            for (int n = 2; Files.exists(kept); n++) kept = file.resolveSibling(file.getFileName() + ".corrupt-" + stamp + "-" + n);
-            // The commit step: only the closed check and the move, so close() can always wait for it.
-            gate.readLock().lock();
-            try {
-                // A reader left behind by a closed storage must not move a file in a world opened since.
-                if (closed) return;
-                try {
-                    inCommit.accept(file);
-                    Files.move(file, kept);
-                }
-                catch (IOException moveFailure) {
-                    failure.addSuppressed(moveFailure);
-                    block(failure);
-                    return;
-                }
-            } finally {
-                gate.readLock().unlock();
-            }
-            Cubic.LOGGER.error("Region file {} is damaged; kept it as {} and generating its area again", file, kept, failure);
-            problems.accept(new Problem(file, kept));
         }
 
         private void block(Exception failure) {
@@ -515,9 +505,20 @@ public final class CubeStorage {
             finally { lock.unlock(); }
         }
 
-        CompoundTag get(long key) {
+        <T> T get(long key, Function<CompoundTag, T> decoder) throws IOException {
             lock.lock();
-            try { return open().get(key); }
+            try {
+                CompoundTag raw = open().get(key);
+                if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
+                if (raw == null) return null;
+                try {
+                    return decoder.apply(raw);
+                } catch (RuntimeException failure) {
+                    failedKeys.add(key);
+                    problems.accept(new Problem(file, key));
+                    throw new IOException(diagnostic(key), failure);
+                }
+            }
             finally { lock.unlock(); }
         }
 
@@ -538,7 +539,8 @@ public final class CubeStorage {
          * Owner thread. A region already read, and free, takes the edit now. One not read yet, or in use, keeps it
          * until its next user: the owner thread never reads a file or waits on one being read.
          */
-        void put(long key, CompoundTag tag) {
+        void put(long key, CompoundTag tag) throws IOException {
+            if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
                 try { open(); }

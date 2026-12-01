@@ -313,25 +313,16 @@ class CubeStorageShutdownTest {
         assertEquals(99, revisionIn(world.resolve(REGION), UNCHANGED));
     }
 
-    @Test void closeDoesNotReturnWhileACorruptFileIsBeingSetAside(@TempDir Path directory) throws Exception {
-        Path world = Files.createDirectory(directory.resolve("world"));
-        Files.write(world.resolve(REGION), new byte[] {1, 2, 3});
-        CountDownLatch inside = new CountDownLatch(1), letGo = new CountDownLatch(1);
-        CubeStorage old = new CubeStorage(world, millis(300), KEEP, file -> {}, file -> { inside.countDown(); awaitUninterruptibly(letGo); });
-        try (var pool = Executors.newFixedThreadPool(2)) {
-            Future<?> reading = pool.submit(() -> { old.read(EDITED); return null; });
-            assertTrue(inside.await(5, TimeUnit.SECONDS), "the reader reached the move of the damaged file");
-            Future<?> closing = pool.submit(() -> { old.close(); return null; });
-            try {
-                assertThrows(TimeoutException.class, () -> closing.get(2500, TimeUnit.MILLISECONDS), "close returned with a move still to come");
-            } finally {
-                letGo.countDown();
-            }
-            closing.get(10, TimeUnit.SECONDS);
-            reading.get(10, TimeUnit.SECONDS);
+    @Test void corruptRegionStaysInPlaceAcrossCloseAndRestart(@TempDir Path world) throws Exception {
+        byte[] damaged = {1, 2, 3};
+        Files.write(world.resolve(REGION), damaged);
+        for (int pass = 0; pass < 2; pass++) {
+            CubeStorage storage = new CubeStorage(world);
+            assertThrows(java.io.IOException.class, () -> storage.read(EDITED));
+            assertThrows(java.io.IOException.class, () -> storage.put(EDITED, new net.minecraft.nbt.CompoundTag()));
+            storage.close();
+            assertArrayEquals(damaged, Files.readAllBytes(world.resolve(REGION)));
         }
-        assertEquals(1, files(world, ".corrupt").size(), "the damaged file was set aside by the move close waited for");
-        assertFalse(Files.exists(world.resolve(REGION)));
     }
 
     // ---- Blocker 2: an interrupt cannot cut a final save or a flush short ----

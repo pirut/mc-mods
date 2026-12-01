@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -34,51 +35,46 @@ class CubeStorageTest {
         try (Stream<Path> files = Files.list(directory)) { return files.map(file -> file.getFileName().toString()).sorted().toList(); }
     }
 
-    @Test void setsADamagedRegionAsideAndSavesNewEditsThere(@TempDir Path directory) throws Exception {
-        CubeStorage first = new CubeStorage(directory);
-        first.put(CUBE, marked(1));
-        first.put(OTHER, marked(2));
-        first.close();
-        List<String> regions = names(directory);
-        assertEquals(2, regions.size(), "regions " + regions);
-        for (String name : regions) Files.write(directory.resolve(name), new byte[]{1, 2, 3, 4, 5, 6, 7, 8});
-        byte[] damaged = Files.readAllBytes(directory.resolve(regions.get(0)));
-
-        CubeStorage reopened = new CubeStorage(directory);
-        List<CubeStorage.Problem> problems = new ArrayList<>();
-        reopened.onProblem(problems::add);
-        assertNull(reopened.read(CUBE), "a damaged region reads as empty, so its area generates again");
-        assertNull(reopened.read(OTHER));
-        assertNull(reopened.read(CUBE), "reported once");
-        assertEquals(2, problems.size(), "problems " + problems);
-        for (CubeStorage.Problem problem : problems) {
-            assertNotNull(problem.keptAs());
-            assertTrue(problem.keptAs().getFileName().toString().startsWith(problem.file().getFileName() + ".corrupt-"));
-        }
-        // Both damaged files survive, untouched, under their new names.
-        assertEquals(4 - 2, names(directory).stream().filter(name -> name.contains(".corrupt-")).count());
-        assertArrayEquals(damaged, Files.readAllBytes(problems.stream().filter(p -> p.file().getFileName().toString().equals(regions.get(0)))
-                .findFirst().orElseThrow().keptAs()));
-
-        reopened.put(CUBE, marked(3));
-        reopened.close();
-        CubeStorage again = new CubeStorage(directory);
-        again.onProblem(problem -> fail("no problem expected after the new edit saved: " + problem));
-        assertEquals(3, again.read(CUBE).getInt("mark"), "an edit after setting aside saves normally");
-        assertEquals(4 - 2, names(directory).stream().filter(name -> name.contains(".corrupt-")).count());
-    }
-
-    @Test void keepsTwoCopiesOfOneFileDamagedTwiceInAMinute(@TempDir Path directory) throws Exception {
-        for (int round = 0; round < 2; round++) {
+    @Test void undecodablePaletteSurvivesConcurrentPutFlushAndRestart(@TempDir Path directory) throws Exception {
+        SkylightPolicyTest.registries();
+        CubeCodec codec = new CubeCodec(SkylightPolicyTest.biomes);
+        CompoundTag original = marked(17);
+        original.putString("blocks", "not a palette");
+        CubeStorage seed = new CubeStorage(directory);
+        seed.put(CUBE, original);
+        seed.close();
+        Path file = directory.resolve(names(directory).getFirst());
+        byte[] bytes = Files.readAllBytes(file);
+        long neighbour = CubeKey.pack(2, 10, -4);
+        for (boolean shared : List.of(false, true)) {
             CubeStorage storage = new CubeStorage(directory);
-            storage.onProblem(problem -> {});
-            storage.read(CUBE);
-            storage.put(CUBE, marked(round));
+            assertEquals(original, storage.read(CUBE));
+            try (var executor = java.util.concurrent.Executors.newSingleThreadExecutor()) {
+                var started = new java.util.concurrent.CountDownLatch(1);
+                var queued = new java.util.concurrent.CountDownLatch(1);
+                var load = executor.submit(() -> assertThrows(IOException.class, () -> storage.read(CUBE, raw -> {
+                    started.countDown();
+                    try { assertTrue(queued.await(5, java.util.concurrent.TimeUnit.SECONDS)); }
+                    catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
+                    return codec.read(raw);
+                })));
+                assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                try {
+                    storage.put(CUBE, marked(99));
+                    if (shared) storage.put(neighbour, marked(2));
+                    storage.flushLater();
+                } finally { queued.countDown(); }
+                load.get();
+            }
+            assertFalse(ServerCubeWorld.absent(storage, CUBE));
+            assertThrows(IOException.class, () -> storage.put(CUBE, marked(3)));
             storage.close();
-            for (String name : names(directory)) if (!name.contains(".corrupt-")) Files.write(directory.resolve(name), new byte[]{9, 9, 9});
+            if (!shared) assertArrayEquals(bytes, Files.readAllBytes(file));
         }
-        new CubeStorage(directory).read(CUBE);
-        assertEquals(2, names(directory).stream().filter(name -> name.contains(".corrupt-")).count(), "files " + names(directory));
+        CubeStorage reopened = new CubeStorage(directory);
+        assertEquals(original, reopened.read(CUBE));
+        assertEquals(marked(2), reopened.read(neighbour));
+        reopened.close();
     }
 
     @Test void leavesAnUnreadableRegionAloneUntilRestart(@TempDir Path directory) throws Exception {
@@ -95,10 +91,10 @@ class CubeStorageTest {
         CubeStorage blocked = new CubeStorage(directory);
         List<CubeStorage.Problem> problems = new ArrayList<>();
         blocked.onProblem(problems::add);
-        assertNull(blocked.read(CUBE));
+        assertThrows(IOException.class, () -> blocked.read(CUBE));
         assertEquals(1, problems.size());
-        assertNull(problems.get(0).keptAs(), "an unreadable file is not renamed");
-        blocked.put(CUBE, marked(2));
+        assertNull(problems.get(0).cube(), "an unreadable file is not renamed");
+        assertThrows(IOException.class, () -> blocked.put(CUBE, marked(2)));
         // Fixed while the game runs: still never written over.
         Files.delete(region);
         Files.move(aside, region);
