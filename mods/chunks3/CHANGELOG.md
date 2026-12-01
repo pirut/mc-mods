@@ -11,6 +11,12 @@
 
 ## Unreleased
 
+- **Older Earth Platform engine flags and settings still work.** `-Dearthplatform.*` engine flags are read as their
+  `-Dchunks3.*` twins (`LegacyFlags`, `legacy-flags.csv`); a flag given both ways uses the `chunks3.*` one. An unknown old
+  flag is warned about once, in the log and to operators. A mod can offer its older settings once with a
+  `ConfigImporter` service (`ConfigImport`): values already in the settings files stay. `Chunks3Config.startup` reads
+  the settings first thing on both loaders, and the settings files are now written atomically.
+
 - **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
   chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
   per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows

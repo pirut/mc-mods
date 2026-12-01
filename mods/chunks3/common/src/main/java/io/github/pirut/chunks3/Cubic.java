@@ -32,6 +32,9 @@ import org.slf4j.Logger;
  */
 public final class Cubic {
     /** The namespace of the engine's network messages and the mod id its event subscribers register under. */
+    // First in the class: the old -Dearthplatform.* engine flags set their twins before any static below reads one.
+    static { io.github.pirut.chunks3.config.LegacyFlags.aliasOnce(); }
+
     public static final String MOD_ID = "chunks3";
     public static final Logger LOGGER = LogUtils.getLogger();
     /** Vertical cube radius kept loaded and sent around each player. */

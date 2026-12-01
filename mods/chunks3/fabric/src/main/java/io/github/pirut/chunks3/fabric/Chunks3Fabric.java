@@ -35,7 +35,10 @@ public final class Chunks3Fabric implements ModInitializer {
 
     @Override
     public void onInitialize() {
-        io.github.pirut.chunks3.config.Chunks3Config.loadServer(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir());
+        // The settings first, before any engine class reads the properties they set. This entry point runs before the
+        // client's even on a client, so the client's file is read here too, ahead of everything below.
+        io.github.pirut.chunks3.config.Chunks3Config.startup(FabricLoader.getInstance().getConfigDir(),
+                FabricLoader.getInstance().getEnvironmentType() == net.fabricmc.api.EnvType.CLIENT);
         CubePayloads.register(new FabricPayloads());
         FabricVersionCheck.register();
 

@@ -25,8 +25,9 @@ import net.fabricmc.loader.api.FabricLoader;
 public final class Chunks3FabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
-        // The settings first, before any engine class reads the properties they set.
-        Chunks3Config.load(FabricLoader.getInstance().getConfigDir());
+        // The settings first, before any engine class reads the properties they set. The main entry point has already
+        // read them (it runs first, even on a client); this does nothing then, and is what reads them if it did not.
+        Chunks3Config.startup(FabricLoader.getInstance().getConfigDir(), true);
         // The far distance and sharpness on the pause menu in cubic worlds.
         ScreenEvents.AFTER_INIT.register((client, screen, width, height) -> {
             var buttons = Screens.getButtons(screen);
