@@ -18,7 +18,7 @@ abstract class CubicTravelMixin {
         LivingEntity self = (LivingEntity) (Object) this;
         int x = self.getBlockX(), y = self.getBlockY(), z = self.getBlockZ();
         CubeWorld cubes = CubicLevel.at(self.level(), x, z);
-        if (cubes == null || Cubic.inTransit(self)) return;
+        if (cubes == null || Cubic.aboveTerrain(self)) return;
         if (cubes.cubeAtBlock(x, y, z) != null && cubes.cubeAtBlock(x, y - 2, z) != null) return;
         self.setDeltaMovement(Vec3.ZERO);
         info.cancel();

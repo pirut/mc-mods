@@ -65,7 +65,8 @@ The rest of the API:
 | `Cubic.register(key, generators)` | Makes a dimension cubic. The first one registered is the "home" that vanilla's Nether and End portals lead back to (a Cubic world's overworld when none is) |
 | `Cubic.CUBIC_TYPE`, `Cubic.adopt(...)` | Any dimension of type `chunks3:cubic` that no mod registered is cubic, made by `gen.OverworldGenerator`, for as long as its world is played. A registered dimension is never adopted or dropped, and keeps its options |
 | `CubicDimension.cloudHeight(...)` | Where shader packs' clouds float in that dimension |
-| `Cubic.addTransit(test)` | Entities passing far above the terrain (a glider on a jet stream, a fast boat) get no generated cubes loaded around them; above `Cubic.CLEAR_SKY` they still get what players built |
+| `Cubic.addTransit(test)` | Original global transit policy: accepted entities skip near-terrain streaming/HUD and movement holds, and retain nearby sky builds |
+| `Cubic.addTransit(key, streaming, highFlight)` | Dimension-scoped `LivingEntity` tests: fast boats can skip near-terrain streaming/HUD without gaining the high-flight movement-hold and sky-build-retention exceptions. Register on both physical sides; other dimensions keep their defaults |
 | `Cubic.onArrival(listener)` | Told when a player sent with `CubicEvents.arriveWhenReady` has landed |
 | `CubicLevel.of(level)` | The level's `CubeWorld` (null for vanilla levels): read and write blocks and light; on the server a `ServerCubeWorld`, with `loadAround` to make the cubes about a spot now |
 | `CubicEvents.arriveWhenReady(...)` | Moves a player to a column once its cubes are made, landing on the ground |

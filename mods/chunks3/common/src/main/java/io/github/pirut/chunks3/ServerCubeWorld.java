@@ -2092,7 +2092,7 @@ public final class ServerCubeWorld extends CubeWorld {
             int dx = x - (watcher.player.getBlockX() >> 4), dz = z - (watcher.player.getBlockZ() >> 4);
             // A glider's sky builds stay a little past where they are sent, so one is not read again on each pass.
             if (y >= SKY_CUBE && CubeOffsets.within(dx, y - (watcher.player.getBlockY() >> 4), dz, SKY_REACH + 2, SKY_REACH_V + 2)
-                    && Cubic.inTransit(watcher.player)) return true;
+                    && Cubic.aboveTerrain(watcher.player)) return true;
             if (!CubeOffsets.within(dx, y - (watcher.player.getBlockY() >> 4), dz, h, v)) continue;
             // Buried rock a surface player has walked away from goes, a little past where it would be made.
             if (watcher.deep || edited || !watcher.flying && near(dx, dz, NEAR + 2)

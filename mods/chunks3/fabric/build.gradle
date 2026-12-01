@@ -41,3 +41,6 @@ def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }
 
 sourceSets.test.java.srcDir("../common/src/saveTest/java")
+
+// Loader-neutral transit API and consumer-binding regression tests run on both loaders.
+sourceSets.test.java.srcDir("../common/src/transitTest/java")
