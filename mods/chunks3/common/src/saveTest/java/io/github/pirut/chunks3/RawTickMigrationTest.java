@@ -13,9 +13,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class RawTickMigrationTest {
     @Test void unavailableContentsSurviveTickConversionAndTwoReopens(@TempDir Path dir) throws Exception {
-        SkylightPolicyTest.registries();
-        CubeCodec codec = new CubeCodec(SkylightPolicyTest.biomes);
-        LevelChunkSection section = new LevelChunkSection(SkylightPolicyTest.biomes);
+        var biomes = SaveTestRegistries.biomes();
+        CubeCodec codec = new CubeCodec(biomes);
+        LevelChunkSection section = new LevelChunkSection(biomes);
         section.setBlockState(1, 0, 0, Blocks.CHEST.defaultBlockState());
         CompoundTag inventory = new CompoundTag();
         inventory.putString("id", "fixture:crate");
@@ -58,7 +58,7 @@ class RawTickMigrationTest {
         for (int reopen = 0; reopen < 2; reopen++) {
             CubeStorage storage = new CubeStorage(dir);
             storage.read(key, saved -> {
-                assertTrue(codec.read(saved).partial());
+                assertTrue(codec.read(key, saved).partial());
                 return reader.read(key, saved);
             }, SavedCubeTicks::patch);
             storage.retainRaw(key);
