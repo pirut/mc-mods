@@ -64,6 +64,13 @@ final class Miners {
     static final long LOST = 200;
     static final long HIRE_INTERVAL = 100;
     static final double REACH = 2.5, HOME_REACH = 4.0;
+    /**
+     * Paths asked for in a tick, all miners together: a path is worked out on the server thread (A*, as in the C0.3
+     * test), so asking for one every second for every miner, failed or not, is what the miners' work cost (D-41).
+     */
+    static final int PATHS_PER_TICK = 2;
+    /** A walk that finds no path this many times gives up its goal (a face: another one; home: delivers anyway). */
+    static final int MAX_FAILED_PATHS = 3;
     /** How close a player may come before a miner drops its pick and fights. */
     static final double CALM_RANGE = 8.0;
 
@@ -79,6 +86,9 @@ final class Miners {
         Resource digs;
         BlockPos face, stand;
         long since, lastSeen;
+        /** When it last asked for a path, and how many of its asks for this walk found none. */
+        long lastPath = Long.MIN_VALUE / 2;
+        int failedPaths;
         boolean cracked;
 
         Miner(UUID id, UUID pack, long now) {
@@ -111,6 +121,7 @@ final class Miners {
     long scanNanos, scanMaxNanos, secondNanos, secondMaxNanos, workNanos, workMaxNanos, ticks;
     /** Test bridge only: off sends every miner back in and sends none out. */
     private boolean enabled = true;
+    private int pathsThisTick;
     private int scanTurn;
 
     Miners(Live live) {
@@ -178,6 +189,7 @@ final class Miners {
             return;
         }
         ticks++;
+        pathsThisTick = 0;
         long t0 = System.nanoTime();
         if (gt % 20 == 3) second(server, f, gt);
         long t1 = System.nanoTime();
@@ -244,7 +256,8 @@ final class Miners {
                 m.stand = at[1];
                 m.state = State.GOING;
                 m.since = gt;
-                mob.getNavigation().moveTo(m.stand.getX() + 0.5, m.stand.getY(), m.stand.getZ() + 0.5, 1.0);
+                m.failedPaths = 0;
+                walk(mob, m, m.stand, gt);
             }
             case GOING -> {
                 if (!is(level.getBlockState(m.face), kindOf(level, m.face))) return seekAgain(site, m, gt);
@@ -255,8 +268,11 @@ final class Miners {
                 } else if (gt - m.since > WALK_TIMEOUT) {
                     forget(site, m.face);
                     return seekAgain(site, m, gt);
-                } else if (gt % 20 == 0 && mob.getNavigation().isDone()) {
-                    mob.getNavigation().moveTo(m.stand.getX() + 0.5, m.stand.getY(), m.stand.getZ() + 0.5, 1.0);
+                } else if (m.failedPaths >= MAX_FAILED_PATHS) { // no way there from here
+                    forget(site, m.face);
+                    return seekAgain(site, m, gt);
+                } else if (gt - m.lastPath >= 20 && mob.getNavigation().isDone()) {
+                    walk(mob, m, m.stand, gt);
                 }
             }
             case DIGGING -> {
@@ -270,7 +286,8 @@ final class Miners {
                     uncrack(level, m, mob); // wandered off (its own goals): walk back to the face
                     m.state = State.GOING;
                     m.since = gt;
-                    mob.getNavigation().moveTo(m.stand.getX() + 0.5, m.stand.getY(), m.stand.getZ() + 0.5, 1.0);
+                    m.failedPaths = 0;
+                    walk(mob, m, m.stand, gt);
                     return true;
                 }
                 mob.getNavigation().stop();
@@ -294,15 +311,16 @@ final class Miners {
             case HOME -> {
                 BlockPos home = site.origin;
                 double dx = mob.getX() - (home.getX() + 0.5), dz = mob.getZ() - (home.getZ() + 0.5);
-                if (dx * dx + dz * dz <= HOME_REACH * HOME_REACH || gt - m.since > HOME_TIMEOUT) {
+                if (dx * dx + dz * dz <= HOME_REACH * HOME_REACH || gt - m.since > HOME_TIMEOUT
+                        || m.failedPaths >= MAX_FAILED_PATHS) { // home, or no way home: it gets there all the same
                     if (f.delivered(p, m.id) > 0) {
                         delivered++;
                         live.changed();
                     }
                     m.state = State.SEEK;
                     m.since = gt;
-                } else if (gt % 20 == 0 && mob.getNavigation().isDone()) {
-                    mob.getNavigation().moveTo(home.getX() + 0.5, home.getY(), home.getZ() + 0.5, 1.0);
+                } else if (gt - m.lastPath >= 20 && mob.getNavigation().isDone()) {
+                    walk(mob, m, home, gt);
                 }
             }
         }
@@ -315,9 +333,18 @@ final class Miners {
         return Kind.STONE;
     }
 
+    /** Asks for a path to {@code to}, if this tick's paths aren't spent; a miner whose turn didn't come asks next tick. */
+    private void walk(Mob mob, Miner m, BlockPos to, long gt) {
+        if (pathsThisTick >= PATHS_PER_TICK) return;
+        pathsThisTick++;
+        m.lastPath = gt;
+        if (!mob.getNavigation().moveTo(to.getX() + 0.5, to.getY(), to.getZ() + 0.5, 1.0)) m.failedPaths++;
+    }
+
     private static boolean goHome(Miner m, long gt) {
         m.state = State.HOME;
         m.since = gt;
+        m.failedPaths = 0;
         m.face = null;
         return true;
     }
@@ -366,6 +393,16 @@ final class Miners {
             }
         }
         return best;
+    }
+
+    /** Whether a block has a side with nothing solid in it, where a mob could stand: a cheap test before {@link #standFor}. */
+    static boolean open(ServerLevel level, BlockPos face) {
+        for (Direction d : Direction.Plane.HORIZONTAL) {
+            BlockPos side = face.relative(d);
+            if (!level.hasChunk(side.getX() >> 4, side.getZ() >> 4)) continue;
+            if (level.getBlockState(side).getCollisionShape(level, side).isEmpty()) return true;
+        }
+        return false;
     }
 
     /** Where a mob can stand to dig at {@code face}: beside it, with the face at its feet or its head. */
@@ -528,8 +565,9 @@ final class Miners {
                 if (!is(s, k)) continue;
                 List<BlockPos> faces = site.faces.computeIfAbsent(k, kk -> new ArrayList<>());
                 if (faces.size() >= FACES || faces.contains(at)) break;
-                // a zombie's box: the miners are grunts of every family, near enough in size
-                if (standFor(level, at, 0.6f, 1.95f) != null) faces.add(at.immutable());
+                // a few reads first: rock with nothing open beside it (most of it, under ground) is no face, and
+                // standFor reads dozens of blocks (D-41); then a zombie's box: the miners are grunts of every family
+                if (open(level, at) && standFor(level, at, 0.6f, 1.95f) != null) faces.add(at.immutable());
                 break;
             }
         }
