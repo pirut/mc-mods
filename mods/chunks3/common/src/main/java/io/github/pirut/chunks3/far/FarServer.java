@@ -347,10 +347,14 @@ public final class FarServer {
     }
 
     public FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes, boolean realZoom) {
-        this(generator, storage, codec, biomes, openStore(storage.directory().resolveSibling("far"), generator, biomes));
+        this(generator, storage, codec, biomes, openStore(storage.directory().resolveSibling("far"), generator, biomes), realZoom);
     }
 
     FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes, @Nullable FarStore store) {
+        this(generator, storage, codec, biomes, store, true);
+    }
+
+    private FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes, @Nullable FarStore store, boolean realZoom) {
         this.generator = generator;
         this.storage = storage;
         this.codec = codec;
