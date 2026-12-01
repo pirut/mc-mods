@@ -16,3 +16,9 @@ marker through the aperture and walks out and back.
 
 Each scenario artifact includes screenshots, the Axis-left/vanilla-right composites under
 `screenshots/compare`, logs, and `playtest-report.json`. A failed or unresolved selected check fails the job.
+
+The dedicated `end-fog` station on each loader uses seed 20261130. With the dragon alive, it moves the camera at
+X 122, Z 112 from Y 660 to 690, saving one image per block and a contact sheet. It measures the terrain fog end
+on every rendered frame, including between screenshots. The allowed step is 5% of the clear-to-boss range plus
+0.01 block for float rounding (maximum smoothstep slope 1.5, maximum progress 1/30 per frame). Both endpoints
+are checked so a renderer that ignores the boss fog fails too.

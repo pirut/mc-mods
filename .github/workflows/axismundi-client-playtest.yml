@@ -26,7 +26,7 @@ jobs:
       fail-fast: false
       matrix:
         loader: [fabric, neoforge]
-        variant: [gameplay, visuals, sodium-iris, shader, shader-bands, far, far-iris]
+        variant: ${{ fromJSON(inputs.sections == 'end-fog' && '["end-fog"]' || '["gameplay","visuals","sodium-iris","shader","shader-bands","far","far-iris","end-fog"]') }}
     env:
       AXIS_PLAYTEST_LOADER: ${{ matrix.loader }}
       AXIS_PLAYTEST_VARIANT: ${{ startsWith(matrix.variant, 'shader') && 'shader' || (matrix.variant == 'far-iris' && 'sodium-iris' || matrix.variant) }}
@@ -94,6 +94,7 @@ jobs:
           STATIONS: ${{ matrix.variant }}
         run: |
           case "$STATIONS" in
+            end-fog) sections=end-fog ;;
             gameplay) sections=world-spawn,nether-portal,stacked-portals,portal-boundary,fortress,rules,end-portal,end,overworld-crystal,reload,kill,gateway,respawn-dragon,exit-portal ;;
             visuals) sections=overworld-sky,dig-crossing,descent,vent,flight,elytra,seabed,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
             shader) sections=shader,reference-axis,reference-vanilla ;;
@@ -104,6 +105,11 @@ jobs:
           esac
           export AXIS_PLAYTEST_SECTIONS="${SELECTED:-$sections}"
           python3 mods/axismundi/neoforge/src/playtest/supervisor.py "$RUNNER_TEMP/axis-playtest"
+      - name: Assemble End fog sweep
+        if: always() && matrix.variant == 'end-fog'
+        run: |
+          cd "$RUNNER_TEMP/axis-playtest/screenshots/end-fog"
+          montage -font DejaVu-Sans -pointsize 14 -label '%t' y*.png -tile 6x -geometry 224x126+2+2 -background '#202028' -fill white sweep.jpg
       - name: Upload screenshots, report and logs
         if: always()
         uses: actions/upload-artifact@v4
@@ -114,6 +120,7 @@ jobs:
           if-no-files-found: warn
 
   immersive-portals:
+    if: inputs.sections != 'end-fog'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:

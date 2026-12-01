@@ -32,6 +32,8 @@ public final class PlaytestMod {
     final long[] frameEnds = new long[FRAME_RING];
     /** Fog colour (rgba), start and end, and camera Y as set for the sky and for the terrain in the last frame drawn. */
     volatile float[] skyFog, terrainFog;
+    /** Render-thread-only samples while the End approach station is active. */
+    List<float[]> fogSweep;
     /** Fog shape active during terrain rendering in the last frame drawn (e.g. SPHERE or CYLINDER). */
     volatile String terrainFogShape;
     /** System and chat messages received, as {timeMillis, translationKey or "", text}. */
@@ -157,6 +159,7 @@ public final class PlaytestMod {
         float[] sample = {c[0], c[1], c[2], c[3], RenderSystem.getShaderFogStart(), RenderSystem.getShaderFogEnd(), (float) cameraY};
         if (sky) skyFog = sample;
         else {
+            if (fogSweep != null) fogSweep.add(sample);
             terrainFog = sample;
             terrainFogShape = RenderSystem.getShaderFogShape().name();
         }
