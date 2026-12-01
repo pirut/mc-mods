@@ -11,6 +11,12 @@
 
 ## Unreleased
 
+- **More shader packs work.** Complementary Reimagined and Unbound r5.10 load (Iris 1.8's 16 render targets raised to 32,
+  from Earth Platform #337). Far terrain near by under a Distant Horizons pack, and far terrain after a pack's Voxy code
+  fails to build, use the pack's own terrain program instead of plain colours, which packs read as purple or green
+  terrain (Earth Platform #348, #308). Hidden-range culling after the depth pre-pass sizes its depth pyramid itself:
+  Mesa answered textureSize wrongly for small levels, and BSL and Complementary showed sky-coloured holes in far hills.
+  The Photon adapter (Macs, software GL) handles Photon 1.4 and 1.2a.
 - **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
   chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
   per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows
