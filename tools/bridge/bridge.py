@@ -840,6 +840,9 @@ def scenario_mine(args):
             a = 2 * math.pi * i / args.packs
             r = 400 + 150 * (i % 3)
             x, z = sx + int(math.cos(a) * r), sz + int(math.sin(a) * r)
+            # a camp asked for by command (like /bloodfeud camp) builds on ground a player keeps loaded; with nobody
+            # on the server the scenario keeps it loaded, which the miners need anyway
+            cmd(f"forceload add {x - 48} {z - 48} {x + 48} {z + 48}", quiet=True)
             out = cmd(f"bloodfeud bridge camp illagers {x} {z} camp", quiet=True)
             if "error=" in out or "id=" not in out:
                 log.append(f"no camp at {x},{z}: {out}")
@@ -864,7 +867,6 @@ def scenario_mine(args):
         cmd("bloodfeud bridge sight watchers", quiet=True)
         for _, x, z in sites:
             cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
-            cmd(f"forceload add {x - 48} {z - 48} {x + 48} {z + 48}", quiet=True)
         t0 = time.time()
         while time.time() - t0 < 120:
             head, rows = mine_rows()
