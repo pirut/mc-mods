@@ -1,0 +1,113 @@
+#!/usr/bin/env sh
+# Builds Blood Feud (and the Pirut Lib it needs) from the latest commit of the branch you are on, and puts the jars in
+# dist/bloodfeud/<version>-<commit>/. On Guix (or anywhere `guix` is installed) it runs itself inside
+# `guix shell -m tools/bridge/manifest.scm` (JDK 21, git); set BUILD_NO_GUIX=1 to use the JDK you have.
+#
+#   tools/build-bloodfeud                        pull, build both loaders, put the jars in dist/
+#   tools/build-bloodfeud --loader fabric        one loader only (fabric or neoforge)
+#   tools/build-bloodfeud --test                 run the unit tests first (a few minutes)
+#   tools/build-bloodfeud --no-pull              build what is checked out, without pulling
+#   tools/build-bloodfeud --loader fabric --mods ~/ATLauncher/instances/<instance>/mods
+#                                                also put the Fabric jars in that mods folder, in place of older
+#                                                bloodfeud-* and pirutlib-* jars there (nothing else is touched)
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/.." && pwd)
+
+if [ -z "${BUILD_NO_GUIX:-}" ] && [ -z "${GUIX_ENVIRONMENT:-}" ] && command -v guix >/dev/null 2>&1; then
+    exec guix shell -m "$root/tools/bridge/manifest.scm" -- sh "$0" "$@"
+fi
+
+loaders="fabric neoforge"
+pull=1
+tests=0
+mods=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --loader) shift; loaders="${1:?--loader needs fabric or neoforge}" ;;
+        --test) tests=1 ;;
+        --no-pull) pull=0 ;;
+        --mods) shift; mods="${1:?--mods needs a folder}" ;;
+        -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+    esac
+    shift
+done
+for l in $loaders; do
+    case "$l" in fabric|neoforge) ;; *) echo "unknown loader: $l (fabric or neoforge)" >&2; exit 2 ;; esac
+done
+if [ -n "$mods" ] && [ "$loaders" = "fabric neoforge" ]; then
+    echo "--mods needs --loader fabric or --loader neoforge: an instance runs one loader" >&2
+    exit 2
+fi
+if [ -n "$mods" ] && [ ! -d "$mods" ]; then
+    echo "no such folder: $mods" >&2
+    exit 2
+fi
+
+say() { printf '[build] %s\n' "$*"; }
+
+# Gradle needs a JDK (javac), not just a Java runtime: inside guix shell, the openjdk@21:jdk output.
+if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/javac" ]; then
+    if command -v javac >/dev/null 2>&1; then
+        JAVA_HOME=$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")
+        export JAVA_HOME
+    else
+        echo "no JDK found: install JDK 21 or run on Guix (guix shell -m tools/bridge/manifest.scm)" >&2
+        exit 1
+    fi
+fi
+say "JDK: $JAVA_HOME"
+
+cd "$root"
+if [ "$pull" = 1 ]; then
+    if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+        echo "you have local changes to tracked files; commit or stash them, or use --no-pull" >&2
+        exit 1
+    fi
+    branch=$(git rev-parse --abbrev-ref HEAD)
+    say "pulling $branch"
+    git pull --ff-only
+fi
+commit=$(git rev-parse --short HEAD)
+version=$(sed -n 's/^mod_version=//p' mods/bloodfeud/gradle.properties)
+libversion=$(sed -n 's/^mod_version=//p' mods/pirutlib/gradle.properties)
+say "Blood Feud $version (commit $commit), Pirut Lib $libversion"
+
+tasks=""
+for l in $loaders; do
+    tasks="$tasks :pirutlib:$l:build :bloodfeud:$l:build"
+    [ "$tests" = 1 ] || tasks="$tasks -x :pirutlib:$l:test -x :bloodfeud:$l:test"
+done
+say "./gradlew$tasks"
+# shellcheck disable=SC2086
+./gradlew --console=plain $tasks
+
+out="$root/dist/bloodfeud/$version-$commit"
+mkdir -p "$out"
+jar_of() { # the built jar of a mod for a loader (not -sources, not -dev)
+    for f in "$root/mods/$1/$2/build/libs/$1-$2-"*.jar; do
+        case "$f" in *-sources.jar|*-dev.jar) ;; *) [ -f "$f" ] && echo "$f" ;; esac
+    done | head -n 1
+}
+for l in $loaders; do
+    for m in pirutlib bloodfeud; do
+        j=$(jar_of "$m" "$l")
+        [ -n "$j" ] || { echo "no $m jar for $l was built" >&2; exit 1; }
+        cp "$j" "$out/"
+    done
+done
+(cd "$out" && sha256sum ./*.jar > SHA256SUMS)
+say "jars in $out:"
+ls -1 "$out"
+
+if [ -n "$mods" ]; then
+    l=$loaders
+    for old in "$mods"/bloodfeud-*.jar "$mods"/pirutlib-*.jar; do
+        [ -f "$old" ] && { say "removing old $(basename "$old")"; rm -f "$old"; }
+    done
+    cp "$out/bloodfeud-$l-"*.jar "$out/pirutlib-$l-"*.jar "$mods/"
+    say "installed in $mods: $(cd "$out" && ls bloodfeud-$l-*.jar pirutlib-$l-*.jar | tr '\n' ' ')"
+    say "the instance also needs Fabric API (Fabric) or NeoForge 21.1.x; restart the game to load the new jars"
+fi

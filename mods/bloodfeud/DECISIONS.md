@@ -629,3 +629,4 @@ faces, um vigia em cada um.
 | A15 | Em parte | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: não feito |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
 | A17 | Resolvido | O Clojure (EPL-1.0) foi trocado pelo Kawa (MIT), compatível com LGPL/GPL (D-35) |
+| A18 | Para depois | Ver ao vivo os packs e os seus líderes a fazer incursões (hoje só se sabe delas pelas notícias): o utilizador viu a de um rival sem ver os mobs. Fica para depois das Vendetas e da sala de guerra, que lhe dão a forma |
