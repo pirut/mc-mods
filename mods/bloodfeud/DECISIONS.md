@@ -686,6 +686,22 @@ Ficam em inglês: os registos, as palavras dos comandos (`/bloodfeud packs`), a 
 inventados dos Brutos, a mensagem do próprio Minecraft "A player is required..." na consola, e o nome de um item
 roubado antes desta versão (gravado em inglês; as falas que o referem esperam por um novo roubo).
 
+## Território orgânico (TERRITORY.md)
+
+### D-44 O território deixa de ser um círculo
+
+(a) O utilizador quer territórios com forma física e orgânica, marcados bloco a bloco no mundo, que se expandam com
+o poder do clã e sigam o terreno e os biomas, em vez do círculo à volta de casa (D-5, A4). Também quer que os
+trabalhos por bioma (quintas, pescarias) vivam dentro desse território. (b) Escolhas do utilizador: a fronteira marca-se
+com **marcos nas bordas** (postos pelos construtores); a célula de território é **um chunk** (16 × 16); quintas e
+pescarias serão **construídas com blocos reais**; a ordem é **território, depois trabalhos por bioma, depois ofícios**,
+e só então as Vendetas e a sala de guerra. O desenho e os critérios (AC-34 a AC-40) estão no TERRITORY.md.
+(c) Um território que cresce pelo custo de atravessar o terreno dá formas que seguem vales, costas e cordilheiras, e
+dá à geopolítica objetivos concretos (terra fértil, fronteiras naturais); o cálculo fica no motor puro e determinista,
+fora da thread do servidor. (d) **Mudança de contrato** quando for feito: o raio de 192 blocos do D-5 é substituído
+pelas células; o A4 muda outra vez. Alternativas rejeitadas: fronteira contínua de blocos (muitos blocos, mexe muito
+no terreno) e território só no mapa (o utilizador quer vê-lo no mundo). Ainda não há código: começa pela fase T1.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -693,7 +709,7 @@ roubado antes desta versão (gravado em inglês; as falas que o referem esperam 
 | A1 | Resolvido | Os níveis mantêm-se; os limiares atuais são mínimos, e subir exige ainda pedra, minério e excedente de comida (D-7) |
 | A2 | Resolvido | Chave `strategy` em `bloodfeud.properties`, ligada por omissão (D-11) |
 | A3 | Resolvido | `CATCH_UP_NIGHTS` = 5 continua a valer para as noites estratégicas (AC-15) |
-| A4 | Substituído | Território por raio de 192 blocos (F8) em vez de regiões de 64 × 64 (D-5) |
+| A4 | Substituído | Território por raio de 192 blocos (F8) em vez de regiões de 64 × 64 (D-5); a substituir por células de um chunk que crescem pelo terreno (D-44, TERRITORY.md) |
 | A5 | Resolvido | Divergência = pares de packs em estados diferentes entre execuções (D-6) |
 | A6 | Resolvido | Lido `Live`, `FeudData`, `Screens`, `Ledger`, `FeudCommand`; a camada liga-se por `Live.configure` e `runNight` |
 | A7 | Em aberto | O README raiz diz LGPL-3.0-only salvo indicação; a pasta do mod não tem licença própria. Não é aconselhamento jurídico |
