@@ -43,7 +43,8 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-29 | GameTest `FeudGameTests.minersDigCarryHomeAndDropWhatTheyCarry` (Fabric) | passa: nenhum bloco muda em 81 × 81 |
 | AC-30 | o mesmo GameTest e `tools/bridge` cenário `mine` | passa nos dois (D-40) |
 | AC-31 | o mesmo GameTest e o cenário `mine`, com um reinício real | passa nos dois (D-40) |
-| AC-32 | `tools/bridge` cenário `mine` | passa: p95 da parte do mod 3,97 ms com 20 packs a minerar (D-40) |
+| AC-32 | `tools/bridge` cenário `mine` | passa: p95 da parte do mod 1,37 ms com 20 packs a minerar (D-41, D-42) |
+| AC-33 | GameTest `FeudGameTests.minersGoFarWhenNothingIsNear` (Fabric) | passa: rocha só a 64 blocos (D-42) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -636,6 +637,23 @@ Quase tudo era dos mineiros; o construtor e o resto custam centésimas. Dentro d
 mineiros entregaram mais no mesmo minuto (19 cargas contra 10 a 13): menos caminhos falhados repetidos. (d) Rejeitado:
 tirar a procura de faces da thread do servidor. Lê blocos do mundo, o que fora da thread do servidor não é seguro, e
 com o teste barato já custa menos de 0,1 ms.
+
+### D-42 Mineiros que vão longe, e a vez na procura
+
+(a) O utilizador pediu que os packs sem rocha perto mandassem mineiros mais longe: no D-40 só 13 dos 20 packs tinham
+mineiros. (b) A procura passou a ter duas partes: todas as colunas de 8 a 40 blocos de casa e, depois, uma em cada 3
+(em cada sentido) de 40 a 96 blocos; uma face de minério longe só ganha a uma face de rocha perto se não houver nenhuma
+perto. Os tempos de caminhada crescem com a distância (WORK.md, AC-33). E a procura deixou de dar a mesma vez a todos:
+os packs sem face nenhuma leem primeiro, os outros ficam com o resto do orçamento (os mesmos 8 colunas por tick).
+(c) O cenário com o código de ir longe mostrou a causa verdadeira: os 7 packs sem mineiros não estavam longe de rocha,
+estavam à espera de vez. Os packs que já tinham faces continuavam a procurar minério raro (raro, e a lista quase nunca
+fica cheia), e a vez repartida por 20 dava a cada pack umas 540 colunas em todo o cenário, contra 4800 no anel de perto.
+Com a prioridade, no mesmo mundo, **os 20 packs mandaram mineiros em 15 s**, todos com faces a menos de 40 blocos; p95
+da parte do mod 1,37 ms, AC-30 e AC-31 passam outra vez. Ir longe só foi preciso no GameTest
+`minersGoFarWhenNothingIsNear` (rocha só a 64 blocos: um mineiro saiu aos 722 ticks e o minério chegou a casa aos
+2267): neste mundo real nenhum pack precisou. Fica provado num mundo plano, não ainda em terreno real.
+(d) Rejeitado: subir o orçamento de colunas por tick. A causa era a vez, não o orçamento, e o custo da procura fica
+igual (0,08 ms por tick em média).
 
 ## Ambiguidades do blueprint
 
