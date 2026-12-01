@@ -414,7 +414,9 @@ public final class FeudGameTests implements FabricGameTest {
         ServerLevel level = h.getLevel();
         MinecraftServer server = level.getServer();
         Live live = Live.get(server);
-        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-60, 0, 100);
+        // Far from the other tests' ground: a chunk is forced or not (no count), so a test that lets go of its chunks
+        // when it ends would let go of these too if they were shared, and the zombies' entities would unload.
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-400, 0, -400);
         forceAround(level, c, 16, true);
         Integer y0 = SiteFinder.findSurfaceY(level, c.getX(), c.getZ());
         if (y0 == null) {
@@ -424,36 +426,65 @@ public final class FeudGameTests implements FabricGameTest {
         int y = y0;
         BlockPos wildAt = pool(level, c.offset(-4, 0, 0), y), packAt = pool(level, c.offset(4, 0, 0), y);
         Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 1, 6);
-        Mob grunt = live.hireMiner(level, pack, packAt); // a grunt of the pack, tagged as one
-        if (!(grunt instanceof Zombie)) {
-            forceAround(level, c, 16, false);
-            h.fail("the pack's grunt is not a zombie: " + grunt);
-        }
-        grunt.moveTo(packAt.getX() + 0.5, packAt.getY(), packAt.getZ() + 0.5);
-        Zombie wild = EntityType.ZOMBIE.create(level);
-        wild.moveTo(wildAt.getX() + 0.5, wildAt.getY(), wildAt.getZ() + 0.5);
-        wild.finalizeSpawn(level, level.getCurrentDifficultyAt(wildAt), MobSpawnType.EVENT, null);
-        wild.setPersistenceRequired();
-        level.addFreshEntity(wild);
-        UUID gruntId = grunt.getUUID(), wildId = wild.getUUID();
+        // A mob put in a chunk whose entities aren't loaded yet is in no one's sight (level.getEntity finds nothing)
+        // until they are: the zombies only go in once both pools' chunks have their entities loaded.
+        Mob[] mobs = new Mob[2]; // the pack's grunt, the wild zombie
+        java.util.Set<UUID> armed = new java.util.HashSet<>();
+        long[] armedAt = {-1}, spawnedAt = {-1};
         long start = level.getGameTime();
         h.onEachTick(() -> {
             long t = level.getGameTime() - start;
-            if (t == 20) { // both at the bottom, eyes under water: 590 ticks there already, so the change starts in 10
-                for (UUID id : new UUID[]{gruntId, wildId}) {
-                    if (!(level.getEntity(id) instanceof Zombie m)) continue;
-                    CompoundTag tag = new CompoundTag();
-                    m.saveWithoutId(tag);
-                    tag.putInt("InWaterTime", 590);
-                    m.load(tag);
+            if (mobs[0] == null) {
+                if (!level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.asLong(wildAt))
+                        || !level.areEntitiesLoaded(net.minecraft.world.level.ChunkPos.asLong(packAt))) {
+                    if (t > 400) {
+                        forceAround(level, c, 16, false);
+                        h.fail("the pools' chunks never loaded their entities");
+                    }
+                    return;
                 }
+                Mob grunt = live.hireMiner(level, pack, packAt); // a grunt of the pack, tagged as one
+                if (!(grunt instanceof Zombie)) {
+                    forceAround(level, c, 16, false);
+                    h.fail("the pack's grunt is not a zombie: " + grunt);
+                }
+                grunt.moveTo(packAt.getX() + 0.5, packAt.getY(), packAt.getZ() + 0.5);
+                Zombie wild = EntityType.ZOMBIE.create(level);
+                wild.moveTo(wildAt.getX() + 0.5, wildAt.getY(), wildAt.getZ() + 0.5);
+                wild.finalizeSpawn(level, level.getCurrentDifficultyAt(wildAt), MobSpawnType.EVENT, null);
+                wild.setPersistenceRequired();
+                level.addFreshEntity(wild);
+                mobs[0] = grunt;
+                mobs[1] = wild;
+                spawnedAt[0] = t;
+                return;
             }
-            if (t < 21) return;
+            Mob grunt = mobs[0], wild = mobs[1];
+            UUID gruntId = grunt.getUUID(), wildId = wild.getUUID();
+            // once each has its eyes under water: 590 ticks there already, so the change starts in 10
+            for (UUID id : new UUID[]{gruntId, wildId}) {
+                if (armed.contains(id) || !(level.getEntity(id) instanceof Zombie m)) continue;
+                if (!m.isEyeInFluid(net.minecraft.tags.FluidTags.WATER)) continue;
+                CompoundTag tag = new CompoundTag();
+                m.saveWithoutId(tag);
+                tag.putInt("InWaterTime", 590);
+                m.load(tag);
+                armed.add(id);
+                if (armed.size() == 2) armedAt[0] = t;
+            }
+            if (armedAt[0] < 0) {
+                if (t - spawnedAt[0] > 200) {
+                    forceAround(level, c, 16, false);
+                    h.fail("the zombies never got their eyes under water: " + describe(level, wildId) + " " + why(wild)
+                            + " / " + describe(level, gruntId) + " " + why(grunt));
+                }
+                return;
+            }
             boolean wildTurned = level.getEntity(wildId) == null
                     && !level.getEntitiesOfClass(Drowned.class, new AABB(wildAt).inflate(3)).isEmpty();
-            if (t < 600 && !wildTurned) return;
+            if (t - armedAt[0] < 600 && !wildTurned) return;
             try {
-                if (!wildTurned) h.fail("the wild zombie never turned: the test doesn't bring the change about");
+                if (!wildTurned) h.fail("the wild zombie never turned: the test doesn't bring the change about; " + describe(level, wildId) + " " + why(wild));
                 if (!(level.getEntity(gruntId) instanceof Zombie z) || !z.isAlive() || z instanceof Drowned) {
                     h.fail("the pack's zombie was replaced: " + level.getEntity(gruntId));
                 }
@@ -485,5 +516,22 @@ public final class FeudGameTests implements FabricGameTest {
             }
         }
         return new BlockPos(at.getX(), surface - 3, at.getZ());
+    }
+
+    /** A zombie's state, for a failure message. */
+    private static String describe(ServerLevel level, UUID id) {
+        if (!(level.getEntity(id) instanceof Zombie z)) return id + " is gone (" + level.getEntity(id) + ")";
+        CompoundTag tag = new CompoundTag();
+        z.saveWithoutId(tag);
+        return z.getType().toShortString() + " at " + z.blockPosition().toShortString() + " eyeInWater="
+                + z.isEyeInFluid(net.minecraft.tags.FluidTags.WATER) + " turning=" + z.isUnderWaterConverting()
+                + " inWaterTime=" + tag.getInt("InWaterTime") + " tags=" + z.getTags();
+    }
+
+    /** How a mob left the world, if it did. */
+    private static String why(Mob m) {
+        return "[removed=" + m.isRemoved() + " reason=" + m.getRemovalReason() + " dead=" + m.isDeadOrDying()
+                + " lastDamage=" + (m.getLastDamageSource() == null ? "-" : m.getLastDamageSource().getMsgId())
+                + " baby=" + m.isBaby() + " vehicle=" + m.getVehicle() + " at " + m.blockPosition().toShortString() + "]";
     }
 }

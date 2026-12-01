@@ -608,6 +608,35 @@ faces, um vigia em cada um.
 - Muitos sítios dos anéis à volta do spawn não têm chão para um acampamento ("no surface there"); o cenário tenta mais
   sítios até ter os 20.
 
+### D-41 O custo dos mineiros: medido, encontrado e cortado
+
+(a) Com 20 packs a minerar, o p95 da parte do mod era 3,97 a 4,21 ms, perto do portão de 5 ms (D-40), e não se sabia
+de quem era. (b) Medi de duas formas no mesmo mundo (cenário `mine`, 20 acampamentos): a parte do mod dividida em cada
+tick (mineiros, construtor, resto: linha `parts` de `bridge perf`, e os tempos internos dos mineiros em `bridge mine`)
+e uma janela igual com os mineiros desligados (`bridge mine off`).
+
+| Medição (ms) | p50 | p95 | pior |
+| --- | --- | --- | --- |
+| Mod, mineiros ligados (antes) | 0,69 | 4,21 | 16,0 |
+| Mod, mineiros desligados | 0,015 | 0,059 | 0,25 |
+| Só os mineiros (antes) | 0,68 | 4,60 | 16,0 |
+| Mod, mineiros ligados (depois) | 0,53 | 1,54 | 3,1 |
+| Só os mineiros (depois) | 0,50 | 1,52 | 3,0 |
+
+Quase tudo era dos mineiros; o construtor e o resto custam centésimas. Dentro dos mineiros havia duas causas:
+- **A procura de faces** (0,58 ms por tick em média, até 15,8 ms): para cada bloco de pedra de uma coluna, e debaixo da
+  terra quase todos o são, testava logo se um mob cabia ao lado, o que lê dezenas de blocos. Agora testa primeiro se
+  há um lado aberto (4 leituras). Depois: 0,09 ms em média, no máximo 0,34 ms.
+- **Os caminhos** (o trabalho dos mineiros chegava a 11 ms num tick): cada mineiro pedia um caminho novo a cada
+  segundo, mesmo depois de um falhado, e o A* corre na thread do servidor (o mesmo custo do C0.3, D-34). Agora há no
+  máximo 2 pedidos de caminho por tick para todos, e quem falha 3 vezes desiste dessa face (ou, a caminho de casa,
+  entrega). Depois: no máximo 2,9 ms.
+
+(c) O portão do C0.3 fica com folga (1,54 contra 5 ms), o que deixa espaço para os mineiros irem mais longe. Os
+mineiros entregaram mais no mesmo minuto (19 cargas contra 10 a 13): menos caminhos falhados repetidos. (d) Rejeitado:
+tirar a procura de faces da thread do servidor. Lê blocos do mundo, o que fora da thread do servidor não é seguro, e
+com o teste barato já custa menos de 0,1 ms.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
