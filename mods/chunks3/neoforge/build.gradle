@@ -74,3 +74,6 @@ neoForge {
         }
     }
 }
+
+// Run the same far retry fixture against both loader implementations.
+sourceSets.test.java.srcDir '../common/src/retryTest/java'
