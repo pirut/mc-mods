@@ -163,11 +163,15 @@ public final class CubeStorage {
 
     private static Map<Long, CompoundTag> parse(byte[] bytes) throws IOException {
         CompoundTag root = NbtIo.readCompressed(new ByteArrayInputStream(bytes), NbtAccounter.unlimitedHeap());
+        if (!root.contains("v", net.minecraft.nbt.Tag.TAG_INT) || root.getInt("v") != CubeCodec.VERSION)
+            throw new IOException("Unsupported cube region version");
         if (!(root.get("cubes") instanceof CompoundTag all)) throw new IOException("Invalid cubes container");
         Map<Long, CompoundTag> cubes = new HashMap<>();
         for (String name : all.getAllKeys()) {
             if (!(all.get(name) instanceof CompoundTag cube)) throw new IOException("Invalid cube " + name);
-            cubes.put(Long.parseLong(name), cube);
+            long key = Long.parseLong(name);
+            if (!name.equals(Long.toString(key))) throw new IOException("Invalid cube key " + name);
+            cubes.put(key, cube);
         }
         return cubes;
     }
@@ -195,7 +199,13 @@ public final class CubeStorage {
     }
 
     <T> T read(long cubeKey, Function<CompoundTag, T> decoder, BiFunction<CompoundTag, T, CompoundTag> patch) throws IOException {
-        listRegions();
+        try {
+            listRegions();
+        } catch (IOException | RuntimeException failure) {
+            if (failedKeys.add(cubeKey)) problems.accept(new Problem(fileOf(regionKey(cubeKey)), null, cubeKey));
+            throw new IOException(diagnostic(cubeKey), failure);
+        }
+        if (failedKeys.contains(cubeKey)) throw new IOException(diagnostic(cubeKey));
         if (!known.contains(regionKey(cubeKey))) return null;
         return region(cubeKey).get(cubeKey, decoder, patch);
     }
