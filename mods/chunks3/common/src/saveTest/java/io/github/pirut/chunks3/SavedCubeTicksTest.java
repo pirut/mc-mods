@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SavedCubeTicksTest {
-    @BeforeAll static void boot() { SkylightPolicyTest.registries(); }
+    @BeforeAll static void boot() { SaveTestRegistries.biomes(); }
 
     private static CompoundTag legacy(String type, int y) {
         CompoundTag entry = new CompoundTag();
