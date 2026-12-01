@@ -491,6 +491,15 @@ classes do Kawa no seu jar, os pacotes `gnu.*`/`kawa.*` repetem-se no NeoForge.
   custa 1,1 a 1,3 ms de média fora da thread do servidor. Os ticks totais e os picos são os mesmos que com o Java e com o
   Clojure: o peso está no próprio jogo e nos caminhos, não no dialeto.
 
+No PC do utilizador (Guix, OpenJDK 21.0.2, 16 núcleos), em 2026-12-01, tudo passou também:
+- **C0.1:** `prod-check` PASSA em Fabric e NeoForge, `doctrine same=true`; a primeira chamada leva 85 a 114 ms.
+- **C0.2:** PASSA, com 0,58 ms por ronda com 50 líderes e 1000 mobs. A diferença para o Java é maior do que aqui (17
+  vezes, contra 5): o Java fica em 0,03 ms nessa máquina e o custo do Kawa cresce com o número de unidades (1,2 ms com
+  2000). Em valor absoluto continua muito abaixo do portão; se a doutrina real crescer muito, a otimização óbvia é gerar
+  código direto para as tabelas de regras (macros) em vez de closures.
+- **C0.3:** PASSA, com p95 da parte do mod de 3,6 a 3,9 ms e pior tick de 6,2 a 7,7 ms; 600 mobs parados custam 8,6 ms
+  por tick (p50).
+
 O C0 está completo com o Kawa, que fica como fundação da sala de guerra.
 
 ## Ambiguidades do blueprint
