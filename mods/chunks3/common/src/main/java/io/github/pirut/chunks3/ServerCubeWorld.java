@@ -1666,7 +1666,6 @@ public final class ServerCubeWorld extends CubeWorld {
         return Math.max(2, Math.min(Cubic.MAX_HORIZONTAL_RADIUS, server.getServer().getPlayerList().getViewDistance()));
     }
 
-    /** Lines about bad region files, waiting for an operator (or a singleplayer world's owner) to be online. */
     private static String protectionReason(long key, CompoundTag raw, CubeCodec.Decoded decoded) {
         if (decoded.partial()) return "unavailable palette entry or invalid block properties";
         if (unknownFields(raw)) return "unrecognized saved fields";
@@ -1690,19 +1689,30 @@ public final class ServerCubeWorld extends CubeWorld {
         return null;
     }
 
-    private static boolean incompleteInventory(CompoundTag tag) {
-        for (var value : tag.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
-            CompoundTag stack = (CompoundTag) value;
-            var id = net.minecraft.resources.ResourceLocation.tryParse(stack.getString("id"));
-            if (id == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(id)) return true;
-            for (String component : stack.getCompound("components").getAllKeys()) {
-                var key = net.minecraft.resources.ResourceLocation.tryParse(component.startsWith("!") ? component.substring(1) : component);
-                if (key == null || !net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_TYPE.containsKey(key)) return true;
-            }
+    static boolean incompleteInventory(CompoundTag entity) {
+        for (var entry : entity.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            if (incompleteItem((CompoundTag) entry)) return true;
+        }
+        // Disk drives, lecterns, jukeboxes and decorated pots have a single serialized stack.
+        // Some mods use these names for other compounds. Only inspect an identifiable item stack.
+        for (String slot : java.util.List.of("Item", "Book", "RecordItem", "item")) {
+            CompoundTag stack = entity.getCompound(slot);
+            if (stack.contains("id", net.minecraft.nbt.Tag.TAG_STRING) && incompleteItem(stack)) return true;
         }
         return false;
     }
 
+    private static boolean incompleteItem(CompoundTag stack) {
+        var id = net.minecraft.resources.ResourceLocation.tryParse(stack.getString("id"));
+        if (id == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(id)) return true;
+        for (String component : stack.getCompound("components").getAllKeys()) {
+            var key = net.minecraft.resources.ResourceLocation.tryParse(component.startsWith("!") ? component.substring(1) : component);
+            if (key == null || !net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_TYPE.containsKey(key)) return true;
+        }
+        return false;
+    }
+
+    /** Lines about bad region files, waiting for an operator (or a singleplayer world's owner) to be online. */
     private final ConcurrentLinkedQueue<Component> problemNotes = new ConcurrentLinkedQueue<>();
 
     private static Component problemNote(CubeStorage.Problem problem) {
