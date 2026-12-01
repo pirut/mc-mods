@@ -111,6 +111,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private final ZoomServer zoom;
     private final PendingCubes pending = new PendingCubes();
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
+    private final SavedCubeTicks savedTicks = new SavedCubeTicks();
+    public java.util.Map<String, Long> droppedSavedTicks() { return savedTicks.counts(); }
     private final FailureRetries failureRetries;
     private int failures;
     /** Cubes waiting on their generator's data ({@link CubePending}), off the workers. */
@@ -250,7 +252,10 @@ public final class ServerCubeWorld extends CubeWorld {
                 new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES)));
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
-        storage.beforeReplacement(codec::read);
+        storage.beforeReplacement((key, raw) -> {
+            codec.read(key, raw);
+            savedTicks.validate(key, raw);
+        });
         storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
@@ -488,7 +493,7 @@ public final class ServerCubeWorld extends CubeWorld {
         try {
             Ready result = storage.read(key, saved -> {
                 CubeCodec.Decoded decoded = codec.read(key, saved);
-                CubeExtras owed = savedExtras(saved);
+                CubeExtras owed = savedTicks.read(key, saved);
                 storage.validated(key, saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
                         !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
@@ -1553,13 +1558,6 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!(state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)) {
             server.setBlock(pos, Block.updateFromNeighbourShapes(state, server, pos), 20);
         }
-    }
-
-    /** What a saved cube still owes the world, or null. */
-    @Nullable static CubeExtras savedExtras(CompoundTag saved) {
-        if (!saved.contains(CubeCodec.EXTRAS)) return null;
-        CubeExtras extras = CubeExtras.load(saved.getCompound(CubeCodec.EXTRAS));
-        return extras.isEmpty() ? null : extras;
     }
 
     /** What a cube still owes the world, to save with it; null when nothing. */
