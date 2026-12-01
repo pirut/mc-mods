@@ -268,7 +268,6 @@ public final class ServerCubeWorld extends CubeWorld {
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
         this.reads = Executors.newFixedThreadPool(2, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
-        CubicDimension dimension = Cubic.dimension(level.dimension());
         this.spawnBands = dimension == null ? null : dimension.spawnBands();
         this.serverTasks = new ServerTasks(() -> level.getServer().execute(this::runServerTasks));
         this.surveys = new ColumnSurveys(SurfaceFlight.ENABLED, ALL_BURIED, workers,
