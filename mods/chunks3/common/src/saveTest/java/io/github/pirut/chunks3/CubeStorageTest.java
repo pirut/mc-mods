@@ -36,10 +36,10 @@ class CubeStorageTest {
     }
 
     @Test void undecodablePaletteSurvivesConcurrentPutFlushAndRestart(@TempDir Path directory) throws Exception {
-        SkylightPolicyTest.registries();
-        CubeCodec codec = new CubeCodec(SkylightPolicyTest.biomes);
+        var biomes = SaveTestRegistries.biomes();
+        CubeCodec codec = new CubeCodec(biomes);
         CompoundTag original = codec.writeGenerated(CubeKey.x(CUBE), CubeKey.y(CUBE), CubeKey.z(CUBE),
-                new net.minecraft.world.level.chunk.LevelChunkSection(SkylightPolicyTest.biomes), List.of());
+                new net.minecraft.world.level.chunk.LevelChunkSection(biomes), List.of());
         original.remove(CubeCodec.UNTOUCHED);
         original.putInt("sentinel", 17);
         original.putString("blocks", "not a palette");
