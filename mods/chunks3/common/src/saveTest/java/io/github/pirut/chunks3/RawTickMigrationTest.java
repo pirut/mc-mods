@@ -12,6 +12,26 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RawTickMigrationTest {
+    @Test void singleStackBlockEntitiesCheckTheSavedItemAndItsComponents() {
+        SaveTestRegistries.biomes();
+        CompoundTag drive = new CompoundTag();
+        drive.putString("id", "computercraft:disk_drive");
+        CompoundTag disk = new CompoundTag();
+        drive.put("Item", disk);
+        disk.putString("id", "minecraft:music_disc_cat");
+        disk.putInt("count", 1);
+        assertFalse(ServerCubeWorld.incompleteInventory(drive));
+        disk.putString("id", "missing:disk");
+        assertTrue(ServerCubeWorld.incompleteInventory(drive));
+        disk.putString("id", "minecraft:music_disc_cat");
+        CompoundTag components = new CompoundTag();
+        components.putInt("missing:label", 3);
+        disk.put("components", components);
+        assertTrue(ServerCubeWorld.incompleteInventory(drive));
+        disk.remove("id");
+        assertFalse(ServerCubeWorld.incompleteInventory(drive));
+    }
+
     @Test void noncanonicalAndRemappedPalettesAreWritable() {
         var biomes = SaveTestRegistries.biomes();
         CubeCodec codec = new CubeCodec(biomes, raw -> {
