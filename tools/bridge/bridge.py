@@ -62,7 +62,7 @@ def save_state(st):
         json.dump(st, f, indent=2)
 
 
-def write_properties(world, seed, password):
+def write_properties(world, seed, password, run_dir=None):
     """server.properties for the bridge: RCON on, offline, small view distance. Kept apart from any real server."""
     props = {
         "enable-rcon": "true",
@@ -82,7 +82,7 @@ def write_properties(world, seed, password):
         "enable-command-block": "false",
         "white-list": "false",
     }
-    path = os.path.join(RUN_DIR, "server.properties")
+    path = os.path.join(run_dir or RUN_DIR, "server.properties")
     with open(path, "w") as f:
         f.write("# Written by tools/bridge/bridge.py. Overwritten on every start.\n")
         for k, v in props.items():
@@ -727,6 +727,146 @@ def scenario_showcase(args):
     say(f"world: {zpath} ({os.path.getsize(zpath) // 1024} KB)")
 
 
+def scenario_army(args):
+    """C0.3: real mobs in bands of 20 round a moving enemy, commanded once a second by the war room (the general and
+    every leader at once, off the server thread), in Java and in Clojure; and the same mobs with no war room, for the
+    game's own cost. Tick times include the mod's part (D-24)."""
+    d = out_dir("army")
+    sizes = [int(x) for x in args.sizes.split(",")]
+    rows = []
+    start(world="army", seed=args.seed, fresh=True, strategy="on")
+    try:
+        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
+            cmd("gamerule " + rule, quiet=True)
+        cmd("time set 6000", quiet=True)
+        sx, sz = spawn_point()
+        x, z = sx + 120, sz
+        for k in sizes:
+            bands = max(1, k // 20)
+            out = cmd(f"bloodfeud bridge army spawn {bands} 20 {x} {z}", quiet=True)
+            if "army spawned=" not in out:
+                raise BridgeError("couldn't spawn the army: " + out)
+            spawned = int(kv(out)["spawned"])
+            time.sleep(10)  # let them land and the forced chunks settle
+            for mode in ("off", "java", "clojure"):
+                cmd(f"bloodfeud bridge army run {mode}", quiet=True)
+                time.sleep(3)
+                cmd("bloodfeud bridge perf reset", quiet=True)
+                time.sleep(args.window)
+                perf = kv(cmd("bloodfeud bridge perf", quiet=True).splitlines()[0])
+                army = kv(cmd("bloodfeud bridge army status", quiet=True))
+                row = {"mobs": spawned, "bands": bands, "mode": mode, **{k2: perf[k2] for k2 in
+                       ("tickP50Ms", "tickP95Ms", "tickMaxMs", "longestModTickMs")},
+                       **{k2: army[k2] for k2 in ("alive", "rounds", "decideMeanMs", "decideMaxMs", "leaderMaxMs",
+                                                  "snapshotMaxMs", "applyMaxMs", "clojureStartMs", "threads")}}
+                rows.append(row)
+                say(" ".join(f"{k2}={v}" for k2, v in row.items()))
+                check_log()
+            cmd("bloodfeud bridge army clear", quiet=True)
+            time.sleep(5)
+    finally:
+        stop()
+    cols = ["mobs", "bands", "mode", "alive", "tickP50Ms", "tickP95Ms", "tickMaxMs", "longestModTickMs", "rounds",
+            "decideMeanMs", "decideMaxMs", "leaderMaxMs", "snapshotMaxMs", "applyMaxMs", "clojureStartMs", "threads"]
+    table = ["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]
+    write(os.path.join(d, "army.tsv"), "\n".join(table))
+    print("\n".join(table))
+    # The C0.3 gate (DECISIONS.md, D-29): with 300 mobs under the war room, the mod's part of the server thread stays
+    # under 5 ms a tick, and the decisions come back within the second they were made for.
+    gate = [r for r in rows if r["mobs"] >= 300 and r["mode"] != "off"]
+    ok = bool(gate) and all(float(r["longestModTickMs"]) < 5 and float(r["decideMaxMs"]) < 1000 and int(r["rounds"]) > 0 for r in gate)
+    verdict = "C0.3: " + ("PASS" if ok else "FAIL") + " (mod's part of the tick < 5 ms and decisions < 1 s, at 300+ mobs)"
+    write(os.path.join(d, "verdict.txt"), verdict)
+    say(verdict + "; saved in " + d)
+
+
+def prod_check(loader, keep=False):
+    """C0.1 against the real thing: a dedicated server installed from the loader's own installer, with the mod's
+    built jar in mods/ exactly as a player installs it (nested Clojure runtime included), the probe run over RCON.
+    Uses mods/bloodfeud/<loader>/run-prod/ (git-ignored)."""
+    import shutil
+    import urllib.request
+    mc, fabric_loader, fabric_api, neo = "1.21.1", "0.16.14", "0.116.17+1.21.1", "21.1.259"
+    d = os.path.join(ROOT, "mods", "bloodfeud", loader, "run-prod")
+    os.makedirs(os.path.join(d, "mods"), exist_ok=True)
+
+    def fetch(url, dest):
+        if not os.path.exists(dest):
+            say("downloading " + url)
+            with urllib.request.urlopen(url) as r, open(dest, "wb") as f:
+                shutil.copyfileobj(r, f)
+        return dest
+
+    say(f"building the {loader} jar")
+    subprocess.run([os.path.join(ROOT, "gradlew"), "--console=plain", "-q", f":bloodfeud:{loader}:build", "-x", "test"],
+                   cwd=ROOT, check=True)
+    libs = os.path.join(ROOT, "mods", "bloodfeud", loader, "build", "libs")
+    jar = [f for f in os.listdir(libs) if f.endswith(".jar") and not f.endswith("-sources.jar")][0]
+    for f in os.listdir(os.path.join(d, "mods")):
+        if f.startswith("bloodfeud-"):
+            os.remove(os.path.join(d, "mods", f))
+    shutil.copy(os.path.join(libs, jar), os.path.join(d, "mods", jar))
+    java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if os.environ.get("JAVA_HOME") else "java"
+    if loader == "fabric":
+        launcher = fetch(f"https://meta.fabricmc.net/v2/versions/loader/{mc}/{fabric_loader}/1.1.2/server/jar",
+                         os.path.join(d, "fabric-server-launch.jar"))
+        fetch(f"https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/{fabric_api}/fabric-api-{fabric_api}.jar",
+              os.path.join(d, "mods", f"fabric-api-{fabric_api}.jar"))
+        command = [java, "-Dbloodfeud.bridge=true", "-Xmx2G", "-jar", launcher, "nogui"]
+    else:
+        args = os.path.join(d, "libraries", "net", "neoforged", "neoforge", neo, "unix_args.txt")
+        if not os.path.exists(args):
+            inst = fetch(f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{neo}/neoforge-{neo}-installer.jar",
+                         os.path.join(d, "neoforge-installer.jar"))
+            say("installing the NeoForge server")
+            subprocess.run([java, "-jar", inst, "--installServer", d], cwd=d, check=True, stdout=subprocess.DEVNULL)
+        command = [java, "-Dbloodfeud.bridge=true", "-Xmx2G", "@" + args, "nogui"]
+    with open(os.path.join(d, "eula.txt"), "w") as f:
+        f.write("# Accepted by tools/bridge/bridge.py for this test server folder only.\neula=true\n")
+    password = secrets.token_hex(12)
+    world = "prodcheck"
+    shutil.rmtree(os.path.join(d, world), ignore_errors=True)
+    write_properties(world, 20261129, password, d)
+    log_path = os.path.join(d, "prod-check.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen(command, cwd=d, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    results = []
+    try:
+        t0 = time.time()
+        while True:
+            text = "\n".join(read_lines(log_path))
+            if re.search(r"Done \([0-9.]+s\)! For help", text):
+                break
+            if proc.poll() is not None or time.time() - t0 > 900:
+                for l in read_lines(log_path)[-40:]:
+                    print("  " + l)
+                raise BridgeError(f"the {loader} server didn't start")
+            time.sleep(2)
+        say(f"{loader} server ready after {time.time() - t0:.0f} s")
+        for c in ("bloodfeud bridge clojure", "bloodfeud bridge clojure", "bloodfeud bridge status"):
+            r = Rcon(password)  # one connection per command: NeoForge's RCON closes a reused one
+            try:
+                out = r.command(c)
+            finally:
+                r.close()
+            results.append(f"{c}: {out}")
+            print(out)
+        traces = [t for t in stacktraces(read_lines(log_path)) if t[2]]
+        if traces:
+            raise BridgeError("stack trace through the mod: " + traces[0][0])
+        if "aot=true" not in results[0]:
+            raise BridgeError("the Clojure probe didn't run from AOT classes: " + results[0])
+        say(f"C0.1 on a real {loader} server: PASS ({jar})")
+    finally:
+        try:
+            proc.stdin.write(b"stop\n")
+            proc.stdin.flush()
+            proc.wait(timeout=120)
+        except Exception:
+            os.killpg(proc.pid, signal.SIGKILL)
+    return results
+
+
 # ---------------------------------------------------------------- command line
 
 def main(argv):
@@ -748,13 +888,17 @@ def main(argv):
     r.add_argument("--check", action="store_true", help="fail if a stack trace goes through the mod")
     r.add_argument("--debug", action="store_true", help="also the mod's DEBUG lines (logs/debug.log)")
     sub.add_parser("status")
+    pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
+    pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
     sc.add_argument("--timeout", type=int, default=600)
     sc.add_argument("--min-done", type=int, default=20)
+    sc.add_argument("--sizes", default="100,300,600", help="army: how many mobs, comma-separated")
+    sc.add_argument("--window", type=int, default=20, help="army: seconds measured per mode")
     sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
     sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")
     a = p.parse_args(argv)
@@ -772,11 +916,13 @@ def main(argv):
             read_log(a.all, a.check, a.debug)
         elif a.what == "status":
             print(status())
+        elif a.what == "prod-check":
+            prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
-             "showcase": scenario_showcase}[a.name](a)
+             "showcase": scenario_showcase, "army": scenario_army}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

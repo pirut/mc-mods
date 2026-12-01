@@ -70,6 +70,46 @@ public final class Bridge {
                                 .then(Commands.argument("z", IntegerArgumentType.integer())
                                         .then(Commands.argument("tier", StringArgumentType.word()).executes(Bridge::camp))))))
                 .then(Commands.literal("packs").executes(c -> reply(c, packs(live(c)))))
+                .then(Commands.literal("army")
+                        .then(Commands.literal("spawn").then(Commands.argument("bands", IntegerArgumentType.integer(1, 200))
+                                .then(Commands.argument("size", IntegerArgumentType.integer(1, 100))
+                                        .then(Commands.argument("x", IntegerArgumentType.integer())
+                                                .then(Commands.argument("z", IntegerArgumentType.integer()).executes(c -> {
+                                                    Live l = live(c);
+                                                    if (l.army != null) l.army.clear();
+                                                    l.army = new ArmyTest(c.getSource().getServer().overworld());
+                                                    int made = l.army.spawn(IntegerArgumentType.getInteger(c, "bands"),
+                                                            IntegerArgumentType.getInteger(c, "size"),
+                                                            IntegerArgumentType.getInteger(c, "x"), IntegerArgumentType.getInteger(c, "z"));
+                                                    return reply(c, List.of("army spawned=" + made));
+                                                }))))))
+                        .then(Commands.literal("run").then(Commands.argument("how", StringArgumentType.word()).executes(c -> {
+                            Live l = live(c);
+                            String how = StringArgumentType.getString(c, "how");
+                            if (l.army == null) return fail(c, "no army: /bloodfeud bridge army spawn first");
+                            if (!List.of("java", "clojure", "off").contains(how)) return fail(c, "run java|clojure|off");
+                            l.army.run(how);
+                            return reply(c, l.army.status());
+                        })))
+                        .then(Commands.literal("status").executes(c -> {
+                            Live l = live(c);
+                            return l.army == null ? fail(c, "no army") : reply(c, l.army.status());
+                        }))
+                        .then(Commands.literal("clear").executes(c -> {
+                            Live l = live(c);
+                            if (l.army != null) l.army.clear();
+                            l.army = null;
+                            return reply(c, List.of("army=cleared"));
+                        })))
+                .then(Commands.literal("clojure").executes(c -> {
+                    // Feasibility test C0.1: the Clojure runtime and an AOT-compiled namespace, inside the mod.
+                    try {
+                        return reply(c, List.of(io.github.pirut.bloodfeud.feud.tactics.ClojureProbe.run()));
+                    } catch (Throwable e) {
+                        BloodFeud.LOG.error("Blood Feud: the Clojure probe failed", e);
+                        return fail(c, "clojure probe failed: " + e);
+                    }
+                }))
                 .then(Commands.literal("sight")
                         .then(Commands.literal("watchers").executes(c -> {
                             // A site near a watcher counts as seen: its crew builds it in the open, at the configured

@@ -319,6 +319,50 @@ O utilizador trabalha em Guix System, mas esta sessão corre num contentor de nu
 caminho correu; o manifesto e o caminho Guix não foram testados. O servidor corre sem janela (`nogui`) e não precisa de
 bibliotecas gráficas.
 
+## Sala de guerra em Clojure — prova de viabilidade C0
+
+O utilizador propôs uma IA simbólica em Clojure para generais e líderes, e pediu primeiro um teste de viabilidade e de
+desempenho. Nada disto é ainda uma funcionalidade do mod: é a prova, com uma doutrina de teste (`TACTICS.md`).
+
+### D-29 Âmbito e portões do C0
+
+(a) O utilizador não fixou os portões de desempenho. (b) Valores iniciais, a rever por ele:
+- **C0.1** — o runtime do Clojure e um namespace compilado AOT carregam dentro do mod, nos dois loaders, a partir do jar
+  final instalado num servidor real, sem compilar Clojure durante o jogo.
+- **C0.2** (motor puro) — com 50 líderes e 1000 mobs, a doutrina em Clojure gasta menos de 100 ms de CPU por ronda
+  (general e todos os líderes, numa só thread) e o p95 por líder fica abaixo de 5 ms; regista-se também o rácio
+  Clojure/Java, sem portão.
+- **C0.3** (em jogo) — com 300 ou mais mobs comandados, a parte do mod na thread do servidor fica abaixo de 5 ms por tick
+  e as decisões chegam antes de passar o segundo para que foram tomadas; regista-se também onde o próprio jogo deixa de
+  aguentar.
+(c) O orçamento de um tick é 50 ms; 5 ms deixa 90 % ao jogo. (d) Portões mais apertados sem números do jogo seriam
+arbitrários; o utilizador pode mudá-los quando vir os resultados.
+
+Ferramentas: doutrina em `TACTICS.md`; contrato `feud/tactics/Commander` e `Field`; referência Java
+`DoctrineCommander`; IA simbólica `common/src/main/clojure/bloodfeud/tactics/doctrine.clj`; banco de ensaio
+`TacticsLab`; em jogo, `ArmyTest` e o cenário `army` da ponte; servidores reais com `tools/bridge/bridge prod-check
+fabric|neoforge`. O Clojure (1.12.6, com spec.alpha e core.specs.alpha) é compilado AOT por `clojure.gradle` e vai
+dentro do jar (`include` no Fabric, `jarJar` no NeoForge).
+
+### D-30 Arrancar o Clojure no NeoForge
+
+(a) Para o Clojure encontrar os namespaces do mod, a thread tem de usar o *class loader* do mod como *context class
+loader*. (b) Arranque em duas fases (`ClojureRuntime`): o runtime arranca com o class loader do próprio Clojure, e as
+chamadas seguintes usam o do mod. (c) Medido num servidor NeoForge real: arrancar com o class loader do mod falha
+(`ExceptionInInitializerError`; o `clojure.core` não encontra `clojure/version.properties`, porque o jar do Clojure fica
+noutra camada de módulos e os recursos dele não se veem a partir do mod). Com as duas fases, passa nos dois loaders. No
+Fabric tudo está num só class loader e não muda nada. (d) Pôr o Clojure fora do jar (como mod à parte) obrigaria quem
+joga a instalar mais um ficheiro.
+
+Também medido nos dois servidores reais: arrancar o runtime custa 390 a 660 ms, uma vez por JVM; carregar o namespace
+cerca de 10 ms; cada chamada depois disso, menos de 1 ms. O arranque tem de acontecer fora da thread do servidor (no
+teste em jogo acontece na thread da sala de guerra). O RCON do NeoForge fecha uma ligação reaproveitada; a ponte abre uma
+por comando.
+
+**Licença (por confirmar, não é aconselhamento jurídico):** o Clojure é distribuído sob a EPL-1.0, e o repositório é
+LGPL-3.0/GPL-3.0. A EPL-1.0 é conhecida por ser incompatível com a GPL. Antes de publicar uma versão com o Clojure dentro
+do jar, é preciso confirmar se essa combinação pode ser distribuída.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |

@@ -175,6 +175,8 @@ public final class Live {
     /** Test bridge only: every tick's time since the last perf reset, in nanoseconds (null when not recording). */
     long[] tickSamples;
     int tickSampleCount;
+    /** Test bridge only: the war-room feasibility test (C0.3), or null. */
+    ArmyTest army;
     /** How long the mod's own part of the last tick took, and the longest since the last perf reset. */
     long lastLiveTickNanos, longestLiveTickNanos;
     private long lastDeathNight = Long.MIN_VALUE;
@@ -605,6 +607,7 @@ public final class Live {
 
     private void tickBody() {
         long gt = gameTime();
+        if (army != null) army.tick(gt);
         if (strategyJob != null) settleStrategy(false);
         campBuilder.tick(server, data, gt);
         boolean scheduled = gt % 40 == 17;

@@ -2,7 +2,9 @@ plugins {
     id 'mcmods.neoforge'
 }
 
+apply from: '../clojure.gradle'
+
 dependencies {
-    // NeoForge-only dependencies go here, for example:
-    // implementation "cc.tweaked:cc-tweaked-${minecraft_version}-forge:${cc_version}"
+    // The Clojure runtime goes inside the jar, and on the dev runs' class path.
+    clojureLibs.each { jarJar(it); additionalRuntimeClasspath it }
 }

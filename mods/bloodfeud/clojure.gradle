@@ -1,0 +1,35 @@
+// Clojure in Blood Feud (feasibility test C0, DECISIONS.md D-29), applied by fabric/ and neoforge/build.gradle.
+// The runtime is a dependency nested in the jar; the mod's namespaces are compiled ahead of time (AOT) here, so the
+// game never compiles Clojure at run time (mod class loaders and run-time compilation don't mix well).
+
+ext.clojureVersion = '1.12.6'
+ext.clojureLibs = ["org.clojure:clojure:${clojureVersion}", 'org.clojure:spec.alpha:0.5.238', 'org.clojure:core.specs.alpha:0.4.74']
+
+// The namespaces to compile. Add a namespace here when its file is ready.
+def aotNamespaces = ['bloodfeud.tactics.probe', 'bloodfeud.tactics.doctrine']
+
+def cljSrc = file("${projectDir}/../common/src/main/clojure")
+def aotDir = layout.buildDirectory.dir('clojure-aot')
+
+dependencies {
+    clojureLibs.each { implementation it }
+}
+
+def compileClojure = tasks.register('compileClojure', JavaExec) {
+    description = 'Compiles the mod\'s Clojure namespaces ahead of time.'
+    dependsOn tasks.named('compileJava')
+    inputs.dir(cljSrc)
+    inputs.property('namespaces', aotNamespaces)
+    outputs.dir(aotDir)
+    mainClass = 'clojure.main'
+    classpath = files(cljSrc, sourceSets.main.java.classesDirectory, aotDir) + sourceSets.main.compileClasspath
+    def out = aotDir.get().asFile
+    def nsList = aotNamespaces.collect { "'" + it }.join(' ')
+    args '-e', "(binding [*compile-path* \"${out.absolutePath.replace('\\', '/')}\" *warn-on-reflection* true] (doseq [n [${nsList}]] (compile n)))"
+    doFirst {
+        delete out
+        out.mkdirs()
+    }
+}
+
+sourceSets.main.output.dir(aotDir, builtBy: compileClojure)
