@@ -256,11 +256,7 @@ public final class ServerCubeWorld extends CubeWorld {
             codec.read(key, raw);
             savedTicks.read(key, raw);
         });
-        storage.onProblem(problem -> {
-            problemNotes.add(problemNote(problem));
-            FarServer columns = far();
-            if (columns != null) columns.savesLost();
-        });
+        storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
