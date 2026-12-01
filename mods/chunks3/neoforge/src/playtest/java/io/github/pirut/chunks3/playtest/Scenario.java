@@ -367,8 +367,19 @@ final class Scenario extends Harness implements Runnable {
                 arrivedPos = f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ());
             });
         }
-        int tx = spawn.getX() + TRIP, tz = spawn.getZ();
-        arrival = new int[]{tx, tz};
+        // This check requires solid ground. A fixed eastward trip on the fixture seed ends in open water.
+        arrival = server(() -> {
+            CubeGenerator generator = cubes().generator();
+            for (int sample = 0; sample < 64; sample++) {
+                double angle = 2 * Math.PI * sample / 64;
+                int x = spawn.getX() + (int) Math.round(TRIP * Math.cos(angle));
+                int z = spawn.getZ() + (int) Math.round(TRIP * Math.sin(angle));
+                int ground = generator.surfaceY(x, z);
+                if (ground > generator.seaLevel() + 1 && ground > generator.waterY(x, z)) return new int[]{x, z};
+            }
+            throw new IllegalStateException("No dry destination found 2 km from spawn");
+        });
+        int tx = arrival[0], tz = arrival[1];
         quit.put("target", tx + " " + tz);
 
         // 2a: ask for the arrival, and save and quit while it still waits.
