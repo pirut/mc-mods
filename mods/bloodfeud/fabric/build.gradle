@@ -2,9 +2,9 @@ plugins {
     id 'mcmods.fabric'
 }
 
-apply from: '../clojure.gradle'
-// The Clojure runtime goes inside the jar (Loom wraps each library as a nested mod).
-dependencies { clojureLibs.each { include it } }
+apply from: '../kawa.gradle'
+// The Kawa runtime goes inside the jar (Loom wraps it as a nested mod).
+dependencies { include kawaLib }
 
 // The Earth Platform tests start Minecraft's registries, which log into the working folder.
 tasks.named('test', Test) { workingDir = temporaryDir }

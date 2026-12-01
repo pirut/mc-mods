@@ -1,0 +1,32 @@
+Blood Feud contains Kawa 3.1.1 (https://www.gnu.org/software/kawa/), the Scheme on the JVM its war room is written in:
+nested as META-INF/jars/kawa-3.1.1.jar in the Fabric jar, and its classes (without Kawa's META-INF) in the NeoForge jar.
+The standard Kawa jar used here holds neither JEmacs nor BRL, the parts under other licences. Kawa's licence, as Kawa's
+manual states it ("License for the Kawa software"):
+
+The license for the Kawa software (except the optional JEmacs and BRL features) is the X11/MIT license which is quoted
+below.
+
+The software (with related files and documentation) in these packages are copyright (C) 1996-2009  Per Bothner.
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Kawa also uses math routines from fdlib's libf77 (AT&T Bell Laboratories and Bellcore copyright; see
+gnu/math/DComplex.java in Kawa's sources), a sorting routine re-implemented from code by Simon Tatham, and some Scheme
+library code copyrighted by other parties under compatible wording, as Kawa's manual lists.

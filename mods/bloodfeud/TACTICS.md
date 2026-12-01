@@ -1,7 +1,7 @@
 # War room doctrine (feasibility test C0)
 
 The rules the general and the band leaders follow in the C0 test. The Java reference
-(`feud/tactics/DoctrineCommander.java`) and the symbolic implementation in Clojure (`common/src/main/clojure`) both
+(`feud/tactics/DoctrineCommander.java`) and the symbolic implementation in Kawa (`common/src/main/kawa`) both
 follow them exactly, so the benchmark compares the same work and `CommanderEquivalenceTest` can demand the same orders
 from both. It is a test doctrine, deliberately simple; the real one comes after C0 (DECISIONS.md, D-29).
 

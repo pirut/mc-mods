@@ -87,7 +87,7 @@ public final class Bridge {
                             Live l = live(c);
                             String how = StringArgumentType.getString(c, "how");
                             if (l.army == null) return fail(c, "no army: /bloodfeud bridge army spawn first");
-                            if (!List.of("java", "clojure", "off").contains(how)) return fail(c, "run java|clojure|off");
+                            if (!List.of("java", "kawa", "off").contains(how)) return fail(c, "run java|kawa|off");
                             l.army.run(how);
                             return reply(c, l.army.status());
                         })))
@@ -101,15 +101,20 @@ public final class Bridge {
                             l.army = null;
                             return reply(c, List.of("army=cleared"));
                         })))
-                .then(Commands.literal("clojure").executes(c -> {
-                    // Feasibility test C0.1: the Clojure runtime and an AOT-compiled namespace, inside the mod.
-                    try {
-                        return reply(c, List.of(io.github.pirut.bloodfeud.feud.tactics.ClojureProbe.run(),
-                                io.github.pirut.bloodfeud.feud.tactics.ClojureProbe.doctrine()));
-                    } catch (Throwable e) {
-                        BloodFeud.LOG.error("Blood Feud: the Clojure probe failed", e);
-                        return fail(c, "clojure probe failed: " + e);
+                .then(Commands.literal("lisp").executes(c -> {
+                    // Feasibility test C0.1: the Kawa runtime and classes compiled from Scheme, inside the mod.
+                    List<String> out = new ArrayList<>();
+                    for (java.util.function.Supplier<String> part : List.<java.util.function.Supplier<String>>of(
+                            io.github.pirut.bloodfeud.feud.tactics.LispProbe::run,
+                            io.github.pirut.bloodfeud.feud.tactics.LispProbe::doctrine)) {
+                        try {
+                            out.add(part.get());
+                        } catch (Throwable e) { // each part on its own: one failing doesn't hide the other
+                            BloodFeud.LOG.error("Blood Feud: part of the Lisp probe failed", e);
+                            out.add("error=" + e);
+                        }
                     }
+                    return reply(c, out);
                 }))
                 .then(Commands.literal("sight")
                         .then(Commands.literal("watchers").executes(c -> {

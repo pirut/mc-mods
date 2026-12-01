@@ -2,9 +2,20 @@ plugins {
     id 'mcmods.neoforge'
 }
 
-apply from: '../clojure.gradle'
+apply from: '../kawa.gradle'
 
 dependencies {
-    // The Clojure runtime goes inside the jar, and on the dev runs' class path.
-    clojureLibs.each { jarJar(it); additionalRuntimeClasspath it }
+    // Dev runs load the Kawa runtime from the class path.
+    additionalRuntimeClasspath kawaLib
+}
+
+// In the jar, Kawa's classes go into the mod's own jar, without Kawa's META-INF (DECISIONS.md D-36): NeoForge refuses
+// the service file in Kawa's jar ("kawa.standard.SchemeScriptEngineFactory #Scheme" is not a Java identifier) and the
+// server won't start. That service (Kawa as a javax.script engine) isn't used. Kawa's licence is in
+// META-INF/LICENSE-kawa.txt (common resources).
+tasks.named('jar') {
+    dependsOn tasks.named('verifyKawa')
+    from({ zipTree(configurations.compileClasspath.find { it.name == 'kawa-3.1.1.jar' }) }) {
+        exclude 'META-INF/**'
+    }
 }

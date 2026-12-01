@@ -9,7 +9,7 @@ import java.util.Random;
  * symbolic commander ({@code bloodfeud.tactics.doctrine}, loaded by {@link SymbolicCommander}) is measured against.
  * Stateless and so thread-safe; the only randomness is the per-unit jitter, seeded from the seed and the unit's id.
  *
- * <p>Floating-point expressions are written in the same order as the doctrine (and as the Clojure implementation), so
+ * <p>Floating-point expressions are written in the same order as the doctrine (and as the symbolic implementation), so
  * the two agree to the last bit, not just within a tolerance.
  */
 public final class DoctrineCommander implements Commander {

@@ -747,7 +747,7 @@ def scenario_showcase(args):
 
 def scenario_army(args):
     """C0.3: real mobs in bands of 20 round a moving enemy, commanded once a second by the war room (the general and
-    every leader at once, off the server thread), in Java and in Clojure; and the same mobs with no war room, for the
+    every leader at once, off the server thread), in Java and in Kawa; and the same mobs with no war room, for the
     game's own cost. Tick times include the mod's part (D-24)."""
     d = out_dir("army")
     sizes = [int(x) for x in args.sizes.split(",")]
@@ -769,7 +769,7 @@ def scenario_army(args):
                 raise BridgeError("couldn't spawn the army: " + out)
             spawned = int(kv(out)["spawned"])
             time.sleep(10)  # let them land and the forced chunks settle
-            for mode in ("off", "java", "clojure"):
+            for mode in ("off", "java", "kawa"):
                 cmd(f"bloodfeud bridge army run {mode}", quiet=True)
                 time.sleep(3)
                 cmd("bloodfeud bridge perf reset", quiet=True)
@@ -780,7 +780,7 @@ def scenario_army(args):
                 row = {"mobs": spawned, "bands": bands, "mode": mode, **{k2: perf[k2] for k2 in
                        ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms", "modTickP95Ms", "longestModTickMs")},
                        **{k2: army[k2] for k2 in ("alive", "rounds", "orders", "skipped", "queuePeak", "decideMeanMs", "decideMaxMs", "leaderMaxMs",
-                                                  "snapshotMaxMs", "applyMaxMs", "clojureStartMs", "threads")}}
+                                                  "snapshotMaxMs", "applyMaxMs", "lispLoadMs", "threads")}}
                 rows.append(row)
                 say(" ".join(f"{k2}={v}" for k2, v in row.items()))
                 check_log()
@@ -791,7 +791,7 @@ def scenario_army(args):
     cols = ["mobs", "bands", "mode", "alive", "tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms", "modTickP95Ms",
             "longestModTickMs", "rounds",
             "orders", "skipped", "queuePeak",
-            "decideMeanMs", "decideMaxMs", "leaderMaxMs", "snapshotMaxMs", "applyMaxMs", "clojureStartMs", "threads"]
+            "decideMeanMs", "decideMaxMs", "leaderMaxMs", "snapshotMaxMs", "applyMaxMs", "lispLoadMs", "threads"]
     table = ["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]
     write(os.path.join(d, "army.tsv"), "\n".join(table))
     print("\n".join(table))
@@ -810,7 +810,7 @@ def scenario_army(args):
 
 def prod_check(loader, keep=False):
     """C0.1 against the real thing: a dedicated server installed from the loader's own installer, with the mod's
-    built jar in mods/ exactly as a player installs it (nested Clojure runtime included), the probe run over RCON.
+    built jar in mods/ exactly as a player installs it (nested Kawa runtime included), the probe run over RCON.
     Uses mods/bloodfeud/<loader>/run-prod/ (git-ignored)."""
     import shutil
     import urllib.request
@@ -868,10 +868,10 @@ def prod_check(loader, keep=False):
             if proc.poll() is not None or time.time() - t0 > 900:
                 for l in read_lines(log_path)[-40:]:
                     print("  " + l)
-                raise BridgeError(f"the {loader} server didn't start")
+                raise BridgeError(f"the {loader} server didn't start (log: {log_path})")
             time.sleep(2)
         say(f"{loader} server ready after {time.time() - t0:.0f} s")
-        for c in ("bloodfeud bridge clojure", "bloodfeud bridge clojure", "bloodfeud bridge status"):
+        for c in ("bloodfeud bridge lisp", "bloodfeud bridge lisp", "bloodfeud bridge status"):
             r = Rcon(password)  # one connection per command: NeoForge's RCON closes a reused one
             try:
                 out = r.command(c)
@@ -883,7 +883,7 @@ def prod_check(loader, keep=False):
         if traces:
             raise BridgeError("stack trace through the mod: " + traces[0][0])
         if "aot=true" not in results[0]:
-            raise BridgeError("the Clojure probe didn't run from AOT classes: " + results[0])
+            raise BridgeError("the Lisp probe didn't run from classes compiled into the mod: " + results[0])
         if "doctrine same=true" not in results[0]:
             raise BridgeError("the symbolic doctrine in the jar didn't match the Java one: " + results[0])
         say(f"C0.1 on a real {loader} server: PASS ({jar})")
@@ -893,7 +893,10 @@ def prod_check(loader, keep=False):
             proc.stdin.flush()
             proc.wait(timeout=120)
         except Exception:
-            os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # it had already ended (a server that failed to start, say)
     return results
 
 

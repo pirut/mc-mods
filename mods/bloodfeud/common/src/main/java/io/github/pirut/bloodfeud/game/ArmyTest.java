@@ -1,7 +1,7 @@
 package io.github.pirut.bloodfeud.game;
 
 import io.github.pirut.bloodfeud.BloodFeud;
-import io.github.pirut.bloodfeud.feud.tactics.ClojureRuntime;
+import io.github.pirut.bloodfeud.feud.tactics.LispRuntime;
 import io.github.pirut.bloodfeud.feud.tactics.Commander;
 import io.github.pirut.bloodfeud.feud.tactics.DoctrineCommander;
 import io.github.pirut.bloodfeud.feud.tactics.Field;
@@ -59,6 +59,7 @@ final class ArmyTest {
     static final long PATH_BUDGET_NANOS = 2_000_000;
     static final double SAME_PLACE = 3.0;
     int queuePeak;
+    long lispLoadNanos;
     double decideMsMax, decideMsSum, generalMsMax, leaderMsMax, snapshotMsMax, applyMsMax;
 
     record Result(List<Field.Order> orders, double decideMs, double generalMs, double leaderMsMax) {
@@ -128,7 +129,7 @@ final class ArmyTest {
         mode = how;
         commander = switch (how) {
             case "java" -> new DoctrineCommander();
-            case "clojure" -> null; // loaded off the server thread, on the first round
+            case "kawa" -> null; // loaded off the server thread, on the first round
             default -> null;
         };
         rounds = appliedOrders = skippedOrders = 0;
@@ -202,10 +203,14 @@ final class ArmyTest {
     /** Off the server thread: the general, then every band's leader at once on the leaders' pool. */
     private Result decide(String how, Field field, long seed) {
         Commander c = commander;
-        if (how.equals("clojure")) {
-            if (c == null) c = commander = SymbolicCommander.load(); // starts Clojure here, off the server thread
+        if (how.equals("kawa")) {
+            if (c == null) {
+                long t0 = System.nanoTime();
+                c = commander = SymbolicCommander.load(); // loads the Kawa classes here, off the server thread
+                lispLoadNanos = System.nanoTime() - t0;
+            }
             Commander cc = c;
-            return ClojureRuntime.call(() -> decideWith(cc, field, seed));
+            return LispRuntime.call(() -> decideWith(cc, field, seed));
         }
         return decideWith(c, field, seed);
     }
@@ -281,8 +286,8 @@ final class ArmyTest {
 
     List<String> status() {
         return List.of(String.format(Locale.ROOT,
-                "army mode=%s bands=%d alive=%d threads=%d rounds=%d orders=%d skipped=%d queuePeak=%d queued=%d decideMeanMs=%.2f decideMaxMs=%.2f generalMaxMs=%.3f leaderMaxMs=%.3f snapshotMaxMs=%.3f applyMaxMs=%.3f clojureStartMs=%.1f",
+                "army mode=%s bands=%d alive=%d threads=%d rounds=%d orders=%d skipped=%d queuePeak=%d queued=%d decideMeanMs=%.2f decideMaxMs=%.2f generalMaxMs=%.3f leaderMaxMs=%.3f snapshotMaxMs=%.3f applyMaxMs=%.3f lispLoadMs=%.1f",
                 mode, bands.size(), alive(), THREADS, rounds, appliedOrders, skippedOrders, queuePeak, queue.size(), rounds == 0 ? 0 : decideMsSum / rounds, decideMsMax,
-                generalMsMax, leaderMsMax, snapshotMsMax, applyMsMax, ClojureRuntime.startNanos() / 1e6));
+                generalMsMax, leaderMsMax, snapshotMsMax, applyMsMax, lispLoadNanos / 1e6));
     }
 }

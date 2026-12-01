@@ -1,0 +1,91 @@
+// Kawa in Blood Feud (the war room, DECISIONS.md D-35), applied by fabric/ and neoforge/build.gradle. Kawa is a Scheme
+// that compiles to ordinary JVM classes (MIT licence). Its runtime is a dependency nested in the jar; the mod's Scheme
+// sources are compiled here, ahead of time, so the game never compiles anything at run time.
+
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'org.ow2.asm:asm:9.7.1' } // to strip local-variable tables (see compileKawa)
+}
+
+// Kawa 3.1.1 as republished on Maven Central. Checked to be byte for byte the kawa.jar of GNU's signed release
+// (kawa-3.1.1.zip, signed by Per Bothner, key B6CE08389509C79596B4FE46A53CBE55D269E756); the build refuses any other.
+ext.kawaLib = 'com.github.arvyy:kawa:3.1.1'
+def kawaSha256 = '6eb9507cdf2e3f15cfbfd74693027e7fb270285f8b32ce3a97290866a2746e70'
+
+def kawaSrc = file("${projectDir}/../common/src/main/kawa")
+def aotDir = layout.buildDirectory.dir('kawa-aot')
+
+dependencies {
+    implementation kawaLib
+}
+
+def verifyKawa = tasks.register('verifyKawa') {
+    description = 'Checks the Kawa runtime is the one verified against GNU\'s signed release.'
+    def files = configurations.compileClasspath
+    doLast {
+        def jar = files.find { it.name == 'kawa-3.1.1.jar' }
+        if (jar == null) throw new GradleException('kawa-3.1.1.jar is not on the compile class path')
+        def digest = java.security.MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
+        if (digest != kawaSha256) {
+            throw new GradleException("kawa-3.1.1.jar has SHA-256 ${digest}, not the verified ${kawaSha256}: refusing it")
+        }
+    }
+}
+
+def compileKawa = tasks.register('compileKawa', JavaExec) {
+    description = 'Compiles the mod\'s Kawa (Scheme) sources ahead of time.'
+    dependsOn tasks.named('compileJava'), verifyKawa
+    inputs.dir(kawaSrc)
+    outputs.dir(aotDir)
+    mainClass = 'kawa.repl'
+    classpath = files(sourceSets.main.java.classesDirectory) + sourceSets.main.compileClasspath
+    def out = aotDir.get().asFile
+    // Every .scm under common/src/main/kawa, in a stable order.
+    def sources = fileTree(kawaSrc).matching { include '**/*.scm' }.files.sort { it.path }
+    // Warnings as errors: an untyped call Kawa can't resolve would silently become run-time reflection.
+    args(['--warn-undefined-variable', '--warn-unknown-member', '--warn-invoke-unknown-method', '--warn-uninitialized',
+          '--warn-void-used', '--warn-as-error', '-d', out.absolutePath, '-C'] + sources.collect { it.absolutePath })
+    doFirst {
+        delete out
+        out.mkdirs()
+    }
+    // Fabric's tiny-remapper failed on the local-variable tables the Lisp compiler (Clojure, then) wrote (D-33). They
+    // are only debugging names; line numbers stay. These classes use nothing of Minecraft: nothing in them to remap.
+    doLast {
+        fileTree(out).matching { include '**/*.class' }.each { File f ->
+            def reader = new org.objectweb.asm.ClassReader(f.bytes)
+            def writer = new org.objectweb.asm.ClassWriter(0)
+            reader.accept(new LocalsStripper(writer), 0)
+            f.bytes = writer.toByteArray()
+        }
+    }
+}
+
+sourceSets.main.output.dir(aotDir, builtBy: compileKawa)
+
+/** Passes a class through unchanged but for its methods' local-variable tables. */
+class LocalsStripper extends org.objectweb.asm.ClassVisitor {
+    LocalsStripper(org.objectweb.asm.ClassVisitor next) {
+        super(org.objectweb.asm.Opcodes.ASM9, next)
+    }
+
+    @Override
+    org.objectweb.asm.MethodVisitor visitMethod(int access, String name, String desc, String sig, String[] exceptions) {
+        def mv = super.visitMethod(access, name, desc, sig, exceptions)
+        return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9, mv) {
+            @Override
+            void visitLocalVariable(String n, String d, String s, org.objectweb.asm.Label start, org.objectweb.asm.Label end, int index) {
+            }
+        }
+    }
+}
+
+// The C0.2 benchmark (TacticsLab, in the test sources): `./gradlew :bloodfeud:fabric:tacticsLab`; the table is printed
+// and saved as build/tactics-lab.csv.
+tasks.register('tacticsLab', JavaExec) {
+    description = 'Runs the war-room benchmark (feasibility test C0.2).'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.pirut.bloodfeud.feud.tactics.TacticsLab'
+    args layout.buildDirectory.file('tactics-lab.csv').get().asFile.absolutePath
+}

@@ -16,7 +16,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 /**
- * Feasibility test C0.2: what the war room costs per round, the Java reference against the symbolic (Clojure)
+ * Feasibility test C0.2: what the war room costs per round, the Java reference against the symbolic (Kawa)
  * commander, for L bands × U units. A round is one general's plan and one leader's orders per band, on a new Field
  * (the enemy moves every round).
  *
@@ -70,7 +70,7 @@ public final class TacticsLab {
         THREADS.setThreadAllocatedMemoryEnabled(true);
         Map<String, Commander> impls = new LinkedHashMap<>();
         impls.put("java", new DoctrineCommander());
-        impls.put("clojure", SymbolicCommander.load());
+        impls.put("kawa", SymbolicCommander.load());
         int threads = poolSize();
         ExecutorService pool = Executors.newFixedThreadPool(threads, r -> {
             Thread t = new Thread(r, "tactics-lab-leader");
@@ -194,11 +194,11 @@ public final class TacticsLab {
                     r.cpuMs(), r.cpuP95Ms(), r.parWallMs(), r.parWallP95Ms(), r.allocKb());
         }
         out.println();
-        out.println("Clojure / Java, single-threaded CPU per round (and allocation):");
-        out.printf(Locale.ROOT, "%4s %5s | %10s %10s | %8s | %8s%n", "L", "U", "java ms", "clj ms", "CPU x", "alloc x");
+        out.println("Kawa / Java, single-threaded CPU per round (and allocation):");
+        out.printf(Locale.ROOT, "%4s %5s | %10s %10s | %8s | %8s%n", "L", "U", "java ms", "kawa ms", "CPU x", "alloc x");
         for (Row j : rows) {
             if (!j.impl().equals("java")) continue;
-            Row c = find(rows, "clojure", j.bands(), j.units());
+            Row c = find(rows, "kawa", j.bands(), j.units());
             if (c == null) continue;
             out.printf(Locale.ROOT, "%4d %5d | %10.3f %10.3f | %8.2f | %8.2f%n", j.bands(), j.units(), j.cpuMs(), c.cpuMs(),
                     c.cpuMs() / j.cpuMs(), c.allocKb() / j.allocKb());
@@ -209,13 +209,13 @@ public final class TacticsLab {
 
     /** The C0.2 verdict, or why it could not be given. */
     public static String gate(List<Row> rows) {
-        Row c = find(rows, "clojure", GATE_BANDS, GATE_UNITS);
-        if (c == null) return "C0.2 gate: not evaluated (no clojure row at L=" + GATE_BANDS + ", U=" + GATE_UNITS + ")";
+        Row c = find(rows, "kawa", GATE_BANDS, GATE_UNITS);
+        if (c == null) return "C0.2 gate: not evaluated (no kawa row at L=" + GATE_BANDS + ", U=" + GATE_UNITS + ")";
         Row j = find(rows, "java", GATE_BANDS, GATE_UNITS);
         boolean cpuOk = c.cpuMs() < GATE_CPU_MS, leadOk = c.leaderP95Us() / 1e3 < GATE_LEADER_P95_MS;
         return String.format(Locale.ROOT,
-                "C0.2 gate at L=%d, U=%d: clojure CPU/round %.3f ms (< %.0f ms: %s), clojure leader p95 %.3f ms (< %.0f ms: %s)"
-                        + " -> %s%n           (no gate) clojure/java CPU ratio %s",
+                "C0.2 gate at L=%d, U=%d: kawa CPU/round %.3f ms (< %.0f ms: %s), kawa leader p95 %.3f ms (< %.0f ms: %s)"
+                        + " -> %s%n           (no gate) kawa/java CPU ratio %s",
                 GATE_BANDS, GATE_UNITS, c.cpuMs(), GATE_CPU_MS, cpuOk ? "yes" : "NO", c.leaderP95Us() / 1e3,
                 GATE_LEADER_P95_MS, leadOk ? "yes" : "NO", cpuOk && leadOk ? "PASS" : "FAIL",
                 j == null ? "n/a" : String.format(Locale.ROOT, "%.2fx", c.cpuMs() / j.cpuMs()));
@@ -229,10 +229,10 @@ public final class TacticsLab {
     public static void writeCsv(List<Row> rows, Path path) throws IOException {
         List<String> lines = new ArrayList<>();
         lines.add("impl,bands,units,rounds,threads,general_us,leader_p50_us,leader_p95_us,leader_max_us,"
-                + "cpu_ms,cpu_p95_ms,par_wall_ms,par_wall_p95_ms,alloc_kb,clj_java_cpu_ratio");
+                + "cpu_ms,cpu_p95_ms,par_wall_ms,par_wall_p95_ms,alloc_kb,kawa_java_cpu_ratio");
         for (Row r : rows) {
             Row j = find(rows, "java", r.bands(), r.units());
-            String ratio = r.impl().equals("clojure") && j != null ? fmt(r.cpuMs() / j.cpuMs()) : "";
+            String ratio = r.impl().equals("kawa") && j != null ? fmt(r.cpuMs() / j.cpuMs()) : "";
             lines.add(String.join(",", r.impl(), Integer.toString(r.bands()), Integer.toString(r.units()),
                     Integer.toString(r.rounds()), Integer.toString(r.threads()), fmt(r.generalUs()), fmt(r.leaderP50Us()),
                     fmt(r.leaderP95Us()), fmt(r.leaderMaxUs()), fmt(r.cpuMs()), fmt(r.cpuP95Ms()), fmt(r.parWallMs()),

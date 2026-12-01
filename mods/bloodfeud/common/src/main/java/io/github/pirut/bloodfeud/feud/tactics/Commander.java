@@ -9,7 +9,7 @@ import java.util.List;
  * threads, and the same field and seed give the same orders wherever they run.
  *
  * <p>The doctrine both implementations follow (Java reference {@link DoctrineCommander}, and the symbolic one in
- * Clojure) is written down in {@code mods/bloodfeud/TACTICS.md}; {@code CommanderEquivalenceTest} holds them to it.
+ * Kawa) is written down in {@code mods/bloodfeud/TACTICS.md}; {@code CommanderEquivalenceTest} holds them to it.
  */
 public interface Commander {
     /** The general: one plan per band, in band order. */

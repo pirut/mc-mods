@@ -436,6 +436,63 @@ O código da sala de guerra fala com o resto do mod só pelo contrato `Commander
 exige as mesmas decisões que a referência em Java: trocar de dialeto seria reescrever `doctrine.clj` e repetir o C0.1 e o
 C0.2 com o novo runtime. Fica aberto como A17.
 
+### D-35 Trocar o Clojure pelo Kawa e repetir o C0
+
+(a) O utilizador quer a IA simbólica num dialeto de Lisp cuja licença seja compatível com LGPL/GPL, e preferiu trocar já,
+antes de construir mais em cima do Clojure (EPL-1.0, A17). (b) **Kawa 3.1.1** (Scheme na JVM, núcleo X11/MIT), compilado
+antes do jogo para classes Java normais (`kawa.gradle`, `kawa.repl -C`). A doutrina simbólica passa a ser a classe
+`bloodfeud.tactics.KawaDoctrine`, de `common/src/main/kawa/bloodfeud/tactics/doctrine.scm`, carregada por nome
+(`SymbolicCommander`, `LispRuntime`); a sonda é `KawaProbe` (`/bloodfeud bridge lisp`). O Clojure saiu do código, do
+build e dos jars; D-30 e D-33 ficam como história (o passo que retira as tabelas de variáveis locais mantém-se para as
+classes do Kawa). O C0 repete-se inteiro com o Kawa, com os mesmos portões (D-29, D-34). (c) O contrato
+`Commander`/`Field`, a referência em Java e o teste de equivalência não mudam, por isso a troca só toca na IA
+simbólica. (d) Manter o Clojure e resolver a licença depois obrigaria a refazer tudo mais tarde, como o utilizador
+apontou; o ABCL também é compatível, mas é mais pesado.
+
+**Proveniência do Kawa.** A GNU distribui o Kawa 3.1.1 em `ftp.gnu.org/pub/gnu/kawa/kawa-3.1.1.zip`, assinado. A
+assinatura foi verificada com o porta-chaves oficial da GNU (`gnu-keyring.gpg`): "Good signature from Per Bothner",
+chave `B6CE08389509C79596B4FE46A53CBE55D269E756`, de 16-01-2020. O `lib/kawa.jar` desse zip é byte a byte igual ao
+artefacto `com.github.arvyy:kawa:3.1.1` do Maven Central (republicação por terceiros): SHA-1
+`d4db8e9a7b4714fd5a4b77a0a23085d317bfaa27`, SHA-256 `6eb9507cdf2e3f15cfbfd74693027e7fb270285f8b32ce3a97290866a2746e70`. O
+build usa o artefacto do Maven Central e recusa-o se o SHA-256 for outro (`verifyKawa`). O jar padrão não traz o JEmacs
+nem o BRL (as partes com outra licença); o aviso da licença MIT vai em `META-INF/LICENSE-kawa.txt`.
+
+Primeiras medidas (servidores reais com o jar final): a classe compilada carrega em ~5 ms; a primeira chamada leva 128 ms
+(Fabric) a 165 ms (NeoForge), o Kawa a iniciar o seu ambiente Scheme; as seguintes, ~0,1 ms. O Clojure precisava de 390
+a 920 ms para arrancar.
+
+### D-36 No NeoForge, as classes do Kawa vão dentro do jar do mod, sem o META-INF do Kawa
+
+(a) Com o jar do Kawa embutido (`jarJar`), o servidor NeoForge real nem arrancava: o carregador de módulos rejeita o
+ficheiro `META-INF/services/javax.script.ScriptEngineFactory` do Kawa (a linha "kawa.standard.SchemeScriptEngineFactory
+#Scheme" não é um identificador Java; o Java aceita o comentário, o NeoForge não). (b) No NeoForge, as classes do Kawa
+entram no próprio jar do mod, sem o `META-INF` do Kawa; no Fabric o jar do Kawa continua embutido tal como está (o Fabric
+não lê esse ficheiro). (c) Esse serviço só serve para usar o Kawa como motor de `javax.script`, que o mod não usa. Com
+isto, o servidor NeoForge arranca e a sonda do Kawa corre. (d) Publicar uma cópia corrigida do jar do Kawa como
+dependência obrigava a um repositório local de artefactos só para isto. Risco aceite: se outro mod trouxer também as
+classes do Kawa no seu jar, os pacotes `gnu.*`/`kawa.*` repetem-se no NeoForge.
+
+### D-37 Resultados do C0 com o Kawa (contentor Ubuntu de 4 CPUs)
+
+- **C0.1 — PASSA** nos dois servidores reais (Fabric e NeoForge) com o jar final. As classes compiladas do Kawa
+  carregam em 5 a 9 ms; a primeira chamada leva 161 a 209 ms (o Kawa a iniciar o seu ambiente Scheme, uma vez por
+  servidor, a fazer fora da thread do servidor); as seguintes, ~0,1 ms. A doutrina verdadeira dentro do jar dá os mesmos
+  6 planos e 72 ordens que a referência em Java.
+- **C0.2 — PASSA.** A doutrina simbólica em Kawa (regras como dados em S-expressions, um motor de factos e a primeira
+  regra que se cumpre dispara) dá exatamente as mesmas decisões que o Java: 5000 campos aleatórios, 840 905 ordens, e
+  173 600 ordens nos tamanhos do banco de ensaio, diferença máxima 0,00. O teste de equivalência passou a exigir
+  igualdade exata dos pontos (antes tolerava 1e-9, o que deixava passar versões estragadas que só mexem nos últimos bits;
+  o subagente mostrou-o com duas cópias estragadas). Com 50 líderes e 1000 mobs, o Kawa gasta 0,41 a 0,48 ms de CPU por
+  ronda (limite 100 ms) e o p95 por líder fica nos microssegundos. Custa 3 a 7 vezes o Java (o Clojure custava 2 a 4):
+  o protocolo de chamada de closures do Kawa e os factos em caixas, não reflexão (verificado no bytecode; o build compila
+  com os avisos do Kawa tratados como erros).
+- **C0.3 — PASSA** (portão do D-34: p95 da parte do mod abaixo de 5 ms, com 300 ou mais mobs). Mundo plano, bandos de 20:
+  com 300 mobs o Kawa fica em p50 2,3 ms, p95 3,9 ms e pior 5,3 ms; com 600, p50 2,6 ms, p95 3,9 ms e pior 5,5 ms; decidir
+  custa 1,1 a 1,3 ms de média fora da thread do servidor. Os ticks totais e os picos são os mesmos que com o Java e com o
+  Clojure: o peso está no próprio jogo e nos caminhos, não no dialeto.
+
+O C0 está completo com o Kawa, que fica como fundação da sala de guerra.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -456,4 +513,4 @@ C0.2 com o novo runtime. Fica aberto como A17.
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
 | A15 | Em aberto | Intercetar caravanas: não feito |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
-| A17 | Em aberto | Licença do runtime Lisp no jar (EPL-1.0 do Clojure contra LGPL/GPL): adiada pelo utilizador; candidatos Kawa (MIT) e ABCL (GPL com exceção Classpath) (D-34) |
+| A17 | Resolvido | O Clojure (EPL-1.0) foi trocado pelo Kawa (MIT), compatível com LGPL/GPL (D-35) |

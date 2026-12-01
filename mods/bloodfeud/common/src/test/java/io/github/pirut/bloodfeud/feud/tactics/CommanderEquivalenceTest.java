@@ -22,16 +22,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 /**
- * C0: the symbolic commander (Clojure, {@code bloodfeud.tactics.doctrine}) gives the same plans and orders as the Java
- * reference ({@link DoctrineCommander}) over many generated fields and seeds, and the generated fields really cover
- * the doctrine of TACTICS.md.
+ * C0: the symbolic commander (Kawa, the class {@value SymbolicCommander#CLASS} compiled from
+ * {@code common/src/main/kawa/bloodfeud/tactics/doctrine.scm}) gives the same plans and orders as the Java reference
+ * ({@link DoctrineCommander}) over many generated fields and seeds, and the generated fields really cover the doctrine
+ * of TACTICS.md.
  */
 class CommanderEquivalenceTest {
-    static final double EPS = 1e-9;
+    /**
+     * Points must be exactly equal: both follow TACTICS.md's arithmetic in the same order, so they agree to the last bit,
+     * and a tolerance let changes that only move the last bits (spin as an exact 7/10, the ring angle grouped differently)
+     * pass unseen (DECISIONS.md D-37).
+     */
+    static final double EPS = 0.0;
     static final List<String> GENERAL_RULES =
             List.of("broken", "outmatched", "sheltered-foe", "night-ambush", "far-harass", "press");
     static final List<String> LEADER_WHYS;
@@ -44,12 +51,12 @@ class CommanderEquivalenceTest {
     }
 
     static Commander java;
-    static Commander clojure;
+    static Commander kawa;
 
     @BeforeAll
     static void load() {
         java = new DoctrineCommander();
-        clojure = SymbolicCommander.load();
+        kawa = SymbolicCommander.load();
     }
 
     private long ordersCompared, plansCompared;
@@ -87,16 +94,16 @@ class CommanderEquivalenceTest {
     void leadersGiveTheSameOrdersOnManyThreads() throws Exception {
         Field f = TacticsFields.field(77, 60, 1500);
         long seed = 1234567L;
-        List<Field.BandPlan> plans = clojure.plan(f, seed);
+        List<Field.BandPlan> plans = kawa.plan(f, seed);
         List<List<Field.Order>> alone = new ArrayList<>();
-        for (Field.BandPlan bp : plans) alone.add(clojure.lead(f, bp, seed));
+        for (Field.BandPlan bp : plans) alone.add(kawa.lead(f, bp, seed));
         ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
             for (int rep = 0; rep < 5; rep++) {
                 List<Field.BandPlan> shuffled = new ArrayList<>(plans);
                 Collections.shuffle(shuffled, new Random(rep));
                 List<Future<List<Field.Order>>> fs = new ArrayList<>();
-                for (Field.BandPlan bp : shuffled) fs.add(pool.submit(() -> clojure.lead(f, bp, seed)));
+                for (Field.BandPlan bp : shuffled) fs.add(pool.submit(() -> kawa.lead(f, bp, seed)));
                 for (int i = 0; i < shuffled.size(); i++) {
                     int at = plans.indexOf(shuffled.get(i));
                     assertEquals(alone.get(at), fs.get(i).get(), "band " + shuffled.get(i).band() + " on a pool");
@@ -104,6 +111,20 @@ class CommanderEquivalenceTest {
             }
         } finally {
             pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void aPlanForABandNotInTheFieldIsRefusedByBoth() {
+        Field f = TacticsFields.field(5, 4, 40);
+        int missing = 0; // band ids are 1, 4, 7, 10
+        for (Field.Plan p : Field.Plan.values()) {
+            Field.BandPlan bp = new Field.BandPlan(missing, p, "nowhere");
+            for (Commander c : List.of(java, kawa)) {
+                IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> c.lead(f, bp, 1L),
+                        c.getClass().getName() + " under " + p);
+                assertEquals("no band 0 in the field", e.getMessage(), c.getClass().getName());
+            }
         }
     }
 
@@ -164,16 +185,16 @@ class CommanderEquivalenceTest {
     // ------------------------------------------------------------------------------------------------------------
 
     private void compare(Field f, long seed, String where, boolean allPlans) {
-        List<Field.BandPlan> pj = java.plan(f, seed), pc = clojure.plan(f, seed);
+        List<Field.BandPlan> pj = java.plan(f, seed), pc = kawa.plan(f, seed);
         assertEquals(pj, pc, where + ": plans");
         plansCompared += pj.size();
         for (Field.BandPlan bp : pj) {
-            sameOrders(java.lead(f, bp, seed), clojure.lead(f, bp, seed), where + ", band " + bp.band() + " " + bp.plan());
+            sameOrders(java.lead(f, bp, seed), kawa.lead(f, bp, seed), where + ", band " + bp.band() + " " + bp.plan());
             if (!allPlans) continue;
             // Every leader rule on every band too, not only the plan the general chose.
             for (Field.Plan p : EnumSet.complementOf(EnumSet.of(bp.plan()))) {
                 Field.BandPlan forced = new Field.BandPlan(bp.band(), p, "forced");
-                sameOrders(java.lead(f, forced, seed), clojure.lead(f, forced, seed),
+                sameOrders(java.lead(f, forced, seed), kawa.lead(f, forced, seed),
                         where + ", band " + bp.band() + " forced " + p);
             }
         }
