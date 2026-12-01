@@ -38,13 +38,21 @@ class CubeStorageTest {
     @Test void undecodablePaletteSurvivesConcurrentPutFlushAndRestart(@TempDir Path directory) throws Exception {
         SkylightPolicyTest.registries();
         CubeCodec codec = new CubeCodec(SkylightPolicyTest.biomes);
-        CompoundTag original = marked(17);
+        CompoundTag original = codec.writeGenerated(CubeKey.x(CUBE), CubeKey.y(CUBE), CubeKey.z(CUBE),
+                new net.minecraft.world.level.chunk.LevelChunkSection(SkylightPolicyTest.biomes), List.of());
+        original.remove(CubeCodec.UNTOUCHED);
+        original.putInt("sentinel", 17);
         original.putString("blocks", "not a palette");
         CubeStorage seed = new CubeStorage(directory);
         seed.put(CUBE, original);
         seed.close();
         Path file = directory.resolve(names(directory).getFirst());
         byte[] bytes = Files.readAllBytes(file);
+        CubeStorage cold = new CubeStorage(directory);
+        cold.beforeReplacement(codec::read);
+        cold.put(CUBE, marked(99));
+        cold.close();
+        assertArrayEquals(bytes, Files.readAllBytes(file), "a cold write must validate the existing cube first");
         long neighbour = CubeKey.pack(2, 10, -4);
         for (boolean shared : List.of(false, true)) {
             CubeStorage storage = new CubeStorage(directory);
@@ -56,7 +64,7 @@ class CubeStorageTest {
                     started.countDown();
                     try { assertTrue(queued.await(5, java.util.concurrent.TimeUnit.SECONDS)); }
                     catch (InterruptedException interrupted) { throw new AssertionError(interrupted); }
-                    return codec.read(raw);
+                    return codec.read(CUBE, raw);
                 })));
                 assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS));
                 try {
