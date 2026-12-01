@@ -107,6 +107,10 @@ final class Miners {
     private CampBuilder.Sight sight = CampBuilder::seenByPlayer;
     /** Columns read for faces so far and in the busiest tick, for the bridge. */
     long columnsRead, mostColumnsInATick, delivered, lost;
+    /** Where the miners' time goes since the last perf reset: looking for faces, choosing who goes out, the miners' own work. */
+    long scanNanos, scanMaxNanos, secondNanos, secondMaxNanos, workNanos, workMaxNanos, ticks;
+    /** Test bridge only: off sends every miner back in and sends none out. */
+    private boolean enabled = true;
     private int scanTurn;
 
     Miners(Live live) {
@@ -157,14 +161,39 @@ final class Miners {
 
     // ---------------------------------------------------------------- every tick
 
+    void setEnabled(MinecraftServer server, boolean on) {
+        if (!on) clearAll(server);
+        enabled = on;
+    }
+
+    void resetStats() {
+        scanNanos = scanMaxNanos = secondNanos = secondMaxNanos = workNanos = workMaxNanos = ticks = 0;
+        mostColumnsInATick = 0;
+    }
+
     void tick(MinecraftServer server, long gt) {
         Feud f = live.feud();
-        if (f.strategist == null) {
+        if (f.strategist == null || !enabled) {
             if (!miners.isEmpty()) clearAll(server);
             return;
         }
+        ticks++;
+        long t0 = System.nanoTime();
         if (gt % 20 == 3) second(server, f, gt);
+        long t1 = System.nanoTime();
         scan(f, gt);
+        long t2 = System.nanoTime();
+        secondNanos += t1 - t0;
+        secondMaxNanos = Math.max(secondMaxNanos, t1 - t0);
+        scanNanos += t2 - t1;
+        scanMaxNanos = Math.max(scanMaxNanos, t2 - t1);
+        work(server, f, gt);
+        long t3 = System.nanoTime();
+        workNanos += t3 - t2;
+        workMaxNanos = Math.max(workMaxNanos, t3 - t2);
+    }
+
+    private void work(MinecraftServer server, Feud f, long gt) {
         for (Iterator<Miner> it = miners.values().iterator(); it.hasNext(); ) {
             Miner m = it.next();
             Pack p = f.pack(m.pack);
@@ -564,8 +593,13 @@ final class Miners {
     List<String> report() {
         Feud f = live.feud();
         List<String> out = new ArrayList<>();
+        double n = Math.max(1, ticks);
         out.add("mine miners=" + miners.size() + " sites=" + sites.size() + " delivered=" + delivered + " lost=" + lost
-                + " columns=" + columnsRead + " mostColumnsInATick=" + mostColumnsInATick);
+                + " columns=" + columnsRead + " mostColumnsInATick=" + mostColumnsInATick + " enabled=" + enabled
+                + String.format(java.util.Locale.ROOT,
+                " scanMeanMs=%.4f scanMaxMs=%.3f secondMeanMs=%.4f secondMaxMs=%.3f workMeanMs=%.4f workMaxMs=%.3f",
+                scanNanos / n / 1e6, scanMaxNanos / 1e6, secondNanos / n / 1e6, secondMaxNanos / 1e6,
+                workNanos / n / 1e6, workMaxNanos / 1e6));
         for (Pack p : f.packs.values()) {
             Site site = sites.get(p.id);
             double face = 0, held = 0;

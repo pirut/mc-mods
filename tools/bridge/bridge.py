@@ -894,13 +894,31 @@ def scenario_mine(args):
         log.append("perf: " + " ".join(f"{k}={perf[k]}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
                                                                   "modTickP95Ms", "longestModTickMs")))
         log.append("mine: " + " ".join(f"{k}={v}" for k, v in head.items()))
+        parts = kv(perf_lines[3]) if len(perf_lines) > 3 else {}
+        log.append("parts (miners on): " + " ".join(f"{k}={v}" for k, v in parts.items()))
+        # A/B on the same world and camps: the same window with the miners sent back in and none sent out
+        cmd("bloodfeud bridge mine off", quiet=True)
+        time.sleep(5)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(args.window)
+        off_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        off = {**kv(off_lines[0]), **kv(off_lines[2])}
+        log.append("perf (miners off): " + " ".join(f"{k}={off[k]}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
+                                                                              "modTickP95Ms", "longestModTickMs")))
+        log.append("parts (miners off): " + (off_lines[3] if len(off_lines) > 3 else ""))
+        cmd("bloodfeud bridge mine on", quiet=True)
+        ab = (f"miners on: mod p50 {perf['modTickP50Ms']} p95 {perf['modTickP95Ms']} ms; off: p50 {off['modTickP50Ms']} "
+              f"p95 {off['modTickP95Ms']} ms; the miners' own part: p50 {parts.get('minersP50Ms')} p95 {parts.get('minersP95Ms')} "
+              f"max {parts.get('minersMaxMs')} ms")
+        log.append("A/B: " + ab)
+        write(os.path.join(d, "cost.txt"), "\n".join(l for l in log if l.startswith(("perf", "parts", "mine:", "A/B"))))
         mining = int(head["miners"]) > 0 and int(head["delivered"]) > 0
         cost_ok = mining and float(perf["modTickP95Ms"]) < 5 and int(head["mostColumnsInATick"]) <= 8
         columns = head["mostColumnsInATick"]
         # AC-30: a miner killed with something in its load
         victim = None
         t0 = time.time()
-        while victim is None and time.time() - t0 < 90:  # one that carries something
+        while victim is None and time.time() - t0 < 240:  # one that carries something (after "mine on" they look for faces anew)
             loaded = [kv(l) | {"id": l.split()[1]} for l in cmd("bloodfeud bridge mine who", quiet=True).splitlines()
                       if l.startswith("miner ") and float(kv(l).get("load", 0)) >= 0.1]
             if loaded:
@@ -908,7 +926,7 @@ def scenario_mine(args):
             else:
                 time.sleep(2)
         if victim is None:
-            raise BridgeError("no miner carried anything in 90 s: " + cmd("bloodfeud bridge mine who", quiet=True))
+            raise BridgeError("no miner carried anything in 240 s: " + cmd("bloodfeud bridge mine who", quiet=True))
         before_head, before = mine_rows()
         killed = cmd(f"kill {victim['id']}", quiet=True) + f" (load {victim['load']})"
         time.sleep(2)
@@ -949,6 +967,7 @@ def scenario_mine(args):
             f"AC-30: {'PASS' if kill_ok else 'FAIL'} (a miner killed: loads lost {before_head['lost']} -> {after_head['lost']}, held changed in {len(drops)} pack)",
             f"AC-31: {'PASS' if restart_ok else 'FAIL'} (held unchanged across a real restart in {len(held_before) - len(moved) - len(missing)} of {len(held_before)} packs; {again} miners out again)",
             f"miners out at once: {miners_before}; packs with miners: {out_now} of {len(sites)}",
+            "A/B: " + ab,
         ]
         log += verdicts
         write(os.path.join(d, "verdict.txt"), "\n".join(verdicts))

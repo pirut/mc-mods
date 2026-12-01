@@ -145,6 +145,14 @@ public final class Bridge {
                 .then(Commands.literal("minds").executes(c -> reply(c, minds(live(c)))))
                 .then(Commands.literal("form").executes(c -> reply(c, List.of(form(c.getSource().getServer().overworld())))))
                 .then(Commands.literal("mine").executes(c -> reply(c, live(c).miners.report()))
+                        .then(Commands.literal("off").executes(c -> {
+                            live(c).miners.setEnabled(c.getSource().getServer(), false);
+                            return reply(c, List.of("mine enabled=false"));
+                        }))
+                        .then(Commands.literal("on").executes(c -> {
+                            live(c).miners.setEnabled(c.getSource().getServer(), true);
+                            return reply(c, List.of("mine enabled=true"));
+                        }))
                         .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
                 .then(Commands.literal("terrain").then(Commands.literal("clear").executes(c -> {
@@ -160,6 +168,10 @@ public final class Bridge {
                             l.longestNightNanos = 0;
                             l.longestLiveTickNanos = 0;
                             l.modTickSampleCount = 0;
+                            l.minerSamples.reset();
+                            l.builderSamples.reset();
+                            l.restSamples.reset();
+                            l.miners.resetStats();
                             l.terrain().stats.reset();
                             return reply(c, List.of("perf=reset"));
                         })))));
@@ -305,6 +317,14 @@ public final class Bridge {
                 t.callerMaxNanos.get() / 1e6, t.readNanos.get() / 1e6, t.readMaxNanos.get() / 1e6));
         // Kept last, so scripts reading the lines above by position still find them.
         out.add(String.format(Locale.ROOT, "mod modTickP50Ms=%.3f modTickP95Ms=%.3f modTickP99Ms=%.3f", pct(m, 0.50), pct(m, 0.95), pct(m, 0.99)));
+        // the mod's part split up (D-41): miners, builder, the rest; each a percentile of its own, so they don't add up
+        StringBuilder parts = new StringBuilder("parts");
+        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"builder", l.builderSamples}, {"rest", l.restSamples}}) {
+            double[] v = ((Samples) part[1]).millis();
+            parts.append(String.format(Locale.ROOT, " %sP50Ms=%.3f %sP95Ms=%.3f %sP99Ms=%.3f %sMaxMs=%.3f",
+                    part[0], v[0], part[0], v[1], part[0], v[2], part[0], v[3]));
+        }
+        out.add(parts.toString());
         return out;
     }
 
