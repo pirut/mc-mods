@@ -1516,10 +1516,16 @@ public final class ServerCubeWorld extends CubeWorld {
             boolean inspect = result.fromDisk && retainIncompleteSaves;
             try {
                 BlockEntity entity = blockEntity(pos, state, tag, server.registryAccess());
-                if (inspect && (entity == null || !cube.contains(pos) || !entity.getType().isValid(state)
-                        || cube.blockEntities.containsKey(pos) || incompleteInventory(tag))) {
-                    protection = "unavailable or invalid block entity " + tag.getString("id") + " at " + pos;
-                } else if (entity != null) cube.blockEntities.put(pos, entity);
+                String issue = null;
+                if (inspect) {
+                    if (entity == null) issue = "unknown or uninstantiable block entity";
+                    else if (!cube.contains(pos)) issue = "block entity outside cube";
+                    else if (!entity.getType().isValid(state)) issue = "invalid block state for block entity";
+                    else if (cube.blockEntities.containsKey(pos)) issue = "duplicate block entity position";
+                    else if (incompleteInventory(tag)) issue = "unavailable item or component in block entity inventory";
+                }
+                if (issue != null) protection = issue + " " + tag.getString("id") + " at " + pos;
+                else if (entity != null) cube.blockEntities.put(pos, entity);
             } catch (RuntimeException failure) {
                 if (!inspect) throw failure;
                 protection = "could not load block entity " + tag.getString("id") + " at " + pos + ": " + failure;
