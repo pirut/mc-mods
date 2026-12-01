@@ -117,6 +117,8 @@ final class VanillaStructures {
         /** Whether a failure means the generator's data is missing for now (see {@link CubeGenerator#missingData}). */
         default boolean missingData(Throwable failure) { return false; }
         Stream<Holder<Biome>> possibleBiomes();
+        /** Preserve existing native hosts; Earth opts out through SurfaceGenerator. */
+        default boolean mineshaftShortcut() { return true; }
         /** Makes ahead the base cubes (packed section positions) a layout is about to read. */
         default void prepare(LongCollection cubes) {}
     }
@@ -385,6 +387,14 @@ final class VanillaStructures {
         return true;
     }
 
+    /** The opt-out must bypass even the terrain probes made by the shortcut. */
+    boolean skipMineshaft(StructureStart start, int shift, int cx, int cy, int cz, BaseBlock terrain) {
+        return host.mineshaftShortcut()
+                && start.getStructure().getClass() == MineshaftStructure.class
+                && start.getStructure().terrainAdaptation() == TerrainAdjustment.NONE
+                && !mineshaftMayWrite(start, shift, cx, cy, cz, terrain);
+    }
+
     /** Copies into a cube every structure block, block entity and entity falling in it. */
     void place(LevelChunkSection section, int cx, int cy, int cz, List<CompoundTag> blockEntities, List<CompoundTag> entities) {
         place(section, cx, cy, cz, blockEntities, entities, null, null);
@@ -398,9 +408,7 @@ final class VanillaStructures {
         long key = SectionPos.asLong(cx, cy, cz);
         for (Start start : column(cx, cz)) {
             if (!placesInto(start.low, start.reach.maxY(), cy)) continue;
-            if (start.start.getStructure().getClass() == MineshaftStructure.class
-                    && start.start.getStructure().terrainAdaptation() == TerrainAdjustment.NONE
-                    && !mineshaftMayWrite(start.start, start.frame.shift, cx, cy, cz, new Reader()::block)) continue;
+            if (skipMineshaft(start.start, start.frame.shift, cx, cy, cz, new Reader()::block)) continue;
             Patch patch = overlay(start).get(key);
             if (patch == null) continue;
             for (int i = 0; i < patch.at.length; i++) {
