@@ -328,7 +328,7 @@ public abstract class CubeWorld {
     /** As above; {@code place} false skips the new state's onPlace, as WorldEdit asks with block updates off. */
     @Nullable public BlockState setBlockState(BlockPos pos, BlockState state, boolean moving, boolean place) {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
-        if (cube == null) return null;
+        if (cube == null || cube.readOnly) return null;
         int lx = pos.getX() & 15, ly = pos.getY() & 15, lz = pos.getZ() & 15;
         BlockState old = cube.set(lx, ly, lz, state, true);
         if (old == state) return null;
@@ -403,7 +403,7 @@ public abstract class CubeWorld {
 
     @Nullable public BlockEntity getBlockEntity(BlockPos pos, boolean create) {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
-        if (cube == null) return null;
+        if (cube == null || cube.readOnly) return null;
         BlockEntity entity = cube.blockEntities.get(pos);
         if (entity != null && entity.isRemoved()) { cube.blockEntities.remove(pos); blockEntityRemoved(entity); entity = null; }
         if (entity == null && create) {
@@ -426,7 +426,7 @@ public abstract class CubeWorld {
     public boolean setBlockEntity(BlockEntity entity) {
         BlockPos pos = entity.getBlockPos();
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
-        if (cube == null) return false;
+        if (cube == null || cube.readOnly) return false;
         BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
         if (!state.hasBlockEntity()) return false;
         if (state != entity.getBlockState()) {
@@ -450,6 +450,7 @@ public abstract class CubeWorld {
 
     public void removeBlockEntity(BlockPos pos) {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
+        if (cube != null && cube.readOnly) return;
         if (cube != null) {
             BlockEntity removed = cube.blockEntities.remove(pos);
             if (removed != null) { removed.setRemoved(); Platform.INSTANCE.removedBlockEntity(removed); blockEntityRemoved(removed); cube.markModified(); }
@@ -465,6 +466,7 @@ public abstract class CubeWorld {
      */
     public void blockEntityChanged(BlockPos pos) {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
+        if (cube != null && cube.readOnly) return;
         if (cube != null) cube.markModified();
         carrierChanged(level == null ? null : level.getChunkSource(), pos);
     }

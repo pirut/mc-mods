@@ -70,7 +70,10 @@ public final class CubeCodec {
         public net.minecraft.world.ticks.SavedTick<T> saved() { return new net.minecraft.world.ticks.SavedTick<>(type, pos, delay, priority); }
     }
 
-    public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated) {
+    public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated, boolean partial) {
+        public Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated) {
+            this(section, blockEntities, migrated, false);
+        }
         public Decoded(LevelChunkSection section, List<CompoundTag> blockEntities) {
             this(section, blockEntities, false);
         }
@@ -124,13 +127,14 @@ public final class CubeCodec {
     public Decoded read(CompoundTag tag) {
         CompoundTag original = tag.getCompound("blocks");
         CompoundTag blocks = savedBlockStates.apply(original);
-        PalettedContainer<BlockState> states = STATES.parse(NbtOps.INSTANCE, blocks)
-                .promotePartial(error -> missing(tag, error)).getOrThrow();
-        PalettedContainerRO<Holder<Biome>> biomeData = biomes.parse(NbtOps.INSTANCE, tag.get("biomes"))
-                .promotePartial(error -> missing(tag, error)).getOrThrow();
+        var blockResult = STATES.parse(NbtOps.INSTANCE, blocks);
+        var states = blockResult.promotePartial(error -> missing(tag, error)).getOrThrow();
+        var biomeResult = biomes.parse(NbtOps.INSTANCE, tag.get("biomes"));
+        var biomeData = biomeResult.promotePartial(error -> missing(tag, error)).getOrThrow();
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
         section.recalcBlockCounts();
-        return new Decoded(section, tags(tag, "block_entities"), blocks != original);
+        boolean partial = blockResult.error().isPresent() || biomeResult.error().isPresent();
+        return new Decoded(section, tags(tag, "block_entities"), blocks != original, partial);
     }
 
     private static void missing(CompoundTag tag, String error) {

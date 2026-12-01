@@ -27,6 +27,8 @@ public final class Cube {
     volatile boolean reshaped;
     /** Its save records generator extras owed or since settled, so it is always written at once (see ServerCubeWorld). */
     boolean syncSave;
+    boolean readOnly;
+    public boolean readOnly() { return readOnly; }
 
     public Cube(int x, int y, int z, LevelChunkSection section) {
         this.x = x; this.y = y; this.z = z; this.key = CubeKey.pack(x, y, z); this.section = section;
@@ -43,6 +45,7 @@ public final class Cube {
 
     /** Writes one block of a loaded cube (local coordinates); owner thread. Returns the state it replaced. */
     public BlockState set(int lx, int ly, int lz, BlockState state, boolean checkThreads) {
+        if (readOnly) return get(lx, ly, lz);
         long stamp = lock.writeLock();
         try {
             return section.setBlockState(lx, ly, lz, state, checkThreads);

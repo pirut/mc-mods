@@ -37,6 +37,26 @@ final class SavedCubeTicks {
         return extras.isEmpty() ? null : extras;
     }
 
+    /** Called on the raw tag under the region lock. Preserve unknown extras and all non-tick fields. */
+    static CompoundTag patch(CompoundTag raw, CubeExtras owed) {
+        CompoundTag old = raw.getCompound("extras");
+        if (!raw.contains("block_ticks") && !raw.contains("fluid_ticks")
+                && !old.contains("block_ticks") && !old.contains("fluid_ticks")) return raw;
+        CompoundTag lanes = owed == null ? new CompoundTag() : owed.save();
+        CompoundTag nested = old.copy();
+        for (String lane : List.of("block_ticks", "fluid_ticks")) {
+            if (lanes.contains(lane)) nested.put(lane, lanes.get(lane));
+            else nested.remove(lane);
+        }
+        if (!raw.contains("block_ticks") && !raw.contains("fluid_ticks") && nested.equals(old)) return raw;
+        CompoundTag updated = raw.copy();
+        updated.remove("block_ticks");
+        updated.remove("fluid_ticks");
+        if (!nested.isEmpty()) updated.put("extras", nested);
+        else updated.remove("extras");
+        return updated;
+    }
+
     private <T> List<SavedTick<T>> merge(long key, String lane, CompoundTag cube, CompoundTag nested, Registry<T> registry) {
         var legacy = entries(key, lane, cube, registry, true);
         var nativeTicks = entries(key, lane, nested, registry, false);
