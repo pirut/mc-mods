@@ -10,6 +10,13 @@ loom {
     }
 }
 
+repositories {
+    exclusiveContent {
+        forRepository { maven { url = 'https://maven.fabricmc.net/' } }
+        filter { includeModule 'net.fabricmc', 'fabric-loader-junit' }
+    }
+}
+
 dependencies {
     testImplementation "net.fabricmc:fabric-loader-junit:${loader_version}"
     // The far renderer reads shader packs through Iris when it is installed; never bundled.
