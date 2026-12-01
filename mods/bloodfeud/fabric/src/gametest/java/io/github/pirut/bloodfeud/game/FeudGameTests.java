@@ -15,7 +15,11 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobSpawnType;
+import net.minecraft.world.entity.monster.Drowned;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -398,5 +402,88 @@ public final class FeudGameTests implements FabricGameTest {
             }
         }
         return null;
+    }
+
+    /**
+     * D-39: a zombie of the feud stays itself under water. A wild zombie and a pack's zombie are each held at the
+     * bottom of a pool, both a few ticks short of starting to turn into a drowned. The wild one must turn (the test
+     * really brings the change about); the pack's must still be the same zombie, and no drowned stands in its pool.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 900, batch = "form")
+    public void packZombiesDontDrown(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-60, 0, 100);
+        forceAround(level, c, 16, true);
+        Integer y0 = SiteFinder.findSurfaceY(level, c.getX(), c.getZ());
+        if (y0 == null) {
+            forceAround(level, c, 16, false);
+            h.fail("no surface at " + c);
+        }
+        int y = y0;
+        BlockPos wildAt = pool(level, c.offset(-4, 0, 0), y), packAt = pool(level, c.offset(4, 0, 0), y);
+        Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 1, 6);
+        Mob grunt = live.hireMiner(level, pack, packAt); // a grunt of the pack, tagged as one
+        if (!(grunt instanceof Zombie)) {
+            forceAround(level, c, 16, false);
+            h.fail("the pack's grunt is not a zombie: " + grunt);
+        }
+        grunt.moveTo(packAt.getX() + 0.5, packAt.getY(), packAt.getZ() + 0.5);
+        Zombie wild = EntityType.ZOMBIE.create(level);
+        wild.moveTo(wildAt.getX() + 0.5, wildAt.getY(), wildAt.getZ() + 0.5);
+        wild.finalizeSpawn(level, level.getCurrentDifficultyAt(wildAt), MobSpawnType.EVENT, null);
+        wild.setPersistenceRequired();
+        level.addFreshEntity(wild);
+        UUID gruntId = grunt.getUUID(), wildId = wild.getUUID();
+        long start = level.getGameTime();
+        h.onEachTick(() -> {
+            long t = level.getGameTime() - start;
+            if (t == 20) { // both at the bottom, eyes under water: 590 ticks there already, so the change starts in 10
+                for (UUID id : new UUID[]{gruntId, wildId}) {
+                    if (!(level.getEntity(id) instanceof Zombie m)) continue;
+                    CompoundTag tag = new CompoundTag();
+                    m.saveWithoutId(tag);
+                    tag.putInt("InWaterTime", 590);
+                    m.load(tag);
+                }
+            }
+            if (t < 21) return;
+            boolean wildTurned = level.getEntity(wildId) == null
+                    && !level.getEntitiesOfClass(Drowned.class, new AABB(wildAt).inflate(3)).isEmpty();
+            if (t < 600 && !wildTurned) return;
+            try {
+                if (!wildTurned) h.fail("the wild zombie never turned: the test doesn't bring the change about");
+                if (!(level.getEntity(gruntId) instanceof Zombie z) || !z.isAlive() || z instanceof Drowned) {
+                    h.fail("the pack's zombie was replaced: " + level.getEntity(gruntId));
+                }
+                if (!level.getEntitiesOfClass(Drowned.class, new AABB(packAt).inflate(3)).isEmpty()) {
+                    h.fail("a drowned stands in the pack zombie's pool");
+                }
+                if (((Zombie) level.getEntity(gruntId)).isUnderWaterConverting()) h.fail("the pack's zombie is turning");
+                BloodFeud.LOG.info("[gametest] the wild zombie drowned after {} ticks; the pack's stayed itself", t);
+                h.succeed();
+            } finally {
+                for (Mob m : level.getEntitiesOfClass(Mob.class, new AABB(c).inflate(12))) m.discard();
+                forceAround(level, c, 16, false);
+            }
+        });
+    }
+
+    /**
+     * A pool 3 wide and 6 deep, glass round it, from the flat world's floor (4 under the surface) to 3 over it, so a
+     * zombie that bobs up never gets its eyes out of the water; returns its bottom.
+     */
+    private static BlockPos pool(ServerLevel level, BlockPos at, int surface) {
+        for (int dx = -2; dx <= 2; dx++) {
+            for (int dz = -2; dz <= 2; dz++) {
+                for (int dy = -4; dy <= 3; dy++) {
+                    BlockPos p = new BlockPos(at.getX() + dx, surface + dy, at.getZ() + dz);
+                    boolean wall = Math.abs(dx) == 2 || Math.abs(dz) == 2 || dy == -4;
+                    level.setBlockAndUpdate(p, (wall ? Blocks.GLASS : dy == 3 ? Blocks.AIR : Blocks.WATER).defaultBlockState());
+                }
+            }
+        }
+        return new BlockPos(at.getX(), surface - 3, at.getZ());
     }
 }

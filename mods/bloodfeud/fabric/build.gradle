@@ -3,6 +3,14 @@ plugins {
 }
 
 apply from: '../kawa.gradle'
+
+loom {
+    mixin {
+        // Fabric Loader 0.16's Mixin needs the refmap (as Chunks3 and Earth Platform)
+        useLegacyMixinAp = true
+        defaultRefmapName = 'bloodfeud.refmap.json'
+    }
+}
 // The Kawa runtime goes inside the jar (Loom wraps it as a nested mod).
 dependencies { include kawaLib }
 

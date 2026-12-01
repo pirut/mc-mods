@@ -38,6 +38,12 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-24 | GameTest `FeudGameTests.worksSurviveLosingTheCrewAndARestart` (Fabric) e `tools/bridge` cenário `restart` | passa nos dois, incluindo um reinício real do servidor (D-25) |
 | AC-25 | `strategy/TerrainCacheTest` (motor) e `tools/bridge` cenário `terrain` (jogo) | passa nos dois (D-23) |
 | AC-26 | `strategy/ScalingTest` | o mesmo orçamento do AC-13 |
+| AC-27 | `strategy/MinersTest` (conservação e uma noite de atraso) | passa (WORK.md, D-38) |
+| AC-28 | `strategy/MinersTest.digsWhatItLacks` | passa |
+| AC-29 | GameTest `FeudGameTests.minersDigCarryHomeAndDropWhatTheyCarry` (Fabric) | passa: nenhum bloco muda em 81 × 81 |
+| AC-30 | o mesmo GameTest e `tools/bridge` cenário `mine` | passa nos dois (D-40) |
+| AC-31 | o mesmo GameTest e o cenário `mine`, com um reinício real | passa nos dois (D-40) |
+| AC-32 | `tools/bridge` cenário `mine` | passa: p95 da parte do mod 3,97 ms com 20 packs a minerar (D-40) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -552,6 +558,54 @@ mexer no motor salvo erro" era da tarefa da ponte.
 - Escavar a sério: o utilizador preferiu não mudar o terreno.
 
 O A15 fica resolvido em parte: o jogador pode roubar minério aos mineiros. Intercetar caravanas continua por fazer.
+
+### D-39 Os mobs do Blood Feud não mudam de forma
+
+(a) O utilizador viu num jogo um Brute zombie afundar-se e virar zombie afogado: o afogado ficou com o título do
+Brute, e o Brute voltou "ao normal", como zombie. O motivo está no jogo: um zombie (ou husk, ou zombie aldeão) que
+fica 30 s com os olhos debaixo de água começa a converter-se e, 15 s depois, o jogo põe um mob **novo** no lugar dele.
+O nome passa para o novo, mas as marcas do Blood Feud não passam. O mod perdia a entidade do Brute, dava-o por
+desaparecido ao fim de 10 s, e como o Brute continuava vivo nos dados voltava a pô-lo no mundo como zombie. O mesmo
+acontecia aos grunts e, na neve fofa, aos esqueletos (que viram strays). O mod original tem o mesmo defeito. Era a
+hipótese que deixei no C0.3 para os mobs perdidos na água (D-34).
+(b) Os Brutes e os grunts não começam a conversão: uma mixin em `Zombie.startUnderWaterConversion` e outra em
+`Skeleton.startFreezeConversion` cancelam-na para os mobs com as marcas do Blood Feud (`KeepForm`). Os mobs selvagens
+convertem-se como sempre.
+(c) É o que o mod já faz aos piglins (`setImmuneToZombification`). Testado no GameTest `packZombiesDontDrown`: na mesma
+piscina, um zombie selvagem vira afogado (ao fim de 331 ticks) e o do pack continua o mesmo. Nos jars finais dos dois
+carregadores, o `prod-check` chama `/bloodfeud bridge form`, que pede a conversão a um zombie e a um esqueleto do pack e
+a dois selvagens.
+(d) Alternativa rejeitada: deixar converter e passar a identidade do Brute para o mob novo (um Brute afogado). Pede
+reaplicar atributos, efeitos e o registo do mod a uma entidade nova a meio do jogo, em dois carregadores com eventos
+diferentes (o Fabric nem permite cancelar). Fica como ideia, se o utilizador quiser Brutes que mudam com o sítio.
+É a primeira mixin do Blood Feud (configuração `bloodfeud.mixins.json`, ligada no `fabric.mod.json` e no
+`neoforge.mods.toml`). A classe que a mixin chama não pode estar no pacote das mixins: o primeiro GameTest apanhou-o
+(o Mixin recusa e o jogo rebentaria no primeiro zombie do pack dentro de água).
+
+### D-40 Resultados dos mineiros num servidor real (contentor Ubuntu de 4 CPUs)
+
+Cenário `mine` da ponte (2026-12-01, semente 20261129): 20 acampamentos à volta do spawn, uma noite para encher as
+faces, um vigia em cada um.
+- **Mineiros:** 27 fora ao mesmo tempo, em 13 dos 20 packs (os outros 7 não tinham face ao alcance, ou ainda não a
+  tinham encontrado); 10 cargas entregues no minuto medido.
+- **AC-32 — PASSA:** p95 da parte do mod 3,97 ms (portão de 5 ms, o do C0.3), p50 0,73 ms, pior tick do mod 21,7 ms;
+  no máximo 8 colunas lidas num tick, 10 824 no total. Fica perto do portão. Não medi quanto disto é dos mineiros e
+  quanto é do resto do mod (obras, vigias, noites); se crescer, é a primeira coisa a medir. O tick do servidor inteiro
+  ficou em 28 ms (p50), quase tudo do próprio jogo: 20 zonas de 7 × 7 chunks carregadas à força.
+- **AC-30 — PASSA:** um mineiro morto com 0,277 de carga; o pack passou de 10,5862 para 10,3096 (−0,2766, o
+  arredondamento da linha) e mais nenhum mudou.
+- **AC-31 — PASSA:** depois de parar e arrancar o servidor, os 20 packs tinham exatamente o mesmo (reservas + face +
+  cargas), e 9 mineiros voltaram a sair no primeiro minuto (27 antes da paragem).
+- **Três defeitos do cenário, corrigidos antes deste resultado, nenhum dos mineiros:** (1) `bridge camp` cria uma obra
+  como `/bloodfeud camp`, que conta com um jogador para ter o chão carregado; sem ninguém, ficava parada para sempre:
+  o cenário passa a carregar o chão com `/forceload`. (2) Os vigias só iam para o sítio depois da noite, por isso os
+  packs dormiam e as faces ficavam vazias: na primeira execução nenhum mineiro saiu, e os veredictos "passavam" sem
+  nada medido; agora falham quando não há mineiros a trabalhar ou um mineiro carregado para matar. (3) `/forceload` em
+  chão novo gera os chunks na thread do servidor, e num deles o tick passou de 60 s e o vigilante do Minecraft fechou o
+  servidor: o servidor deste cenário corre sem vigilante (`max-tick-time=-1`). Só a preparação é afetada, a medição
+  vem depois.
+- Muitos sítios dos anéis à volta do spawn não têm chão para um acampamento ("no surface there"); o cenário tenta mais
+  sítios até ter os 20.
 
 ## Ambiguidades do blueprint
 

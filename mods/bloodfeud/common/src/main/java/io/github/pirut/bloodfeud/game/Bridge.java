@@ -143,6 +143,7 @@ public final class Bridge {
                     return reply(c, List.of("log=" + level));
                 })))
                 .then(Commands.literal("minds").executes(c -> reply(c, minds(live(c)))))
+                .then(Commands.literal("form").executes(c -> reply(c, List.of(form(c.getSource().getServer().overworld())))))
                 .then(Commands.literal("mine").executes(c -> reply(c, live(c).miners.report()))
                         .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
@@ -310,5 +311,37 @@ public final class Bridge {
     private static double pct(long[] sorted, double q) {
         if (sorted.length == 0) return 0;
         return sorted[Math.min(sorted.length - 1, (int) Math.floor(q * (sorted.length - 1)))] / 1e6;
+    }
+
+    /**
+     * D-39 on a real server: a zombie and a skeleton of the feud, and a wild one of each, are each told to start
+     * turning (into a drowned, a stray), the way the game does when it loads one that was turning. The feud's must
+     * refuse, the wild ones must start. Then all four go.
+     */
+    static String form(net.minecraft.server.level.ServerLevel level) {
+        net.minecraft.core.BlockPos at = level.getSharedSpawnPos();
+        StringBuilder out = new StringBuilder("form");
+        for (boolean kept : new boolean[]{true, false}) {
+            for (net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob> type
+                    : List.<net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob>>of(
+                    net.minecraft.world.entity.EntityType.ZOMBIE, net.minecraft.world.entity.EntityType.SKELETON)) {
+                net.minecraft.world.entity.Mob m = type.create(level);
+                if (m == null) return "form error=no " + type;
+                m.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+                if (kept) m.addTag(Live.TAG_GRUNT);
+                net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+                m.saveWithoutId(tag);
+                tag.putInt("DrownedConversionTime", 300);
+                tag.putInt("StrayConversionTime", 300);
+                m.load(tag);
+                boolean turning = m instanceof net.minecraft.world.entity.monster.Zombie z ? z.isUnderWaterConverting()
+                        : ((net.minecraft.world.entity.monster.Skeleton) m).isFreezeConverting();
+                String name = type == net.minecraft.world.entity.EntityType.ZOMBIE ? "zombie" : "skeleton";
+                out.append(' ').append(kept ? "pack" : "wild").append(Character.toUpperCase(name.charAt(0))).append(name.substring(1))
+                        .append("Turning=").append(turning);
+                m.discard();
+            }
+        }
+        return out.toString();
     }
 }

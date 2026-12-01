@@ -16,6 +16,9 @@
   and it drops what it carried (cobblestone, raw iron, the odd diamond), and the pack has lost it. What nobody carries
   home reaches the pack's stores the next night anyway. `/bloodfeud mind` says what its miners dig and why.
 - Every choice goes in the pack's story with its reason; the Ledger (book and screen) shows each pack's mind.
+- **Fix: a Brute that sank no longer splits in two.** A zombie Brute left under water turned into a drowned that kept
+  its title, while the Brute itself came back as a zombie; skeletons did the same in powder snow (turning into strays),
+  and so did pack grunts. The feud's Brutes and grunts now keep their form; wild mobs still turn as in vanilla.
 - New commands `/bloodfeud mind` and `/bloodfeud strategy [on|off]`; new settings `strategy`, `strategyAsync` and
   `tuning.*`. With `strategy=false` the feud plays exactly as in beta.3 (tested night by night against it).
 - Save format 3: worlds from earlier versions load as they were, and their packs get a character the first time it is

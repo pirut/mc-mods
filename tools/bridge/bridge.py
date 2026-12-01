@@ -1022,7 +1022,7 @@ def prod_check(loader, keep=False):
                 raise BridgeError(f"the {loader} server didn't start (log: {log_path})")
             time.sleep(2)
         say(f"{loader} server ready after {time.time() - t0:.0f} s")
-        for c in ("bloodfeud bridge lisp", "bloodfeud bridge lisp", "bloodfeud bridge status"):
+        for c in ("bloodfeud bridge lisp", "bloodfeud bridge lisp", "bloodfeud bridge status", "bloodfeud bridge form"):
             r = Rcon(password)  # one connection per command: NeoForge's RCON closes a reused one
             try:
                 out = r.command(c)
@@ -1037,7 +1037,12 @@ def prod_check(loader, keep=False):
             raise BridgeError("the Lisp probe didn't run from classes compiled into the mod: " + results[0])
         if "doctrine same=true" not in results[0]:
             raise BridgeError("the symbolic doctrine in the jar didn't match the Java one: " + results[0])
+        form = kv(results[3])
+        want = {"packZombieTurning": "false", "packSkeletonTurning": "false", "wildZombieTurning": "true", "wildSkeletonTurning": "true"}
+        if any(form.get(k) != v for k, v in want.items()):
+            raise BridgeError("the feud's mobs don't keep their form in the jar (D-39): " + results[3])
         say(f"C0.1 on a real {loader} server: PASS ({jar})")
+        say(f"D-39 on a real {loader} server: PASS (the feud's zombie and skeleton refuse to turn, wild ones turn)")
     finally:
         try:
             proc.stdin.write(b"stop\n")
