@@ -28,6 +28,7 @@ public final class Cube {
     /** Its save records generator extras owed or since settled, so it is always written at once (see ServerCubeWorld). */
     boolean syncSave;
     boolean readOnly;
+    CubicDimension.TickOwnership tickOwnership = CubicDimension.TickOwnership.CARRIER;
     public boolean readOnly() { return readOnly; }
 
     public Cube(int x, int y, int z, LevelChunkSection section) {

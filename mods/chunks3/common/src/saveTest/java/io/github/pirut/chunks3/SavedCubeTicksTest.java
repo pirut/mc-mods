@@ -28,6 +28,25 @@ class SavedCubeTicksTest {
         return entry;
     }
 
+    @Test void cleanLegacyListsStayRawAndTheSavedOwnerSurvivesAnotherDimensionDefault() {
+        CompoundTag cube = new CompoundTag();
+        ListTag ticks = new ListTag();
+        ticks.add(legacy("minecraft:sand", 1600));
+        cube.put("block_ticks", ticks);
+        var reader = new SavedCubeTicks();
+        var owed = reader.read(CubeKey.pack(0, 100, -1), cube);
+        var owner = CubicDimension.TickOwnership.CUBE.resolve(cube);
+        assertSame(cube, SavedCubeTicks.patch(cube, owed, owner));
+        assertFalse(cube.contains(CubicDimension.TickOwnership.FIELD));
+        CompoundTag next = new CompoundTag();
+        next.put("extras", owed.save());
+        owner.write(next);
+        assertEquals(owner, CubicDimension.TickOwnership.CARRIER.resolve(next));
+        assertEquals(owed.blockTicks(), reader.read(CubeKey.pack(0, 100, -1), next).blockTicks());
+        next.putString(CubicDimension.TickOwnership.FIELD, "unrecognized");
+        assertThrows(IllegalArgumentException.class, () -> owner.resolve(next));
+    }
+
     @Test void mixedLanesKeepOrderAndDuplicatesAtCubicHeights() {
         for (int y : new int[]{3205, -1020}) {
             SavedCubeTicks reader = new SavedCubeTicks();

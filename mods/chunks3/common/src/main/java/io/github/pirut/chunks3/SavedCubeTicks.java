@@ -39,7 +39,17 @@ final class SavedCubeTicks {
 
     /** Called on the raw tag under the region lock. Preserve unknown extras and all non-tick fields. */
     static CompoundTag patch(CompoundTag raw, CubeExtras owed) {
+        return patch(raw, owed, CubicDimension.TickOwnership.CARRIER);
+    }
+
+    static boolean hasTicks(CubeExtras owed) { return !owed.blockTicks().isEmpty() || !owed.fluidTicks().isEmpty(); }
+
+    static CompoundTag patch(CompoundTag raw, CubeExtras owed, CubicDimension.TickOwnership owner) {
         CompoundTag old = raw.getCompound("extras");
+        // read() already validated both lanes. Preserve clean Earth lists exactly, including absent markers.
+        if (owner == CubicDimension.TickOwnership.CUBE && !old.contains("block_ticks") && !old.contains("fluid_ticks")
+                && cleanLegacyLane(raw, "block_ticks", owed == null ? 0 : owed.blockTicks().size())
+                && cleanLegacyLane(raw, "fluid_ticks", owed == null ? 0 : owed.fluidTicks().size())) return raw;
         if (!raw.contains("block_ticks") && !raw.contains("fluid_ticks")
                 && !old.contains("block_ticks") && !old.contains("fluid_ticks")) return raw;
         CompoundTag lanes = owed == null ? new CompoundTag() : owed.save();
@@ -55,6 +65,10 @@ final class SavedCubeTicks {
         if (!nested.isEmpty()) updated.put("extras", nested);
         else updated.remove("extras");
         return updated;
+    }
+
+    private static boolean cleanLegacyLane(CompoundTag raw, String lane, int survivors) {
+        return !raw.contains(lane) || raw.get(lane) instanceof ListTag list && list.size() == survivors;
     }
 
     private <T> List<SavedTick<T>> merge(long key, String lane, CompoundTag cube, CompoundTag nested, Registry<T> registry) {
