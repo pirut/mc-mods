@@ -81,6 +81,7 @@
     "compat.SableSkyMixin",
     "compat.SableSkyReachMixin",
     "compat.SpatialPlaneMixin",
+    "compat.SpatialTransferMixin",
     "compat.SpatialColumnMixin",
     "compat.AeCompassMixin",
     "compat.ComputerCraftTurtleMoveMixin",

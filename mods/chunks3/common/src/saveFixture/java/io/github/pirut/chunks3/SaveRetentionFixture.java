@@ -78,6 +78,7 @@ public final class SaveRetentionFixture {
                         });
                         require(!PistonBaseBlock.isPushable(level.getBlockState(pos), level, pos, Direction.EAST, true, Direction.EAST), "piston");
                         require(WorldEditCompat.biomeSection(world, pos) == null, "WorldEdit exposed protected section");
+                        require(!world.writableTransfer(pos, pos), "AE2 accepted protected transfer");
                         boolean refused = false;
                         try { SpatialCompat.section(level.getChunk(x, 0), CubeSections.index(Y)); }
                         catch (IllegalStateException expected) { refused = true; }
