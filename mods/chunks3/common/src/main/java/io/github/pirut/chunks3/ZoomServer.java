@@ -291,12 +291,19 @@ public final class ZoomServer {
     private int revisionPrunes;
 
     /** Production constructor bound to a live {@link ServerCubeWorld}. */
-    ZoomServer(ServerCubeWorld world) {
-        this(liveBackend(world), Config::live, RAY_WORKERS, System::nanoTime);
+    ZoomServer(ServerCubeWorld world, boolean realZoom) {
+        this(liveBackend(world), Config::live, RAY_WORKERS, System::nanoTime, realZoom);
     }
 
     /** Test-injectable constructor. */
     ZoomServer(Backend backend, Supplier<Config> configSupplier, Executor rayExecutor, LongSupplier clock) {
+        this(backend, configSupplier, rayExecutor, clock, true);
+    }
+
+    private final boolean realZoom;
+
+    ZoomServer(Backend backend, Supplier<Config> configSupplier, Executor rayExecutor, LongSupplier clock, boolean realZoom) {
+        this.realZoom = realZoom;
         this.backend = backend;
         this.configSupplier = configSupplier;
         this.rayExecutor = rayExecutor;
@@ -361,7 +368,7 @@ public final class ZoomServer {
 
     /** Server thread. Records a live edit in cube column {@code (cx, cz)}, bumping revisions and invalidating the 3x3 neighborhood. */
     public void noteEdit(int cx, int cz) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             long col = CubeKey.column(cx + dx, cz + dz);
             long rev = ++revisionSeq;
@@ -424,7 +431,7 @@ public final class ZoomServer {
 
     /** Server thread. Handles a C2S {@link CubePayloads.ZoomAim} from a real {@link ServerPlayer}. */
     public void handleAim(ServerPlayer player, CubePayloads.ZoomAim aim) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         Session session = sessions.get(player.getUUID());
         if (session == null) return;
         if (CubicLevel.of(player.serverLevel()) instanceof ServerCubeWorld world) {
@@ -439,7 +446,7 @@ public final class ZoomServer {
      * flooding aims can't buy server-thread work per packet.
      */
     void handleAim(PlayerHandle player, CubePayloads.ZoomAim aim) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         Session session = sessions.get(player.id());
         if (session == null) {
             session = new Session(player, configSupplier.get().churnBurst());
@@ -515,7 +522,7 @@ public final class ZoomServer {
 
     /** Server thread. Handles a rate-limited C2S {@link CubePayloads.ZoomRetry} from a real {@link ServerPlayer}. */
     public void handleRetry(ServerPlayer player, CubePayloads.ZoomRetry retry) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         handleRetry(player.getUUID(), retry);
     }
 
@@ -525,7 +532,7 @@ public final class ZoomServer {
      * ({@code retryAfter}) is left alone, so a client can't shorten it.
      */
     void handleRetry(UUID playerId, CubePayloads.ZoomRetry retry) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         Session session = sessions.get(playerId);
         if (session == null || session.closed) return;
         if (retry.planSequence() != session.activePlanSequence) return;
@@ -549,7 +556,7 @@ public final class ZoomServer {
 
     /** Server thread. Per-tick driver for real {@link ServerPlayer}s in this world. */
     void tick(List<ServerPlayer> players) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         if (players.isEmpty() && sessions.isEmpty() && liveCopies.isEmpty() && completedRays.isEmpty() && completedTiles.isEmpty()) return;
         ServerCubeWorld world = null;
         List<PlayerHandle> handles = new ArrayList<>(players.size());
@@ -562,7 +569,7 @@ public final class ZoomServer {
 
     /** Server thread. Per-tick driver over abstracted {@link PlayerHandle}s (also used directly by tests). */
     void tickHandles(List<PlayerHandle> players) {
-        if (closed) return;
+        if (closed || !realZoom) return;
         ticks++;
         Config cfg = configSupplier.get();
         boolean enabled = isEnabled(cfg);

@@ -59,6 +59,7 @@ class FarServerEditsTest {
 
     /** A flat forest: grass up to {@link #GROUND}, with the seed's canopy over it wherever no cube column is edited. */
     private record Forest(String mode) implements CubeGenerator {
+        @Override public boolean farBlocks() { return true; }
         @Override public String id() { return "forest-test"; }
         @Override public LevelChunkSection generate(int cubeX, int cubeY, int cubeZ) { return section(); }
         @Override public int surfaceY(int x, int z) { return GROUND; }
@@ -68,7 +69,7 @@ class FarServerEditsTest {
             int voxel = 1 << level, groundTop = Math.floorDiv(GROUND + 1, voxel) - 1;
             out.bottom = 0;
             LevelChunkSection section = section();
-            for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 0; y <= groundTop; y++)
+            for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 0; y <= Math.min(15, groundTop); y++)
                 section.setBlockState(x, y, z, y == groundTop ? Blocks.GRASS_BLOCK.defaultBlockState() : Blocks.DIRT.defaultBlockState(), false);
             section.recalcBlockCounts();
             out.sections.add(section);
@@ -84,6 +85,18 @@ class FarServerEditsTest {
 
     private static FarServer open(Path world) {
         return new FarServer(new Forest(""), new CubeStorage(world.resolve("cubes")), new CubeCodec(biomes), biomes);
+    }
+
+    @Test void levelZeroRemakeRequiresDimensionPermission(@TempDir Path world) {
+        for (boolean realZoom : new boolean[]{true, false}) {
+            var server = new FarServer(new Forest(""), new CubeStorage(world.resolve("cubes-" + realZoom)),
+                    new CubeCodec(biomes), biomes, realZoom);
+            try {
+                assertEquals(realZoom, server.remake(Far.key(0, 0, 0)));
+            } finally {
+                server.close();
+            }
+        }
     }
 
     /** The highest block of a voxel column of a far column. */

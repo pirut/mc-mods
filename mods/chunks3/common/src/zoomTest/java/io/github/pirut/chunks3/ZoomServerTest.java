@@ -161,6 +161,22 @@ class ZoomServerTest {
         return 0;
     }
 
+    @Test void dimensionOptOutSuppressesEvenDisabledCapsAndUnsolicitedAims() {
+        for (boolean capable : List.of(false, true)) {
+            FakeBackend backend = new FakeBackend();
+            backend.offThread = capable;
+            ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime, false);
+            FakePlayer player = new FakePlayer();
+            server.tickHandles(List.of(player));
+            server.handleAim(player, aimFrom(player, 1, 32, 64));
+            for (int tick = 0; tick < 8; tick++) server.tickHandles(List.of(player));
+            assertTrue(player.sent.isEmpty());
+            assertEquals(0, backend.terrainCalls.get());
+            assertEquals(0, backend.snapshotCalls.get());
+            server.close();
+        }
+    }
+
     @Test void oldClientReceivesZeroZoomPacketsWhileNewClientWorks() {
         FakeBackend backend = new FakeBackend();
         ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime);

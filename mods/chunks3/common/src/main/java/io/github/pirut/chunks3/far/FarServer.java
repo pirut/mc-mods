@@ -174,6 +174,7 @@ public final class FarServer {
     private final boolean previews;
     /** Whether this world's generator makes level 0's block-sized columns for zoomed views (see {@link CubeGenerator#farBlocks}). */
     private final boolean blocks;
+    private final boolean realZoom;
     /**
      * Makes the stand-ins on a few low-priority threads of their own, never behind the real columns'
      * long queue: the ones players asked for first, in the order asked, then the ones made ahead of
@@ -275,6 +276,7 @@ public final class FarServer {
         }
         for (long key : keys) {
             // Round the player, or anywhere in reach for the few a zoomed view asks where it looks.
+            if (!realZoom && Far.level(key) < Far.MIN_LEVEL) continue;
             if (!Far.valid(key) || !generator.farPreviews(Far.level(key)) || !Far.inReach(key, bx, bz) || session.sent.contains(key)) continue;
             CubePayloads.FarColumnData real = cache.get(key);
             if (real != null) {
@@ -341,6 +343,10 @@ public final class FarServer {
     private final Thread startupScan;
 
     public FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes) {
+        this(generator, storage, codec, biomes, true);
+    }
+
+    public FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes, boolean realZoom) {
         this(generator, storage, codec, biomes, openStore(storage.directory().resolveSibling("far"), generator, biomes));
     }
 
@@ -350,7 +356,8 @@ public final class FarServer {
         this.codec = codec;
         this.biomeIds = biomes.asHolderIdMap();
         this.previews = generator.farPreviews(Far.MAX_LEVEL);
-        this.blocks = generator.farBlocks();
+        this.realZoom = realZoom;
+        this.blocks = realZoom && generator.farBlocks();
         previewWorkers.allowCoreThreadTimeOut(true);
         this.builds = new FarBuilds(storage.directory().resolveSibling("builds"));
         this.store = store;
@@ -496,10 +503,11 @@ public final class FarServer {
     /** Whether cubes near players are waiting to be made; far columns then run no more than {@link #WORKERS} at once. */
     public void nearWaiting(boolean waiting) { workers.hold(waiting); }
 
-    private void submit(@Nullable UUID player, @Nullable Session session, long key) { submit(player, session, key, false); }
+    boolean remake(long key) { return submit(null, null, key, false); }
 
     /** {@code zoomed} for a column a zoomed view asked for, which is made while the player stays within its reach. */
-    private void submit(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
+    private boolean submit(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
+        if (!blocks && Far.level(key) < Far.MIN_LEVEL) return false;
         workers.execute(() -> {
             // After a teleport the old place's columns can be thousands deep in the queue: skip them.
             if (session != null && !(zoomed ? Far.inReach(key, session.bx, session.bz) : Far.near(key, session.bx, session.bz))) {
@@ -530,6 +538,7 @@ public final class FarServer {
                 }
             }
         });
+        return true;
     }
 
     /** A saved cube changed: its columns at the levels that can show it get remade for everyone holding them. */
@@ -899,7 +908,7 @@ public final class FarServer {
                 long key = it.nextLong();
                 boolean held = false;
                 for (Session session : sessions.values()) held |= session.sent.contains(key);
-                if (held) submit(null, null, key);
+                if (held) remake(key);
                 else prints.dropped(key);
             }
             stale.clear();

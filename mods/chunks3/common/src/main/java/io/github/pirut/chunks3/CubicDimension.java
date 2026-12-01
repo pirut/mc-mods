@@ -49,6 +49,7 @@ public final class CubicDimension {
     private final ResourceKey<Level> key;
     private final Generators generators;
     private final boolean adopted;
+    private volatile boolean realZoom = true;
     private volatile IntSupplier cloudHeight = () -> 0;
     private volatile SkylightPolicy skylight = SkylightPolicy.DEFAULT;
     @javax.annotation.Nullable private volatile int[] spawnBands;
@@ -59,6 +60,10 @@ public final class CubicDimension {
         this.generators = generators;
         this.adopted = adopted;
     }
+
+    /** Allow real zoom snapshots and block-sized far columns. Set at registration, before world creation. */
+    public CubicDimension realZoom(boolean allowed) { realZoom = allowed; return this; }
+    public boolean realZoom() { return realZoom; }
 
     public ResourceKey<Level> key() { return key; }
     public Generators generators() { return generators; }
