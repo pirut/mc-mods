@@ -25,3 +25,6 @@ dependencies {
 // own under fabric/src/test compiles and runs.
 def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }
+
+// Loader-neutral far retry fixtures also run on Fabric, without the shared suite's access-transformer dependency.
+sourceSets.test.java.srcDir '../common/src/retryTest/java'
