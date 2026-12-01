@@ -1754,7 +1754,7 @@ final class Scenario extends Harness implements Runnable {
             frames(50);
             List<float[]> samples = client(() -> List.copyOf(mod.fogSweep));
             float clearEnd = samples.getFirst()[5];
-            float thickEnd = AxisAtmosphere.netherFogEnd(clearEnd);
+            float thickEnd = Math.min(clearEnd, 192F) * 0.5F;
             float maxStep = 0;
             float previous = clearEnd;
             for (float[] sample : samples) {
