@@ -50,7 +50,15 @@ final class ArmyTest {
     String mode = "off";
     Commander commander;
     CompletableFuture<Result> pending;
-    long rounds, appliedOrders, lastSeed;
+    long rounds, appliedOrders, skippedOrders, lastSeed;
+    /** Orders waiting for their path: asking the game for a path runs A* on the server thread, so it is rationed. */
+    final java.util.ArrayDeque<Field.Order> queue = new java.util.ArrayDeque<>();
+    /** Where each mob was last sent, by its unit id: an order to about the same place asks for no new path. */
+    final java.util.Map<Integer, double[]> sentTo = new java.util.HashMap<>();
+    /** Server-thread time a tick may spend asking for paths (DECISIONS.md, D-31). */
+    static final long PATH_BUDGET_NANOS = 2_000_000;
+    static final double SAME_PLACE = 3.0;
+    int queuePeak;
     double decideMsMax, decideMsSum, generalMsMax, leaderMsMax, snapshotMsMax, applyMsMax;
 
     record Result(List<Field.Order> orders, double decideMs, double generalMs, double leaderMsMax) {
@@ -123,7 +131,10 @@ final class ArmyTest {
             case "clojure" -> null; // loaded off the server thread, on the first round
             default -> null;
         };
-        rounds = appliedOrders = 0;
+        rounds = appliedOrders = skippedOrders = 0;
+        queue.clear();
+        sentTo.clear();
+        queuePeak = 0;
         decideMsMax = decideMsSum = generalMsMax = leaderMsMax = snapshotMsMax = applyMsMax = 0;
     }
 
@@ -153,6 +164,7 @@ final class ArmyTest {
             pending = null;
             applyMsMax = Math.max(applyMsMax, (System.nanoTime() - t0) / 1e6);
         }
+        drain();
         if (pending != null || gameTime % 20 != 0) return;
         double a = gameTime / 400.0; // the enemy walks a circle of radius 24 every 20 seconds or so
         enemyX = centreX + Math.cos(a) * 24;
@@ -234,24 +246,43 @@ final class ArmyTest {
         }
     }
 
+    /** New orders replace the ones still waiting; those to about where the mob is already going ask for nothing. */
     private void apply(List<Field.Order> orders) {
+        queue.clear();
+        for (Field.Order o : orders) {
+            double[] was = sentTo.get(o.unit());
+            if (was != null && Math.hypot(was[0] - o.x(), was[1] - o.z()) < SAME_PLACE) {
+                skippedOrders++;
+                continue;
+            }
+            queue.add(o);
+        }
+        queuePeak = Math.max(queuePeak, queue.size());
+    }
+
+    /** Asks the game for paths, in order, until this tick's budget is spent. */
+    private void drain() {
+        if (queue.isEmpty()) return;
         List<Soldier> all = new ArrayList<>();
         for (List<Soldier> band : bands) all.addAll(band);
-        for (Field.Order o : orders) {
+        long start = System.nanoTime();
+        while (!queue.isEmpty() && System.nanoTime() - start < PATH_BUDGET_NANOS) {
+            Field.Order o = queue.poll();
             if (o.unit() < 0 || o.unit() >= all.size()) continue;
             Mob mob = all.get(o.unit()).mob;
             if (!mob.isAlive()) continue;
             double speed = o.act() == Field.Act.FALL_BACK || o.act() == Field.Act.FLANK ? 1.2 : 1.0;
             if (o.act() == Field.Act.HOLD || o.act() == Field.Act.SHIELD_WALL) speed = 0.8;
             mob.getNavigation().moveTo(o.x(), mob.getY(), o.z(), speed);
+            sentTo.put(o.unit(), new double[]{o.x(), o.z()});
             appliedOrders++;
         }
     }
 
     List<String> status() {
         return List.of(String.format(Locale.ROOT,
-                "army mode=%s bands=%d alive=%d threads=%d rounds=%d orders=%d decideMeanMs=%.2f decideMaxMs=%.2f generalMaxMs=%.3f leaderMaxMs=%.3f snapshotMaxMs=%.3f applyMaxMs=%.3f clojureStartMs=%.1f",
-                mode, bands.size(), alive(), THREADS, rounds, appliedOrders, rounds == 0 ? 0 : decideMsSum / rounds, decideMsMax,
+                "army mode=%s bands=%d alive=%d threads=%d rounds=%d orders=%d skipped=%d queuePeak=%d queued=%d decideMeanMs=%.2f decideMaxMs=%.2f generalMaxMs=%.3f leaderMaxMs=%.3f snapshotMaxMs=%.3f applyMaxMs=%.3f clojureStartMs=%.1f",
+                mode, bands.size(), alive(), THREADS, rounds, appliedOrders, skippedOrders, queuePeak, queue.size(), rounds == 0 ? 0 : decideMsSum / rounds, decideMsMax,
                 generalMsMax, leaderMsMax, snapshotMsMax, applyMsMax, ClojureRuntime.startNanos() / 1e6));
     }
 }

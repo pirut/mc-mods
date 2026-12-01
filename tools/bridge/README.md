@@ -68,4 +68,17 @@ turned back (it treats that as a reset).
 - **restart** (AC-24, a real restart): a pack's camp is built slowly (`campBlocksPerMinute=6`); the server stops part
   way, starts again, and the build must resume from the same step and finish.
 
+- **army** (war-room feasibility test C0.3): a flat world; 100, 300 and 600 real mobs in bands of 20, commanded once
+  a second by the general and every band leader at once, off the server thread, in Java and in Clojure; tick times
+  with and without the war room (`--sizes`, `--window`).
+
+## Real servers
+
+`tools/bridge/bridge prod-check fabric|neoforge` builds the mod's jar, installs a real dedicated server from the
+loader's own installer in `mods/bloodfeud/<loader>/run-prod/` (EULA accepted there only), puts the jar in `mods/`
+exactly as a player would, and runs the Clojure probe (C0.1) over RCON.
+
+The C0.2 benchmark, with no Minecraft: `./gradlew :bloodfeud:fabric:tacticsLab` (table printed, CSV in
+`mods/bloodfeud/fabric/build/tactics-lab.csv`).
+
 What each scenario found, and the choices behind the bridge, are in `mods/bloodfeud/DECISIONS.md` (D-21 onward).

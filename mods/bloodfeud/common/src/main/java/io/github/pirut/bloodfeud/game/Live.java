@@ -179,6 +179,9 @@ public final class Live {
     ArmyTest army;
     /** How long the mod's own part of the last tick took, and the longest since the last perf reset. */
     long lastLiveTickNanos, longestLiveTickNanos;
+    /** Test bridge only: the mod's own part of every tick since the last perf reset. */
+    long[] modTickSamples;
+    int modTickSampleCount;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -601,7 +604,13 @@ public final class Live {
             tickBody();
         } finally {
             lastLiveTickNanos = System.nanoTime() - start;
-            if (tickSamples != null) longestLiveTickNanos = Math.max(longestLiveTickNanos, lastLiveTickNanos);
+            if (tickSamples != null) {
+                longestLiveTickNanos = Math.max(longestLiveTickNanos, lastLiveTickNanos);
+                if (modTickSamples == null || modTickSampleCount == modTickSamples.length) {
+                    modTickSamples = modTickSamples == null ? new long[4096] : java.util.Arrays.copyOf(modTickSamples, modTickSamples.length * 2);
+                }
+                modTickSamples[modTickSampleCount++] = lastLiveTickNanos;
+            }
         }
     }
 

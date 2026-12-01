@@ -147,6 +147,7 @@ public final class Bridge {
                             l.tickSampleCount = 0;
                             l.longestNightNanos = 0;
                             l.longestLiveTickNanos = 0;
+                            l.modTickSampleCount = 0;
                             l.terrain().stats.reset();
                             return reply(c, List.of("perf=reset"));
                         })))));
@@ -279,6 +280,8 @@ public final class Bridge {
         List<String> out = new ArrayList<>();
         long[] s = l.tickSamples == null ? new long[0] : Arrays.copyOf(l.tickSamples, l.tickSampleCount);
         Arrays.sort(s);
+        long[] m = l.modTickSamples == null ? new long[0] : Arrays.copyOf(l.modTickSamples, l.modTickSampleCount);
+        Arrays.sort(m);
         out.add(String.format(Locale.ROOT, "ticks=%d tickMeanMs=%.3f tickP50Ms=%.3f tickP95Ms=%.3f tickP99Ms=%.3f tickMaxMs=%.3f longestModTickMs=%.3f longestNightMs=%.2f",
                 s.length, s.length == 0 ? 0 : Arrays.stream(s).average().orElse(0) / 1e6, pct(s, 0.50), pct(s, 0.95), pct(s, 0.99),
                 s.length == 0 ? 0 : s[s.length - 1] / 1e6, l.longestLiveTickNanos / 1e6, l.longestNightNanos / 1e6));
@@ -288,6 +291,8 @@ public final class Bridge {
                 t.asked.get(), t.done.get(), l.terrain().pending(), t.failed.get(), t.readsOnCaller.get(), t.calls.get(), t.slowCalls.get(),
                 t.slowCallsInGc.get(), t.callerMaxCpuNanos.get() / 1e6, t.callerNanos.get() / 1e6,
                 t.callerMaxNanos.get() / 1e6, t.readNanos.get() / 1e6, t.readMaxNanos.get() / 1e6));
+        // Kept last, so scripts reading the lines above by position still find them.
+        out.add(String.format(Locale.ROOT, "mod modTickP50Ms=%.3f modTickP95Ms=%.3f modTickP99Ms=%.3f", pct(m, 0.50), pct(m, 0.95), pct(m, 0.99)));
         return out;
     }
 

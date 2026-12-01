@@ -33,3 +33,13 @@ def compileClojure = tasks.register('compileClojure', JavaExec) {
 }
 
 sourceSets.main.output.dir(aotDir, builtBy: compileClojure)
+
+// The C0.2 benchmark (TacticsLab, in the test sources): `./gradlew :bloodfeud:fabric:tacticsLab`; the table is printed
+// and saved as build/tactics-lab.csv.
+tasks.register('tacticsLab', JavaExec) {
+    description = 'Runs the war-room benchmark (feasibility test C0.2).'
+    dependsOn tasks.named('testClasses')
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'io.github.pirut.bloodfeud.feud.tactics.TacticsLab'
+    args layout.buildDirectory.file('tactics-lab.csv').get().asFile.absolutePath
+}

@@ -62,7 +62,7 @@ def save_state(st):
         json.dump(st, f, indent=2)
 
 
-def write_properties(world, seed, password, run_dir=None):
+def write_properties(world, seed, password, run_dir=None, extra=None):
     """server.properties for the bridge: RCON on, offline, small view distance. Kept apart from any real server."""
     props = {
         "enable-rcon": "true",
@@ -82,6 +82,7 @@ def write_properties(world, seed, password, run_dir=None):
         "enable-command-block": "false",
         "white-list": "false",
     }
+    props.update(extra or {})
     path = os.path.join(run_dir or RUN_DIR, "server.properties")
     with open(path, "w") as f:
         f.write("# Written by tools/bridge/bridge.py. Overwritten on every start.\n")
@@ -264,7 +265,7 @@ def alive(pid):
         return False
 
 
-def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900, config=None):
+def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900, config=None, props=None):
     """Starts the server. `config` sets lines of config/bloodfeud.properties first; every scenario passes its own, so
     one scenario's settings never leak into the next (defaults: campBlocksPerMinute=60)."""
     if load_state().get("pgid") and alive(load_state()["pgid"]):
@@ -276,7 +277,7 @@ def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900
         import shutil
         shutil.rmtree(os.path.join(RUN_DIR, world), ignore_errors=True)
     password = secrets.token_hex(12)
-    write_properties(world, seed, password)
+    write_properties(world, seed, password, extra=props)
     if strategy is not None:
         set_mod_config("strategy", "true" if strategy == "on" else "false")
     for k, v in {"campBlocksPerMinute": "60", "buildCamps": "true", **(config or {})}.items():
@@ -734,9 +735,12 @@ def scenario_army(args):
     d = out_dir("army")
     sizes = [int(x) for x in args.sizes.split(",")]
     rows = []
-    start(world="army", seed=args.seed, fresh=True, strategy="on")
+    # A flat world: water, cliffs and caves would mix the terrain's cost (and mobs lost to it) into the war room's.
+    start(world="army", seed=args.seed, fresh=True, strategy="on", props={"level-type": "minecraft:flat"})
     try:
-        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
+        # maxEntityCramming 0: the test doctrine crowds dozens of mobs round one point, and the game would kill them
+        # for it, which would mix deaths into the timings.
+        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false", "maxEntityCramming 0"):
             cmd("gamerule " + rule, quiet=True)
         cmd("time set 6000", quiet=True)
         sx, sz = spawn_point()
@@ -753,11 +757,12 @@ def scenario_army(args):
                 time.sleep(3)
                 cmd("bloodfeud bridge perf reset", quiet=True)
                 time.sleep(args.window)
-                perf = kv(cmd("bloodfeud bridge perf", quiet=True).splitlines()[0])
+                perf_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+                perf = {**kv(perf_lines[0]), **kv(perf_lines[2])}
                 army = kv(cmd("bloodfeud bridge army status", quiet=True))
                 row = {"mobs": spawned, "bands": bands, "mode": mode, **{k2: perf[k2] for k2 in
-                       ("tickP50Ms", "tickP95Ms", "tickMaxMs", "longestModTickMs")},
-                       **{k2: army[k2] for k2 in ("alive", "rounds", "decideMeanMs", "decideMaxMs", "leaderMaxMs",
+                       ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms", "modTickP95Ms", "longestModTickMs")},
+                       **{k2: army[k2] for k2 in ("alive", "rounds", "orders", "skipped", "queuePeak", "decideMeanMs", "decideMaxMs", "leaderMaxMs",
                                                   "snapshotMaxMs", "applyMaxMs", "clojureStartMs", "threads")}}
                 rows.append(row)
                 say(" ".join(f"{k2}={v}" for k2, v in row.items()))
@@ -766,7 +771,9 @@ def scenario_army(args):
             time.sleep(5)
     finally:
         stop()
-    cols = ["mobs", "bands", "mode", "alive", "tickP50Ms", "tickP95Ms", "tickMaxMs", "longestModTickMs", "rounds",
+    cols = ["mobs", "bands", "mode", "alive", "tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms", "modTickP95Ms",
+            "longestModTickMs", "rounds",
+            "orders", "skipped", "queuePeak",
             "decideMeanMs", "decideMaxMs", "leaderMaxMs", "snapshotMaxMs", "applyMaxMs", "clojureStartMs", "threads"]
     table = ["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]
     write(os.path.join(d, "army.tsv"), "\n".join(table))
@@ -776,6 +783,9 @@ def scenario_army(args):
     gate = [r for r in rows if r["mobs"] >= 300 and r["mode"] != "off"]
     ok = bool(gate) and all(float(r["longestModTickMs"]) < 5 and float(r["decideMaxMs"]) < 1000 and int(r["rounds"]) > 0 for r in gate)
     verdict = "C0.3: " + ("PASS" if ok else "FAIL") + " (mod's part of the tick < 5 ms and decisions < 1 s, at 300+ mobs)"
+    worst = max((float(r["longestModTickMs"]) for r in gate), default=0)
+    p95 = max((float(r["modTickP95Ms"]) for r in gate), default=0)
+    verdict += f"; worst mod tick {worst:.1f} ms, worst mod p95 {p95:.2f} ms"
     write(os.path.join(d, "verdict.txt"), verdict)
     say(verdict + "; saved in " + d)
 

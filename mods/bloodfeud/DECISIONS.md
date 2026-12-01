@@ -363,6 +363,39 @@ por comando.
 LGPL-3.0/GPL-3.0. A EPL-1.0 é conhecida por ser incompatível com a GPL. Antes de publicar uma versão com o Clojure dentro
 do jar, é preciso confirmar se essa combinação pode ser distribuída.
 
+### D-31 Executar ordens: um orçamento para pedir caminhos
+
+(a) No C0.3, a primeira versão aplicava cada ordem com `getNavigation().moveTo(...)` assim que as decisões chegavam. O
+Minecraft calcula o caminho (A*) nessa chamada, na thread do servidor: com 600 mobs a parte do mod chegou a 671 ms
+num tick. (b) As ordens entram numa fila; cada tick pede caminhos até gastar 2 ms; uma ordem para menos de 3 blocos de
+onde o mob já vai não pede caminho nenhum. (c) A parte do mod no pior tick desceu para 4–21 ms em terreno real e para
+4,6–11 ms em terreno plano. (d) Pedir todos os caminhos de uma vez congela o servidor; espalhá-los pelos ticks atrasa
+as ordens de alguns mobs uma fração de segundo, o que um combate aguenta.
+
+### D-32 Resultados do C0 (medidos aqui, num contentor Ubuntu de 4 CPUs)
+
+- **C0.1 — PASSA.** Servidores reais de Fabric e NeoForge com o jar final: o Clojure 1.12.6 arranca, os namespaces
+  compilados AOT carregam e a regra simbólica dispara. Arranque do runtime: 387 a 673 ms, uma vez; carregar um
+  namespace: ~10 ms; cada chamada depois disso: menos de 1 ms. No NeoForge só passou depois da correção do D-30.
+- **C0.2 — PASSA.** Java e Clojure dão exatamente as mesmas decisões (mais de 1 milhão de ordens comparadas, diferença
+  máxima 0,0). Com 50 líderes e 1000 mobs, o Clojure gasta 0,20 a 0,28 ms de CPU por ronda e o p95 por líder fica nos
+  microssegundos. Em todos os tamanhos, até 100 bandos e 2000 mobs, fica abaixo de 0,5 ms por ronda. O Clojure custa
+  1,7 a 3,9 vezes o Java em CPU e 2,3 a 5 vezes em memória alocada: com estes números, não pesa.
+- **C0.3 — FALHA no portão como foi escrito (pior tick do mod abaixo de 5 ms).** Mundo plano, bandos de 20, 20 s por
+  modo:
+
+  | mobs | sem sala de guerra: tick p50 / p95 | com sala de guerra: tick p50 / p95 | mod p50 / p95 / pior | decidir (média) |
+  | --- | --- | --- | --- | --- |
+  | 300 | 5,9 / 9,8 ms | 7,9–8,4 / 11,3–11,5 ms | 2,0–2,5 / 3,5–3,7 / 4,6–5,2 ms | 1,2 ms |
+  | 600 | 11,2 / 15,8 ms | 14,2–14,4 / 20,0–20,4 ms | 2,5 / 3,9 / 9,9–10,9 ms | 0,8–1,1 ms |
+
+  O p95 da parte do mod cumpre os 5 ms; os picos acima vêm de um único cálculo de caminho do Minecraft que ultrapassa o
+  orçamento de 2 ms, e não da IA, que decide em ~1 ms fora da thread do servidor. O que mais pesa é o próprio jogo: 600
+  mobs parados já custam 11 ms por tick. Mudar o portão para o p95, ou fazer caminhos mais curtos (pontos intermédios,
+  limite de nós) até o pior tick caber em 5 ms, é decisão do utilizador; o portão não foi mudado.
+- **Por verificar:** em terreno real com água, perderam-se mobs (de 300 para 92) durante o teste. A hipótese é que os
+  husks submersos se convertem em zombies (a entidade original desaparece); no mundo plano não se perdeu nenhum.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
