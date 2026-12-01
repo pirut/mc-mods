@@ -46,7 +46,7 @@ public final class Langs {
         String set = BloodFeud.config().language;
         if (!"auto".equals(set)) return Lang.of(set);
         int pt = 0, other = 0;
-        if (server != null) {
+        if (server != null && server.getPlayerList() != null) {
             for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                 if (Lang.of(p.clientInformation().language()).portuguese()) pt++;
                 else other++;
