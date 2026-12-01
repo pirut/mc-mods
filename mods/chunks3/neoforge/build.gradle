@@ -76,3 +76,5 @@ neoForge {
 }
 
 sourceSets.test.java.srcDir("../common/src/saveTest/java")
+
+sourceSets.test.java.srcDir("../common/src/zoomTest/java")

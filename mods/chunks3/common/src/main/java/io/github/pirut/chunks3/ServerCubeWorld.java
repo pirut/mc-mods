@@ -265,8 +265,9 @@ public final class ServerCubeWorld extends CubeWorld {
             savedTicks.validate(key, raw);
         });
         storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
-        this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
-        this.zoom = new ZoomServer(this);
+        boolean realZoom = dimension == null || dimension.realZoom();
+        this.far = new FarServer(generator, storage, codec, biomes, realZoom);
+        this.zoom = new ZoomServer(this, realZoom);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));

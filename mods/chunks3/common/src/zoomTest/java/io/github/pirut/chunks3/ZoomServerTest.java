@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.pirut.chunks3.gen.CubePending;
+import io.github.pirut.chunks3.gen.ZoomWorldFixture;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.zoom.ZoomRay;
 import io.github.pirut.chunks3.zoom.ZoomTileAssembler;
@@ -159,6 +160,30 @@ class ZoomServerTest {
         if (payload instanceof CubePayloads.ZoomPlan plan) return plan.wireSize();
         if (payload instanceof CubePayloads.ZoomTile tile) return tile.wireSize();
         return 0;
+    }
+
+    @Test void dimensionPolicyAppliesAcrossGeneratorPinsAndStandalone() {
+        var biomes = ZoomWorldFixture.biomes();
+        for (ZoomWorldFixture fixture : ZoomWorldFixture.values()) {
+            var generator = fixture.generator(biomes);
+            CubicDimension dimension = new CubicDimension(null, (level, folder) -> generator, false);
+            if (!fixture.standalone()) dimension.realZoom(false);
+            FakeBackend backend = new FakeBackend();
+            backend.offThread = generator.zoomSnapshotsOffThread();
+            ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime, dimension.realZoom());
+            try {
+                FakePlayer player = new FakePlayer();
+                server.tickHandles(List.of(player));
+                server.handleAim(player, aimFrom(player, 1, 32, 64));
+                for (int tick = 0; tick < 8; tick++) server.tickHandles(List.of(player));
+                assertEquals(fixture.standalone(), !player.caps().isEmpty(), fixture + " caps");
+                assertEquals(fixture.standalone(), !player.tiles().isEmpty(), fixture + " tiles");
+                assertEquals(fixture.standalone(), backend.snapshotCalls.get() > 0, fixture + " snapshot jobs");
+                if (!fixture.standalone()) assertTrue(player.sent.isEmpty(), fixture.name());
+            } finally {
+                server.close();
+            }
+        }
     }
 
     @Test void oldClientReceivesZeroZoomPacketsWhileNewClientWorks() {
