@@ -380,6 +380,11 @@ public final class Lang {
         return t("tier.title." + t.key);
     }
 
+    /** "Ruined Camp", "Acampamento em Ruínas". */
+    public String tierTitle(SettlementTier t, boolean ruined) {
+        return ruined && t != SettlementTier.NONE ? t("tier.ruined", tier(t)) : tier(t);
+    }
+
     public String trait(Trait t) {
         return t("trait." + t.key());
     }

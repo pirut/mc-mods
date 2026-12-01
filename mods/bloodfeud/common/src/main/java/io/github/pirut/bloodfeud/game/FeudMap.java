@@ -50,6 +50,7 @@ public final class FeudMap {
         String dim = Live.dim(level);
         Feud f = live.feud();
         UUID me = p.getUUID();
+        io.github.pirut.bloodfeud.feud.Lang lang = Langs.of(p);
         List<Mark> marks = new ArrayList<>();
         List<Pack> packs = new ArrayList<>();
         for (Pack pk : f.packs.values()) if (pk.met.contains(me) && pk.dimension.equals(dim)) packs.add(pk);
@@ -57,16 +58,16 @@ public final class FeudMap {
         boolean campsOn = BloodFeud.config().buildCamps;
         for (Pack pk : packs) {
             Brute boss = f.brute(pk.boss);
-            String tierTitle = pk.settlementLabel(campsOn);
+            String tierTitle = pk.settlementLabel(campsOn, lang);
             String tierTag = tierTitle.isEmpty() ? "" : " (" + tierTitle + ")";
-            String who = boss == null ? "" : ", " + boss.name + (f.top(pk) == pk && !f.vassals(pk).isEmpty() ? " the King" : "");
-            marks.add(new Mark("pack:" + pk.id, pk.campX(), pk.campZ(), cap(pk.title()) + tierTag + who, pk.color, false));
+            String who = boss == null ? "" : ", " + (f.top(pk) == pk && !f.vassals(pk).isEmpty() ? lang.t("map.king", boss.name) : boss.name);
+            marks.add(new Mark("pack:" + pk.id, pk.campX(), pk.campZ(), cap(lang.title(pk)) + tierTag + who, pk.color, false));
         }
         for (Brute br : f.brutes.values()) {
             Relation r = br.relations.get(me);
             if (!br.alive || r == null || !r.met || !br.dimension.equals(dim)) continue;
             if (r.nemesis || me.equals(br.hunting)) {
-                marks.add(new Mark("brute:" + br.id, br.x, br.z, br.name + (r.nemesis ? ", your Nemesis" : ", hunting you"), -1, true));
+                marks.add(new Mark("brute:" + br.id, br.x, br.z, lang.t(r.nemesis ? "map.nemesis" : "map.hunting", br.name), -1, true));
             }
         }
 
@@ -84,18 +85,18 @@ public final class FeudMap {
             deco.put(m.key, new MapDecorations.Entry(type, m.x, m.z, 180f));
         }
         map.set(DataComponents.MAP_DECORATIONS, new MapDecorations(deco));
-        map.set(DataComponents.CUSTOM_NAME, Component.literal("Map of the Feuds")
+        map.set(DataComponents.CUSTOM_NAME, Component.literal(lang.t("map.title"))
                 .withStyle(Style.EMPTY.withItalic(false).withColor(0xB2121F).withBold(true)));
 
         List<Component> lore = new ArrayList<>();
-        if (marks.isEmpty()) lore.add(grey("No packs you know of here yet."));
+        if (marks.isEmpty()) lore.add(grey(lang.t("map.none")));
         for (Mark m : shown) {
             int color = m.enemy ? 0xFF5555 : DyeColor.byId(m.color).getTextColor();
             lore.add(Component.literal(m.enemy ? "✖ " : "⚑ ").withStyle(Style.EMPTY.withItalic(false).withColor(color))
                     .append(Component.literal(m.label + " (" + FeudCommand.where(px, pz, m.x, m.z) + ")")
                             .withStyle(Style.EMPTY.withItalic(false).withColor(ChatFormatting.GRAY))));
         }
-        if (shown.size() < marks.size()) lore.add(grey((marks.size() - shown.size()) + " more too far for this map."));
+        if (shown.size() < marks.size()) lore.add(grey(lang.t("map.more", marks.size() - shown.size())));
         map.set(DataComponents.LORE, new ItemLore(lore.size() > 12 ? lore.subList(0, 12) : lore));
         return map;
     }

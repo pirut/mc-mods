@@ -247,6 +247,13 @@ public final class Feud {
         return r.title + " of " + p.title();
     }
 
+    /** "Boss of the Mossy Ravine Pack", "Chefe do Clã da Ravina Musgosa". */
+    public String standing(Brute b, Lang lang) {
+        Pack p = packOf(b);
+        Rank r = rank(b);
+        return p == null ? lang.rank(r) : lang.t("standing.of", lang.rank(r), lang.clan(p));
+    }
+
     public List<Brute> alive(String dimension, double x, double z, double radius) {
         List<Brute> out = new ArrayList<>();
         for (Brute b : brutes.values()) {

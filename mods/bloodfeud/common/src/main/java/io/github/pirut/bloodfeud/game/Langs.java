@@ -23,4 +23,35 @@ public final class Langs {
     public static Lang of(CommandSourceStack source) {
         return source != null && source.getEntity() instanceof ServerPlayer p ? of(p) : of((ServerPlayer) null);
     }
+
+    /** Marks where a component (an item's name) goes in a text: see {@link #with}. */
+    public static final String MARK = "\u0007";
+
+    /** A text with a component put where {@link #MARK} is: an item's name the player's own game shows in its language. */
+    public static net.minecraft.network.chat.MutableComponent with(String text, net.minecraft.network.chat.Component insert) {
+        net.minecraft.network.chat.MutableComponent out = net.minecraft.network.chat.Component.empty();
+        String[] parts = text.split(MARK, -1);
+        for (int i = 0; i < parts.length; i++) {
+            if (!parts[i].isEmpty()) out.append(parts[i]);
+            if (i < parts.length - 1) out.append(insert);
+        }
+        return out;
+    }
+
+    /**
+     * For what every player sees alike (a Brute's name over its head, a boss bar, a weapon's name): the setting's
+     * language, or, with auto, the one most players online speak (English on a tie or with nobody on).
+     */
+    public static Lang shared(net.minecraft.server.MinecraftServer server) {
+        String set = BloodFeud.config().language;
+        if (!"auto".equals(set)) return Lang.of(set);
+        int pt = 0, other = 0;
+        if (server != null) {
+            for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+                if (Lang.of(p.clientInformation().language()).portuguese()) pt++;
+                else other++;
+            }
+        }
+        return pt > other ? Lang.of(Lang.PORTUGUESE) : Lang.english();
+    }
 }

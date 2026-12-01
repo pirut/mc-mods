@@ -456,8 +456,9 @@ public final class Live {
                     && campBuilder.builderDied(p, mob.getUUID(), playerKiller == null ? null : playerKiller.getUUID(), gameTime())) {
                 String what = p.works == null ? "camp" : SettlementTier.byLevel(p.works.toTier).key;
                 data.feud.wreckedBuild(p, playerKiller.getUUID(), playerKiller.getName().getString(), what, now());
-                playerKiller.sendSystemMessage(Component.literal("You killed the last of " + p.title() + "'s builders. Its "
-                        + what + " stands half built, until it sends more.").withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+                io.github.pirut.bloodfeud.feud.Lang lk = Langs.of(playerKiller);
+                playerKiller.sendSystemMessage(Component.literal(lk.t("game.builders_killed", lk.clan(p),
+                        new io.github.pirut.bloodfeud.feud.Msg.Term("tier." + what))).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
             }
             if (p != null) {
                 data.feud.gruntKilled(p, now());
@@ -548,8 +549,8 @@ public final class Live {
             sendAway(mob, b, player.getX(), player.getZ());
             for (ServerPlayer other : server.getPlayerList().getPlayers()) {
                 if (other != player && other.level() == player.level() && other.distanceTo(player) < 256) {
-                    other.sendSystemMessage(Component.literal(b.fullName() + " rose by killing " + player.getName().getString() + ".")
-                            .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+                    other.sendSystemMessage(Component.literal(Langs.of(other).t("game.rose_by_killing", Langs.of(other).name(b),
+                            player.getName().getString())).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
                 }
             }
         }
@@ -582,18 +583,22 @@ public final class Live {
         List<ItemStack> stolen = data.stolen.remove(b.id);
         if (stolen != null) for (ItemStack s : stolen) mob.spawnAtLocation(s);
         if (killer != null && Relics.dropsRelic(rankBefore, b)) {
-            ItemStack relic = Relics.make(level, b, rankBefore, packBefore);
+            ItemStack relic = Relics.make(level, b, rankBefore, packBefore, Langs.of(killer));
             mob.spawnAtLocation(relic);
-            killer.sendSystemMessage(Component.literal(b.name + " dropped ").withStyle(ChatFormatting.GRAY)
-                    .append(relic.getHoverName()).append(Component.literal(".").withStyle(ChatFormatting.GRAY)));
+            killer.sendSystemMessage(Langs.with(Langs.of(killer).t("game.dropped", b.name, Langs.MARK), relic.getHoverName())
+                    .withStyle(ChatFormatting.GRAY));
         }
         ExperienceOrb.award(level, mob.position(), 10 + 5 * b.level);
         if (killer != null) {
-            Titles.show(killer, Component.literal(b.name + " falls").withStyle(ChatFormatting.DARK_RED),
-                    Component.literal(forGood ? (finalBlow ? "A clean kill. It won't be back." : "It won't be back this time.")
-                            : "But is it over?").withStyle(ChatFormatting.GRAY), 5, 50, 15);
+            io.github.pirut.bloodfeud.feud.Lang lk = Langs.of(killer);
+            Titles.show(killer, Component.literal(lk.t("game.falls", b.name)).withStyle(ChatFormatting.DARK_RED),
+                    Component.literal(lk.t(forGood ? (finalBlow ? "game.falls.clean" : "game.falls.for_good")
+                            : "game.falls.over")).withStyle(ChatFormatting.GRAY), 5, 50, 15);
             say(killer, b, Lines.falling(this, killer, b, forGood));
-            if (forGood) io.github.pirut.bloodfeud.feud.Talk.book().forget(b.id);
+            if (forGood) {
+                io.github.pirut.bloodfeud.feud.Talk.book().forget(b.id);
+                io.github.pirut.bloodfeud.feud.Talk.book(io.github.pirut.bloodfeud.feud.Lang.of("pt_pt")).forget(b.id);
+            }
         }
         announce(f.drainNews());
         flushDirtyBanners();
@@ -790,7 +795,7 @@ public final class Live {
                 if (Math.hypot(p.getX() - n.x(), p.getZ() - n.z()) > Feud.AWAKE_RANGE) continue;
                 if (!cares(p, n)) continue;
                 p.sendSystemMessage(Component.literal("☠ ").withStyle(ChatFormatting.DARK_RED)
-                        .append(Component.literal(n.text()).withStyle(ChatFormatting.GRAY)));
+                        .append(Component.literal(n.text(Langs.of(p))).withStyle(ChatFormatting.GRAY)));
             }
         }
     }
@@ -941,7 +946,7 @@ public final class Live {
         a.held = Departure.hold(mob);
         for (ServerPlayer p : ((ServerLevel) mob.level()).players()) {
             if (p.isSpectator() || p.distanceTo(mob) > 64) continue;
-            p.sendSystemMessage(Component.literal(b.fullName() + " turns and walks off. It will be back.")
+            p.sendSystemMessage(Component.literal(Langs.of(p).t("game.walks_off", Langs.of(p).name(b)))
                     .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
         }
         BloodFeud.LOG.debug("Blood Feud: {} rose at {} and walks off", b.fullName(), mob.blockPosition().toShortString());
@@ -1100,9 +1105,9 @@ public final class Live {
         }
         pk.met.add(p.getUUID());
         introduce(p, mob, leader, p.getUUID().equals(leader.hunting));
-        p.sendSystemMessage(Component.literal("A patrol of " + pk.title() + " found you"
-                + (out > 0 ? ", " + out + (out == 1 ? " grunt" : " grunts") + " with it" : "") + ".")
-                .withStyle(ChatFormatting.GRAY));
+        io.github.pirut.bloodfeud.feud.Lang lp = Langs.of(p);
+        p.sendSystemMessage(Component.literal(lp.t(out == 0 ? "game.patrol" : out == 1 ? "game.patrol.one" : "game.patrol.many",
+                lp.clan(pk), out)).withStyle(ChatFormatting.GRAY));
         BloodFeud.LOG.info("Blood Feud: a patrol of {} ({} and {} grunts) found {} {} blocks from its home",
                 pk.title(), leader.fullName(), out, p.getName().getString(), Math.round(d));
         data.changed();
@@ -1416,14 +1421,15 @@ public final class Live {
                 if (e instanceof Mob m) introduce(player, m, first, false);
             }
             if (out > 1 || g > 0) {
+                io.github.pirut.bloodfeud.feud.Lang lw = Langs.of(player);
                 StringBuilder with = new StringBuilder();
                 for (Brute b : members) {
                     if (b == boss || !isActive(b)) continue;
                     if (!with.isEmpty()) with.append(", ");
-                    with.append(b.name).append(" (level ").append(b.level).append(")");
+                    with.append(lw.t("game.with_it.member", b.name, b.level));
                 }
-                if (g > 0) with.append(with.isEmpty() ? "" : " and ").append(g).append(g == 1 ? " grunt" : " grunts");
-                player.sendSystemMessage(Component.literal("With it: " + with).withStyle(ChatFormatting.GRAY));
+                if (g > 0) with.append(with.isEmpty() ? "" : " " + lw.t("game.and") + " ").append(lw.t(g == 1 ? "game.grunts.one" : "game.grunts.many", g));
+                player.sendSystemMessage(Component.literal(lw.t("game.with_it", with.toString())).withStyle(ChatFormatting.GRAY));
             }
         }
         data.changed();
@@ -1598,9 +1604,11 @@ public final class Live {
         if (level != null && level.getEntity(a.entity) instanceof Mob mob) dress(mob, b, data.feud.packOf(b), false);
     }
 
+    /** A boss bar is one for every player who sees it: in the language most of them speak (Langs.shared). */
     private Component barName(Brute b, Rank rank) {
-        return Component.literal(b.fullName()).withStyle(rankColor(rank))
-                .append(Component.literal("  " + rank.title + ", level " + b.level).withStyle(ChatFormatting.GRAY));
+        io.github.pirut.bloodfeud.feud.Lang l = Langs.shared(server);
+        return Component.literal(l.name(b)).withStyle(rankColor(rank))
+                .append(Component.literal("  " + l.t("game.bar", l.rank(rank), b.level)).withStyle(ChatFormatting.GRAY));
     }
 
     static ChatFormatting rankColor(Rank rank) {
@@ -1613,7 +1621,7 @@ public final class Live {
 
     private void dress(Mob mob, Brute b, Pack pack, boolean fresh) {
         Rank rank = data.feud.rank(b);
-        mob.setCustomName(Component.literal(b.fullName()).withStyle(rankColor(rank)));
+        mob.setCustomName(Component.literal(Langs.shared(server).name(b)).withStyle(rankColor(rank)));
         mob.setCustomNameVisible(true);
         if (!wearsGear(mob)) {
             // Spiders and witches can't show gear (a witch needs its hands for potions): a tougher hide instead.
@@ -1648,8 +1656,9 @@ public final class Live {
             boolean ranged = hand.is(Items.BOW) || hand.is(Items.CROSSBOW) || hand.is(Items.TRIDENT);
             if (!ranged) hand = new ItemStack(weapon(b.level));
             else hand = hand.copy();
-            hand.set(DataComponents.CUSTOM_NAME, Component.literal(b.name + "'s " + hand.getHoverName().getString())
-                    .withStyle(ChatFormatting.GOLD));
+            hand.set(DataComponents.CUSTOM_NAME, Langs.shared(server).portuguese()
+                    ? Component.translatable(hand.getDescriptionId()).append(" de " + b.name).withStyle(ChatFormatting.GOLD)
+                    : Component.literal(b.name + "'s " + hand.getHoverName().getString()).withStyle(ChatFormatting.GOLD));
             mob.setItemSlot(EquipmentSlot.MAINHAND, hand);
         }
         mob.setDropChance(EquipmentSlot.MAINHAND, 0); // dressed gear is not loot; strong ones drop a relic instead
@@ -1771,7 +1780,8 @@ public final class Live {
         long gt = gameTime();
         Relation rel = b.relation(p.getUUID());
         Rank rank = data.feud.rank(b);
-        String line = Lines.greet(this, p, b, rel.memories.isEmpty() ? null : rel, rank, hunted);
+        Component line = Lines.greet(this, p, b, rel.memories.isEmpty() ? null : rel, rank, hunted);
+        io.github.pirut.bloodfeud.feud.Lang lang = Langs.of(p);
         rel.met = true;
         Pack pack = data.feud.packOf(b);
         if (pack != null) pack.met.add(p.getUUID());
@@ -1781,48 +1791,54 @@ public final class Live {
         }
         introduced.put(key, gt);
         Ledger.firstMeeting(this, p);
-        MutableComponent sub = Component.literal("Level " + b.level + " " + rank.title).withStyle(ChatFormatting.GRAY);
-        if (rel.nemesis) sub = Component.literal("Your Nemesis • ").withStyle(ChatFormatting.DARK_RED).append(sub);
-        Titles.show(p, Component.literal(b.fullName()).withStyle(rankColor(rank), ChatFormatting.BOLD), sub);
+        MutableComponent sub = Component.literal(lang.t("game.level_rank", b.level, lang.rank(rank))).withStyle(ChatFormatting.GRAY);
+        if (rel.nemesis) sub = Component.literal(lang.t("game.nemesis") + " • ").withStyle(ChatFormatting.DARK_RED).append(sub);
+        Titles.show(p, Component.literal(lang.name(b)).withStyle(rankColor(rank), ChatFormatting.BOLD), sub);
         if (pack != null) {
-            p.sendSystemMessage(Component.literal(b.fullName() + ", " + data.feud.standing(b) + ".").withStyle(rankColor(rank)));
+            p.sendSystemMessage(Component.literal(lang.name(b) + ", " + data.feud.standing(b, lang) + ".").withStyle(rankColor(rank)));
         }
         say(p, b, line);
-        p.sendSystemMessage(knownLine(b, rel));
+        p.sendSystemMessage(knownLine(b, rel, lang));
         data.changed();
     }
 
     static Component knownLine(Brute b, Relation rel) {
+        return knownLine(b, rel, io.github.pirut.bloodfeud.feud.Lang.english());
+    }
+
+    /** "Known: Fireproof. 2 more you don't know. Scars: burned." in a language. */
+    static Component knownLine(Brute b, Relation rel, io.github.pirut.bloodfeud.feud.Lang lang) {
         List<String> known = new ArrayList<>();
         int unknown = 0;
         for (Trait t : b.traits) {
-            if (rel != null && rel.known.contains(t)) known.add(t.title);
+            if (rel != null && rel.known.contains(t)) known.add(lang.trait(t));
             else unknown++;
         }
-        StringBuilder s = new StringBuilder(known.isEmpty() ? "You know nothing about it yet" : "Known: " + String.join(", ", known));
-        if (unknown > 0) s.append(known.isEmpty() ? " (" : ". ").append(unknown).append(known.isEmpty() ? " secrets)." : " more you don't know.");
-        else s.append(".");
+        StringBuilder s = new StringBuilder();
+        if (known.isEmpty()) s.append(lang.t(unknown > 0 ? "game.known.none.secrets" : "game.known.none", unknown));
+        else s.append(lang.t(unknown > 0 ? "game.known.more" : "game.known", String.join(", ", known), unknown));
         if (!b.scars.isEmpty()) {
-            s.append(" Scars: ");
-            for (int i = 0; i < b.scars.size(); i++) s.append(i == 0 ? "" : ", ").append(b.scars.get(i).key());
-            s.append(".");
+            StringBuilder scars = new StringBuilder();
+            for (int i = 0; i < b.scars.size(); i++) scars.append(i == 0 ? "" : ", ").append(lang.t("scar.name." + b.scars.get(i).key()));
+            s.append(' ').append(lang.t("game.known.scars", scars.toString()));
         }
         return Component.literal(s.toString()).withStyle(ChatFormatting.DARK_GRAY);
     }
 
-    void say(ServerPlayer p, Brute b, String line) {
+    void say(ServerPlayer p, Brute b, Component line) {
         Rank rank = data.feud.rank(b);
         p.sendSystemMessage(Component.literal("<" + b.name + "> ").withStyle(rankColor(rank))
-                .append(Component.literal(line).withStyle(ChatFormatting.WHITE)));
+                .append(line.copy().withStyle(ChatFormatting.WHITE)));
     }
 
     /** A player found out one of a Brute's traits, by running into it. */
     void discover(ServerPlayer p, Brute b, Trait t) {
         Relation r = b.relation(p.getUUID());
         if (!r.known.add(t)) return;
-        Titles.actionBar(p, Component.literal(b.name + ": " + t.title).withStyle(t.kind == Trait.Kind.WEAKNESS
+        io.github.pirut.bloodfeud.feud.Lang ld = Langs.of(p);
+        Titles.actionBar(p, Component.literal(b.name + ": " + ld.trait(t)).withStyle(t.kind == Trait.Kind.WEAKNESS
                 || t.kind == Trait.Kind.FEAR ? ChatFormatting.GREEN : ChatFormatting.RED));
-        p.sendSystemMessage(Component.literal("You learned something about " + b.name + ": " + t.title + ". " + t.description)
+        p.sendSystemMessage(Component.literal(ld.t("game.learned", b.name, ld.trait(t), ld.traitText(t)))
                 .withStyle(ChatFormatting.GRAY));
         data.changed();
     }
@@ -1890,8 +1906,12 @@ public final class Live {
             names.add(name);
             data.feud.stole(b.id, p.getUUID(), name.toLowerCase(Locale.ROOT), now());
         }
-        p.sendSystemMessage(Component.literal(b.name + " took your " + String.join(", ", names)
-                + ". Kill it to get them back.").withStyle(ChatFormatting.RED));
+        MutableComponent list = Component.empty();
+        for (int i = 0; i < taken.size(); i++) {
+            if (i > 0) list.append(", ");
+            list.append(taken.get(i).getHoverName()); // the player's game names each one in their language
+        }
+        p.sendSystemMessage(Langs.with(Langs.of(p).t("game.took_gear", b.name, Langs.MARK), list).withStyle(ChatFormatting.RED));
         data.changed();
     }
 
@@ -1948,7 +1968,7 @@ public final class Live {
         data.stolen.computeIfAbsent(b.id, k -> new ArrayList<>()).add(item);
         String name = item.getHoverName().getString().toLowerCase(Locale.ROOT);
         data.feud.stole(b.id, p.getUUID(), name, now());
-        say(p, b, Lines.stole(this, p, b, name));
+        say(p, b, Lines.stole(this, p, b, item));
         data.changed();
     }
 
