@@ -338,7 +338,13 @@ public final class FarServer {
         volatile int bx, bz;
     }
 
+    private final Thread startupScan;
+
     public FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes) {
+        this(generator, storage, codec, biomes, openStore(storage.directory().resolveSibling("far"), generator, biomes));
+    }
+
+    FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes, @Nullable FarStore store) {
         this.generator = generator;
         this.storage = storage;
         this.codec = codec;
@@ -347,13 +353,13 @@ public final class FarServer {
         this.blocks = generator.farBlocks();
         previewWorkers.allowCoreThreadTimeOut(true);
         this.builds = new FarBuilds(storage.directory().resolveSibling("builds"));
-        this.store = openStore(storage.directory().resolveSibling("far"), generator, biomes);
+        this.store = store;
         if (!builds.scanned()) {
-            Thread scan = new Thread(this::scanOldSaves, "Far builds scan");
-            scan.setDaemon(true);
-            scan.setPriority(Thread.MIN_PRIORITY);
-            scan.start();
-        }
+            startupScan = new Thread(this::scanOldSaves, "Far builds scan");
+            startupScan.setDaemon(true);
+            startupScan.setPriority(Thread.MIN_PRIORITY);
+            startupScan.start();
+        } else startupScan = null;
     }
 
     /**
@@ -536,8 +542,9 @@ public final class FarServer {
         }
     }
 
-    /** A damaged save file was set aside: what was built there is gone from the ground, so from the far columns kept too. */
-    public void savesLost() { if (store != null) store.empty(); }
+    /** Kept for callers built against beta.6. Quarantined storage retains its last known far columns. */
+    @Deprecated
+    public void savesLost() { }
 
     /** The ground under a column changed: it is made again when next wanted, not taken from memory or the disk. */
     private void forget(long key) {
@@ -615,7 +622,10 @@ public final class FarServer {
     }
 
     /** For tests: waits until every summary asked for so far is kept. */
-    void settle() throws Exception { summarizer.submit(() -> {}).get(); }
+    void settle() throws Exception {
+        if (startupScan != null) startupScan.join();
+        summarizer.submit(() -> {}).get();
+    }
 
     /**
      * A column its generator left as runs alone, ready to send that way; or null once it has been filled into
@@ -638,7 +648,7 @@ public final class FarServer {
     }
 
     /** Whether a saved cube that is no longer as generated stands over a column, so the column must show it. */
-    private boolean edited(int level, int columnX, int columnZ) throws IOException {
+    boolean edited(int level, int columnX, int columnZ) throws IOException {
         int cubes = 1 << level, minX = columnX * cubes, minZ = columnZ * cubes;
         for (long cube : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
             CompoundTag tag = storage.read(cube);
@@ -686,7 +696,7 @@ public final class FarServer {
      * are blocks: each takes the saved block as it is, water and air too, so a pond filled or drained shows, and a
      * waterlogged block stays one; the voxel columns' drops then follow the ground and water as they now stand.
      */
-    private void foldSavedCubes(int level, int columnX, int columnZ, FarColumn column) throws IOException {
+    void foldSavedCubes(int level, int columnX, int columnZ, FarColumn column) throws IOException {
         int perCube = 16 >> level, cubes = 1 << level;
         boolean blocks = level == Far.FINEST_LEVEL, folded = false;
         int minX = columnX * cubes, minZ = columnZ * cubes;

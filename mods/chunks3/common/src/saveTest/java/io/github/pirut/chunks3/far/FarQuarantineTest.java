@@ -1,0 +1,70 @@
+package io.github.pirut.chunks3.far;
+
+import io.github.pirut.chunks3.CubeCodec;
+import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.CubeStorage;
+import io.github.pirut.chunks3.SaveTestRegistries;
+import io.github.pirut.chunks3.gen.CubeGenerator;
+import io.github.pirut.chunks3.gen.FarColumn;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import static org.junit.jupiter.api.Assertions.*;
+
+class FarQuarantineTest {
+    @Test void unattendedStartupAndFarReadsPreserveBuildsAcrossRestart(@TempDir Path world) throws Exception {
+        var biomes = SaveTestRegistries.biomes();
+        var generator = new CubeGenerator() {
+            public String id() { return "quarantine-fixture"; }
+            public int surfaceY(int x, int z) { return 0; }
+            public int seaLevel() { return 0; }
+            public LevelChunkSection generate(int x, int y, int z) { throw new AssertionError("Unexpected generation"); }
+            public void farColumn(int level, int x, int z, FarColumn column) {}
+        };
+        int x = 8000, z = -8000;
+        long key = CubeKey.pack(x, 0, z), column = Far.key(0, x, z);
+        Path cubes = Files.createDirectory(world.resolve("cubes"));
+        Path file = cubes.resolve("r.1000.0.-1000.nbt");
+        byte[] damage = {3, 1, 4}, kept = {9, 2, 6}, tops = new byte[256];
+        Arrays.fill(tops, (byte) 8);
+        Files.write(file, damage);
+        Path index = world.resolve("builds");
+        FarBuilds seed = new FarBuilds(index);
+        seed.put(key, new FarBuilds.Summary(tops, 3, Blocks.GOLD_BLOCK.defaultBlockState()));
+        seed.flush();
+        Path cache = world.resolve("far");
+        try (FarStore store = new FarStore(cache, "fixture", 1L << 24, ignored -> {})) {
+            store.put(column, store.epoch(column), kept);
+        }
+
+        for (int boot = 0; boot < 2; boot++) {
+            CubeStorage storage = new CubeStorage(cubes);
+            FarStore store = new FarStore(cache, "fixture", 1L << 24, ignored -> {});
+            FarServer far = new FarServer(generator, storage, new CubeCodec(biomes), biomes, store);
+            try {
+                far.settle();
+                assertTrue(storage.protectedSave(key));
+                assertFalse(new FarBuilds(index).scanned());
+                assertThrows(UncheckedIOException.class, () -> far.column(column).edited.edited(x, z));
+                assertThrows(IOException.class, () -> far.edited(0, x, z));
+                assertThrows(IOException.class, () -> far.foldSavedCubes(0, x, z, new FarColumn()));
+                assertArrayEquals(kept, store.get(column));
+            } finally {
+                far.close();
+                storage.close();
+            }
+            try (var files = Files.list(cubes)) { assertEquals(java.util.List.of(file), files.toList()); }
+            assertArrayEquals(damage, Files.readAllBytes(file));
+            var build = new FarBuilds(index).in(x, x, z, z).get(key);
+            assertArrayEquals(tops, build.tops());
+            assertEquals(3, build.low());
+            assertEquals(Blocks.GOLD_BLOCK.defaultBlockState(), build.block());
+        }
+    }
+}

@@ -10,10 +10,10 @@ import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.biome.Biome;
 
-final class SaveTestRegistries {
+public final class SaveTestRegistries {
     private SaveTestRegistries() {}
 
-    static Registry<Biome> biomes() {
+    public static Registry<Biome> biomes() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
         MappedRegistry<Biome> registry = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
