@@ -41,7 +41,7 @@ public final class FaultCorpus {
 
     public static void register() {
         Cubic.register(EARTH_LEVEL, (level, folder) -> new HighlandsGenerator(SEED, level.registryAccess().registryOrThrow(Registries.BIOME)))
-                .tickOwnership(CubicDimension.TickOwnership.CUBE).retainIncompleteSaves(true);
+                .tickOwnership(CubicDimension.TickOwnership.CUBE).retainIncompleteSaves(!"native-save".equals(System.getenv("EARTH_FAULT_MODE")));
     }
 
     private FaultCorpus() {}
@@ -93,6 +93,7 @@ public final class FaultCorpus {
             Run run = new Run(server, level, out, folder.resolve("cubes"), kill, new HighlandsGenerator(SEED, biomes));
             emit(run, "start", Map.of("mode", mode, "kill", kill, "pid", ProcessHandle.current().pid(), "folder", folder.toString()));
             switch (mode) {
+                case "guarded-save", "native-save" -> SaveRetentionFixture.run(level, run.generator, run.active, mode.equals("guarded-save"));
                 case "script" -> script(run, folder);
                 case "verify" -> verify(run, folder);
                 case "io" -> io(run, folder);
