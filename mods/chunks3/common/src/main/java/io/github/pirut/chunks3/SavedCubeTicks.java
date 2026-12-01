@@ -26,26 +26,32 @@ final class SavedCubeTicks {
         return drops.entrySet().stream().collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, e -> e.getValue().get()));
     }
 
-    CubeExtras read(long key, CompoundTag cube) {
+    CubeExtras read(long key, CompoundTag cube) { return read(key, cube, true); }
+
+    void validate(long key, CompoundTag cube) { read(key, cube, false); }
+
+    private CubeExtras read(long key, CompoundTag cube, boolean countDrops) {
         if (cube.contains("extras") && !(cube.get("extras") instanceof CompoundTag))
             throw new IllegalArgumentException("Invalid extras container");
         CompoundTag nested = cube.getCompound("extras");
+        if (nested.contains("post_process") && !nested.contains("post_process", Tag.TAG_INT_ARRAY))
+            throw new IllegalArgumentException("Invalid post_process container");
         CubeExtras extras = new CubeExtras();
         for (int pos : nested.getIntArray("post_process")) extras.postProcess().add((short) pos);
-        extras.blockTicks().addAll(merge(key, "block_ticks", cube, nested, BuiltInRegistries.BLOCK));
-        extras.fluidTicks().addAll(merge(key, "fluid_ticks", cube, nested, BuiltInRegistries.FLUID));
+        extras.blockTicks().addAll(merge(key, "block_ticks", cube, nested, BuiltInRegistries.BLOCK, countDrops));
+        extras.fluidTicks().addAll(merge(key, "fluid_ticks", cube, nested, BuiltInRegistries.FLUID, countDrops));
         return extras.isEmpty() ? null : extras;
     }
 
-    private <T> List<SavedTick<T>> merge(long key, String lane, CompoundTag cube, CompoundTag nested, Registry<T> registry) {
-        var legacy = entries(key, lane, cube, registry, true);
-        var nativeTicks = entries(key, lane, nested, registry, false);
+    private <T> List<SavedTick<T>> merge(long key, String lane, CompoundTag cube, CompoundTag nested, Registry<T> registry, boolean countDrops) {
+        var legacy = entries(key, lane, cube, registry, true, countDrops);
+        var nativeTicks = entries(key, lane, nested, registry, false, countDrops);
         if (legacy.isEmpty()) return nativeTicks;
         if (!nativeTicks.isEmpty() && !legacy.equals(nativeTicks)) throw new IllegalArgumentException("Conflicting " + lane);
         return legacy;
     }
 
-    private <T> List<SavedTick<T>> entries(long key, String lane, CompoundTag parent, Registry<T> registry, boolean legacy) {
+    private <T> List<SavedTick<T>> entries(long key, String lane, CompoundTag parent, Registry<T> registry, boolean legacy, boolean countDrops) {
         if (!parent.contains(lane)) return List.of();
         if (!(parent.get(lane) instanceof ListTag list)) throw new IllegalArgumentException("Invalid " + lane + " container");
         List<SavedTick<T>> valid = new ArrayList<>();
@@ -71,11 +77,12 @@ final class SavedCubeTicks {
                         reason = "invalid priority";
                     else {
                         int ticks = entry.getInt(delay);
-                        valid.add(new SavedTick<>(type, pos, legacy ? Math.max(0, ticks) : ticks, TickPriority.byValue(entry.getInt(priority))));
+                        valid.add(new SavedTick<>(type, pos, Math.max(0, ticks), TickPriority.byValue(entry.getInt(priority))));
                         continue;
                     }
                 }
             }
+            if (!countDrops) continue;
             long count = drops.computeIfAbsent(reason, ignored -> new AtomicLong()).incrementAndGet();
             if ((count & (count - 1)) == 0) Cubic.LOGGER.warn("Cube {} {} {}[{}] ID '{}': {} ({} drops for this reason)",
                     CubeKey.toString(key), legacy ? "legacy" : "native", lane, i, id, reason, count);

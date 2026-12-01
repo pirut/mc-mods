@@ -254,7 +254,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
         storage.beforeReplacement((key, raw) -> {
             codec.read(key, raw);
-            savedTicks.read(key, raw);
+            savedTicks.validate(key, raw);
         });
         storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));

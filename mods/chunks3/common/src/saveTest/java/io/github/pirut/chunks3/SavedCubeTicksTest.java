@@ -59,6 +59,24 @@ class SavedCubeTicksTest {
         }
     }
 
+    @Test void negativeDelaysMirrorAndMalformedPostProcessFailsTheCube() {
+        long key = CubeKey.pack(0, 0, -1);
+        CompoundTag cube = new CompoundTag();
+        CompoundTag tick = legacy("minecraft:sand", 0);
+        tick.putInt("delay", -2);
+        ListTag list = new ListTag();
+        list.add(tick);
+        cube.put("block_ticks", list);
+        CubeExtras extras = new CubeExtras();
+        extras.blockTicks().add(new SavedTick<>(Blocks.SAND, new BlockPos(0, 0, -1), -1, TickPriority.HIGH));
+        CompoundTag nested = extras.save();
+        cube.put("extras", nested);
+        SavedCubeTicks codec = new SavedCubeTicks();
+        assertEquals(0, codec.read(key, cube).blockTicks().getFirst().delay());
+        nested.putString("post_process", "invalid");
+        assertThrows(IllegalArgumentException.class, () -> codec.validate(key, cube));
+    }
+
     @Test void rejectsBadEntriesIndividuallyAndCountsEveryOccurrence() {
         SavedCubeTicks reader = new SavedCubeTicks();
         CompoundTag cube = new CompoundTag();
@@ -72,6 +90,7 @@ class SavedCubeTicksTest {
         long key = CubeKey.pack(0, 0, -1);
         assertEquals(List.of(new SavedTick<>(Fluids.WATER, new BlockPos(0, 0, -1), 3, TickPriority.HIGH)),
                 reader.read(key, cube).fluidTicks());
+        reader.validate(key, cube);
         assertEquals(5L, reader.counts().values().stream().mapToLong(Long::longValue).sum());
         assertNull(reader.read(CubeKey.pack(1, 0, -1), cube));
         CompoundTag nested = new CompoundTag();
