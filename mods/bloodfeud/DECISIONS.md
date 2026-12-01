@@ -416,6 +416,26 @@ Resultados do C0.3 no PC do utilizador (mundo plano, 4 threads de líderes): com
 p95 3,3–3,9 ms e pior 4,4–4,8 ms; com 600 mobs, p95 3,7 ms e pior 7,5–9,5 ms; 600 mobs parados custam ao jogo 9,2 ms
 por tick (p50). Mesma conclusão que no D-32: o portão falha no pior tick e cumpre-se no p95.
 
+### D-34 Portão do C0.3 aceite; licença adiada
+
+(a) O C0.3 falhava o portão do D-29 no pior tick (até 9,5 a 10,9 ms com 600 mobs) e cumpria-o no p95 (3,7 a 3,9 ms).
+(b) **Decisão do utilizador (2026-12-01):** o portão do C0.3 passa a ser o p95 da parte do mod abaixo de 5 ms por
+tick, com o pior tick registado ao lado. Com esse portão, o C0.3 **passa** nas duas máquinas (D-32, D-33), e o C0
+fica completo: C0.1, C0.2 e C0.3 passam. O cenário `army` da ponte avalia o portão novo. (c) Os picos vêm de cálculos
+de caminho do Minecraft, não da IA; encurtá-los fica como melhoria da camada de execução, se vier a ser preciso.
+
+**Licença — adiada pelo utilizador**, que não pensa publicar por agora; quer, mais à frente, um dialeto de Lisp
+compatível com LGPL/GPL. O que foi visto (fontes públicas; não é aconselhamento jurídico):
+- **Clojure:** EPL-1.0, que a FSF lista como incompatível com a GPL. A EPL-2.0 permite uma licença secundária
+  compatível, mas o Clojure continua em EPL-1.0.
+- **Kawa** (Scheme na JVM): o núcleo é X11/MIT (fora o JEmacs e o código BRL, que não entram por omissão). A MIT é
+  compatível com LGPL/GPL. Compila para bytecode da JVM antes de correr, como o AOT do Clojure.
+- **ABCL** (Common Lisp na JVM): GPL com a exceção Classpath (a mesma família do Java), que permite ligá-lo a módulos
+  independentes sem que o conjunto caia na GPL; alterações ao próprio ABCL ficam GPL. Mais pesado de arrancar.
+O código da sala de guerra fala com o resto do mod só pelo contrato `Commander`/`Field`, e o `CommanderEquivalenceTest`
+exige as mesmas decisões que a referência em Java: trocar de dialeto seria reescrever `doctrine.clj` e repetir o C0.1 e o
+C0.2 com o novo runtime. Fica aberto como A17.
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -436,3 +456,4 @@ por tick (p50). Mesma conclusão que no D-32: o portão falha no pior tick e cum
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
 | A15 | Em aberto | Intercetar caravanas: não feito |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
+| A17 | Em aberto | Licença do runtime Lisp no jar (EPL-1.0 do Clojure contra LGPL/GPL): adiada pelo utilizador; candidatos Kawa (MIT) e ABCL (GPL com exceção Classpath) (D-34) |

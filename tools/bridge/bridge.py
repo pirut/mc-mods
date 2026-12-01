@@ -795,11 +795,12 @@ def scenario_army(args):
     table = ["\t".join(cols)] + ["\t".join(str(r[c]) for c in cols) for r in rows]
     write(os.path.join(d, "army.tsv"), "\n".join(table))
     print("\n".join(table))
-    # The C0.3 gate (DECISIONS.md, D-29): with 300 mobs under the war room, the mod's part of the server thread stays
-    # under 5 ms a tick, and the decisions come back within the second they were made for.
+    # The C0.3 gate, as the user accepted it (DECISIONS.md, D-34): with 300 mobs or more under the war room, the p95 of
+    # the mod's part of the server thread stays under 5 ms a tick, and the decisions come back within the second they
+    # were made for. The worst tick is reported beside it.
     gate = [r for r in rows if r["mobs"] >= 300 and r["mode"] != "off"]
-    ok = bool(gate) and all(float(r["longestModTickMs"]) < 5 and float(r["decideMaxMs"]) < 1000 and int(r["rounds"]) > 0 for r in gate)
-    verdict = "C0.3: " + ("PASS" if ok else "FAIL") + " (mod's part of the tick < 5 ms and decisions < 1 s, at 300+ mobs)"
+    ok = bool(gate) and all(float(r["modTickP95Ms"]) < 5 and float(r["decideMaxMs"]) < 1000 and int(r["rounds"]) > 0 for r in gate)
+    verdict = "C0.3: " + ("PASS" if ok else "FAIL") + " (p95 of the mod's part of the tick < 5 ms and decisions < 1 s, at 300+ mobs)"
     worst = max((float(r["longestModTickMs"]) for r in gate), default=0)
     p95 = max((float(r["modTickP95Ms"]) for r in gate), default=0)
     verdict += f"; worst mod tick {worst:.1f} ms, worst mod p95 {p95:.2f} ms"
