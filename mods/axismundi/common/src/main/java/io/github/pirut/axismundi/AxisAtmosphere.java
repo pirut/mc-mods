@@ -112,6 +112,12 @@ public final class AxisAtmosphere {
         return new float[]{tint[0], tint[1], tint[2], tint[3] * keep};
     }
 
+    /** Traverse the boss fog ramp in 1.5 seconds. A stalled frame consumes at most one 20 Hz tick. */
+    public static float advanceBossFog(float progress, boolean present, float elapsedSeconds) {
+        float step = Math.clamp(elapsedSeconds, 0.0F, 0.05F) / 1.5F;
+        return Math.clamp(progress + (present ? step : -step), 0.0F, 1.0F);
+    }
+
     /** Vanilla's thick-fog start for a foggy dimension (the Nether). */
     public static float netherFogStart(float renderDistance) {
         return renderDistance * 0.05F;
