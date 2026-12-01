@@ -290,6 +290,11 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeGenerator generator() { return generator; }
 
     /** The save this world reads its cubes from, for read-only snapshots ({@link ZoomSource}). */
+    String checkLoginSave(long key) {
+        try { storage.validateSaved(key); return null; }
+        catch (IOException ex) { return server.dimension().location() + ": " + storage.diagnostic(key); }
+    }
+
     CubeStorage storage() { return storage; }
 
     /** How this world's cubes are written and read, for read-only snapshots ({@link ZoomSource}). */
@@ -723,7 +728,7 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!server.getServer().isSameThread()) {
             // Off the server thread (a world owned by another thread, as in tests) nothing waits on this thread: inline.
             for (long key : keys) {
-                if (!cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
+                if (!storage.protectedSave(key) && !cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
                     adoptReady(produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
                 }
             }
@@ -732,7 +737,7 @@ public final class ServerCubeWorld extends CubeWorld {
         List<CompletableFuture<Ready>> waits = new ArrayList<>();
         LongArrayList waited = new LongArrayList();
         for (long key : keys) {
-            if (cubes.containsKey(key) || waited.contains(key)) continue;
+            if (storage.protectedSave(key) || cubes.containsKey(key) || waited.contains(key)) continue;
             // A save still being written lands before the cube is read, or the cube's last copy is taken back.
             if (!syncLoads.containsKey(key) && !untouchedSettled(key, untouchedStores, this::readoptPending)) continue;
             CompletableFuture<Ready> load = syncLoads.get(key);
