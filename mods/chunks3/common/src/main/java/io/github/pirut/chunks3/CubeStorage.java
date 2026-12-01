@@ -143,6 +143,11 @@ public final class CubeStorage {
      * keeping them; for a one-off pass over a whole save in the background.
      */
     public void forEachSaved(java.util.function.BiConsumer<Long, CompoundTag> visit) throws IOException {
+        forEachSaved((key, tag) -> tag, visit);
+    }
+
+    public <T> void forEachSaved(java.util.function.BiFunction<Long, CompoundTag, T> decode,
+                                 java.util.function.BiConsumer<Long, T> visit) throws IOException {
         listRegions();
         IOException incomplete = null;
         for (long region : known) {
@@ -158,7 +163,17 @@ public final class CubeStorage {
             }
             for (var entry : cubes.entrySet()) {
                 if (failedKeys.contains(entry.getKey())) incomplete = new IOException(diagnostic(entry.getKey()));
-                else visit.accept(entry.getKey(), entry.getValue());
+                else {
+                    long key = entry.getKey();
+                    T value;
+                    try { value = decode.apply(key, entry.getValue()); }
+                    catch (RuntimeException failure) {
+                        // Confirm against the latest tag under its writer lock before fencing the key.
+                        try { value = read(key, raw -> decode.apply(key, raw)); }
+                        catch (IOException unreadable) { incomplete = unreadable; continue; }
+                    }
+                    if (value != null) visit.accept(key, value);
+                }
             }
         }
         // The far index must retry after repair even if every healthy region was visited.
@@ -235,6 +250,12 @@ public final class CubeStorage {
         if (failedKeys.contains(cubeKey)) throw new IOException(diagnostic(cubeKey));
         if (!known.contains(regionKey(cubeKey))) return null;
         return region(cubeKey).get(cubeKey, decoder, patch);
+    }
+
+    /** Called by the full saved-cube decoder while get holds this region's lock. */
+    void validated(long key, CompoundTag raw) {
+        Region region = region(key);
+        if (region.lock.isHeldByCurrentThread() && region.cubes.get(key) == raw) region.replaced.add(key);
     }
 
     void validateSaved(long key) throws IOException {
@@ -529,6 +550,11 @@ public final class CubeStorage {
             return cubes;
         }
 
+        private void rejectQueued(long key, CompoundTag tag) {
+            if (early.remove(key, tag))
+                Cubic.LOGGER.error("Declined queued write to protected saved cube {} in {}", CubeKey.toString(key), file);
+        }
+
         /** Lock held: the cubes, with the edits made meanwhile laid over them. */
         private Map<Long, CompoundTag> open() {
             Map<Long, CompoundTag> all = load();
@@ -537,7 +563,7 @@ public final class CubeStorage {
                 long key = entry.getKey();
                 CompoundTag tag = entry.getValue();
                 if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) {
-                    early.remove(key, tag);
+                    rejectQueued(key, tag);
                     continue;
                 }
                 if (!replaced.contains(key)) {
@@ -548,12 +574,12 @@ public final class CubeStorage {
                             markFailed(key);
                             problems.accept(new Problem(file, null, key));
                             Cubic.LOGGER.error("{}", diagnostic(key), failure);
-                            early.remove(key, tag);
+                            rejectQueued(key, tag);
                             continue;
                         }
                     }
                     if (rawOnly.contains(key)) {
-                        early.remove(key, tag);
+                        rejectQueued(key, tag);
                         continue;
                     }
                     replaced.add(key);
@@ -628,7 +654,7 @@ public final class CubeStorage {
          */
         void put(long key, CompoundTag tag) throws IOException {
             if (rawOnly.contains(key)) throw new IOException("Read-only saved cube " + CubeKey.toString(key));
-            if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) throw new IOException(diagnostic(key));
+            if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
                 try {
