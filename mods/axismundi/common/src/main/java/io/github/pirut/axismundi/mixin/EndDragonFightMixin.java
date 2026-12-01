@@ -76,6 +76,9 @@ abstract class EndDragonFightMixin {
             at = @At("TAIL"))
     private void axismundi$restrictValidPlayerToEndBand(CallbackInfo ci) {
         if (AxisWorlds.isAxisWorld(this.level)) {
+            // Vanilla scans a radius of 192 about origin + (0,128,0), now (0,768,0).
+            // At X=122,Z=112 the sphere starts at feet Y=670.86. Clip it to [640,896)
+            // so even directly below the island, lower layers never join the fight.
             this.validPlayer = this.validPlayer.and(AxisDragon::isInEndBand);
         }
     }

@@ -66,7 +66,7 @@ import net.minecraft.world.phys.Vec3;
  * inconclusive with the error, and the run moves on.
  */
 final class Scenario extends Harness implements Runnable {
-    static final String SEED = "1729";
+    static final String SEED = "end-fog".equals(System.getenv("AXIS_PLAYTEST_SECTIONS")) ? "20261130" : "1729";
     static final String WORLD = "Axis Playtest";
     static final ResourceLocation PRESET = ResourceLocation.fromNamespaceAndPath("axismundi", "axis_mundi");
     /** Horizontal and vertical cube radius waited on around each station. */
@@ -180,6 +180,7 @@ final class Scenario extends Harness implements Runnable {
             section("flight", this::flight, "1.3-flight");
             section("seabed", this::seabed, "1.3-seabed");
             section("end-portal", this::endPortal, "5.3-end-portal");
+            section("end-fog", this::endFog, "3.2-end-fog");
             section("end", this::end, "3.1-island", "3.2-dragon-bossbar", "3.3-crystals-heal");
             section("overworld-crystal", this::overworldCrystal, "3.9-crystal-overworld");
             section("reload", this::reload, "3.4-reload-mid-fight", "1.4-after-rejoin", "6.3-reload-intact");
@@ -1721,6 +1722,54 @@ final class Scenario extends Harness implements Runnable {
             return f.get(target);
         } catch (ReflectiveOperationException e) {
             return "<" + e + ">";
+        }
+    }
+
+    private void endFog() throws Exception {
+        Report.Check check = report.check("3.2-end-fog", "Live dragon, camera Y 660..690 in one-block steps");
+        go("Wake the island fight", 0.5, 712, 0.5, 0, 0, true, 2, 2, STATION_TIMEOUT);
+        if (waitFor("live dragon and boss bar", 120_000, () -> !dragons().isEmpty() && !bossBars().isEmpty()) < 0)
+            throw new IllegalStateException("fight never started");
+
+        renderDistance(16);
+        clientRun(() -> mc.options.fov().set(90));
+        double eye = client(() -> (double) mc.player.getEyeHeight());
+        JsonObject station = go("Below fight sphere", 122, 660 - eye, 112, -227.5F, -9, true, RH, RV, STATION_TIMEOUT);
+        if (station.get("renderedMs").getAsLong() < 0 || waitFor("clear air outside fight", 30_000, () -> bossBars().isEmpty()) < 0)
+            throw new IllegalStateException("sweep start did not settle");
+        float clearEnd = client(() -> mc.gameRenderer.getRenderDistance());
+        if (waitFor("clear fog before sweep", 15_000, () -> mod.terrainFog != null
+                && Math.abs(mod.terrainFog[5] - clearEnd) < 0.01F) < 0)
+            throw new IllegalStateException("fog did not clear after leaving the fight");
+        clientRun(() -> mod.fogSweep = new ArrayList<>());
+        try {
+            for (int y = 660; y <= 690; y++) {
+                double feet = y - eye;
+                if (tp(122, feet, 112, -227.5F, -9) < 0
+                        || waitFor("camera at sweep height", 5000, () -> Math.abs(client(() ->
+                                mc.gameRenderer.getMainCamera().getPosition().y) - (feet + eye)) < 0.05) < 0)
+                    throw new IllegalStateException("missed camera Y " + y);
+                shot(check, "end-fog/y" + y, true);
+            }
+            boolean inFight = waitFor("boss fog at top of sweep", 10_000, () -> client(() ->
+                    mc.gui.getBossOverlay().shouldCreateWorldFog())) >= 0;
+            float thickEnd = Math.min(clearEnd, 192F) * 0.5F;
+            waitFor("settled fight fog", 15_000, () -> Math.abs(mod.terrainFog[5] - thickEnd) < 0.01F);
+            List<float[]> samples = client(() -> List.copyOf(mod.fogSweep));
+            float maxStep = 0;
+            float previous = clearEnd;
+            for (float[] sample : samples) {
+                maxStep = Math.max(maxStep, Math.abs(sample[5] - previous));
+                previous = sample[5];
+            }
+            // smoothstep has maximum slope 1.5. At most 1/30 of the ramp elapses per rendered frame.
+            float limit = 0.05F * (clearEnd - thickEnd) + 0.01F;
+            check.put("frames", samples.size()).put("clearEnd", clearEnd).put("lastEnd", previous)
+                    .put("maxFrameStep", maxStep).put("limit", limit);
+            check.result(inFight && !samples.isEmpty() && clearEnd >= 160 && Math.abs(previous - thickEnd) < 0.01F && maxStep <= limit,
+                    "terrain fog end " + clearEnd + " -> " + previous + ", largest frame step " + maxStep + ", limit " + limit);
+        } finally {
+            clientRun(() -> mod.fogSweep = null);
         }
     }
 

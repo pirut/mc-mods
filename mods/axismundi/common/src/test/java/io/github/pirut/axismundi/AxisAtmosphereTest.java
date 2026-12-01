@@ -8,6 +8,24 @@ class AxisAtmosphereTest {
     private static final double EPS = 1.0E-5;
 
     @Test
+    void bossFogReversesContinuouslyEvenAfterAStalledFrame() {
+        float progress = 0;
+        for (boolean present : new boolean[]{true, false, true, false}) {
+            int frames = present ? 18 : 60;
+            for (int i = 0; i < frames; i++) {
+                float next = AxisAtmosphere.advanceBossFog(progress, present, i % 2 == 0 ? 1F / 60 : 2);
+                float change = AxisAtmosphere.smoothstep(next) - AxisAtmosphere.smoothstep(progress);
+                assertTrue(present ? change >= 0 : change <= 0);
+                assertTrue(Math.abs(change) <= 0.05001F);
+                progress = next;
+            }
+            if (!present) assertEquals(0, progress);
+        }
+        for (int i = 0; i < 91; i++) progress = AxisAtmosphere.advanceBossFog(progress, true, 1F / 60);
+        assertEquals(1, progress);
+    }
+
+    @Test
     void weightsRunAcrossTheTransitionBandsOnly() {
         assertEquals(0.0F, AxisAtmosphere.netherWeight(64), EPS);
         assertEquals(0.0F, AxisAtmosphere.netherWeight(-64), EPS);
