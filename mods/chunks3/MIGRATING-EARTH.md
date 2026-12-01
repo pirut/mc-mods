@@ -71,10 +71,15 @@ Earth's engine changes from builds 75 to 87 came over adapted to Chunks3's API. 
 
 ## Jet stream and travel
 
-- `Cubic.addTransit(JetStream::outrunsTerrain)`: entities it accepts get no generated cubes near them. Above
-  `Cubic.CLEAR_SKY` (9000, the jet stream's clear sky, set with `-Dchunks3.clearSky`) they still get the cubes
-  players built, as before. The engine no longer tells "above the terrain" apart from "carried by the ocean
-  current"; the boat case is under `CLEAR_SKY`, so it gets nothing, as before.
+- On both physical sides, register
+  `Cubic.addTransit(EARTH_LEVEL, JetStream::outrunsTerrain, JetStream::aboveTerrain)` before levels load.
+  The engine guards both `LivingEntity` callbacks and scopes them to `EARTH_LEVEL`, independently of
+  `Cubic.home()` and registration order. `inTransit` controls near-terrain streaming and HUD: current-carried
+  players and high gliders both skip generated cubes. Only `aboveTerrain` exempts movement holds and keeps
+  nearby high-altitude edited cubes resident. Above `Cubic.CLEAR_SKY` (9000, set with `-Dchunks3.clearSky`),
+  transit still sends player builds. Normal travel and leaving transit resume the existing cube behavior.
+  The original `addTransit(Predicate<Entity>)` keeps its global, shared streaming/hold/retention behavior
+  for existing Chunks3 clients. Unregistered dimensions (including Axis) retain their existing defaults.
 - `/earth goto` and friends: the travel code (`CubicEvents.travel`, data prefetch, landing search) left the
   engine. Earth's own travel class does the Earth part and then calls `CubicEvents.arriveWhenReady(source, player,
   x, z, view)`. `EarthMap.arrived` hooks in with `Cubic.onArrival(EarthMap::arrived)`; the failure path

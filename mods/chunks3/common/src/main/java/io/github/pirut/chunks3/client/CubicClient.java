@@ -100,7 +100,7 @@ public final class CubicClient {
         var player = Minecraft.getInstance().player;
         ClientCubeWorld world = ClientCubeWorld.current();
         if (world == null || player == null || player.isSpectator() || inReplay(player) || player.isFallFlying() || player.isPassenger()
-                || Cubic.inTransit(player) || !waitingForCubes(world, player)) {
+                || Cubic.aboveTerrain(player) || !waitingForCubes(world, player)) {
             held = null;
             return;
         }

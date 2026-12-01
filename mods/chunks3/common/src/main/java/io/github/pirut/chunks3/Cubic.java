@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -18,6 +19,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.dimension.LevelStem;
@@ -66,6 +68,9 @@ public final class Cubic {
     /** Dimensions a client adopted itself from a dedicated server's levels, dropped when it leaves. */
     private static final java.util.Set<ResourceKey<Level>> CLIENT_ADOPTED = ConcurrentHashMap.newKeySet();
     private static final List<Predicate<Entity>> TRANSIT = new CopyOnWriteArrayList<>();
+    private record ScopedTransit(ResourceKey<Level> dimension, Predicate<LivingEntity> streaming,
+                                 Predicate<LivingEntity> highFlight) {}
+    private static final List<ScopedTransit> SCOPED_TRANSIT = new CopyOnWriteArrayList<>();
     private static final List<Consumer<ServerPlayer>> ARRIVALS = new CopyOnWriteArrayList<>();
 
     private Cubic() {}
@@ -187,14 +192,41 @@ public final class Cubic {
     public static List<ResourceKey<Level>> dimensions() { return new ArrayList<>(ORDER); }
 
     /**
-     * Adds a test for players (or other entities) passing far above the terrain, such as on a jet
-     * stream: no cubes are kept loaded or sent about them, and they don't wait for cubes to arrive.
+     * Adds a global transit test with the original behavior: accepted entities skip near-terrain
+     * streaming/HUD, movement holds and (above {@link #CLEAR_SKY}) retain nearby sky builds.
+     * Existing consumers keep that behavior. Use the dimension-scoped overload to separate fast
+     * surface travel from high flight.
      */
     public static void addTransit(Predicate<Entity> transit) { TRANSIT.add(transit); }
 
-    /** Whether any {@linkplain #addTransit transit test} says an entity is passing above the terrain. */
-    public static boolean inTransit(Entity entity) {
+    /**
+     * Registers transit on both physical sides before levels load. {@code streaming} suppresses
+     * near-terrain streaming and HUD (for example, a player carried by an ocean-current boat).
+     * {@code highFlight} exempts movement holds and retains nearby sky builds. Earth can pass
+     * {@code JetStream::outrunsTerrain} and {@code JetStream::aboveTerrain}, respectively.
+     * Callbacks only receive living entities in {@code dimension}; nonliving entities are rejected
+     * before either callback runs. Policies are additive, independent of registration/home order,
+     * and never apply to another dimension. Existing global tests still apply to both decisions.
+     */
+    public static void addTransit(ResourceKey<Level> dimension, Predicate<LivingEntity> streaming,
+                                  Predicate<LivingEntity> highFlight) {
+        SCOPED_TRANSIT.add(new ScopedTransit(Objects.requireNonNull(dimension),
+                Objects.requireNonNull(streaming), Objects.requireNonNull(highFlight)));
+    }
+
+    /** Whether transit suppresses near-terrain streaming and its HUD for this entity. */
+    public static boolean inTransit(Entity entity) { return transit(entity, false); }
+
+    /** Whether high flight exempts movement holds and retains nearby high-altitude edited cubes. */
+    public static boolean aboveTerrain(Entity entity) { return transit(entity, true); }
+
+    private static boolean transit(Entity entity, boolean highFlight) {
         for (Predicate<Entity> transit : TRANSIT) if (transit.test(entity)) return true;
+        if (!(entity instanceof LivingEntity living)) return false;
+        for (ScopedTransit transit : SCOPED_TRANSIT) {
+            if (transit.dimension().equals(entity.level().dimension())
+                    && (highFlight ? transit.highFlight() : transit.streaming()).test(living)) return true;
+        }
         return false;
     }
 
