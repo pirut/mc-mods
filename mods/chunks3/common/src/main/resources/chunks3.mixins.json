@@ -19,6 +19,7 @@
     "CubicRespawnMixin",
     "CubicWorldSpawnMixin",
     "CubicPlayerSpawnMixin",
+    "CubicLoginMixin",
     "CubicSpawnerMixin",
     "compat.CreateSchematicLevelMixin",
     "compat.CreateSchematicRailMixin",

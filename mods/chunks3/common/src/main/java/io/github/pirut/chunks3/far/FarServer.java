@@ -701,10 +701,8 @@ public final class FarServer {
         boolean blocks = level == Far.FINEST_LEVEL, folded = false;
         int minX = columnX * cubes, minZ = columnZ * cubes;
         for (long key : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
-            CompoundTag tag = storage.read(key);
-            // Cubes saved just as generated already match the far terrain made from the generator.
-            if (tag == null || tag.getBoolean(CubeCodec.UNTOUCHED)) continue;
-            LevelChunkSection cube = codec.read(tag).section();
+            LevelChunkSection cube = storage.read(key, tag -> tag.getBoolean(CubeCodec.UNTOUCHED) ? null : codec.read(key, tag).section());
+            if (cube == null) continue;
             int voxelY = (CubeKey.y(key) * 16) >> level, sectionIndex = (voxelY >> 4) - column.bottom;
             // Edits below the column's ground are out of sight from afar.
             if (sectionIndex < 0 || sectionIndex >= Far.MAX_SECTIONS) continue;
@@ -800,15 +798,22 @@ public final class FarServer {
         long start = System.nanoTime();
         int[] counts = new int[2];
         try {
-            storage.forEachSaved((cubeKey, tag) -> {
-                if (closed) throw new java.util.concurrent.CancellationException();
-                if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
-                counts[0]++;
-                FarBuilds.Summary summary = FarBuilds.summarize(codec.read(tag).section().getStates(),
-                        CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
-                if (summary != null && builds.putIfAbsent(cubeKey, summary)) { counts[1]++; rebuilt.add(cubeKey); }
-            });
-            builds.flush();
+            try {
+                storage.forEachSaved((cubeKey, tag) -> {
+                    if (closed) throw new java.util.concurrent.CancellationException();
+                    if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
+                    counts[0]++;
+                    LevelChunkSection section;
+                    try { section = storage.read(cubeKey, raw -> codec.read(cubeKey, raw).section()); }
+                    catch (IOException quarantined) { return; }
+                    if (section == null) return;
+                    FarBuilds.Summary summary = FarBuilds.summarize(section.getStates(),
+                            CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
+                    if (summary != null && builds.putIfAbsent(cubeKey, summary)) { counts[1]++; rebuilt.add(cubeKey); }
+                });
+            } finally {
+                builds.flush();
+            }
             storage.completeScan(builds::markScanned);
             if (counts[0] > 0) Cubic.LOGGER.info("Far terrain: read {} builds in {} edited cubes saved before, in {} ms",
                     counts[1], counts[0], (System.nanoTime() - start) / 1_000_000);

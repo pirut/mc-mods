@@ -160,6 +160,8 @@ public final class CubeStorage {
         if (incomplete != null) throw incomplete;
     }
 
+    private synchronized boolean markFailed(long key) { return failedKeys.add(key); }
+
     @FunctionalInterface
     public interface ScanCompletion {
         void markScanned() throws IOException;
@@ -170,6 +172,7 @@ public final class CubeStorage {
         for (Region region : regions.values()) {
             if (region.blocked) throw new IOException("Unreadable region " + region.file);
         }
+        if (!failedKeys.isEmpty()) throw new IOException(diagnostic(failedKeys.iterator().next()));
         completion.markScanned();
     }
 
@@ -213,16 +216,20 @@ public final class CubeStorage {
     }
 
     /** Null means absent. Failed reads throw and fence writes before releasing the region lock. */
-    <T> T read(long cubeKey, Function<CompoundTag, T> decoder) throws IOException {
+    public <T> T read(long cubeKey, Function<CompoundTag, T> decoder) throws IOException {
         try {
             listRegions();
         } catch (IOException | RuntimeException failure) {
-            if (failedKeys.add(cubeKey)) problems.accept(new Problem(fileOf(regionKey(cubeKey)), null, cubeKey));
+            if (markFailed(cubeKey)) problems.accept(new Problem(fileOf(regionKey(cubeKey)), null, cubeKey));
             throw new IOException(diagnostic(cubeKey), failure);
         }
         if (failedKeys.contains(cubeKey)) throw new IOException(diagnostic(cubeKey));
         if (!known.contains(regionKey(cubeKey))) return null;
         return region(cubeKey).get(cubeKey, decoder);
+    }
+
+    void validateSaved(long key) throws IOException {
+        read(key, raw -> { validateReplacement.accept(key, raw); return true; });
     }
 
     /** Owner thread: replaces the stored form of one cube; written by the next {@link #flush}. */
@@ -529,7 +536,7 @@ public final class CubeStorage {
                     if (previous != null) {
                         try { validateReplacement.accept(key, previous); }
                         catch (RuntimeException failure) {
-                            failedKeys.add(key);
+                            markFailed(key);
                             problems.accept(new Problem(file, null, key));
                             Cubic.LOGGER.error("{}", diagnostic(key), failure);
                             early.remove(key, tag);
@@ -573,7 +580,7 @@ public final class CubeStorage {
                 try {
                     return decoder.apply(raw);
                 } catch (RuntimeException failure) {
-                    failedKeys.add(key);
+                    markFailed(key);
                     problems.accept(new Problem(file, null, key));
                     throw new IOException(diagnostic(key), failure);
                 }
@@ -603,7 +610,10 @@ public final class CubeStorage {
             if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
-                try { open(); }
+                try {
+                    open();
+                    if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
+                }
                 finally { lock.unlock(); }
             }
         }
