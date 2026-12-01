@@ -120,7 +120,11 @@ public final class CubicEvents {
     public static void tick(LevelAccessor levelAccessor) {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) {
             cubes.tick();
-            arrive(level, cubes);
+            try {
+                arrive(level, cubes);
+            } finally {
+                tellEnded();
+            }
         }
     }
 
@@ -157,60 +161,52 @@ public final class CubicEvents {
      * went to another dimension is dropped. The cubes about the landing are held loaded while it waits.
      */
     private static void arrive(ServerLevel level, ServerCubeWorld cubes) {
-        // Each request that ends in this pass hears of it after the pass, whatever happens in it: a request's own code
-        // may ask for another arrival or cancel one, which must not change the queue under the walk. (Stacked-world
-        // mods hook this method and the calls in it; keep the walk here.)
-        List<Runnable> told = new ArrayList<>();
-        try {
-            // A hold whose arrival was removed from ARRIVALS without releasing it (a caller that bypassed cancelArrival) would keep
-            // its cubes until the world closes: let go of any arrival hold with no arrival queued here.
-            if (cubes.residentHolders() > 0) {
-                java.util.Set<ArrivalHold> live = new java.util.HashSet<>();
-                for (Arrival arrival : ARRIVALS) if (arrival.cubes == cubes) live.add(arrival.holder());
-                cubes.releaseStale(ArrivalHold.class, live::contains);
+        // A hold whose arrival was removed from ARRIVALS without releasing it (a caller that bypassed cancelArrival) would keep
+        // its cubes until the world closes: let go of any arrival hold with no arrival queued here.
+        if (cubes.residentHolders() > 0) {
+            java.util.Set<ArrivalHold> live = new java.util.HashSet<>();
+            for (Arrival arrival : ARRIVALS) if (arrival.cubes == cubes) live.add(arrival.holder());
+            cubes.releaseStale(ArrivalHold.class, live::contains);
+        }
+        for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
+            Arrival arrival = ARRIVALS.get(i);
+            if (arrival.cubes != cubes) continue;
+            String why = Trips.whyCalledOff(arrival.player.isRemoved(), arrival.player.isDeadOrDying(), arrival.from, arrival.player.level().dimension());
+            if (why != null) {
+                ARRIVALS.remove(i);
+                cubes.release(arrival.holder());
+                if (!arrival.player.isRemoved()) arrival.source.sendFailure(Component.literal(why));
+                ends(arrival, Landing.Outcome.calledOff(arrival.player.isRemoved()));
+                continue;
             }
-            for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
-                Arrival arrival = ARRIVALS.get(i);
-                if (arrival.cubes != cubes) continue;
-                String why = Trips.whyCalledOff(arrival.player.isRemoved(), arrival.player.isDeadOrDying(), arrival.from, arrival.player.level().dimension());
-                if (why != null) {
+            CubeGenerator generator = cubes.generator();
+            int ground = Math.max(generator.surfaceY(arrival.x, arrival.z), generator.waterY(arrival.x, arrival.z));
+            BlockPos at = new BlockPos(arrival.x, ground, arrival.z);
+            // Nobody may be there yet: the cubes in first must not go again while the rest, or the structures, are made.
+            cubes.keepAround(arrival.holder(), at);
+            ArrivalWait.Next next = ArrivalWait.step(arrival.waited, ArrivalWait.around(cubes, at));
+            Vec3 stand = next.step() == ArrivalWait.Step.GO ? standOn(cubes, arrival.x, arrival.z, STAND_REACH, false) : null;
+            if (stand == null) {
+                if (next.step() == ArrivalWait.Step.GIVE_UP || arrival.waited.ticks() >= ArrivalWait.TOTAL) {
                     ARRIVALS.remove(i);
                     cubes.release(arrival.holder());
-                    if (!arrival.player.isRemoved()) arrival.source.sendFailure(Component.literal(why));
-                    ends(told, arrival, Landing.Outcome.calledOff(arrival.player.isRemoved()));
+                    arrival.source.sendFailure(Component.literal("Could not load the terrain there in time. Try again in a minute."));
+                    ends(arrival, Landing.Outcome.TIMED_OUT);
                     continue;
                 }
-                CubeGenerator generator = cubes.generator();
-                int ground = Math.max(generator.surfaceY(arrival.x, arrival.z), generator.waterY(arrival.x, arrival.z));
-                BlockPos at = new BlockPos(arrival.x, ground, arrival.z);
-                // Nobody may be there yet: the cubes in first must not go again while the rest, or the structures, are made.
-                cubes.keepAround(arrival.holder(), at);
-                ArrivalWait.Next next = ArrivalWait.step(arrival.waited, ArrivalWait.around(cubes, at));
-                Vec3 stand = next.step() == ArrivalWait.Step.GO ? standOn(cubes, arrival.x, arrival.z, STAND_REACH, false) : null;
-                if (stand == null) {
-                    if (next.step() == ArrivalWait.Step.GIVE_UP || arrival.waited.ticks() >= ArrivalWait.TOTAL) {
-                        ARRIVALS.remove(i);
-                        cubes.release(arrival.holder());
-                        arrival.source.sendFailure(Component.literal("Could not load the terrain there in time. Try again in a minute."));
-                        ends(told, arrival, Landing.Outcome.TIMED_OUT);
-                        continue;
-                    }
-                    ARRIVALS.set(i, arrival.waiting(next.then()));
-                    continue;
-                }
-                ARRIVALS.remove(i);
-                // The hold goes however landing ends (the player stands there now, which keeps the cubes).
-                cubes.landHeld(arrival.holder(), () -> land(arrival, level, cubes, stand, told));
-                // Whatever skipped the landing above (another mod's guard on landHeld) still ends the request: a no-op after a landing.
-                ends(told, arrival, Landing.Outcome.CANCELLED);
+                ARRIVALS.set(i, arrival.waiting(next.then()));
+                continue;
             }
-        } finally {
-            LandingTerminal.run(told);
+            ARRIVALS.remove(i);
+            // The hold goes however landing ends (the player stands there now, which keeps the cubes).
+            cubes.landHeld(arrival.holder(), () -> land(arrival, level, cubes, stand));
+            // Whatever skipped the landing above (another mod's guard on landHeld) still ends the request: a no-op after a landing.
+            ends(arrival, Landing.Outcome.CANCELLED);
         }
     }
 
-    /** The move itself, and how the request ended: told after the pass, even if the move or an arrival listener throws. */
-    private static void land(Arrival arrival, ServerLevel level, ServerCubeWorld cubes, Vec3 stand, List<Runnable> told) {
+    /** The move itself, and how the request ended: told once the pass is over (see {@link #tick}), even if the move or an arrival listener throws. */
+    private static void land(Arrival arrival, ServerLevel level, ServerCubeWorld cubes, Vec3 stand) {
         Landing.Outcome outcome = Landing.Outcome.MOVE_FAILED;
         try {
             float yaw = lookOut(cubes, stand, facing(stand, arrival.view, arrival.player.getYRot()));
@@ -225,14 +221,26 @@ public final class CubicEvents {
             Cubic.arrived(arrival.player);
             tellPlace(arrival.source, cubes, BlockPos.containing(stand));
         } finally {
-            ends(told, arrival, outcome);
+            ends(arrival, outcome);
         }
     }
 
+    /** Requests whose arrivals ended in this pass over the queue, still to be told (server thread). */
+    private static final List<Runnable> ENDED = new ArrayList<>();
+
     /** The arrival's request, if it has one, is to hear that it ended so, once the pass is over. */
-    private static void ends(List<Runnable> told, Arrival arrival, Landing.Outcome outcome) {
-        if (arrival.landing == null) return;
-        told.add(() -> arrival.landing.finish(outcome, arrival.waited));
+    private static void ends(Arrival arrival, Landing.Outcome outcome) {
+        if (arrival.landing != null) ENDED.add(() -> arrival.landing.finish(outcome, arrival.waited));
+    }
+
+    /**
+     * Tells each request that ended in the pass. After it, whatever happened in it, and not inside it: a request's own code may ask
+     * for another arrival or cancel one, which must not change the queue under the walk (nor reach the hooks stacked-world mods put on the pass).
+     */
+    private static void tellEnded() {
+        List<Runnable> told = List.copyOf(ENDED);
+        ENDED.clear();
+        LandingTerminal.run(told);
     }
 
     /**
