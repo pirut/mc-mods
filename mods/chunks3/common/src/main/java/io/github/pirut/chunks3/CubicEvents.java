@@ -175,6 +175,13 @@ public final class CubicEvents {
             int ground = Math.max(generator.surfaceY(arrival.x, arrival.z), generator.waterY(arrival.x, arrival.z));
             BlockPos at = new BlockPos(arrival.x, ground, arrival.z);
             // Nobody may be there yet: the cubes in first must not go again while the rest, or the structures, are made.
+            String failure = cubes.arrivalSaveFailure(at);
+            if (failure != null) {
+                ARRIVALS.remove(i);
+                cubes.release(arrival.holder());
+                arrival.source.sendFailure(Component.literal(failure));
+                continue;
+            }
             cubes.keepAround(arrival.holder(), at);
             ArrivalWait.Next next = ArrivalWait.step(arrival.waited, ArrivalWait.around(cubes, at));
             Vec3 stand = next.step() == ArrivalWait.Step.GO ? standOn(cubes, arrival.x, arrival.z, STAND_REACH, false) : null;

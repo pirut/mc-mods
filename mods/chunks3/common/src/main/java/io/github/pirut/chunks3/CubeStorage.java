@@ -61,6 +61,10 @@ import net.minecraft.nbt.NbtIo;
 public final class CubeStorage {
     public record Problem(Path file, @Nullable Long cube) {}
 
+    private java.util.function.BiConsumer<Long, CompoundTag> validateReplacement = (key, raw) -> {};
+
+    void beforeReplacement(java.util.function.BiConsumer<Long, CompoundTag> validator) { validateReplacement = validator; }
+
     private final Set<Long> failedKeys = ConcurrentHashMap.newKeySet();
 
     public boolean protectedSave(long key) {
@@ -436,6 +440,7 @@ public final class CubeStorage {
         /** Held for the whole of a read, as a monitor was; nothing on the owner thread waits for it. */
         private final ReentrantLock lock = new ReentrantLock();
         private Map<Long, CompoundTag> cubes;
+        private final Set<Long> replaced = new HashSet<>();
         /** Edits made while the region was unread or in use: the owner thread never waits to make one. Taken in by the next user of the lock. */
         private final Map<Long, CompoundTag> early = new ConcurrentHashMap<>();
         /** Cubes taken in since the last write started, and cubes in a write that has not ended: for the count in a shutdown report. */
@@ -482,6 +487,20 @@ public final class CubeStorage {
                 if (blocked || failedKeys.contains(key)) {
                     early.remove(key, tag);
                     continue;
+                }
+                if (!replaced.contains(key)) {
+                    CompoundTag previous = all.get(key);
+                    if (previous != null) {
+                        try { validateReplacement.accept(key, previous); }
+                        catch (RuntimeException failure) {
+                            failedKeys.add(key);
+                            problems.accept(new Problem(file, key));
+                            Cubic.LOGGER.error("{}", diagnostic(key), failure);
+                            early.remove(key, tag);
+                            continue;
+                        }
+                    }
+                    replaced.add(key);
                 }
                 all.put(key, tag);
                 pending.add(key);

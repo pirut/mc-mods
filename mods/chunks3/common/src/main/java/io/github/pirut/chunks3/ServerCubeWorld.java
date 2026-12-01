@@ -252,6 +252,10 @@ public final class ServerCubeWorld extends CubeWorld {
                 new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES)));
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
+        storage.beforeReplacement((key, raw) -> {
+            codec.read(key, raw);
+            savedTicks.read(key, raw);
+        });
         storage.onProblem(problem -> {
             problemNotes.add(problemNote(problem));
             FarServer columns = far();
@@ -487,7 +491,7 @@ public final class ServerCubeWorld extends CubeWorld {
     @Nullable private Ready readSaved(long key, int x, int y, int z) {
         try {
             Ready result = storage.read(key, saved -> {
-                CubeCodec.Decoded decoded = codec.read(saved);
+                CubeCodec.Decoded decoded = codec.read(key, saved);
                 CubeExtras owed = savedTicks.read(key, saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
                         !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
@@ -904,7 +908,7 @@ public final class ServerCubeWorld extends CubeWorld {
     @Nullable public String arrivalSaveFailure(BlockPos pos) {
         for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
             long key = CubeKey.pack((pos.getX() >> 4) + dx, (pos.getY() >> 4) + dy, (pos.getZ() >> 4) + dz);
-            if (storage.protectedSave(key)) return storage.diagnostic(key);
+            if (storage.protectedSave(key)) return server.dimension().location() + ": " + storage.diagnostic(key);
         }
         return null;
     }
