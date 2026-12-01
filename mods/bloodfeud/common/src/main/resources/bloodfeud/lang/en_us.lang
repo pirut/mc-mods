@@ -1,0 +1,64 @@
+# Blood Feud's words in English: the language every other one falls back to (TRANSLATING.md).
+# key=text; {0}, {1}... are blanks. A noun's grammar: "m Pack" is gender, then the word.
+
+pack.word=m Pack
+pack.word.spiders=m Nest
+pack.word.witches=m Coven
+
+# ---------------------------------------------------------------- what the engine tells (Feud): news and chronicles
+news.rose={0} has risen.
+news.rose.in={0} has risen in {1}.
+news.wrecked={0} killed the builders of {1}'s {2}.
+news.returned={0} is back from the dead.
+news.hunting={0} has left {1} to hunt someone down.
+news.joined={0} has joined {1}.
+news.formed.two={0} and {1} have formed {2}, with {3} as its Boss.
+news.formed.one={0} has gathered a following: {1}.
+news.grew=A new Brute has risen in {0}: {1}.
+news.settled.camp={0|cap} has pitched camp.
+news.settled.outpost={0|cap} has fortified its camp into an outpost.
+news.settled.stronghold={0|cap} has raised a stronghold.
+news.settled.town={0|cap} now runs a full town.
+news.ruined=With its numbers broken, {0}'s {1} has fallen into ruin.
+news.rebuilt={0|cap} has rebuilt its ruined {1}.
+news.challenge.killed={0} challenged {1} for {2}. {3} was cut down.
+news.challenge.kneels={0} challenged {1} for {2}. {3} lost and kneels to {4}.
+news.raid={0|cap} raided {1}. {2|cap} won.
+news.raid.fell={0} fell.
+news.raid.slain=Its Boss {0} was slain.
+news.kneels={0|cap} now kneels to {1|cap}.
+news.crowned={0} is now King of {1} around {2}.
+news.hold.one=With its King gone, {0} has lost its hold: {1} pack goes its own way.
+news.hold.many=With its King gone, {0} has lost its hold: {1} packs go its own way.
+news.leads={0} now leads {1}.
+news.scattered={0|cap} has scattered.
+news.faded={0|cap} has faded away.
+news.rare_ore={0} grew stronger on the rare ore {1} dug up.
+news.decision={0|cap} {1}: it {2}.
+news.pact={0|cap} and {1} have sworn to leave each other be.
+news.betrayed={0|cap} has broken its word to {1}.
+news.traded={0|cap} traded {1} for {2} with {3}.
+news.split.one={0} has walked out of {1} with {2} grunt and founded {3}.
+news.split.many={0} has walked out of {1} with {2} grunts and founded {3}.
+deed.raid=set out to raid {0}
+deed.pact=offered {0} a pact
+deed.submit=knelt to {0}
+deed.trade=traded {0} for {1} with {2}
+deed.idle=kept to itself
+
+# words with their grammar: m/f, p for plural, a for one that takes an article ("the")
+term.tier.camp=m camp
+term.tier.outpost=m outpost
+term.tier.stronghold=m stronghold
+term.tier.town=f town
+term.res.food=f food
+term.res.water=f water
+term.res.stone=f stone
+term.res.ore=m ore
+term.res.rare_ore=m rare ore
+term.family.rotten=ma Rotten
+term.family.bones=ma Bones
+term.family.illagers=ma Illagers
+term.family.nether=ma Nether
+term.family.spiders=ma Spiders
+term.family.witches=ma Witches

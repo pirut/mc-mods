@@ -22,7 +22,7 @@ import java.util.regex.Pattern;
  * from what happened. Each speaker skips lines it said lately, so a pool only repeats once it has run through.
  */
 public final class Talk {
-    private static final Pattern BLANK = Pattern.compile("\\{([a-z]+)}");
+    private static final Pattern BLANK = Pattern.compile("\\{([a-z_]+)}");
     private static final int MEMORY = 48;
     private static Talk book;
 
@@ -33,7 +33,24 @@ public final class Talk {
         this.pools = pools;
     }
 
-    /** The lines bundled with the mod. */
+    private static final Map<String, Talk> BOOKS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The lines in a language: {@code /bloodfeud/lines_<code>.txt}, or the English book when there is none. Each book
+     * keeps its own memory of who said what lately.
+     */
+    public static Talk book(Lang lang) {
+        if (lang == null || !lang.portuguese()) return book();
+        return BOOKS.computeIfAbsent(lang.code, code -> {
+            try (InputStream in = Talk.class.getResourceAsStream("/bloodfeud/lines_" + code + ".txt")) {
+                return in == null ? book() : new Talk(parse(new String(in.readAllBytes(), StandardCharsets.UTF_8)));
+            } catch (IOException e) {
+                return book();
+            }
+        });
+    }
+
+    /** The lines bundled with the mod, in English. */
     public static synchronized Talk book() {
         if (book == null) {
             try (InputStream in = Talk.class.getResourceAsStream("/bloodfeud/lines.txt")) {
