@@ -108,6 +108,7 @@ jobs:
       - name: Assemble End fog sweep
         if: always() && matrix.variant == 'end-fog'
         run: |
+          sudo apt-get install -y imagemagick
           cd "$RUNNER_TEMP/axis-playtest/screenshots/end-fog"
           montage -font DejaVu-Sans -pointsize 14 -label '%t' y*.png -tile 6x -geometry 224x126+2+2 -background '#202028' -fill white sweep.jpg
       - name: Upload screenshots, report and logs

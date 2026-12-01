@@ -1737,9 +1737,11 @@ final class Scenario extends Harness implements Runnable {
         JsonObject station = go("Below fight sphere", 122, 660 - eye, 112, -227.5F, -9, true, RH, RV, STATION_TIMEOUT);
         if (station.get("renderedMs").getAsLong() < 0 || waitFor("clear air outside fight", 30_000, () -> bossBars().isEmpty()) < 0)
             throw new IllegalStateException("sweep start did not settle");
-        frames(50); // let the island visit's exit fade finish, including on a slow software renderer
+        float clearEnd = client(() -> mc.gameRenderer.getRenderDistance());
+        if (waitFor("clear fog before sweep", 15_000, () -> mod.terrainFog != null
+                && Math.abs(mod.terrainFog[5] - clearEnd) < 0.01F) < 0)
+            throw new IllegalStateException("fog did not clear after leaving the fight");
         clientRun(() -> mod.fogSweep = new ArrayList<>());
-        boolean inFight;
         try {
             for (int y = 660; y <= 690; y++) {
                 double feet = y - eye;
@@ -1749,12 +1751,11 @@ final class Scenario extends Harness implements Runnable {
                     throw new IllegalStateException("missed camera Y " + y);
                 shot(check, "end-fog/y" + y, true);
             }
-            inFight = waitFor("boss fog at top of sweep", 10_000, () -> client(() ->
+            boolean inFight = waitFor("boss fog at top of sweep", 10_000, () -> client(() ->
                     mc.gui.getBossOverlay().shouldCreateWorldFog())) >= 0;
-            frames(50);
-            List<float[]> samples = client(() -> List.copyOf(mod.fogSweep));
-            float clearEnd = samples.getFirst()[5];
             float thickEnd = Math.min(clearEnd, 192F) * 0.5F;
+            waitFor("settled fight fog", 15_000, () -> Math.abs(mod.terrainFog[5] - thickEnd) < 0.01F);
+            List<float[]> samples = client(() -> List.copyOf(mod.fogSweep));
             float maxStep = 0;
             float previous = clearEnd;
             for (float[] sample : samples) {
@@ -1765,7 +1766,7 @@ final class Scenario extends Harness implements Runnable {
             float limit = 0.05F * (clearEnd - thickEnd) + 0.01F;
             check.put("frames", samples.size()).put("clearEnd", clearEnd).put("lastEnd", previous)
                     .put("maxFrameStep", maxStep).put("limit", limit);
-            check.result(inFight && clearEnd >= 160 && Math.abs(previous - thickEnd) < 0.01F && maxStep <= limit,
+            check.result(inFight && !samples.isEmpty() && clearEnd >= 160 && Math.abs(previous - thickEnd) < 0.01F && maxStep <= limit,
                     "terrain fog end " + clearEnd + " -> " + previous + ", largest frame step " + maxStep + ", limit " + limit);
         } finally {
             clientRun(() -> mod.fogSweep = null);
