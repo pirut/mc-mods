@@ -250,11 +250,8 @@ public final class ServerCubeWorld extends CubeWorld {
                 new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES)));
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
-        storage.onProblem(problem -> {
-            problemNotes.add(problemNote(problem));
-            FarServer columns = far();
-            if (columns != null) columns.savesLost();
-        });
+        storage.beforeReplacement(codec::read);
+        storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
@@ -293,6 +290,11 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeGenerator generator() { return generator; }
 
     /** The save this world reads its cubes from, for read-only snapshots ({@link ZoomSource}). */
+    String checkLoginSave(long key) {
+        try { storage.validateSaved(key); return null; }
+        catch (IOException ex) { return server.dimension().location() + ": " + storage.diagnostic(key); }
+    }
+
     CubeStorage storage() { return storage; }
 
     /** How this world's cubes are written and read, for read-only snapshots ({@link ZoomSource}). */
@@ -394,7 +396,7 @@ public final class ServerCubeWorld extends CubeWorld {
      */
     private boolean request(long key, boolean always) {
         if (!admitting() || cubes.containsKey(key) || pending.contains(key) || parked.contains(key)) return false;
-        if (failureRetries.isBlocked(key, ticks)) return false;
+        if (storage.protectedSave(key) || failureRetries.isBlocked(key, ticks)) return false;
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         // An untouched save of this cube still being written lands first; then the save is read on the readers.
         return submitReadRequest(key, pending::add, pending::dropped, untouchedStores, reads, () -> {
@@ -403,6 +405,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (closing || !admitting()) { droppedKeys.add(key); return; }
             if (!always && !wanted(x, y, z)) { droppedKeys.add(key); dropped.increment(); return; }
             Ready saved = readSaved(key, x, y, z);
+            if (saved != null && saved.section == null) { droppedKeys.add(key); return; }
             if (saved != null) {
                 primeTops(x, z).whenComplete((tops, failure) -> {
                     if (closing) {
@@ -474,25 +477,27 @@ public final class ServerCubeWorld extends CubeWorld {
         return false;
     }
 
-    /** A cube read from the save, or generated where it is not saved (or its save cannot be read). */
+    /** A cube read from the save, or generated where it is not saved. */
     private Ready produce(long key, int x, int y, int z) {
         Ready saved = readSaved(key, x, y, z);
         return saved != null ? saved : generateCube(key, x, y, z);
     }
 
-    /** A saved cube, or null where it is not saved or its save cannot be read (then it is generated again). */
+    /** A saved cube, a failed result for an unreadable save, or null for an absent save. */
     @Nullable private Ready readSaved(long key, int x, int y, int z) {
         try {
-            CompoundTag saved = storage.read(key);
-            if (saved == null) return null;
-            CubeCodec.Decoded decoded = codec.read(saved);
-            generator.loaded(x, y, z);
-            CubeExtras owed = savedExtras(saved);
-            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
-                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
+            Ready result = storage.read(key, saved -> {
+                CubeCodec.Decoded decoded = codec.read(key, saved);
+                CubeExtras owed = savedExtras(saved);
+                storage.validated(key, saved);
+                return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
+                        !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
+            });
+            if (result != null) generator.loaded(x, y, z);
+            return result;
         } catch (IOException | RuntimeException failure) {
-            Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
-            return null;
+            Cubic.LOGGER.error("{}", storage.diagnostic(key), failure);
+            return Ready.failed(key, x, y, z, null);
         }
     }
 
@@ -724,7 +729,7 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!server.getServer().isSameThread()) {
             // Off the server thread (a world owned by another thread, as in tests) nothing waits on this thread: inline.
             for (long key : keys) {
-                if (!cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
+                if (!storage.protectedSave(key) && !cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
                     adoptReady(produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
                 }
             }
@@ -733,7 +738,7 @@ public final class ServerCubeWorld extends CubeWorld {
         List<CompletableFuture<Ready>> waits = new ArrayList<>();
         LongArrayList waited = new LongArrayList();
         for (long key : keys) {
-            if (cubes.containsKey(key) || waited.contains(key)) continue;
+            if (storage.protectedSave(key) || cubes.containsKey(key) || waited.contains(key)) continue;
             // A save still being written lands before the cube is read, or the cube's last copy is taken back.
             if (!syncLoads.containsKey(key) && !untouchedSettled(key, untouchedStores, this::readoptPending)) continue;
             CompletableFuture<Ready> load = syncLoads.get(key);
@@ -894,6 +899,15 @@ public final class ServerCubeWorld extends CubeWorld {
         try { generator.serverStopping(); }
         catch (RuntimeException failure) { Cubic.LOGGER.error("Cube generator {} failed to stop", generator.id(), failure); }
         serverTasks.drain();
+    }
+
+    /** For join and travel callers waiting on the 27 cubes checked by readyAround. */
+    @Nullable public String arrivalSaveFailure(BlockPos pos) {
+        for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+            long key = CubeKey.pack((pos.getX() >> 4) + dx, (pos.getY() >> 4) + dy, (pos.getZ() >> 4) + dz);
+            if (storage.protectedSave(key)) return server.dimension().location() + ": " + storage.diagnostic(key);
+        }
+        return null;
     }
 
     /** Asks the workers for the cubes around a block without waiting; true once they are all loaded. */
@@ -1434,7 +1448,7 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     private void adoptReady(Ready result) {
-        if (cubes.containsKey(result.key)) return;
+        if (storage.protectedSave(result.key) || cubes.containsKey(result.key)) return;
         if (result.section == null) {
             // Not generated because the server is stopping: nothing to retry.
             // Pending data is parked by adoptFromWorker and waited for by loadNow: never a failure.
@@ -1585,11 +1599,8 @@ public final class ServerCubeWorld extends CubeWorld {
 
     private static Component problemNote(CubeStorage.Problem problem) {
         String name = problem.file().getFileName().toString();
-        String text = problem.keptAs() != null
-                ? "Chunks3: the save file " + name + " was damaged. It was kept as " + problem.keptAs().getFileName()
-                        + " and its area is being generated again; see the log."
-                : "Chunks3: could not read the save file " + name + ". It was left as it is, and edits in its area"
-                        + " are not saved until the game restarts; see the log.";
+        String text = "Chunks3 could not read " + name + (problem.cube() == null ? "" : " at " + CubeKey.toString(problem.cube()))
+                + ". Stop the server and restore the required mods or recover from backup before restarting.";
         return Component.literal(text).withStyle(ChatFormatting.RED);
     }
 
@@ -1641,7 +1652,8 @@ public final class ServerCubeWorld extends CubeWorld {
         // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
         // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
         leaseAllowance.reset(pending.size());
-        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); });
+        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); },
+                key -> storage.protectedSave(key) ? server.dimension().location() + ": " + storage.diagnostic(key) : null);
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);

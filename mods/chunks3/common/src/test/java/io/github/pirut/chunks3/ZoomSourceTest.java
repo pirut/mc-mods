@@ -297,17 +297,13 @@ class ZoomSourceTest {
         assertEquals(desert, copied.get(2, 1, 3), "snapshot is an independent copy");
     }
 
-    @Test void corruptSavedTagsAboveAndInsideRangeAreSkipped() throws Exception {
-        Fake world = new Fake();
-        world.save(0, 9, 0, marked(SAVED), false);
-        world.corruptSaved.put(CubeKey.pack(0, 9, 0), new IllegalArgumentException("corrupt above"));
-        world.save(1, 4, 0, marked(SAVED), false);
-        world.corruptSaved.put(CubeKey.pack(1, 4, 0), new IllegalArgumentException("corrupt inside"));
-
-        ZoomTileData data = tile(world, 12);
-        assertEquals(ZoomTileData.Status.READY, data.status());
-        assertEquals(5, data.maxY(), "corrupt tag above did not raise range");
-        assertEquals(GENERATED, marker(data, 4, 1, 0), "corrupt tag inside fell back to generator");
+    @Test void corruptSavedTagsAboveAndInsideRangeFailTheTile() throws Exception {
+        for (int y : new int[]{4, 9}) {
+            Fake world = new Fake();
+            world.save(0, y, 0, marked(SAVED), false);
+            world.corruptSaved.put(CubeKey.pack(0, y, 0), new IllegalArgumentException("unreadable"));
+            assertEquals(ZoomTileData.Status.FAILED, tile(world, 12).status());
+        }
     }
 
     @Test void forestAndJungleBiomesGetTwoCanopyCubesWhenCapAllows() throws Exception {
@@ -592,7 +588,7 @@ class ZoomSourceTest {
         assertEquals(Blocks.STONE.defaultBlockState(), roofOre(data), "a saved solid roof occludes");
 
         saved.corruptSaved.put(CubeKey.pack(0, 6, 0), new IllegalArgumentException("unreadable roof"));
-        assertEquals(Blocks.STONE.defaultBlockState(), roofOre(tile(saved, 12)), "generated air cannot replace an unreadable save");
+        assertEquals(ZoomTileData.Status.FAILED, tile(saved, 12).status());
 
         // The cube above can't be had (generation fails there): unknown counts as occluding.
         Fake unknown = roofWorld();
