@@ -42,18 +42,33 @@ final class CubeLeases {
 
     /** Applies releases, completes leases whose cubes have all loaded and asks for the cubes the rest still wait for. */
     void tick(LongPredicate loaded, LongConsumer request) {
+        tick(loaded, request, key -> null);
+    }
+
+    void tick(LongPredicate loaded, LongConsumer request, java.util.function.LongFunction<String> saveFailure) {
         for (CubeLease lease; (lease = released.poll()) != null; ) drop(lease);
         if (waiting.isEmpty()) return;
         List<CubeLease> done = new ArrayList<>();
+        Map<CubeLease, String> failures = new IdentityHashMap<>();
         for (Map.Entry<CubeLease, LongOpenHashSet> entry : waiting.entrySet()) {
             for (LongIterator it = entry.getValue().iterator(); it.hasNext(); ) {
                 long key = it.nextLong();
                 if (loaded.test(key)) it.remove();
-                else request.accept(key);
+                else {
+                    String reason = saveFailure.apply(key);
+                    if (reason != null) {
+                        failures.put(entry.getKey(), reason);
+                        break;
+                    }
+                    request.accept(key);
+                }
             }
             if (entry.getValue().isEmpty()) done.add(entry.getKey());
         }
         // Completing one lease runs its callbacks, which may release another: only those still waiting complete.
+        failures.forEach((lease, reason) -> {
+            if (waiting.remove(lease) != null) lease.fail(new IllegalStateException(reason));
+        });
         for (CubeLease lease : done) if (waiting.remove(lease) != null) lease.complete();
         // (complete() loses to a release from any thread, however late.)
     }

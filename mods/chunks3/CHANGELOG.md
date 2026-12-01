@@ -11,6 +11,10 @@
 
 ## Unreleased
 
+- Dimensions can opt into retaining partially readable cubes with CubicDimension.retainIncompleteSaves(true). Native Chunks3 and Axis Mundi keep their existing palette remaps and writable block entities.
+
+- All cubic dimensions preserve structurally unreadable saves at their original paths. Login waits before world entry and reports the saved coordinate if the destination is quarantined.
+
 - **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
   chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
   per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows

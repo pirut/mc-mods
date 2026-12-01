@@ -111,6 +111,11 @@ public final class ServerCubeWorld extends CubeWorld {
     private final ZoomServer zoom;
     private final PendingCubes pending = new PendingCubes();
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
+    private final boolean retainIncompleteSaves;
+    private final CubicDimension.TickOwnership tickOwnership;
+    private final CubeOwnedTicks cubeTicks = new CubeOwnedTicks();
+    private final SavedCubeTicks savedTicks = new SavedCubeTicks();
+    public java.util.Map<String, Long> droppedSavedTicks() { return savedTicks.counts(); }
     private final FailureRetries failureRetries;
     private int failures;
     /** Cubes waiting on their generator's data ({@link CubePending}), off the workers. */
@@ -202,14 +207,14 @@ public final class ServerCubeWorld extends CubeWorld {
     /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
     private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
                          List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, @Nullable RuntimeException failure, int open,
-                         @Nullable CubeExtras extras, @Nullable int[] baseline) {
+                         @Nullable CubeExtras extras, @Nullable int[] baseline, @Nullable String protection, boolean fromDisk, CubicDimension.TickOwnership owner) {
         Ready withBaseline(@Nullable int[] tops) {
-            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops);
+            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops, protection, fromDisk, owner);
         }
 
         /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
         static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null);
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null, null, false, CubicDimension.TickOwnership.CARRIER);
         }
     }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
@@ -239,6 +244,9 @@ public final class ServerCubeWorld extends CubeWorld {
     public ServerCubeWorld(ServerLevel level, CubeGenerator generator) {
         super(level);
         this.server = level;
+        CubicDimension dimension = Cubic.dimension(level.dimension());
+        this.retainIncompleteSaves = dimension != null && dimension.retainIncompleteSaves();
+        this.tickOwnership = dimension == null ? CubicDimension.TickOwnership.CARRIER : dimension.tickOwnership();
         this.generator = generator;
         generator.attach(level);
         this.failureRetries = new FailureRetries(generator::missingData);
@@ -250,11 +258,13 @@ public final class ServerCubeWorld extends CubeWorld {
                 new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES)));
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
-        storage.onProblem(problem -> {
-            problemNotes.add(problemNote(problem));
-            FarServer columns = far();
-            if (columns != null) columns.savesLost();
+        storage.beforeReplacement((key, raw) -> {
+            var decoded = codec.read(key, raw, retainIncompleteSaves);
+            if (retainIncompleteSaves && protectionReason(key, raw, decoded) != null) storage.retainRaw(key);
+            tickOwnership.resolve(raw);
+            savedTicks.validate(key, raw);
         });
+        storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
@@ -262,7 +272,6 @@ public final class ServerCubeWorld extends CubeWorld {
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
         this.reads = Executors.newFixedThreadPool(2, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
-        CubicDimension dimension = Cubic.dimension(level.dimension());
         this.spawnBands = dimension == null ? null : dimension.spawnBands();
         this.serverTasks = new ServerTasks(() -> level.getServer().execute(this::runServerTasks));
         this.surveys = new ColumnSurveys(SurfaceFlight.ENABLED, ALL_BURIED, workers,
@@ -293,6 +302,28 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeGenerator generator() { return generator; }
 
     /** The save this world reads its cubes from, for read-only snapshots ({@link ZoomSource}). */
+    /** Check saved members before a bulk section exchange can modify either end. */
+    public boolean writableTransfer(BlockPos min, BlockPos max) {
+        if (!retainIncompleteSaves) return true;
+        try {
+            for (long key : storage.savedIn(min.getX() >> 4, max.getX() >> 4, min.getZ() >> 4, max.getZ() >> 4)) {
+                int y = CubeKey.y(key);
+                if (y < (min.getY() >> 4) || y > (max.getY() >> 4)) continue;
+                Cube cube = loadNow(CubeKey.x(key), y, CubeKey.z(key));
+                if (cube == null || cube.readOnly) return false;
+            }
+            return true;
+        } catch (IOException failure) {
+            Cubic.LOGGER.warn("Cannot check spatial transfer in {}", server.dimension().location(), failure);
+            return false;
+        }
+    }
+
+    String checkLoginSave(long key) {
+        try { storage.validateSaved(key); return null; }
+        catch (IOException ex) { return server.dimension().location() + ": " + storage.diagnostic(key); }
+    }
+
     CubeStorage storage() { return storage; }
 
     /** How this world's cubes are written and read, for read-only snapshots ({@link ZoomSource}). */
@@ -370,7 +401,14 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    @Override protected void adopt(Cube cube) {
+        super.adopt(cube);
+        cubeTicks.noteResidencyChange();
+    }
+
     @Override protected void forget(Cube cube) {
+        cubeTicks.remove(cube.key);
+        cubeTicks.noteResidencyChange();
         super.forget(cube);
         long col = CubeKey.column(cube.x, cube.z);
         LongOpenHashSet editedSet = liveEditedByColumn.get(col);
@@ -394,7 +432,7 @@ public final class ServerCubeWorld extends CubeWorld {
      */
     private boolean request(long key, boolean always) {
         if (!admitting() || cubes.containsKey(key) || pending.contains(key) || parked.contains(key)) return false;
-        if (failureRetries.isBlocked(key, ticks)) return false;
+        if (storage.protectedSave(key) || failureRetries.isBlocked(key, ticks)) return false;
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         // An untouched save of this cube still being written lands first; then the save is read on the readers.
         return submitReadRequest(key, pending::add, pending::dropped, untouchedStores, reads, () -> {
@@ -403,6 +441,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (closing || !admitting()) { droppedKeys.add(key); return; }
             if (!always && !wanted(x, y, z)) { droppedKeys.add(key); dropped.increment(); return; }
             Ready saved = readSaved(key, x, y, z);
+            if (saved != null && saved.section == null) { droppedKeys.add(key); return; }
             if (saved != null) {
                 primeTops(x, z).whenComplete((tops, failure) -> {
                     if (closing) {
@@ -474,26 +513,43 @@ public final class ServerCubeWorld extends CubeWorld {
         return false;
     }
 
-    /** A cube read from the save, or generated where it is not saved (or its save cannot be read). */
+    /** A cube read from the save, or generated where it is not saved. */
     private Ready produce(long key, int x, int y, int z) {
         Ready saved = readSaved(key, x, y, z);
         return saved != null ? saved : generateCube(key, x, y, z);
     }
 
-    /** A saved cube, or null where it is not saved or its save cannot be read (then it is generated again). */
+    /** A saved cube, a failed result for an unreadable save, or null for an absent save. */
     @Nullable private Ready readSaved(long key, int x, int y, int z) {
         try {
-            CompoundTag saved = storage.read(key);
-            if (saved == null) return null;
-            CubeCodec.Decoded decoded = codec.read(saved);
-            generator.loaded(x, y, z);
-            CubeExtras owed = savedExtras(saved);
-            return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
-                    !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null);
+            Ready result = storage.read(key, saved -> {
+                CubeCodec.Decoded decoded = codec.read(key, saved, retainIncompleteSaves);
+                CubeExtras owed = savedTicks.read(key, saved);
+                String protection = retainIncompleteSaves ? protectionReason(key, saved, decoded) : null;
+                if (protection != null) storage.retainRaw(key);
+                storage.validated(key, saved);
+                return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
+                        !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null,
+                        protection, true, tickOwnership.resolve(saved));
+            }, (raw, loaded) -> SavedCubeTicks.patch(raw, loaded.extras, loaded.owner));
+            if (result != null) generator.loaded(x, y, z);
+            return result;
         } catch (IOException | RuntimeException failure) {
-            Cubic.LOGGER.error("Could not read saved cube {}; regenerating it", CubeKey.toString(key), failure);
-            return null;
+            Cubic.LOGGER.error("{}", storage.diagnostic(key), failure);
+            return Ready.failed(key, x, y, z, null);
         }
+    }
+
+    private static final java.util.Set<String> CUBE_FIELDS = java.util.Set.of("v", "x", "y", "z", "blocks", "biomes",
+            "block_entities", "entities", "untouched", "unpopulated", "extras", "block_ticks", "fluid_ticks", CubicDimension.TickOwnership.FIELD);
+
+    private static boolean unknownFields(CompoundTag raw) {
+        for (String name : java.util.List.of("entities", "block_entities")) {
+            if (raw.contains(name) && (!(raw.get(name) instanceof net.minecraft.nbt.ListTag tags)
+                    || !tags.isEmpty() && tags.getElementType() != net.minecraft.nbt.Tag.TAG_COMPOUND)) return true;
+        }
+        return !CUBE_FIELDS.containsAll(raw.getAllKeys())
+                || !java.util.Set.of("post_process", "block_ticks", "fluid_ticks").containsAll(raw.getCompound("extras").getAllKeys());
     }
 
     /** A generated cube; a failure is a gap tried again shortly. Not made, and not retried, once the server is stopping. */
@@ -508,7 +564,7 @@ public final class ServerCubeWorld extends CubeWorld {
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
-                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z));
+                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z), null, false, tickOwnership);
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
         }
@@ -724,7 +780,7 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!server.getServer().isSameThread()) {
             // Off the server thread (a world owned by another thread, as in tests) nothing waits on this thread: inline.
             for (long key : keys) {
-                if (!cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
+                if (!storage.protectedSave(key) && !cubes.containsKey(key) && untouchedSettled(key, untouchedStores, this::readoptPending)) {
                     adoptReady(produceWaiting(key, CubeKey.x(key), CubeKey.y(key), CubeKey.z(key)));
                 }
             }
@@ -733,7 +789,7 @@ public final class ServerCubeWorld extends CubeWorld {
         List<CompletableFuture<Ready>> waits = new ArrayList<>();
         LongArrayList waited = new LongArrayList();
         for (long key : keys) {
-            if (cubes.containsKey(key) || waited.contains(key)) continue;
+            if (storage.protectedSave(key) || cubes.containsKey(key) || waited.contains(key)) continue;
             // A save still being written lands before the cube is read, or the cube's last copy is taken back.
             if (!syncLoads.containsKey(key) && !untouchedSettled(key, untouchedStores, this::readoptPending)) continue;
             CompletableFuture<Ready> load = syncLoads.get(key);
@@ -894,6 +950,15 @@ public final class ServerCubeWorld extends CubeWorld {
         try { generator.serverStopping(); }
         catch (RuntimeException failure) { Cubic.LOGGER.error("Cube generator {} failed to stop", generator.id(), failure); }
         serverTasks.drain();
+    }
+
+    /** For join and travel callers waiting on the 27 cubes checked by readyAround. */
+    @Nullable public String arrivalSaveFailure(BlockPos pos) {
+        for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
+            long key = CubeKey.pack((pos.getX() >> 4) + dx, (pos.getY() >> 4) + dy, (pos.getZ() >> 4) + dz);
+            if (storage.protectedSave(key)) return server.dimension().location() + ": " + storage.diagnostic(key);
+        }
+        return null;
     }
 
     /** Asks the workers for the cubes around a block without waiting; true once they are all loaded. */
@@ -1070,7 +1135,10 @@ public final class ServerCubeWorld extends CubeWorld {
             CompoundTag tag = codec.writeGenerated(cubeX, y, cubeZ, section, blockEntities);
             if (y == band[0] + SAVED_BELOW && !generator.handlesInitialPopulation()) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             // Owed to the world until the cube is first loaded, and kept through reloads until then.
-            if (!extras.isEmpty()) tag.put(CubeCodec.EXTRAS, extras.save());
+            if (!extras.isEmpty()) {
+                tag.put(CubeCodec.EXTRAS, extras.save());
+                if (SavedCubeTicks.hasTicks(extras)) tickOwnership.write(tag);
+            }
             if (!entities.isEmpty()) {
                 net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
                 list.addAll(entities);
@@ -1434,7 +1502,7 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     private void adoptReady(Ready result) {
-        if (cubes.containsKey(result.key)) return;
+        if (storage.protectedSave(result.key) || cubes.containsKey(result.key)) return;
         if (result.section == null) {
             // Not generated because the server is stopping: nothing to retry.
             // Pending data is parked by adoptFromWorker and waited for by loadNow: never a failure.
@@ -1452,18 +1520,40 @@ public final class ServerCubeWorld extends CubeWorld {
         // Generated ground is saved, as vanilla saves every chunk it generates: a fresh cube in the surface band when it
         // unloads, and any cube once play changes it.
         cube.modified = true;
+        cube.tickOwnership = result.owner;
         cube.dirty = result.needsSave;
         cube.edited = result.edited;
         trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
+        String protection = result.protection;
         for (CompoundTag tag : result.blockEntities) {
             BlockPos pos = BlockEntity.getPosFromTag(tag);
-            BlockEntity entity = blockEntity(pos, cube.get(pos.getX(), pos.getY(), pos.getZ()), tag, server.registryAccess());
-            if (entity != null) cube.blockEntities.put(pos, entity);
+            BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
+            boolean inspect = result.fromDisk && retainIncompleteSaves;
+            try {
+                BlockEntity entity = blockEntity(pos, state, tag, server.registryAccess());
+                if (inspect && entity == null && protection == null)
+                    protection = "could not instantiate block entity " + tag.getString("id") + " at " + pos;
+                if (entity != null) cube.blockEntities.put(pos, entity);
+            } catch (RuntimeException failure) {
+                if (!inspect) throw failure;
+                protection = "could not load block entity " + tag.getString("id") + " at " + pos + ": " + failure;
+            }
+        }
+        cube.readOnly = protection != null;
+        if (cube.readOnly) {
+            storage.retainRaw(cube.key);
+            cube.blockEntities.clear();
+            cube.dirty = false;
+            String message = "Saved cube " + server.dimension().location() + " " + CubeKey.toString(cube.key)
+                    + " is read-only: " + protection + ". Restore the original mods and restart to resume editing.";
+            problemNotes.add(Component.literal(message));
+            Cubic.LOGGER.warn("{}", message);
         }
         if (result.extras != null && !result.extras.isEmpty()) {
-            owedExtras.put(result.key, result.extras);
+            cubeTicks.adopt(cube, result.extras, result.fromDisk);
+            if (!result.extras.isEmpty()) owedExtras.put(result.key, result.extras);
             // Its save records what is owed, so it is written as it changes, never left to a write still in flight.
             cube.syncSave = true;
         }
@@ -1502,6 +1592,7 @@ public final class ServerCubeWorld extends CubeWorld {
             Cube cube = cubes.get(key);
             CubeExtras extras = owedExtras.get(key);
             if (cube == null || extras == null) { owedExtras.remove(key); continue; }
+            if (cube.readOnly) continue;
             long chunk = ChunkPos.asLong(cube.x, cube.z);
             boolean ready = server.areEntitiesLoaded(chunk) && server.getChunkSource().isPositionTicking(chunk) && neighborsLoaded(cube);
             boolean edited = cube.edited;
@@ -1541,17 +1632,11 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
-    /** What a saved cube still owes the world, or null. */
-    @Nullable static CubeExtras savedExtras(CompoundTag saved) {
-        if (!saved.contains(CubeCodec.EXTRAS)) return null;
-        CubeExtras extras = CubeExtras.load(saved.getCompound(CubeCodec.EXTRAS));
-        return extras.isEmpty() ? null : extras;
-    }
-
     /** What a cube still owes the world, to save with it; null when nothing. */
     @Nullable private CompoundTag owedTag(long key) {
         CubeExtras owed = owedExtras.get(key);
-        return owed == null || owed.isEmpty() ? null : owed.save();
+        var pending = cubeTicks.get(key);
+        return CubeOwnedTicks.owedTag(owed, pending);
     }
 
     /** Records a near-cube generation failure under {@link PerfFailures.Stage#NEAR_GENERATION} with backoff and rate-limited logging. */
@@ -1581,15 +1666,48 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /** Lines about bad region files, waiting for an operator (or a singleplayer world's owner) to be online. */
+    private static String protectionReason(long key, CompoundTag raw, CubeCodec.Decoded decoded) {
+        if (decoded.partial()) return "unavailable palette entry or invalid block properties";
+        if (unknownFields(raw)) return "unrecognized saved fields";
+        java.util.HashSet<BlockPos> positions = new java.util.HashSet<>();
+        for (CompoundTag tag : decoded.blockEntities()) {
+            BlockPos pos = BlockEntity.getPosFromTag(tag);
+            String id = tag.getString("id");
+            if (!tag.contains("x", net.minecraft.nbt.Tag.TAG_INT) || !tag.contains("y", net.minecraft.nbt.Tag.TAG_INT)
+                    || !tag.contains("z", net.minecraft.nbt.Tag.TAG_INT) || CubeKey.pack(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4) != key)
+                return "invalid block entity position " + pos;
+            if (!positions.add(pos)) return "duplicate block entity at " + pos;
+            if (!CubeExtras.DUMMY.equals(id)) {
+                var name = net.minecraft.resources.ResourceLocation.tryParse(id);
+                var type = name == null ? null : net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getOptional(name).orElse(null);
+                if (type == null) return "unknown block entity " + id + " at " + pos;
+                if (!type.isValid(decoded.section().getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15)))
+                    return "invalid block state for " + id + " at " + pos;
+            }
+            if (incompleteInventory(tag)) return "unavailable inventory item or component in " + id + " at " + pos;
+        }
+        return null;
+    }
+
+    private static boolean incompleteInventory(CompoundTag tag) {
+        for (var value : tag.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
+            CompoundTag stack = (CompoundTag) value;
+            var id = net.minecraft.resources.ResourceLocation.tryParse(stack.getString("id"));
+            if (id == null || !net.minecraft.core.registries.BuiltInRegistries.ITEM.containsKey(id)) return true;
+            for (String component : stack.getCompound("components").getAllKeys()) {
+                var key = net.minecraft.resources.ResourceLocation.tryParse(component.startsWith("!") ? component.substring(1) : component);
+                if (key == null || !net.minecraft.core.registries.BuiltInRegistries.DATA_COMPONENT_TYPE.containsKey(key)) return true;
+            }
+        }
+        return false;
+    }
+
     private final ConcurrentLinkedQueue<Component> problemNotes = new ConcurrentLinkedQueue<>();
 
     private static Component problemNote(CubeStorage.Problem problem) {
         String name = problem.file().getFileName().toString();
-        String text = problem.keptAs() != null
-                ? "Chunks3: the save file " + name + " was damaged. It was kept as " + problem.keptAs().getFileName()
-                        + " and its area is being generated again; see the log."
-                : "Chunks3: could not read the save file " + name + ". It was left as it is, and edits in its area"
-                        + " are not saved until the game restarts; see the log.";
+        String text = "Chunks3 could not read " + name + (problem.cube() == null ? "" : " at " + CubeKey.toString(problem.cube()))
+                + ". Stop the server and restore the required mods or recover from backup before restarting.";
         return Component.literal(text).withStyle(ChatFormatting.RED);
     }
 
@@ -1641,7 +1759,16 @@ public final class ServerCubeWorld extends CubeWorld {
         // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
         // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
         leaseAllowance.reset(pending.size());
-        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); });
+        if (!leases.isEmpty()) leases.tick(cubes::containsKey, key -> { if (leaseAllowance.mayAsk(pending.size()) && request(key, true)) leaseAllowance.take(); },
+                key -> storage.protectedSave(key) ? server.dimension().location() + ": " + storage.diagnostic(key) : null);
+        if (!cubeTicks.isEmpty() && server.tickRateManager().runsNormally()) {
+            cubeTicks.tick(cubes::containsKey, (x, z) -> server.shouldTickBlocksAt(ChunkPos.asLong(x, z)),
+                    tick -> CubeOwnedTicks.runIfLiveBlockTick(tick, cubes::get, cubes::containsKey,
+                            (state, pos) -> state.tick(server, pos, server.getRandom())),
+                    tick -> CubeOwnedTicks.runIfLiveFluidTick(tick, cubes::get, cubes::containsKey,
+                            (state, pos) -> state.tick(server, pos)),
+                    key -> CubeOwnedTicks.markCubeUnsaved(key, cubes::get));
+        }
         applyExtras();
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
@@ -2176,6 +2303,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (LongIterator it = unpopulated.iterator(); it.hasNext(); ) {
             Cube cube = cubes.get(it.nextLong());
             if (cube == null) { it.remove(); continue; }
+            if (cube.readOnly) continue;
             ChunkPos chunk = new ChunkPos(cube.x, cube.z);
             if (!cubes.containsKey(CubeKey.pack(cube.x, cube.y + 1, cube.z)) || !server.isNaturalSpawningAllowed(chunk)) continue;
             it.remove();
@@ -2196,7 +2324,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (long key : unplacedEntities.keySet().toLongArray()) {
             Cube cube = cubes.get(key);
             if (cube == null) { unplacedEntities.remove(key); continue; }
-            if (!server.isNaturalSpawningAllowed(new ChunkPos(cube.x, cube.z))) continue;
+            if (cube.readOnly || !server.isNaturalSpawningAllowed(new ChunkPos(cube.x, cube.z))) continue;
             for (CompoundTag tag : unplacedEntities.remove(key)) {
                 Entity entity = EntityType.loadEntityRecursive(tag, server, e -> e);
                 if (entity != null) server.addFreshEntityWithPassengers(entity);
@@ -2307,7 +2435,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /** {@code now} stores even an untouched cube on this thread, as when the world closes. */
     private void store(Cube cube, boolean now) {
-        if (!cube.modified || !cube.dirty) return;
+        if (cube.readOnly || !cube.modified || !cube.dirty) return;
         if (storesLater(cube, now)) { storeUntouched(cube); return; }
         untouchedStores.supersede(cube.key);
         try {
@@ -2321,7 +2449,10 @@ public final class ServerCubeWorld extends CubeWorld {
                 tag.put(CubeCodec.ENTITIES, list);
             }
             CompoundTag extras = owedTag(cube.key);
-            if (extras != null) tag.put(CubeCodec.EXTRAS, extras);
+            if (extras != null) {
+                tag.put(CubeCodec.EXTRAS, extras);
+                if (extras.contains("block_ticks") || extras.contains("fluid_ticks")) cube.tickOwnership.write(tag);
+            }
             storage.put(cube.key, tag);
             cube.dirty = false;
             // Edited rock now comes back from the save, not the generator, so it is never stood in for.

@@ -9,8 +9,8 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
+import java.util.function.Function;
+import java.util.function.BiFunction;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,10 +44,8 @@ import net.minecraft.nbt.NbtIo;
  * a cube in a region with no file costs nothing, and regions read a while ago are let go once
  * saved, so memory stays flat however far players travel.
  *
- * <p>A region file that can't be decoded is set aside as {@code <name>.corrupt-<time>} and its area
- * generated again, so new edits there save normally. One that can't be read at all (permissions, a
- * failing disk) is left exactly as it is and never written for the rest of the session, so fixing it
- * and restarting brings its contents back.
+ * <p>An unreadable region stays in place. A failed cube decoder protects just that key, allowing
+ * the original compound to accompany healthy neighbours in subsequent region snapshots.
  *
  * <p>Closing and {@link #flush} give up only on work that has <em>stalled</em>: a region whose read or write has
  * not completed for the stall timeout (30 s). Healthy regions are written by a few threads at once and may take
@@ -62,10 +60,29 @@ import net.minecraft.nbt.NbtIo;
  * interrupts until they are done, then hand the interrupt back.
  */
 public final class CubeStorage {
-    /** A region file that could not be read: set aside as {@code keptAs}, or left alone and not saved to when that is null. */
-    public record Problem(Path file, @Nullable Path keptAs) {}
+    public record Problem(Path file, @Nullable Path keptAs, @Nullable Long cube) {
+        public Problem(Path file, @Nullable Path keptAs) { this(file, keptAs, null); }
+    }
 
-    private static final DateTimeFormatter STAMP = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    private java.util.function.BiConsumer<Long, CompoundTag> validateReplacement = (key, raw) -> {};
+
+    void beforeReplacement(java.util.function.BiConsumer<Long, CompoundTag> validator) { validateReplacement = validator; }
+
+    private final Set<Long> failedKeys = ConcurrentHashMap.newKeySet();
+
+    private final Set<Long> rawOnly = ConcurrentHashMap.newKeySet();
+
+    void retainRaw(long key) { rawOnly.add(key); }
+
+    public boolean protectedSave(long key) {
+        Region region = regions.get(regionKey(key));
+        return failedKeys.contains(key) || region != null && region.blocked;
+    }
+
+    String diagnostic(long key) {
+        return "Cannot load saved cube " + CubeKey.toString(key) + " in " + fileOf(regionKey(key))
+                + ". Stop the server and restore the required mods or recover the region from backup before restarting.";
+    }
 
     private static final int REGION_SHIFT = 3;
     /** How long a saved region stays in memory after it was last used. */
@@ -126,15 +143,57 @@ public final class CubeStorage {
      * keeping them; for a one-off pass over a whole save in the background.
      */
     public void forEachSaved(java.util.function.BiConsumer<Long, CompoundTag> visit) throws IOException {
+        forEachSaved((key, tag) -> tag, visit);
+    }
+
+    public <T> void forEachSaved(java.util.function.BiFunction<Long, CompoundTag, T> decode,
+                                 java.util.function.BiConsumer<Long, T> visit) throws IOException {
         listRegions();
+        IOException incomplete = null;
         for (long region : known) {
-            Region open = regions.get(region);
-            Map<Long, CompoundTag> cubes = open != null ? open.copy() : decode(fileOf(region));
-            // A file that won't decode goes through the region itself, which sets it aside or blocks it.
-            if (cubes == null) cubes = region(CubeKey.pack(CubeKey.x(region) << REGION_SHIFT, CubeKey.y(region) << REGION_SHIFT,
-                    CubeKey.z(region) << REGION_SHIFT)).copy();
-            for (var entry : cubes.entrySet()) visit.accept(entry.getKey(), entry.getValue());
+            Map<Long, CompoundTag> cubes;
+            try {
+                Region open = regions.get(region);
+                cubes = open != null ? open.copy() : decode(fileOf(region));
+                if (cubes == null) cubes = region(CubeKey.pack(CubeKey.x(region) << REGION_SHIFT, CubeKey.y(region) << REGION_SHIFT,
+                        CubeKey.z(region) << REGION_SHIFT)).copy();
+            } catch (IOException unreadable) {
+                incomplete = unreadable;
+                continue;
+            }
+            for (var entry : cubes.entrySet()) {
+                if (failedKeys.contains(entry.getKey())) incomplete = new IOException(diagnostic(entry.getKey()));
+                else {
+                    long key = entry.getKey();
+                    T value;
+                    try { value = decode.apply(key, entry.getValue()); }
+                    catch (RuntimeException failure) {
+                        // Confirm against the latest tag under its writer lock before fencing the key.
+                        try { value = read(key, raw -> decode.apply(key, raw)); }
+                        catch (IOException unreadable) { incomplete = unreadable; continue; }
+                    }
+                    if (value != null) visit.accept(key, value);
+                }
+            }
         }
+        // The far index must retry after repair even if every healthy region was visited.
+        if (incomplete != null) throw incomplete;
+    }
+
+    private synchronized boolean markFailed(long key) { return failedKeys.add(key); }
+
+    @FunctionalInterface
+    public interface ScanCompletion {
+        void markScanned() throws IOException;
+    }
+
+    /** Publish the scan marker only if no reader quarantined a region since it was visited. */
+    public synchronized void completeScan(ScanCompletion completion) throws IOException {
+        for (Region region : regions.values()) {
+            if (region.blocked) throw new IOException("Unreadable region " + region.file);
+        }
+        if (!failedKeys.isEmpty()) throw new IOException(diagnostic(failedKeys.iterator().next()));
+        completion.markScanned();
     }
 
     /** The cubes in a region file, empty when there is none, or null when it can't be read or decoded. */
@@ -145,11 +204,16 @@ public final class CubeStorage {
     }
 
     private static Map<Long, CompoundTag> parse(byte[] bytes) throws IOException {
-        CompoundTag all = NbtIo.readCompressed(new ByteArrayInputStream(bytes), NbtAccounter.unlimitedHeap()).getCompound("cubes");
+        CompoundTag root = NbtIo.readCompressed(new ByteArrayInputStream(bytes), NbtAccounter.unlimitedHeap());
+        if (!root.contains("v", net.minecraft.nbt.Tag.TAG_INT) || root.getInt("v") != CubeCodec.VERSION)
+            throw new IOException("Unsupported cube region version");
+        if (!(root.get("cubes") instanceof CompoundTag all)) throw new IOException("Invalid cubes container");
         Map<Long, CompoundTag> cubes = new HashMap<>();
         for (String name : all.getAllKeys()) {
-            try { cubes.put(Long.parseLong(name), all.getCompound(name)); }
-            catch (NumberFormatException ignored) {}
+            if (!(all.get(name) instanceof CompoundTag cube)) throw new IOException("Invalid cube " + name);
+            long key = Long.parseLong(name);
+            if (!name.equals(Long.toString(key))) throw new IOException("Invalid cube key " + name);
+            cubes.put(key, cube);
         }
         return cubes;
     }
@@ -168,9 +232,34 @@ public final class CubeStorage {
 
     /** Any thread. */
     @Nullable public CompoundTag read(long cubeKey) throws IOException {
-        listRegions();
+        return read(cubeKey, Function.identity());
+    }
+
+    /** Null means absent. Failed reads throw and fence writes before releasing the region lock. */
+    public <T> T read(long cubeKey, Function<CompoundTag, T> decoder) throws IOException {
+        return read(cubeKey, decoder, (raw, value) -> raw);
+    }
+
+    <T> T read(long cubeKey, Function<CompoundTag, T> decoder, BiFunction<CompoundTag, T, CompoundTag> patch) throws IOException {
+        try {
+            listRegions();
+        } catch (IOException | RuntimeException failure) {
+            if (markFailed(cubeKey)) problems.accept(new Problem(fileOf(regionKey(cubeKey)), null, cubeKey));
+            throw new IOException(diagnostic(cubeKey), failure);
+        }
+        if (failedKeys.contains(cubeKey)) throw new IOException(diagnostic(cubeKey));
         if (!known.contains(regionKey(cubeKey))) return null;
-        return region(cubeKey).get(cubeKey);
+        return region(cubeKey).get(cubeKey, decoder, patch);
+    }
+
+    /** Called by the full saved-cube decoder while get holds this region's lock. */
+    void validated(long key, CompoundTag raw) {
+        Region region = region(key);
+        if (region.lock.isHeldByCurrentThread() && region.cubes.get(key) == raw) region.replaced.add(key);
+    }
+
+    void validateSaved(long key) throws IOException {
+        read(key, raw -> { validateReplacement.accept(key, raw); return true; });
     }
 
     /** Owner thread: replaces the stored form of one cube; written by the next {@link #flush}. */
@@ -214,7 +303,7 @@ public final class CubeStorage {
         if (listed) return;
         synchronized (this) {
             if (listed) return;
-            if (Files.isDirectory(directory)) {
+            if (!Files.notExists(directory)) {
                 try (Stream<Path> files = Files.list(directory)) {
                     files.forEach(file -> {
                         String[] parts = file.getFileName().toString().split("\\.");
@@ -424,6 +513,7 @@ public final class CubeStorage {
         /** Held for the whole of a read, as a monitor was; nothing on the owner thread waits for it. */
         private final ReentrantLock lock = new ReentrantLock();
         private Map<Long, CompoundTag> cubes;
+        private final Set<Long> replaced = new HashSet<>();
         /** Edits made while the region was unread or in use: the owner thread never waits to make one. Taken in by the next user of the lock. */
         private final Map<Long, CompoundTag> early = new ConcurrentHashMap<>();
         /** Cubes taken in since the last write started, and cubes in a write that has not ended: for the count in a shutdown report. */
@@ -455,9 +545,14 @@ public final class CubeStorage {
             catch (NoSuchFileException absent) { loaded = true; return cubes; }
             catch (IOException failure) { block(failure); loaded = true; return cubes; }
             try { cubes = parse(bytes); }
-            catch (IOException | RuntimeException failure) { setAside(failure); }
+            catch (IOException | RuntimeException failure) { block(failure); }
             loaded = true;
             return cubes;
+        }
+
+        private void rejectQueued(long key, CompoundTag tag) {
+            if (early.remove(key, tag))
+                Cubic.LOGGER.error("Declined queued write to protected saved cube {} in {}", CubeKey.toString(key), file);
         }
 
         /** Lock held: the cubes, with the edits made meanwhile laid over them. */
@@ -467,6 +562,28 @@ public final class CubeStorage {
             for (var entry : early.entrySet()) {
                 long key = entry.getKey();
                 CompoundTag tag = entry.getValue();
+                if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) {
+                    rejectQueued(key, tag);
+                    continue;
+                }
+                if (!replaced.contains(key)) {
+                    CompoundTag previous = all.get(key);
+                    if (previous != null) {
+                        try { validateReplacement.accept(key, previous); }
+                        catch (RuntimeException failure) {
+                            markFailed(key);
+                            problems.accept(new Problem(file, null, key));
+                            Cubic.LOGGER.error("{}", diagnostic(key), failure);
+                            rejectQueued(key, tag);
+                            continue;
+                        }
+                    }
+                    if (rawOnly.contains(key)) {
+                        rejectQueued(key, tag);
+                        continue;
+                    }
+                    replaced.add(key);
+                }
                 all.put(key, tag);
                 pending.add(key);
                 dirty = true;
@@ -476,55 +593,52 @@ public final class CubeStorage {
             return all;
         }
 
-        /** Keeps the damaged file under a new name and starts the region empty, so its area generates again and saves normally. */
-        private void setAside(Exception failure) {
-            String stamp = LocalDateTime.now().format(STAMP);
-            Path kept = file.resolveSibling(file.getFileName() + ".corrupt-" + stamp);
-            for (int n = 2; Files.exists(kept); n++) kept = file.resolveSibling(file.getFileName() + ".corrupt-" + stamp + "-" + n);
-            // The commit step: only the closed check and the move, so close() can always wait for it.
-            gate.readLock().lock();
-            try {
-                // A reader left behind by a closed storage must not move a file in a world opened since.
-                if (closed) return;
-                try {
-                    inCommit.accept(file);
-                    Files.move(file, kept);
-                }
-                catch (IOException moveFailure) {
-                    failure.addSuppressed(moveFailure);
-                    block(failure);
-                    return;
-                }
-            } finally {
-                gate.readLock().unlock();
-            }
-            Cubic.LOGGER.error("Region file {} is damaged; kept it as {} and generating its area again", file, kept, failure);
-            problems.accept(new Problem(file, kept));
-        }
-
         private void block(Exception failure) {
-            blocked = true;
+            synchronized (CubeStorage.this) { blocked = true; }
             Cubic.LOGGER.error("Could not read region file {}; leaving it as it is, and edits in its area are not saved until the game restarts",
                     file, failure);
             problems.accept(new Problem(file, null));
         }
 
-        Map<Long, CompoundTag> copy() {
-            lock.lock();
-            try { return new HashMap<>(open()); }
-            finally { lock.unlock(); }
-        }
-
-        CompoundTag get(long key) {
-            lock.lock();
-            try { return open().get(key); }
-            finally { lock.unlock(); }
-        }
-
-        long[] keys() {
+        Map<Long, CompoundTag> copy() throws IOException {
             lock.lock();
             try {
                 Map<Long, CompoundTag> all = open();
+                if (blocked) throw new IOException("Unreadable region " + file);
+                return new HashMap<>(all);
+            }
+            finally { lock.unlock(); }
+        }
+
+        <T> T get(long key, Function<CompoundTag, T> decoder, BiFunction<CompoundTag, T, CompoundTag> patch) throws IOException {
+            lock.lock();
+            try {
+                CompoundTag raw = open().get(key);
+                if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
+                if (raw == null) return null;
+                try {
+                    T value = decoder.apply(raw);
+                    CompoundTag updated = patch.apply(raw, value);
+                    if (updated != raw) {
+                        cubes.put(key, updated);
+                        pending.add(key);
+                        dirty = true;
+                    }
+                    return value;
+                } catch (RuntimeException failure) {
+                    markFailed(key);
+                    problems.accept(new Problem(file, null, key));
+                    throw new IOException(diagnostic(key), failure);
+                }
+            }
+            finally { lock.unlock(); }
+        }
+
+        long[] keys() throws IOException {
+            lock.lock();
+            try {
+                Map<Long, CompoundTag> all = open();
+                if (blocked) throw new IOException("Unreadable region " + file);
                 long[] keys = new long[all.size()];
                 int i = 0;
                 for (long key : all.keySet()) keys[i++] = key;
@@ -538,10 +652,15 @@ public final class CubeStorage {
          * Owner thread. A region already read, and free, takes the edit now. One not read yet, or in use, keeps it
          * until its next user: the owner thread never reads a file or waits on one being read.
          */
-        void put(long key, CompoundTag tag) {
+        void put(long key, CompoundTag tag) throws IOException {
+            if (rawOnly.contains(key)) throw new IOException("Read-only saved cube " + CubeKey.toString(key));
+            if (blocked || failedKeys.contains(key)) throw new IOException(diagnostic(key));
             early.put(key, tag);
             if (loaded && lock.tryLock()) {
-                try { open(); }
+                try {
+                    open();
+                    if (blocked || failedKeys.contains(key) || rawOnly.contains(key)) throw new IOException(diagnostic(key));
+                }
                 finally { lock.unlock(); }
             }
         }

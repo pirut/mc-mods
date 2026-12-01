@@ -10,7 +10,21 @@ loom {
     }
 }
 
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                url = 'https://maven.fabricmc.net/'
+                metadataSources { artifact() }
+            }
+        }
+        filter { includeModule 'net.fabricmc', 'fabric-loader-junit' }
+    }
+}
+
 dependencies {
+    // Loom supplies Loader, and the shared build already supplies the JUnit engine and launcher.
+    testRuntimeOnly "net.fabricmc:fabric-loader-junit:${loader_version}@jar"
     // The far renderer reads shader packs through Iris when it is installed; never bundled.
     modCompileOnly("maven.modrinth:iris:${iris_fabric_version}") { transitive = false }
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
@@ -26,4 +40,5 @@ dependencies {
 def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }
 
+sourceSets.test.java.srcDir("../common/src/saveTest/java")
 sourceSets.test.java.srcDir("../common/src/landingTest/java")

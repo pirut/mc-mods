@@ -18,6 +18,44 @@ public final class CubicDimension {
         CubeGenerator open(ServerLevel level, Path folder);
     }
 
+    /** Owner of generation-captured block and fluid ticks. Configure when registering the dimension. */
+    public enum TickOwnership {
+        CARRIER("carrier"), CUBE("cube");
+
+        static final String FIELD = "tick_owner";
+        final String id;
+
+        TickOwnership(String id) { this.id = id; }
+
+        TickOwnership resolve(net.minecraft.nbt.CompoundTag cube) {
+            if (!cube.contains(FIELD)) return this;
+            String saved = cube.getString(FIELD);
+            for (TickOwnership policy : values()) if (policy.id.equals(saved)) return policy;
+            throw new IllegalArgumentException("Unknown saved tick owner: " + cube.get(FIELD));
+        }
+
+        void write(net.minecraft.nbt.CompoundTag cube) { cube.putString(FIELD, id); }
+    }
+
+    private volatile TickOwnership tickOwnership = TickOwnership.CARRIER;
+
+    private boolean retainIncompleteSaves;
+
+    /** Preserve raw cubes if required mod content is unavailable when this dimension loads. */
+    public CubicDimension retainIncompleteSaves(boolean enabled) {
+        retainIncompleteSaves = enabled;
+        return this;
+    }
+
+    public boolean retainIncompleteSaves() { return retainIncompleteSaves; }
+
+    public CubicDimension tickOwnership(TickOwnership policy) {
+        this.tickOwnership = java.util.Objects.requireNonNull(policy);
+        return this;
+    }
+
+    public TickOwnership tickOwnership() { return tickOwnership; }
+
     private final ResourceKey<Level> key;
     private final Generators generators;
     private final boolean adopted;
