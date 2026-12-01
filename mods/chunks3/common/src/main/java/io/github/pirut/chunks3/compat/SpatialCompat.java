@@ -33,7 +33,11 @@ public final class SpatialCompat {
     public static LevelChunkSection section(LevelChunk chunk, int index) {
         CubeWorld cubes = cubes(chunk);
         boolean[] real = {false};
-        LevelChunkSection section = CubeSections.section(chunk, index, cube -> { TOUCHED.put(cube, cubes); real[0] = true; });
+        LevelChunkSection section = CubeSections.section(chunk, index, cube -> {
+            if (cube.readOnly()) throw new IllegalStateException("Spatial transfer intersects a read-only cube");
+            TOUCHED.put(cube, cubes);
+            real[0] = true;
+        });
         return real[0] || cubes == null ? section : new LevelChunkSection(chunk.getLevel().registryAccess().registryOrThrow(Registries.BIOME));
     }
 

@@ -51,7 +51,7 @@ public final class WorldEditCompat {
     /** The section holding a block's biomes, for //setbiome; the cube is saved and sent to players again. */
     @Nullable public static LevelChunkSection biomeSection(CubeWorld cubes, BlockPos pos) {
         Cube cube = cubes.cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
-        if (cube == null) return null;
+        if (cube == null || cube.readOnly()) return null;
         cubes.rewritten(cube);
         return cube.section;
     }

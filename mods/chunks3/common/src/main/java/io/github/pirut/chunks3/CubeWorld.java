@@ -387,6 +387,7 @@ public abstract class CubeWorld {
      * whole region: fold the new contents into the sky tops and the save, then {@link #onRewritten}.
      */
     public void rewritten(Cube cube) {
+        if (cube.readOnly) return;
         cube.markModified();
         cube.reshaped = true;
         refreshTops(cube);

@@ -54,6 +54,13 @@ public abstract class CubicLevelMixin implements CubicLevel {
 
     private Level chunks3$self() { return (Level) (Object) this; }
 
+    @Inject(method = "destroyBlock", at = @At("HEAD"), cancellable = true)
+    private void chunks3$protectDrops(net.minecraft.core.BlockPos pos, boolean drop, net.minecraft.world.entity.Entity cause,
+            int depth, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> info) {
+        if (io.github.pirut.chunks3.CubicLevel.readOnlyAt((net.minecraft.world.level.Level)(Object)this, pos))
+            info.setReturnValue(false);
+    }
+
     @Inject(method = "getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;", at = @At("HEAD"), cancellable = true)
     private void chunks3$cubeState(BlockPos pos, CallbackInfoReturnable<BlockState> result) {
         CubeWorld cubes = chunks3$cubesAt(pos);
