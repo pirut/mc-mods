@@ -251,11 +251,7 @@ public final class ServerCubeWorld extends CubeWorld {
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
         storage.beforeReplacement(codec::read);
-        storage.onProblem(problem -> {
-            problemNotes.add(problemNote(problem));
-            FarServer columns = far();
-            if (columns != null) columns.savesLost();
-        });
+        storage.onProblem(problem -> problemNotes.add(problemNote(problem)));
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));

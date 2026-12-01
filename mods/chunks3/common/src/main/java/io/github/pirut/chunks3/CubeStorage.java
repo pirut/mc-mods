@@ -139,14 +139,25 @@ public final class CubeStorage {
      */
     public void forEachSaved(java.util.function.BiConsumer<Long, CompoundTag> visit) throws IOException {
         listRegions();
+        IOException incomplete = null;
         for (long region : known) {
-            Region open = regions.get(region);
-            Map<Long, CompoundTag> cubes = open != null ? open.copy() : decode(fileOf(region));
-            // A file that won't decode goes through the region itself, which sets it aside or blocks it.
-            if (cubes == null) cubes = region(CubeKey.pack(CubeKey.x(region) << REGION_SHIFT, CubeKey.y(region) << REGION_SHIFT,
-                    CubeKey.z(region) << REGION_SHIFT)).copy();
-            for (var entry : cubes.entrySet()) visit.accept(entry.getKey(), entry.getValue());
+            Map<Long, CompoundTag> cubes;
+            try {
+                Region open = regions.get(region);
+                cubes = open != null ? open.copy() : decode(fileOf(region));
+                if (cubes == null) cubes = region(CubeKey.pack(CubeKey.x(region) << REGION_SHIFT, CubeKey.y(region) << REGION_SHIFT,
+                        CubeKey.z(region) << REGION_SHIFT)).copy();
+            } catch (IOException unreadable) {
+                incomplete = unreadable;
+                continue;
+            }
+            for (var entry : cubes.entrySet()) {
+                if (failedKeys.contains(entry.getKey())) incomplete = new IOException(diagnostic(entry.getKey()));
+                else visit.accept(entry.getKey(), entry.getValue());
+            }
         }
+        // The far index must retry after repair even if every healthy region was visited.
+        if (incomplete != null) throw incomplete;
     }
 
     /** The cubes in a region file, empty when there is none, or null when it can't be read or decoded. */
@@ -530,9 +541,13 @@ public final class CubeStorage {
             problems.accept(new Problem(file, null));
         }
 
-        Map<Long, CompoundTag> copy() {
+        Map<Long, CompoundTag> copy() throws IOException {
             lock.lock();
-            try { return new HashMap<>(open()); }
+            try {
+                Map<Long, CompoundTag> all = open();
+                if (blocked) throw new IOException("Unreadable region " + file);
+                return new HashMap<>(all);
+            }
             finally { lock.unlock(); }
         }
 
@@ -553,10 +568,11 @@ public final class CubeStorage {
             finally { lock.unlock(); }
         }
 
-        long[] keys() {
+        long[] keys() throws IOException {
             lock.lock();
             try {
                 Map<Long, CompoundTag> all = open();
+                if (blocked) throw new IOException("Unreadable region " + file);
                 long[] keys = new long[all.size()];
                 int i = 0;
                 for (long key : all.keySet()) keys[i++] = key;

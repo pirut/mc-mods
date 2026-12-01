@@ -85,6 +85,30 @@ class CubeStorageTest {
         reopened.close();
     }
 
+    @Test void scanKeepsHealthyRegionsAndRetriesRecoveredRegionAfterRestart(@TempDir Path directory) throws Exception {
+        CubeStorage seed = new CubeStorage(directory);
+        seed.put(CUBE, marked(1));
+        seed.put(OTHER, marked(2));
+        seed.close();
+        Path file = directory.resolve("r.0.1.-1.nbt");
+        byte[] original = Files.readAllBytes(file);
+        byte[] damaged = {1, 2, 3};
+        Files.write(file, damaged);
+        CubeStorage scanning = new CubeStorage(directory);
+        List<Long> visited = new ArrayList<>();
+        assertThrows(IOException.class, () -> scanning.forEachSaved((key, raw) -> visited.add(key)));
+        assertEquals(List.of(OTHER), visited);
+        assertThrows(IOException.class, () -> scanning.savedIn(3, 3, -4, -4));
+        scanning.close();
+        assertArrayEquals(damaged, Files.readAllBytes(file));
+        Files.write(file, original);
+        CubeStorage recovered = new CubeStorage(directory);
+        visited.clear();
+        recovered.forEachSaved((key, raw) -> visited.add(key));
+        assertEquals(java.util.Set.of(CUBE, OTHER), java.util.Set.copyOf(visited));
+        recovered.close();
+    }
+
     @Test void leavesAnUnreadableRegionAloneUntilRestart(@TempDir Path directory) throws Exception {
         CubeStorage first = new CubeStorage(directory);
         first.put(CUBE, marked(1));
