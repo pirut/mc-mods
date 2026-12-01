@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.3
+
+- Ease dragon fog when flying into the Axis Mundi End (#74)
+
 ## 0.1.0-beta.2
 
 - Chunks3: far terrain shows trees worked out from the seed (#70)
