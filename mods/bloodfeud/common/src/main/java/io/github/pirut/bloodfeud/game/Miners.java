@@ -596,8 +596,13 @@ final class Miners {
     /** Where each miner is and what it does, for the bridge. */
     List<String> who() {
         List<String> out = new ArrayList<>();
+        Feud f = live.feud();
         for (Miner m : miners.values()) {
-            out.add("miner " + m.id + " pack=" + m.pack + " state=" + m.state + " digs=" + (m.digs == null ? "-" : m.digs.key())
+            Pack p = f.pack(m.pack);
+            double load = 0;
+            if (p != null) for (double v : f.load(p, m.id)) load += v;
+            out.add("miner " + m.id + " pack=" + m.pack + " state=" + m.state + String.format(java.util.Locale.ROOT, " load=%.3f", load)
+                    + " digs=" + (m.digs == null ? "-" : m.digs.key())
                     + " face=" + (m.face == null ? "-" : m.face.toShortString()));
         }
         return out;

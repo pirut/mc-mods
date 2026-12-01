@@ -836,10 +836,13 @@ def scenario_mine(args):
         sx, sz = spawn_point()
         import math
         # camps on a ring round spawn, 130 blocks apart and more: built off screen (no one watches yet), so quickly
-        for i in range(args.packs):
-            a = 2 * math.pi * i / args.packs
-            r = 400 + 150 * (i % 3)
-            x, z = sx + int(math.cos(a) * r), sz + int(math.sin(a) * r)
+        # spots on rings round spawn, 130 blocks apart and more, until enough have ground for a camp (water has none)
+        spots = [(sx + int(math.cos(2 * math.pi * i / 24 + ring * 0.13) * (400 + 160 * ring)),
+                  sz + int(math.sin(2 * math.pi * i / 24 + ring * 0.13) * (400 + 160 * ring)))
+                 for ring in range(4) for i in range(24)]
+        for x, z in spots:
+            if len(sites) >= args.packs:
+                break
             # a camp asked for by command (like /bloodfeud camp) builds on ground a player keeps loaded; with nobody
             # on the server the scenario keeps it loaded, which the miners need anyway
             cmd(f"forceload add {x - 48} {z - 48} {x + 48} {z + 48}", quiet=True)
@@ -849,6 +852,11 @@ def scenario_mine(args):
                 continue
             sites.append((kv(out)["id"][:8], x, z))
         log.append(f"camps asked for: {len(sites)} of {args.packs}")
+        # a watcher by each camp from now on: packs sleep with nobody within 2000 blocks, and a sleeping pack's ground
+        # gives nothing in the night
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
         t0 = time.time()
         while time.time() - t0 < args.timeout:
             built = [l for l in cmd("bloodfeud bridge works", quiet=True).splitlines()
@@ -864,9 +872,6 @@ def scenario_mine(args):
             raise BridgeError("fewer than 5 camps got built: " + cmd("bloodfeud bridge works", quiet=True))
         wait_nights(1)  # what the ground gave lies at the face
         cmd("time set 1000", quiet=True)
-        cmd("bloodfeud bridge sight watchers", quiet=True)
-        for _, x, z in sites:
-            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
         t0 = time.time()
         while time.time() - t0 < 120:
             head, rows = mine_rows()
@@ -886,10 +891,23 @@ def scenario_mine(args):
         log.append("perf: " + " ".join(f"{k}={perf[k]}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
                                                                   "modTickP95Ms", "longestModTickMs")))
         log.append("mine: " + " ".join(f"{k}={v}" for k, v in head.items()))
-        cost_ok = float(perf["modTickP95Ms"]) < 5 and int(head["mostColumnsInATick"]) <= 8
+        mining = int(head["miners"]) > 0 and int(head["delivered"]) > 0
+        cost_ok = mining and float(perf["modTickP95Ms"]) < 5 and int(head["mostColumnsInATick"]) <= 8
+        columns = head["mostColumnsInATick"]
         # AC-30: a miner killed with something in its load
+        victim = None
+        t0 = time.time()
+        while victim is None and time.time() - t0 < 90:  # one that carries something
+            loaded = [kv(l) | {"id": l.split()[1]} for l in cmd("bloodfeud bridge mine who", quiet=True).splitlines()
+                      if l.startswith("miner ") and float(kv(l).get("load", 0)) >= 0.1]
+            if loaded:
+                victim = max(loaded, key=lambda r: float(r["load"]))
+            else:
+                time.sleep(2)
+        if victim is None:
+            raise BridgeError("no miner carried anything in 90 s: " + cmd("bloodfeud bridge mine who", quiet=True))
         before_head, before = mine_rows()
-        killed = cmd("kill @e[tag=bloodfeud.miner,limit=1,sort=random]", quiet=True)
+        killed = cmd(f"kill {victim['id']}", quiet=True) + f" (load {victim['load']})"
         time.sleep(2)
         after_head, after = mine_rows()
         lost_one = int(after_head["lost"]) > int(before_head["lost"])
@@ -898,7 +916,8 @@ def scenario_mine(args):
             if k in after and abs(float(after[k]["held"]) - float(before[k]["held"])) > 1e-3:
                 drops.append(f"{k}: held {before[k]['held']} -> {after[k]['held']}")
         log.append(f"killed: {killed.strip()}; lost loads {before_head['lost']} -> {after_head['lost']}; {drops}")
-        kill_ok = (not lost_one and not drops) or (lost_one and len(drops) == 1)  # an empty-handed miner loses nothing
+        # a miner killed with a load: exactly one pack holds less (an empty-handed one would prove nothing: then FAIL)
+        kill_ok = lost_one and len(drops) == 1
         held_before = {k: float(r["held"]) for k, r in after.items()}
         miners_before = int(after_head["miners"])
         check_log()
@@ -921,9 +940,9 @@ def scenario_mine(args):
         again = int(mine_rows()[0].get("miners", 0))
         log.append(f"miners out again after the restart: {again} (before the stop: {miners_before})")
         check_log()
-        restart_ok = not moved and not missing and again > 0
+        restart_ok = bool(held_before) and not moved and not missing and again > 0
         verdicts = [
-            f"AC-32: {'PASS' if cost_ok else 'FAIL'} (mod p95 {perf['modTickP95Ms']} ms < 5, at most {head.get('mostColumnsInATick', '?')} columns a tick)",
+            f"AC-32: {'PASS' if cost_ok else 'FAIL'} (miners at work; mod p95 {perf['modTickP95Ms']} ms < 5, at most {columns} columns a tick)",
             f"AC-30: {'PASS' if kill_ok else 'FAIL'} (a miner killed: loads lost {before_head['lost']} -> {after_head['lost']}, held changed in {len(drops)} pack)",
             f"AC-31: {'PASS' if restart_ok else 'FAIL'} (held unchanged across a real restart in {len(held_before) - len(moved) - len(missing)} of {len(held_before)} packs; {again} miners out again)",
             f"miners out at once: {miners_before}; packs with miners: {out_now} of {len(sites)}",
