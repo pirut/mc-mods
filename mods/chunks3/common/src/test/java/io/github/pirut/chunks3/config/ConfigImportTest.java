@@ -118,12 +118,12 @@ class ConfigImportTest {
         Properties client = read(dir.resolve("chunks3-client.properties"));
         assertEquals("30", client.getProperty("farDetail"), "set by a person, differs from the default: kept");
         assertEquals("75", client.getProperty("farTargetFps"), "kept");
-        assertEquals("balanced", client.getProperty("farSharpness"), "still Chunks3's default (FAST): a file Chunks3 wrote, so Earth's choice stands in");
+        assertEquals("fast", client.getProperty("farSharpness"), "explicit FAST in an edited file stays");
         assertEquals("off", client.getProperty("farSmooth"), "missing: filled in");
         assertEquals("5", client.getProperty("farTexturedLevels"));
         assertTrue(Files.readString(dir.resolve("chunks3-client.properties")).startsWith("# my own notes stay\n"), "comments are not rewritten");
         assertEquals(30, Chunks3Config.FAR_DETAIL.get());
-        assertEquals(Chunks3Config.Sharpness.BALANCED, Chunks3Config.FAR_SHARPNESS.get());
+        assertEquals(Chunks3Config.Sharpness.FAST, Chunks3Config.FAR_SHARPNESS.get());
     }
 
     @Test void aFileTheEngineWroteBeforeTheModWasInstalledTakesTheModsSettings(@TempDir Path dir) throws IOException {

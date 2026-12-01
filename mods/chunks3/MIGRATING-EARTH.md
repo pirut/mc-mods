@@ -136,7 +136,7 @@ Earth gets its own mixin config (say `earthplatform.earth.mixins.json`) with the
   `earthplatform-common.toml` and answers, by name in the settings files, `farDetail`, `farSharpness` (BALANCED when
   the TOML has none: Earth's own default, not Chunks3's FAST), `farSmooth`, `farTargetFps`, `farTexturedLevels`, each
   engine switch's key and `chunkLoaderCubeLimit`. Chunks3 offers the values to its two files once (see `ConfigImport`):
-  a value a person set stays, a missing one or one still at Chunks3's default is filled in, the write is staged and
+  explicit values in edited files stay, missing keys and untouched generated default files receive imported values, the write is staged and
   atomic, and `config/chunks3-import.properties` records it afterwards. Chunks3 stays the only writer of its files.
   Entry points call `Chunks3Config.startup(configDir, client)` first thing, on NeoForge in the constructor and on
   Fabric in the main entry point (which runs before the client's, even on a client).

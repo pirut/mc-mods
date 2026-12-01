@@ -76,6 +76,8 @@ public final class ConfigImport {
             }
         }
         Map<String, String> defaults = Chunks3Config.defaults(side);
+        boolean generatedDefaults = found && lines.equals(side == Side.CLIENT
+                ? Chunks3Config.clientLines(defaults) : Chunks3Config.serverLines(defaults));
         Map<String, String> toWrite = new LinkedHashMap<>();
         Set<String> finished = new LinkedHashSet<>();
         for (ConfigImporter importer : pending) {
@@ -95,8 +97,8 @@ public final class ConfigImport {
                 }
                 String have = existing.getProperty(key);
                 String haveValue = have == null ? null : Chunks3Config.normalize(side, key, have);
-                // A person's own value stays; a missing, unreadable or still-default one is the importer's to fill.
-                if (haveValue != null && !haveValue.equals(defaults.get(key))) continue;
+                // A value in an edited file is explicit, even when it matches the engine default.
+                if (have != null && !generatedDefaults) continue;
                 if (!value.equals(haveValue)) toWrite.putIfAbsent(key, value);
             }
             finished.add(importer.id());
