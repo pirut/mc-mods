@@ -30,13 +30,16 @@ def get(url, path, sha1):
         path.write_bytes(data)
 
 
-def prism_profile():
+def prism_profile(version):
     # Prism supplies this classpath, the wrapper reads the official installer profile and runs its processors.
     # A CI runner has no signed-in Prism account. Exercise the Java entry point directly.
-    version = "21.1.259"
+    hashes = {
+        "21.1.259": "92dbf3e64273df2e910906bc9b425e62cba3f718b55b48349fe679172534d1d4",
+        "21.1.267": "6d67c52cbf5a82146aa4dbf958216ce2b15446e09d952d0c150bbe663f411964",
+    }
     with urlopen(f"https://meta.prismlauncher.org/v1/net.neoforged/{version}.json") as r:
         raw = r.read()
-    if hashlib.sha256(raw).hexdigest() != "92dbf3e64273df2e910906bc9b425e62cba3f718b55b48349fe679172534d1d4":
+    if hashlib.sha256(raw).hexdigest() != hashes[version]:
         raise ValueError("Prism component metadata changed; review the wrapper and processor versions")
     prism = json.loads(raw)
     libs = INSTALL / "libraries"
@@ -120,11 +123,11 @@ def main(label):
     (GAME / "options.txt").write_text("".join(f"{k}:{v}\n" for k, v in opts.items()))
     args = ["-Xmx5G", "-Dchunks3.far.detail=4", "-Daxis.packTest=true"]
     diagnostic = label in ("plain-NeoForge", "original-b944312")
-    wrapper = diagnostic or label == "NeoForge"
+    wrapper = diagnostic or label in ("NeoForge", "Pirut-QOL")
     cb = {"setStatus": lambda s: print(s, flush=True) if not s.startswith("Download ") else None}
     if wrapper:
         launcher.install.install_minecraft_version("1.21.1", INSTALL, callback=cb)
-        version, vanilla = prism_profile()
+        version, vanilla = prism_profile("21.1.267" if label == "Pirut-QOL" else "21.1.259")
         args.append("-Dforgewrapper.librariesDir=" + str(INSTALL / "libraries"))
     if label == "original-b944312":
         pack = ROOT / ".github/axis-packs/fixtures/Axis-Mundi-Playtest-b944312.mrpack"
@@ -138,7 +141,7 @@ def main(label):
         if not wrapper:
             version = launcher.mrpack.get_mrpack_launch_version(pack)
     if not diagnostic:
-        driver, = Path("drivers").glob("*pack-test.jar" if label == "NeoForge" else "*retail-test.jar")
+        driver, = Path("drivers").glob("*pack-test.jar" if wrapper else "*retail-test.jar")
         shutil.copy(driver, GAME / "mods")
         with ZipFile(pack) as archive:
             for f in json.loads(archive.read("modrinth.index.json"))["files"]:
@@ -175,6 +178,12 @@ def main(label):
                 for path in sorted((INSTALL / "libraries").rglob("*.jar")):
                     if path.name.endswith(("-client.jar", "-srg.jar", "-extra.jar")):
                         print(path.name, path.stat().st_size, hashlib.sha1(path.read_bytes()).hexdigest())
+    if label == "Pirut-QOL":
+        log = (GAME / "logs/latest.log").read_text(errors="replace")
+        failures = [line for line in log.splitlines() if re.search(
+            r"Mixin apply failed|Mixin transformation .* failed|InvalidMixinException|InjectionError|/FATAL\]", line, re.I)]
+        if failures:
+            raise RuntimeError("QOL client reported mixin or fatal errors:\n" + "\n".join(failures))
     if label == "original-b944312":
         shutil.copytree(GAME / "logs", WORK / "cache-test/clean/logs")
         exercise_processor_cache([cmd[0], "@" + str(argfile)])

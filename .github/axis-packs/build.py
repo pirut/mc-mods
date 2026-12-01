@@ -10,7 +10,8 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 OUT = ROOT / "build/axis-packs"
-PACKS = {"NeoForge": [], "Fabric": ["fabric-api"], "Fabric-ImmersivePortals": ["fabric-api", "immersive-portals"]}
+QOL = "Pirut-QOL"
+PACKS = {"NeoForge": [], QOL: [], "Fabric": ["fabric-api"], "Fabric-ImmersivePortals": ["fabric-api", "immersive-portals"]}
 
 
 def dependency(pin):
@@ -25,19 +26,33 @@ def dependency(pin):
 
 
 def validate(index):
-    # Strict subset of Modrinth format 1 used by the three release profiles.
+    # Strict subset of Modrinth format 1 used by the release profiles.
     if index["formatVersion"] != 1 or index["game"] != "minecraft" or not index["versionId"] or not index["name"]:
         raise ValueError("Invalid index header")
     deps = index["dependencies"]
-    if deps not in ({"minecraft": "1.21.1", "neoforge": "21.1.259"}, {"minecraft": "1.21.1", "fabric-loader": "0.20.1"}):
+    if deps not in ({"minecraft": "1.21.1", "neoforge": "21.1.259"}, {"minecraft": "1.21.1", "neoforge": "21.1.267"}, {"minecraft": "1.21.1", "fabric-loader": "0.20.1"}):
         raise ValueError(f"Unexpected loader dependencies: {deps}")
     for f in index["files"]:
         if not (re.fullmatch(r"mods/[\w.+-]+\.jar", f["path"]) and f["fileSize"] > 0
                 and re.fullmatch("[0-9a-f]{40}", f["hashes"]["sha1"])
                 and re.fullmatch("[0-9a-f]{128}", f["hashes"]["sha512"])
-                and f["downloads"][0].startswith("https://cdn.modrinth.com/data/")
-                and f["env"] == {"client": "required", "server": "required"}):
+                and f["downloads"][0].startswith(("https://cdn.modrinth.com/data/",
+                                                 "https://github.com/pirut/mc-mods/releases/download/"))
+                and f["env"]["client"] == "required" and f["env"]["server"] in ("required", "unsupported")):
             raise ValueError(f"Invalid file entry: {f}")
+
+
+def local_mods(loader):
+    entries = {}
+    for mod in ("axismundi", "chunks3"):
+        path = ROOT / "mods" / mod
+        version = re.search(r"^mod_version=(.+)$", (path / "gradle.properties").read_text(), re.M)[1]
+        jar = path / loader / "build/libs" / f"{mod}-{loader}-1.21.1-{version}.jar"
+        with ZipFile(jar) as z:
+            if any(re.search(r"/(playtest|retail)/|supervisor\.py|axisretailtest|axismundiplaytest", n, re.I) for n in z.namelist()):
+                raise ValueError(f"Driver in release jar {jar}")
+        entries["overrides/mods/" + jar.name] = jar.read_bytes()
+    return entries
 
 
 def build():
@@ -46,16 +61,8 @@ def build():
     files = {project: dependency(pin) for project, pin in pins.items()}
     OUT.mkdir(parents=True, exist_ok=True)
     for label, projects in PACKS.items():
-        entries = {}
-        loader = "neoforge" if label == "NeoForge" else "fabric"
-        for mod in ("axismundi", "chunks3"):
-            path = ROOT / "mods" / mod
-            version = re.search(r"^mod_version=(.+)$", (path / "gradle.properties").read_text(), re.M)[1]
-            jar = path / loader / "build/libs" / f"{mod}-{loader}-1.21.1-{version}.jar"
-            with ZipFile(jar) as z:
-                if any(re.search(r"/(playtest|retail)/|supervisor\.py|axisretailtest|axismundiplaytest", n, re.I) for n in z.namelist()):
-                    raise ValueError(f"Driver in release jar {jar}")
-            entries["overrides/mods/" + jar.name] = jar.read_bytes()
+        loader = "neoforge" if label in ("NeoForge", QOL) else "fabric"
+        entries = {} if label == QOL else local_mods(loader)
         if "immersive-portals" in projects:
             entries["overrides/config/immersive_portals.json"] = json.dumps({
                 "netherPortalMode": "vanilla", "endPortalMode": "vanilla", "initialScreenShown": True}).encode()
@@ -63,6 +70,11 @@ def build():
         index = {"formatVersion": 1, "game": "minecraft", "name": f"Axis Mundi {label}",
                  "versionId": sha + "-" + label, "dependencies": {"minecraft": "1.21.1", **deps},
                  "files": [files[p] for p in projects]}
+        if label == QOL:
+            index["name"] = "Axis Mundi + Pirut QOL"
+            index["dependencies"]["neoforge"] = "21.1.267"
+            lock = json.loads((HERE / "pirut-qol-lock.json").read_text(encoding="utf-8"))
+            index["files"] = [{k: v for k, v in pin.items() if k != "version"} for pin in lock.values()]
         validate(index)
         entries["modrinth.index.json"] = json.dumps(index, indent=2).encode()
         target = OUT / f"Axis-Mundi-{label}-{sha}.mrpack"

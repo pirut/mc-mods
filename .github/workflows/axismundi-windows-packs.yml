@@ -53,7 +53,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pack: [plain-NeoForge, original-b944312, NeoForge, Fabric, Fabric-ImmersivePortals]
+        pack: [plain-NeoForge, original-b944312, NeoForge, Pirut-QOL, Fabric, Fabric-ImmersivePortals]
     steps:
       - uses: actions/checkout@v4
         with:
