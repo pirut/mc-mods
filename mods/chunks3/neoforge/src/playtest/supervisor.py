@@ -51,7 +51,7 @@ BASE_JVM = "-Xmx6G -XX:+UseG1GC"
 SECTION_CHECKS = {
     "join": ["1-cold-join"],
     "setup": ["1-cold-join"],
-    "travel": ["2a-quit-while-arriving", "2b-arrival"],
+    "travel": ["2a-quit-while-arriving", "2b-arrival", "2d-landing-request"],
     "forceload": ["2c-forceload"],
     "zoom": ["3-zoom"],
     "zoomcubes": ["4-zoom-cubes"],

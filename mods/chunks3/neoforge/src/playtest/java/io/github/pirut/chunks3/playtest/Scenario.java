@@ -3,8 +3,12 @@ package io.github.pirut.chunks3.playtest;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import io.github.pirut.chunks3.CubeCodec;
+import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.CubeStorage;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
+import io.github.pirut.chunks3.Landing;
 import io.github.pirut.chunks3.Timings;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import java.lang.reflect.Field;
@@ -28,6 +32,7 @@ import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.presets.WorldPreset;
@@ -149,8 +154,8 @@ final class Scenario extends Harness implements Runnable {
         section("join", this::coldJoin, "1-cold-join");
         if (!inWorld()) throw new IllegalStateException("never got into the world");
         section("setup", this::setup);
-        if (scenarios.contains("travel")) section("travel", this::travel, "2a-quit-while-arriving", "2b-arrival");
-        else skip("2a-quit-while-arriving", "2b-arrival");
+        if (scenarios.contains("travel")) section("travel", this::travel, "2a-quit-while-arriving", "2b-arrival", "2d-landing-request");
+        else skip("2a-quit-while-arriving", "2b-arrival", "2d-landing-request");
         if (scenarios.contains("zoom")) {
             section("zoom", this::zoom, "3-zoom");
         } else {
@@ -362,15 +367,27 @@ final class Scenario extends Harness implements Runnable {
                 arrivedPos = f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ());
             });
         }
-        int tx = spawn.getX() + TRIP, tz = spawn.getZ();
-        arrival = new int[]{tx, tz};
+        // This check requires solid ground. A fixed eastward trip on the fixture seed ends in open water.
+        arrival = server(() -> {
+            CubeGenerator generator = cubes().generator();
+            for (int sample = 0; sample < 64; sample++) {
+                double angle = 2 * Math.PI * sample / 64;
+                int x = spawn.getX() + (int) Math.round(TRIP * Math.cos(angle));
+                int z = spawn.getZ() + (int) Math.round(TRIP * Math.sin(angle));
+                int ground = generator.surfaceY(x, z);
+                if (ground > generator.seaLevel() + 1 && ground > generator.waterY(x, z)) return new int[]{x, z};
+            }
+            throw new IllegalStateException("No dry destination found 2 km from spawn");
+        });
+        int tx = arrival[0], tz = arrival[1];
         quit.put("target", tx + " " + tz);
 
         // 2a: ask for the arrival, and save and quit while it still waits.
+        List<Landing.Outcome> onQuit = new java.util.concurrent.CopyOnWriteArrayList<>();
         arrivedAt = 0;
         server(() -> {
             ServerPlayer p = player();
-            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null);
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, Landing.hearing(r -> onQuit.add(r.outcome())));
             return null;
         });
         sleep(150);
@@ -399,7 +416,8 @@ final class Scenario extends Harness implements Runnable {
         double[] s = shot(quit, "2a-rejoin", true);
         boolean noLeak = Integer.valueOf(0).equals(after.get("residentHolders")) && Integer.valueOf(0).equals(after.get("queuedArrivals"))
                 && Boolean.FALSE.equals(after.get("arrivalPending"));
-        boolean ok = Boolean.TRUE.equals(after.get("onSolidGround")) && onGround >= 0 && noLeak && looksLikeWorld(s);
+        quit.put("terminalResults", onQuit.toString());
+        boolean ok = onQuit.equals(List.of(Landing.Outcome.LOGGED_OUT)) && Boolean.TRUE.equals(after.get("onSolidGround")) && onGround >= 0 && noLeak && looksLikeWorld(s);
         quit.status(!waited ? Report.INCONCLUSIVE : ok ? Report.PASS : Report.FAIL,
                 (waited ? "quit with the arrival waiting" : "the arrival had already landed before the quit")
                         + "; rejoined at " + after.get("pos") + " on " + after.get("blockBelow")
@@ -440,6 +458,117 @@ final class Scenario extends Harness implements Runnable {
                 : String.format(Locale.ROOT, "landed after %.1f s at %s on %s; holds %s, queued %s; far in view %s%%",
                 landedMs / 1000.0, arrivedPos, facts.get("blockBelow"), facts.get("residentHolders"), facts.get("queuedArrivals"),
                 farAt.has("settledInViewPercent") ? farAt.get("settledInViewPercent").getAsString() : "?"));
+        landingRequests();
+    }
+
+    /**
+     * Exercise each terminal path with the server's real queue. The quit/rejoin case in 2a covers disconnect.
+     */
+    private void landingRequests() throws Exception {
+        Report.Check c = report.check("2d-landing-request", "Each landing request receives exactly one terminal result and releases its hold");
+        Map<String, List<Landing.Outcome>> heard = new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.function.Function<String, Landing> hearing = name ->
+                Landing.hearing(r -> heard.computeIfAbsent(name, k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(r.outcome()));
+        int tx = spawn.getX() + TRIP + 40, tz = spawn.getZ();
+        int[] arrivedListener = {0};
+        Cubic.onArrival(p -> arrivedListener[0]++);
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, hearing.apply("replaced"));
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, hearing.apply("cancelled"));
+            CubicEvents.cancelArrival(p);
+            return null;
+        });
+        Vec3 before = server(() -> player().position());
+        int arrivalsBefore = arrivedListener[0];
+        server(() -> {
+            int damagedX = tx + 40000;
+            quarantineDestination(damagedX, tz);
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), damagedX, tz, null, hearing.apply("quarantine"));
+            return null;
+        });
+        waitFor("quarantined request to end", 60_000, () -> heard.containsKey("quarantine"));
+        Landing expired = new Landing() {
+            @Override public io.github.pirut.chunks3.ArrivalWait.Wait startWait() {
+                return new io.github.pirut.chunks3.ArrivalWait.Wait(io.github.pirut.chunks3.ArrivalWait.TOTAL, -1);
+            }
+            @Override public void finished(Landing.Result r) { hearing.apply("timeout").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx + 20000, tz, null, expired);
+            return null;
+        });
+        waitFor("expired request to end", 60000, () -> heard.containsKey("timeout"));
+        Landing noMove = new Landing() {
+            @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { return true; }
+            @Override public void finished(Landing.Result r) { hearing.apply("failed").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, noMove);
+            return null;
+        });
+        waitFor("failed move to end", 300000, () -> heard.containsKey("failed"));
+        Landing declines = new Landing() {
+            @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { return false; }
+            @Override public void finished(Landing.Result r) { hearing.apply("vetoed").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, declines);
+            return null;
+        });
+        long vetoedMs = waitFor("the declined request to end", 300_000, () -> heard.containsKey("vetoed"));
+        Vec3 after = server(() -> player().position());
+        int[] moves = {0};
+        Landing wraps = new Landing() {
+            @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { moves[0]++; Landing.teleport(p, l, stand, yaw); return true; }
+            @Override public void finished(Landing.Result r) { hearing.apply("landed").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, wraps);
+            return null;
+        });
+        long landedMs = waitFor("the wrapped request to land", 300_000, () -> heard.containsKey("landed"));
+        sleep(2000);
+        Map<String, Object> facts = groundFacts();
+        c.put("heard", heard.toString()).put("vetoedMs", vetoedMs).put("landedMs", landedMs).put("moves", moves[0])
+                .put("arrivalListenerCalls", arrivedListener[0] - arrivalsBefore).put("afterLanding", facts);
+        boolean once = List.of(Landing.Outcome.SAVED_DATA_FAILED).equals(heard.get("quarantine"))
+                && List.of(Landing.Outcome.MOVE_FAILED).equals(heard.get("failed"))
+                && List.of(Landing.Outcome.TIMED_OUT).equals(heard.get("timeout"))
+                && heard.get("replaced") != null && heard.get("replaced").equals(List.of(Landing.Outcome.REPLACED))
+                && heard.get("cancelled") != null && heard.get("cancelled").equals(List.of(Landing.Outcome.CANCELLED))
+                && heard.get("vetoed") != null && heard.get("vetoed").equals(List.of(Landing.Outcome.VETOED))
+                && heard.get("landed") != null && heard.get("landed").equals(List.of(Landing.Outcome.LANDED));
+        boolean stayed = before.distanceToSqr(after) < 1.0;
+        boolean clean = moves[0] == 1 && arrivedListener[0] - arrivalsBefore == 1
+                && Integer.valueOf(0).equals(facts.get("residentHolders")) && Integer.valueOf(0).equals(facts.get("queuedArrivals"));
+        c.result(once && stayed && clean, "heard " + heard + "; the player " + (stayed ? "stayed" : "moved") + " when declined; move calls " + moves[0]
+                + ", arrival listeners " + (arrivedListener[0] - arrivalsBefore) + ", holds " + facts.get("residentHolders") + ", queued " + facts.get("queuedArrivals"));
+    }
+
+    /** Seed a previously empty cube in the disposable playtest world and exercise the storage decoder's quarantine. */
+    private void quarantineDestination(int x, int z) throws Exception {
+        var world = cubes();
+        var generator = world.generator();
+        BlockPos ground = new BlockPos(x, Math.max(generator.surfaceY(x, z), generator.waterY(x, z)), z);
+        long key = CubeKey.pack(x >> 4, ground.getY() >> 4, z >> 4);
+        var access = world.getClass().getDeclaredMethod("storage");
+        access.setAccessible(true);
+        CubeStorage store = (CubeStorage) access.invoke(world);
+        if (store.read(key) != null) throw new AssertionError("The quarantine fixture requires an empty cube");
+        store.put(key, new net.minecraft.nbt.CompoundTag());
+        var codec = new CubeCodec(level().registryAccess().registryOrThrow(Registries.BIOME));
+        try {
+            store.read(key, tag -> codec.read(key, tag));
+            throw new AssertionError("The storage decoder accepted a cube with no header");
+        } catch (java.io.IOException expected) {
+            if (world.arrivalSaveFailure(ground) == null) throw expected;
+        }
     }
 
     private List<String> chatSince(int mark) {

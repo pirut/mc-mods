@@ -49,10 +49,15 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
 1. **Cold join (`join`, check `1-cold-join`)**: opens Create World, picks the `chunks3:cubic` preset, measures time
    to in-world, time to first rendered world frame, and time until far terrain settles (`50%`, `90%`, `99%` overall
    and in view). Verifies the player is on solid ground and takes four flawless-frame screenshots (yaw 0/90/180/270).
-2. **Travel and arrival (`travel`, checks `2a-quit-while-arriving`, `2b-arrival`)**: triggers a 2 km
+2. **Travel and arrival (`travel`, checks `2a-quit-while-arriving`, `2b-arrival`, `2d-landing-request`)**: triggers a 2 km
    `CubicEvents.arriveWhenReady` trip, saves and quits while the arrival is still waiting, reopens the world, and
    verifies the player lands on solid ground with zero `residentHolders` and zero queued arrivals. Then runs the same
    2 km arrival to completion, checks landing/holds/far terrain, and captures east/west screenshots.
+   The pending request must receive exactly one `LOGGED_OUT` result on disconnect. Check
+   `2d-landing-request` queues separate requests for replacement, cancellation, timeout at a cold destination,
+   a damaged destination rejected by the storage decoder, an acknowledged move that leaves the player in place, a veto and a successful teleport. The check compares
+   each callback list with its single expected outcome and verifies that only the successful move calls the
+   arrival listener. The final holder and queued arrival counts must both be zero.
    - **Chunky (`2-chunky`)**: recorded as `skipped` because Chunky is not present in the dev environment.
 3. **Zoom profile (`zoom`, check `3-zoom`)**: picks an elevated vantage point with 1-3 km of varied terrain in view,
    waits for far terrain to settle, then narrows the FOV via `ViewportEvent.ComputeFov` from 70 deg to 7 deg (the same

@@ -46,6 +46,7 @@ public final class Chunks3Fabric implements ModInitializer {
         ServerWorldEvents.LOAD.register((server, level) -> CubicEvents.load(level));
         ServerWorldEvents.UNLOAD.register((server, level) -> CubicEvents.unload(level));
         ServerTickEvents.END_WORLD_TICK.register(CubicEvents::tick);
+        net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> CubicEvents.logout(handler.player));
         ServerEntityEvents.ENTITY_LOAD.register(CubicPoiClaims::join);
 
         CommandRegistrationCallback.EVENT.register((dispatcher, context, selection) -> CubicEvents.commands(dispatcher));

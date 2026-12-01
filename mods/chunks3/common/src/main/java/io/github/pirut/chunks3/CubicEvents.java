@@ -109,29 +109,36 @@ public final class CubicEvents {
     public static void unload(LevelAccessor levelAccessor) {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) {
             // Arrivals waiting on this world's cubes go with it, and their holds close with it.
-            ARRIVALS.removeIf(arrival -> arrival.cubes == cubes);
+            List<Runnable> told = LandingTerminal.drain(ARRIVALS, arrival -> arrival.cubes == cubes, arrival -> {},
+                    Arrival::landing, Arrival::waited, Landing.Outcome.UNLOADED);
             cubes.close();
             ((CubicLevel) level).chunks3$setCubes(null);
+            LandingTerminal.run(told);
         }
     }
 
     public static void tick(LevelAccessor levelAccessor) {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) {
             cubes.tick();
-            arrive(level, cubes);
+            try {
+                arrive(level, cubes);
+            } finally {
+                tellEnded();
+            }
         }
     }
 
     /**
      * A travel waiting for the cubes at its landing spot; the player stays where they are meanwhile. {@code from} is the
-     * dimension it set off from; {@code waited} its clock (see {@link ArrivalWait}).
+     * dimension it set off from; {@code waited} its clock (see {@link ArrivalWait}); {@code landing} the request's own
+     * {@link Landing}, if it brought one. Axis Mundi reads {@code player} and {@code source} by name.
      */
     private record Arrival(ServerCubeWorld cubes, CommandSourceStack source, ServerPlayer player, ResourceKey<Level> from, int x, int z,
-                           ArrivalWait.Wait waited, @Nullable int[] view) {
+                           ArrivalWait.Wait waited, @Nullable int[] view, @Nullable LandingTerminal landing) {
         /** What keeps the cubes at the landing loaded while it waits (see {@link ServerCubeWorld#keepAround}). */
         ArrivalHold holder() { return new ArrivalHold(player.getUUID()); }
 
-        Arrival waiting(ArrivalWait.Wait then) { return new Arrival(cubes, source, player, from, x, z, then, view); }
+        Arrival waiting(ArrivalWait.Wait then) { return new Arrival(cubes, source, player, from, x, z, then, view, landing); }
     }
 
     /**
@@ -169,6 +176,7 @@ public final class CubicEvents {
                 ARRIVALS.remove(i);
                 cubes.release(arrival.holder());
                 if (!arrival.player.isRemoved()) arrival.source.sendFailure(Component.literal(why));
+                ends(arrival, Landing.Outcome.calledOff(arrival.player.isRemoved()));
                 continue;
             }
             CubeGenerator generator = cubes.generator();
@@ -179,6 +187,7 @@ public final class CubicEvents {
             if (failure != null) {
                 ARRIVALS.remove(i);
                 cubes.release(arrival.holder());
+                ends(arrival, Landing.Outcome.SAVED_DATA_FAILED);
                 arrival.source.sendFailure(Component.literal(failure));
                 continue;
             }
@@ -190,6 +199,7 @@ public final class CubicEvents {
                     ARRIVALS.remove(i);
                     cubes.release(arrival.holder());
                     arrival.source.sendFailure(Component.literal("Could not load the terrain there in time. Try again in a minute."));
+                    ends(arrival, Landing.Outcome.TIMED_OUT);
                     continue;
                 }
                 ARRIVALS.set(i, arrival.waiting(next.then()));
@@ -197,28 +207,67 @@ public final class CubicEvents {
             }
             ARRIVALS.remove(i);
             // The hold goes however landing ends (the player stands there now, which keeps the cubes).
-            cubes.landHeld(arrival.holder(), () -> {
-                float yaw = lookOut(cubes, stand, facing(stand, arrival.view, arrival.player.getYRot()));
-                arrival.player.teleportTo(level, stand.x, stand.y, stand.z, yaw, 0.0F);
-                // A mod that stopped the move leaves the player where they were, not arrived.
-                if (!arrivedAt(arrival.player, level, stand)) return;
-                Cubic.arrived(arrival.player);
-                tellPlace(arrival.source, cubes, BlockPos.containing(stand));
-            });
+            cubes.landHeld(arrival.holder(), () -> land(arrival, level, cubes, stand));
+            // Whatever skipped the landing above (another mod's guard on landHeld) still ends the request: a no-op after a landing.
+            ends(arrival, Landing.Outcome.CANCELLED);
         }
+    }
+
+    /** The move itself, and how the request ended: told once the pass is over (see {@link #tick}), even if the move or an arrival listener throws. */
+    private static void land(Arrival arrival, ServerLevel level, ServerCubeWorld cubes, Vec3 stand) {
+        Landing.Outcome outcome = Landing.Outcome.MOVE_FAILED;
+        try {
+            float yaw = lookOut(cubes, stand, facing(stand, arrival.view, arrival.player.getYRot()));
+            if (arrival.landing == null) Landing.teleport(arrival.player, level, stand, yaw);
+            else if (!arrival.landing.request().move(arrival.player, level, stand, yaw)) {
+                outcome = Landing.Outcome.VETOED;
+                return;
+            }
+            // A mod that stopped the move leaves the player where they were, not arrived.
+            if (!arrivedAt(arrival.player, level, stand)) return;
+            outcome = Landing.Outcome.LANDED;
+            Cubic.arrived(arrival.player);
+            tellPlace(arrival.source, cubes, BlockPos.containing(stand));
+        } finally {
+            ends(arrival, outcome);
+        }
+    }
+
+    /** Requests whose arrivals ended in this pass over the queue, still to be told (server thread). */
+    private static final List<Runnable> ENDED = new ArrayList<>();
+
+    /** The arrival's request, if it has one, is to hear that it ended so, once the pass is over. */
+    private static void ends(Arrival arrival, Landing.Outcome outcome) {
+        if (arrival.landing != null) ENDED.add(() -> arrival.landing.finish(outcome, arrival.waited));
+    }
+
+    /**
+     * Tells each request that ended in the pass. After it, whatever happened in it, and not inside it: a request's own code may ask
+     * for another arrival or cancel one, which must not change the queue under the walk (nor reach the hooks stacked-world mods put on the pass).
+     */
+    private static void tellEnded() {
+        List<Runnable> told = List.copyOf(ENDED);
+        ENDED.clear();
+        LandingTerminal.run(told);
     }
 
     /**
      * Server thread. Calls off a player's arrival still waiting to land (another way there taken at once, say): it is
-     * dropped and its cubes let go. Stacked-world mods that drop arrivals of their own should call this, not edit the queue.
+     * dropped and its cubes let go, and its {@linkplain Landing request}, if it has one, hears {@link Landing.Outcome#CANCELLED}.
+     * Stacked-world mods that drop arrivals of their own should call this, not edit the queue.
      */
     public static void cancelArrival(ServerPlayer player) {
-        for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
-            Arrival arrival = ARRIVALS.get(i);
-            if (arrival.player != player) continue;
-            ARRIVALS.remove(i);
-            arrival.cubes.release(arrival.holder());
-        }
+        endArrivals(player, Landing.Outcome.CANCELLED);
+    }
+
+    /** Server-thread disconnect hook, before the world can close or the player can rejoin. */
+    public static void logout(ServerPlayer player) {
+        endArrivals(player, Landing.Outcome.LOGGED_OUT);
+    }
+
+    private static void endArrivals(ServerPlayer player, Landing.Outcome outcome) {
+        LandingTerminal.run(LandingTerminal.drain(ARRIVALS, arrival -> arrival.player == player, arrival -> arrival.cubes.release(arrival.holder()),
+                Arrival::landing, Arrival::waited, outcome));
     }
 
     /** Server thread. Whether a player has an arrival waiting to land. */
@@ -546,6 +595,7 @@ public final class CubicEvents {
      * The cubes about the landing are held loaded while it waits; it lands once they are in and the structures there are
      * known, and is given up (telling {@code source}) when they can't be had in time (see {@link ArrivalWait}), or when
      * the player dies or goes to another dimension first. In the home cubic dimension ({@link Cubic#home}). Server thread.
+     * To pay at the landing, or to hear how it ended, bring a {@link Landing}.
      */
     public static void arriveWhenReady(CommandSourceStack source, ServerPlayer player, int x, int z, @Nullable int[] view) {
         ResourceKey<Level> home = Cubic.home();
@@ -555,13 +605,53 @@ public final class CubicEvents {
 
     /** As above, in a given cubic level; nothing happens if it is not cubic. */
     public static void arriveWhenReady(CommandSourceStack source, ServerPlayer player, ServerLevel level, int x, int z, @Nullable int[] view) {
-        if (player.isRemoved() || !(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return;
-        ARRIVALS.removeIf(waiting -> {
-            if (waiting.player != player) return false;
-            waiting.cubes.release(waiting.holder());
-            return true;
-        });
-        ARRIVALS.add(new Arrival(cubes, source, player, player.level().dimension(), x, z, ArrivalWait.Wait.NEW, view));
+        // Set by the overload with a Landing, which comes through here so that whatever hooks this method hears of it too.
+        LandingTerminal landing = takeRequest(player);
+        if (player.isRemoved() || !(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) {
+            if (landing != null) landing.finish(player.isRemoved() ? Landing.Outcome.LOGGED_OUT : Landing.Outcome.REJECTED, landing.startWait());
+            return;
+        }
+        List<Runnable> replaced = LandingTerminal.drain(ARRIVALS, waiting -> waiting.player == player, waiting -> waiting.cubes.release(waiting.holder()),
+                Arrival::landing, Arrival::waited, Landing.Outcome.REPLACED);
+        ARRIVALS.add(new Arrival(cubes, source, player, player.level().dimension(), x, z,
+                landing == null ? ArrivalWait.Wait.NEW : landing.startWait(), view, landing));
+        LandingTerminal.run(replaced);
+    }
+
+    /**
+     * As {@link #arriveWhenReady(CommandSourceStack, ServerPlayer, ServerLevel, int, int, int[])}, with a request of its own:
+     * the {@code landing} makes the move (and may decline it) and hears, once, how the request ended, on the server thread,
+     * after its cubes' hold is let go: {@linkplain Landing.Outcome landed, vetoed, failed, timed out, replaced, cancelled,
+     * called off, logged out, unloaded or never queued}. A request that replaces it ends it as
+     * {@link Landing.Outcome#REPLACED}, so one that checks it is still its player's current trip (see {@link Trips})
+     * ignores the answer of a stale one. Queued the same way, and through the same method, as a request with no
+     * {@code Landing}; a mod that takes over that method takes this request over too, and then it ends as
+     * {@link Landing.Outcome#REJECTED}.
+     */
+    public static void arriveWhenReady(CommandSourceStack source, ServerPlayer player, ServerLevel level, int x, int z, @Nullable int[] view, Landing landing) {
+        LandingTerminal request = new LandingTerminal(java.util.Objects.requireNonNull(landing, "landing"));
+        PENDING_REQUEST = new PendingRequest(player, request);
+        try {
+            arriveWhenReady(source, player, level, x, z, view);
+        } finally {
+            // Taken by the method above, unless something it hooks took the request over instead.
+            if (PENDING_REQUEST != null && PENDING_REQUEST.request == request) {
+                PENDING_REQUEST = null;
+                request.finish(Landing.Outcome.REJECTED, request.startWait());
+            }
+        }
+    }
+
+    /** A request with a {@link Landing} on its way into the queue (server thread; set and taken within one call). */
+    private record PendingRequest(ServerPlayer player, LandingTerminal request) {}
+
+    private static PendingRequest PENDING_REQUEST;
+
+    @Nullable private static LandingTerminal takeRequest(ServerPlayer player) {
+        PendingRequest pending = PENDING_REQUEST;
+        if (pending == null || pending.player != player) return null;
+        PENDING_REQUEST = null;
+        return pending.request;
     }
 
     /** Test helper: stand next to the nearest loaded block of a kind, facing it. */
