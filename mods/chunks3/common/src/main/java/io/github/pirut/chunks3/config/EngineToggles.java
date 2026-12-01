@@ -62,6 +62,7 @@ public final class EngineToggles {
             experimental(Group.FAR_TERRAIN, "far.blockTextures"),
             on(Group.FAR_TERRAIN, "far.fade"),
             on(Group.FAR_TERRAIN, "far.zoom"),
+            on(Group.FAR_TERRAIN, "zoom.cubes"),
             on(Group.NEARBY_BLOCKS, "cubes.caveCull"),
             on(Group.NEARBY_BLOCKS, "cubes.shadowCull"),
             on(Group.NEARBY_BLOCKS, "cubes.shadowCaves"),

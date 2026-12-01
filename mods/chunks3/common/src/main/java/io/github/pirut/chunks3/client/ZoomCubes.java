@@ -1,12 +1,18 @@
 package io.github.pirut.chunks3.client;
 
+import javax.annotation.Nullable;
+
 /**
- * Whether zoom cubes are turned on ({@code -Dchunks3.zoom.cubes=true}). Kept on its own so reading it with the flag
- * off does not initialise {@link ZoomPatch} or parse its tunables.
+ * Whether real-cube zoom patches are enabled on this client. Default ON; pass
+ * {@code -Dchunks3.zoom.cubes=false} or disable {@code zoomCubes} in client settings to stay on LOD.
  */
-final class ZoomCubes {
+public final class ZoomCubes {
     private ZoomCubes() {}
 
-    /** {@code -Dchunks3.zoom.cubes=true} turns zoom cubes on. */
-    static final boolean ENABLED = Boolean.getBoolean("chunks3.zoom.cubes");
+    /** Default ON; false only when explicitly disabled via {@code -Dchunks3.zoom.cubes=false} or config. */
+    public static final boolean ENABLED = isEnabled(System.getProperty("chunks3.zoom.cubes"));
+
+    static boolean isEnabled(@Nullable String raw) {
+        return raw == null || !"false".equalsIgnoreCase(raw.trim());
+    }
 }

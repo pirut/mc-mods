@@ -26,6 +26,7 @@ final class ZoomTileStore<M> {
     /** One making of a tile: its revision, range and meshes so far. */
     static final class Build<M> {
         final long revision;
+        long serverRevision;
         boolean sourced;
         int minY, maxY;
         List<M> meshes = List.of();
@@ -53,6 +54,8 @@ final class ZoomTileStore<M> {
         /** When a tile with no blocks (too tall, data pending, failed) may be asked for again. */
         long retryAt;
         @Nullable ZoomTileData.Status outcome;
+        /** Server revision at which this tile was retired (e.g. TALL / INVALIDATED), to suppress duplicate notices. */
+        long retiredServerRevision;
         /** Drawn, but to be made again (its blocks may have changed): made while the old making draws on. */
         boolean stale;
 
@@ -191,8 +194,7 @@ final class ZoomTileStore<M> {
         Tile<M> tile = tiles.get(column);
         if (!accepts(tile, revision, cubeY)) return false;
         long delta = bytes - cubeReserve(tile.building) - queuedBytes;
-        if (!memory.fits(delta)) evictUnwanted(delta);
-        if (!memory.fits(delta)) {
+        if (!makeRoom(delta)) {
             fail(column, revision, now);
             return false;
         }
@@ -208,11 +210,31 @@ final class ZoomTileStore<M> {
     }
 
     boolean meshed(long column, long revision, int cubeY, M mesh, long bytes, long queuedBytes, long now) {
+        return meshedOutcome(column, revision, cubeY, mesh, bytes, queuedBytes, now) == MeshOutcome.COMPLETE;
+    }
+
+    /** What became of one cube's mesh handed to {@link #meshedOutcome}. */
+    enum MeshOutcome {
+        /** Kept; the tile's build still waits on other cubes. */
+        PARTIAL,
+        /** Kept, and it was the last: the tile draws. */
+        COMPLETE,
+        /** Freed: its ask no longer stands (superseded, cancelled, or a duplicate). Nothing to retry. */
+        STALE,
+        /** Freed, and the build cancelled: its GPU bytes could not be committed within the budget. Worth a retry. */
+        FAILED
+    }
+
+    /**
+     * One cube's mesh is in. Distinguishes a build still waiting on cubes from one that failed to commit its GPU memory
+     * (the build is cancelled, earlier live version kept, and the caller should schedule a retry if still wanted).
+     */
+    MeshOutcome meshedOutcome(long column, long revision, int cubeY, M mesh, long bytes, long queuedBytes, long now) {
         Tile<M> tile = tiles.get(column);
         if (!accepts(tile, revision, cubeY)) {
             if (queuedBytes > 0) memory.releaseQueued(queuedBytes);
             freer.free(mesh);
-            return false;
+            return MeshOutcome.STALE;
         }
         Build<M> build = tile.building;
         long reserve = cubeReserve(build);
@@ -223,13 +245,13 @@ final class ZoomTileStore<M> {
                 if (queuedBytes > 0) memory.releaseQueued(queuedBytes);
                 freer.free(mesh);
                 fail(column, revision, now);
-                return false;
+                return MeshOutcome.FAILED;
             }
         }
         build.reserved -= reserve;
         build.meshes.set(cubeY - build.minY, mesh);
         build.bytes += bytes;
-        if (--build.left > 0) return false;
+        if (--build.left > 0) return MeshOutcome.PARTIAL;
         if (build.reserved > 0) {
             memory.release(build.reserved);
             build.reserved = 0;
@@ -240,7 +262,23 @@ final class ZoomTileStore<M> {
         tile.building = null;
         tile.stale = false;
         inFlight--;
-        return true;
+        return MeshOutcome.COMPLETE;
+    }
+
+    /** The server revision a tile already holds: drawn, being made, or retired as TALL; -1 when none. */
+    long heldServerRevision(long column) {
+        Tile<M> tile = tiles.get(column);
+        if (tile == null) return -1L;
+        long held = tile.retiredServerRevision > 0 ? tile.retiredServerRevision : -1L;
+        if (tile.live != null) held = Math.max(held, tile.live.serverRevision);
+        if (tile.building != null) held = Math.max(held, tile.building.serverRevision);
+        return held;
+    }
+
+    /** The server revision of a tile's build in flight, or -1. */
+    long buildingServerRevision(long column, long revision) {
+        Tile<M> tile = tiles.get(column);
+        return tile != null && tile.building != null && tile.building.revision == revision ? tile.building.serverRevision : -1L;
     }
 
     private boolean accepts(@Nullable Tile<M> tile, long revision, int cubeY) {
@@ -284,6 +322,79 @@ final class ZoomTileStore<M> {
         return tile != null && tile.building != null && tile.building.revision == revision;
     }
 
+    /**
+     * Server-driven wanted list update: marks which columns are wanted now (capped at {@link #maxWanted}) and drops
+     * unwanted empty entries, without creating client-side asks (the server pushes {@code ZoomTile} payloads).
+     */
+    void wantServerDriven(LongList wanted, long now) {
+        for (Tile<M> tile : wantedOrder) tile.wanted = false;
+        wantedOrder.clear();
+        for (int i = 0; i < wanted.size() && wantedOrder.size() < maxWanted; i++) {
+            long column = wanted.getLong(i);
+            Tile<M> tile = tiles.computeIfAbsent(column, Tile::new);
+            if (tile.wanted) continue;
+            tile.wanted = true;
+            tile.lastWanted = now;
+            wantedOrder.add(tile);
+        }
+        tiles.values().removeIf(tile -> !tile.wanted && tile.live == null && tile.building == null && now >= tile.retryAt);
+    }
+
+    /**
+     * Accepts a server-pushed tile at {@code serverRevision}. Returns the local build revision (> 0) if the tile
+     * should be meshed and uploaded, or 0 when ignored (not wanted, already live/building at {@code >= serverRevision},
+     * non-ready status, or out of memory). An older live version keeps drawing flicker-free until the new build completes.
+     */
+    long acceptServerTile(long column, long serverRevision, ZoomTileData.Status status, int minY, int maxY, boolean water, long now) {
+        Tile<M> tile = tiles.get(column);
+        if (tile == null || !tile.wanted) return 0L;
+        if (status != ZoomTileData.Status.READY || maxY < minY) {
+            cancel(tile);
+            // Retire any live mesh and mask immediately when the tile becomes TALL or FAILED so far LOD resumes.
+            if (tile.live != null && (status == ZoomTileData.Status.TALL || status == ZoomTileData.Status.FAILED)) {
+                free(tile.live);
+                tile.live = null;
+            }
+            tile.outcome = status;
+            // Only terminal TALL retires the revision. A transient FAILED must not: the server retries and sends READY
+            // at the same revision, which would otherwise be refused forever (and loop ZoomRetry).
+            if (status == ZoomTileData.Status.TALL) tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision);
+            tile.retryAt = now + (status == ZoomTileData.Status.TALL ? TALL_RETRY : FAILED_RETRY);
+            return 0L;
+        }
+        long heightLong = (long) maxY - (long) minY + 1L;
+        if (heightLong < 1L || heightLong > io.github.pirut.chunks3.net.CubePayloads.ZoomTile.MAX_HEIGHT) return 0L;
+        if (tile.retiredServerRevision >= serverRevision) return 0L;
+        if (tile.live != null && tile.live.serverRevision >= serverRevision && tile.building == null) return 0L;
+        if (tile.building != null && tile.building.serverRevision >= serverRevision) return 0L;
+        // The in-flight build cap holds for server-pushed tiles too (a replaced build frees its own slot first).
+        if (tile.building == null && inFlight >= inFlightCap) return 0L;
+        if (tile.building != null) cancel(tile);
+        int height = (int) heightLong;
+        long reserve = estimate(height);
+        if (!memory.fits(reserve)) evictUnwanted(reserve);
+        if (!memory.reserve(reserve)) return 0L;
+        Build<M> build = new Build<>(++revisions, reserve);
+        build.serverRevision = serverRevision;
+        build.sourced = true;
+        build.minY = minY;
+        build.maxY = maxY;
+        build.water = water;
+        build.left = height;
+        build.meshes = new ArrayList<>(java.util.Collections.nCopies(height, null));
+        tile.building = build;
+        tile.outcome = ZoomTileData.Status.READY;
+        inFlight++;
+        return build.revision;
+    }
+
+    /** A fresh pushed tile can stay in the bounded decode queue until an upload frees a build slot. */
+    boolean waitingForBuildSlot(long column, long revision) {
+        if (inFlight < inFlightCap) return false;
+        Tile<M> tile = tiles.get(column);
+        return tile != null && tile.wanted && tile.building == null && heldServerRevision(column) < revision;
+    }
+
     /** The tiles drawn now: wanted and wholly made, nearest first (at most {@link #maxWanted}). */
     List<Tile<M>> active() {
         List<Tile<M>> out = new ArrayList<>();
@@ -299,6 +410,28 @@ final class ZoomTileStore<M> {
     int size() { return tiles.size(); }
 
     @Nullable Tile<M> tile(long column) { return tiles.get(column); }
+
+    /** Retires a tile's live mesh and cancels any in-flight build (e.g. server sent STATUS_INVALIDATED). */
+    void retireServerTile(long column, long serverRevision, long now) {
+        Tile<M> tile = tiles.get(column);
+        if (tile == null) return;
+        cancel(tile);
+        if (tile.live != null) {
+            free(tile.live);
+            tile.live = null;
+        }
+        // Invalidated at serverRevision: that revision's data is gone, but a READY at the same revision (re-made) or
+        // later is still taken, so only revisions below it are retired.
+        tile.retiredServerRevision = Math.max(tile.retiredServerRevision, serverRevision - 1);
+        tile.outcome = null;
+        tile.retryAt = now;
+    }
+
+    boolean makeRoom(long bytes) {
+        if (memory.fits(bytes)) return true;
+        evictUnwanted(bytes);
+        return memory.fits(bytes);
+    }
 
     /** Lets unwanted tiles go, longest unwanted first, until {@code bytes} more fit or none is left. */
     void evictUnwanted(long bytes) {

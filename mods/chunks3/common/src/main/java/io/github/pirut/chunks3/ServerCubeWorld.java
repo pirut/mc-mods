@@ -14,6 +14,7 @@ import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -107,6 +108,7 @@ public final class ServerCubeWorld extends CubeWorld {
     /** Set as the world starts closing, before its last save. */
     private volatile boolean closing;
     private final FarServer far;
+    private final ZoomServer zoom;
     private final PendingCubes pending = new PendingCubes();
     /** Cubes whose generation failed (say, terrain data was unreachable), backing off until they are tried again. */
     private final FailureRetries failureRetries;
@@ -254,6 +256,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (columns != null) columns.savesLost();
         });
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
+        this.zoom = new ZoomServer(this);
         int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
@@ -301,6 +304,8 @@ public final class ServerCubeWorld extends CubeWorld {
     @Override public double latitude(double x, double z) { return generator.latitude(x, z); }
     public FarServer far() { return far; }
 
+    public ZoomServer zoom() { return zoom; }
+
     /** Times the server thread read the terrain for a column's sky tops; for checks that a path never does. */
     private final java.util.concurrent.atomic.LongAdder syncTerrainReads = new java.util.concurrent.atomic.LongAdder();
     public long syncTerrainReads() { return syncTerrainReads.sum(); }
@@ -339,6 +344,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     @Override protected void topChanged(int x, int z, int oldTop, int top) {
         changedColumns.add(CubeKey.column(x >> 4, z >> 4));
+        zoom.noteEdit(x >> 4, z >> 4);
         int low = Math.min(oldTop, top) >> 4, high = Math.max(oldTop, top) >> 4;
         if (high - low > 64) low = high - 64;
         for (int cy = low - 1; cy <= high + 1; cy++) {
@@ -347,12 +353,16 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     @Override protected void onStateStored(Cube cube, BlockPos pos, BlockState old, BlockState state) {
+        trackLiveEdited(cube);
+        zoom.noteEdit(cube.x, cube.z);
         if (cube.y >= SKY_CUBE && !state.isAir()) skyBuilds.add(cube.key);
         if (old.getLightEmission() != state.getLightEmission() || CubeLight.opacity(old) != CubeLight.opacity(state)) staleLightAround(cube.x, cube.y, cube.z);
     }
 
     /** Light is recomputed and every watcher holding the cube is sent it again whole. */
     @Override protected void onRewritten(Cube cube) {
+        trackLiveEdited(cube);
+        zoom.noteEdit(cube.x, cube.z);
         staleLightAround(cube.x, cube.y, cube.z);
         long column = CubeKey.column(cube.x, cube.z);
         for (Watcher watcher : watchers.values()) {
@@ -362,6 +372,9 @@ public final class ServerCubeWorld extends CubeWorld {
 
     @Override protected void forget(Cube cube) {
         super.forget(cube);
+        long col = CubeKey.column(cube.x, cube.z);
+        LongOpenHashSet editedSet = liveEditedByColumn.get(col);
+        if (editedSet != null) { editedSet.remove(cube.key); if (editedSet.isEmpty()) liveEditedByColumn.remove(col); }
         owedExtras.remove(cube.key);
         light.remove(cube.key);
         lightStamps.remove(cube.key);
@@ -596,7 +609,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
                 this::admitting).start(nearThreads, syncWorkers);
         try {
-            if (server.getServer().isSameThread()) ServerTasks.await(server.getServer(), this::pollChunkSources, batch::isOver, () -> !admitting());
+            if (server.getServer().isSameThread()) awaitServerTasks(batch::isOver);
             else batch.await();
         } finally {
             // Over, or the wait ended (for the stop, or a task run during it threw): nothing more is attempted.
@@ -735,7 +748,10 @@ public final class ServerCubeWorld extends CubeWorld {
         if (waits.isEmpty()) return true;
         CompletableFuture<Void> all = CompletableFuture.allOf(waits.toArray(new CompletableFuture<?>[0]));
         // Stops waiting when the server is asked to stop, so a generator that never answers can't keep it from stopping.
-        ServerTasks.await(server.getServer(), this::pollChunkSources, all::isDone, () -> !admitting());
+        // Released Axis Mundi wraps this call to add its sky-hold timeout to the stop condition.
+        try (var draining = serverTasks.draining(this::pollChunkSources)) {
+            ServerTasks.await(server.getServer(), draining, all::isDone, () -> !admitting());
+        }
         for (int i = 0; i < waits.size(); i++) {
             long key = waited.getLong(i);
             if (syncLoads.get(key) == waits.get(i)) syncLoads.remove(key);
@@ -786,8 +802,40 @@ public final class ServerCubeWorld extends CubeWorld {
      */
     public java.util.concurrent.Executor serverExecutor() { return serverTasks; }
 
+    /** Per-tick time budget for generator tasks posted to the server thread; shutdown drains without limit. */
+    private static final long SERVER_TASKS_BUDGET_NANOS = TimeUnit.MILLISECONDS.toNanos(4);
+    /** Live edited cube keys grouped by column, so zoom snapshots scan unsaved high builds with saved parity. */
+    private final Long2ObjectOpenHashMap<LongOpenHashSet> liveEditedByColumn = new Long2ObjectOpenHashMap<>();
+
+    /**
+     * Server thread. Every synchronous wait goes through here: generator tasks drain without the per-tick budget for
+     * as long as the wait lasts (the tick can't advance while it blocks), along with every level's chunk source.
+     */
+    private void awaitServerTasks(java.util.function.BooleanSupplier done) {
+        serverTasks.awaitDraining(server.getServer(), this::pollChunkSources, done, () -> !admitting());
+    }
+
     private void runServerTasks() {
-        if (server.getServer().isSameThread()) serverTasks.drain();
+        if (!server.getServer().isSameThread()) return;
+        serverTasks.runBudgeted(ticks, SERVER_TASKS_BUDGET_NANOS, System::nanoTime);
+    }
+
+    private void trackLiveEdited(Cube cube) {
+        if (!cube.edited) return;
+        long col = CubeKey.column(cube.x, cube.z);
+        LongOpenHashSet set = liveEditedByColumn.get(col);
+        if (set == null) { set = new LongOpenHashSet(); liveEditedByColumn.put(col, set); }
+        set.add(cube.key);
+    }
+
+    /** Server thread. Every live edited cube key in columns {@code [minX, maxX] x [minZ, maxZ]}. */
+    LongList liveEditedIn(int minX, int maxX, int minZ, int maxZ) {
+        LongArrayList out = new LongArrayList();
+        for (int cz = minZ; cz <= maxZ; cz++) for (int cx = minX; cx <= maxX; cx++) {
+            LongOpenHashSet set = liveEditedByColumn.get(CubeKey.column(cx, cz));
+            if (set != null && !set.isEmpty()) out.addAll(set);
+        }
+        return out;
     }
 
     /**
@@ -833,6 +881,8 @@ public final class ServerCubeWorld extends CubeWorld {
     public void stopping() {
         if (stopping) return;
         stopping = true;
+        // Zoom goes first: its jobs and sessions are cancelled before server tasks seal and the generator stops.
+        zoom.close();
         // Chunky workers waiting for the server thread's turn would otherwise sit out their wait (up to 30 s) as it stops.
         pregenerateWaits.stop();
         // Parked cubes are let go, and their data arriving later wakes nothing.
@@ -1404,6 +1454,7 @@ public final class ServerCubeWorld extends CubeWorld {
         cube.modified = true;
         cube.dirty = result.needsSave;
         cube.edited = result.edited;
+        trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
         for (CompoundTag tag : result.blockEntities) {
@@ -1525,7 +1576,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     // Ticking ------------------------------------------------------------------------------------
 
-    private int horizontalRadius() {
+    int horizontalRadius() {
         return Math.max(2, Math.min(Cubic.MAX_HORIZONTAL_RADIUS, server.getServer().getPlayerList().getViewDistance()));
     }
 
@@ -1595,6 +1646,7 @@ public final class ServerCubeWorld extends CubeWorld {
         for (Long key; (key = droppedKeys.poll()) != null; ) pending.dropped(key.longValue());
         surveys.drain(ticks);
         far.nearWaiting(!pending.isEmpty());
+        zoom.nearWaiting(!pending.isEmpty());
         int h = horizontalRadius(), v = Cubic.VERTICAL_RADIUS;
         syncWatchers();
         List<Watcher> order = new ArrayList<>(watchers.values());
@@ -1651,6 +1703,7 @@ public final class ServerCubeWorld extends CubeWorld {
         Timings.CHUNK_TICKETS.since(ticketsStart);
         flushChanges();
         far.tick(server.players());
+        zoom.tick(server.players());
         lightCubes();
         if (ticks % 20 == 0) populate();
         if (ticks % 40 == 0) unloadUnwatched(h + 2, v + 2);
@@ -2341,6 +2394,7 @@ public final class ServerCubeWorld extends CubeWorld {
 
     public void close() {
         if (closed) return;
+        // stopping() closes zoom first, before generator.serverStopping(), storage shutdown and generator.detach().
         stopping();
         // An interrupt on this thread must not cut the last save short: hold it, close everything, hand it back.
         boolean interrupted = Thread.interrupted();

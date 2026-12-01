@@ -5,12 +5,13 @@ import java.util.function.Predicate;
 import javax.annotation.Nullable;
 
 /**
- * Hides what a zoom patch could show through the ground (Paper's anti-xray, mode 1): a block whose six neighbours all
- * fully occlude it can never be seen, so before a tile leaves the server its id is replaced by a neutral one (stone, or
- * deepslate below Y 0). A block beside a slab, stair, plant, leaf, fence, torch, fluid or air keeps its own id. A
- * neighbour below the bottom or outside the lateral edges of the box served counts as solid, while above the top
- * counts as open sky (exposed). Every choice is made from the blocks as they were, so replacing
- * one never hides the next.
+ * Hides blocks a zoomed view cannot see before the tile goes to the wire or the mesher. Any block all six of whose
+ * neighbours occlude it takes a neutral stone or deepslate id, so an x-ray mod or wire sniffer sees no buried ores or
+ * chests. Only full-cube occluders count; slabs, stairs and glass leave the block behind them exposed, and neighbours
+ * outside the served box count as occluding by default (unless an explicit above-box predicate confirms open sky).
+ *
+ * <p>Decisions are made against the box as it arrived before anything is replaced, so replacing a buried glass block or
+ * ore never exposes or hides its neighbour.
  */
 public final class ZoomAntiXray {
     private ZoomAntiXray() {}
@@ -24,14 +25,30 @@ public final class ZoomAntiXray {
         void set(int x, int y, int z, T value);
     }
 
+    /** Whether the neighbour immediately above the top of the box at {@code (x, z)} occludes (hides) the top voxel. */
+    @FunctionalInterface
+    public interface AboveOccludes {
+        boolean occludes(int x, int z);
+    }
+
     private static final int[][] SIDES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 
     /**
      * Replaces every block of the box that all six neighbours occlude, and that {@code hidable} allows, with
-     * {@code neutral} for its box Y; returns how many were replaced. Above the top of the box ({@code ny >= height})
-     * counts as open sky (exposed), while the bottom and lateral edges count as occluding.
+     * {@code neutral} for its box Y; returns how many were replaced. All six out-of-box edges (including
+     * {@code ny >= height}) count as occluding by default.
      */
     public static <T> int filter(Box<T> box, Predicate<T> occludes, Predicate<T> hidable, IntFunction<T> neutral) {
+        return filter(box, occludes, hidable, neutral, (x, z) -> true);
+    }
+
+    /**
+     * As {@link #filter(Box, Predicate, Predicate, IntFunction)}, consulting {@code aboveOccludes} for neighbours above
+     * the top of the box ({@code ny >= height}) so confirmed open-sky surfaces stay exposed while solid overhangs or
+     * unknown top boundaries occlude.
+     */
+    public static <T> int filter(Box<T> box, Predicate<T> occludes, Predicate<T> hidable, IntFunction<T> neutral,
+                                 AboveOccludes aboveOccludes) {
         int w = box.width(), h = box.height(), d = box.depth();
         boolean[] hidden = new boolean[w * h * d];
         int count = 0;
@@ -41,7 +58,10 @@ public final class ZoomAntiXray {
             boolean enclosed = true;
             for (int[] side : SIDES) {
                 int nx = x + side[0], ny = y + side[1], nz = z + side[2];
-                if (ny >= h) { enclosed = false; break; }
+                if (ny >= h) {
+                    if (!aboveOccludes.occludes(x, z)) { enclosed = false; break; }
+                    continue;
+                }
                 if (nx < 0 || ny < 0 || nz < 0 || nx >= w || nz >= d) continue;
                 T near = box.get(nx, ny, nz);
                 if (near != null && !occludes.test(near)) { enclosed = false; break; }

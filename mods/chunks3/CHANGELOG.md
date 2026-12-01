@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.0-beta.6
+
+- Zoom in on distant terrain to see real blocks. The area under the crosshair sharpens first, including on supported multiplayer servers.
+- Panning while zoomed is smoother. Terrain planning and decoding run in the background, and large meshes upload a piece at a time.
+
 ## 0.1.0-beta.5
 
 - Chunks3: far terrain shows trees worked out from the seed (#70)

@@ -3,6 +3,7 @@ package io.github.pirut.chunks3.gen;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.mojang.serialization.Lifecycle;
 import java.util.ArrayList;
@@ -42,6 +43,16 @@ class UndergroundTest {
         int[] ids = new int[4096];
         for (int i = 0; i < 4096; i++) ids[i] = Block.getId(section.getBlockState(i & 15, i >> 8, i >> 4 & 15));
         return ids;
+    }
+
+    @Test void legacyStructureProbesReuseTheGeneratedCaveField() {
+        Underground under = new HighlandsGenerator(7, biomes).underground();
+        under.vanillaCaves(false);
+        double[] legacy = under.caveField(-32, 16, -16);
+        assertSame(legacy, under.caveField(-32, 16, -16));
+        under.vanillaCaves(true);
+        under.vanillaCaves(false);
+        assertArrayEquals(legacy, under.caveField(-32, 16, -16));
     }
 
     @Test void mountainCaveLavaStaysBelowSeaLevel() {

@@ -637,17 +637,24 @@ final class Scenario extends Harness implements Runnable {
         end(out);
         c.put("timeline", timeline);
 
-        boolean engaged = false, patchDrew = false;
+        boolean engaged = false;
+        int maxReadyCubes = 0;
         String patchLine = null;
         for (var e : timeline) {
             JsonObject o = e.getAsJsonObject();
             if (o.has("zoom")) engaged = true;
             if (o.has("patch")) {
                 String line = o.get("patch").getAsString();
-                if (patchLine == null || !line.startsWith("Zoom patch: off")) patchLine = line;
-                if (!line.startsWith("Zoom patch: off")) patchDrew = true;
+                int ready = parseReadyCubes(line);
+                if (ready > maxReadyCubes || (patchLine == null && !line.startsWith("Zoom patch: off"))) {
+                    maxReadyCubes = Math.max(maxReadyCubes, ready);
+                    patchLine = line;
+                } else if (patchLine == null) {
+                    patchLine = line;
+                }
             }
         }
+        boolean patchDrew = maxReadyCubes > 0;
         c.put("zoomEngaged", engaged);
         boolean frames = looksLikeWorld(s0) && looksLikeWorld(last) && looksLikeWorld(held);
         String summary = (engaged ? "Chunks3's zoom engaged (" + firstZoomLine(timeline) + ")" : "Chunks3 never reported a zoomed view")
@@ -656,9 +663,19 @@ final class Scenario extends Harness implements Runnable {
             c.status(!engaged || !frames ? Report.FAIL : Report.NEEDS_EYES, summary + (frames ? "" : "; a screenshot looks black or flat"));
         } else {
             c.put("patchLine", patchLine);
-            c.status(!engaged || !frames ? Report.FAIL : patchDrew ? Report.NEEDS_EYES : Report.INCONCLUSIVE,
-                    "zoom cubes: " + (patchLine == null ? "no Zoom patch line" : patchLine) + "; " + summary);
+            c.put("zoomReadyCubes", maxReadyCubes);
+            c.status(!engaged || !frames || !patchDrew ? Report.FAIL : Report.NEEDS_EYES,
+                    "zoom cubes (" + maxReadyCubes + " ready): " + (patchLine == null ? "no Zoom patch line" : patchLine) + "; " + summary);
         }
+    }
+
+    /** Parses the leading ready cube count from {@code "Zoom patch: <real>/<known> cubes, real..."}. */
+    private static int parseReadyCubes(String line) {
+        if (!line.startsWith("Zoom patch: ") || line.startsWith("Zoom patch: off")) return 0;
+        int slash = line.indexOf('/', "Zoom patch: ".length());
+        if (slash <= "Zoom patch: ".length()) return 0;
+        try { return Integer.parseInt(line.substring("Zoom patch: ".length(), slash).trim()); }
+        catch (NumberFormatException ignored) { return 0; }
     }
 
     private static String firstZoomLine(JsonArray timeline) {
@@ -683,8 +700,8 @@ final class Scenario extends Harness implements Runnable {
             c.status(SKIPPED, "this build has no ZoomPatch class (PR #60's zoom cubes are not in it)");
             return;
         }
-        if (!Boolean.getBoolean("chunks3.zoom.cubes")) {
-            c.status(SKIPPED, "-Dchunks3.zoom.cubes=true was not passed");
+        if ("false".equalsIgnoreCase(System.getProperty("chunks3.zoom.cubes"))) {
+            c.status(SKIPPED, "-Dchunks3.zoom.cubes=false disabled zoom cubes");
             return;
         }
         if (!Files.isRegularFile(state)) {

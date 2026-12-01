@@ -15,6 +15,7 @@ import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.minecraft.core.Direction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.inventory.InventoryMenu;
@@ -67,6 +68,11 @@ public final class NeoForgeClientPlatform implements ClientPlatform {
     }
 
     @Override public NativeImage originalImage(SpriteContents contents) { return contents.getOriginalImage(); }
+
+    @Override public boolean canSendToServer(CustomPacketPayload.Type<?> type) {
+        var connection = Minecraft.getInstance().getConnection();
+        return connection != null && connection.hasChannel(type);
+    }
 
     @Override public <T extends BlockEntity> boolean blockEntityVisible(VerticalView view, T entity, BlockEntityRenderer<T> renderer) {
         AABB box = renderer.getRenderBoundingBox(entity);

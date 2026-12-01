@@ -76,4 +76,6 @@ public final class HighlandsGenerator extends SurfaceGenerator {
         int grass = b == plains || b == meadow ? 220 : 90, flowers = b == meadow ? 300 : 232;
         return new Surface(b, top, under, trees, spruce, birches, grass, flowers, b == taiga);
     }
+
+    @Override public boolean zoomSnapshotsOffThread() { return true; }
 }

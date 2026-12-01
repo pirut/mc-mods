@@ -235,7 +235,12 @@ public final class Far {
 
     /** The same when level {@code finest} is the finest one drawn. */
     public static boolean refined(int level, int x, int z, int bx, int bz, int finest) {
-        int hole = hole(level);
+        return refined(level, x, z, bx, bz, finest, hole, outer());
+    }
+
+    /** Tests the ordinary refinement square using the geometry captured by a planning worker. */
+    public static boolean refined(int level, int x, int z, int bx, int bz, int finest, int radius, int outer) {
+        int hole = hole(level, radius, outer);
         return level > finest && Math.abs(x - column(bx, level)) <= hole && Math.abs(z - column(bz, level)) <= hole;
     }
 

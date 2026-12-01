@@ -15,6 +15,7 @@ import java.util.List;
 import javax.annotation.Nullable;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL15C;
+import org.lwjgl.opengl.GL30C;
 import org.lwjgl.opengl.GL31C;
 import org.lwjgl.opengl.GL32C;
 import org.lwjgl.system.MemoryUtil;
@@ -70,6 +71,10 @@ final class FarWaterBuffers {
     }
 
     /** Vertex buffers by format (two only while a shader pack comes or goes), each with its vertex array. */
+    @Nullable private FarGpu gpu;
+
+    void attach(FarGpu gpu) { this.gpu = gpu; }
+
     private final List<Buffer> buffers = new ArrayList<>();
     /** The format of the last mesh put in; an emptied buffer of another format is let go. */
     @Nullable private VertexFormat latest;
@@ -80,48 +85,38 @@ final class FarWaterBuffers {
      * Puts a built mesh in a buffer of its format, letting go of the one it replaces; null for none.
      * The mesh is built from its column's corner at x0, y0, z0, and is kept placed as {@link #BATCH} says.
      */
-    @Nullable Mesh upload(@Nullable Mesh old, @Nullable FarMesher.Part part, int x0, int y0, int z0) {
-        free(old);
-        if (part == null) return null;
-        try {
-            return add(part.mesh(), BATCH ? x0 - region(x0) : 0, BATCH ? y0 - region(y0) : 0, BATCH ? z0 - region(z0) : 0);
-        } finally {
-            part.memory().close();
+    Mesh reserve(FarMesher.Part part) {
+        MeshData mesh = part.mesh();
+        MeshData.DrawState state = mesh.drawState();
+        if (state.mode() != VertexFormat.Mode.QUADS || mesh.indexBuffer() != null)
+            throw new IllegalArgumentException("Expected unsorted far water quads");
+        VertexFormat format = state.format();
+        if (!format.equals(latest)) {
+            latest = format;
+            for (Buffer buffer : List.copyOf(buffers)) letGoIfEmpty(buffer);
         }
+        int quads = state.vertexCount() / 4;
+        if (quads == 0) return new Mesh(null, null, 0, null);
+        int page = FIRST_QUADS;
+        boolean apple = gpu != null && gpu.mapRanges;
+        if (apple) page = Math.min(page, gpu.pageBytes() / (4 * format.getVertexSize()));
+        if (SHARED) for (Buffer candidate : buffers) {
+            if (!candidate.format.equals(format) || apple && candidate.quads > page && candidate.quads != quads) continue;
+            var range = candidate.ranges.allocate(quads);
+            if (range != null) return candidate.mesh(range, state.indexCount());
+        }
+        Buffer buffer = new Buffer(format, SHARED ? Math.max(page, quads) : quads);
+        buffers.add(buffer);
+        return buffer.mesh(buffer.ranges.allocate(quads), state.indexCount());
     }
 
-    private Mesh add(MeshData mesh, int dx, int dy, int dz) {
-        try (mesh) {
-            RenderSystem.assertOnRenderThread();
-            MeshData.DrawState state = mesh.drawState();
-            if (state.mode() != VertexFormat.Mode.QUADS) throw new IllegalArgumentException("Far water holds quads, not " + state.mode());
-            // Drawn with the shared quad indices, in the order built, as CubeBuffer draws a mesh with no sorted indices of its own.
-            if (mesh.indexBuffer() != null) throw new IllegalArgumentException("Far water's quads are not sorted");
-            VertexFormat format = state.format();
-            if (!format.equals(latest)) {
-                latest = format;
-                // A shader pack came or went: buffers of the old format are let go as they empty.
-                for (Buffer buffer : List.copyOf(buffers)) letGoIfEmpty(buffer);
-            }
-            int quads = state.vertexCount() / 4;
-            ByteBuffer vertices = mesh.vertexBuffer();
-            // A builder given no quads gives no mesh, so not met in practice; drawn as nothing, as CubeBuffer drew it.
-            if (quads == 0 || vertices == null) return new Mesh(null, null, 0, null);
-            if ((dx | dy | dz) != 0) move(vertices, format, state.vertexCount(), dx, dy, dz);
-            byte[] cpu = null;
-            if (Cubic.hasAnyVerticalView()) {
-                int byteCount = state.vertexCount() * format.getVertexSize();
-                cpu = new byte[byteCount];
-                MemoryUtil.memByteBuffer(MemoryUtil.memAddress(vertices), byteCount).get(cpu);
-            }
-            Buffer buffer = null;
-            if (SHARED) for (Buffer candidate : buffers) if (candidate.format.equals(format)) { buffer = candidate; break; }
-            if (buffer == null) {
-                buffer = new Buffer(format, SHARED ? Math.max(FIRST_QUADS, quads) : quads);
-                buffers.add(buffer);
-            }
-            return buffer.add(vertices, quads, state.indexCount(), cpu);
-        }
+    void write(Mesh target, FarMesher.Part part, int first, int count, int x, int y, int z) {
+        Buffer buffer = target.buffer;
+        ByteBuffer data = part.mesh().vertexBuffer().slice(first * 4 * buffer.stride, count * 4 * buffer.stride);
+        if (BATCH) move(data, buffer.format, count * 4, x - region(x), y - region(y), z - region(z));
+        if (target.cpuVertices != null) data.get(0, target.cpuVertices, first * 4 * buffer.stride, data.remaining());
+        int destination = target.range.start() + first;
+        buffer.write(data, destination, SHARED && gpu != null && gpu.mapRanges);
     }
 
     /** Moves every corner of a mesh's vertices by whole blocks, in place. */
@@ -138,13 +133,20 @@ final class FarWaterBuffers {
     /** Lets go of a mesh's quads. */
     void free(@Nullable Mesh mesh) {
         if (mesh == null || mesh.buffer == null) return;
+        if (SHARED && gpu != null && gpu.mapRanges) gpu.retire(() -> release(mesh));
+        else release(mesh);
+    }
+
+    private void release(Mesh mesh) {
         mesh.buffer.ranges.release(mesh.range);
         letGoIfEmpty(mesh.buffer);
     }
 
     /** Deletes a buffer holding nothing, unless it is the shared one meshes of the latest format go to. */
     private void letGoIfEmpty(Buffer buffer) {
-        if (buffer.ranges.allocationCount() > 0 || SHARED && buffer.format.equals(latest)) return;
+        if (buffer.ranges.allocationCount() > 0) return;
+        if (SHARED && buffer.format.equals(latest) && buffers.stream().noneMatch(other ->
+                other != buffer && other.format.equals(latest) && other.ranges.allocationCount() == 0)) return;
         buffers.remove(buffer);
         if (bound == buffer) bound = null;
         buffer.close();
@@ -366,6 +368,7 @@ final class FarWaterBuffers {
         final FarArenaRanges ranges;
         private final int stride;
         private int vertices, array, quads;
+        private int indexBuffer;
 
         Buffer(VertexFormat format, int quads) {
             this.format = format;
@@ -392,38 +395,27 @@ final class FarWaterBuffers {
             BufferUploader.invalidate();
         }
 
-        Mesh add(ByteBuffer data, int quads, int indexCount, @Nullable byte[] cpuVertices) {
-            FarArenaRanges.Allocation range = ranges.allocate(quads);
-            if (range == null) {
-                grow(quads);
-                range = ranges.allocate(quads);
-            }
+        void write(ByteBuffer data, int first, boolean mapped) {
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, vertices);
-            GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, bytes(range.start()), data);
+            long offset = bytes(first);
+            ByteBuffer target = mapped ? GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, offset, data.remaining(),
+                    GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
+            if (target != null) target.put(0, data, data.position(), data.remaining());
+            if (target == null || !GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER))
+                GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, offset, data);
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
-            // The shared quad indices reach far enough for this mesh, bound into this array alone.
-            GlStateManager._glBindVertexArray(array);
-            CubeBuffer.QuadIndices.ensure(indexCount);
-            GlStateManager._glBindVertexArray(0);
-            BufferUploader.invalidate();
-            return new Mesh(this, range, indexCount, cpuVertices);
         }
 
-        /** Doubles the room, or more for a mesh larger than that, keeping every mesh where it is. */
-        private void grow(int quadsWanted) {
-            int grown = Math.max(quads * 2, quads + quadsWanted);
-            int bigger = GL15C.glGenBuffers();
-            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, bigger);
-            GL15C.glBufferData(GL31C.GL_COPY_WRITE_BUFFER, bytes(grown), GL15C.GL_DYNAMIC_DRAW);
-            GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, vertices);
-            GL31C.glCopyBufferSubData(GL31C.GL_COPY_READ_BUFFER, GL31C.GL_COPY_WRITE_BUFFER, 0, 0, bytes(quads));
-            GL15C.glBindBuffer(GL31C.GL_COPY_READ_BUFFER, 0);
-            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
-            GL15C.glDeleteBuffers(vertices);
-            vertices = bigger;
-            ranges.grow(grown);
-            quads = grown;
-            point();
+        Mesh mesh(FarArenaRanges.Allocation range, int indexCount) {
+            // The shared quad indices reach far enough for this mesh, bound into this array alone.
+            if (indexBuffer == 0 || indexBuffer != CubeBuffer.QuadIndices.name || indexCount > CubeBuffer.QuadIndices.capacity) {
+                GlStateManager._glBindVertexArray(array);
+                CubeBuffer.QuadIndices.ensure(indexCount);
+                indexBuffer = CubeBuffer.QuadIndices.name;
+                GlStateManager._glBindVertexArray(0);
+                BufferUploader.invalidate();
+            }
+            return new Mesh(this, range, indexCount, Cubic.hasAnyVerticalView() ? new byte[Math.toIntExact(bytes(range.size()))] : null);
         }
 
         void close() {

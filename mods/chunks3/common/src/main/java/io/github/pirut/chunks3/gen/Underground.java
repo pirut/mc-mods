@@ -62,7 +62,7 @@ final class Underground {
     private final ModOres modOres;
     /** Vanilla's caves, or null for the caves worlds made before build 70 carry on with. */
     @Nullable private volatile VanillaCaves vanillaCaves;
-    /** Vanilla cave fields of recent cubes (about 3 KB each), by cube: structures test blocks of the cubes around theirs, which then reuse them. */
+    /** Cave fields of recent cubes (up to about 3 KB each), by cube: structures test blocks of the cubes around theirs, which then reuse them. */
     private volatile ConcurrentHashMap<Long, double[]> caveFields = new ConcurrentHashMap<>(), olderCaveFields = new ConcurrentHashMap<>();
     /** Fields kept per generation of the cache: when one fills, the older one is dropped, so the fields in use stay. */
     private static final int CAVE_FIELDS = 1024;
@@ -206,21 +206,22 @@ final class Underground {
     /** Cave noise over one cube: vanilla's cells, or the older caves' 4-block grid of 5³ nodes. */
     double[] caveField(int x0, int y0, int z0) {
         VanillaCaves caves = vanillaCaves;
-        if (caves != null) {
-            long key = caveFieldKey(x0 >> 4, y0 >> 4, z0 >> 4);
-            ConcurrentHashMap<Long, double[]> fields = caveFields;
-            double[] cached = fields.get(key);
-            if (cached != null) return cached;
-            cached = olderCaveFields.get(key);
-            double[] made = cached != null ? cached : vanillaField(caves, x0, y0, z0);
-            if (fields.size() >= CAVE_FIELDS) {
-                synchronized (this) {
-                    if (caveFields == fields) { olderCaveFields = fields; caveFields = new ConcurrentHashMap<>(); }
-                }
+        long key = caveFieldKey(x0 >> 4, y0 >> 4, z0 >> 4);
+        ConcurrentHashMap<Long, double[]> fields = caveFields;
+        double[] cached = fields.get(key);
+        if (cached != null) return cached;
+        double[] made = olderCaveFields.get(key);
+        if (made == null) made = caves == null ? legacyField(x0, y0, z0) : vanillaField(caves, x0, y0, z0);
+        if (fields.size() >= CAVE_FIELDS) {
+            synchronized (this) {
+                if (caveFields == fields) { olderCaveFields = fields; caveFields = new ConcurrentHashMap<>(); }
             }
-            caveFields.putIfAbsent(key, made);
-            return made;
         }
+        caveFields.putIfAbsent(key, made);
+        return made;
+    }
+
+    private double[] legacyField(int x0, int y0, int z0) {
         double[] field = new double[5 * 5 * 5];
         for (int iy = 0; iy < 5; iy++) for (int iz = 0; iz < 5; iz++) for (int ix = 0; ix < 5; ix++)
             field[(iy * 5 + iz) * 5 + ix] = caveNode(x0 + ix * 4, y0 + iy * 4, z0 + iz * 4);
@@ -321,11 +322,7 @@ final class Underground {
 
     /** The same test at one block, exactly as a cube's field gives it. */
     private boolean cave(int x, int y, int z) {
-        if (vanillaCaves != null) return cave(caveField(x & ~15, y & ~15, z & ~15), x & 15, y & 15, z & 15);
-        int gx = x & ~3, gy = y & ~3, gz = z & ~3;
-        double tx = (x - gx) / 4.0, ty = (y - gy) / 4.0, tz = (z - gz) / 4.0;
-        return Mth.lerp3(tx, ty, tz, caveNode(gx, gy, gz), caveNode(gx + 4, gy, gz), caveNode(gx, gy + 4, gz), caveNode(gx + 4, gy + 4, gz),
-                caveNode(gx, gy, gz + 4), caveNode(gx + 4, gy, gz + 4), caveNode(gx, gy + 4, gz + 4), caveNode(gx + 4, gy + 4, gz + 4)) > 0;
+        return cave(caveField(x & ~15, y & ~15, z & ~15), x & 15, y & 15, z & 15);
     }
 
     /**

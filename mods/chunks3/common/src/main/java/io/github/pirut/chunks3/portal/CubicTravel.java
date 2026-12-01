@@ -19,6 +19,12 @@ public final class CubicTravel {
     private CubicTravel() {}
 
     public static void changedDimension(ServerPlayer player, ResourceKey<Level> from, ResourceKey<Level> to) {
+        if (player.getServer() != null) {
+            ServerLevel previous = player.getServer().getLevel(from);
+            if (previous != null && CubicLevel.of(previous) instanceof ServerCubeWorld cubes) {
+                cubes.zoom().removePlayer(player.getUUID());
+            }
+        }
         if (to == Level.OVERWORLD) player.removeTag(CubicPortals.HOME_TAG);
         else if (Cubic.isCubic(to) || Cubic.isCubic(from)) player.addTag(CubicPortals.HOME_TAG);
     }

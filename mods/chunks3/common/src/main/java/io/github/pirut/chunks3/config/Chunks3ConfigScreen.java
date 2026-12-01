@@ -28,6 +28,7 @@ public final class Chunks3ConfigScreen extends OptionsSubScreen {
         list.addBig(distance());
         list.addSmall(sharpness(), smooth());
         list.addSmall(targetFps(), texturedLevels());
+        list.addBig(zoomPatchRadius());
         List<OptionInstance<?>> toggles = new ArrayList<>();
         for (EngineToggles.Toggle toggle : EngineToggles.ALL) toggles.add(toggle(toggle));
         list.addSmall(toggles.toArray(OptionInstance<?>[]::new));
@@ -73,6 +74,14 @@ public final class Chunks3ConfigScreen extends OptionsSubScreen {
         return new OptionInstance<>("chunks3.configuration.farTexturedLevels", value -> Tooltip.create(restart("chunks3.configuration.farTexturedLevels.tooltip")),
                 (caption, levels) -> CommonComponents.optionNameValue(caption, Component.literal(Integer.toString(levels))),
                 new OptionInstance.IntRange(0, Far.MAX_LEVEL, false), Codec.INT, Chunks3Config.FAR_TEXTURED_LEVELS.get(), Chunks3Config::setTexturedLevels);
+    }
+
+    /** Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64, clamped by server ceiling). */
+    static OptionInstance<Integer> zoomPatchRadius() {
+        return new OptionInstance<>("chunks3.configuration.zoomPatchRadius", value -> Tooltip.create(Component.translatable("chunks3.configuration.zoomPatchRadius.tooltip")),
+                (caption, radius) -> CommonComponents.optionNameValue(caption, Component.literal(radius + " blocks")),
+                new OptionInstance.IntRange(Chunks3Config.ZOOM_PATCH_RADIUS.min(), Chunks3Config.ZOOM_PATCH_RADIUS.max(), false),
+                Codec.INT, Chunks3Config.ZOOM_PATCH_RADIUS.get(), Chunks3Config::setZoomPatchRadius);
     }
 
     static OptionInstance<Boolean> toggle(EngineToggles.Toggle toggle) {

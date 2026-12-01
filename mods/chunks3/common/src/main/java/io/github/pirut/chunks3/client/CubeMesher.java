@@ -64,7 +64,16 @@ final class CubeMesher {
                     @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
                     @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
                     @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
-                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {}
+                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight,
+                    @Nullable byte[][] reducedHalos) {
+        Snapshot(long key, int version, int cx, int cy, int cz,
+                 PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
+                 @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
+                 @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
+                 Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {
+            this(key, version, cx, cy, cz, states, biomes, tops, camX, camY, camZ, constantAmbient, shaderIds, modelData, blockEntities, skylight, null);
+        }
+    }
 
     private static final @Nullable Field BYTE_BUFFER_BUILDER_CAPACITY = byteBufferBuilderCapacityField();
 
@@ -111,7 +120,7 @@ final class CubeMesher {
         }
 
         Layer(int index, MeshData mesh, ByteBufferBuilder memory) {
-            this(index, mesh, memory, Math.max(CubeMesher.gpuBytes(mesh), nativeCapacity(memory)));
+            this(index, mesh, memory, nativeCapacity(memory));
         }
 
         long gpuBytes() { return CubeMesher.gpuBytes(mesh); }
@@ -205,21 +214,30 @@ final class CubeMesher {
      * A cube's meshes with their vertices kept from the cube's own corner, never moved into a shared region's buffers
      * (see {@link CubeRegions}): for meshes drawn on their own, the zoom patch's ({@link ZoomPatch}).
      */
-    static Built buildLocal(Snapshot s) { return build(s, WORK.get(), FLAGS); }
+    static Built buildLocal(Snapshot s) {
+        // Zoom only draws layers. Empty sky still completes its real cube without a 48³ light flood.
+        if (s.states[13] == null || !s.states[13].maybeHas(state -> !state.isAir()))
+            return new Built(s.key, s.version, List.of(), new byte[0], CubeCaves.OPEN);
+        return build(s, WORK.get(), FLAGS, false);
+    }
 
-    private static Built build(Snapshot s, Work work, Mode mode) {
-        if (mode.skipInterior && s.blockEntities.isEmpty() && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
+    private static Built build(Snapshot s, Work work, Mode mode) { return build(s, work, mode, true); }
+
+    private static Built build(Snapshot s, Work work, Mode mode, boolean keepLightAndVisibility) {
+        if (mode.skipInterior && s.blockEntities.isEmpty() && s.reducedHalos == null && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
             INTERIOR_SKIPPED.increment();
             // All blocks opaque: vanilla's graph joins no face to another.
             return new Built(s.key, s.version, List.of(), new byte[4096], 0L);
         }
         long lightStart = System.nanoTime();
-        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight);
+        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight, s.reducedHalos);
         Timings.CUBE_LIGHT.since(lightStart);
         View view = new View(s, field);
         List<Layer> layers = mesh(s, work, field, view, mode);
         try {
-            return new Built(s.key, s.version, layers, CubeLight.centre(field), visibility(field, view));
+            return keepLightAndVisibility
+                    ? new Built(s.key, s.version, layers, CubeLight.centre(field), visibility(field, view))
+                    : new Built(s.key, s.version, layers, new byte[0], CubeCaves.OPEN);
         } catch (Throwable failure) {
             freeLayers(layers);
             throw failure;

@@ -49,6 +49,23 @@ public final class Chunks3Config {
         public int max() { return max; }
     }
 
+    /** A boolean setting. */
+    public static final class BooleanValue {
+        final String key;
+        final boolean defaultValue;
+        private volatile boolean value;
+
+        BooleanValue(String key, boolean defaultValue) {
+            this.key = key;
+            this.defaultValue = defaultValue;
+            this.value = defaultValue;
+        }
+
+        public boolean get() { return value; }
+        public void set(boolean value) { this.value = value; }
+        public boolean defaultValue() { return defaultValue; }
+    }
+
     /** A choice among an enum's values. */
     public static final class EnumValue<E extends Enum<E>> {
         final String key;
@@ -107,6 +124,23 @@ public final class Chunks3Config {
     public static final IntValue FAR_TARGET_FPS = new IntValue("farTargetFps", 0, 0, 240);
     /** How many far levels are drawn with block textures; coarser ones use flat colours. Read at start. */
     public static final IntValue FAR_TEXTURED_LEVELS = new IntValue("farTexturedLevels", Far.MAX_LEVEL, 0, Far.MAX_LEVEL);
+    /** Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64, clamped by server ceiling). Applies at once. */
+    public static final IntValue ZOOM_PATCH_RADIUS = new IntValue("zoomPatchRadius", 48, 16, 64);
+
+    public static final int DEFAULT_ZOOM_MAX_RADIUS = 64;
+    public static final int DEFAULT_ZOOM_MAX_HEIGHT = 12;
+    public static final int DEFAULT_ZOOM_BYTES_PER_PLAYER = 48 * 1024;
+    public static final int DEFAULT_ZOOM_BYTES_PER_WORLD = 192 * 1024;
+    /** Server admin toggle for real-cube zoom patches ({@code config/chunks3-server.properties}). */
+    public static final BooleanValue SERVER_ZOOM_ENABLED = new BooleanValue("zoomCubesEnabled", true);
+    /** Server ceiling on zoom patch radius in blocks ({@code config/chunks3-server.properties}). */
+    public static final IntValue SERVER_ZOOM_MAX_RADIUS = new IntValue("zoomMaxPatchRadius", DEFAULT_ZOOM_MAX_RADIUS, 16, 64);
+    /** Server ceiling on zoom tile height in cubes ({@code config/chunks3-server.properties}). */
+    public static final IntValue SERVER_ZOOM_MAX_HEIGHT = new IntValue("zoomMaxTileHeight", DEFAULT_ZOOM_MAX_HEIGHT, 2, 16);
+    /** Server zoom wire budget per player per tick in bytes ({@code config/chunks3-server.properties}). */
+    public static final IntValue SERVER_ZOOM_BYTES_PER_PLAYER = new IntValue("zoomBytesPerTickPlayer", DEFAULT_ZOOM_BYTES_PER_PLAYER, 4 * 1024, 512 * 1024);
+    /** Server zoom wire budget across the whole world per tick in bytes ({@code config/chunks3-server.properties}). */
+    public static final IntValue SERVER_ZOOM_BYTES_PER_WORLD = new IntValue("zoomBytesPerTickWorld", DEFAULT_ZOOM_BYTES_PER_WORLD, 16 * 1024, 2 * 1024 * 1024);
 
     /** {@link #CHUNK_LOADER_CUBES}' default: about 70 forced chunks apart from each other, or a 20 by 20 forced area. */
     public static final int DEFAULT_CHUNK_LOADER_CUBES = 8192;
@@ -122,7 +156,7 @@ public final class Chunks3Config {
     private static final Properties COMMAND_LINE = new Properties();
 
     static {
-        for (String key : List.of("chunks3.far.detail", "chunks3.far.textured", "chunks3.far.smooth")) {
+        for (String key : List.of("chunks3.far.detail", "chunks3.far.textured", "chunks3.far.smooth", "chunks3.zoom.cubes.radius")) {
             String value = System.getProperty(key);
             if (value != null) COMMAND_LINE.setProperty(key, value);
         }
@@ -152,6 +186,7 @@ public final class Chunks3Config {
         FAR_DETAIL.set(readInt(saved, FAR_DETAIL, COMMAND_LINE.getProperty("chunks3.far.detail")));
         FAR_TEXTURED_LEVELS.set(readInt(saved, FAR_TEXTURED_LEVELS, COMMAND_LINE.getProperty("chunks3.far.textured")));
         FAR_TARGET_FPS.set(readInt(saved, FAR_TARGET_FPS, null));
+        ZOOM_PATCH_RADIUS.set(readInt(saved, ZOOM_PATCH_RADIUS, COMMAND_LINE.getProperty("chunks3.zoom.cubes.radius")));
         FAR_SHARPNESS.set(readEnum(saved, FAR_SHARPNESS));
         FAR_SMOOTH.set(readEnum(saved, FAR_SMOOTH));
         for (EngineToggles.Toggle toggle : EngineToggles.ALL) {
@@ -179,6 +214,11 @@ public final class Chunks3Config {
             }
         }
         CHUNK_LOADER_CUBES.set(readInt(saved, CHUNK_LOADER_CUBES, System.getProperty("chunks3.chunkLoaderCubeLimit")));
+        SERVER_ZOOM_ENABLED.set(readBoolean(saved, SERVER_ZOOM_ENABLED, System.getProperty("chunks3.server.zoom.enabled")));
+        SERVER_ZOOM_MAX_RADIUS.set(readInt(saved, SERVER_ZOOM_MAX_RADIUS, System.getProperty("chunks3.server.zoom.maxRadius")));
+        SERVER_ZOOM_MAX_HEIGHT.set(readInt(saved, SERVER_ZOOM_MAX_HEIGHT, System.getProperty("chunks3.server.zoom.maxHeight")));
+        SERVER_ZOOM_BYTES_PER_PLAYER.set(readInt(saved, SERVER_ZOOM_BYTES_PER_PLAYER, System.getProperty("chunks3.server.zoom.bytesPerPlayer")));
+        SERVER_ZOOM_BYTES_PER_WORLD.set(readInt(saved, SERVER_ZOOM_BYTES_PER_WORLD, System.getProperty("chunks3.server.zoom.bytesPerWorld")));
         if (found) return;
         List<String> lines = List.of(
                 "# Chunks3 server settings. A -Dchunks3.* property given on the command line wins over this file.",
@@ -186,7 +226,19 @@ public final class Chunks3Config {
                 "# Most cubes (16x16x16 blocks) chunk loaders may keep loaded while no player is near: /forceload, Nether portal",
                 "# tickets and mods' chunk loaders. A forced chunk keeps 117 cubes (its ring, 96 blocks up and down); loaders past",
                 "# the limit keep only their vanilla chunk, and operators are told. 0 keeps none. Default " + DEFAULT_CHUNK_LOADER_CUBES + ".",
-                CHUNK_LOADER_CUBES.key + "=" + CHUNK_LOADER_CUBES.get());
+                CHUNK_LOADER_CUBES.key + "=" + CHUNK_LOADER_CUBES.get(),
+                "",
+                "# Real-cube zoom patches: allow clients to receive real block snapshots around their zoomed crosshair.",
+                "# Anti-xray filtering is always applied; no block-entity NBT is ever sent. Default true.",
+                SERVER_ZOOM_ENABLED.key + "=" + SERVER_ZOOM_ENABLED.get(),
+                "# Maximum zoom patch radius in blocks a client may request (16 to 64). Default " + DEFAULT_ZOOM_MAX_RADIUS + ".",
+                SERVER_ZOOM_MAX_RADIUS.key + "=" + SERVER_ZOOM_MAX_RADIUS.get(),
+                "# Maximum height in cubes (16 blocks each) per zoom tile (2 to 16); taller tiles stay LOD. Default " + DEFAULT_ZOOM_MAX_HEIGHT + ".",
+                SERVER_ZOOM_MAX_HEIGHT.key + "=" + SERVER_ZOOM_MAX_HEIGHT.get(),
+                "# Bandwidth cap per player per tick in bytes for zoom tiles (default " + DEFAULT_ZOOM_BYTES_PER_PLAYER + " = 48 KiB).",
+                SERVER_ZOOM_BYTES_PER_PLAYER.key + "=" + SERVER_ZOOM_BYTES_PER_PLAYER.get(),
+                "# World-wide bandwidth cap per tick in bytes for zoom tiles across all players (default " + DEFAULT_ZOOM_BYTES_PER_WORLD + " = 192 KiB).",
+                SERVER_ZOOM_BYTES_PER_WORLD.key + "=" + SERVER_ZOOM_BYTES_PER_WORLD.get());
         try {
             Files.createDirectories(at.getParent());
             try (Writer out = Files.newBufferedWriter(at, StandardCharsets.UTF_8)) {
@@ -207,6 +259,16 @@ public final class Chunks3Config {
         }
     }
 
+    private static boolean readBoolean(Properties saved, BooleanValue setting, String commandLine) {
+        String value = commandLine != null ? commandLine : saved.getProperty(setting.key);
+        if (value == null) return setting.defaultValue;
+        String trimmed = value.trim();
+        if ("true".equalsIgnoreCase(trimmed)) return true;
+        if ("false".equalsIgnoreCase(trimmed)) return false;
+        Cubic.LOGGER.warn("Chunks3 setting {} = '{}' is not true/false; using {}", setting.key, value, setting.defaultValue);
+        return setting.defaultValue;
+    }
+
     private static <E extends Enum<E>> E readEnum(Properties saved, EnumValue<E> setting) {
         String value = saved.getProperty(setting.key);
         if (value == null) return setting.defaultValue;
@@ -219,6 +281,7 @@ public final class Chunks3Config {
         property("chunks3.far.detail", Integer.toString(FAR_DETAIL.get()));
         if (!COMMAND_LINE.containsKey("chunks3.far.detail")) Far.detail(FAR_DETAIL.get());
         property("chunks3.far.textured", Integer.toString(FAR_TEXTURED_LEVELS.get()));
+        property("chunks3.zoom.cubes.radius", Integer.toString(ZOOM_PATCH_RADIUS.get()));
         smoothProperty();
         steps = Math.min(steps, mostSharpnessSteps());
         applySharpness();
@@ -262,6 +325,8 @@ public final class Chunks3Config {
         lines.add(FAR_TARGET_FPS.key + "=" + FAR_TARGET_FPS.get());
         lines.add("# How many far levels are drawn with block textures (0 to " + Far.MAX_LEVEL + "); coarser ones use flat colours. Applies at the next start.");
         lines.add(FAR_TEXTURED_LEVELS.key + "=" + FAR_TEXTURED_LEVELS.get());
+        lines.add("# Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64; clamped by server ceiling). Applies at once.");
+        lines.add(ZOOM_PATCH_RADIUS.key + "=" + ZOOM_PATCH_RADIUS.get());
         for (EngineToggles.Group group : EngineToggles.Group.values()) {
             lines.add("");
             lines.add("# " + group.label + " (true or false; these apply at the next start)");
@@ -316,6 +381,13 @@ public final class Chunks3Config {
     /** Sets the textured levels from a screen, saved; applies at the next start. */
     public static void setTexturedLevels(int levels) {
         FAR_TEXTURED_LEVELS.set(levels);
+        save();
+    }
+
+    /** Sets the zoom patch radius from a screen, saved; applies at once. */
+    public static void setZoomPatchRadius(int radius) {
+        ZOOM_PATCH_RADIUS.set(radius);
+        property("chunks3.zoom.cubes.radius", Integer.toString(ZOOM_PATCH_RADIUS.get()));
         save();
     }
 

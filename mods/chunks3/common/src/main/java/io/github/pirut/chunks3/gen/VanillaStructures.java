@@ -73,6 +73,8 @@ import net.minecraft.world.level.levelgen.structure.StructureStart;
 import net.minecraft.world.level.levelgen.structure.pieces.PiecesContainer;
 import net.minecraft.world.level.levelgen.structure.pieces.StructurePieceSerializationContext;
 import net.minecraft.world.level.levelgen.structure.TerrainAdjustment;
+import net.minecraft.world.level.levelgen.structure.structures.MineshaftPieces;
+import net.minecraft.world.level.levelgen.structure.structures.MineshaftStructure;
 import net.minecraft.world.level.levelgen.structure.placement.ConcentricRingsStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadStructurePlacement;
 import net.minecraft.world.level.levelgen.structure.placement.RandomSpreadType;
@@ -297,6 +299,66 @@ final class VanillaStructures {
     }
 
     /**
+     * The broad start reach includes ground-settling structures. A vanilla mineshaft never settles
+     * onto the surface. Its pieces run only in chunks their own boxes intersect. The one way it
+     * writes high above the pieces is a corridor chain, directly above one of its four supports.
+     * Leave the ordinary layout and all its downward foundations intact wherever it could write.
+     */
+    static boolean mineshaftMayWrite(StructureStart start, int shift, int cx, int cy, int cz, BaseBlock terrain) {
+        int x = cx << 4, z = cz << 4, bottom = (cy << 4) - shift;
+        int ceiling = Integer.MIN_VALUE;
+        for (StructurePiece piece : start.getPieces()) {
+            Class<?> type = piece.getClass();
+            if (type != MineshaftPieces.MineShaftCorridor.class && type != MineshaftPieces.MineShaftRoom.class
+                    && type != MineshaftPieces.MineShaftStairs.class && type != MineshaftPieces.MineShaftCrossing.class)
+                return true;
+            BoundingBox box = piece.getBoundingBox();
+            if (!box.intersects(x, z, x + 15, z + 15)) continue;
+            // A room carves its child entrances too. Their heights are bounded by the whole start.
+            int top = type == MineshaftPieces.MineShaftRoom.class ? start.getBoundingBox().maxY() : box.maxY();
+            if (bottom <= top + 4) return true;
+            ceiling = Math.max(ceiling, top + 4);
+        }
+        if (ceiling == Integer.MIN_VALUE) return false;
+        for (StructurePiece piece : start.getPieces()) {
+            BoundingBox box = piece.getBoundingBox();
+            if (piece.getClass() == MineshaftPieces.MineShaftCorridor.class && box.intersects(x, z, x + 15, z + 15)
+                    && corridorSupportReaches(box, cx, bottom, cz, ceiling + 1, shift, terrain)) return true;
+        }
+        return false;
+    }
+
+    /** Vanilla probes up to 51 blocks above the floor at local x=0 and 2, two blocks in from either end. */
+    private static boolean corridorSupportReaches(BoundingBox box, int cx, int bottom, int cz, int clearFrom,
+                                                   int shift, BaseBlock terrain) {
+        if (bottom > box.minY() - 1 + 51) return false;
+        boolean alongZ = box.getXSpan() == 3;
+        if (!alongZ && box.getZSpan() != 3) return true;
+        int insetX = alongZ ? 0 : 2, insetZ = alongZ ? 2 : 0;
+        for (int side = 0; side < 2; side++) for (int end = 0; end < 2; end++) {
+            int x = side == 0 ? box.minX() + insetX : box.maxX() - insetX;
+            int z = end == 0 ? box.minZ() + insetZ : box.maxZ() - insetZ;
+            if (x >> 4 != cx || z >> 4 != cz) continue;
+            // Beyond all ordinary pieces only chains can write. Vanilla stops at the first solid
+            // block and leaves the anchor itself intact. A chain cannot pass a buried stone layer.
+            boolean blocked = false;
+            for (int y = bottom; y >= clearFrom; y--) {
+                BlockState state = terrain.get(x, y + shift, z);
+                if (!state.isAir() && !state.liquid() && !state.is(Blocks.GLOW_LICHEN)
+                        && !state.is(Blocks.SEAGRASS) && !state.is(Blocks.TALL_SEAGRASS)) {
+                    blocked = true;
+                    break;
+                }
+            }
+            if (!blocked) return true;
+        }
+        return false;
+    }
+
+    @FunctionalInterface
+    interface BaseBlock { BlockState get(int x, int y, int z); }
+
+    /**
      * Whether a structure set lies at vanilla's fixed depths, so it is laid out in a frame with
      * vanilla's Y 64 at the local floor. Vanilla's are listed. Another mod's are if every structure
      * in the set starts at a fixed height rather than on the ground (a jigsaw start height with no
@@ -336,6 +398,9 @@ final class VanillaStructures {
         long key = SectionPos.asLong(cx, cy, cz);
         for (Start start : column(cx, cz)) {
             if (!placesInto(start.low, start.reach.maxY(), cy)) continue;
+            if (start.start.getStructure().getClass() == MineshaftStructure.class
+                    && start.start.getStructure().terrainAdaptation() == TerrainAdjustment.NONE
+                    && !mineshaftMayWrite(start.start, start.frame.shift, cx, cy, cz, new Reader()::block)) continue;
             Patch patch = overlay(start).get(key);
             if (patch == null) continue;
             for (int i = 0; i < patch.at.length; i++) {

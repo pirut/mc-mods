@@ -29,6 +29,9 @@ public interface Platform {
 
     void sendToServer(CustomPacketPayload payload);
 
+    /** Whether {@code player}'s connection advertised support for an optional clientbound channel. */
+    default boolean canSendToPlayer(ServerPlayer player, CustomPacketPayload.Type<?> type) { return true; }
+
     /** The network channel to a player, or null for one in this process or not connected. */
     @Nullable Channel channel(ServerPlayer player);
 

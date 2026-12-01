@@ -33,6 +33,8 @@ class ServerTasksTest {
         @Override protected Runnable wrapRunnable(Runnable runnable) { return runnable; }
         @Override protected boolean shouldRun(Runnable runnable) { return true; }
         @Override protected Thread getRunningThread() { return thread; }
+        /** Runs every task the loop has queued. */
+        void runAll() { while (pollTask()) { /* keep going */ } }
     }
 
     @Test void aGeneratorWaitingOnTheServersOwnQueueFinishes() {
@@ -114,5 +116,129 @@ class ServerTasksTest {
         assertFalse(tasks.drain());
         assertEquals(1, ran.size());
         assertEquals(1, wakes[0], "a rejected task doesn't wake the server");
+    }
+
+    @Test void budgetedDrainStopsAtBudgetAndRewakesUntilFinished() {
+        long[] now = {1_000L};
+        int[] wakes = {0};
+        List<Integer> ran = new ArrayList<>();
+        ServerTasks tasks = new ServerTasks(() -> wakes[0]++);
+        for (int i = 0; i < 5; i++) {
+            int id = i;
+            tasks.execute(() -> {
+                ran.add(id);
+                now[0] += 1_000L; // each task takes 1000ns
+            });
+        }
+        int wakesBefore = wakes[0];
+        // Budget of 1500ns: runs task 0 (1000ns) and task 1 (2000ns >= 1500ns), then stops and re-wakes.
+        assertTrue(tasks.drain(1_500L, () -> now[0]));
+        assertEquals(List.of(0, 1), ran);
+        assertEquals(3, tasks.queued());
+        assertEquals(wakesBefore + 1, wakes[0], "re-wakes when more tasks remain");
+
+        // Even with 0 budget, always makes forward progress (at least 1 task).
+        assertTrue(tasks.drain(0L, () -> now[0]));
+        assertEquals(List.of(0, 1, 2), ran);
+
+        // Unbounded drain (shutdown) finishes all remaining tasks.
+        assertTrue(tasks.drain());
+        assertEquals(List.of(0, 1, 2, 3, 4), ran);
+        assertEquals(0, tasks.queued());
+    }
+
+    @Test void inlineWakesCannotSpendTheSameBudgetRecursively() {
+        long[] clock = {0};
+        long[] tick = {1};
+        ServerTasks[] queue = new ServerTasks[1];
+        queue[0] = new ServerTasks(() -> queue[0].runBudgeted(tick[0], 2, () -> clock[0]));
+        queue[0].execute(() -> {
+            for (int i = 0; i < 10; i++) queue[0].execute(() -> clock[0]++);
+        });
+        assertEquals(2, clock[0]);
+        assertEquals(8, queue[0].queued());
+        queue[0].runBudgeted(++tick[0], 2, () -> clock[0]);
+        assertEquals(4, clock[0]);
+    }
+
+    @Test void drainWithBudgetSharesOneTickBudgetAcrossMultipleWakes() {
+        long[] now = {10_000L};
+        int[] wakes = {0};
+        List<Integer> ran = new ArrayList<>();
+        ServerTasks tasks = new ServerTasks(() -> wakes[0]++);
+        for (int i = 0; i < 6; i++) {
+            int id = i;
+            tasks.execute(() -> {
+                ran.add(id);
+                now[0] += 1_000L;
+            });
+        }
+        long tickBudget = 2_500L;
+        // First wake in tick: runs tasks 0, 1, 2 (3000ns >= 2500ns) -> uses up tick budget.
+        long elapsed1 = tasks.drainWithBudget(tickBudget, () -> now[0], true);
+        assertEquals(3_000L, elapsed1);
+        assertEquals(List.of(0, 1, 2), ran);
+        long remaining = Math.max(0L, tickBudget - elapsed1);
+        assertEquals(0L, remaining);
+
+        // Second wake in the SAME tick with runAtLeastOne=false and 0 remaining budget: runs 0 extra tasks!
+        long elapsed2 = tasks.drainWithBudget(remaining, () -> now[0], false);
+        assertEquals(-1L, elapsed2, "exhausted tick budget must not run additional tasks on same-tick re-wake");
+        assertEquals(List.of(0, 1, 2), ran);
+
+        // Next tick resets budget -> finishes remaining tasks.
+        long elapsed3 = tasks.drainWithBudget(10_000L, () -> now[0], true);
+        assertEquals(3_000L, elapsed3);
+        assertEquals(List.of(0, 1, 2, 3, 4, 5), ran);
+    }
+
+    /**
+     * Regression (Council R2 B1): the shared per-tick budget is spent before the server thread enters a synchronous
+     * wait. The tick can't advance while it blocks, so a budgeted wake would never drain the callback the wait needs;
+     * {@link ServerTasks#awaitDraining} must bypass the budget for tasks queued before and during the wait.
+     */
+    @Test void synchronousWaitFinishesWhenTheTicksBudgetIsAlreadySpent() {
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            Loop server = new Loop();
+            long[] now = {100_000L};
+            long tick = 7L, budget = 2_000L;
+            ServerTasks[] holder = new ServerTasks[1];
+            ServerTasks tasks = new ServerTasks(() -> server.execute(() -> holder[0].runBudgeted(tick, budget, () -> now[0])));
+            holder[0] = tasks;
+
+            // 1. Spend the whole tick's budget.
+            tasks.execute(() -> now[0] += 3_000L);
+            server.runAll();
+            assertEquals(0, tasks.queued());
+            // 2. A task queued now does not run on a same-tick wake: the budget really is spent.
+            AtomicBoolean queuedBefore = new AtomicBoolean();
+            tasks.execute(() -> queuedBefore.set(true));
+            server.runAll();
+            assertFalse(queuedBefore.get(), "a same-tick wake stays within the spent budget");
+            assertEquals(1, tasks.queued());
+
+            // 3. A synchronous wait on the SAME tick for a generator that posts its callback through the queue.
+            ExecutorService worker = Executors.newSingleThreadExecutor(NamedThreads.daemon("test await worker"));
+            try {
+                CompletableFuture<String> cube = CompletableFuture.supplyAsync(() -> {
+                    CompletableFuture<String> callback = new CompletableFuture<>();
+                    tasks.execute(() -> callback.complete("made"));
+                    return callback.join();
+                }, worker);
+                assertFalse(tasks.awaiting());
+                tasks.awaitDraining(server, () -> false, cube::isDone, () -> false);
+                assertFalse(tasks.awaiting(), "the wait mark is cleared when the wait ends");
+                assertTrue(queuedBefore.get(), "a task queued before the wait drains during it");
+                assertEquals("made", cube.join());
+            } finally {
+                worker.shutdownNow();
+            }
+
+            // 4. After the wait, the same tick's budget applies again.
+            AtomicBoolean after = new AtomicBoolean();
+            tasks.execute(() -> after.set(true));
+            server.runAll();
+            assertFalse(after.get(), "budget enforced again once no wait is in progress");
+        });
     }
 }
