@@ -40,6 +40,7 @@ class FarQuarantineTest {
         seed.flush();
         Path cache = world.resolve("far");
         try (FarStore store = new FarStore(cache, "fixture", 1L << 24, ignored -> {})) {
+            store.flush();
             store.put(column, store.epoch(column), kept);
         }
 
@@ -49,6 +50,7 @@ class FarQuarantineTest {
             FarServer far = new FarServer(generator, storage, new CubeCodec(biomes), biomes, store);
             try {
                 far.settle();
+                store.flush();
                 assertTrue(storage.protectedSave(key));
                 assertFalse(new FarBuilds(index).scanned());
                 assertThrows(UncheckedIOException.class, () -> far.column(column).edited.edited(x, z));
