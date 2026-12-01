@@ -1617,11 +1617,7 @@ public final class ServerCubeWorld extends CubeWorld {
     @Nullable private CompoundTag owedTag(long key) {
         CubeExtras owed = owedExtras.get(key);
         var pending = cubeTicks.get(key);
-        if (pending == null) return owed == null || owed.isEmpty() ? null : owed.save();
-        CubeExtras snapshot = new CubeExtras();
-        pending.copyTo(snapshot);
-        if (owed != null) snapshot.postProcess().addAll(owed.postProcess());
-        return snapshot.save();
+        return CubeOwnedTicks.owedTag(owed, pending);
     }
 
     /** Records a near-cube generation failure under {@link PerfFailures.Stage#NEAR_GENERATION} with backoff and rate-limited logging. */

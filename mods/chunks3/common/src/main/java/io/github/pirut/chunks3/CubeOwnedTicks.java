@@ -159,6 +159,14 @@ final class CubeOwnedTicks {
         return queue == null ? null : queue.snapshot();
     }
 
+    static net.minecraft.nbt.CompoundTag owedTag(@Nullable CubeExtras owed, @Nullable PendingTicks pending) {
+        if (pending == null) return owed == null || owed.isEmpty() ? null : owed.save();
+        CubeExtras snapshot = new CubeExtras();
+        pending.copyTo(snapshot);
+        if (owed != null) snapshot.postProcess().addAll(owed.postProcess());
+        return snapshot.save();
+    }
+
     void adopt(Cube cube, CubeExtras extras, boolean fromDisk) {
         if (cube.tickOwnership != CubicDimension.TickOwnership.CUBE || cube.readOnly || !SavedCubeTicks.hasTicks(extras)) return;
         put(cube.key, PendingTicks.take(extras));
