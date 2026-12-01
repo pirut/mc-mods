@@ -800,13 +800,11 @@ public final class FarServer {
         try {
             try {
                 storage.forEachSaved((cubeKey, tag) -> {
+                    LevelChunkSection section = codec.read(cubeKey, tag).section();
+                    return tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey) ? null : section;
+                }, (cubeKey, section) -> {
                     if (closed) throw new java.util.concurrent.CancellationException();
-                    if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
                     counts[0]++;
-                    LevelChunkSection section;
-                    try { section = storage.read(cubeKey, raw -> codec.read(cubeKey, raw).section()); }
-                    catch (IOException quarantined) { return; }
-                    if (section == null) return;
                     FarBuilds.Summary summary = FarBuilds.summarize(section.getStates(),
                             CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
                     if (summary != null && builds.putIfAbsent(cubeKey, summary)) { counts[1]++; rebuilt.add(cubeKey); }
