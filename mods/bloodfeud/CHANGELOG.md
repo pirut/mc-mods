@@ -10,6 +10,11 @@
   (caves included) off the server thread. Upkeep, tribute to Kings, and settlement upgrades that cost stone, ore and a
   food surplus. Rare ore makes a Boss stronger.
 - **Splits**: a Brute bound to a player it hunts can walk out of an ambitious, bitter pack and found its own.
+- **Blood Feud speaks European Portuguese.** Each player sees it in their own game language (Portuguese for any
+  Portuguese, English otherwise), without the mod on the client: Brutes' lines and epithets, news, pack chronicles,
+  the Ledger (book and screen), `/bloodfeud` replies, relics, the map, stashes. Place names and pack titles follow
+  Portuguese grammar ("o Clã da Ravina Musgosa"). New setting `language` (`auto`, `en_us`, `pt_pt`). English reads
+  exactly as before. See TRANSLATING.md to add a language.
 - **Miners you can watch, and rob.** What a pack's ground gives in stone and ore has to be carried home. While you can
   see a pack's settlement, two or three of its grunts walk out with pickaxes to real stone or ore nearby, dig at it
   (the cracks, swings and sounds only: they never take or change a block) and carry it home. Kill a miner on its way

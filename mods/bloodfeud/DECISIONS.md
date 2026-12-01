@@ -655,6 +655,37 @@ da parte do mod 1,37 ms, AC-30 e AC-31 passam outra vez. Ir longe só foi precis
 (d) Rejeitado: subir o orçamento de colunas por tick. A causa era a vez, não o orçamento, e o custo da procura fica
 igual (0,08 ms por tick em média).
 
+## Tradução para português europeu (TRANSLATING.md)
+
+### D-43 O mod fala a língua de cada jogador
+
+(a) O utilizador joga em português e percebe mal o inglês do mod. O mod não tinha nenhum mecanismo de tradução: cerca
+de 570 textos estavam escritos em inglês no código, as notícias e crónicas eram gravadas já em inglês, e os nomes
+gerados ("Mossy Ravine") seguiam a gramática inglesa. Além disso, o mod funciona sem o cliente o ter instalado.
+(b) O utilizador escolheu: cada jogador vê o mod na língua do seu jogo (com a opção `language=auto|en_us|pt_pt` para
+fixar uma); "Pack" é **Clã** (Ninho para as aranhas, Sabá para as bruxas), "Brute" é **Bruto**, e os nomes de lugares
+e epítetos também são traduzidos. Por isso:
+- O texto é escrito **no servidor**, na língua de quem o lê, a partir de tabelas `chave=texto` (`bloodfeud/lang/`),
+  com o inglês como reserva. Uma gramática pequena junta preposições e artigos ("do Clã da Ravina Musgosa").
+- O motor guarda as notícias e as crónicas como **o que aconteceu** (`Msg`: uma chave e as palavras de então), não
+  como texto; as crónicas antigas, em inglês, mostram-se como estavam.
+- Os lugares e os epítetos continuam gravados em inglês e são postos na língua de quem lê: lugares a partir das duas
+  palavras (com género e número), epítetos pela posição no ficheiro de falas (as listas de epítetos portuguesas têm
+  exatamente as mesmas linhas, com masculino e feminino).
+- O que todos veem igual (nome por cima de um Bruto, barra de Chefe, nome de arma ou de baú) segue a língua da maioria
+  dos jogadores ligados. Os nomes de itens nas falas vão como nome traduzível do próprio jogo.
+(c) Os 341 testes passam sem mudar nenhum, incluindo a equivalência com o motor antigo, que compara o texto inglês das
+notícias: **o inglês ficou igual**. O `LangCoverageTest` garante que cada chave inglesa tem português e que cada nome
+montado pelo jogo tem chave nas duas línguas. Num servidor real com `language=pt_pt` (cenário `lang`, 12 clãs, 4
+noites), 137 linhas do que um jogador leria saíram em português sem nenhuma chave crua nem frase inglesa; os jars
+finais de Fabric e NeoForge têm as tabelas (`prod-check`). As 886 linhas de falas e epítetos foram traduzidas por três
+agentes em paralelo com o mesmo glossário; o código dos comandos, do livro e do ecrã do Livro por outros três.
+(d) Rejeitado: traduzir com os ficheiros de língua do Minecraft (`Component.translatable`), que só funcionam com o mod
+instalado no cliente; e traduzir o texto inglês por padrões depois de feito, que se partia a cada frase nova.
+Ficam em inglês: os registos, as palavras dos comandos (`/bloodfeud packs`), a ponte de testes, os nomes próprios
+inventados dos Brutos, a mensagem do próprio Minecraft "A player is required..." na consola, e o nome de um item
+roubado antes desta versão (gravado em inglês; as falas que o referem esperam por um novo roubo).
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |

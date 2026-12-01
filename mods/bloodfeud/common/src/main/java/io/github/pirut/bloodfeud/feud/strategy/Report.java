@@ -88,7 +88,6 @@ public final class Report {
     }
 
     public static String feeling(Tie t, long night, Lang lang) {
-        return lang.t("report.feeling", lang.t("state." + t.state(night)), String.format(java.util.Locale.ROOT, "%.1f", t.grudge),
-                String.format(java.util.Locale.ROOT, "%.1f", t.trust), String.format(java.util.Locale.ROOT, "%.1f", t.fear));
+        return lang.t("report.feeling", lang.t("state." + t.state(night)), lang.num(t.grudge), lang.num(t.trust), lang.num(t.fear));
     }
 }

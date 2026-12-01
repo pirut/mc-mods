@@ -402,4 +402,10 @@ public final class Lang {
     public String resource(io.github.pirut.bloodfeud.feud.strategy.Resource r) {
         return new Msg.Term("res." + r.key()).bare(this);
     }
+
+    /** A number with one decimal, the language's way: "0.9" in English, "0,9" in Portuguese. */
+    public String num(double v) {
+        String s = String.format(Locale.ROOT, "%.1f", v);
+        return portuguese() ? s.replace('.', ',') : s;
+    }
 }

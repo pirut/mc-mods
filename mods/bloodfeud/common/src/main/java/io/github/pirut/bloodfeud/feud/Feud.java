@@ -1266,7 +1266,7 @@ public final class Feud {
         if (r == null) return lang.t("dig.nothing");
         int i = r.ordinal();
         double want = tuning.want(i);
-        return p.stores[i] < want ? lang.t("dig.short", lang.resource(r), fmt(p.stores[i]), fmt(want))
+        return p.stores[i] < want ? lang.t("dig.short", lang.resource(r), lang.num(p.stores[i]), lang.num(want))
                 : lang.t("dig.most", lang.resource(r));
     }
 
