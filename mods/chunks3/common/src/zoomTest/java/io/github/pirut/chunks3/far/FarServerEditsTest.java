@@ -12,6 +12,7 @@ import io.github.pirut.chunks3.CubeStorage;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
 import io.github.pirut.chunks3.gen.FarFeatures;
+import io.github.pirut.chunks3.gen.ZoomWorldFixture;
 import java.nio.file.Path;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -88,11 +89,11 @@ class FarServerEditsTest {
     }
 
     @Test void levelZeroRemakeRequiresDimensionPermission(@TempDir Path world) {
-        for (boolean realZoom : new boolean[]{true, false}) {
-            var server = new FarServer(new Forest(""), new CubeStorage(world.resolve("cubes-" + realZoom)),
-                    new CubeCodec(biomes), biomes, realZoom);
+        for (ZoomWorldFixture fixture : ZoomWorldFixture.values()) {
+            var server = new FarServer(fixture.generator(biomes), new CubeStorage(world.resolve(fixture.name()).resolve("cubes")),
+                    new CubeCodec(biomes), biomes, fixture.standalone());
             try {
-                assertEquals(realZoom, server.remake(Far.key(0, 0, 0)));
+                assertEquals(fixture.standalone(), server.remake(Far.key(0, 0, 0)), fixture + " level-zero admission");
             } finally {
                 server.close();
             }
