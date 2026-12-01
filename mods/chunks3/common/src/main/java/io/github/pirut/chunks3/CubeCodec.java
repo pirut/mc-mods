@@ -119,11 +119,7 @@ public final class CubeCodec {
         return list;
     }
 
-    /**
-     * Any thread. Block entities stay as tags until the owner thread adopts the cube. Blocks and biomes
-     * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
-     * the cube (someone's build) survives instead of the whole cube being regenerated.
-     */
+    /** Reads a saved cube and verifies its header against its actual region key. */
     public Decoded read(long key, CompoundTag tag) { return read(key, tag, false); }
 
     Decoded read(long key, CompoundTag tag, boolean inspectPalette) {
@@ -136,6 +132,11 @@ public final class CubeCodec {
         return read(tag, inspectPalette);
     }
 
+    /**
+     * Any thread. Block entities stay as tags until the owner thread adopts the cube. Blocks and biomes
+     * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
+     * the cube (someone's build) survives instead of the whole cube being regenerated.
+     */
     public Decoded read(CompoundTag tag) { return read(tag, false); }
 
     private Decoded read(CompoundTag tag, boolean inspectPalette) {
