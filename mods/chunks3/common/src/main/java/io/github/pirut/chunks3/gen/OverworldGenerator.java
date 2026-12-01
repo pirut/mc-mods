@@ -271,4 +271,6 @@ public final class OverworldGenerator extends SurfaceGenerator {
         BlockState top = steep && y > 110 ? STONE : GRASS;
         return new Surface(b, top, top == STONE ? STONE : DIRT, 1, 0, 1, 300, 330, false);
     }
+
+    @Override public boolean zoomSnapshotsOffThread() { return true; }
 }

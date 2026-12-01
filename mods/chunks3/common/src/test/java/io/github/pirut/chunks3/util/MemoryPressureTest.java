@@ -4,6 +4,9 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -17,7 +20,11 @@ class MemoryPressureTest {
     void freshGame() { MemoryPressure.reset(); }
 
     private void look(double gb, int above, boolean wholeHeap, long seconds) {
-        MemoryPressure.looked((long) (gb * GB), 4 * GB, above, wholeHeap, seconds * SECOND, said::add);
+        look(gb, above, wholeHeap, false, seconds);
+    }
+
+    private void look(double gb, int above, boolean wholeHeap, boolean sustainedTight, long seconds) {
+        MemoryPressure.looked((long) (gb * GB), 4 * GB, above, wholeHeap, sustainedTight, seconds * SECOND, said::add);
     }
 
     @Test
@@ -63,5 +70,104 @@ class MemoryPressureTest {
         assertTrue(MemoryPressure.high());
         assertFalse(MemoryPressure.firstShortage(), "told once a game");
         assertEquals(1, said.size());
+    }
+
+    @Test
+    void aCollectionThatLeavesNoReserveCountsAsShort() {
+        assertFalse(MemoryPressure.liveSetShort(2 * GB, 4 * GB));
+        assertTrue(MemoryPressure.liveSetShort(4 * GB - (400L << 20), 4 * GB), "under the 512 MB reserve");
+        look(3.6, 0, false, true, 0);
+        assertTrue(MemoryPressure.high());
+        assertEquals(1, said.size());
+        assertTrue(said.get(0).contains("little heap free"));
+    }
+
+    @Test
+    void oneTightLookIsNotYetShortUntilACollectionOrTwoSeconds() {
+        MemoryPressure.TightSpan span = new MemoryPressure.TightSpan();
+        assertFalse(span.update(true, 3, 0));
+        assertFalse(span.update(true, 3, SECOND), "no collection yet, and not two seconds");
+        assertTrue(span.update(true, 4, 2 * SECOND), "a collection ran and the heap is still full");
+        MemoryPressure.TightSpan waited = new MemoryPressure.TightSpan();
+        assertFalse(waited.update(true, 1, 0));
+        assertTrue(waited.update(true, 1, MemoryPressure.TIGHT_WITHOUT_GC_NANOS));
+        assertFalse(new MemoryPressure.TightSpan().update(false, 9, 0));
+    }
+
+    @Test
+    void nearAFullHeapOnlyAFewHeavyPiecesRun() throws Exception {
+        assertFalse(MemoryPressure.tight(), "tests do not watch the real heap");
+        MemoryPressure.simulate(4 * GB - (1 << 20), 4 * GB);
+        assertTrue(MemoryPressure.tight());
+        AtomicInteger inside = new AtomicInteger();
+        int extra = 4;
+        CountDownLatch arrived = new CountDownLatch(MemoryPressure.HEAVY_WHEN_TIGHT + extra);
+        CountDownLatch started = new CountDownLatch(MemoryPressure.HEAVY_WHEN_TIGHT);
+        CountDownLatch release = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        try {
+            for (int i = 0; i < MemoryPressure.HEAVY_WHEN_TIGHT + extra; i++) threads.add(Thread.ofPlatform().start(() -> {
+                arrived.countDown();
+                MemoryPressure.enterHeavy();
+                try {
+                    inside.incrementAndGet();
+                    started.countDown();
+                    release.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } finally { MemoryPressure.exitHeavy(); }
+            }));
+            assertTrue(arrived.await(2, TimeUnit.SECONDS));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            Thread.sleep(300);
+            assertEquals(MemoryPressure.HEAVY_WHEN_TIGHT, inside.get());
+            MemoryPressure.simulate(GB, 4 * GB);
+            assertFalse(MemoryPressure.tight());
+            long deadline = System.nanoTime() + 2 * SECOND;
+            while (inside.get() < threads.size() && System.nanoTime() < deadline) Thread.sleep(20);
+            assertEquals(threads.size(), inside.get(), "work resumes once the heap has room");
+        } finally {
+            release.countDown();
+            MemoryPressure.simulate(GB, 4 * GB);
+            for (Thread thread : threads) thread.join(2_000);
+        }
+    }
+
+    @Test
+    void shrinkCallbacksExecuteOffCallerThreadAndCoalesceConcurrentTriggers() throws Exception {
+        Thread caller = Thread.currentThread();
+        java.util.concurrent.atomic.AtomicReference<Thread> shrinkThread = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicInteger runs = new AtomicInteger();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        MemoryPressure.Hook hook = MemoryPressure.keep(() -> {
+            shrinkThread.set(Thread.currentThread());
+            int run = runs.incrementAndGet();
+            if (run == 1) {
+                entered.countDown();
+                try { release.await(5, TimeUnit.SECONDS); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            }
+        });
+        try {
+            // Trigger via looked() (same entry point as GC notification listener).
+            look(3.6, 0, false, true, 0);
+            assertTrue(entered.await(5, TimeUnit.SECONDS), "shrink hook runs asynchronously");
+            assertNotNull(shrinkThread.get());
+            assertNotSame(caller, shrinkThread.get(), "cache shrink must not run on caller/GC notification thread");
+            assertTrue(shrinkThread.get().isDaemon(), "shrink thread must be a daemon");
+            assertEquals(MemoryPressure.SHRINK_THREAD_NAME, shrinkThread.get().getName());
+
+            // Fire many concurrent triggers while the first shrink is still running; they must coalesce
+            // into exactly one follow-up run (2 callbacks total: initial + 1 coalesced follow-up).
+            for (int i = 0; i < 25; i++) MemoryPressure.scheduleShrink();
+            release.countDown();
+            MemoryPressure.awaitShrink();
+            assertEquals(2, runs.get(), "concurrent triggers must coalesce to exactly one follow-up run");
+        } finally {
+            release.countDown();
+            // Keep hook reachable until the end of the test.
+            assertNotNull(hook);
+        }
     }
 }

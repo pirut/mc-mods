@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.pirut.chunks3.compat.create.mixin",
+  "plugin": "io.github.pirut.chunks3.compat.create.CreateHeightMixins",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "CreateHeightTargetsMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -4,6 +4,7 @@ run/
 run-server/
 run-bridge/
 run-floatcheck/
+run-playtest/
 runs/
 out/
 .idea/

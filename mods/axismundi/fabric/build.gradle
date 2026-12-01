@@ -1,0 +1,97 @@
+plugins {
+    id 'mcmods.fabric'
+}
+
+evaluationDependsOn(':chunks3:fabric')
+def chunks = project(':chunks3:fabric')
+
+loom {
+    mixin {
+        useLegacyMixinAp = true
+        defaultRefmapName = 'axismundi.refmap.json'
+    }
+}
+
+dependencies {
+    implementation project(path: ':chunks3:fabric', configuration: 'namedElements')
+    modCompileOnly("maven.modrinth:iris:${chunks.iris_fabric_version}") { transitive = false }
+    modCompileOnly("maven.modrinth:immersiveportals:vOmUATGw") { transitive = false }
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}
+
+// Integration tests share common/src/test and run in the NeoForge project where mixins and headless server boot apply.
+tasks.named('test', Test) { enabled = false }
+
+// Optional retail regression mod. Only the dedicated test jar contains this entry point.
+sourceSets {
+    retailTest {
+        java.srcDirs '../packtest/java', '../common/src/playtest/java'
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output + chunks.sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output + chunks.sourceSets.main.output
+    }
+}
+def testJar = tasks.register('retailTestJar', Jar) {
+    from sourceSets.retailTest.output
+    archiveClassifier = 'retail-test-dev'
+    destinationDirectory = layout.buildDirectory.dir('retail-test')
+}
+tasks.register('remapRetailTestJar', net.fabricmc.loom.task.RemapJarTask) {
+    inputFile.set(testJar.flatMap { it.archiveFile })
+    archiveClassifier = 'retail-test'
+    destinationDirectory = layout.buildDirectory.dir('retail-test')
+}
+loom {
+    runs {
+        playtestClient {
+            client()
+            source sourceSets.retailTest
+            runDir 'run-playtest'
+            vmArgs providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ')
+            programArgs '--width', '1280', '--height', '720'
+        }
+    }
+}
+
+// Loom groups each mod's resource and class directories on the development classpath.
+loom.mods {
+    axismundi { sourceSet sourceSets.main }
+    axisretailtest { sourceSet sourceSets.retailTest }
+}
+
+// Optional renderer mods run with their published jars and nested libraries, as installed by a launcher.
+// Intermediary production names also avoid applying Iris' production mixin selectors to Mojang names.
+loom.mixin.add(sourceSets.main, 'axismundi.refmap.json')
+loom.mixin.add(sourceSets.retailTest, 'axismundiplaytest.refmap.json')
+configurations { playtestMods { transitive = false } }
+dependencies {
+    playtestMods "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    if (providers.gradleProperty('playtestImmersive').isPresent()) {
+        playtestMods 'maven.modrinth:immersiveportals:vOmUATGw'
+    }
+    if (providers.gradleProperty('playtestShaders').isPresent()) {
+        playtestMods "maven.modrinth:iris:${chunks.iris_fabric_version}"
+        playtestMods 'maven.modrinth:sodium:SMxNOGZ6'
+    }
+}
+
+def productionClient = net.fabricmc.loom.task.prod.ClientProductionRunTask
+tasks.register('runGraphicsClient', productionClient) {
+    runDir = layout.projectDirectory.dir('run-playtest')
+    jvmArgs.addAll(providers.gradleProperty('playtestJvmArgs').orElse('-Xmx6G').get().split(' ').toList())
+}
+tasks.register('runPortalClient', productionClient) {
+    runDir = layout.projectDirectory.dir('run-portals')
+    jvmArgs.addAll('-Xmx6G', '-Daxismundi.retailTest=true')
+    if (project.hasProperty('revisitWorld')) {
+        jvmArgs.add('-Daxismundi.retailRevisit=true')
+    }
+}
+tasks.withType(net.fabricmc.loom.task.prod.ClientProductionRunTask).configureEach {
+    if (name in ['runGraphicsClient', 'runPortalClient']) {
+        mods.from(tasks.named('remapRetailTestJar'), configurations.playtestMods, chunks.tasks.named('remapJar'))
+        useXVFB = false // The supervisor wraps the Gradle invocation.
+        boolean softwareShaders = System.getenv('AXIS_PLAYTEST_VARIANT') == 'shader'
+        programArgs.addAll('--version', '1.21.1', '--accessToken', '0', '--username', 'Playtest',
+                '--uuid', 'd81a793311bb4d2fb3e7a8cef663bc68', '--width', softwareShaders ? '854' : '1280', '--height', softwareShaders ? '480' : '720')
+    }
+}

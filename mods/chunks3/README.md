@@ -85,14 +85,19 @@ The rest of the API:
 ## Compatibility
 
 Sodium and Iris, with shader packs that support Voxy-style far terrain (Photon is the one it is tested with, but
-any Voxy-compatible pack should work). Lithium: Chunks3 turns off the Lithium features that read chunk sections
-directly. FerriteCore. Many content mods: Create, Mekanism, AE2, Waystones, Xaero's maps, JourneyMap, Chunky,
-Cobblemon, Twilight Forest, the Aether, Sable, CC: Tweaked, WorldEdit (NeoForge), and Axiom (Fabric). Distant
+any Voxy-compatible pack should work), and packs with Distant Horizons support or neither, drawn through the pack's
+own programs. Lithium: Chunks3 turns off the Lithium features that read chunk sections directly. FerriteCore. Many
+content mods: Create (machines, contraptions and schematics at any height, Flywheel's moving parts), Mekanism, AE2,
+Waystones, Xaero's maps, JourneyMap, vanilla filled maps, Chunky, Cobblemon, Twilight Forest, the Aether, Sable
+(ships far from the origin), CC: Tweaked, WorldEdit (NeoForge), Axiom (Fabric, and NeoForge through Sinytra
+Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes and
+Immersive Vehicles; ores and trees other mods add to biomes, and biome mods' blocks. `/forceload`, portal tickets and
+chunk-loader mods keep their cubes loaded (`chunkLoaderCubeLimit` in `config/chunks3-server.properties`). Distant
 Horizons is paused in cubic dimensions, since Chunks3 draws its own distant terrain. On Fabric the mod-compat
 mixins are skipped for now, as in Earth Platform.
 
-Developer flags are `-Dchunks3.*` system properties (for example `-Dchunks3.far.fade=false`); they are the
-`earthplatform.*` flags in Earth Platform's `docs/FLAGS.md`, renamed. The local performance log is
+Developer flags are `-Dchunks3.*` system properties (for example `-Dchunks3.far.fade=false`), listed in
+[`FLAGS.md`](FLAGS.md): Earth Platform's engine flags, renamed from `earthplatform.*`. The local performance log is
 `chunks3/perf/latest.jsonl` in the game folder.
 
 ## Building
@@ -110,11 +115,19 @@ NeoForge project as NeoForge unit tests, so the mixins they check are applied.
 
 ## Following Earth Platform
 
-Until Earth Platform depends on this library, its engine keeps changing in Earth's tree.
+Chunks3 is the home of the cubic engine. Any change to the cubic engine that Earth Platform needs (cube storage,
+generation pipeline, far terrain/LOD renderer, lighting, networking, engine mixins, engine flags and settings) is
+made in Chunks3 first, in a Chunks3 PR. Earth Platform then takes the same change in its own copy of the engine
+(until it depends on Chunks3), and its PR links the Chunks3 PR. Earth Platform must never have an engine feature
+that Chunks3 lacks. Earth-only work (Earth data and terrain look, jet stream, Earth travel, Earth's own compat)
+stays in Earth.
+
+If an engine change somehow lands in Earth first, port it to Chunks3 in the same session — the port tool is only
+the catch-up path.
 `tools/port_from_earth.py` turns the engine part of an Earth commit range into a patch here (renamed, Earth-only
 files left out) and applies it; hunks that no longer fit are left in `.rej` files. 0.1.0-alpha.1 was made from
-Earth Platform build 69 (`59fdd45`); the engine now follows Earth up to build 74 (`4e639cc5`), so the next port
-starts there. [`MIGRATING-EARTH.md`](MIGRATING-EARTH.md) lists what Earth needs to do to
+Earth Platform build 69 (`59fdd45`); the engine now follows Earth up to build 87 (`9960621f`, which also has build
+88's Create fixes), so the next port starts there. [`MIGRATING-EARTH.md`](MIGRATING-EARTH.md) lists what Earth needs to do to
 switch over.
 
 ## License

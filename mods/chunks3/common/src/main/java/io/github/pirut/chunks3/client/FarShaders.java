@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3.client;
 
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.annotation.Nullable;
@@ -23,11 +24,11 @@ final class FarShaders {
      * For a pack with Distant Horizons programs and no Voxy code, see {@link PackPatch#dh}.
      */
     record PackPatch(String fragment, @Nullable String taaOffset, int faceDepthLocation, java.util.List<String> uniforms,
-            java.util.Map<String, String> samplers, @Nullable String vertex, int outputs) {
-        PackPatch(String fragment, @Nullable String taaOffset) { this(fragment, taaOffset, java.util.List.of(), java.util.Map.of()); }
+            java.util.Map<String, String> samplers, @Nullable String vertex, int outputs, boolean terrain, List<Integer> opaqueDrawBuffers) {
+        PackPatch(String fragment, @Nullable String taaOffset) { this(fragment, taaOffset, List.of(), java.util.Map.of(), List.of()); }
 
-        PackPatch(String fragment, @Nullable String taaOffset, java.util.List<String> uniforms, java.util.Map<String, String> samplers) {
-            this(fragment, taaOffset, FarShaders.faceDepthLocation(fragment), uniforms, samplers, null, 0);
+        PackPatch(String fragment, @Nullable String taaOffset, java.util.List<String> uniforms, java.util.Map<String, String> samplers, List<Integer> opaqueDrawBuffers) {
+            this(fragment, taaOffset, FarShaders.faceDepthLocation(fragment), uniforms, samplers, null, 0, false, opaqueDrawBuffers);
         }
 
         /**
@@ -35,13 +36,41 @@ final class FarShaders {
          * {@code vertex} is its vertex shader and {@code fragment} its fragment shader, both as Iris
          * patched them, and {@code outputs} how many of the pack's targets the fragment shader writes.
          */
-        boolean dh() { return vertex != null; }
+        boolean dh() { return vertex != null && !terrain; }
+
+        /**
+         * Whether far terrain draws into its own depth buffer ({@link FarLod}): true for Voxy and
+         * Distant Horizons patches, false for a pack's own solid terrain program ({@link #terrain}),
+         * which draws into the game's depth and already-bound terrain G-buffer.
+         */
+        boolean ownDepth() { return !terrain; }
     }
 
     private static final Pattern UNIFORM_LIST = Pattern.compile("\"uniforms\"\\s*:\\s*\\[([^\\]]*)\\]");
     private static final Pattern SAMPLER_LIST = Pattern.compile("\"samplers\"\\s*:\\s*(\\[[^\\]]*\\]|\\{[^}]*\\})");
     private static final Pattern QUOTED = Pattern.compile("\"([A-Za-z_][A-Za-z0-9_]*)\"");
     private static final Pattern SAMPLER_ENTRY = Pattern.compile("\"([A-Za-z_][A-Za-z0-9_]*)\"\\s*:\\s*(?:\"([A-Za-z_][A-Za-z0-9_]*)\"|null)");
+
+    private static final Pattern OPAQUE_DRAW_BUFFERS = Pattern.compile("\"opaqueDrawBuffers\"\\s*:\\s*\\[([^\\]]*)\\]");
+    private static final Pattern DRAW_BUFFER_LIST = Pattern.compile("\\s*\\d+(?:\\s*,\\s*\\d+)*\\s*");
+
+    /** Maps successive Voxy fragment outputs to the pack's colortex indices. */
+    static List<Integer> voxyDrawBuffers(@Nullable String settings) {
+        if (settings == null) return List.of();
+        Matcher list = OPAQUE_DRAW_BUFFERS.matcher(COMMENTS.matcher(settings).replaceAll(" "));
+        if (!list.find() || !DRAW_BUFFER_LIST.matcher(list.group(1)).matches()) return List.of();
+        List<Integer> buffers = new java.util.ArrayList<>();
+        for (String entry : list.group(1).split(",")) {
+            try {
+                int target = Integer.parseInt(entry.trim());
+                if (buffers.contains(target)) return List.of();
+                buffers.add(target);
+            } catch (NumberFormatException invalid) {
+                return List.of();
+            }
+        }
+        return List.copyOf(buffers);
+    }
 
     /** The uniform names a Voxy {@code voxy.json} lists, in order; empty when it lists none. */
     static java.util.List<String> voxyUniforms(@Nullable String settings) {
@@ -200,7 +229,7 @@ final class FarShaders {
     static final String GROUND = "#define EARTH_GROUND\n";
 
     /** Blocks of height over which the haze thins to about a third (1/e): roughly how deep the hazy lower air is. */
-    private static final float HAZE_HEIGHT = 1000.0F;
+    static final float HAZE_HEIGHT = 1000.0F;
 
     /**
      * Defined when far textures keep one block's size at every level, with
@@ -246,8 +275,11 @@ final class FarShaders {
             uniform ivec3 earth_CameraBlock;
             uniform vec3 earth_CameraFraction;
             uniform int earth_FogShape;
+            // The heights shown, from the camera (see VerticalView): hidden below x, shown from y to z, hidden above w.
+            uniform vec4 earth_VerticalView;
 
             out vec2 earth_tile;
+            out float earth_worldY;
             out float earth_distance;
             out float earth_edge;
             flat out uint earth_face;
@@ -363,6 +395,11 @@ final class FarShaders {
                     else local.zy += grow;
                 }
                 vec3 position = origin + local;
+                // Heights the vertical view hides are cut away by clip planes, under a pack too; pass uncurved height
+                // relative to the camera so the fragment shader evaluates the smooth fade and dither per fragment.
+                gl_ClipDistance[0] = position.y - earth_VerticalView.x;
+                gl_ClipDistance[1] = earth_VerticalView.w - position.y;
+                earth_worldY = position.y;
             #ifdef EARTH_CURVATURE
                 // Past the flat ground round the camera, the drop grows with the square of the distance (see EarthView).
                 float curveRadius = max(0.0, length(position.xz) - earth_Flat);
@@ -552,6 +589,26 @@ final class FarShaders {
                 return vec2(float(earth_light >> 4), float(earth_light & 15u));
             }
 
+            #ifndef EARTH_VERTICAL_VIEW
+            #define EARTH_VERTICAL_VIEW
+            uniform vec4 earth_VerticalView;
+            in float earth_worldY;
+
+            // Evaluates the active vertical view per fragment: returns 1.0 with no work inside the fully shown
+            // window, discards outside the cutoff, and smoothly dissolves coverage via IGN dither across the fade band.
+            float earth_verticalFade() {
+                float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
+                float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
+                float seen = min(below, above);
+                if (seen >= 1.0) return 1.0;
+                if (seen <= 0.0) discard;
+                float fade = seen * seen * (3.0 - 2.0 * seen);
+                float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                if (dither >= fade) discard;
+                return fade;
+            }
+            #endif
+
             #ifdef EARTH_FADE
             in vec2 earth_band;
             flat in float earth_arrived;
@@ -631,6 +688,58 @@ final class FarShaders {
             }
             """;
 
+    /**
+     * Under {@link #PRECISE_DEPTH}: drops a far fragment unless it wins its pixel against the game's blocks by the
+     * test the merge makes with it (see {@link FarLodShaders#FAR_AS_GAME}), so a fragment keeps its colour only where
+     * the merged depth is then its own, never over a block whose depth the merge keeps. The game's blocks' depth is
+     * the copy {@link FarBlockDepth} made, and the game's own depth test is not there to do it.
+     */
+    static final String BEHIND_BLOCKS = FarLodShaders.FAR_AS_GAME + """
+            uniform sampler2D earth_Blocks;
+
+            void earth_behindBlocks() {
+                float blocks = texelFetch(earth_Blocks, ivec2(gl_FragCoord.xy), 0).r;
+                if (!earth_farWins(gl_FragCoord.z, gl_FragCoord.xy, vec2(textureSize(earth_Blocks, 0)), blocks)) discard;
+            }
+            """;
+
+    /**
+     * Under {@code -Dchunks3.zoom.cubes=true}, in far terrain's own depth only: the tiles of a zoom patch drawing real
+     * cubes in their place (see {@link ZoomPatch}) hide far terrain inside them, between each tile's lowest and highest
+     * cube. A face goes with the voxel behind it, half a block back from its normal, so a far wall standing outside a
+     * tile and facing into it stays. With no tiles it drops nothing.
+     */
+    static final String PATCH_MASK = "#define EARTH_PATCH_MASK\n";
+
+    /** The most tiles the mask holds (see {@link ZoomMask}). */
+    static final int PATCH_TILES = 64;
+
+    static final String PATCH_MASK_CODE = """
+            uniform int earth_PatchCount;
+            uniform vec4 earth_PatchBounds;
+            uniform vec4 earth_PatchTiles[""" + PATCH_TILES + """
+            ];
+
+            vec3 earth_patchBehind() {
+                if (earth_face == 0u) return vec3(0.0, 0.5, 0.0);
+                if (earth_face == 2u) return vec3(0.0, 0.0, 0.5);
+                if (earth_face == 3u) return vec3(0.0, 0.0, -0.5);
+                if (earth_face == 4u) return vec3(0.5, 0.0, 0.0);
+                if (earth_face == 5u) return vec3(-0.5, 0.0, 0.0);
+                return vec3(0.0, -0.5, 0.0);
+            }
+
+            void earth_patchMask() {
+                if (earth_PatchCount <= 0) return;
+                vec3 p = earth_position + earth_patchBehind();
+                if (p.x < earth_PatchBounds.x || p.z < earth_PatchBounds.y || p.x > earth_PatchBounds.z || p.z > earth_PatchBounds.w) return;
+                for (int i = 0; i < earth_PatchCount; i++) {
+                    vec4 tile = earth_PatchTiles[i];
+                    if (p.x >= tile.x && p.x <= tile.x + 16.0 && p.z >= tile.y && p.z <= tile.y + 16.0 && p.y >= tile.z && p.y <= tile.w) discard;
+                }
+            }
+            """;
+
     /** Vanilla look: lightmap, side shading and linear fog, as rendertype_solid does; with the high-altitude haze when it is on. */
     static final String FRAGMENT = ATMOSPHERE + SAMPLE + SHADE + """
             uniform sampler2D earth_Lightmap;
@@ -639,24 +748,17 @@ final class FarShaders {
             uniform float earth_FogEnd;
             uniform vec4 earth_FogColor;
             in float earth_edge;
-            #if defined(EARTH_ATMOSPHERE) || defined(EARTH_PRECISE_DEPTH)
+            #if defined(EARTH_ATMOSPHERE) || defined(EARTH_PATCH_MASK)
             in vec3 earth_position;
+            #endif
+            #ifdef EARTH_PATCH_MASK
+            """ + PATCH_MASK_CODE + """
             #endif
 
             out vec4 earth_fragColor;
 
             #ifdef EARTH_PRECISE_DEPTH
-            uniform mat4 earth_ModelView;
-            uniform mat4 earth_GameProjection;
-            // The game's depth as its own blocks left it, before any far terrain (see FarBlockDepth).
-            uniform sampler2D earth_Blocks;
-
-            // Drops the fragment behind one of the game's blocks, in the game's projection, as its depth test would.
-            void earth_behindBlocks() {
-                vec4 clip = earth_GameProjection * earth_ModelView * vec4(earth_position, 1.0);
-                float blocks = texelFetch(earth_Blocks, ivec2(gl_FragCoord.xy), 0).r;
-                if (blocks < 1.0 && clip.z / clip.w * 0.5 + 0.5 > blocks + 1e-7) discard;
-            }
+            """ + BEHIND_BLOCKS + """
             #endif
 
             void main() {
@@ -668,6 +770,9 @@ final class FarShaders {
             #endif
             #ifdef EARTH_PRECISE_DEPTH
                 earth_behindBlocks();
+            #endif
+            #ifdef EARTH_PATCH_MASK
+                earth_patchMask();
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
@@ -681,6 +786,8 @@ final class FarShaders {
                 // From high up, the air between the camera and the ground far below hazes it.
                 fog = max(fog, earth_Atmosphere * (1.0 - exp(-length(earth_position) / 18000.0)) * 0.65);
             #endif
+                float viewFade = earth_verticalFade();
+                if (viewFade < 1.0) fog = max(fog, 1.0 - viewFade);
                 if (fog > 0.0) colour.rgb = mix(colour.rgb, earth_FogColor.rgb, fog * earth_FogColor.a);
                 earth_fragColor = vec4(colour.rgb, 1.0);
             }
@@ -812,6 +919,7 @@ final class FarShaders {
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
+                earth_verticalFade();
                 vec2 levels = earth_levels();
                 vec3 tint = earth_tint;
             #ifdef EARTH_OWN_DEPTH
@@ -841,6 +949,7 @@ final class FarShaders {
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
+                earth_verticalFade();
                 colour.rgb *= earth_tint * earth_shade();
                 colour *= texture(earth_Lightmap, clamp(earth_levels() / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
                 earth_fragColor = vec4(colour.rgb, 1.0);
@@ -866,6 +975,14 @@ final class FarShaders {
     /** The same for a fade (see {@link #fade}). */
     static String packFragment(String version, String patch, boolean ownDepth, int fade) { return packFragment(version, patch, ownDepth, fade, false); }
 
+    private static final Pattern LEGACY_TEXTURE = Pattern.compile("\\btexture2D(?=\\s*\\()");
+    private static final Pattern PACK_TEXTURE_2D = Pattern.compile(
+            "(?m)^\\h*#\\h*define\\h+texture2D\\b|\\btexture2D\\s*\\([^()]*\\)\\s*\\{");
+    private static final Pattern LIGHTMAP_SAMPLE = Pattern.compile(
+            "\\b(?:texture(?:2D)?(?:Proj)?(?:Lod|Grad|Gather)?(?:Offset|Offsets)?|textureSize|texelFetch(?:Offset)?)\\s*\\(\\s*lightmap\\s*,");
+    private static final Pattern PACK_LIGHTMAP = Pattern.compile(
+            "(?m)^\\h*#\\h*define\\h+lightmap\\b|\\b(?:[biud]?vec[234]|[iu]?sampler\\w*|float|double|int|uint|bool)\\s+lightmap\\b");
+
     /** The same, drawing only where the game drew none of its blocks with {@code ground} (see {@link #GROUND}). */
     static String packFragment(String version, String patch, boolean ownDepth, int fade, boolean ground) {
         StringBuilder extensions = new StringBuilder(), body = new StringBuilder();
@@ -875,7 +992,16 @@ final class FarShaders {
             else if (!trimmed.startsWith("#version")) body.append(line).append('\n');
         }
         String patched = FACE_NORMAL.matcher(body).replaceFirst("$1\n    $2 = earth_packNormal($2);");
-        return version + extensions + (ownDepth ? "#define EARTH_OWN_DEPTH\n" : "") + (ground ? GROUND : "") + fade(fade) + VOXY_PARAMETERS + patched
+        String code = COMMENTS.matcher(patched).replaceAll(" ");
+        if (version.contains(" core") && !PACK_TEXTURE_2D.matcher(code).find()) {
+            patched = LEGACY_TEXTURE.matcher(patched).replaceAll("texture");
+        }
+        // Some packs use the block lightmap without listing it in voxy.json. FarGpu supplies it
+        // on its own lightmap unit. A sampler already declared by the pack keeps its Iris binding.
+        String lightmap = LIGHTMAP_SAMPLE.matcher(code).find() && !PACK_LIGHTMAP.matcher(code).find() && !declares(code, "lightmap")
+                ? "uniform sampler2D earth_Lightmap;\n#define lightmap earth_Lightmap\n" : "";
+        return version + extensions + (ownDepth ? "#define EARTH_OWN_DEPTH\n" : "") + (ground ? GROUND : "") + fade(fade)
+                + VOXY_PARAMETERS + lightmap + patched + (lightmap.isEmpty() ? "" : "#undef lightmap\n")
                 + (ownDepth ? faceDepthAt(PACK_MAIN, faceDepthLocation(patch)) : PACK_MAIN);
     }
 
@@ -910,7 +1036,7 @@ final class FarShaders {
                 + " dhMaterialId = earth_dhMaterial; _vert_tex_light_coord = earth_dhLight; _vert_color = earth_dhColour; " + vertex.substring(end);
         String vertexCode = MAIN.matcher(unpacked).replaceFirst("void earth_dhMain()");
         String fragmentCode = MAIN.matcher(fragment).replaceFirst("void earth_dhMain()");
-        return new PackPatch(fragmentCode, null, faceDepthLocation(fragmentCode), java.util.List.of(), java.util.Map.of(), vertexCode, outputs);
+        return new PackPatch(fragmentCode, null, faceDepthLocation(fragmentCode), java.util.List.of(), java.util.Map.of(), vertexCode, outputs, false, List.of());
     }
 
     /** The index of the brace closing the one at {@code open}, or -1. */
@@ -1009,6 +1135,7 @@ final class FarShaders {
             #ifdef EARTH_FADE
                 earth_fade();
             #endif
+                earth_verticalFade();
             #ifdef EARTH_GROUND
                 earth_ground();
             #endif
@@ -1046,6 +1173,252 @@ final class FarShaders {
                 """ + main.replaceFirst("\\{", "{\n    if (length(earth_position.xz) >= earth_NearReach) discard;");
     }
 
+    // Solid terrain packs (see FarTerrainPack) ------------------------------------------------------
+
+    /** A global-scope vertex shader input declaration: its GLSL type, and its comma-separated variable names. */
+    private static final Pattern VERTEX_IN = Pattern.compile(
+            "^\\s*(?:layout\\s*\\([^)]*\\)\\s*)?"
+            + "(?:(?:flat|smooth|noperspective|centroid|sample|invariant|precise|highp|mediump|lowp)\\s+)*"
+            + "in\\s+"
+            + "(?:(?:highp|mediump|lowp)\\s+)?"
+            + "([A-Za-z_][A-Za-z0-9_]*)\\s+"
+            + "([A-Za-z_][A-Za-z0-9_]*(?:\\s*,\\s*[A-Za-z_][A-Za-z0-9_]*)*)\\s*;$",
+            Pattern.DOTALL);
+
+    /**
+     * Far terrain's pack code from a pack's own solid terrain program, for a pack with neither Voxy
+     * nor Distant Horizons support: its vertex and fragment shaders as Iris's vanilla patcher leaves
+     * them, with the vertex shader's global {@code in} attributes turned into plain globals fed by
+     * far terrain's unpacked face ({@link #TERRAIN_VERTEX}), and both {@code main}s renamed so far
+     * terrain's own code runs first. All fragment outputs ({@code DRAWBUFFERS} / {@code RENDERTARGETS})
+     * stay intact so the pack's deferred and composite passes read complete G-buffers. Null when the
+     * vertex shader does not look like an Iris-patched vanilla terrain shader.
+     */
+    @Nullable static PackPatch terrainPatch(@Nullable String vertex, @Nullable String fragment, int outputs) {
+        if (vertex == null || fragment == null || outputs <= 0 || !MAIN.matcher(vertex).find() || !MAIN.matcher(fragment).find()) return null;
+        java.util.Map<String, String> inputs = new java.util.LinkedHashMap<>();
+        String rewritten = rewriteVertexInputs(vertex, inputs);
+        if (!inputs.containsKey("iris_Position")) return null;
+        StringBuilder assign = new StringBuilder("\nvoid earth_terrainAssign() {\n");
+        for (java.util.Map.Entry<String, String> entry : inputs.entrySet()) {
+            assign.append("    ").append(entry.getKey()).append(" = ").append(terrainInputValue(entry.getKey(), entry.getValue())).append(";\n");
+        }
+        assign.append("}\n");
+        String vertexCode = MAIN.matcher(rewritten).replaceFirst("void earth_terrainMain()") + assign;
+        String fragmentCode = MAIN.matcher(fragment).replaceFirst("void earth_terrainMain()");
+        return new PackPatch(fragmentCode, null, 0, java.util.List.of(), java.util.Map.of(), vertexCode, outputs, true, List.of());
+    }
+
+    /**
+     * Converts global-scope vertex {@code in} declarations into plain global variables and records
+     * each variable's declared GLSL type in {@code inputs}. Comments, preprocessor directives,
+     * function parameter lists, and braced blocks are skipped so only top-level vertex attributes change.
+     */
+    private static String rewriteVertexInputs(String source, java.util.Map<String, String> inputs) {
+        StringBuilder out = new StringBuilder(source.length());
+        int length = source.length(), copied = 0, brace = 0, paren = 0, stmtStart = -1;
+        boolean lineStart = true;
+        for (int i = 0; i < length; i++) {
+            char c = source.charAt(i);
+            if (c == '/' && i + 1 < length) {
+                char next = source.charAt(i + 1);
+                if (next == '/') {
+                    int end = source.indexOf('\n', i + 2);
+                    i = end < 0 ? length - 1 : end;
+                    lineStart = true;
+                    continue;
+                }
+                if (next == '*') {
+                    int end = source.indexOf("*/", i + 2);
+                    i = end < 0 ? length - 1 : end + 1;
+                    continue;
+                }
+            }
+            if (lineStart && c == '#' && brace == 0 && paren == 0 && stmtStart < 0) {
+                while (i < length) {
+                    if (source.charAt(i) == '\n' && (i == 0 || source.charAt(i - 1) != '\\')) break;
+                    i++;
+                }
+                lineStart = true;
+                continue;
+            }
+            if (c == '\n') { lineStart = true; continue; }
+            if (c == ' ' || c == '\t' || c == '\r') continue;
+            lineStart = false;
+            if (c == '{') {
+                if (brace == 0) stmtStart = -1;
+                brace++;
+            } else if (c == '}') {
+                if (brace > 0) brace--;
+                if (brace == 0) stmtStart = -1;
+            } else if (c == '(') {
+                if (brace == 0 && paren == 0 && stmtStart < 0) stmtStart = i;
+                paren++;
+            } else if (c == ')') {
+                if (paren > 0) paren--;
+            } else if (c == ';' && brace == 0 && paren == 0) {
+                if (stmtStart >= 0) {
+                    String stmt = source.substring(stmtStart, i + 1);
+                    Matcher matched = VERTEX_IN.matcher(COMMENTS.matcher(stmt).replaceAll(" "));
+                    if (matched.matches()) {
+                        String type = matched.group(1), names = matched.group(2);
+                        out.append(source, copied, stmtStart).append(type).append(' ').append(names).append(';');
+                        copied = i + 1;
+                        for (String name : names.split(",")) inputs.put(name.trim(), type);
+                    }
+                    stmtStart = -1;
+                }
+            } else if (brace == 0 && paren == 0 && stmtStart < 0) {
+                stmtStart = i;
+            }
+        }
+        out.append(source, copied, length);
+        return out.toString();
+    }
+
+    /** The GLSL expression feeding one vertex attribute of a pack's solid terrain vertex shader. */
+    private static String terrainInputValue(String name, String type) {
+        return switch (name) {
+            case "iris_Position" -> type.equals("vec4") ? "vec4(earth_terrainPosition, 1.0)" : "earth_terrainPosition";
+            case "iris_Normal" -> type.equals("vec4") ? "vec4(earth_terrainNormal, 0.0)" : "earth_terrainNormal";
+            case "iris_Color" -> type.equals("vec3") ? "earth_terrainColour.rgb" : "earth_terrainColour";
+            case "iris_UV0", "mc_midTexCoord" -> switch (type) {
+                case "vec4" -> "vec4(earth_terrainUv, 0.0, 1.0)";
+                case "vec3" -> "vec3(earth_terrainUv, 0.0)";
+                default -> "earth_terrainUv";
+            };
+            case "iris_UV2" -> type.equals("vec2") ? "vec2(earth_terrainLight)" : "earth_terrainLight";
+            case "iris_UV1" -> type.equals("vec2") ? "vec2(0.0, 10.0)" : "ivec2(0, 10)";
+            case "at_tangent" -> type.equals("vec3") ? "earth_terrainTangent.xyz" : "earth_terrainTangent";
+            case "mc_Entity" -> switch (type) {
+                case "vec4" -> "vec4(-1.0, 0.0, 0.0, 0.0)";
+                case "vec3" -> "vec3(-1.0, 0.0, 0.0)";
+                case "vec2" -> "vec2(-1.0, 0.0)";
+                case "float" -> "-1.0";
+                case "ivec4" -> "ivec4(-1, 0, 0, 0)";
+                case "ivec3" -> "ivec3(-1, 0, 0)";
+                case "ivec2" -> "ivec2(-1, 0)";
+                case "int" -> "-1";
+                default -> type + "(0)";
+            };
+            case "iris_Entity" -> type.equals("ivec3") ? "ivec3(-1, -1, -1)" : type + "(0)";
+            default -> type + "(0)";
+        };
+    }
+
+    /**
+     * What a far face is to a pack's solid terrain vertex shader, worked out by far terrain's own
+     * vertex shader and handed to the pack's in place of chunk vertex attributes: camera-relative
+     * position, slope-blended world normal, average/smooth tinted colour, sprite centre UV,
+     * Minecraft lightmap coordinates (0..240), and a unit tangent orthogonal to the normal.
+     */
+    private static final String TERRAIN_VERTEX = """
+            uniform usamplerBuffer earth_Looks;
+            vec3 earth_terrainPosition;
+            vec3 earth_terrainNormal;
+            vec4 earth_terrainColour;
+            vec2 earth_terrainUv;
+            ivec2 earth_terrainLight;
+            vec4 earth_terrainTangent;
+            const vec3 earth_terrainNormals[6] = vec3[](vec3(0, -1, 0), vec3(0, 1, 0), vec3(0, 0, -1), vec3(0, 0, 1), vec3(-1, 0, 0), vec3(1, 0, 0));
+
+            const float earth_GrowPixels = 0.46;
+
+            void earth_terrainInit() {
+                uvec4 spriteBits = texelFetch(earth_Looks, int(earth_look) * 2);
+                uvec4 look = texelFetch(earth_Looks, int(earth_look) * 2 + 1);
+                vec4 sprite = uintBitsToFloat(spriteBits);
+                vec3 face = earth_terrainNormals[min(earth_face, 5u)];
+                earth_terrainPosition = earth_position;
+                earth_terrainUv = (sprite.xy + sprite.zw) * 0.5;
+                earth_terrainLight = ivec2(int(earth_light >> 4) * 16, int(earth_light & 15u) * 16);
+                if (earth_smooth > 0.5) {
+                    earth_terrainColour = vec4(earth_vcolour, 1.0);
+                    earth_terrainNormal = dot(earth_vnormal, earth_vnormal) > 1e-12 ? normalize(earth_vnormal) : face;
+                } else {
+                    earth_terrainColour = vec4(earth_rgb(look.x) * earth_rgb(look.y), 1.0);
+                    earth_terrainNormal = face;
+                    if (earth_normal != 0u) {
+                        float voxel = earth_reach / 16.0;
+                        float pixels = max(voxel, 2.0) * earth_GrowPixels / max(earth_Grow * length(earth_anchor), 1e-6);
+                        pixels *= abs(dot(normalize(earth_anchor), face));
+                        float share = 0.85 * (1.0 - smoothstep(2.0, 10.0, pixels));
+                        vec3 mixed = mix(face, earth_decodeNormal(earth_normal), share);
+                        earth_terrainNormal = dot(mixed, mixed) > 1e-12 ? normalize(mixed) : face;
+                    }
+                }
+                vec3 up = abs(earth_terrainNormal.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
+                earth_terrainTangent = vec4(normalize(cross(up, earth_terrainNormal)), 1.0);
+            }
+            """;
+
+    /** The vertex shader for a pack's solid terrain program: far terrain unpacks the face, then the pack's own vertex shader runs. */
+    static String terrainVertex(String header, PackPatch patch) {
+        String[] pack = split(patch.vertex());
+        String own = MAIN.matcher(PACK_VERTEX).replaceFirst("void earth_main()").replace("CORNERS", "earth_Corners").replace("TRIANGLES", "earth_Triangles");
+        return dhHeader(header, patch.vertex()) + pack[0] + own + TERRAIN_VERTEX + pack[1]
+                + "\nvoid main() {\n    earth_main();\n    earth_terrainInit();\n    earth_terrainAssign();\n    earth_terrainMain();\n}\n";
+    }
+
+    /** Far terrain's fade, vertical-view fade/clip, and stand-in ground discard ahead of a pack's solid terrain fragment shader. */
+    private static final String TERRAIN_BEFORE = """
+            #ifdef EARTH_GROUND
+            uniform sampler2D earth_Blocks;
+            void earth_ground() {
+                if (texelFetch(earth_Blocks, ivec2(gl_FragCoord.xy), 0).r < 1.0) discard;
+            }
+            #endif
+            #ifdef EARTH_FADE
+            in vec2 earth_band;
+            flat in float earth_arrived;
+            flat in float earth_merging;
+            uniform float earth_FadeHole;
+            uniform float earth_DitherFrame;
+            void earth_fade() {
+                float coarse = smoothstep(earth_FadeHole - 0.5, earth_FadeHole + 0.5, max(abs(earth_band.x), abs(earth_band.y)));
+                coarse = earth_merging > 0.5 ? 1.0 - earth_arrived : max(coarse, 1.0 - earth_arrived);
+                vec2 pixel = gl_FragCoord.xy + 5.588238 * earth_DitherFrame;
+                float dither = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+                if (EARTH_FADE == 1 ? dither < coarse : dither >= coarse) discard;
+            }
+            #endif
+            #ifndef EARTH_VERTICAL_VIEW
+            #define EARTH_VERTICAL_VIEW
+            uniform vec4 earth_VerticalView;
+            in float earth_worldY;
+
+            // Evaluates the active vertical view per fragment: returns 1.0 with no work inside the fully shown
+            // window, discards outside the cutoff, and smoothly dissolves coverage via IGN dither across the fade band.
+            float earth_verticalFade() {
+                float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
+                float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
+                float seen = min(below, above);
+                if (seen >= 1.0) return 1.0;
+                if (seen <= 0.0) discard;
+                float fade = seen * seen * (3.0 - 2.0 * seen);
+                float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                if (dither >= fade) discard;
+                return fade;
+            }
+            #endif
+            void earth_terrainBefore() {
+            #ifdef EARTH_FADE
+                earth_fade();
+            #endif
+                earth_verticalFade();
+            #ifdef EARTH_GROUND
+                earth_ground();
+            #endif
+            }
+            """;
+
+    /** The fragment shader for a pack's solid terrain program: far terrain's discard checks first, then the pack's full fragment shader. */
+    static String terrainFragment(String header, PackPatch patch, int fade, boolean ground) {
+        String[] pack = split(patch.fragment());
+        return dhHeader(header, patch.fragment()) + pack[0] + (ground ? GROUND : "") + fade(fade)
+                + TERRAIN_BEFORE + pack[1] + "\nvoid main() {\n    earth_terrainBefore();\n    earth_terrainMain();\n}\n";
+    }
+
     // Depth pre-pass (-Dchunks3.far.depthPrepass=true; see FarGpu#DEPTH_PREPASS) ---------------
 
     /**
@@ -1067,6 +1440,7 @@ final class FarShaders {
             #ifdef EARTH_FADE
                 earth_fade();
             #endif
+                earth_verticalFade();
                 if (texelFetch(earth_GameDepth, ivec2(gl_FragCoord.xy), 0).r < 1.0) discard;
                 if (length(earth_position.xz) < earth_NearReach) discard;
                 earth_faceDepth = gl_FragCoord.z;
@@ -1087,6 +1461,7 @@ final class FarShaders {
             #endif
                 earth_readLook();
                 vec4 colour = earth_sample();
+                earth_verticalFade();
                 vec2 levels = earth_levels();
                 vec3 tint = earth_tint;
                 vec2 lost = earth_sunShadow();

@@ -1,0 +1,104 @@
+package io.github.pirut.chunks3;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import net.minecraft.core.BlockPos;
+import org.junit.jupiter.api.Test;
+
+/** An arrival's destination cubes stay loaded while nobody is near, across the unload passes, until it lets go. */
+class ResidentCubesTest {
+    private static final BlockPos LANDING = new BlockPos(-10_533_883, 1272, -3_591_483);
+    private static final java.util.UUID GONE = new java.util.UUID(0, 1), WAITING = new java.util.UUID(0, 2);
+
+    /** One 40-tick unload pass, as ServerCubeWorld's: nobody is near, so every cube not held goes. */
+    private static int pass(LongSet loaded, ResidentCubes resident) {
+        var drop = ResidentCubes.unloadable(loaded, key -> false, resident);
+        drop.forEach(loaded::remove);
+        return drop.size();
+    }
+
+    @Test void cubesComingInAcrossSeveralUnloadPassesAreAllStillThereWhenTheLastArrives() {
+        long[] destination = ResidentCubes.around(LANDING);
+        ResidentCubes resident = new ResidentCubes();
+        resident.keep("trip:a player", destination);
+        LongSet loaded = new LongLinkedOpenHashSet();
+        // A cold remote trip: the workers deliver the destination's cubes one at a time, a few passes apart.
+        for (int i = 0; i < destination.length; i++) {
+            loaded.add(destination[i]);
+            for (int cycle = 0; cycle < 3; cycle++) assertEquals(0, pass(loaded, resident), "a destination cube was dropped");
+        }
+        assertEquals(destination.length, loaded.size());
+        // A slow structure lookup after all are in: still held through many more passes.
+        for (int cycle = 0; cycle < 100; cycle++) assertEquals(0, pass(loaded, resident));
+        // Arrived (or gave up, or left): let go, and the next pass drops them as nobody is near.
+        resident.release("trip:a player");
+        assertEquals(destination.length, pass(loaded, resident));
+        assertEquals(0, resident.holders());
+    }
+
+    @Test void withoutAHoldTheFirstCubesGoBeforeTheLastArrive() {
+        long[] destination = ResidentCubes.around(LANDING);
+        ResidentCubes resident = new ResidentCubes();
+        LongSet loaded = new LongLinkedOpenHashSet();
+        int dropped = 0;
+        for (long key : destination) {
+            loaded.add(key);
+            dropped += pass(loaded, resident);
+        }
+        assertEquals(destination.length, dropped, "as before: each cube went in the pass after it came");
+    }
+
+    @Test void holdersShareCubesAndOnlyTheLastReleaseLetsGo() {
+        ResidentCubes resident = new ResidentCubes();
+        long[] a = ResidentCubes.around(LANDING), b = ResidentCubes.around(LANDING.offset(16, 0, 0));
+        resident.keep("trip:a", a);
+        resident.keep("join:b", b); // overlapping columns
+        long shared = CubeKey.pack((LANDING.getX() >> 4) + 1, LANDING.getY() >> 4, LANDING.getZ() >> 4);
+        assertTrue(resident.holds(shared));
+        resident.release("trip:a");
+        assertTrue(resident.holds(shared), "released with another holder still keeping it");
+        assertTrue(resident.holdsColumn(CubeKey.column(CubeKey.x(shared), CubeKey.z(shared))));
+        resident.release("join:b");
+        assertFalse(resident.holds(shared));
+        assertFalse(resident.holdsColumn(CubeKey.column(CubeKey.x(shared), CubeKey.z(shared))));
+        // Keeping again for the same holder replaces what it kept: nothing left over from the old spot.
+        resident.keep("trip:a", a);
+        resident.keep("trip:a", b);
+        assertFalse(resident.holds(a[0]));
+        assertTrue(resident.holds(b[0]));
+        resident.clear(); // the world closes
+        assertEquals(0, resident.holders());
+        assertFalse(resident.holds(b[0]));
+    }
+
+    @Test void theDestinationCoversWhereAnArrivalMayStand() {
+        long[] keys = ResidentCubes.around(LANDING);
+        assertEquals(9 * (ResidentCubes.BELOW + ResidentCubes.ABOVE + 1), keys.length);
+        int cx = LANDING.getX() >> 4, cy = LANDING.getY() >> 4, cz = LANDING.getZ() >> 4;
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 3; dy++) {
+            long key = CubeKey.pack(cx + dx, cy + dy, cz + dz);
+            boolean found = false;
+            for (long k : keys) found |= k == key;
+            assertTrue(found, "cube " + dx + "," + dy + "," + dz + " not kept");
+        }
+    }
+
+    @Test void anArrivalHoldWithNoArrivalQueuedIsReleasedAndOthersStay() {
+        ResidentCubes resident = new ResidentCubes();
+        long[] destination = ResidentCubes.around(LANDING);
+        resident.keep(new CubicEvents.ArrivalHold(GONE), destination);
+        resident.keep(new CubicEvents.ArrivalHold(WAITING), ResidentCubes.around(new BlockPos(0, 64, 0)));
+        resident.keep("arrival:a mod's own string", ResidentCubes.around(new BlockPos(1600, 64, 0)));
+        // A caller removed "gone" from the arrivals queue without releasing it: only "waiting" is still queued.
+        assertEquals(1, resident.releaseStale(CubicEvents.ArrivalHold.class, new CubicEvents.ArrivalHold(WAITING)::equals));
+        assertFalse(resident.holds(destination[0]), "the stale arrival's cubes were still held");
+        assertTrue(resident.holds(ResidentCubes.around(new BlockPos(0, 64, 0))[0]));
+        assertTrue(resident.holds(ResidentCubes.around(new BlockPos(1600, 64, 0))[0]), "a holder that is not an arrival (even one named arrival:) must stay");
+        assertEquals(2, resident.holders());
+        assertEquals(0, resident.releaseStale(CubicEvents.ArrivalHold.class, new CubicEvents.ArrivalHold(WAITING)::equals));
+    }
+}

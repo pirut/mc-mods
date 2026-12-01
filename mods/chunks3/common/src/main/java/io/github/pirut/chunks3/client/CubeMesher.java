@@ -11,11 +11,14 @@ import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeLight;
 import io.github.pirut.chunks3.CubeWorld;
+import java.lang.reflect.Field;
 import io.github.pirut.chunks3.Timings;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
+import java.util.function.IntFunction;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.ItemBlockRenderTypes;
@@ -53,16 +56,92 @@ final class CubeMesher {
     static final List<RenderType> LAYERS = RenderType.chunkBufferLayers();
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
-    /** Copied on the client thread; the worker only reads it. */
+    /**
+     * Copied on the client thread; the worker only reads it. {@code camX}, {@code camY} and {@code camZ} are where the
+     * camera lay from the cube's corner (see {@link CameraSpace#cubeRelative}), never world positions.
+     */
     record Snapshot(long key, int version, int cx, int cy, int cz,
                     @Nullable PalettedContainer<BlockState>[] states, @Nullable PalettedContainerRO<Holder<Biome>>[] biomes,
                     @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
                     @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
-                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {}
+                    Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight,
+                    @Nullable byte[][] reducedHalos) {
+        Snapshot(long key, int version, int cx, int cy, int cz,
+                 PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
+                 @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
+                 @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
+                 Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {
+            this(key, version, cx, cy, cz, states, biomes, tops, camX, camY, camZ, constantAmbient, shaderIds, modelData, blockEntities, skylight, null);
+        }
+    }
 
-    record Layer(int index, MeshData mesh, ByteBufferBuilder memory) {}
+    private static final @Nullable Field BYTE_BUFFER_BUILDER_CAPACITY = byteBufferBuilderCapacityField();
+
+    private static @Nullable Field byteBufferBuilderCapacityField() {
+        try {
+            Field field = ByteBufferBuilder.class.getDeclaredField("capacity");
+            field.setAccessible(true);
+            return field;
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /** Native allocation capacity currently retained by a {@link ByteBufferBuilder} until {@link ByteBufferBuilder#close()}. */
+    static long nativeCapacity(ByteBufferBuilder memory) {
+        if (memory instanceof NativeCapacity cap) return Math.max(0L, cap.chunks3$capacity());
+        if (BYTE_BUFFER_BUILDER_CAPACITY != null) {
+            try {
+                return Math.max(0L, BYTE_BUFFER_BUILDER_CAPACITY.getInt(memory));
+            } catch (IllegalAccessException ignored) {}
+        }
+        return 0L;
+    }
+
+    /** GPU payload bytes a single {@link MeshData} holds: its vertex buffer plus its index buffer, if sorted. */
+    static long gpuBytes(@Nullable MeshData mesh) {
+        if (mesh == null) return 0L;
+        long bytes = 0;
+        var vertices = mesh.vertexBuffer();
+        if (vertices != null) bytes += vertices.remaining();
+        var indices = mesh.indexBuffer();
+        if (indices != null) bytes += indices.remaining();
+        return bytes;
+    }
+
+    /**
+     * One rendered layer and its backing {@link ByteBufferBuilder}. {@code nativeBytes} captures the builder's full
+     * retained native allocation capacity at layer creation (always {@code >= gpuBytes()}), which stays allocated in
+     * native memory until {@code memory.close()} runs.
+     */
+    record Layer(int index, MeshData mesh, ByteBufferBuilder memory, long nativeBytes) {
+        Layer {
+            nativeBytes = Math.max(CubeMesher.gpuBytes(mesh), nativeBytes);
+        }
+
+        Layer(int index, MeshData mesh, ByteBufferBuilder memory) {
+            this(index, mesh, memory, nativeCapacity(memory));
+        }
+
+        long gpuBytes() { return CubeMesher.gpuBytes(mesh); }
+    }
+
     /** {@code visibility}: which faces the cube's air joins ({@link CubeCaves#of}). */
     record Built(long key, int version, List<Layer> layers, byte[] light, long visibility) {
+        /** Total GPU payload bytes (vertex + sorted index buffers) across all layers. */
+        long gpuBytes() {
+            long bytes = 0;
+            for (Layer layer : layers) bytes += layer.gpuBytes();
+            return bytes;
+        }
+
+        /** Total retained CPU native allocation bytes across all layers' {@link ByteBufferBuilder}s. */
+        long nativeBytes() {
+            long bytes = 0;
+            for (Layer layer : layers) bytes += layer.nativeBytes();
+            return bytes;
+        }
+
         void free() { for (Layer layer : layers) { layer.mesh.close(); layer.memory.close(); } }
     }
 
@@ -120,24 +199,56 @@ final class CubeMesher {
     static Built build(Snapshot s) {
         Work work = WORK.get();
         Built built = build(s, work, FLAGS);
-        if (CHECK_MESH) check(s, work, built, build(s, work, PLAIN));
-        // Last, once the translucent quads are sorted and the check has compared the meshes as built.
-        if (CubeRegions.ON) for (Layer layer : built.layers) CubeRegions.shift(layer.mesh, s.cx, s.cy, s.cz);
-        return built;
+        try {
+            if (CHECK_MESH) check(s, work, built, build(s, work, PLAIN));
+            // Last, once the translucent quads are sorted and the check has compared the meshes as built.
+            if (CubeRegions.ON) for (Layer layer : built.layers) CubeRegions.shift(layer.mesh, s.cx, s.cy, s.cz);
+            return built;
+        } catch (Throwable failure) {
+            built.free();
+            throw failure;
+        }
     }
 
-    private static Built build(Snapshot s, Work work, Mode mode) {
-        if (mode.skipInterior && s.blockEntities.isEmpty() && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
+    /**
+     * A cube's meshes with their vertices kept from the cube's own corner, never moved into a shared region's buffers
+     * (see {@link CubeRegions}): for meshes drawn on their own, the zoom patch's ({@link ZoomPatch}).
+     */
+    static Built buildLocal(Snapshot s) {
+        // Zoom only draws layers. Empty sky still completes its real cube without a 48³ light flood.
+        if (s.states[13] == null || !s.states[13].maybeHas(state -> !state.isAir()))
+            return new Built(s.key, s.version, List.of(), new byte[0], CubeCaves.OPEN);
+        return build(s, WORK.get(), FLAGS, false);
+    }
+
+    private static Built build(Snapshot s, Work work, Mode mode) { return build(s, work, mode, true); }
+
+    private static Built build(Snapshot s, Work work, Mode mode, boolean keepLightAndVisibility) {
+        if (mode.skipInterior && s.blockEntities.isEmpty() && s.reducedHalos == null && CubeInterior.enclosedStone(s.states, s.tops, s.cy) && onlyCulledFaces(s, work)) {
             INTERIOR_SKIPPED.increment();
             // All blocks opaque: vanilla's graph joins no face to another.
             return new Built(s.key, s.version, List.of(), new byte[4096], 0L);
         }
         long lightStart = System.nanoTime();
-        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight);
+        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight, s.reducedHalos);
         Timings.CUBE_LIGHT.since(lightStart);
         View view = new View(s, field);
         List<Layer> layers = mesh(s, work, field, view, mode);
-        return new Built(s.key, s.version, layers, CubeLight.centre(field), visibility(field, view));
+        try {
+            return keepLightAndVisibility
+                    ? new Built(s.key, s.version, layers, CubeLight.centre(field), visibility(field, view))
+                    : new Built(s.key, s.version, layers, new byte[0], CubeCaves.OPEN);
+        } catch (Throwable failure) {
+            freeLayers(layers);
+            throw failure;
+        }
+    }
+
+    private static void freeLayers(List<Layer> layers) {
+        for (Layer layer : layers) {
+            layer.mesh.close();
+            layer.memory.close();
+        }
     }
 
     /**
@@ -184,8 +295,11 @@ final class CubeMesher {
                 String[] names = {"skipBuried", "reusePose", "plainRandom", "fastLight", "skipInterior"};
                 for (int i = 0; i < alone.length; i++) {
                     Built one = build(s, work, alone[i]);
-                    if (differ(one, plain, false) != null) culprits.append(' ').append(names[i]);
-                    one.free();
+                    try {
+                        if (differ(one, plain, false) != null) culprits.append(' ').append(names[i]);
+                    } finally {
+                        one.free();
+                    }
                 }
                 Cubic.LOGGER.warn("Cube mesh check: cube {} differs from the plain mesh in its {}, with{} alone ({} of {} differ)",
                         CubeKey.toString(built.key), differ, culprits, DIFFERENT.incrementAndGet(), checked);
@@ -233,69 +347,122 @@ final class CubeMesher {
         return null;
     }
 
+    @FunctionalInterface
+    interface LayerFinisher {
+        void finish(int index, MeshData mesh, ByteBufferBuilder memory);
+    }
+
+    /**
+     * Runs {@code render} against freshly allocated per-layer builders and finishes them into {@link Layer}s. If
+     * rendering, building or finishing throws, every allocated {@link ByteBufferBuilder} and already-built
+     * {@link MeshData} is closed exactly once before rethrowing, so a failed cube never leaks native memory.
+     */
+    static List<Layer> buildLayers(int layerCount, BiConsumer<BufferBuilder[], ByteBufferBuilder[]> render, LayerFinisher finisher) {
+        BufferBuilder[] builders = new BufferBuilder[layerCount];
+        ByteBufferBuilder[] memory = new ByteBufferBuilder[layerCount];
+        List<Layer> layers = new java.util.ArrayList<>();
+        boolean ok = false;
+        try {
+            render.accept(builders, memory);
+            for (int i = 0; i < builders.length; i++) {
+                if (builders[i] == null) continue;
+                ByteBufferBuilder mem = memory[i];
+                memory[i] = null;
+                MeshData mesh = null;
+                try {
+                    mesh = builders[i].build();
+                    if (mesh == null) {
+                        mem.close();
+                        mem = null;
+                        continue;
+                    }
+                    finisher.finish(i, mesh, mem);
+                    layers.add(new Layer(i, mesh, mem));
+                    mesh = null;
+                    mem = null;
+                } finally {
+                    if (mesh != null) mesh.close();
+                    if (mem != null) mem.close();
+                }
+            }
+            ok = true;
+            return layers;
+        } finally {
+            if (!ok) {
+                freeLayers(layers);
+                for (int i = 0; i < memory.length; i++) {
+                    if (memory[i] != null) {
+                        memory[i].close();
+                        memory[i] = null;
+                    }
+                }
+            }
+        }
+    }
+
     private static List<Layer> mesh(Snapshot s, Work work, CubeLight.Field field, View view, Mode mode) {
         Minecraft minecraft = Minecraft.getInstance();
         BlockRenderDispatcher blocks = minecraft.getBlockRenderer();
-        BufferBuilder[] builders = new BufferBuilder[LAYERS.size()];
-        ByteBufferBuilder[] memory = new ByteBufferBuilder[LAYERS.size()];
         PoseStack pose = mode.reusePose ? work.placed : work.pose;
         RandomSource random = mode.plainRandom ? work.plain : work.random;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         int x0 = s.cx << 4, y0 = s.cy << 4, z0 = s.cz << 4;
-        ModelBlockRenderer.enableCaching();
-        try {
-            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
-                BlockState state = field.states[CubeLight.index(x + 16, y + 16, z + 16)];
-                if (state.isAir()) continue;
-                pos.set(x0 + x, y0 + y, z0 + z);
-                FluidState fluid = state.getFluidState();
-                if (!fluid.isEmpty()) {
-                    BufferBuilder builder = builder(builders, memory, LAYERS.indexOf(ItemBlockRenderTypes.getRenderLayer(fluid)));
-                    ShaderBlocks.begin(builder, s.shaderIds, fluid.createLegacyBlock(), true, x, y, z);
-                    blocks.renderLiquid(pos, view, builder, state, fluid);
-                    ShaderBlocks.end(builder, s.shaderIds);
-                }
-                if (state.getRenderShape() != RenderShape.MODEL) continue;
-                BakedModel model = blocks.getBlockModel(state);
-                Object data = ClientPlatform.INSTANCE.modelData(model, view, pos, state, s.modelData.get(pos));
-                long seed = state.getSeed(pos);
-                random.setSeed(seed);
-                boolean buried = mode.skipBuried && plain(model) && buried(state, view, pos, work.near);
-                for (RenderType type : ClientPlatform.INSTANCE.renderTypes(model, state, random, data)) {
-                    int layer = LAYERS.indexOf(type);
-                    if (layer < 0) continue;
-                    if (buried) {
-                        // Every face is hidden, so it draws only the quads no face hides, asked for as the model pass does.
-                        random.setSeed(seed);
-                        if (ClientPlatform.INSTANCE.quads(model, state, null, random, data, type).isEmpty()) continue;
+        return buildLayers(LAYERS.size(), (builders, memory) -> {
+            ModelBlockRenderer.enableCaching();
+            try {
+                for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                    BlockState state = field.states[CubeLight.index(x + 16, y + 16, z + 16)];
+                    if (state.isAir()) continue;
+                    pos.set(x0 + x, y0 + y, z0 + z);
+                    FluidState fluid = state.getFluidState();
+                    if (!fluid.isEmpty()) {
+                        BufferBuilder builder = builder(builders, memory, LAYERS.indexOf(ItemBlockRenderTypes.getRenderLayer(fluid)));
+                        ShaderBlocks.begin(builder, s.shaderIds, fluid.createLegacyBlock(), true, x, y, z);
+                        blocks.renderLiquid(pos, view, builder, state, fluid);
+                        ShaderBlocks.end(builder, s.shaderIds);
                     }
-                    BufferBuilder builder = builder(builders, memory, layer);
-                    if (mode.reusePose) {
-                        pose.setIdentity();
-                    } else {
-                        pose.pushPose();
+                    if (state.getRenderShape() != RenderShape.MODEL) continue;
+                    BakedModel model = blocks.getBlockModel(state);
+                    Object data = ClientPlatform.INSTANCE.modelData(model, view, pos, state, s.modelData.get(pos));
+                    long seed = state.getSeed(pos);
+                    random.setSeed(seed);
+                    boolean buried = mode.skipBuried && plain(model) && buried(state, view, pos, work.near);
+                    for (RenderType type : ClientPlatform.INSTANCE.renderTypes(model, state, random, data)) {
+                        int layer = LAYERS.indexOf(type);
+                        if (layer < 0) continue;
+                        if (buried) {
+                            // Every face is hidden, so it draws only the quads no face hides, asked for as the model pass does.
+                            random.setSeed(seed);
+                            if (ClientPlatform.INSTANCE.quads(model, state, null, random, data, type).isEmpty()) continue;
+                        }
+                        BufferBuilder builder = builder(builders, memory, layer);
+                        if (mode.reusePose) {
+                            pose.setIdentity();
+                        } else {
+                            pose.pushPose();
+                        }
+                        pose.translate(x, y, z);
+                        ShaderBlocks.begin(builder, s.shaderIds, state, false, x, y, z);
+                        ClientPlatform.INSTANCE.renderBatched(blocks, state, pos, view, pose, builder, random, data, type);
+                        ShaderBlocks.end(builder, s.shaderIds);
+                        if (!mode.reusePose) pose.popPose();
                     }
-                    pose.translate(x, y, z);
-                    ShaderBlocks.begin(builder, s.shaderIds, state, false, x, y, z);
-                    ClientPlatform.INSTANCE.renderBatched(blocks, state, pos, view, pose, builder, random, data, type);
-                    ShaderBlocks.end(builder, s.shaderIds);
-                    if (!mode.reusePose) pose.popPose();
                 }
+            } finally {
+                ModelBlockRenderer.clearCache();
             }
-        } finally {
-            ModelBlockRenderer.clearCache();
-        }
-        List<Layer> layers = new java.util.ArrayList<>();
-        for (int i = 0; i < builders.length; i++) {
-            if (builders[i] == null) continue;
-            MeshData mesh = builders[i].build();
-            if (mesh == null) { memory[i].close(); continue; }
-            if (LAYERS.get(i) == RenderType.translucent()) {
-                mesh.sortQuads(memory[i], VertexSorting.byDistance(s.camX - x0, s.camY - y0, s.camZ - z0));
-            }
-            layers.add(new Layer(i, mesh, memory[i]));
-        }
-        return layers;
+        }, (i, mesh, mem) -> {
+            if (LAYERS.get(i) == RenderType.translucent()) sortTranslucent(mesh, mem, s);
+        });
+    }
+
+    /**
+     * Sorts a cube's translucent faces farthest first from the camera, where the snapshot says it lies from the cube's
+     * corner (see {@link CameraSpace#cubeCamera}): the faces' own corners are measured from that same corner, so a camera
+     * far from the origin sorts them as exactly as one at it.
+     */
+    static void sortTranslucent(MeshData mesh, ByteBufferBuilder memory, Snapshot s) {
+        mesh.sortQuads(memory, VertexSorting.byDistance(s.camX, s.camY, s.camZ));
     }
 
     /**
@@ -320,9 +487,19 @@ final class CubeMesher {
     }
 
     private static BufferBuilder builder(BufferBuilder[] builders, ByteBufferBuilder[] memory, int layer) {
+        return builder(builders, memory, layer, i -> new ByteBufferBuilder(i == 0 ? 131072 : 16384));
+    }
+
+    static BufferBuilder builder(BufferBuilder[] builders, ByteBufferBuilder[] memory, int layer, IntFunction<ByteBufferBuilder> allocate) {
         if (builders[layer] == null) {
-            memory[layer] = new ByteBufferBuilder(layer == 0 ? 131072 : 16384);
-            builders[layer] = new BufferBuilder(memory[layer], VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            ByteBufferBuilder buf = allocate.apply(layer);
+            try {
+                builders[layer] = new BufferBuilder(buf, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+                memory[layer] = buf;
+            } catch (Throwable failure) {
+                buf.close();
+                throw failure;
+            }
         }
         return builders[layer];
     }

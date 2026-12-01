@@ -131,4 +131,8 @@ class OverworldGeneratorTest {
             System.out.printf(Locale.ROOT, "GEN_BENCH %s near msPerCube=%.2f (surface cubes, first visit)%n", name, (System.nanoTime() - start) / 1e6 / cubes);
         }
     }
+
+    @Test void optsIntoOffThreadZoomSnapshots() {
+        assertTrue(generator().zoomSnapshotsOffThread(), "OverworldGenerator explicitly opts into off-thread zoom snapshots");
+    }
 }

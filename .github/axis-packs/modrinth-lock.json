@@ -1,0 +1,12 @@
+{
+  "fabric-api": {
+    "version": "Mys3P7lK",
+    "sha512": "98c478217da19181f0e4df3ea6c2da6bdbda271c7544a4aea048513a49b444f1ff5b71dc0df6303017c48e8ff69b7bb6af6179bdf0d0e09ab3c1ee08411857a8",
+    "sha1": "810b2b0195371a012906241d8b85a32a1d6de53c"
+  },
+  "immersive-portals": {
+    "version": "vOmUATGw",
+    "sha512": "4e4c62789746e34aa8b66eca2ee0b7ff34533f64ef82988d1845877fe366efef6ac956884fc9543c20b028f1a805a79df406d27eb1968f50c5f20d02a19f9ba3",
+    "sha1": "ed8971a972769605adf4941ed999e897ded18c38"
+  }
+}

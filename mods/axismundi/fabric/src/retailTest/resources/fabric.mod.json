@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "axisretailtest",
+  "version": "1",
+  "name": "Axis retail regression test",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "io.github.pirut.axismundi.retail.RetailTest"
+    ],
+    "frex_flawless_frames": [
+      "io.github.pirut.axismundi.playtest.PlaytestFlawless::acceptController"
+    ]
+  },
+  "depends": {
+    "axismundi": "*"
+  },
+  "mixins": [
+    "axismundiplaytest.mixins.json"
+  ]
+}

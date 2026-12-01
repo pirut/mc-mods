@@ -10,7 +10,9 @@ import io.github.pirut.chunks3.Cube;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.Timings;
+import io.github.pirut.chunks3.VerticalView;
 import io.github.pirut.chunks3.ViewOrder;
+import io.github.pirut.chunks3.compat.FlywheelCompat;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.LongFunction;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -66,15 +69,17 @@ public final class CubeRenderer {
     static final int STALE_DROPS = 2;
 
     private final ClientCubeWorld world;
+    private final LongFunction<Cube> lookup;
     private final CubeSnapshotCache snapshots = new CubeSnapshotCache(1024);
     /** Finished meshes of each cube thrown away as stale since it last had one uploaded. */
     private final Long2IntOpenHashMap staleDropped = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<Mesh> meshes = new Long2ObjectOpenHashMap<>();
-    private final Long2ObjectOpenHashMap<byte[]> light = new Long2ObjectOpenHashMap<>();
-    private final LongOpenHashSet dirty = new LongOpenHashSet();
+    /** Made on the render thread with the world; other threads read it through {@link #light(BlockPos, LightLayer)}. */
+    private final CubeLightTable light = new CubeLightTable(Thread.currentThread());
+    final LongOpenHashSet dirty = new LongOpenHashSet();
     private final Long2IntOpenHashMap dirtySince = new Long2IntOpenHashMap();
-    private final Long2IntOpenHashMap versions = new Long2IntOpenHashMap();
-    private final LongOpenHashSet building = new LongOpenHashSet();
+    final Long2IntOpenHashMap versions = new Long2IntOpenHashMap();
+    final LongOpenHashSet building = new LongOpenHashSet();
     /**
      * Cubes being meshed when a shader pack came or went. Iris picks the vertex format when the
      * mesher starts a buffer, so these come back in the old one: drawn with the new one, their
@@ -94,6 +99,11 @@ public final class CubeRenderer {
     private final Long2IntOpenHashMap retireBy = new Long2IntOpenHashMap();
     private static final int RETIRE_TICKS = 100;
     private final List<Mesh> visible = new ArrayList<>();
+    /** The heights the camera of the pass last culled for sees (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null for all. */
+    @org.jetbrains.annotations.Nullable private VerticalView view;
+    private final float[] viewBoundsBuffer = new float[4];
+    private float[] viewBounds = ViewHeights.relative(null, 0);
+    private int reachedFullMinY = Integer.MIN_VALUE, reachedFullMaxY = Integer.MAX_VALUE;
     private final CubeOcclusion occlusion = new CubeOcclusion();
     /** Where the meshes live on the GPU when cubes share buffers by region ({@link CubeRegions#ON}). */
     private final CubeRegions regions = new CubeRegions();
@@ -117,9 +127,14 @@ public final class CubeRenderer {
     private int caveCulled;
     /** The cubes the last cave search reached, or null when it culled nothing; block entities use it too. */
     private @org.jetbrains.annotations.Nullable LongOpenHashSet caveSeen;
+    // Each view drawn last frame competes for the same bounded mesh budget. A portal camera can
+    // be hundreds of blocks from the player even though its nearby wall fills the screen.
+    private LongOpenHashSet camerasThisFrame = new LongOpenHashSet();
+    private LongOpenHashSet camerasLastFrame = new LongOpenHashSet();
+
     private int ticks, drawnFrame = -1, frame;
-    /** The level passes (see {@link LevelPasses}) this renderer last culled for, drew the opaque layers in and drew the translucent ones in. */
-    private int culledPass = -1, opaquePass = -1, translucentPass = -1;
+    /** The pass whose camera owns the current visible meshes and height bounds. */
+    private int culledPass = -1;
     /**
      * How long the last frame took, and the frame time meshing and uploads keep pace with however low the frame rate
      * goes ({@link CubeWorkBudget#pace}).
@@ -162,7 +177,16 @@ public final class CubeRenderer {
     }
 
     CubeRenderer(ClientCubeWorld world) {
+        this(world, world::cube);
+    }
+
+    CubeRenderer(LongFunction<Cube> lookup) {
+        this(null, lookup);
+    }
+
+    private CubeRenderer(@org.jetbrains.annotations.Nullable ClientCubeWorld world, LongFunction<Cube> lookup) {
         this.world = world;
+        this.lookup = lookup;
         visibility.defaultReturnValue(CubeCaves.OPEN);
     }
 
@@ -191,9 +215,23 @@ public final class CubeRenderer {
     // Dirty tracking -----------------------------------------------------------------------------
 
     private void markDirty(long key) {
-        if (world.cube(key) == null) return;
+        if (lookup.apply(key) == null) return;
         if (dirty.add(key)) dirtySince.put(key, ticks);
         versions.addTo(key, 1);
+    }
+
+    /**
+     * Marks a loaded cube dirty when vanilla or another mod schedules a section rebuild outside the cube store, as
+     * dynamic lighting mods do when a light moves. Already-dirty cubes keep their version, empty cubes with no mesh
+     * are skipped so far terrain does not re-mask, and cubes already building are queued again.
+     */
+    public void sectionDirty(int cx, int cy, int cz) {
+        long key = CubeKey.pack(cx, cy, cz);
+        Cube cube = lookup.apply(key);
+        if (cube == null || cube.x != cx || cube.y != cy || cube.z != cz) return;
+        if (cube.isEmpty() && !meshes.containsKey(key)) return;
+        if (dirty.contains(key)) return;
+        markDirty(key);
     }
 
     private void markAround(int cx, int cy, int cz, boolean all) {
@@ -225,7 +263,7 @@ public final class CubeRenderer {
         dirty.remove(key);
         dirtySince.remove(key);
         versions.remove(key);
-        light.remove(key);
+        if (light.remove(key)) FlywheelCompat.lightChanged(key);
         compiled.remove(key);
         compiledVersion++;
         setVisibility(key, CubeCaves.OPEN);
@@ -301,7 +339,7 @@ public final class CubeRenderer {
         }
     }
 
-    /** Light the last compile computed for this position, or -1 when its cube is not lit yet. */
+    /** Light the last compile computed for this position, or -1 when its cube is not lit yet. Any thread. */
     int light(BlockPos pos, LightLayer layer) {
         byte[] values = light.get(CubeKey.ofBlock(pos));
         if (values == null) return -1;
@@ -346,6 +384,13 @@ public final class CubeRenderer {
                 double later = ViewOrder.later(dx, dz, lookX, lookZ, 1.5);
                 distance = (long) (distance * later * later);
             }
+            if (camerasLastFrame.size() > 1) {
+                for (var itCamera = camerasLastFrame.iterator(); itCamera.hasNext();) {
+                    long at = itCamera.nextLong();
+                    long x = CubeKey.x(key) - CubeKey.x(at), y = CubeKey.y(key) - CubeKey.y(at), z = CubeKey.z(key) - CubeKey.z(at);
+                    distance = Math.min(distance, x*x + 2*y*y + z*z);
+                }
+            }
             order.add(orderEntry(distance, ready.size()));
             ready.add(key);
         }
@@ -386,7 +431,8 @@ public final class CubeRenderer {
         setVisibility(key, CubeCaves.OPEN);
         Mesh mesh = meshes.remove(key);
         if (mesh != null) mesh.close(regions);
-        light.remove(key);
+        // Its blocks now read the sky's light, so what hangs into it (a rope from a pulley above) relights.
+        if (light.remove(key)) FlywheelCompat.lightChanged(key);
         compiled.add(key);
         compiledVersion++;
     }
@@ -431,8 +477,9 @@ public final class CubeRenderer {
             tops[(dz + 1) * 3 + (dx + 1)] = column == null ? null : column.clone();
         }
         int version = versions.get(key);
+        float[] from = CameraSpace.cubeCamera(camera.x, camera.y, camera.z, x, y, z);
         CubeMesher.Snapshot snapshot = new CubeMesher.Snapshot(key, version, x, y, z, states, biomes, tops,
-                (float) camera.x, (float) camera.y, (float) camera.z, world.client().effects().constantAmbientLight(),
+                from[0], from[1], from[2], world.client().effects().constantAmbientLight(),
                 ShaderBlocks.ids(), modelData(center),
                 center.blockEntities().isEmpty() ? Map.of() : new HashMap<>(center.blockEntities()), world.skylight());
         building.add(key);
@@ -488,7 +535,11 @@ public final class CubeRenderer {
             return false;
         }
         staleDropped.remove(result.key());
-        if (result.light() != null) light.put(result.key(), result.light());
+        if (result.light() != null) {
+            byte[] before = light.put(result.key(), result.light());
+            // Flywheel relights the machines in a section when vanilla says its light changed; cubes never say so.
+            if (!java.util.Arrays.equals(before, result.light())) FlywheelCompat.lightChanged(result.key());
+        }
         setVisibility(result.key(), result.visibility());
         compiled.add(result.key());
         compiledVersion++;
@@ -534,6 +585,7 @@ public final class CubeRenderer {
      */
     private void prepare(Camera camera, Frustum frustum) {
         Vec3 position = camera.getPosition();
+        camerasThisFrame.add(CubeKey.ofBlock(BlockPos.containing(position)));
         if (drawnFrame != frame) {
             drawnFrame = frame;
             long start = System.nanoTime();
@@ -543,8 +595,10 @@ public final class CubeRenderer {
         }
         if (culledPass == LevelPasses.current()) return;
         culledPass = LevelPasses.current();
+        view = ViewHeights.near(position.y);
+        viewBounds = ViewHeights.relative(view, position.y, viewBoundsBuffer);
         visible.clear();
-        LongOpenHashSet seen = CubeCaves.ON ? reach(position) : null;
+        LongOpenHashSet seen = CubeCaves.ON ? reach(position, view) : null;
         caveSeen = seen;
         caveCulled = 0;
         for (Mesh mesh : meshes.values()) see(mesh, frustum, position, seen);
@@ -557,13 +611,15 @@ public final class CubeRenderer {
      * The cubes cave culling lets the camera see ({@link CubeCaves#reach}), searched again only when the camera enters
      * another cube or a cube's faces change; null where nothing is culled.
      */
-    @org.jetbrains.annotations.Nullable private LongOpenHashSet reach(Vec3 position) {
+    @org.jetbrains.annotations.Nullable private LongOpenHashSet reach(Vec3 position, @org.jetbrains.annotations.Nullable VerticalView activeView) {
         BlockPos at = BlockPos.containing(position);
         // A camera inside a solid block (a spectator in rock) sees out through the faces round it, which no cube's
         // faces say: nothing is culled, as vanilla turns its own cave culling off there.
         if (world.client().getBlockState(at).isSolidRender(world.client(), at)) return null;
         long from = CubeKey.ofBlock(at);
-        if (from == reachedFrom && reachedVersion == visibilityVersion) return reached;
+        int fullMinY = CubeCaves.fullShownMinCube(activeView), fullMaxY = CubeCaves.fullShownMaxCube(activeView);
+        if (from == reachedFrom && reachedVersion == visibilityVersion
+                && fullMinY == reachedFullMinY && fullMaxY == reachedFullMaxY) return reached;
         long start = System.nanoTime();
         int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
         int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
@@ -574,9 +630,11 @@ public final class CubeRenderer {
         }
         searchedLow[0] = minX; searchedLow[1] = minY; searchedLow[2] = minZ;
         searchedHigh[0] = maxX; searchedHigh[1] = maxY; searchedHigh[2] = maxZ;
-        reached = meshes.isEmpty() ? null : CubeCaves.reach(position.x, position.y, position.z, visibility, minX, minY, minZ, maxX, maxY, maxZ);
+        reached = meshes.isEmpty() ? null : CubeCaves.reach(position.x, position.y, position.z, visibility, minX, minY, minZ, maxX, maxY, maxZ, activeView);
         reachedFrom = from;
         reachedVersion = visibilityVersion;
+        reachedFullMinY = fullMinY;
+        reachedFullMaxY = fullMaxY;
         Timings.CUBE_CAVES.since(start);
         return reached;
     }
@@ -609,7 +667,7 @@ public final class CubeRenderer {
     @org.jetbrains.annotations.Nullable private double[] sealedCave(Vec3 position) {
         // Retiring meshes are drawn wherever they stand, and a mesh newer than the search may lie outside it.
         if (!SHADOW_CAVES || !CubeCaves.ON || !retiring.isEmpty()) return null;
-        LongOpenHashSet seen = reach(position);
+        LongOpenHashSet seen = reach(position, ViewHeights.near(position.y));
         if (seen == null) return null;
         if (seen != sealedFor) {
             sealedFor = seen;
@@ -647,6 +705,7 @@ public final class CubeRenderer {
 
     private void see(Mesh mesh, Frustum frustum, Vec3 position, @org.jetbrains.annotations.Nullable LongOpenHashSet seen) {
         if (!frustum.isVisible(mesh.box)) return;
+        if (view != null && !view.anySeen(mesh.y, mesh.y + 16)) return;
         if (seen != null && !seen.contains(mesh.key)) {
             if (searched(mesh.key)) { caveCulled++; return; }
             // Meshed since the search, outside the box it covered: the search knows nothing of it, so it is drawn,
@@ -674,6 +733,10 @@ public final class CubeRenderer {
     public int regionUsedMegabytes() { return (int) (regions.usedBytes() >> 20); }
 
     public void beginFrame() {
+        var reuse = camerasLastFrame;
+        camerasLastFrame = camerasThisFrame;
+        camerasThisFrame = reuse;
+        reuse.clear();
         lastDrawCalls = drawCalls;
         drawCalls = 0;
         frame++;
@@ -685,7 +748,6 @@ public final class CubeRenderer {
     }
 
     public void drawOpaque(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
-        opaquePass = LevelPasses.current();
         prepare(camera, frustum);
         long start = System.nanoTime();
         Vec3 position = camera.getPosition();
@@ -756,17 +818,10 @@ public final class CubeRenderer {
     public int occlusionTestedCount() { return occlusionTested; }
 
     public void drawTranslucent(Camera camera, Frustum frustum, Matrix4f modelView, Matrix4f projection) {
-        // Called at two stages so it draws whichever comes; once per pass, not once per frame, or a
-        // second eye got no water or glass.
-        if (translucentPass == LevelPasses.current()) return;
-        translucentPass = LevelPasses.current();
         prepare(camera, frustum);
         draw(CubeMesher.LAYERS.indexOf(RenderType.translucent()), visible, camera.getPosition(), modelView, projection, true, true);
         draw(CubeMesher.LAYERS.indexOf(RenderType.tripwire()), visible, camera.getPosition(), modelView, projection, true, true);
     }
-
-    /** Whether the opaque layers are drawn in this pass of the level already. */
-    public boolean drewOpaqueThisPass() { return opaquePass == LevelPasses.current(); }
 
     /**
      * Draws the opaque layers of every mesh inside a shader pack's shadow map into it, so near
@@ -789,12 +844,15 @@ public final class CubeRenderer {
         // Shadows fall away from the light, which looks down its own -z.
         org.joml.Vector3f fall = cave == null ? null : new Matrix4f(modelView).invert().transformDirection(new org.joml.Vector3f(0.0F, 0.0F, -1.0F));
         List<Mesh> all = new ArrayList<>(meshes.size());
+        VerticalView heights = ViewHeights.near(position.y);
         for (Mesh mesh : meshes.values()) {
             if (!shadow.isVisible(mesh.box)) continue;
+            // A layer the view hides casts no shadow into it either.
+            if (heights != null && !heights.anySeen(mesh.y, mesh.y + 16)) continue;
             if (cave != null && !CubeCaves.shadowReaches(mesh.x, mesh.y, mesh.z, mesh.x + 16, mesh.y + 16, mesh.z + 16, fall.x, fall.y, fall.z, cave)) continue;
             all.add(mesh);
         }
-        for (Mesh mesh : retiring.values()) if (shadow.isVisible(mesh.box)) all.add(mesh);
+        for (Mesh mesh : retiring.values()) if (shadow.isVisible(mesh.box) && (heights == null || heights.anySeen(mesh.y, mesh.y + 16))) all.add(mesh);
         shadowDrawn = all.size();
         for (int i = 0; i < CubeMesher.LAYERS.size(); i++) {
             RenderType type = CubeMesher.LAYERS.get(i);
@@ -811,6 +869,14 @@ public final class CubeRenderer {
         if (!any) return;
         type.setupRenderState();
         ShaderInstance shader = RenderSystem.getShader();
+        // A vertical view: without a pack, the game's shader with the heights shown (see ViewShader); under a pack
+        // the cubes it hides whole were left out of the list already.
+        ShaderInstance viewed = view != null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
+        if (viewed != null) {
+            shader = viewed;
+            ViewShader.set(shader, viewBounds, ViewShader.cutout(type), ViewShader.translucent(type));
+        }
+        int clipped = viewed != null ? ViewHeights.clip(true) : 0;
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
         Uniform offset = shader.CHUNK_OFFSET;
@@ -843,6 +909,7 @@ public final class CubeRenderer {
         }
         if (offset != null) offset.set(0.0F, 0.0F, 0.0F);
         shader.clear();
+        if (viewed != null) ViewHeights.restoreClip(clipped);
         CubeBuffer.unbind();
         type.clearRenderState();
     }
@@ -854,17 +921,21 @@ public final class CubeRenderer {
         MultiBufferSource.BufferSource buffers = minecraft.renderBuffers().bufferSource();
         Vec3 position = camera.getPosition();
         boolean any = false;
+        prepare(camera, frustum);
         LongOpenHashSet caves = caveSeen;
+        VerticalView heights = ViewHeights.near(position.y);
+        FlywheelCompat.sync(world.client(), world.cubes(), heights, entity -> ViewHeights.blockEntityVisible(heights, entity, dispatcher.getRenderer(entity)));
         for (Cube cube : world.cubes()) {
             if (cube.blockEntities().isEmpty()) continue;
             // In a cube behind rock, as its terrain is, unless the renderer reaches out of it (a beacon's beam).
             boolean hidden = caves != null && !caves.contains(cube.key);
             for (BlockEntity entity : cube.blockEntities().values()) {
                 var renderer = dispatcher.getRenderer(entity);
-                if (renderer == null) continue;
+                if (renderer == null || FlywheelCompat.replacesRenderer(entity)) continue;
                 if (hidden && !renderer.shouldRenderOffScreen(entity)) continue;
                 BlockPos pos = entity.getBlockPos();
-                if (!frustum.isVisible(new AABB(pos).inflate(1.0))) continue;
+                if (!frustum.isVisible(new AABB(pos).inflate(1.0)) && !renderer.shouldRenderOffScreen(entity)) continue;
+                if (heights != null && !ViewHeights.blockEntityVisible(heights, entity, renderer)) continue;
                 pose.pushPose();
                 pose.translate(pos.getX() - position.x, pos.getY() - position.y, pos.getZ() - position.z);
                 dispatcher.render(entity, partialTick, pose, buffers);
@@ -887,6 +958,7 @@ public final class CubeRenderer {
         for (Mesh mesh : retiring.values()) mesh.close(regions);
         retiring.clear();
         retireBy.clear();
+        // Only as the level closes, when Flywheel's manager for it goes too (FlywheelCompat.levelClosed): nothing to relight.
         light.clear();
         visibility.clear();
         reached = null;

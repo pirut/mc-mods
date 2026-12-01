@@ -1,6 +1,8 @@
 package io.github.pirut.chunks3.client;
 
 import io.github.pirut.chunks3.CubeKey;
+import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.VerticalView;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.client.renderer.chunk.VisGraph;
@@ -31,6 +33,27 @@ class CubeCavesTest {
         assertNull(CubeCaves.reach(8, 8, 8, faces(), -600_000, -500, 0, 0, 0, 50_000));
         // A smaller jump fits in an int but still leaves too much empty space to flood.
         assertNull(CubeCaves.reach(8, 8, 8, faces(), -100, -40, -15, 100, 40, 15));
+    }
+
+    /**
+     * The reported crash: a long teleport (Africa to Everest on a default Earth Platform world), then drawing once the
+     * new ground has meshes while the old ones are still loaded. The int volume of that box is negative, which is the
+     * count fastutil refuses. The two places are 2,476 cubes apart each way, 1,400 and 8,849 blocks up.
+     */
+    @Test void aLongTeleportDoesNotSizeTheCaveSetFromANegativeCount() {
+        int ax = 0, az = 0, ex = 2476, ez = 2476;
+        int ay = 1400 >> 4, ey = 8849 >> 4;
+        int reach = Cubic.MAX_HORIZONTAL_RADIUS, vertical = Cubic.VERTICAL_RADIUS;
+        int minX = Math.min(ax, ex) - reach, maxX = Math.max(ax, ex) + reach;
+        int minY = Math.min(ay, ey) - vertical, maxY = Math.max(ay, ey) + vertical;
+        int minZ = Math.min(az, ez) - reach, maxZ = Math.max(az, ez) + reach;
+        int width = maxX - minX + 1, height = maxY - minY + 1, depth = maxZ - minZ + 1;
+        int product = width * height * depth;
+        assertTrue(product < 0, "int volume wrapped to " + product + " for " + width + "x" + height + "x" + depth);
+        IllegalArgumentException rejected = assertThrows(IllegalArgumentException.class, () -> new LongOpenHashSet(product));
+        assertEquals("The expected number of elements must be nonnegative", rejected.getMessage());
+        // Standing on the far landing, inside the box, is when the old sizing ran.
+        assertNull(CubeCaves.reach((ex << 4) + 8, (ey << 4) + 8, (ez << 4) + 8, faces(), minX, minY, minZ, maxX, maxY, maxZ));
     }
 
     @Test void solidWallHidesWhatIsBehindItButIsItselfDrawn() {
@@ -90,5 +113,42 @@ class CubeCavesTest {
         double s = Math.sqrt(0.5);
         assertTrue(CubeCaves.shadowReaches(-80, 64, 0, -64, 80, 16, s, -s, 0, cave));
         assertFalse(CubeCaves.shadowReaches(80, 64, 0, 96, 80, 16, s, -s, 0, cave));
+    }
+
+    @Test void solidRockHiddenByVerticalViewDoesNotOccludeVisibleCubesBehindIt() {
+        Long2LongOpenHashMap map = faces();
+        // A solid horizontal ceiling at cube y = 0 ([0, 16)) between camera at y = 24 (cube 1) and cubes at y = -1.
+        for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) map.put(CubeKey.pack(x, 0, z), 0L);
+
+        // Without a vertical view, the solid layer hides everything below it.
+        LongOpenHashSet uncut = CubeCaves.reach(8, 24, 8, map, -4, -2, -4, 4, 2, 4, null);
+        assertFalse(uncut.contains(CubeKey.pack(0, -1, 0)));
+
+        // When a vertical view hides y >= 0, the solid layer is clipped at draw time and must not occlude below.
+        VerticalView hiddenCeiling = VerticalView.between(-32, -8, 4);
+        LongOpenHashSet reached = CubeCaves.reach(8, 24, 8, map, -4, -2, -4, 4, 2, 4, hiddenCeiling);
+        assertTrue(reached.contains(CubeKey.pack(0, -1, 0)));
+        assertTrue(reached.contains(CubeKey.pack(2, -2, -2)));
+    }
+
+    @Test void partiallyClippedRockDoesNotOccludeVisibleCubesBehindIt() {
+        Long2LongOpenHashMap map = faces();
+        // Solid layer at cube y = 0 ([0, 16)); vertical view only fully shows up to y = 4, so cube 0 is dithered/clipped.
+        for (int x = -4; x <= 4; x++) for (int z = -4; z <= 4; z++) map.put(CubeKey.pack(x, 0, z), 0L);
+        VerticalView straddling = VerticalView.between(-32, 4, 8);
+        assertEquals(-1, CubeCaves.fullShownMaxCube(straddling));
+        LongOpenHashSet reached = CubeCaves.reach(8, 24, 8, map, -4, -2, -4, 4, 2, 4, straddling);
+        assertTrue(reached.contains(CubeKey.pack(0, -1, 0)));
+    }
+
+    @Test void fullyShownSolidWallInsideVerticalViewStillOccludes() {
+        Long2LongOpenHashMap map = faces();
+        for (int y = -2; y <= 2; y++) for (int z = -4; z <= 4; z++) map.put(CubeKey.pack(2, y, z), 0L);
+        // Cubes y in [-2, 2] span [-32, 48), wholly inside [-64, 64].
+        VerticalView wide = VerticalView.between(-64, 64, 8);
+        LongOpenHashSet reached = CubeCaves.reach(8, 8, 8, map, -4, -2, -4, 4, 2, 4, wide);
+        assertTrue(reached.contains(CubeKey.pack(2, 0, 0)));
+        assertFalse(reached.contains(CubeKey.pack(3, 0, 0)));
+        assertFalse(reached.contains(CubeKey.pack(4, 0, 0)));
     }
 }
