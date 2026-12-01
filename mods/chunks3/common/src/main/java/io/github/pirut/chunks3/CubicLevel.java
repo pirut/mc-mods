@@ -17,6 +17,13 @@ public interface CubicLevel {
 
     @Nullable static CubeWorld of(Level level) { return ((CubicLevel) level).chunks3$cubes(); }
 
+    static boolean readOnlyAt(Level level, net.minecraft.core.BlockPos pos) {
+        CubeWorld world = at(level, pos.getX(), pos.getZ());
+        if (world == null) return false;
+        Cube cube = world.cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
+        return cube != null && cube.readOnly();
+    }
+
     /** The cube store for a block column, or null when the level isn't cubic or the column is kept in chunks. */
     @Nullable static CubeWorld at(Level level, int blockX, int blockZ) {
         CubicLevel cubic = (CubicLevel) level;
