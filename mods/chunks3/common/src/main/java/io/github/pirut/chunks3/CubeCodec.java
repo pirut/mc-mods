@@ -119,12 +119,8 @@ public final class CubeCodec {
         return list;
     }
 
-    /**
-     * Any thread. Block entities stay as tags until the owner thread adopts the cube. Blocks and biomes
-     * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
-     * the cube (someone's build) survives instead of the whole cube being regenerated.
-     */
-    public Decoded read(long key, CompoundTag tag) { return read(key, tag, true); }
+    /** Reads a saved cube and verifies its header against its actual region key. */
+    public Decoded read(long key, CompoundTag tag) { return read(key, tag, false); }
 
     Decoded read(long key, CompoundTag tag, boolean inspectPalette) {
         if (!tag.contains("v", Tag.TAG_INT) || tag.getInt("v") != VERSION
@@ -136,6 +132,11 @@ public final class CubeCodec {
         return read(tag, inspectPalette);
     }
 
+    /**
+     * Any thread. Block entities stay as tags until the owner thread adopts the cube. Blocks and biomes
+     * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
+     * the cube (someone's build) survives instead of the whole cube being regenerated.
+     */
     public Decoded read(CompoundTag tag) { return read(tag, false); }
 
     private Decoded read(CompoundTag tag, boolean inspectPalette) {
@@ -159,10 +160,11 @@ public final class CubeCodec {
             if (name == null) return true;
             var block = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getOptional(name);
             if (block.isEmpty()) return true;
+            if (entry.contains("Properties") && !entry.contains("Properties", Tag.TAG_COMPOUND)) return true;
             CompoundTag properties = entry.getCompound("Properties");
             for (String key : properties.getAllKeys()) {
                 var property = block.get().getStateDefinition().getProperty(key);
-                if (property == null || property.getValue(properties.getString(key)).isEmpty()) return true;
+                if (!properties.contains(key, Tag.TAG_STRING) || property == null || property.getValue(properties.getString(key)).isEmpty()) return true;
             }
         }
         for (Tag value : biomeTag.getList("palette", Tag.TAG_STRING)) {

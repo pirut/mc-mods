@@ -207,14 +207,14 @@ public final class ServerCubeWorld extends CubeWorld {
     /** A cube made or read off the server thread; {@code baseline} is its column's generated sky tops, read there too, or null. */
     private record Ready(long key, int x, int y, int z, @Nullable LevelChunkSection section, List<CompoundTag> blockEntities,
                          List<CompoundTag> entities, boolean edited, boolean surface, boolean needsSave, @Nullable RuntimeException failure, int open,
-                         @Nullable CubeExtras extras, @Nullable int[] baseline, boolean readOnly, boolean fromDisk, CubicDimension.TickOwnership owner) {
+                         @Nullable CubeExtras extras, @Nullable int[] baseline, @Nullable String protection, boolean fromDisk, CubicDimension.TickOwnership owner) {
         Ready withBaseline(@Nullable int[] tops) {
-            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops, readOnly, fromDisk, owner);
+            return new Ready(key, x, y, z, section, blockEntities, entities, edited, surface, needsSave, failure, open, extras, tops, protection, fromDisk, owner);
         }
 
         /** Not made: {@code failure} is why, or null when nothing should be retried (the server stopping). */
         static Ready failed(long key, int x, int y, int z, @Nullable RuntimeException failure) {
-            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null, false, false, CubicDimension.TickOwnership.CARRIER);
+            return new Ready(key, x, y, z, null, List.of(), List.of(), false, false, false, failure, 0, null, null, null, false, CubicDimension.TickOwnership.CARRIER);
         }
     }
     private record Lit(long key, int stamp, @Nullable byte[] values) {}
@@ -259,7 +259,8 @@ public final class ServerCubeWorld extends CubeWorld {
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
         storage.beforeReplacement((key, raw) -> {
-            if (codec.read(key, raw, retainIncompleteSaves).partial() || retainIncompleteSaves && unknownFields(raw)) storage.retainRaw(key);
+            var decoded = codec.read(key, raw, retainIncompleteSaves);
+            if (retainIncompleteSaves && protectionReason(key, raw, decoded) != null) storage.retainRaw(key);
             tickOwnership.resolve(raw);
             savedTicks.validate(key, raw);
         });
@@ -301,6 +302,23 @@ public final class ServerCubeWorld extends CubeWorld {
     public CubeGenerator generator() { return generator; }
 
     /** The save this world reads its cubes from, for read-only snapshots ({@link ZoomSource}). */
+    /** Check saved members before a bulk section exchange can modify either end. */
+    public boolean writableTransfer(BlockPos min, BlockPos max) {
+        if (!retainIncompleteSaves) return true;
+        try {
+            for (long key : storage.savedIn(min.getX() >> 4, max.getX() >> 4, min.getZ() >> 4, max.getZ() >> 4)) {
+                int y = CubeKey.y(key);
+                if (y < (min.getY() >> 4) || y > (max.getY() >> 4)) continue;
+                Cube cube = loadNow(CubeKey.x(key), y, CubeKey.z(key));
+                if (cube == null || cube.readOnly) return false;
+            }
+            return true;
+        } catch (IOException failure) {
+            Cubic.LOGGER.warn("Cannot check spatial transfer in {}", server.dimension().location(), failure);
+            return false;
+        }
+    }
+
     String checkLoginSave(long key) {
         try { storage.validateSaved(key); return null; }
         catch (IOException ex) { return server.dimension().location() + ": " + storage.diagnostic(key); }
@@ -507,9 +525,12 @@ public final class ServerCubeWorld extends CubeWorld {
             Ready result = storage.read(key, saved -> {
                 CubeCodec.Decoded decoded = codec.read(key, saved, retainIncompleteSaves);
                 CubeExtras owed = savedTicks.read(key, saved);
+                String protection = retainIncompleteSaves ? protectionReason(key, saved, decoded) : null;
+                if (protection != null) storage.retainRaw(key);
+                storage.validated(key, saved);
                 return new Ready(key, x, y, z, decoded.section(), decoded.blockEntities(), CubeCodec.tags(saved, CubeCodec.ENTITIES),
                         !saved.getBoolean(CubeCodec.UNTOUCHED), saved.getBoolean(CubeCodec.UNPOPULATED), decoded.migrated(), null, openFaces(decoded.section()), owed, null,
-                        decoded.partial() || retainIncompleteSaves && unknownFields(saved), true, tickOwnership.resolve(saved));
+                        protection, true, tickOwnership.resolve(saved));
             }, (raw, loaded) -> SavedCubeTicks.patch(raw, loaded.extras, loaded.owner));
             if (result != null) generator.loaded(x, y, z);
             return result;
@@ -543,7 +564,7 @@ public final class ServerCubeWorld extends CubeWorld {
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
-                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z), false, false, tickOwnership);
+                    extras.isEmpty() ? null : extras, server.getServer().isSameThread() ? null : baselineNow(x, z), null, false, tickOwnership);
         } catch (RuntimeException failure) {
             return Ready.failed(key, x, y, z, failure);
         }
@@ -1500,23 +1521,21 @@ public final class ServerCubeWorld extends CubeWorld {
         // unloads, and any cube once play changes it.
         cube.modified = true;
         cube.tickOwnership = result.owner;
-        cube.readOnly = result.readOnly;
         cube.dirty = result.needsSave;
         cube.edited = result.edited;
         trackLiveEdited(cube);
         if (result.surface) unpopulated.add(result.key);
         if (!result.entities.isEmpty()) unplacedEntities.put(result.key, result.entities);
-        String protection = result.readOnly ? "incomplete palette or unrecognized saved fields" : null;
+        String protection = result.protection;
         for (CompoundTag tag : result.blockEntities) {
             BlockPos pos = BlockEntity.getPosFromTag(tag);
             BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
             boolean inspect = result.fromDisk && retainIncompleteSaves;
             try {
                 BlockEntity entity = blockEntity(pos, state, tag, server.registryAccess());
-                if (inspect && (entity == null || !cube.contains(pos) || !entity.getType().isValid(state)
-                        || cube.blockEntities.containsKey(pos) || incompleteInventory(tag))) {
-                    protection = "unavailable or invalid block entity " + tag.getString("id") + " at " + pos;
-                } else if (entity != null) cube.blockEntities.put(pos, entity);
+                if (inspect && entity == null && protection == null)
+                    protection = "could not instantiate block entity " + tag.getString("id") + " at " + pos;
+                if (entity != null) cube.blockEntities.put(pos, entity);
             } catch (RuntimeException failure) {
                 if (!inspect) throw failure;
                 protection = "could not load block entity " + tag.getString("id") + " at " + pos + ": " + failure;
@@ -1647,6 +1666,29 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     /** Lines about bad region files, waiting for an operator (or a singleplayer world's owner) to be online. */
+    private static String protectionReason(long key, CompoundTag raw, CubeCodec.Decoded decoded) {
+        if (decoded.partial()) return "unavailable palette entry or invalid block properties";
+        if (unknownFields(raw)) return "unrecognized saved fields";
+        java.util.HashSet<BlockPos> positions = new java.util.HashSet<>();
+        for (CompoundTag tag : decoded.blockEntities()) {
+            BlockPos pos = BlockEntity.getPosFromTag(tag);
+            String id = tag.getString("id");
+            if (!tag.contains("x", net.minecraft.nbt.Tag.TAG_INT) || !tag.contains("y", net.minecraft.nbt.Tag.TAG_INT)
+                    || !tag.contains("z", net.minecraft.nbt.Tag.TAG_INT) || CubeKey.pack(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4) != key)
+                return "invalid block entity position " + pos;
+            if (!positions.add(pos)) return "duplicate block entity at " + pos;
+            if (!CubeExtras.DUMMY.equals(id)) {
+                var name = net.minecraft.resources.ResourceLocation.tryParse(id);
+                var type = name == null ? null : net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getOptional(name).orElse(null);
+                if (type == null) return "unknown block entity " + id + " at " + pos;
+                if (!type.isValid(decoded.section().getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15)))
+                    return "invalid block state for " + id + " at " + pos;
+            }
+            if (incompleteInventory(tag)) return "unavailable inventory item or component in " + id + " at " + pos;
+        }
+        return null;
+    }
+
     private static boolean incompleteInventory(CompoundTag tag) {
         for (var value : tag.getList("Items", net.minecraft.nbt.Tag.TAG_COMPOUND)) {
             CompoundTag stack = (CompoundTag) value;
