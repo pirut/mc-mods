@@ -123,6 +123,26 @@ class CubeStorageTest {
         recovered.close();
     }
 
+    @Test void quarantineAfterScanPreventsPublishingItsMarker(@TempDir Path directory) throws Exception {
+        CubeStorage seed = new CubeStorage(directory);
+        seed.put(CUBE, marked(1));
+        seed.close();
+
+        CubeStorage storage = new CubeStorage(directory);
+        try {
+            List<Long> visited = new ArrayList<>();
+            storage.forEachSaved((key, raw) -> visited.add(key));
+            assertEquals(List.of(CUBE), visited);
+            Files.write(directory.resolve("r.0.1.-1.nbt"), new byte[]{1, 2, 3});
+            assertThrows(IOException.class, () -> storage.read(CUBE));
+            Path marker = directory.resolve("scanned");
+            assertThrows(IOException.class, () -> storage.completeScan(() -> Files.createFile(marker)));
+            assertFalse(Files.exists(marker));
+        } finally {
+            storage.close();
+        }
+    }
+
     @Test void leavesAnUnreadableRegionAloneUntilRestart(@TempDir Path directory) throws Exception {
         CubeStorage first = new CubeStorage(directory);
         first.put(CUBE, marked(1));

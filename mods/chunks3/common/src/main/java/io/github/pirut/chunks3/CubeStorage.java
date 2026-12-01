@@ -160,6 +160,19 @@ public final class CubeStorage {
         if (incomplete != null) throw incomplete;
     }
 
+    @FunctionalInterface
+    public interface ScanCompletion {
+        void markScanned() throws IOException;
+    }
+
+    /** Publish the scan marker only if no reader quarantined a region since it was visited. */
+    public synchronized void completeScan(ScanCompletion completion) throws IOException {
+        for (Region region : regions.values()) {
+            if (region.blocked) throw new IOException("Unreadable region " + region.file);
+        }
+        completion.markScanned();
+    }
+
     /** The cubes in a region file, empty when there is none, or null when it can't be read or decoded. */
     @Nullable private static Map<Long, CompoundTag> decode(Path file) {
         try { return parse(Files.readAllBytes(file)); }
@@ -535,7 +548,7 @@ public final class CubeStorage {
         }
 
         private void block(Exception failure) {
-            blocked = true;
+            synchronized (CubeStorage.this) { blocked = true; }
             Cubic.LOGGER.error("Could not read region file {}; leaving it as it is, and edits in its area are not saved until the game restarts",
                     file, failure);
             problems.accept(new Problem(file, null));
