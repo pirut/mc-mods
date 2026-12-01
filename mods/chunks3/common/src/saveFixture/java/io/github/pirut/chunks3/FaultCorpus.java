@@ -484,7 +484,8 @@ public final class FaultCorpus {
         store.close();
         var before = regionHashes(run);
         emit(run, "damaged.seeded", Map.of("regionFiles", before));
-        open(run);
+        run.world = new ServerCubeWorld(run.level, run.generator);
+        ((CubicLevel) run.level).chunks3$setCubes(run.world);
         String problem = run.world.checkLoginSave(key);
         if (problem == null || !problem.contains(CubeKey.toString(key)) || !problem.contains("restore"))
             throw new AssertionError("Missing saved login diagnostic: " + problem);
