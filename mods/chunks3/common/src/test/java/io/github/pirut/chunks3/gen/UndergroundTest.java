@@ -3,6 +3,7 @@ package io.github.pirut.chunks3.gen;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 import com.mojang.serialization.Lifecycle;
 import java.util.ArrayList;
@@ -42,6 +43,55 @@ class UndergroundTest {
         int[] ids = new int[4096];
         for (int i = 0; i < 4096; i++) ids[i] = Block.getId(section.getBlockState(i & 15, i >> 8, i >> 4 & 15));
         return ids;
+    }
+
+    @Test void legacyStructureProbesReuseTheGeneratedCaveField() {
+        Underground under = new HighlandsGenerator(7, biomes).underground();
+        under.vanillaCaves(false);
+        double[] legacy = under.caveField(-32, 16, -16);
+        assertSame(legacy, under.caveField(-32, 16, -16));
+        under.vanillaCaves(true);
+        under.vanillaCaves(false);
+        assertArrayEquals(legacy, under.caveField(-32, 16, -16));
+    }
+
+    @Test void mountainCaveLavaStaysBelowSeaLevel() {
+        assertEquals(Underground.AIR, Underground.cavity(1850, 2000, 62));
+        assertEquals(Underground.AIR, Underground.cavity(0, 2000, 62));
+        assertEquals(Underground.LAVA, Underground.cavity(-57, 2000, 62));
+        assertEquals(Underground.AIR, Underground.cavity(-56, 2000, 62));
+    }
+
+    @Test void seaLevelCaveLavaHasTheSameBoundary() {
+        assertEquals(Underground.AIR, Underground.cavity(-56, 62, 62));
+        assertEquals(Underground.LAVA, Underground.cavity(-57, 62, 62));
+    }
+
+    @Test void deepOceanCaveLavaStaysBelowTheSeabed() {
+        assertEquals(Underground.AIR, Underground.cavity(-2050, -2000, 62));
+        assertEquals(Underground.AIR, Underground.cavity(-2118, -2000, 62));
+        assertEquals(Underground.LAVA, Underground.cavity(-2119, -2000, 62));
+    }
+
+    @Test void bothWorldSeaLevelsCapLava() {
+        for (int sea : new int[]{62, 2380}) {
+            for (int floor : new int[]{sea, sea + 2000, sea - 2000}) {
+                int ceiling = Math.min(floor, sea) - 118;
+                assertEquals(Underground.AIR, Underground.cavity(ceiling, floor, sea));
+                assertEquals(Underground.LAVA, Underground.cavity(ceiling - 1, floor, sea));
+            }
+        }
+    }
+
+    @Test void mountainRockAndOreHeightsStillUseTheUncappedFloor() {
+        Underground under = new HighlandsGenerator(7, biomes).underground();
+        // These heights are above the new lava ceiling but still in mountain deepslate.
+        // Vanilla Y -1 and -61 are outside the large ore veins' ranges.
+        assertEquals(Underground.DEEPSLATE, under.rock(0, 1935, 0, 2000));
+        assertEquals(Underground.DEEPSLATE, under.rock(0, 1875, 0, 2000));
+        assertEquals(Underground.STONE, under.rock(0, 2000, 0, 2000));
+        // Ore placement keeps the same vanilla-equivalent depth below the mountain floor.
+        assertEquals(-54, Underground.vanillaY(1882, 2000));
     }
 
     @Test void cubesAreTheSameWhicheverGeneratorAndOrderMakesThem() {
@@ -88,8 +138,8 @@ class UndergroundTest {
         System.out.println(counts);
         System.out.println("block entities " + blockEntities.size() + ", entities " + entities.size());
         for (CompoundTag tag : blockEntities) System.out.println("  " + tag);
-        for (String ore : List.of("coal_ore", "iron_ore", "copper_ore", "deepslate_diamond_ore", "deepslate_redstone_ore", "deepslate_gold_ore",
-                "deepslate_lapis_ore", "granite", "diorite", "andesite", "tuff", "gravel", "lava", "glow_lichen",
+        for (String ore : List.of("lava", "coal_ore", "iron_ore", "copper_ore", "deepslate_diamond_ore", "deepslate_redstone_ore", "deepslate_gold_ore",
+                "deepslate_lapis_ore", "granite", "diorite", "andesite", "tuff", "gravel", "glow_lichen",
                 "sculk", "sculk_sensor", "sculk_shrieker", "moss_block", "pointed_dripstone", "bone_block"))
             assertTrue(counts.getOrDefault(ore, 0) > 0, ore);
         assertTrue(counts.getOrDefault("spawner", 0) > 0, "spawners");

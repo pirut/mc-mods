@@ -50,6 +50,19 @@ public final class Cubic {
 
     private static final Map<ResourceKey<Level>, CubicDimension> DIMENSIONS = new ConcurrentHashMap<>();
     private static final List<ResourceKey<Level>> ORDER = new CopyOnWriteArrayList<>();
+    /** Fast-path flag: true while any registered dimension carries a {@link VerticalView.Policy}. */
+    private static volatile boolean anyVerticalView;
+
+    /** Whether any registered dimension currently has a {@link VerticalView.Policy}. */
+    public static boolean hasAnyVerticalView() { return anyVerticalView; }
+
+    static void refreshVerticalViewFlag() {
+        boolean any = false;
+        for (CubicDimension d : DIMENSIONS.values()) {
+            if (d.verticalView() != null) { any = true; break; }
+        }
+        anyVerticalView = any;
+    }
     /** Dimensions a client adopted itself from a dedicated server's levels, dropped when it leaves. */
     private static final java.util.Set<ResourceKey<Level>> CLIENT_ADOPTED = ConcurrentHashMap.newKeySet();
     private static final List<Predicate<Entity>> TRANSIT = new CopyOnWriteArrayList<>();
@@ -94,6 +107,7 @@ public final class Cubic {
             CubicDimension dimension = DIMENSIONS.get(key);
             if (dimension.adopted() && !keys.contains(key)) { DIMENSIONS.remove(key); ORDER.remove(key); }
         }
+        refreshVerticalViewFlag();
         for (ResourceKey<Level> key : keys) {
             if (DIMENSIONS.containsKey(key)) continue;
             DIMENSIONS.put(key, new CubicDimension(key, WORLD_TYPE, true));
@@ -128,6 +142,7 @@ public final class Cubic {
                 DIMENSIONS.remove(key);
                 ORDER.remove(key);
                 CLIENT_ADOPTED.remove(key);
+                refreshVerticalViewFlag();
             }
         }
     }
@@ -143,6 +158,7 @@ public final class Cubic {
             if (dimension != null && dimension.adopted()) { DIMENSIONS.remove(key); ORDER.remove(key); }
         }
         CLIENT_ADOPTED.clear();
+        refreshVerticalViewFlag();
     }
 
     /**

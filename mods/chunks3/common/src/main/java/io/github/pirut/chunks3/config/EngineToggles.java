@@ -62,6 +62,7 @@ public final class EngineToggles {
             experimental(Group.FAR_TERRAIN, "far.blockTextures"),
             on(Group.FAR_TERRAIN, "far.fade"),
             on(Group.FAR_TERRAIN, "far.zoom"),
+            on(Group.FAR_TERRAIN, "zoom.cubes"),
             on(Group.NEARBY_BLOCKS, "cubes.caveCull"),
             on(Group.NEARBY_BLOCKS, "cubes.shadowCull"),
             on(Group.NEARBY_BLOCKS, "cubes.shadowCaves"),
@@ -70,6 +71,7 @@ public final class EngineToggles {
             experimental(Group.NEARBY_BLOCKS, "cubes.reuseSnapshots"),
             on(Group.COMPATIBILITY, "far.lodDepth"),
             on(Group.COMPATIBILITY, "far.dhPacks"),
+            on(Group.COMPATIBILITY, "far.terrainPacks"),
             on(Group.COMPATIBILITY, "far.hiddenCull"),
             experimental(Group.COMPATIBILITY, "far.twoPhase"),
             experimental(Group.COMPATIBILITY, "far.queryCull"));

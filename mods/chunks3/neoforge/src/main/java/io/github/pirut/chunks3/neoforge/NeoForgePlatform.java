@@ -28,6 +28,10 @@ public final class NeoForgePlatform implements Platform {
 
     @Override public void sendToServer(CustomPacketPayload payload) { PacketDistributor.sendToServer(payload); }
 
+    @Override public boolean canSendToPlayer(ServerPlayer player, CustomPacketPayload.Type<?> type) {
+        return player.connection != null && player.connection.hasChannel(type);
+    }
+
     @Override @Nullable public Channel channel(ServerPlayer player) {
         Connection connection = player.connection == null ? null : player.connection.getConnection();
         return connection == null || connection.isMemoryConnection() ? null : connection.channel();
@@ -58,4 +62,8 @@ public final class NeoForgePlatform implements Platform {
     @Override public CompoundTag persistentData(net.minecraft.world.entity.Entity entity) { return entity.getPersistentData(); }
 
     @Override @Nullable public long[] tickTimes(MinecraftServer server, ResourceKey<Level> dimension) { return server.getTickTime(dimension); }
+
+    @Override @Nullable public Object forcedTicketOwner(@Nullable Object ticketValue) {
+        return ticketValue instanceof io.github.pirut.chunks3.neoforge.mixin.TicketOwnerAccess owner ? owner.chunks3$owner() : null;
+    }
 }

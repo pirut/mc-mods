@@ -3,7 +3,9 @@ package io.github.pirut.chunks3.config;
 import io.github.pirut.chunks3.client.ClientCubeWorld;
 import java.util.List;
 import java.util.function.Consumer;
-import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -39,13 +41,18 @@ public final class PauseMenu {
         Button mods = find(listeners, "fml.menu.mods", "modmenu.title");
         Button anchor = mods != null && back != null && mods.getWidth() >= back.getWidth() ? mods : back;
         if (anchor == null) return;
-        int width = anchor.getWidth(), row = anchor.getHeight() + 4, y = anchor.getY() + row;
+        int width = Math.min(196, anchor.getWidth()), height = 16, row = height + 4;
+        int x = anchor.getX() + (anchor.getWidth() - width) / 2, y = anchor.getY() + anchor.getHeight() + 4;
         for (var other : listeners)
             if (other instanceof AbstractWidget widget && widget.getY() > anchor.getY()) widget.setY(widget.getY() + row);
-        int slider = (width - 4) * 2 / 3, rest = width - 4 - slider;
-        open = new FarDistanceSlider(anchor.getX(), y, slider, anchor.getHeight());
+        int slider = (width - 4) / 2, rest = width - 4 - slider;
+        open = new FarDistanceSlider(x, y, slider, height);
         add.accept(open);
-        add.accept(Chunks3ConfigScreen.sharpness().createButton(Minecraft.getInstance().options, anchor.getX() + slider + 4, y, rest));
+        add.accept(CycleButton.<Chunks3Config.Sharpness>builder(Chunks3Config.Sharpness::getTranslatedName)
+                .withValues(Chunks3Config.Sharpness.values()).withInitialValue(Chunks3Config.FAR_SHARPNESS.get())
+                .withTooltip(value -> Tooltip.create(Component.translatable("chunks3.configuration.farSharpness.tooltip")))
+                .create(x + slider + 4, y, rest, height, Component.translatable("chunks3.pause.detail"),
+                        (button, value) -> Chunks3Config.setSharpness(value)));
     }
 
     private static Button find(List<? extends GuiEventListener> listeners, String... keys) {

@@ -5,7 +5,9 @@ import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicPoiClaims;
 import io.github.pirut.chunks3.CubicSpawns;
 import io.github.pirut.chunks3.compat.PortalReturn;
+import io.github.pirut.chunks3.compat.axiom.AxiomCubes;
 import io.github.pirut.chunks3.net.CubePayloads;
+import io.github.pirut.chunks3.platform.Loader;
 import io.github.pirut.chunks3.portal.CubicTravel;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerPlayer;
@@ -70,6 +72,13 @@ public final class NeoForgeEvents {
     }
 
     @SubscribeEvent public static void commands(RegisterCommandsEvent event) { CubicEvents.commands(event.getDispatcher()); }
+
+    private static final boolean AXIOM = Loader.INSTANCE.hasMod("axiom");
+
+    /** Axiom (through Sinytra Connector) edits cubes in batches: its server-side changes go out once a tick. */
+    @SubscribeEvent public static void serverTick(net.neoforged.neoforge.event.tick.ServerTickEvent.Post event) {
+        if (AXIOM) AxiomCubes.flush(false);
+    }
 
     @SubscribeEvent public static void changedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) CubicTravel.changedDimension(player, event.getFrom(), event.getTo());

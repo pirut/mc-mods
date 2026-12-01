@@ -16,7 +16,23 @@ public final class LevelPasses {
     /** How many passes in a frame keep their own history (see {@link #inFrame}); more share the last. */
     public static final int TRACKED = 8;
 
-    private static int pass, inFrame;
+    // Sequential views get fresh IDs. A recursive view borrows a slot while its caller is suspended.
+    static final class Pass {
+        int id, index;
+        boolean opaque, translucent, farPrepared, patchDraws;
+
+        void reset(int id, int index) {
+            this.id = id;
+            this.index = index;
+            opaque = translucent = farPrepared = patchDraws = false;
+        }
+    }
+
+    private static final java.util.ArrayList<Pass> stack = new java.util.ArrayList<>(java.util.List.of(new Pass()));
+    private static int serial, ordinal, depth;
+
+    static Pass active() { return stack.get(Math.max(0, depth - 1)); }
+    public static boolean renderingLevel() { return depth > 0; }
     /** Whether the level was drawn yet this frame; the first time it is, the frame's pass is already under way. */
     private static boolean drawn;
 
@@ -24,23 +40,27 @@ public final class LevelPasses {
 
     /** A new frame, and its first pass. */
     public static void beginFrame() {
-        pass++;
-        inFrame = 0;
+        ordinal = 0;
+        active().reset(++serial, ordinal);
         drawn = false;
         FarLod.beginPass();
     }
 
     /** The level is about to be drawn: the frame's first pass goes on, a later one starts afresh. */
     public static void begin() {
+        if (depth == stack.size()) stack.add(new Pass());
+        depth++;
         if (!drawn) { drawn = true; return; }
-        pass++;
-        inFrame++;
+        active().reset(++serial, ++ordinal);
         FarLod.beginPass();
     }
 
-    /** Counts up by one for every pass, so a value saved during one pass tells whether it is still under way. */
-    public static int current() { return pass; }
+    /** Resume the calling camera after a recursive render. The last top-level pass stays available to post effects. */
+    public static void end() { depth--; }
+
+    /** Unique ID for this invocation, including after a child returns. */
+    public static int current() { return active().id; }
 
     /** Which pass of this frame is under way, from 0, capped at {@link #TRACKED} - 1. */
-    public static int inFrame() { return Math.clamp(inFrame, 0, TRACKED - 1); }
+    public static int inFrame() { return Math.clamp(active().index, 0, TRACKED - 1); }
 }

@@ -4,7 +4,7 @@ import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicEvents;
 import io.github.pirut.chunks3.CubicPoiClaims;
 import io.github.pirut.chunks3.CubicSpawns;
-import io.github.pirut.chunks3.fabric.axiom.AxiomCubes;
+import io.github.pirut.chunks3.compat.axiom.AxiomCubes;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.portal.CubicTravel;
 import java.util.IdentityHashMap;
@@ -35,6 +35,7 @@ public final class Chunks3Fabric implements ModInitializer {
 
     @Override
     public void onInitialize() {
+        io.github.pirut.chunks3.config.Chunks3Config.loadServer(net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir());
         CubePayloads.register(new FabricPayloads());
         FabricVersionCheck.register();
 

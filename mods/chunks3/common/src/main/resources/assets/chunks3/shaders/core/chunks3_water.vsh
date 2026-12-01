@@ -15,13 +15,22 @@ uniform int FogShape;
 uniform float EarthCurvature;
 uniform float EarthFlat;
 uniform float EarthDepthBias;
+uniform vec4 VerticalView;
 
 out float vertexDistance;
 out vec4 vertexColor;
 out vec2 texCoord0;
+out float height;
+#ifdef EARTH_PATCH_MASK
+// Where the vertex is drawn from the camera, for the zoom patch's mask (chunks3_water.fsh).
+out vec3 earthPosition;
+#endif
 
 void main() {
     vec3 pos = Position + ChunkOffset;
+    height = pos.y;
+    gl_ClipDistance[0] = pos.y - VerticalView.x;
+    gl_ClipDistance[1] = VerticalView.w - pos.y;
     float curveRadius = max(0.0, length(pos.xz) - EarthFlat);
     pos.y -= EarthCurvature * curveRadius * curveRadius;
     gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
@@ -30,4 +39,7 @@ void main() {
     vertexDistance = FogShape == 0 ? length(pos) : max(length(pos.xz), abs(pos.y));
     vertexColor = Color * texture(Sampler2, clamp(vec2(UV2) / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
     texCoord0 = UV0;
+#ifdef EARTH_PATCH_MASK
+    earthPosition = pos;
+#endif
 }

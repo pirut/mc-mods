@@ -7,6 +7,9 @@
  *   <li>{@link io.github.pirut.chunks3.CubeWorld} holds a level's cubes;
  *       {@link io.github.pirut.chunks3.ServerCubeWorld} makes, loads, saves and sends them
  *       around players, and {@link io.github.pirut.chunks3.CubeStorage} keeps edited cubes on disk.</li>
+ *   <li>{@link io.github.pirut.chunks3.ChunkTickets} keeps the cubes round chunk tickets loaded with nobody
+ *       near ({@code /forceload} at the height it was run from, portals, mods' chunk loaders), through
+ *       {@link io.github.pirut.chunks3.ResidentCubes}.</li>
  *   <li>{@link io.github.pirut.chunks3.CubicEvents} wires the engine into the game's events;
  *       {@link io.github.pirut.chunks3.Cubic} registers the cubic dimensions and the generators their cubes come from.</li>
  *   <li>{@link io.github.pirut.chunks3.CubeLight}, {@link io.github.pirut.chunks3.CubicSpawns},

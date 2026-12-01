@@ -1,0 +1,35 @@
+{
+  "parent": "axismundi:root",
+  "display": {
+    "icon": { "id": "minecraft:dragon_egg" },
+    "title": { "translate": "advancement.axismundi.dragon_overhead.title" },
+    "description": { "translate": "advancement.axismundi.dragon_overhead.description" },
+    "frame": "challenge",
+    "show_toast": true,
+    "announce_to_chat": true,
+    "hidden": false
+  },
+  "criteria": {
+    "killed_dragon": {
+      "trigger": "minecraft:player_killed_entity",
+      "conditions": {
+        "player": [
+          {
+            "condition": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": {
+              "location": { "dimension": "axismundi:world" }
+            }
+          }
+        ],
+        "entity": [
+          {
+            "condition": "minecraft:entity_properties",
+            "entity": "this",
+            "predicate": { "type": "minecraft:ender_dragon" }
+          }
+        ]
+      }
+    }
+  }
+}

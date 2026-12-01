@@ -64,7 +64,11 @@ final class FarGpu {
     /** Draws faces by index; -Dchunks3.far.indexed=false draws six corners per face as before build 52. */
     static final boolean INDEXED = !"false".equals(System.getProperty("chunks3.far.indexed"));
     private static final boolean INDEXED_ALLOCATOR = !"false".equals(System.getProperty("chunks3.far.indexedAllocator"));
-    private final int arenaQuads;
+    private final int arenaQuads, maxArenaQuads;
+    // Apple GL can serialize a small glBufferSubData behind draws reading another
+    // part of the same 64 MiB texture. Only map ranges the GPU can no longer read.
+    final boolean mapRanges;
+    private final FarUploadFences fences = new FarUploadFences();
     private final List<Arena> arenas = new ArrayList<>();
     private final TextureBuffer columns = new TextureBuffer(GL30C.GL_RGBA32I, 4096, true);
     /**
@@ -87,10 +91,17 @@ final class FarGpu {
     /** The vanilla three in far terrain's own finer depth, testing the game's blocks by hand (see {@link FarShaders#PRECISE_DEPTH}). */
     @Nullable private Program[] precise;
     @Nullable private boolean[] preciseFailed;
-    /** The game's projection while far terrain draws in its own finer depth (see {@link FarPlainDepth}); null otherwise. */
-    @Nullable private Matrix4f gameProjection;
+    /**
+     * The game's projection while far terrain draws in its own finer depth (see {@link FarPlainDepth}); null otherwise. With
+     * the inverse of the projection it draws in and the game's depth buffer's fixed-point range, which its test against the
+     * game's blocks shares with the merge (see {@link FarLodShaders#FAR_AS_GAME}).
+     */
+    @Nullable private Matrix4f gameProjection, farInverse;
+    private float gameSteps;
     /** Whether this draw bound the copy of the game's depth, to put back at its end. */
     private boolean blocksBound;
+    /** 1x1 opaque white texture bound on unit 0 for Tier 3 terrain pack shaders, which receive far terrain colour through vertex colour. */
+    private int whiteTexture;
     /** The Earth's curve and the high-altitude haze for this frame (see {@link EarthView}, {@link FarAtmosphere}). */
     private float curvature, atmosphere;
     @Nullable private FarShaders.PackPatch packSource;
@@ -105,7 +116,7 @@ final class FarGpu {
      * testing depth before shading. The one-pass program drops fragments and writes depth, so
      * every face under a pixel was shaded, pack code and all, however many lay behind.
      * {@code -Dchunks3.far.depthPrepass} is {@code true}, {@code false}, or by default
-     * {@code auto}: on except on Apple's GPUs (see {@link #prepassByDefault}).
+     * {@code auto}: on except on Apple's and AMD's GPUs (see {@link #prepassByDefault}).
      */
     private static final String DEPTH_PREPASS = System.getProperty("chunks3.far.depthPrepass", "auto");
     /** Whether this GL draws the depth pre-pass (see {@link #DEPTH_PREPASS}). */
@@ -132,6 +143,8 @@ final class FarGpu {
 
     FarGpu() {
         RenderSystem.assertOnRenderThread();
+        mapRanges = GL.getCapabilities().OpenGL32 && String.valueOf(GL11C.glGetString(GL11C.GL_VENDOR))
+                .toLowerCase(java.util.Locale.ROOT).contains("apple");
         depthPrepass = prepassByDefault(DEPTH_PREPASS, GL11C.glGetString(GL11C.GL_VENDOR), GL11C.glGetString(GL11C.GL_RENDERER));
         vao = GL30C.glGenVertexArrays();
         if (INDEXED) {
@@ -151,40 +164,89 @@ final class FarGpu {
             }
         }
         int max = GL11C.glGetInteger(GL31C.GL_MAX_TEXTURE_BUFFER_SIZE);
-        arenaQuads = Math.max(1 << 16, Math.min(ARENA_QUADS, max));
+        maxArenaQuads = Math.max(1 << 16, max);
+        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 512), 64, 65536) * 64 : ARENA_QUADS;
+        arenaQuads = Math.min(page, maxArenaQuads);
         version = glslVersion() + (INDEXED ? "#define EARTH_INDEXED\n" : "");
+        if (version.startsWith("#version 150"))
+            Cubic.LOGGER.info("Far terrain uses GLSL 1.50; this OpenGL context is 3.2");
     }
 
     /**
      * Whether to draw the depth pre-pass, from the flag and the GL's vendor and renderer. Measured
      * at Sharpest under Photon over Yosemite, it took an RTX 2080 Ti from 51.4 to 62.6 fps (far
      * terrain 13.5 to 10.4 ms of GPU time), while in build 61 it measured about 20% slower on an M4
-     * Pro Mac. So {@code auto} leaves it off on Apple's GPUs.
+     * Pro Mac. So {@code auto} leaves it off on Apple's GPUs. It has only ever been measured on those
+     * two, and a build 80 player on an AMD GPU (Windows) crashed inside AMD's driver ({@code atio6axx.dll},
+     * an access violation outside the JVM, issue 290) as far terrain's pack programs began to draw,
+     * so {@code auto} also leaves it off on AMD's until it has been run there; the flag still turns it on.
      */
     static boolean prepassByDefault(String setting, @Nullable String vendor, @Nullable String renderer) {
         if ("true".equals(setting)) return true;
         if ("false".equals(setting)) return false;
-        return !mentionsApple(vendor) && !mentionsApple(renderer);
+        return !mentionsApple(vendor) && !mentionsApple(renderer) && !mentionsAmd(vendor) && !mentionsAmd(renderer);
     }
 
     private static boolean mentionsApple(@Nullable String text) {
         return text != null && text.toLowerCase(java.util.Locale.ROOT).contains("apple");
     }
 
-    /** True when this GL can draw far terrain at all (OpenGL 3.3). */
-    static boolean supported() {
-        GLCapabilities caps = GL.getCapabilities();
-        return caps.OpenGL33;
+    /** AMD's drivers name themselves "ATI Technologies Inc." (vendor) and "AMD Radeon ..." (renderer). */
+    private static boolean mentionsAmd(@Nullable String text) {
+        if (text == null) return false;
+        String lower = text.toLowerCase(java.util.Locale.ROOT);
+        return lower.contains("ati technologies") || lower.contains("amd") || lower.contains("radeon");
     }
 
-    private static String glslVersion() {
+    /**
+     * True when this GL can draw far terrain. The shaders read integer buffer textures
+     * ({@code usamplerBuffer}, {@code texelFetch}) and bit-cast look texels with {@code uintBitsToFloat},
+     * and the draw is a vertex-array multi-draw with an unsigned-integer uniform. Those are OpenGL 3.0
+     * to 3.2 features, plus {@code uintBitsToFloat}, which is GLSL 3.30 or {@code GL_ARB_shader_bit_encoding}.
+     * A Fabric window's 3.2 core context has them and does not set {@code OpenGL33}.
+     */
+    static boolean supported() {
         GLCapabilities caps = GL.getCapabilities();
-        String number = caps.OpenGL46 ? "460" : caps.OpenGL45 ? "450" : caps.OpenGL44 ? "440" : caps.OpenGL43 ? "430"
-                : caps.OpenGL42 ? "420" : caps.OpenGL41 ? "410" : caps.OpenGL40 ? "400" : "330";
-        return "#version " + number + " core\n";
+        boolean multiDraw = (INDEXED ? caps.glMultiDrawElementsBaseVertex : caps.glMultiDrawArrays) != 0;
+        return supported(caps.glGenVertexArrays != 0, caps.glTexBuffer != 0, caps.glUniform1ui != 0, multiDraw,
+                caps.OpenGL33 || caps.GL_ARB_shader_bit_encoding);
+    }
+
+    /** The feature check behind {@link #supported()}. */
+    static boolean supported(boolean vertexArrays, boolean bufferTextures, boolean uintUniforms, boolean multiDraw, boolean bitCast) {
+        return vertexArrays && bufferTextures && uintUniforms && multiDraw && bitCast;
+    }
+
+    /** The GLSL header baked into far terrain's programs, from the current context. */
+    static String glslVersion() {
+        GLCapabilities caps = GL.getCapabilities();
+        return glslVersion(caps.OpenGL46, caps.OpenGL45, caps.OpenGL44, caps.OpenGL43, caps.OpenGL42, caps.OpenGL41, caps.OpenGL40, caps.OpenGL33,
+                caps.GL_ARB_shader_bit_encoding, caps.GL_ARB_explicit_attrib_location);
+    }
+
+    /**
+     * The same header from version flags. A 3.3 or newer context keeps the version it has always had
+     * ({@code #version 330 core} through {@code 460}). A 3.2 core context rejects {@code #version 330},
+     * so the header is {@code #version 150 core}. {@code uintBitsToFloat} and {@code layout(location)}
+     * are GLSL 3.30; the shader text already uses both, and on 3.2 they compile when the driver
+     * exposes the extensions that provide them. No shader body changes for that.
+     */
+    static String glslVersion(boolean gl46, boolean gl45, boolean gl44, boolean gl43, boolean gl42, boolean gl41, boolean gl40, boolean gl33,
+            boolean bitEncoding, boolean explicitLocations) {
+        if (gl46 || gl45 || gl44 || gl43 || gl42 || gl41 || gl40 || gl33) {
+            String number = gl46 ? "460" : gl45 ? "450" : gl44 ? "440" : gl43 ? "430"
+                    : gl42 ? "420" : gl41 ? "410" : gl40 ? "400" : "330";
+            return "#version " + number + " core\n";
+        }
+        StringBuilder header = new StringBuilder("#version 150 core\n");
+        // Extensions before any shader text: a #extension line after a declaration is an error.
+        if (bitEncoding) header.append("#extension GL_ARB_shader_bit_encoding : enable\n");
+        if (explicitLocations) header.append("#extension GL_ARB_explicit_attrib_location : enable\n");
+        return header.toString();
     }
 
     long quadBytes() { return quadBytes; }
+    int pageBytes() { return arenaQuads * 16; }
 
     // Columns ------------------------------------------------------------------------------------
 
@@ -192,7 +254,14 @@ final class FarGpu {
     int slot(int x0, int baseY, int z0, int level) {
         int slot = freeSlots.isEmpty() ? nextSlot++ : freeSlots.popInt();
         columns.ensure(slot + 1);
-        columns.upload(slot, new int[] {x0, baseY, z0, level});
+        if (mapRanges && BATCH_STAMPS) {
+            int i = slot * 4;
+            columns.contents[i] = x0;
+            columns.contents[i + 1] = baseY;
+            columns.contents[i + 2] = z0;
+            columns.contents[i + 3] = level;
+            stamped.mark(slot);
+        } else columns.upload(slot, new int[] {x0, baseY, z0, level});
         return slot;
     }
 
@@ -212,9 +281,11 @@ final class FarGpu {
      */
     void stamp(int slot, int now, boolean merging) {
         if (slot < 0) return;
-        if (stamping) {
+        if (stamping || mapRanges && BATCH_STAMPS) {
             int at = slot * 4 + 3;
-            columns.contents[at] = columns.contents[at] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
+            int value = columns.contents[at] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
+            if (columns.contents[at] == value) return;
+            columns.contents[at] = value;
             stamped.mark(slot);
             return;
         }
@@ -238,7 +309,8 @@ final class FarGpu {
         if (!BATCH_STAMPS) return;
         if (!stamping) throw new IllegalStateException("Column stamp batch not open");
         stamping = false;
-        stamped.flush(columns::uploadRange);
+        if (mapRanges) stamped.flushWhole(columns::publish);
+        else stamped.flush(columns::uploadRange);
     }
 
     /**
@@ -248,35 +320,49 @@ final class FarGpu {
     /** Whether the shader pack's far program is jittered for its TAA, so a dither changes every frame. */
     boolean jittered() { return packJittered; }
 
-    @Nullable Allocation upload(int[] quads, int[] counts, @Nullable int[] grid) {
+    @Nullable Allocation reserve(int[] quads, int[] counts, @Nullable int[] grid) {
         int faces = quads.length / 4, size = faces + (grid == null ? 0 : grid.length / 4);
         if (faces == 0) return null;
         Arena arena = null;
         FarArenaRanges.Allocation range = null;
-        for (Arena candidate : arenas) if ((range = candidate.allocate(size)) != null) { arena = candidate; break; }
+        for (Arena candidate : arenas) if ((!mapRanges || candidate.buffer.capacity <= arenaQuads || candidate.buffer.capacity == size)
+                && (range = candidate.allocate(size)) != null) { arena = candidate; break; }
         if (arena == null) {
-            arena = new Arena(arenaQuads);
+            if (size > maxArenaQuads) return null;
+            arena = new Arena(Math.max(arenaQuads, size));
             arenas.add(arena);
             range = arena.allocate(size);
             if (range == null) return null;
         }
         int start = range.start();
-        if (grid != null) {
-            for (int i = 0; i < quads.length; i += 4) if ((quads[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) quads[i + 1] = start + faces;
-            arena.buffer.upload(start + faces, grid);
-        }
-        arena.buffer.upload(start, quads);
         int[] firsts = new int[counts.length];
         for (int i = 0, at = start; i < counts.length; at += counts[FarMesher.STORED[i]], i++) firsts[FarMesher.STORED[i]] = at;
         quadBytes += size * 16L;
         return new Allocation(arena, range, start, size, counts.clone(), firsts, grid != null);
     }
 
+    /** Writes an exclusively reserved slice. The range is first drawn after the final slice. */
+    void write(Allocation allocation, int[] data, int texel, int count, int base, boolean relocate) {
+        if (relocate) {
+            for (int i = texel * 4; i < (texel + count) * 4; i += 4) {
+                if ((data[i] >> 10 & 7) >= FarMesher.SMOOTH_TOP) data[i + 1] = allocation.start + data.length / 4;
+            }
+        }
+        int first = allocation.start + base + texel;
+        allocation.arena.buffer.write(first, data, texel * 4, count * 4, mapRanges);
+    }
+
     void free(@Nullable Allocation allocation) {
         if (allocation == null) return;
-        allocation.arena.release(allocation.range);
+        if (mapRanges) retire(() -> allocation.arena.release(allocation.range));
+        else allocation.arena.release(allocation.range);
         quadBytes -= allocation.size * 16L;
     }
+
+    void retire(Runnable release) { fences.retire(release); }
+
+    void reclaim(long deadline) { if (mapRanges) fences.reclaim(deadline); }
+
 
     // Drawing ------------------------------------------------------------------------------------
 
@@ -310,15 +396,18 @@ final class FarGpu {
         this.frame = frame;
         previousProgram = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
         use(program);
+        clipWas = viewing ? ViewHeights.clip(true) : 0;
 
         int atlas = Minecraft.getInstance().getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId();
         int lightmap = RenderSystem.getShaderTexture(2);
         previousActive = GlStateManager._getActiveTexture();
-        bind2d(ATLAS_UNIT, atlas, packMode);
+        bind2d(ATLAS_UNIT, program.terrain ? whiteTexture() : atlas, packMode);
         bind2d(LIGHT_UNIT, lightmap, packMode);
         blocksBound = this.ground || precise();
         if (blocksBound) bind2d(BLOCKS_UNIT, FarBlockDepth.texture(), packMode);
         bindBuffer(LOOK_UNIT, looks.texture);
+        // A newly allocated slot also needs publication on frames that reuse the walk.
+        if (mapRanges && BATCH_STAMPS) stamped.flushWhole(columns::publish);
         bindBuffer(COLUMN_UNIT, columns.texture);
         GlStateManager._activeTexture(previousActive);
         previousVao = GL11C.glGetInteger(GL30C.GL_VERTEX_ARRAY_BINDING);
@@ -362,6 +451,17 @@ final class FarGpu {
     }
 
     private boolean packMode, near, ground;
+    /** The vertical view far terrain draws with until set again (see {@link #verticalView}), and whether it hides any height. */
+    private final float[] viewBounds = new float[4];
+    private float[] verticalView = ViewHeights.relative(null, 0);
+    private boolean viewing;
+    private int clipWas;
+
+    /** Sets the heights shown for the draws that follow (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null shows all. */
+    void verticalView(@Nullable io.github.pirut.chunks3.VerticalView view, double cameraY) {
+        verticalView = ViewHeights.relative(view, cameraY, viewBounds);
+        viewing = view != null;
+    }
     @Nullable private FarShaders.PackPatch patch;
     private Matrix4f modelView, projection;
     private Vec3 camera;
@@ -399,7 +499,20 @@ final class FarGpu {
             FloatBuffer matrix = stack.mallocFloat(16);
             GL20C.glUniformMatrix4fv(program.location("earth_ModelView"), false, modelView.get(matrix));
             GL20C.glUniformMatrix4fv(program.location("earth_Projection"), false, projection.get(matrix));
-            if (precise()) GL20C.glUniformMatrix4fv(program.location("earth_GameProjection"), false, gameProjection.get(matrix));
+            if (precise()) {
+                GL20C.glUniformMatrix4fv(program.location("earth_GameProjection"), false, gameProjection.get(matrix));
+                GL20C.glUniformMatrix4fv(program.location("earth_FarInverse"), false, farInverse.get(matrix));
+                GL20C.glUniform1f(program.location("earth_GameSteps"), gameSteps);
+                if (ZoomCubes.ENABLED) {
+                    ZoomMask mask = patchMask;
+                    int count = mask == null ? 0 : mask.count();
+                    GL20C.glUniform1i(program.location("earth_PatchCount"), count);
+                    if (count > 0) {
+                        GL20C.glUniform4f(program.location("earth_PatchBounds"), mask.bounds()[0], mask.bounds()[1], mask.bounds()[2], mask.bounds()[3]);
+                        GL20C.glUniform4fv(program.location("earth_PatchTiles"), stack.mallocFloat(count * 4).put(mask.tiles(), 0, count * 4).flip());
+                    }
+                }
+            }
             GL20C.glUniform1fv(program.location("earth_Shade"), shade);
             if (program.dh) {
                 // What Iris sets on a pack's Distant Horizons program in place of the old built-in matrices.
@@ -412,20 +525,35 @@ final class FarGpu {
                         modelView.invert(inverse).transpose3x3(new org.joml.Matrix3f()).get(stack.mallocFloat(9)));
                 GL20C.glUniform1f(program.location("mircoOffset"), 0.01F);
                 GL20C.glUniform1f(program.location("clipDistance"), FarLod.nearReach());
+            } else if (program.terrain) {
+                // What Iris sets on a pack's vanilla terrain program in place of the old built-in matrices and chunk state.
+                Matrix4f inverse = new Matrix4f();
+                GL20C.glUniformMatrix4fv(program.location("iris_ModelViewMat"), false, modelView.get(matrix));
+                GL20C.glUniformMatrix4fv(program.location("iris_ModelViewMatInverse"), false, modelView.invert(inverse).get(matrix));
+                GL20C.glUniformMatrix4fv(program.location("iris_ProjMat"), false, projection.get(matrix));
+                GL20C.glUniformMatrix4fv(program.location("iris_ProjMatInverse"), false, projection.invert(inverse).get(matrix));
+                GL20C.glUniformMatrix3fv(program.location("iris_NormalMat"), false,
+                        modelView.invert(inverse).transpose3x3(new org.joml.Matrix3f()).get(stack.mallocFloat(9)));
+                GL20C.glUniformMatrix4fv(program.location("iris_TextureMat"), false, new Matrix4f().get(matrix));
+                GL20C.glUniform3f(program.location("iris_ChunkOffset"), 0.0F, 0.0F, 0.0F);
+                GL20C.glUniform1f(program.location("iris_currentAlphaTest"), 0.0F);
             }
         }
-        int bx = (int) Math.floor(camera.x), by = (int) Math.floor(camera.y), bz = (int) Math.floor(camera.z);
+        int bx = CameraSpace.block(camera.x), by = CameraSpace.block(camera.y), bz = CameraSpace.block(camera.z);
         GL20C.glUniform3i(program.location("earth_CameraBlock"), bx, by, bz);
-        GL20C.glUniform3f(program.location("earth_CameraFraction"), (float) (camera.x - bx), (float) (camera.y - by), (float) (camera.z - bz));
+        GL20C.glUniform3f(program.location("earth_CameraFraction"),
+                CameraSpace.fraction(camera.x, bx), CameraSpace.fraction(camera.y, by), CameraSpace.fraction(camera.z, bz));
         GL20C.glUniform1f(program.location("earth_Grow"), grow(projection));
         if (EarthView.ENABLED) GL20C.glUniform1f(program.location("earth_Curvature"), curvature);
         if (FarAtmosphere.ENABLED) GL20C.glUniform1f(program.location("earth_Atmosphere"), atmosphere);
         GL20C.glUniform1i(program.location("earth_FogShape"), RenderSystem.getShaderFogShape().getIndex());
         GL20C.glUniform1f(program.location("earth_FogStart"), RenderSystem.getShaderFogStart());
         GL20C.glUniform1f(program.location("earth_FogEnd"), RenderSystem.getShaderFogEnd());
+        GL20C.glUniform4f(program.location("earth_VerticalView"), verticalView[0], verticalView[1], verticalView[2], verticalView[3]);
         float[] fog = RenderSystem.getShaderFogColor(), colour = RenderSystem.getShaderColor();
         GL20C.glUniform4f(program.location("earth_FogColor"), fog[0], fog[1], fog[2], fog[3]);
         GL20C.glUniform4f(program.location("earth_ColorModulator"), colour[0], colour[1], colour[2], colour[3]);
+        if (program.terrain) GL20C.glUniform4f(program.location("iris_ColorModulator"), colour[0], colour[1], colour[2], colour[3]);
         GL20C.glUniform1i(program.location("earth_Quads"), QUAD_UNIT);
         GL20C.glUniform1i(program.location("earth_Looks"), LOOK_UNIT);
         GL20C.glUniform1i(program.location("earth_Columns"), COLUMN_UNIT);
@@ -539,6 +667,7 @@ final class FarGpu {
         if (current.irisUniforms != null) current.irisUniforms.done();
         GlStateManager._glUseProgram(previousProgram);
         current = null;
+        if (viewing) ViewHeights.restoreClip(clipWas);
         if (phase == SHADE) {
             RenderSystem.depthFunc(shadeDepthFunc);
             RenderSystem.depthMask(true);
@@ -564,7 +693,7 @@ final class FarGpu {
      */
     boolean prepassReady(@Nullable FarShaders.PackPatch patch) {
         // A pack's Distant Horizons program is its own vertex shader too, which the pre-pass can't match corner for corner.
-        if (!depthPrepass || patch == null || patch.dh() || !prepassSafe(patch) || GL11C.glIsEnabled(GL11C.GL_BLEND)) return false;
+        if (!depthPrepass || patch == null || !patch.ownDepth() || patch.dh() || !prepassSafe(patch) || GL11C.glIsEnabled(GL11C.GL_BLEND)) return false;
         boolean wasNear = near, wasGround = ground;
         int was = phase;
         near = ground = false;
@@ -725,6 +854,7 @@ final class FarGpu {
         boolean holds(int pick, long setting) { return pick != -1 && this.pick == pick && this.setting == setting; }
 
         void close() {
+            for (Kept kept : draws) kept.close();
             draws.clear();
             count = 0;
             pick = -1;
@@ -737,6 +867,38 @@ final class FarGpu {
         int[] firsts = new int[256], counts = new int[256];
         float[] boxes = new float[256 * 6];
         float[] reaches = new float[256];
+        private IntBuffer starts, sizes;
+        private PointerBuffer offsets;
+        private boolean prepared;
+
+        /** GL 4.1 consumes client-side command arrays. Convert a recording on its first
+         * replay, then submit the same native arrays until the view changes. */
+        void replay() {
+            if (!prepared) {
+                if (sizes == null || sizes.capacity() < draws) {
+                    close();
+                    starts = MemoryUtil.memAllocInt(draws);
+                    sizes = MemoryUtil.memAllocInt(draws);
+                    if (INDEXED) offsets = MemoryUtil.memCallocPointer(draws);
+                }
+                starts.clear().limit(draws);
+                sizes.clear().limit(draws);
+                if (INDEXED) offsets.clear().limit(draws);
+                for (int i = 0; i < draws; i++) {
+                    starts.put(i, firsts[i] * (INDEXED ? 4 : 6));
+                    sizes.put(i, counts[i] * 6);
+                }
+                prepared = true;
+            }
+            if (INDEXED) GL32C.glMultiDrawElementsBaseVertex(GL11C.GL_TRIANGLES, sizes, GL11C.GL_UNSIGNED_INT, offsets, starts);
+            else GL14C.glMultiDrawArrays(GL11C.GL_TRIANGLES, starts, sizes);
+        }
+
+        void close() {
+            MemoryUtil.memFree(starts);
+            MemoryUtil.memFree(sizes);
+            MemoryUtil.memFree(offsets);
+        }
     }
 
     /** Records what is drawn from now until {@link #end}, in place of what the recording held. */
@@ -763,6 +925,7 @@ final class FarGpu {
         draw.arena = arena;
         draw.fade = drawingFade;
         draw.draws = arena.draws;
+        draw.prepared = false;
     }
 
     /**
@@ -780,18 +943,9 @@ final class FarGpu {
         for (int i = 0; i < recording.count; i++) {
             Kept draw = recording.draws.get(i);
             if (draw.fade != drawingFade) fade(draw.fade);
-            Arena arena = draw.arena;
-            arena.clearDraws();
-            if (arena.firsts.length < draw.draws) {
-                arena.firsts = new int[draw.draws];
-                arena.counts = new int[draw.draws];
-                arena.boxes = new float[draw.draws * 6];
-                arena.reaches = new float[draw.draws];
-            }
-            System.arraycopy(draw.firsts, 0, arena.firsts, 0, draw.draws);
-            System.arraycopy(draw.counts, 0, arena.counts, 0, draw.draws);
-            arena.draws = draw.draws;
-            flush();
+            faces(draw.arena);
+            draw.replay();
+            ranges += draw.draws;
         }
         end();
         return true;
@@ -927,6 +1081,26 @@ final class FarGpu {
     /** After the shading pass: its culling was for that pass alone. */
     void cullDone() { if (hiddenCull != null) hiddenCull.done(); }
 
+    private int whiteTexture() {
+        if (whiteTexture != 0) return whiteTexture;
+        whiteTexture = GL11C.glGenTextures();
+        int active = GlStateManager._getActiveTexture();
+        int bound = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, whiteTexture);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            java.nio.ByteBuffer pixel = stack.malloc(4);
+            pixel.put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).put((byte) 0xFF).flip();
+            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, 1, 1, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixel);
+        }
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL13C.GL_CLAMP_TO_EDGE);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL13C.GL_CLAMP_TO_EDGE);
+        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, bound);
+        GlStateManager._activeTexture(active);
+        return whiteTexture;
+    }
+
     private void bind2d(int unit, int texture, boolean packMode) {
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
         previous2d[unit] = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
@@ -973,7 +1147,10 @@ final class FarGpu {
             try { vanilla[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain"); }
             catch (IllegalStateException failure) {
                 vanillaFailed[fade] = true;
-                if (fade == NO_FADE) Cubic.LOGGER.error("Far terrain shader failed to build; far terrain is off", failure);
+                if (fade == NO_FADE) {
+                    Cubic.LOGGER.error("Far terrain shader failed to build; far terrain is off", failure);
+                    FarTerrainNotices.request(FarTerrainNotice.Reason.SHADER_BUILD);
+                }
                 else Cubic.LOGGER.warn("Far terrain's fade between levels failed to build; levels meet without it", failure);
             }
         }
@@ -987,7 +1164,7 @@ final class FarGpu {
             preciseFailed = new boolean[3];
         }
         if (precise[fade] == null && !preciseFailed[fade]) {
-            String header = version + FarShaders.PRECISE_DEPTH + FarShaders.fade(fade);
+            String header = version + FarShaders.PRECISE_DEPTH + (ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "") + FarShaders.fade(fade);
             try { precise[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain in its own depth"); }
             catch (IllegalStateException failure) {
                 preciseFailed[fade] = true;
@@ -1000,14 +1177,26 @@ final class FarGpu {
     /** Whether the precise program builds, which far terrain needs before it draws in its own depth. */
     boolean preciseReady() { return preciseProgram(NO_FADE) != null; }
 
-    /** Has the draws that follow use far terrain's own finer depth, against this game projection; null puts them back in the game's. */
-    void plainDepth(@Nullable Matrix4f game) { gameProjection = game; }
+    /** Has the draws that follow use far terrain's own finer depth, against this game projection; {@code null} puts them back in the game's. */
+    void plainDepth(@Nullable FarPlainDepth own) {
+        gameProjection = own == null ? null : own.gameProjection();
+        farInverse = own == null ? null : own.inverse();
+        gameSteps = own == null ? 0 : FarBlockDepth.steps();
+    }
 
     private boolean precise() { return gameProjection != null && !packMode; }
+
+    /** The zoom patch's tiles far terrain in its own depth leaves out from the next {@link #begin} on (see {@link ZoomMask}); null for none. */
+    @Nullable private ZoomMask patchMask;
+
+    void patchMask(@Nullable ZoomMask mask) { patchMask = mask; }
 
     void curvature(float value) { curvature = value; }
 
     void atmosphere(float value) { atmosphere = value; }
+
+    /** The high-altitude haze set for this frame (see {@link FarAtmosphere}). */
+    float atmosphere() { return atmosphere; }
 
     /** The vanilla program drawing only where the game drew none of its blocks (see {@link FarShaders#GROUND}). */
     @Nullable private Program vanillaGroundProgram(int fade) {
@@ -1077,6 +1266,25 @@ final class FarGpu {
             Cubic.LOGGER.warn("The shader pack's Distant Horizons terrain program does not build for far terrain; using plain colors");
             // From the next frame far terrain draws as under a pack with no support for it, in the game's own depth.
             if (ShaderBlocks.IRIS) FarDhPack.failed(patch);
+        } else if (packPatched && patch.terrain()) {
+            // The pack's own solid terrain program draws into the already-bound G-buffer targets (see FarTerrainPack).
+            pack[fade] = linkPack(null, FarShaders.terrainFragment(version, patch, fade, false),
+                    "far terrain (shader pack's terrain program)", header, true, patch);
+            if (pack[fade] != null) {
+                if (fade == NO_FADE) {
+                    packJittered = false;
+                    Cubic.LOGGER.info("Far terrain uses the shader pack's solid terrain program ({} targets)", patch.outputs());
+                }
+                return pack[fade];
+            }
+            if (fade != NO_FADE) {
+                packFailed[fade] = true;
+                Cubic.LOGGER.warn("Far terrain's fade between levels does not build with the shader pack; levels meet without it");
+                return null;
+            }
+            packPatched = false;
+            Cubic.LOGGER.warn("The shader pack's solid terrain program does not build for far terrain; using plain colors");
+            if (ShaderBlocks.IRIS) FarTerrainPack.failed(patch);
         } else if (packPatched) {
             pack[fade] = linkPack(jitter, FarShaders.packFragment(version, packCode(patch), ownDepth, fade), "far terrain (shader pack)", header, packSamplers);
             if (pack[fade] != null) {
@@ -1097,7 +1305,10 @@ final class FarGpu {
         pack[fade] = linkPack(jitter, header + FarShaders.PACK_FALLBACK, "far terrain (plain, shader pack)", header, false);
         if (pack[fade] == null) {
             packFailed[fade] = true;
-            if (fade == NO_FADE) Cubic.LOGGER.error("Far terrain shader failed to build");
+            if (fade == NO_FADE) {
+                Cubic.LOGGER.error("Far terrain shader failed to build");
+                FarTerrainNotices.request(FarTerrainNotice.Reason.SHADER_BUILD);
+            }
         } else if (fade == NO_FADE) {
             packJittered = pack[fade].jittered;
         }
@@ -1149,6 +1360,9 @@ final class FarGpu {
         packGround[fade] = packPatched && patch != null && patch.dh()
                 ? linkPack(null, FarShaders.dhFragment(version, patch, packOwnDepth, fade, true), "far terrain under the game's blocks (shader pack's Distant Horizons program)",
                         header, true, patch)
+                : packPatched && patch != null && patch.terrain()
+                ? linkPack(null, FarShaders.terrainFragment(version, patch, fade, true), "far terrain under the game's blocks (shader pack's terrain program)",
+                        header, true, patch)
                 : packPatched && patch != null
                 ? linkPack(jitter, FarShaders.packFragment(version, packCode(patch), packOwnDepth, fade, true), "far terrain under the game's blocks (shader pack)",
                         header, packSamplers)
@@ -1160,6 +1374,19 @@ final class FarGpu {
         return packGround[fade];
     }
 
+    /** Additional targets are safe to draw into only if the Voxy program linked. */
+    java.util.List<Integer> voxyDrawBuffers(@Nullable FarShaders.PackPatch patch) {
+        if (patch == null || patch.opaqueDrawBuffers().size() < 2) return java.util.List.of();
+        boolean wasNear = near, wasGround = ground;
+        near = ground = false;
+        try {
+            return packProgram(patch, NO_FADE) != null && packPatched ? patch.opaqueDrawBuffers() : java.util.List.of();
+        } finally {
+            near = wasNear;
+            ground = wasGround;
+        }
+    }
+
     /** Whether the pack's Voxy code builds; once it fails, every fade uses the plain colours too. */
     private boolean packPatched;
 
@@ -1168,12 +1395,18 @@ final class FarGpu {
         return linkPack(jitter, fragment, name, header, samplers, null);
     }
 
-    /** The same; with {@code dh}, the vertex shader is the pack's Distant Horizons one after far terrain's own (see {@link FarShaders#dhVertex}). */
+    /** The same; with a custom vertex {@code patch} (Distant Horizons or solid terrain), the pack's own vertex shader runs after far terrain's. */
     @Nullable private Program linkPack(@Nullable String jitter, String fragment, String name, String header, boolean samplers,
-            @Nullable FarShaders.PackPatch dh) {
+            @Nullable FarShaders.PackPatch custom) {
         Program program = null;
-        if (dh != null) {
-            try { program = Program.link(FarShaders.dhVertex(header, dh), fragment, name); program.dh = true; }
+        if (custom != null && custom.dh()) {
+            try { program = Program.link(FarShaders.dhVertex(header, custom), fragment, name); program.dh = true; }
+            catch (IllegalStateException failure) {
+                Cubic.LOGGER.warn("Could not build {}", name, failure);
+                return null;
+            }
+        } else if (custom != null && custom.terrain()) {
+            try { program = Program.link(FarShaders.terrainVertex(header, custom), fragment, name); program.terrain = true; }
             catch (IllegalStateException failure) {
                 Cubic.LOGGER.warn("Could not build {}", name, failure);
                 return null;
@@ -1228,6 +1461,7 @@ final class FarGpu {
 
     void close() {
         RenderSystem.assertOnRenderThread();
+        fences.close();
         for (Arena arena : arenas) arena.close();
         arenas.clear();
         columns.close();
@@ -1240,6 +1474,7 @@ final class FarGpu {
         if (queryCull != null) { queryCull.close(); queryCull = null; }
         GL30C.glDeleteVertexArrays(vao);
         if (indices != 0) GL15C.glDeleteBuffers(indices);
+        if (whiteTexture != 0) { GL11C.glDeleteTextures(whiteTexture); whiteTexture = 0; }
     }
 
     /** A linked program and its uniform locations. */
@@ -1251,6 +1486,8 @@ final class FarGpu {
         boolean jittered;
         /** Whether this is a pack's Distant Horizons program, which takes its matrices under Iris's names. */
         boolean dh;
+        /** Whether this is a pack's solid terrain program (see {@link FarTerrainPack}), which takes Iris's vanilla terrain uniforms. */
+        boolean terrain;
 
         private Program(int id) { this.id = id; }
 
@@ -1321,8 +1558,36 @@ final class FarGpu {
             attach();
         }
 
+        /** Replace the entire backing store. The driver keeps the previous store for draws
+         * already submitted. Subdata writes to scattered texels can serialize each walk
+         * behind those draws on Apple GL. The CPU mirror includes untouched and reused slots. */
+        void publish() {
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+            try {
+                GL15C.glBufferData(GL31C.GL_COPY_WRITE_BUFFER, contents, GL15C.GL_STREAM_DRAW);
+            } finally { GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0); }
+        }
+
         /** A copy of one texel's ints, of a buffer that grows. */
         int[] texel(int texel) { return Arrays.copyOfRange(contents, texel * 4, texel * 4 + 4); }
+
+        /** The allocator owns this whole range exclusively, including on the GPU. */
+        void write(int first, int[] data, int offset, int length, boolean mapped) {
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+            try {
+                var target = mapped ? GL30C.glMapBufferRange(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, length * 4L,
+                        GL30C.GL_MAP_WRITE_BIT | GL30C.GL_MAP_UNSYNCHRONIZED_BIT) : null;
+                if (target != null) {
+                    target.asIntBuffer().put(data, offset, length);
+                    if (GL15C.glUnmapBuffer(GL31C.GL_COPY_WRITE_BUFFER)) return;
+                }
+                IntBuffer copy = MemoryUtil.memAllocInt(length);
+                try {
+                    copy.put(data, offset, length).flip();
+                    GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, first * 16L, copy);
+                } finally { MemoryUtil.memFree(copy); }
+            } finally { GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0); }
+        }
 
         /** Writes ints starting at a texel. */
         void upload(int texel, int[] data) {
