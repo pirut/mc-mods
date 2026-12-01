@@ -74,3 +74,6 @@ neoForge {
         }
     }
 }
+
+// HOME return-routing contract runs on both production loaders.
+sourceSets.test.java.srcDir '../common/src/homeTest/java'

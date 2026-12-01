@@ -77,7 +77,7 @@ public final class FabricPlatform implements Platform {
     /** What vanilla's block entity data packet does with the tag. */
     @Override public void handleUpdateTag(BlockEntity entity, CompoundTag tag, HolderLookup.Provider registries) { entity.loadWithComponents(tag, registries); }
 
-    @Override public CompoundTag persistentData(Entity entity) { return new CompoundTag(); }
+    @Override public CompoundTag persistentData(Entity entity) { return ((EntityData.Owner) entity).chunks3$entityData().get(); }
 
     @Override @Nullable public long[] tickTimes(MinecraftServer server, ResourceKey<Level> dimension) { return null; }
 }
