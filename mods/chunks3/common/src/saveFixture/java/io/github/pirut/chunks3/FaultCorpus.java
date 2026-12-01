@@ -42,10 +42,10 @@ public final class FaultCorpus {
             net.minecraft.resources.ResourceKey.create(Registries.DIMENSION, net.minecraft.resources.ResourceLocation.parse("earthplatform:cubic"));
 
     public static void register() {
+        if ("native-save".equals(System.getenv("EARTH_FAULT_MODE"))) return;
         Cubic.register(EARTH_LEVEL, (level, folder) -> new HighlandsGenerator(SEED, level.registryAccess().registryOrThrow(Registries.BIOME)))
-                .tickOwnership("native-save".equals(System.getenv("EARTH_FAULT_MODE"))
-                        ? CubicDimension.TickOwnership.CARRIER : CubicDimension.TickOwnership.CUBE)
-                .retainIncompleteSaves(!"native-save".equals(System.getenv("EARTH_FAULT_MODE")));
+                .tickOwnership(CubicDimension.TickOwnership.CUBE)
+                .retainIncompleteSaves(true);
     }
 
     private FaultCorpus() {}
@@ -84,9 +84,17 @@ public final class FaultCorpus {
         String kill = Optional.ofNullable(System.getenv("EARTH_FAULT_KILL")).orElse("");
         try {
             Files.createDirectories(out);
-            ServerLevel level = server.getLevel(EARTH_LEVEL);
+            boolean nativeWorld = mode.equals("native-save");
+            ServerLevel level = nativeWorld ? server.overworld() : server.getLevel(EARTH_LEVEL);
             if (level == null) throw new IllegalStateException("Missing cubic level");
-            if (!mode.equals("native-save") && Cubic.dimension(level.dimension()).tickOwnership() != CubicDimension.TickOwnership.CUBE) throw new AssertionError("fixture registration");
+            var registration = Cubic.dimension(level.dimension());
+            if (nativeWorld) {
+                if (registration != null && (registration.retainIncompleteSaves()
+                        || registration.tickOwnership() != CubicDimension.TickOwnership.CARRIER))
+                    throw new AssertionError("Native overworld enabled Earth save policies");
+            } else if (registration.tickOwnership() != CubicDimension.TickOwnership.CUBE) {
+                throw new AssertionError("Missing Earth fixture registration");
+            }
             Path folder = DimensionType.getStorageFolder(level.dimension(), server.getWorldPath(LevelResource.ROOT));
             ((ServerCubeWorld) CubicLevel.of(level)).close();
             ((CubicLevel) level).chunks3$setCubes(null);
