@@ -80,6 +80,10 @@ public final class NeoForgeEvents {
         if (AXIOM) AxiomCubes.flush(false);
     }
 
+    @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        if (event.getEntity() instanceof ServerPlayer player) CubicEvents.logout(player);
+    }
+
     @SubscribeEvent public static void changedDimension(PlayerEvent.PlayerChangedDimensionEvent event) {
         if (event.getEntity() instanceof ServerPlayer player) CubicTravel.changedDimension(player, event.getFrom(), event.getTo());
     }

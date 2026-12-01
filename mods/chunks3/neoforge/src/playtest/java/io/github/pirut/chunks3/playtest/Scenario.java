@@ -369,10 +369,11 @@ final class Scenario extends Harness implements Runnable {
         quit.put("target", tx + " " + tz);
 
         // 2a: ask for the arrival, and save and quit while it still waits.
+        List<Landing.Outcome> onQuit = new java.util.concurrent.CopyOnWriteArrayList<>();
         arrivedAt = 0;
         server(() -> {
             ServerPlayer p = player();
-            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null);
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, Landing.hearing(r -> onQuit.add(r.outcome())));
             return null;
         });
         sleep(150);
@@ -401,7 +402,8 @@ final class Scenario extends Harness implements Runnable {
         double[] s = shot(quit, "2a-rejoin", true);
         boolean noLeak = Integer.valueOf(0).equals(after.get("residentHolders")) && Integer.valueOf(0).equals(after.get("queuedArrivals"))
                 && Boolean.FALSE.equals(after.get("arrivalPending"));
-        boolean ok = Boolean.TRUE.equals(after.get("onSolidGround")) && onGround >= 0 && noLeak && looksLikeWorld(s);
+        quit.put("terminalResults", onQuit.toString());
+        boolean ok = onQuit.equals(List.of(Landing.Outcome.LOGGED_OUT)) && Boolean.TRUE.equals(after.get("onSolidGround")) && onGround >= 0 && noLeak && looksLikeWorld(s);
         quit.status(!waited ? Report.INCONCLUSIVE : ok ? Report.PASS : Report.FAIL,
                 (waited ? "quit with the arrival waiting" : "the arrival had already landed before the quit")
                         + "; rejoined at " + after.get("pos") + " on " + after.get("blockBelow")
@@ -468,6 +470,28 @@ final class Scenario extends Harness implements Runnable {
         });
         Vec3 before = server(() -> player().position());
         int arrivalsBefore = arrivedListener[0];
+        Landing expired = new Landing() {
+            @Override public io.github.pirut.chunks3.ArrivalWait.Wait startWait() {
+                return new io.github.pirut.chunks3.ArrivalWait.Wait(io.github.pirut.chunks3.ArrivalWait.TOTAL, -1);
+            }
+            @Override public void finished(Landing.Result r) { hearing.apply("timeout").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx + 20000, tz, null, expired);
+            return null;
+        });
+        waitFor("expired request to end", 60000, () -> heard.containsKey("timeout"));
+        Landing noMove = new Landing() {
+            @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { return true; }
+            @Override public void finished(Landing.Result r) { hearing.apply("failed").finished(r); }
+        };
+        server(() -> {
+            ServerPlayer p = player();
+            CubicEvents.arriveWhenReady(p.createCommandSourceStack(), p, level(), tx, tz, null, noMove);
+            return null;
+        });
+        waitFor("failed move to end", 300000, () -> heard.containsKey("failed"));
         Landing declines = new Landing() {
             @Override public boolean move(ServerPlayer p, ServerLevel l, Vec3 stand, float yaw) { return false; }
             @Override public void finished(Landing.Result r) { hearing.apply("vetoed").finished(r); }
@@ -494,7 +518,9 @@ final class Scenario extends Harness implements Runnable {
         Map<String, Object> facts = groundFacts();
         c.put("heard", heard.toString()).put("vetoedMs", vetoedMs).put("landedMs", landedMs).put("moves", moves[0])
                 .put("arrivalListenerCalls", arrivedListener[0] - arrivalsBefore).put("afterLanding", facts);
-        boolean once = heard.get("replaced") != null && heard.get("replaced").equals(List.of(Landing.Outcome.REPLACED))
+        boolean once = List.of(Landing.Outcome.MOVE_FAILED).equals(heard.get("failed"))
+                && List.of(Landing.Outcome.TIMED_OUT).equals(heard.get("timeout"))
+                && heard.get("replaced") != null && heard.get("replaced").equals(List.of(Landing.Outcome.REPLACED))
                 && heard.get("cancelled") != null && heard.get("cancelled").equals(List.of(Landing.Outcome.CANCELLED))
                 && heard.get("vetoed") != null && heard.get("vetoed").equals(List.of(Landing.Outcome.VETOED))
                 && heard.get("landed") != null && heard.get("landed").equals(List.of(Landing.Outcome.LANDED));

@@ -249,8 +249,17 @@ public final class CubicEvents {
      * Stacked-world mods that drop arrivals of their own should call this, not edit the queue.
      */
     public static void cancelArrival(ServerPlayer player) {
+        endArrivals(player, Landing.Outcome.CANCELLED);
+    }
+
+    /** Server-thread disconnect hook, before the world can close or the player can rejoin. */
+    public static void logout(ServerPlayer player) {
+        endArrivals(player, Landing.Outcome.LOGGED_OUT);
+    }
+
+    private static void endArrivals(ServerPlayer player, Landing.Outcome outcome) {
         LandingTerminal.run(LandingTerminal.drain(ARRIVALS, arrival -> arrival.player == player, arrival -> arrival.cubes.release(arrival.holder()),
-                Arrival::landing, Arrival::waited, Landing.Outcome.CANCELLED));
+                Arrival::landing, Arrival::waited, outcome));
     }
 
     /** Server thread. Whether a player has an arrival waiting to land. */
