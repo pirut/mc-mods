@@ -50,9 +50,10 @@ public final class CubicPortals {
     private CubicPortals() {}
 
     public static boolean livesInCubic(ServerPlayer player) {
-        return Cubic.isCubic(player.level().dimension()) || player.getTags().contains(HOME_TAG);
+        return Cubic.isCubic(player.level().dimension()) || (player.getTags().contains(HOME_TAG) || ReturnOrigin.recorded(player.getTags()));
     }
 
+    /** Default for callers without an origin (including Axis callers); recorded returns do not use it. */
     @Nullable public static ServerLevel cubicLevel(ServerLevel any) {
         var home = Cubic.home();
         ServerLevel level = home == null ? null : any.getServer().getLevel(home);
@@ -64,14 +65,15 @@ public final class CubicPortals {
      * for players who live there, and for anything else when the portal was built from it.
      */
     @Nullable public static net.minecraft.world.level.portal.DimensionTransition fromNether(ServerLevel nether, Entity entity, BlockPos portal) {
-        ServerLevel cubic = cubicLevel(nether);
+        boolean recorded = entity.getTags().contains(HOME_TAG) || ReturnOrigin.recorded(entity.getTags());
+        ServerLevel cubic = recorded ? ReturnOrigin.level(nether, entity) : cubicLevel(nether);
         if (cubic == null || !(CubicLevel.of(cubic) instanceof ServerCubeWorld cubes)) return null;
         double scale = DimensionType.getTeleportationScale(nether.dimensionType(), cubic.dimensionType());
         BlockPos target = cubic.getWorldBorder().clampToBounds(entity.getX() * scale, entity.getY(), entity.getZ() * scale);
         PortalIndex registry = PortalIndex.of(cubic);
         BlockPos found = nearest(cubes, registry, target, SEARCH);
         if (found == null) found = nearest(cubes, registry, target, LINK_SEARCH);
-        boolean home = entity instanceof ServerPlayer player && player.getTags().contains(HOME_TAG);
+        boolean home = entity instanceof ServerPlayer && recorded;
         if (found == null && !home) return null;
 
         BlockUtil.FoundRectangle exit;

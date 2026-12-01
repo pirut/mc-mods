@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.compat;
 
 import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.portal.ReturnOrigin;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.platform.Platform;
@@ -47,7 +48,10 @@ public final class PortalReturn {
     /** Call when an entity uses a portal in {@code level}; remembers it if that is the Earth world. */
     public static boolean rememberIfEarth(String key, ServerLevel level, Entity entity, BlockPos portal) {
         if (!Cubic.isCubic(level.dimension())) return false;
-        Platform.INSTANCE.persistentData(entity).put(key, NbtUtils.writeBlockPos(portal));
+        CompoundTag record = NbtUtils.writeBlockPos(portal);
+        record.putString("chunks3:origin", level.dimension().location().toString());
+        record.putUUID("chunks3:trip", java.util.UUID.randomUUID());
+        Platform.INSTANCE.persistentData(entity).put(key, record);
         return true;
     }
 
@@ -56,13 +60,30 @@ public final class PortalReturn {
     public static DimensionTransition back(String key, ServerLevel level, Entity entity) {
         CompoundTag data = Platform.INSTANCE.persistentData(entity);
         if (!data.contains(key)) return null;
-        ServerLevel earth = Cubic.home() == null ? null : level.getServer().getLevel(Cubic.home());
+        // Keep the public descriptor used by PirutCompat. A retained but unusable record yields
+        // a no-op trip, so external callers cannot mistake ambiguity for an ordinary vanilla return.
+        CompoundTag record = data.getCompound(key).copy();
+        var available = ReturnOrigin.available(level);
+        ResourceKey<Level> origin = record.contains("chunks3:origin")
+                ? (record.contains("chunks3:origin", net.minecraft.nbt.Tag.TAG_STRING)
+                    ? ReturnOrigin.resolve(record.getString("chunks3:origin"), available) : null)
+                : ReturnOrigin.resolve(java.util.Set.of(), true, available);
+        ServerLevel earth = origin == null ? null : level.getServer().getLevel(origin);
         BlockPos portal = NbtUtils.readBlockPos(data, key).orElse(null);
-        data.remove(key);
-        if (earth == null || portal == null || !(CubicLevel.of(earth) instanceof ServerCubeWorld cubes)) return null;
+        if (earth == null || portal == null || !(CubicLevel.of(earth) instanceof ServerCubeWorld cubes)) {
+            Cubic.LOGGER.warn("Cannot resolve portal return {} for {}; retained record {}", key, entity.getUUID(), record);
+            return new DimensionTransition(level, entity.position(), Vec3.ZERO, entity.getYRot(), entity.getXRot(), arrived -> {});
+        }
         cubes.loadAround(portal);
         return new DimensionTransition(earth, Vec3.atBottomCenterOf(beside(earth, portal)), Vec3.ZERO,
-                entity.getYRot(), entity.getXRot(), DimensionTransition.PLAY_PORTAL_SOUND);
+                entity.getYRot(), entity.getXRot(), DimensionTransition.PLAY_PORTAL_SOUND.then(arrived -> {
+                    if (arrived.level().dimension().equals(origin)) consume(Platform.INSTANCE.persistentData(arrived), key, record);
+                }));
+    }
+
+    /** A completed trip must not consume a newer trip's record. Called only by the post-teleport hook. */
+    public static void consume(CompoundTag data, String key, CompoundTag expected) {
+        if (expected.equals(data.get(key))) data.remove(key);
     }
 
     /** A free spot next to the portal, so the player doesn't land back in it. */

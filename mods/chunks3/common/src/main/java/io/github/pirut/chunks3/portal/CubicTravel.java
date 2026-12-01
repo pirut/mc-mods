@@ -25,8 +25,16 @@ public final class CubicTravel {
                 cubes.zoom().removePlayer(player.getUUID());
             }
         }
-        if (to == Level.OVERWORLD) player.removeTag(CubicPortals.HOME_TAG);
-        else if (Cubic.isCubic(to) || Cubic.isCubic(from)) player.addTag(CubicPortals.HOME_TAG);
+        if (Cubic.isCubic(to)) {
+            ReturnOrigin.remember(player.getTags(), to);
+            player.addTag(CubicPortals.HOME_TAG);
+        } else if (to == Level.OVERWORLD) {
+            player.removeTag(CubicPortals.HOME_TAG);
+            ReturnOrigin.clear(player.getTags());
+        } else if (Cubic.isCubic(from)) {
+            ReturnOrigin.remember(player.getTags(), from);
+            player.addTag(CubicPortals.HOME_TAG);
+        }
     }
 
     /**
@@ -37,7 +45,9 @@ public final class CubicTravel {
     public static DimensionTransition home(ServerPlayer player, DimensionTransition target) {
         if (!CubicPortals.livesInCubic(player) || Cubic.isCubic(target.newLevel().dimension())) return target;
         if (player.getRespawnPosition() != null && !target.missingRespawnBlock()) return target;
-        ServerLevel cubic = CubicPortals.cubicLevel(player.serverLevel());
+        // A first-life player may not have crossed a dimension yet; the current cubic level is authoritative.
+        ServerLevel cubic = Cubic.isCubic(player.serverLevel().dimension())
+                ? player.serverLevel() : ReturnOrigin.level(player.serverLevel(), player);
         if (cubic == null || !(CubicLevel.of(cubic) instanceof ServerCubeWorld cubes)) return target;
         // Its ground could not be loaded, or the landing search found the terrain unavailable: vanilla's respawn, rather than a hole or a crash.
         Vec3 arrival = CubicEvents.arrivalIfAvailable(cubes, null);
