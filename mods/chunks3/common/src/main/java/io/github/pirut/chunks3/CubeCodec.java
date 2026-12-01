@@ -121,6 +121,16 @@ public final class CubeCodec {
      * from a mod that has since been removed become air and plains, like vanilla chunks, so the rest of
      * the cube (someone's build) survives instead of the whole cube being regenerated.
      */
+    Decoded read(long key, CompoundTag tag) {
+        if (!tag.contains("v", Tag.TAG_INT) || tag.getInt("v") != VERSION
+                || !tag.contains("x", Tag.TAG_INT) || tag.getInt("x") != CubeKey.x(key)
+                || !tag.contains("y", Tag.TAG_INT) || tag.getInt("y") != CubeKey.y(key)
+                || !tag.contains("z", Tag.TAG_INT) || tag.getInt("z") != CubeKey.z(key)) {
+            throw new IllegalArgumentException("Invalid version or coordinates for cube " + CubeKey.toString(key));
+        }
+        return read(tag);
+    }
+
     public Decoded read(CompoundTag tag) {
         CompoundTag original = tag.getCompound("blocks");
         CompoundTag blocks = savedBlockStates.apply(original);
