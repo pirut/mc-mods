@@ -11,8 +11,8 @@
   textures fade to their average color where a repeat shrinks under a pixel, which calms the horizon. Setting
   "Sun-lit far hills and haze" (`chunks3.far.relief`).
 - **Curved horizon from high up, on by default.** From 1,500 blocks above the ground far terrain drops away as on a
-  planet, with haze over the ground far below (`chunks3.far.curvature`, `chunks3.far.atmosphere`, each now a setting;
-  never under a shader pack).
+  planet (`chunks3.far.curvature`, now a setting; never under a shader pack). The haze from high up
+  (`chunks3.far.atmosphere`) is a setting too and stays off by default: it washed the planet view out.
 - **Sharper by default.** Far terrain sharpness defaults to Balanced instead of Fast. A saved choice is kept.
 
 ## 0.1.0-beta.7

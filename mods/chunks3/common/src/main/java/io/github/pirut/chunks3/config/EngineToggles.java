@@ -62,7 +62,7 @@ public final class EngineToggles {
             experimental(Group.FAR_TERRAIN, "far.blockTextures"),
             on(Group.FAR_TERRAIN, "far.relief"),
             on(Group.FAR_TERRAIN, "far.curvature"),
-            on(Group.FAR_TERRAIN, "far.atmosphere"),
+            new Toggle(Group.FAR_TERRAIN, "far.atmosphere", false, false),
             on(Group.FAR_TERRAIN, "far.fade"),
             on(Group.FAR_TERRAIN, "far.zoom"),
             on(Group.FAR_TERRAIN, "zoom.cubes"),
