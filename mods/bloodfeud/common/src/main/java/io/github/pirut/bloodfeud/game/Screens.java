@@ -133,6 +133,24 @@ public final class Screens {
         if (f.territorial() && !pk.cells.isEmpty()) { // its ground, chunk by chunk (TERRITORY.md), for the map
             t.putLongArray("cells", pk.cells.stream().mapToLong(Long::longValue).toArray());
         }
+        if (!pk.worksites.isEmpty()) { // its worksites (WORKSITES.md): x, z, kind and whether built, three ints each
+            int[] sites = new int[pk.worksites.size() * 3];
+            int i = 0;
+            for (io.github.pirut.bloodfeud.feud.Worksite w : pk.worksites) {
+                int x, z;
+                if (w.pos != io.github.pirut.bloodfeud.feud.Worksite.NOWHERE) {
+                    x = net.minecraft.core.BlockPos.getX(w.pos);
+                    z = net.minecraft.core.BlockPos.getZ(w.pos);
+                } else {
+                    x = io.github.pirut.bloodfeud.feud.territory.Territory.cx(w.cell) * 16 + 8;
+                    z = io.github.pirut.bloodfeud.feud.territory.Territory.cz(w.cell) * 16 + 8;
+                }
+                sites[i++] = x;
+                sites[i++] = z;
+                sites[i++] = w.kind.ordinal() * 2 + (w.whole() ? 1 : 0);
+            }
+            t.putIntArray("sites", sites);
+        }
         ListTag members = new ListTag();
         int unknown = 0;
         for (Brute m : f.members(pk)) {
@@ -311,12 +329,15 @@ public final class Screens {
             case KILLED_PLAYER -> d.isEmpty() ? lang.t("screen.mem.killed_player") : lang.t("screen.mem.killed_player.how", how);
             case ROSE -> lang.t("screen.mem.rose");
             case SAW_KILLS -> lang.t("screen.mem.saw_kills");
+            case STOOD_GROUND -> lang.t("screen.mem.stood_ground");
             case WAS_KILLED -> d.isEmpty() ? g(lang, "screen.mem.was_killed", fem) : g(lang, "screen.mem.was_killed.how", fem, how);
             case RETURNED -> lang.t("screen.mem.returned");
             case PLAYER_FLED -> g(lang, "screen.mem.player_fled", fem);
             case IT_FLED -> lang.t("screen.mem.it_fled");
             case STOLE -> lang.t("screen.mem.stole", d);
             case WRECKED_CAMP -> lang.t("screen.mem.wrecked_camp");
+            case ROBBED_WORKS -> lang.t("screen.mem.robbed_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
+            case WRECKED_WORKS -> lang.t("screen.mem.wrecked_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
         };
     }
 

@@ -271,12 +271,15 @@ public final class FeudCommand {
             case KILLED_PLAYER -> d.isEmpty() ? lang.t("cmd.memory.killed_player") : lang.t("cmd.memory.killed_player.how", cause(d, lang));
             case ROSE -> lang.t("cmd.memory.rose");
             case SAW_KILLS -> lang.t("cmd.memory.saw_kills");
+            case STOOD_GROUND -> lang.t("cmd.memory.stood_ground");
             case WAS_KILLED -> d.isEmpty() ? lang.t("cmd.memory.was_killed") : lang.t("cmd.memory.was_killed.how", cause(d, lang));
             case RETURNED -> lang.t("cmd.memory.returned");
             case PLAYER_FLED -> lang.t("cmd.memory.player_fled");
             case IT_FLED -> lang.t("cmd.memory.it_fled");
             case STOLE -> lang.t("cmd.memory.stole", d);
             case WRECKED_CAMP -> lang.t("cmd.memory.wrecked_camp");
+            case ROBBED_WORKS -> lang.t("cmd.memory.robbed_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
+            case WRECKED_WORKS -> lang.t("cmd.memory.wrecked_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
         };
     }
 

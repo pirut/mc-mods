@@ -2,8 +2,8 @@
 
 # Blood Feud
 
-Mobs that remember you. Kill a few zombies while their friends watch and one of them walks away with a name, a
-grudge and a level. Leave it alone and it gathers others of its kind into a pack, with a home, a color and a Boss.
+Mobs that remember you. Fight a zombie that hits back and lives, and it walks away with a name, a grudge and a
+level. Leave it alone and it gathers others of its kind into a pack, with a home, a color and a Boss.
 Packs grow every night, fight the packs next to them, and the strongest swallow their own kind and crown a King.
 
 Everything grows out of your fights. Nothing is planned ahead: every part of a big world grows its own packs and
@@ -11,8 +11,9 @@ rivalries around the places where players fight.
 
 ## How a nobody becomes somebody
 
-- **It saw you kill its friends.** A mob that watches you kill three of its kind (within 16 blocks) and lives
-  through the fight walks off as a named **Brute**: "You killed my brothers. I'm still here."
+- **It stood its ground.** A mob that lands three hits on you, takes a hit from you, and is still standing 10 seconds
+  later walks off as a named **Brute**: "You hit hard. Not hard enough." Only its own fight counts: killing other
+  mobs near it changes nothing about it.
 - **It killed you.** The mob that kills you becomes a Brute on the spot, and you are its **Nemesis**. A Brute that
   kills you again gets stronger.
 - **It got away.** A Brute you run from gets stronger for driving you off.
@@ -80,6 +81,16 @@ Grunts and Brutes eat; short of food, grunts drift away. Raising a camp to an ou
 stone, ore and a food surplus; a new Brute needs ore; rare ore makes the Boss stronger. A vassal pays its King a share
 of what its ground gives. A Brute bound to a player it hunts may walk out of an ambitious, bitter pack with some of
 the grunts and found its own.
+
+**Worksites.** On its own ground a settled pack builds what its land is good for, with real blocks: **farms** on open
+fertile land (wheat, carrots in the cold, potatoes by forests, beetroot in dry land, nether wart in the Nether), **pens**
+with real cows, sheep, pigs or chickens, **fisheries** (a jetty out over a river, lake shore or sea) and **lumber camps**
+in forests. They feed it food and **wood**, which settlements and worksites are built with. In front of you its grunts
+work them: farmers harvest ripe crops and plant them again, herders mind the animals, fishers cast off the jetty, and
+lumberjacks fell real trees on its ground and plant a sapling where each stood. Each worksite's barrel holds what it
+made. Take it, harvest its crops, kill or lead away its animals, or break the worksite: the pack loses what it gave,
+mends it when it can, and remembers who did it. A worksite goes with its chunk when another pack takes the ground.
+See [WORKSITES.md](WORKSITES.md).
 
 Every choice is written in the pack's story with its reason, and the Ledger shows each pack's mind: its mood, its plan,
 why it did the last thing it did, its stores, how it stands with its neighbours and with you. `/bloodfeud mind` tells

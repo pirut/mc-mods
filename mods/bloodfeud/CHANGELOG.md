@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Brutes rise from their own fights now** ([#73](https://github.com/pirut/mc-mods/issues/73)). A mob that lands
+  three hits on you, takes a hit from you, and is still standing 10 seconds later walks off as a named Brute. A mob
+  no longer rises because it watched you kill others of its kind: what happens to one mob never changes another.
+  Killing you still makes a Brute on the spot. New Brutes say new things about the fight they lived through.
+- New setting `hitsToRise` (default 3) replaces `killsToRise`.
 - **Packs that scheme** (the strategic layer, `strategy=true` by default). Packs near players weigh each night what to
   do by their own character instead of raiding by chance: raid, swear a pact (and maybe break it), kneel to a stronger
   pack of their kind, trade, or keep to themselves, and they hold to a plan for a few nights. They remember other packs
@@ -17,6 +22,12 @@
   pack's ground, and walking into it tells you whose it is. What a pack's land gives is what it lives on. New setting
   `territory` (on; off keeps the old radius). A new pack, or one from an older world, settles into its first
   ground the day its land is read (up to 40 chunks), not a chunk a night. See TERRITORY.md.
+- **Worksites, and wood.** Packs build farms, pens with real animals, fisheries and lumber camps on chunks of their own
+  ground that suit them, with real blocks, and live off them: food, and wood, a new resource that settlements and
+  worksites are built with. In sight, their grunts work them: farmers harvest and replant, herders mind the animals,
+  fishers fish off the jetty, lumberjacks fell real trees on the pack's ground and plant saplings. Rob a worksite
+  (crops, barrel, animals) or break it and the pack loses what it gives until it mends it, and remembers you. The
+  Ledger's map marks each worksite. See WORKSITES.md.
 - **Blood Feud speaks European Portuguese.** Each player sees it in their own game language (Portuguese for any
   Portuguese, English otherwise), without the mod on the client: Brutes' lines and epithets, news, pack chronicles,
   the Ledger (book and screen), `/bloodfeud` replies, relics, the map, stashes. Place names and pack titles follow

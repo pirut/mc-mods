@@ -24,10 +24,10 @@ class TalkTest {
     @Test
     void everyPoolTheGameAsksForHasLines() {
         Talk t = Talk.book();
-        for (String s : List.of("greet.saw_kills", "greet.killed_you", "greet.killed_you_often", "greet.fled",
+        for (String s : List.of("greet.saw_kills", "greet.stood_ground", "greet.killed_you", "greet.killed_you_often", "greet.fled",
                 "greet.stole", "greet.it_fled", "greet.hunted", "returned.any", "greet.king", "greet.boss",
                 "greet.brute", "greet.rotten", "greet.bones", "greet.illagers", "greet.nether", "killed_player",
-                "killed_player.often", "hurt", "winning", "falling", "falling.final", "rose.killed_you", "rose.saw",
+                "killed_player.often", "hurt", "winning", "falling", "falling.final", "rose.killed_you", "rose.stood",
                 "flee", "drive_off", "stole", "epithets.general")) {
             assertTrue(t.pool(s).size() >= 3, s + " has " + t.pool(s).size());
         }

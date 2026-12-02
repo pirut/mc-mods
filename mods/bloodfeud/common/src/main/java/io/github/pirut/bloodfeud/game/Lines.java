@@ -48,7 +48,10 @@ public final class Lines {
                 case IT_FLED -> sections.add("greet.it_fled");
                 case STOLE -> sections.add("greet.stole");
                 case SAW_KILLS -> sections.add("greet.saw_kills");
+                case STOOD_GROUND -> sections.add("greet.stood_ground");
                 case WRECKED_CAMP -> sections.add("greet.wrecked_camp");
+                case ROBBED_WORKS -> sections.add("greet.robbed_works");
+                case WRECKED_WORKS -> sections.add("greet.wrecked_works");
             }
         }
         if (sections.isEmpty()) {
@@ -72,7 +75,7 @@ public final class Lines {
     }
 
     public static Component rose(Live live, ServerPlayer p, Brute b, boolean killedYou) {
-        return say(live, p, b, killedYou ? "rose.killed_you" : "rose.saw");
+        return say(live, p, b, killedYou ? "rose.killed_you" : "rose.stood");
     }
 
     public static Component flee(Live live, ServerPlayer p, Brute b) {

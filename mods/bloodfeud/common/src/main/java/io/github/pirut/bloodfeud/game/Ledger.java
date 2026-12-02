@@ -465,12 +465,15 @@ public final class Ledger {
             case KILLED_PLAYER -> d.isEmpty() ? lang.t("ledger.memory.killed_player") : lang.t("ledger.memory.killed_player.how", cause);
             case ROSE -> lang.t("ledger.memory.rose");
             case SAW_KILLS -> lang.t("ledger.memory.saw_kills");
+            case STOOD_GROUND -> lang.t("ledger.memory.stood_ground");
             case WAS_KILLED -> d.isEmpty() ? g(lang, "ledger.memory.was_killed", br) : g(lang, "ledger.memory.was_killed.how", br, cause);
             case RETURNED -> lang.t("ledger.memory.returned");
             case PLAYER_FLED -> g(lang, "ledger.memory.player_fled", br);
             case IT_FLED -> lang.t("ledger.memory.it_fled");
             case STOLE -> lang.t("ledger.memory.stole", d);
             case WRECKED_CAMP -> lang.t("ledger.memory.wrecked_camp");
+            case ROBBED_WORKS -> lang.t("ledger.memory.robbed_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
+            case WRECKED_WORKS -> lang.t("ledger.memory.wrecked_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
         };
     }
 

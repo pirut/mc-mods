@@ -120,7 +120,7 @@ public final class CubicClient {
         tickedAt = System.nanoTime();
         hold();
         ClientCubeWorld world = ClientCubeWorld.current();
-        if (world != null) { world.checkShaders(); world.renderer().tick(); world.far().tick(); }
+        if (world != null) { world.checkShaders(); world.checkResources(); world.renderer().tick(); world.far().tick(); }
         PhotonCloudsHook.tick();
         if (world != null && Timings.LOG && ++perfTicks % PERF_TICKS == 0) {
             Runtime runtime = Runtime.getRuntime();

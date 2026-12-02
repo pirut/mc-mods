@@ -49,6 +49,18 @@ Podia ter fugido. Fiquei para decorar a tua cara.
 Enquanto saqueavas, eu planeava.
 Não é pessoal. Ah, espera. É, sim.
 
+[greet.stood_ground]
+Bateste-me e foste embora. Devias ter ficado para acabar.
+Da última vez não me deitaste abaixo. Vamos tentar outra vez.
+Ainda tenho a marca que me deixaste, {player}.
+Aguentei o teu melhor golpe. Agora é o meu.
+Achaste que eu era só mais um. E era.
+Ainda de pé. Ainda furioso.
+Não caí da outra vez. Não caio agora.
+Deixaste-me a respirar. Foi um erro.
+Lembro-me de como atacas, {player}. Recuperas devagar.
+Nunca acabámos a nossa luta.
+
 [greet.wrecked_camp]
 Mataste os meus construtores. Vamos reconstruir. Com os teus ossos.
 Meio acampamento, {player}. Foi o que nos deixaste. Vou deixar-te meia cara.
@@ -60,6 +72,20 @@ Levaste-nos os construtores, {player}. Ficaste em dívida para com {pack}.
 Vou acabar aquele acampamento. Vais ser a primeira coisa pendurada no portão.
 Os construtores não se defendem. Eu defendo-me.
 Achavas que deixávamos de construir? Só precisamos de mãos novas. As tuas, talvez.
+
+[greet.robbed_works]
+Tinhas a nossa colheita nos bolsos, {player}. Quero-a de volta, com juros.
+Comeste bem dos nossos campos. Aproveita. É a última refeição que roubas.
+Um ladrão nos nossos currais. Cheirei-te do acampamento.
+Volta a mexer nos nossos barris e mexo eu em ti.
+Nós trabalhamos a terra. Tu roubas o que ela dá. Adivinha qual de nós a terra vai enterrar.
+
+[greet.wrecked_works]
+Deitaste abaixo o que construímos na nossa terra. Atrevido. Estúpido, mas atrevido.
+Cada estaca que derrubaste, voltamos a pô-la. A ti, não.
+Cultivávamos comida ali, {player}. Agora cultivamos rancor.
+Partiste o nosso trabalho. Vou partir alguma coisa tua.
+A terra era nossa, o trabalho era nosso, e em breve a tua pele também.
 
 [greet.killed_you]
 Voltaste para levar outra tareia?
@@ -500,16 +526,17 @@ Vou precisar de um nome à altura disto.
 Então é este o sabor de ganhar.
 Esperem até os outros saberem.
 
-[rose.saw]
-Mataste {kin}. Não vou esquecer.
-Vi o que fizeste. Vou encontrar-te.
-Vai andando. Eu vou ter contigo.
+[rose.stood]
+Bates com força. Não com força que chegue.
+Ainda de pé, {player}. Lembra-te disso.
+É só isso? Volto pelo resto.
+Tiveste a tua oportunidade. Agora tenho um nome.
 Esta noite não. Mas em breve.
 Já conheço a tua cara, {player}.
 Vai olhando por cima do ombro.
-Agora não. Quando menos esperares.
-Em breve vais ouvir o meu nome.
 Vou ganhar força. Depois venho buscar-te.
+Cada arranhão que me deste, devolvo-o a dobrar.
+Não conseguiste acabar comigo. Ninguém vai conseguir.
 
 [flee]
 Tira isso de ao pé de mim!

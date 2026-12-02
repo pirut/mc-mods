@@ -145,19 +145,78 @@ final class CellGround implements Territory.Ground {
         }
         for (int r = 0; r < gives.length; r++) gives[r] *= Terrain.AVERAGE[r];
         double cost = biomeCost(biome);
-        if (cost == Territory.CellInfo.CLOSED || !surfaceWorld) return new Territory.CellInfo(cost, gives);
+        if (cost == Territory.CellInfo.CLOSED) return new Territory.CellInfo(cost, gives);
+        if (!surfaceWorld) return new Territory.CellInfo(cost, gives, suits(biome, 0));
         Climate.TargetPoint t = sampler.sample(x >> 2, sea >> 2, z >> 2);
         double continental = Climate.unquantizeCoord(t.continentalness());
         double erosion = Climate.unquantizeCoord(t.erosion());
         double weird = Climate.unquantizeCoord(t.weirdness());
         double peaks = -(Math.abs(Math.abs(weird) - 2 / 3.0) - 1 / 3.0) * 3; // world generation's peaks and valleys
         if (continental < -0.455) return new Territory.CellInfo(Territory.CellInfo.CLOSED, gives); // deep sea
+        boolean atSea = continental < -0.19;
         if (continental < -0.19) cost = Math.max(cost, 6); // the sea
         // low erosion is rugged ground; high peaks-and-valleys inland is ridges and peaks
         double rugged = Math.max(0, -erosion - 0.2) * 1.5;
         double ridges = continental > -0.11 && peaks > 0.4 ? (peaks - 0.4) * 2.5 : 0;
         cost *= 1 + rugged + ridges;
-        return new Territory.CellInfo(cost, gives);
+        double[] suits = suits(biome, rugged + ridges);
+        if (atSea && !biome.is(BiomeTags.IS_OCEAN)) suits[io.github.pirut.bloodfeud.feud.Worksite.Kind.FISHERY.ordinal()] =
+                Math.max(suits[io.github.pirut.bloodfeud.feud.Worksite.Kind.FISHERY.ordinal()], 0.8); // a coast
+        return new Territory.CellInfo(cost, gives, suits);
+    }
+
+    /**
+     * How well a cell suits each kind of worksite (WORKSITES.md), by {@code Worksite.Kind}: farms and pens on open
+     * grassland, less on rough ground ({@code rough}: the cell's rugged ground and ridges), cold, wet or wooded land;
+     * fisheries on rivers, shores, shallow seas and swamps; lumber camps wherever the wood is. In the Nether, farms are
+     * nether wart on its soul ground and lumber camps the crimson and warped forests.
+     */
+    static double[] suits(Holder<Biome> b, double rough) {
+        double farm = 0, pen = 0, fish = 0;
+        if (b.is(BiomeTags.IS_NETHER)) {
+            if (b.is(Biomes.NETHER_WASTES) || b.is(Biomes.SOUL_SAND_VALLEY)) farm = 0.8;
+            else if (b.is(Biomes.CRIMSON_FOREST) || b.is(Biomes.WARPED_FOREST)) farm = 0.3;
+        } else if (b.is(BiomeTags.IS_END)) {
+            // nothing grows there
+        } else if (b.is(BiomeTags.IS_RIVER)) {
+            fish = b.is(Biomes.FROZEN_RIVER) ? 0.7 : 1.2;
+            farm = 0.4;
+        } else if (b.is(BiomeTags.IS_BEACH)) {
+            fish = 1.0;
+        } else if (b.is(BiomeTags.IS_OCEAN)) {
+            fish = b.is(Biomes.FROZEN_OCEAN) ? 0.4 : 0.8;
+        } else if (b.is(Biomes.MANGROVE_SWAMP)) {
+            fish = 0.9;
+        } else if (b.is(Biomes.SWAMP)) {
+            fish = 0.8;
+            farm = 0.3;
+        } else if (b.is(Biomes.PLAINS) || b.is(Biomes.SUNFLOWER_PLAINS) || b.is(Biomes.MEADOW)) {
+            farm = 1.3;
+            pen = 1.3;
+        } else if (b.is(BiomeTags.IS_SAVANNA)) {
+            farm = b.is(Biomes.SAVANNA) ? 1.0 : 0.7;
+            pen = 1.1;
+        } else if (b.is(Biomes.WINDSWEPT_HILLS) || b.is(Biomes.WINDSWEPT_GRAVELLY_HILLS)) {
+            pen = 1.0;
+            farm = 0.3;
+        } else if (b.is(Biomes.SNOWY_PLAINS)) {
+            farm = 0.3;
+            pen = 0.6;
+        } else if (b.is(Biomes.SPARSE_JUNGLE)) {
+            farm = 0.7;
+            pen = 0.3;
+        } else if (b.is(BiomeTags.IS_JUNGLE)) {
+            farm = 0.4;
+        } else if (b.is(BiomeTags.IS_FOREST) || b.is(Biomes.CHERRY_GROVE)) {
+            farm = b.is(Biomes.DARK_FOREST) ? 0.3 : 0.7;
+            pen = 0.5;
+        } else if (b.is(BiomeTags.IS_TAIGA)) {
+            farm = 0.5;
+            pen = 0.5;
+        }
+        double smooth = Math.max(0.1, 1 - rough);
+        double wood = BiomeTerrain.wood(b);
+        return new double[]{farm * smooth, pen * Math.max(0.3, 1 - 0.6 * rough), fish, wood >= 0.9 ? wood : 0};
     }
 
     /** What a biome costs to cross, before the lie of the land. */
