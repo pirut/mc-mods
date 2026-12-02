@@ -321,6 +321,14 @@ public final class FeudData extends SavedData {
         CompoundTag stores = new CompoundTag();
         for (Resource r : Resource.values()) stores.putDouble(r.key(), p.stores[r.ordinal()]);
         t.put("stores", stores);
+        // no miner outlives a restart, so what they carry is saved back at the face
+        CompoundTag face = new CompoundTag();
+        for (Resource r : Resource.values()) {
+            double v = p.face[r.ordinal()];
+            for (double[] load : p.loads.values()) v += load[r.ordinal()];
+            if (v > 0) face.putDouble(r.key(), v);
+        }
+        if (!face.isEmpty()) t.put("face", face);
         t.put("ties", saveTies(p.ties));
         t.put("playerTies", saveTies(p.playerTies));
         if (p.plan != null) {
@@ -375,6 +383,12 @@ public final class FeudData extends SavedData {
             CompoundTag st = t.getCompound("stores");
             for (Resource r : Resource.values()) {
                 if (st.contains(r.key())) p.stores[r.ordinal()] = Math.max(0, finite(st.getDouble(r.key())));
+            }
+        }
+        if (t.contains("face", Tag.TAG_COMPOUND)) {
+            CompoundTag f = t.getCompound("face");
+            for (Resource r : Resource.values()) {
+                if (f.contains(r.key())) p.face[r.ordinal()] = Math.max(0, finite(f.getDouble(r.key())));
             }
         }
         loadTies(t.getList("ties", Tag.TAG_COMPOUND), p.ties);

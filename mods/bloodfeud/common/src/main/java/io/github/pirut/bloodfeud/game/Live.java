@@ -159,6 +159,8 @@ public final class Live {
     final Map<UUID, Long> lastCrit = new HashMap<>();
     /** Reads the ground round pack homes for the strategic layer, off the server thread. */
     private final BiomeTerrain terrain = new BiomeTerrain(this::level);
+    /** The packs' miners (WORK.md). */
+    final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
     private io.github.pirut.bloodfeud.feud.strategy.StrategyRunner strategyJob;
     /** Longest the server waits for off-thread decisions when a new night starts before deciding them itself. */
@@ -177,6 +179,12 @@ public final class Live {
     int tickSampleCount;
     /** How long the mod's own part of the last tick took, and the longest since the last perf reset. */
     long lastLiveTickNanos, longestLiveTickNanos;
+    /** Test bridge only: the mod's own part of every tick since the last perf reset. */
+    long[] modTickSamples;
+    int modTickSampleCount;
+    /** Test bridge only: the mod's part of each tick split up: its miners, its builder, and everything else. */
+    final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples();
+    private long minerNanos, builderNanos;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -246,6 +254,21 @@ public final class Live {
         return mob;
     }
 
+    /** A grunt hired to mine: hired as a builder is (no loot, no experience, no burning), near the site. */
+    Mob hireMiner(ServerLevel level, Pack pack, BlockPos near) {
+        return hireBuilder(level, pack, near, Miners.NEAR);
+    }
+
+    /** A grunt that left the world for good: if it ever loads again, it is dropped. */
+    void forgetGrunt(UUID id) {
+        grunts.remove(id);
+        gruntLevel.remove(id);
+    }
+
+    void changed() {
+        data.changed();
+    }
+
     public static Live get(MinecraftServer server) {
         if (instance == null || instance.server != server) instance = new Live(server);
         return instance;
@@ -259,6 +282,7 @@ public final class Live {
     public static void stopped() {
         if (instance != null) {
             for (Active a : instance.active.values()) a.bar.removeAllPlayers();
+            instance.miners.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
@@ -419,6 +443,7 @@ public final class Live {
             bruteDied(mob, b, source);
             return;
         }
+        miners.died(mob); // drops what it carried
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -599,16 +624,31 @@ public final class Live {
             tickBody();
         } finally {
             lastLiveTickNanos = System.nanoTime() - start;
-            if (tickSamples != null) longestLiveTickNanos = Math.max(longestLiveTickNanos, lastLiveTickNanos);
+            if (tickSamples != null) {
+                longestLiveTickNanos = Math.max(longestLiveTickNanos, lastLiveTickNanos);
+                if (modTickSamples == null || modTickSampleCount == modTickSamples.length) {
+                    modTickSamples = modTickSamples == null ? new long[4096] : java.util.Arrays.copyOf(modTickSamples, modTickSamples.length * 2);
+                }
+                modTickSamples[modTickSampleCount++] = lastLiveTickNanos;
+                minerSamples.add(minerNanos);
+                builderSamples.add(builderNanos);
+                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos);
+            }
         }
     }
 
     private void tickBody() {
         long gt = gameTime();
         if (strategyJob != null) settleStrategy(false);
+        long t0 = System.nanoTime();
         campBuilder.tick(server, data, gt);
+        long t1 = System.nanoTime();
+        miners.tick(server, gt);
+        long t2 = System.nanoTime();
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
+        minerNanos = t2 - t1;
+        builderNanos = (t1 - t0) + (System.nanoTime() - t2);
         long nightIndex = Math.floorDiv(now() - 13000, Feud.DAY);
         if (lastNightIndex == Long.MIN_VALUE) lastNightIndex = nightIndex;
         else if (nightIndex != lastNightIndex) {

@@ -75,16 +75,19 @@ public final class Bridge {
                             // A site near a watcher counts as seen: its crew builds it in the open, at the configured
                             // rate, as in front of a player (CampBuilder.Sight is the seam meant for tests).
                             Live l = live(c);
-                            l.campBuilder().setSight((server, level, origin, radius) -> {
+                            io.github.pirut.bloodfeud.game.camp.CampBuilder.Sight watched = (server, level, origin, radius) -> {
                                 for (Feud.PlayerSpot w : l.watchers) {
                                     if (Math.hypot(w.x() - origin.getX(), w.z() - origin.getZ()) <= SIGHT_RANGE + radius) return true;
                                 }
                                 return false;
-                            });
+                            };
+                            l.campBuilder().setSight(watched);
+                            l.miners.setSight(watched); // the miners go out under the same eyes
                             return reply(c, List.of("sight=watchers range=" + SIGHT_RANGE));
                         }))
                         .then(Commands.literal("real").executes(c -> {
                             live(c).campBuilder().setSight(io.github.pirut.bloodfeud.game.camp.CampBuilder::seenByPlayer);
+                            live(c).miners.setSight(io.github.pirut.bloodfeud.game.camp.CampBuilder::seenByPlayer);
                             return reply(c, List.of("sight=real"));
                         })))
                 .then(Commands.literal("log").then(Commands.argument("level", StringArgumentType.word()).executes(c -> {
@@ -94,6 +97,17 @@ public final class Bridge {
                     return reply(c, List.of("log=" + level));
                 })))
                 .then(Commands.literal("minds").executes(c -> reply(c, minds(live(c)))))
+                .then(Commands.literal("form").executes(c -> reply(c, List.of(form(c.getSource().getServer().overworld())))))
+                .then(Commands.literal("mine").executes(c -> reply(c, live(c).miners.report()))
+                        .then(Commands.literal("off").executes(c -> {
+                            live(c).miners.setEnabled(c.getSource().getServer(), false);
+                            return reply(c, List.of("mine enabled=false"));
+                        }))
+                        .then(Commands.literal("on").executes(c -> {
+                            live(c).miners.setEnabled(c.getSource().getServer(), true);
+                            return reply(c, List.of("mine enabled=true"));
+                        }))
+                        .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
                 .then(Commands.literal("terrain").then(Commands.literal("clear").executes(c -> {
                     live(c).terrain().clear();
@@ -107,6 +121,11 @@ public final class Bridge {
                             l.tickSampleCount = 0;
                             l.longestNightNanos = 0;
                             l.longestLiveTickNanos = 0;
+                            l.modTickSampleCount = 0;
+                            l.minerSamples.reset();
+                            l.builderSamples.reset();
+                            l.restSamples.reset();
+                            l.miners.resetStats();
                             l.terrain().stats.reset();
                             return reply(c, List.of("perf=reset"));
                         })))));
@@ -239,6 +258,8 @@ public final class Bridge {
         List<String> out = new ArrayList<>();
         long[] s = l.tickSamples == null ? new long[0] : Arrays.copyOf(l.tickSamples, l.tickSampleCount);
         Arrays.sort(s);
+        long[] m = l.modTickSamples == null ? new long[0] : Arrays.copyOf(l.modTickSamples, l.modTickSampleCount);
+        Arrays.sort(m);
         out.add(String.format(Locale.ROOT, "ticks=%d tickMeanMs=%.3f tickP50Ms=%.3f tickP95Ms=%.3f tickP99Ms=%.3f tickMaxMs=%.3f longestModTickMs=%.3f longestNightMs=%.2f",
                 s.length, s.length == 0 ? 0 : Arrays.stream(s).average().orElse(0) / 1e6, pct(s, 0.50), pct(s, 0.95), pct(s, 0.99),
                 s.length == 0 ? 0 : s[s.length - 1] / 1e6, l.longestLiveTickNanos / 1e6, l.longestNightNanos / 1e6));
@@ -248,11 +269,53 @@ public final class Bridge {
                 t.asked.get(), t.done.get(), l.terrain().pending(), t.failed.get(), t.readsOnCaller.get(), t.calls.get(), t.slowCalls.get(),
                 t.slowCallsInGc.get(), t.callerMaxCpuNanos.get() / 1e6, t.callerNanos.get() / 1e6,
                 t.callerMaxNanos.get() / 1e6, t.readNanos.get() / 1e6, t.readMaxNanos.get() / 1e6));
+        // Kept last, so scripts reading the lines above by position still find them.
+        out.add(String.format(Locale.ROOT, "mod modTickP50Ms=%.3f modTickP95Ms=%.3f modTickP99Ms=%.3f", pct(m, 0.50), pct(m, 0.95), pct(m, 0.99)));
+        // the mod's part split up (D-41): miners, builder, the rest; each a percentile of its own, so they don't add up
+        StringBuilder parts = new StringBuilder("parts");
+        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"builder", l.builderSamples}, {"rest", l.restSamples}}) {
+            double[] v = ((Samples) part[1]).millis();
+            parts.append(String.format(Locale.ROOT, " %sP50Ms=%.3f %sP95Ms=%.3f %sP99Ms=%.3f %sMaxMs=%.3f",
+                    part[0], v[0], part[0], v[1], part[0], v[2], part[0], v[3]));
+        }
+        out.add(parts.toString());
         return out;
     }
 
     private static double pct(long[] sorted, double q) {
         if (sorted.length == 0) return 0;
         return sorted[Math.min(sorted.length - 1, (int) Math.floor(q * (sorted.length - 1)))] / 1e6;
+    }
+
+    /**
+     * D-39 on a real server: a zombie and a skeleton of the feud, and a wild one of each, are each told to start
+     * turning (into a drowned, a stray), the way the game does when it loads one that was turning. The feud's must
+     * refuse, the wild ones must start. Then all four go.
+     */
+    static String form(net.minecraft.server.level.ServerLevel level) {
+        net.minecraft.core.BlockPos at = level.getSharedSpawnPos();
+        StringBuilder out = new StringBuilder("form");
+        for (boolean kept : new boolean[]{true, false}) {
+            for (net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob> type
+                    : List.<net.minecraft.world.entity.EntityType<? extends net.minecraft.world.entity.Mob>>of(
+                    net.minecraft.world.entity.EntityType.ZOMBIE, net.minecraft.world.entity.EntityType.SKELETON)) {
+                net.minecraft.world.entity.Mob m = type.create(level);
+                if (m == null) return "form error=no " + type;
+                m.moveTo(at.getX() + 0.5, at.getY(), at.getZ() + 0.5);
+                if (kept) m.addTag(Live.TAG_GRUNT);
+                net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+                m.saveWithoutId(tag);
+                tag.putInt("DrownedConversionTime", 300);
+                tag.putInt("StrayConversionTime", 300);
+                m.load(tag);
+                boolean turning = m instanceof net.minecraft.world.entity.monster.Zombie z ? z.isUnderWaterConverting()
+                        : ((net.minecraft.world.entity.monster.Skeleton) m).isFreezeConverting();
+                String name = type == net.minecraft.world.entity.EntityType.ZOMBIE ? "zombie" : "skeleton";
+                out.append(' ').append(kept ? "pack" : "wild").append(Character.toUpperCase(name.charAt(0))).append(name.substring(1))
+                        .append("Turning=").append(turning);
+                m.discard();
+            }
+        }
+        return out.toString();
     }
 }

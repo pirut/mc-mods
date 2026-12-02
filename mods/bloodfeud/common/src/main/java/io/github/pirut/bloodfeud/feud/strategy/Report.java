@@ -29,6 +29,8 @@ public final class Report {
         }
         if (!p.lastWhy.isEmpty()) out.add("Last: it " + p.lastWhy);
         out.add("Stores: " + stores(p));
+        Resource digs = f.digFor(p);
+        if (digs != null) out.add("Miners: dig " + digs.title + ", " + f.digWhy(p, digs));
         if (reader != null) {
             Tie you = p.playerTies.get(reader);
             if (you != null && !you.faded()) out.add("Toward you: " + feeling(you, night));

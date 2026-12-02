@@ -1216,6 +1216,111 @@ public final class Feud {
         }
     }
 
+    // ---------------------------------------------------------------- miners (WORK.md)
+
+    /** The resources that are dug out at the face rather than gathered straight into the stores. */
+    private static final int[] DUG = {Resource.STONE.ordinal(), Resource.ORE.ordinal(), Resource.RARE_ORE.ordinal()};
+    /** The most a miner carries, all resources together. */
+    public static final double LOAD = 1.0;
+    /** Less than this at the face is not worth a trip. */
+    public static final double DIG_MIN = 0.05;
+
+    /** Whatever nobody carried home from the face is brought home off screen. */
+    private void settleFace(Pack p) {
+        for (int r : DUG) {
+            double v = p.face[r];
+            p.face[r] = 0;
+            credit(p, r, v);
+        }
+    }
+
+    /** What a pack's miners should dig: what it lacks most, among what lies at its face. Null for nothing. */
+    public Resource digFor(Pack p) {
+        Resource best = null;
+        double bestNeed = -1, bestFace = -1;
+        for (int r : DUG) {
+            double at = p.face[r];
+            if (at < DIG_MIN) continue;
+            double want = tuning.want(r);
+            double need = want > 0 ? Math.max(0, want - p.stores[r]) / want : 0;
+            if (need > bestNeed + 1e-12 || (Math.abs(need - bestNeed) <= 1e-12 && at > bestFace)) {
+                best = Resource.values()[r];
+                bestNeed = need;
+                bestFace = at;
+            }
+        }
+        return best;
+    }
+
+    /** Why its miners dig {@code r}, for the pack's mind. */
+    public String digWhy(Pack p, Resource r) {
+        if (r == null) return "nothing to dig";
+        int i = r.ordinal();
+        double want = tuning.want(i);
+        return p.stores[i] < want ? "short of " + r.title + " (" + fmt(p.stores[i]) + " of " + fmt(want) + ")"
+                : "the most " + r.title + " at its face";
+    }
+
+    private static String fmt(double v) {
+        return String.format(java.util.Locale.ROOT, "%.1f", v);
+    }
+
+    /**
+     * A miner digs: up to {@code amount} of {@code r} moves from the face into its load, as far as the face has it and
+     * the load has room. Returns what moved.
+     */
+    public double dig(Pack p, UUID miner, Resource r, double amount) {
+        int i = r.ordinal();
+        double[] load = p.loads.computeIfAbsent(miner, k -> new double[Resource.COUNT]);
+        double room = LOAD;
+        for (double v : load) room -= v;
+        double got = Math.max(0, Math.min(Math.min(amount, room), p.face[i]));
+        p.face[i] -= got;
+        load[i] += got;
+        return got;
+    }
+
+    /** What a miner carries right now (a copy; zeros for none). */
+    public double[] load(Pack p, UUID miner) {
+        double[] load = p.loads.get(miner);
+        return load == null ? new double[Resource.COUNT] : load.clone();
+    }
+
+    /** A miner got home: its load goes into the stores. Returns how much it carried. */
+    public double delivered(Pack p, UUID miner) {
+        double[] load = p.loads.remove(miner);
+        if (load == null) return 0;
+        double total = 0;
+        for (int r = 0; r < Resource.COUNT; r++) {
+            credit(p, r, load[r]);
+            total += load[r];
+        }
+        return total;
+    }
+
+    /** A miner died: its load is out of the pack's hands (the game drops it). Returns it. */
+    public double[] loadLost(Pack p, UUID miner) {
+        double[] load = p.loads.remove(miner);
+        if (load == null) return new double[Resource.COUNT];
+        for (int r = 0; r < Resource.COUNT; r++) p.outflow[r] += load[r];
+        return load;
+    }
+
+    /** A miner left without dying: its load goes back to the face. */
+    public void loadBack(Pack p, UUID miner) {
+        double[] load = p.loads.remove(miner);
+        if (load == null) return;
+        for (int r = 0; r < Resource.COUNT; r++) p.face[r] += load[r];
+    }
+
+    /** Everything of {@code r} the pack has: in store, at the face and carried by its miners. */
+    public static double held(Pack p, Resource r) {
+        int i = r.ordinal();
+        double v = p.stores[i] + p.face[i];
+        for (double[] load : p.loads.values()) v += load[i];
+        return v;
+    }
+
     /** Takes up to {@code amount} out of a pack's store; returns how much there was to take. */
     private double debit(Pack p, int r, double amount) {
         if (!(amount > 0)) return 0;
@@ -1247,6 +1352,7 @@ public final class Feud {
         int food = Resource.FOOD.ordinal(), water = Resource.WATER.ordinal(), stone = Resource.STONE.ordinal();
         int ore = Resource.ORE.ordinal(), rare = Resource.RARE_ORE.ordinal();
         int living = members(p).size();
+        settleFace(p);
         double[] y = yields(p);
         double crowd = 1 + crowding.getOrDefault(p.id, 0) * t.crowd;
         double[] income = new double[Resource.COUNT];
@@ -1271,7 +1377,8 @@ public final class Feud {
             }
             if (paid > 0) tie(p, king.id).apply(Tie.Event.TRIBUTE_PAID);
         }
-        for (int r : new int[]{food, stone, ore, rare}) credit(p, r, income[r]);
+        credit(p, food, income[food]);
+        for (int r : DUG) if (income[r] > 0) p.face[r] += income[r]; // dug out, to be brought home
         if (campsEnabled) { // a settlement wears out stone and ore
             int level = p.tier == null ? 1 : Math.max(1, p.tier.level);
             debit(p, stone, t.stoneWear * level);

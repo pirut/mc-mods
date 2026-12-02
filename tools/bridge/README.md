@@ -37,7 +37,7 @@ tools/bridge/bridge stop
 | `wait-nights N` | `/time add 24000` N times, waiting each time until the mod has played the night |
 | `read-log [--all] [--check] [--debug]` | Errors, warnings and the mod's lines; `--debug` adds `logs/debug.log` |
 | `status` | `/bloodfeud bridge status` as a dictionary |
-| `scenario base\|terrain\|restart` | See below; results go to `tools/bridge/out/<time>-<name>/` (git-ignored) |
+| `scenario base\|terrain\|restart\|mine` | See below; results go to `tools/bridge/out/<time>-<name>/` (git-ignored) |
 
 `wait-nights` moves the clock with `/time add` rather than `/time set`: always forward, so the mod never sees time
 turned back (it treats that as a reset).
@@ -51,6 +51,7 @@ turned back (it treats that as a reset).
 | `pack <family> <x> <z> <brutes> <grunts> [tier]` | A pack living at (x, z) |
 | `camp <family> <x> <z> <tier>` | A pack and a command build at (x, z), like `/bloodfeud camp` without a player |
 | `packs`, `minds`, `works` | One line per pack; every pack's mind (what `/bloodfeud mind` shows, plus its last decision's factors); builds |
+| `mine` / `mine who` | Miners (WORK.md): each pack's face, stores and loads, what it digs, its miners; then each miner's state |
 | `perf` / `perf reset` | Tick times (the server's record plus the mod's own part), longest night, terrain reads |
 | `terrain clear` | Forget every reading of the ground (to measure reading it again) |
 | `log debug\|info` | The mod's log level |
@@ -67,5 +68,16 @@ turned back (it treats that as a reset).
   tick times with and without reads.
 - **restart** (AC-24, a real restart): a pack's camp is built slowly (`campBlocksPerMinute=6`); the server stops part
   way, starts again, and the build must resume from the same step and finish.
+
+
+- **mine** (miners, WORK.md): camps round spawn on real ground, a night to fill their faces, a watcher by each; then
+  the tick cost with every pack mining in sight (AC-32, `--window`), a miner killed (AC-30) and a real stop and start
+  (AC-31). `--packs` camps (20).
+
+## Real servers
+
+`tools/bridge/bridge prod-check fabric|neoforge` builds the mod's jar, installs a real dedicated server from the
+loader's own installer in `mods/bloodfeud/<loader>/run-prod/` (EULA accepted there only), puts the jar in `mods/`
+exactly as a player would, and checks it over RCON.
 
 What each scenario found, and the choices behind the bridge, are in `mods/bloodfeud/DECISIONS.md` (D-21 onward).
