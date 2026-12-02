@@ -1008,6 +1008,10 @@ def scenario_territory(args):
             log.append(f"night {n}: {head}")
             say(f"night {n}: {head}")
         wait_nights(args.nights, on_night=each)
+        night_perf = kv(cmd("bloodfeud bridge perf", quiet=True).splitlines()[0])
+        # the server's own pace between nights (a night comes once every 24000 ticks in play, not every few seconds)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(30)
         land = cmd("bloodfeud bridge land", quiet=True)
         rows = [kv(l) for l in land.splitlines() if l.startswith("pack ")]
         world = cmd(f"bloodfeud bridge land map {sx >> 4} {sz >> 4} 60", quiet=True)
@@ -1021,9 +1025,9 @@ def scenario_territory(args):
     grown = [r for r in rows if int(r["cells"]) >= 20]
     irr = sorted(float(r["irregularity"]) for r in grown)
     p = {**kv(perf[0]), **kv(perf[2])} if len(perf) > 2 else {}
-    ok = len(grown) * 2 >= len(rows) and rows
+    ok = bool(rows) and len(grown) * 2 >= len(rows) and float(p.get("modTickP95Ms", 99)) < 5
     verdict = (f"territory: {'PASS' if ok else 'FAIL'} ({len(grown)} of {len(rows)} packs hold 20 chunks or more; "
-               f"cells {sorted(int(r['cells']) for r in rows)}; irregularity {irr}; longest night {p.get('longestNightMs')} ms, "
+               f"cells {sorted(int(r['cells']) for r in rows)}; irregularity {irr}; longest night {night_perf.get('longestNightMs')} ms, "
                f"mod p95 {p.get('modTickP95Ms')} ms, longest mod tick {p.get('longestModTickMs')} ms)")
     log.append(verdict)
     write(os.path.join(d, "verdict.txt"), "\n".join(log))
