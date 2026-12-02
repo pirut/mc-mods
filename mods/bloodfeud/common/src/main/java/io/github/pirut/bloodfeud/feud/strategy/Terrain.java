@@ -9,7 +9,7 @@ package io.github.pirut.bloodfeud.feud.strategy;
 @FunctionalInterface
 public interface Terrain {
     /** Every patch of land alike: the economy the strategic layer was first calibrated on. */
-    double[] AVERAGE = {1.0, 1.0, 1.0, 1.0, 0.25};
+    double[] AVERAGE = {1.0, 1.0, 1.0, 1.0, 0.25, 1.0};
 
     Terrain UNIFORM = (dimension, x, z) -> AVERAGE.clone();
 

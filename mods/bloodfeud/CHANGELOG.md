@@ -17,6 +17,12 @@
   pack's ground, and walking into it tells you whose it is. What a pack's land gives is what it lives on. New setting
   `territory` (on; off keeps the old radius). A new pack, or one from an older world, settles into its first
   ground the day its land is read (up to 40 chunks), not a chunk a night. See TERRITORY.md.
+- **Worksites, and wood.** Packs build farms, pens with real animals, fisheries and lumber camps on chunks of their own
+  ground that suit them, with real blocks, and live off them: food, and wood, a new resource that settlements and
+  worksites are built with. In sight, their grunts work them: farmers harvest and replant, herders mind the animals,
+  fishers fish off the jetty, lumberjacks fell real trees on the pack's ground and plant saplings. Rob a worksite
+  (crops, barrel, animals) or break it and the pack loses what it gives until it mends it, and remembers you. The
+  Ledger's map marks each worksite. See WORKSITES.md.
 - **Blood Feud speaks European Portuguese.** Each player sees it in their own game language (Portuguese for any
   Portuguese, English otherwise), without the mod on the client: Brutes' lines and epithets, news, pack chronicles,
   the Ledger (book and screen), `/bloodfeud` replies, relics, the map, stashes. Place names and pack titles follow

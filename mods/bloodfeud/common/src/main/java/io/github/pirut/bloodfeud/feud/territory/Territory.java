@@ -24,10 +24,20 @@ public final class Territory {
 
     /**
      * A cell: what it costs to cross (1 for open ground; more for hills, rivers, forest; {@link #CLOSED} for what
-     * nobody crosses) and what it gives a night, by {@code Resource} (null for nothing).
+     * nobody crosses), what it gives a night, by {@code Resource} (null for nothing), and how well it suits each kind
+     * of worksite, by {@code Worksite.Kind} (0 not at all, 1 typical land for it, up to 2; null for none: WORKSITES.md).
      */
-    public record CellInfo(double cost, double[] gives) {
+    public record CellInfo(double cost, double[] gives, double[] suits) {
         public static final double CLOSED = Double.POSITIVE_INFINITY;
+
+        public CellInfo(double cost, double[] gives) {
+            this(cost, gives, null);
+        }
+
+        /** How well it suits worksites of kind {@code kind} (an index into {@code Worksite.Kind}). */
+        public double suits(int kind) {
+            return suits == null || kind >= suits.length ? 0 : suits[kind];
+        }
 
         /** Open ground costs at least 1 a cell (anything less counts as 1). */
         public boolean open() {

@@ -52,6 +52,14 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-38 | cenário `territory` (reinício real) e `SaveCompatTest` | passa: o território de cada clã igual depois de parar e arrancar |
 | AC-39 | GameTest `bordersAreMarkedAndUnmarked` e cenário `territory` | passa nos dois (D-45) |
 | AC-40 | `territory/GroundTest` | passa: terra rica na fronteira atrai incursões (0,071 contra 0,015 sem o fator) |
+| AC-41 | `WorksitesTest`, `SaveCompatTest`, `WorksCalibrationTest` | passa: a madeira conserva-se como os outros recursos; gravada; trocas sobem de 24 para 74 com a madeira (D-47) |
+| AC-42 | `WorksitesTest` | passa: com fome em terra fértil, quinta; sem madeira junto à floresta, serração; nunca onde não havia espaço; mesma semente, mesmas escolhas |
+| AC-43 | `WorksitesTest` | passa: rendimento pela aptidão, estado e rebanho; o stock chega à casa na noite seguinte; conservação com roubos |
+| AC-44 | GameTest `worksitesAreBuiltAndMended` e cenário `sites` | passa: 7 obras de pé em terreno real, iguais depois de um reinício real (D-48) |
+| AC-45 | GameTest `workersWorkTheLand` e cenário `sites` | passa: colheita e sementeira reais, árvores naturais abatidas com rebento, animais no pasto, cargas entregues (D-48) |
+| AC-46 | GameTest `playersRobAndWreckWorksites` e `worksitesAreBuiltAndMended` | passa: colher uma cultura madura rouba, partir uma vedação estraga, os Brutos lembram-se; o estrago é visto e reparado |
+| AC-47 | cenário `sites` | passa: p95 do mod 0,54 a 1,2 ms com obras, trabalhadores, marcos e mineiros; a parte das obras 0,17 a 0,37 ms (D-48) |
+| AC-48 | `WorksCalibrationTest` | passa: 41 clãs, 7,2 capangas, nível 1,56 contra 35, 5,8 e 1,58 sem obras (D-47) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -749,6 +757,81 @@ no terreno) e território só no mapa (o utilizador quer vê-lo no mundo). Ainda
 (d) Rejeitado: ler alturas reais (rigoroso, mas 400 vezes mais caro); carregar chão para pôr marcos (o custo dos chunks
 forçados foi o que prendeu o tick); recalcular distâncias todas as noites (o dobro do custo). Por fazer: o Mapa das
 Vendetas (item) mostra só os estandartes, sem as manchas.
+
+## Trabalhos por bioma (WORKSITES.md)
+
+### D-46 Quintas, pastos, pescarias e lenhadores, com madeira como sexto recurso
+
+(a) Depois do território, o utilizador quer que cada clã aproveite a terra que tem, com obras de blocos reais conforme
+o bioma, para dar à geopolítica objetivos concretos (terra fértil, florestas, costas). (b) Escolhas do utilizador:
+entram as **quatro obras** (quintas de cultivo, pastos com animais, pescarias, lenhadores); a **madeira é um recurso
+novo** (sexto, acrescentado no fim para manter a ordem gravada), gasta em povoações e obras; os trabalhadores **mexem em
+blocos reais, natureza incluída** (os agricultores colhem e voltam a semear; os lenhadores cortam árvores a sério e
+plantam um rebento onde cada uma estava); os jogadores podem **roubar e destruir** (culturas, animais, barris; partir
+blocos), e o clã perde o que a obra dá até a reparar e lembra-se. O desenho e os critérios (AC-41 a AC-48) estão no
+WORKSITES.md. (c) As contas ficam no motor puro (INV-2): a obra tem um `stock`, como a frente dos mineiros, que os
+trabalhadores levam para casa quando há quem veja e que chega à casa na noite seguinte quando não há; assim um clã que
+ninguém vê fica com o mesmo, uma noite depois. Escolher onde e o quê é uma regra determinista do motor (o que falta
+vezes o que o chunk serve), não uma ação do estratega: o estratega continua a decidir guerra, pactos e trocas, e passa
+a trocar e saquear madeira. No jogo nada se constrói nem se corta em chão por carregar, e não se carrega chão para isso
+(a lição do D-45); os lenhadores só cortam árvores naturais (troncos com folhas naturais, sobre terra, nada construído
+a três blocos, no máximo 64 troncos) no chão do próprio clã, para nunca tocarem numa construção de um jogador.
+(d) **Mudança de contrato:** o `Resource` passa a ter seis valores e os níveis de povoação custam madeira; a economia
+volta a ser afinada no laboratório (AC-48). Alternativas rejeitadas: obras só no mapa (o utilizador quer blocos reais);
+lenhadores só por animação (o utilizador escolheu mexer na natureza); obras como ação do estratega (mais lento de afinar
+e sem ganho visível: a escolha da terra já é a parte interessante). Para depois: ofícios (o que se faz com madeira,
+couro, lã), incursões vistas ao vivo (A18).
+
+### D-47 O motor das obras, feito e afinado (W1)
+
+(a) O D-46 fixou o desenho; esta entrada diz o que a fase W1 (motor) mostrou. (b) e (c):
+- **A madeira só conta onde há obras.** Primeiro, a madeira pesava também sem território: sem obras, o único sítio
+  onde se arranja é o chão, e o nível médio das povoações caiu de 1,37 para 1,19. Como o D-46 diz que sem território não
+  há obras (INV-3), também não há gasto de madeira: com `territory=false` a economia é a de antes.
+- **A comida das obras conta no excedente.** A comida das obras vai para o `stock` e só chega à casa na noite seguinte,
+  por isso não entrava no excedente que subir de nível exige; os clãs alimentavam mais capangas mas não subiam (nível
+  1,22 contra 1,58). Agora a comida que as obras deram conta no excedente da noite seguinte.
+- **Afinação** (laboratório, 4 mundos × 48 clãs × 100 noites, com terra): sem obras, 35 clãs, 5,8 capangas, nível 1,58,
+  993 incursões, 413 pactos, 24 trocas; com obras (quinta 0,8, pasto 0,7, pescaria 0,6 de comida e 0,3 de água,
+  serração 2,0 de madeira, por noite e por aptidão), **41 clãs, 7,2 capangas, nível 1,56, 959 incursões, 407 pactos, 74
+  trocas**, 1,63 obras por clã (quintas 0,51, pastos 0,20, pescarias 0,51, serrações 0,41). Com rendimentos o dobro
+  destes, os capangas subiam 40 % e os clãs 40 %. As obras tornam os clãs mais fortes, como o utilizador pediu, sem
+  mudar a guerra e a diplomacia; as trocas triplicam porque a madeira passa a ser trocada entre quem tem floresta e quem
+  não tem (AC-41).
+- **Custos.** Uma obra custa 3 de madeira e 1 de pedra; a serração não custa madeira (2 de comida e 1 de pedra), senão um
+  clã sem madeira nunca a teria. Uma de cada vez; o máximo por nível é 1, 2, 4 e 6.
+(d) Rejeitado: obras sem custo (o clã enchia o máximo logo nas primeiras noites); escolher sempre o mesmo tipo pelo que
+falta (sem o fator 0,6 por cada obra do mesmo tipo, os pastos quase não apareciam, 0,02 por clã).
+
+### D-48 As obras no mundo, medidas num servidor real (W2 a W4)
+
+(a) O D-46 fixou o desenho e o D-47 o motor; esta entrada diz o que as fases do jogo mostraram. (b) e (c):
+- **A altura do chunk.** Lida diretamente do chunk carregado, a altura do mapa de alturas já é a do bloco de cima (no
+  nível é a do primeiro ar); eu subtraía mais um e todos os sítios eram recusados. Corrigido nas obras.
+- **Chão por carregar.** Um sítio com chão à volta por carregar não conta como falhado: é tentado outra vez, até três
+  voltas à chunk; antes, a procura ficava presa nesse sítio ou recomeçava para sempre sem nunca dar "sem espaço".
+- **Terreno real.** No primeiro cenário (10 clãs, semente 20261129), quase todos os sítios para uma quinta ou um
+  pasto de 9 × 9 tinham mais de um bloco de desnível: só 3 de 10 obras ficaram de pé. Agora o chão é nivelado até dois
+  blocos (cortado por cima, cheio de terra por baixo, só onde não há nada sólido). Uma chunk sem espaço é trocada por
+  outra na noite seguinte, como desenhado.
+- **Pastos.** Feno, bebedouro e barril encostados à vedação deixavam os animais subir e saltar: 1 a 2 de 3 fugiam no
+  teste. Agora ficam por dentro, e os animais só nascem quando a vedação está toda posta: nenhum fugiu.
+- **Sobreposição.** Duas obras (de clãs diferentes, ou o cais de uma pescaria que entra na chunk ao lado) não ficam
+  sobrepostas: um sítio perto de outra obra é recusado.
+- **Pescarias.** Nos rios ganhavam quase sempre (aptidão 1,5, mais a falta de água); com 1,2 e metade do peso da água,
+  o primeiro cenário passou de 7 pescarias e 3 serrações para quintas, pastos e pescarias conforme a terra.
+- **Cenário `sites`** (servidor real, 10 acampamentos, 4 noites com um minuto de dia entre elas): 10 obras escolhidas,
+  14 chunks sem espaço trocadas por outras, **7 obras de pé** (5 quintas de trigo e batata, 1 pescaria de bacalhau, 1
+  pasto de ovelhas), iguais depois de parar e arrancar o servidor. Em 2 minutos à vista: 15 cargas entregues, 8
+  lançamentos de cana, 6 animais nascidos; noutra volta, 5 árvores abatidas (42 troncos) e 5 rebentos plantados.
+  **p95 do mod 0,54 ms**, a parte das obras e trabalhadores 0,17 ms (máximo 1,5 ms). As recusas de sítio mais comuns:
+  sem margem para o cais (1153), desnível (515), algo construído perto (34).
+- **Testes no jogo.** Quinta e pasto construídos, barril com o stock, estrago visto e reparado (14 vedações de volta);
+  agricultor colhe e volta a semear, lenhador abate árvores naturais e planta o rebento, pasto com o seu rebanho; um
+  jogador que colhe uma cultura madura rouba e um que parte a vedação estraga, e os Brutos lembram-se.
+(d) Por fazer: as culturas acabadas de plantar levam dias de jogo a amadurecer, por isso no cenário os agricultores só
+cuidaram das culturas, não colheram (a colheita está provada no teste, com culturas maduras). No NeoForge, os testes
+unitários passam e o mixin usa os nomes do próprio jogo, mas só o Fabric foi corrido com um jogador a partir blocos.
 
 ## Ambiguidades do blueprint
 
