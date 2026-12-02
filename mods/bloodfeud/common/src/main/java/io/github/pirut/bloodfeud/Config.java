@@ -24,6 +24,8 @@ public final class Config {
     public int maxPacks = 64;
     /** Tell players what the packs near them did each night. */
     public boolean announceNews = true;
+    /** Show a Brute's name across the screen when it finds you or falls. Off says the same in chat. */
+    public boolean showTitles = true;
     /**
      * The language Blood Feud talks to players in: auto (each player's own game language: Portuguese for any
      * Portuguese, English otherwise), en_us or pt_pt for everyone.
@@ -79,6 +81,7 @@ public final class Config {
         c.maxActiveBrutes = PropertiesFile.integer(p, "maxActiveBrutes", c.maxActiveBrutes);
         c.maxPacks = Math.max(1, PropertiesFile.integer(p, "maxPacks", c.maxPacks));
         c.announceNews = PropertiesFile.bool(p, "announceNews", c.announceNews);
+        c.showTitles = PropertiesFile.bool(p, "showTitles", c.showTitles);
         String lang = p.getProperty("language", c.language).trim().toLowerCase(java.util.Locale.ROOT);
         c.language = lang.equals("en_us") || lang.equals("pt_pt") ? lang : "auto";
         c.giveLedger = PropertiesFile.bool(p, "giveLedger", c.giveLedger);
@@ -132,6 +135,9 @@ public final class Config {
                 maxPacks=%d
                 # Tell players what the packs near them did each night.
                 announceNews=%b
+                # Show a Brute's name across the middle of the screen when it finds you or falls.
+                # false keeps the screen clear and says the same in chat.
+                showTitles=%b
                 # The language Blood Feud speaks: auto (each player's game language; Portuguese for any Portuguese,
                 # English for the rest), en_us or pt_pt for everyone.
                 language=%s
@@ -170,7 +176,7 @@ public final class Config {
 
                 # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
                 """.formatted(hitsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
-                maxActiveBrutes, maxPacks, announceNews, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
+                maxActiveBrutes, maxPacks, announceNews, showTitles, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
                 strategy, strategyAsync, territory);
         StringBuilder tuned = new StringBuilder(text);
