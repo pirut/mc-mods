@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.pirut.bloodfeud.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "SkeletonFormMixin",
+    "ZombieFormMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

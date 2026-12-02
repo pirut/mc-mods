@@ -2,7 +2,9 @@ package io.github.pirut.bloodfeud.game;
 
 import io.github.pirut.bloodfeud.BloodFeud;
 import io.github.pirut.bloodfeud.feud.Brute;
+import io.github.pirut.bloodfeud.feud.Family;
 import io.github.pirut.bloodfeud.feud.Feud;
+import io.github.pirut.bloodfeud.feud.Lang;
 import io.github.pirut.bloodfeud.feud.Memory;
 import io.github.pirut.bloodfeud.feud.Pack;
 import io.github.pirut.bloodfeud.feud.Relation;
@@ -25,7 +27,6 @@ import net.minecraft.world.level.biome.Biomes;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 /**
@@ -61,6 +62,7 @@ public final class Screens {
 
     static CompoundTag snapshot(Live live, ServerPlayer p) {
         Feud f = live.feud();
+        Lang lang = Langs.of(p);
         UUID me = p.getUUID();
         String dim = Live.dim(p.level());
         CompoundTag t = new CompoundTag();
@@ -77,7 +79,7 @@ public final class Screens {
         int minX = p.getBlockX(), maxX = minX, minZ = p.getBlockZ(), maxZ = minZ;
         for (Pack pk : f.packs.values()) {
             if (!pk.met.contains(me)) continue;
-            packs.add(pack(f, pk, me));
+            packs.add(pack(f, pk, me, lang));
             if (pk.dimension.equals(dim)) {
                 minX = Math.min(minX, pk.campX());
                 maxX = Math.max(maxX, pk.campX());
@@ -91,7 +93,7 @@ public final class Screens {
         for (Brute br : f.brutes.values()) {
             Relation r = br.relations.get(me);
             if (r == null || !r.met) continue;
-            brutes.add(brute(live, f, br, r, me, p.registryAccess()));
+            brutes.add(brute(live, f, br, r, me, p.registryAccess(), lang));
             if (br.alive && br.dimension.equals(dim) && (r.nemesis || me.equals(br.hunting))) {
                 minX = Math.min(minX, br.x);
                 maxX = Math.max(maxX, br.x);
@@ -104,20 +106,20 @@ public final class Screens {
         return t;
     }
 
-    private static CompoundTag pack(Feud f, Pack pk, UUID me) {
+    private static CompoundTag pack(Feud f, Pack pk, UUID me, Lang lang) {
         CompoundTag t = new CompoundTag();
         t.putString("id", pk.id.toString());
-        t.putString("name", cap(pk.title().substring(4)));
+        t.putString("name", Feud.cap(lang.packTitle(pk.place, pk.family).bare(lang)));
         t.putString("family", pk.family.key());
-        t.putString("familyTitle", cap(pk.family.title));
-        t.putString("place", pk.place);
+        t.putString("familyTitle", Feud.cap(lang.family(pk.family)));
+        t.putString("place", lang.placeName(pk.place));
         t.putInt("color", pk.color);
         t.putInt("x", pk.campX());
         t.putInt("z", pk.campZ());
         boolean campsOn = BloodFeud.config().buildCamps;
         SettlementTier displayTier = pk.displayTier(campsOn);
         t.putString("tier", displayTier.key);
-        t.putString("tierTitle", pk.settlementLabel(campsOn));
+        t.putString("tierTitle", pk.settlementLabel(campsOn, lang));
         t.putInt("builtTier", pk.builtTier);
         t.putBoolean("ruined", displayTier != SettlementTier.NONE && (campsOn ? pk.ruined : (pk.builtTier > 0 && (pk.builtRuined || pk.ruined))));
         t.putString("dim", pk.dimension);
@@ -128,6 +130,9 @@ public final class Screens {
         t.putString("liege", top == pk ? "" : top.id.toString());
         t.putInt("vassals", f.vassals(pk).size());
         t.putDouble("strength", f.strength(pk));
+        if (f.territorial() && !pk.cells.isEmpty()) { // its ground, chunk by chunk (TERRITORY.md), for the map
+            t.putLongArray("cells", pk.cells.stream().mapToLong(Long::longValue).toArray());
+        }
         ListTag members = new ListTag();
         int unknown = 0;
         for (Brute m : f.members(pk)) {
@@ -149,9 +154,12 @@ public final class Screens {
             }
             CompoundTag r = new CompoundTag();
             r.putString("id", q.id.toString());
-            r.putString("how", q.family == pk.family
-                    ? (mine >= f.strength(q) ? "could swallow it" : "could be swallowed by it")
-                    : (mine >= f.strength(q) ? "stronger" : "weaker"));
+            String how = lang.t(q.family == pk.family
+                    ? (mine >= f.strength(q) ? "screen.rival.swallow" : "screen.rival.swallowed")
+                    : (mine >= f.strength(q) ? "screen.rival.stronger" : "screen.rival.weaker"));
+            io.github.pirut.bloodfeud.feud.strategy.Tie tie = f.strategist == null ? null : pk.ties.get(q.id);
+            if (tie != null && !tie.faded()) how += " · " + lang.t("state." + tie.state(Math.floorDiv(f.lastNight, Feud.DAY)));
+            r.putString("how", how);
             rivals.add(r);
         }
         t.put("rivals", rivals);
@@ -168,23 +176,27 @@ public final class Screens {
         t.putInt("theyKilled", theyKilled);
         t.putInt("youKilled", youKilled);
         ListTag story = new ListTag();
-        for (Pack.Event e : pk.chronicle) story.add(event(day(e.time()), e.text()));
+        for (Pack.Event e : pk.chronicle) story.add(event(day(e.time()), e.text(lang)));
         t.put("story", story);
+        ListTag mind = new ListTag();
+        for (String line : io.github.pirut.bloodfeud.feud.strategy.Report.of(f, pk, me, lang)) mind.add(StringTag.valueOf(line));
+        t.put("mind", mind);
         return t;
     }
 
-    private static CompoundTag brute(Live live, Feud f, Brute br, Relation r, UUID me, net.minecraft.core.HolderLookup.Provider reg) {
+    private static CompoundTag brute(Live live, Feud f, Brute br, Relation r, UUID me, net.minecraft.core.HolderLookup.Provider reg, Lang lang) {
         CompoundTag t = new CompoundTag();
         t.putString("id", br.id.toString());
         t.putString("name", br.name);
-        t.putString("full", br.fullName());
-        t.putString("epithet", br.epithet == null ? "" : br.epithet);
+        boolean fem = br.family == Family.WITCHES;
+        t.putString("full", lang.name(br));
+        t.putString("epithet", br.epithet == null ? "" : lang.epithet(br.epithet, fem));
         t.putString("type", br.entityType);
         t.putString("family", br.family.key());
         t.putInt("level", br.level);
         t.putString("rank", f.rank(br).name());
-        t.putString("rankTitle", f.rank(br).title);
-        t.putString("standing", f.standing(br));
+        t.putString("rankTitle", lang.rank(f.rank(br)));
+        t.putString("standing", f.standing(br, lang));
         t.putBoolean("alive", br.alive);
         t.putBoolean("final", br.finalDeath);
         t.putInt("returned", br.timesReturned);
@@ -202,7 +214,7 @@ public final class Screens {
         t.putBoolean("wantsBoss", boss != null && boss != br && boss.alive && br.level >= boss.level + 2);
 
         ListTag scars = new ListTag();
-        for (Scar s : br.scars) scars.add(StringTag.valueOf(scarName(s)));
+        for (Scar s : br.scars) scars.add(StringTag.valueOf(g(lang, "screen.scar." + s.key(), fem)));
         t.put("scars", scars);
         ListTag traits = new ListTag();
         for (Trait tr : br.traits) {
@@ -212,8 +224,8 @@ public final class Screens {
             c.putBoolean("known", known);
             if (known) {
                 c.putString("key", tr.key());
-                c.putString("title", tr.title);
-                c.putString("desc", tr.description);
+                c.putString("title", lang.trait(tr));
+                c.putString("desc", lang.traitText(tr));
             }
             traits.add(c);
         }
@@ -230,7 +242,7 @@ public final class Screens {
         t.put("carries", carries);
         t.put("carryItems", carryItems);
         ListTag memories = new ListTag();
-        for (Memory m : r.memories) memories.add(event(day(m.time()), FeudCommand.memory(m)));
+        for (Memory m : r.memories) memories.add(event(day(m.time()), memory(m, lang, fem)));
         t.put("memories", memories);
         return t;
     }
@@ -286,23 +298,30 @@ public final class Screens {
         return c;
     }
 
-    private static String scarName(Scar s) {
-        return switch (s) {
-            case BURNED -> "Burned";
-            case BROKEN -> "A broken leg";
-            case BLASTED -> "Half blown apart";
-            case PIERCED -> "Full of arrow holes";
-            case DROWNED -> "Drowned once";
-            case CUT -> "A face full of stitches";
-            case MAULED -> "Chewed by wolves";
+    /** A key's text, in its feminine form ({@code .f}) for a feminine Brute when the language has one. */
+    private static String g(Lang lang, String key, boolean fem, Object... args) {
+        return lang.t(fem && lang.raw(key + ".f") != null ? key + ".f" : key, args);
+    }
+
+    /** What a Brute remembers of the player, as the Ledger screen tells it. */
+    static String memory(Memory m, Lang lang, boolean fem) {
+        String d = m.detail();
+        String how = lang.raw("screen.cause." + d) != null ? lang.t("screen.cause." + d) : d;
+        return switch (m.kind()) {
+            case KILLED_PLAYER -> d.isEmpty() ? lang.t("screen.mem.killed_player") : lang.t("screen.mem.killed_player.how", how);
+            case ROSE -> lang.t("screen.mem.rose");
+            case SAW_KILLS -> lang.t("screen.mem.saw_kills");
+            case STOOD_GROUND -> lang.t("screen.mem.stood_ground");
+            case WAS_KILLED -> d.isEmpty() ? g(lang, "screen.mem.was_killed", fem) : g(lang, "screen.mem.was_killed.how", fem, how);
+            case RETURNED -> lang.t("screen.mem.returned");
+            case PLAYER_FLED -> g(lang, "screen.mem.player_fled", fem);
+            case IT_FLED -> lang.t("screen.mem.it_fled");
+            case STOLE -> lang.t("screen.mem.stole", d);
+            case WRECKED_CAMP -> lang.t("screen.mem.wrecked_camp");
         };
     }
 
     private static long day(long time) {
         return time / Feud.DAY + 1;
-    }
-
-    private static String cap(String s) {
-        return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1);
     }
 }

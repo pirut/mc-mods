@@ -1,0 +1,83 @@
+# Blood Feud in the game: chat, titles, boss bars, Brutes' lines (TRANSLATING.md). English is the reference.
+
+# what Brutes call their own kind, in their lines ({kin})
+term.kin.rotten=m brothers
+term.kin.bones=m kin
+term.kin.illagers=m kinsmen
+term.kin.nether=m kin
+term.kin.spiders=m brood
+term.kin.witches=m sisters
+# what you left a Brute with ({scar}); scar.name is the scar's name in "Scars: ..."
+scar.left.burned=burned
+scar.left.broken=with a broken leg
+scar.left.blasted=half blown apart
+scar.left.pierced=full of holes
+scar.left.drowned=waterlogged
+scar.left.cut=with a face full of stitches
+scar.left.mauled=chewed up
+scar.name.burned=burned
+scar.name.broken=broken
+scar.name.blasted=blasted
+scar.name.pierced=pierced
+scar.name.drowned=drowned
+scar.name.cut=cut
+scar.name.mauled=mauled
+line.fallback.stole=Mine now.
+
+game.builders_killed=You killed the last of {0}'s builders. Its {1} stands half built, until it sends more.
+game.rose_by_killing={0} rose by killing {1}.
+game.dropped={0} dropped {1}.
+game.falls={0} falls
+game.falls.clean=A clean kill. It won't be back.
+game.falls.for_good=It won't be back this time.
+game.falls.over=But is it over?
+game.walks_off={0} turns and walks off. It will be back.
+game.patrol=A patrol of {0} found you.
+game.patrol.one=A patrol of {0} found you, {1} grunt with it.
+game.patrol.many=A patrol of {0} found you, {1} grunts with it.
+game.with_it=With it: {0}
+game.with_it.member={0} (level {1})
+game.and=and
+game.grunts.one={0} grunt
+game.grunts.many={0} grunts
+game.bar={0}, level {1}
+game.level_rank=Level {0} {1}
+game.nemesis=Your Nemesis
+game.known=Known: {0}.
+game.known.more=Known: {0}. {1} more you don't know.
+game.known.none=You know nothing about it yet.
+game.known.none.secrets=You know nothing about it yet ({0} secrets).
+game.known.scars=Scars: {0}.
+game.learned=You learned something about {0}: {1}. {2}
+game.took_gear={0} took your {1}. Kill it to get them back.
+
+# the Map of the Feuds, and the stashes in pack settlements
+map.title=Map of the Feuds
+map.none=No packs you know of here yet.
+map.more={0} more too far for this map.
+map.king={0} the King
+map.nemesis={0}, your Nemesis
+map.hunting={0}, hunting you
+stash.town=King's Treasury
+stash.stronghold=Stronghold Stash
+stash.outpost=Boss Stash
+stash.camp=Camp Stash
+
+# relics: what strong Brutes drop
+relic.name={0}'s {1}
+relic.crown={0}'s Crown {1}
+relic.fang=Fang
+relic.hexblade=Hexblade
+relic.crossbow=Crossbow
+relic.bow=Bow
+relic.cleaver=Cleaver
+relic.blade=Blade
+relic.taken=Taken from {0},
+relic.level=level {0} {1}.
+relic.level.of=level {0} {1} of {2}.
+relic.fang.text=Its bite still poisons.
+relic.hexblade.text=Curses what it cuts: weakness and slowness.
+relic.remembers=Remembers: {0}
+relic.remembers.poisons=Remembers: {0} (poisons)
+relic.remembers.slows=Remembers: {0} (slows)
+game.entering=Ground of {0}

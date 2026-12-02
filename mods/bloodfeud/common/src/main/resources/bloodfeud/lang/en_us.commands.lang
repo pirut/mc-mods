@@ -1,0 +1,138 @@
+# /bloodfeud's replies in English (TRANSLATING.md). key=text; {0}, {1}... are blanks. The words typed stay English.
+
+# ---------------------------------------------------------------- ledger, map, ops
+cmd.ledger.given=Here is your Feud Ledger.
+cmd.ledger.current=Your Feud Ledger is up to date.
+cmd.map.given=You sketch a Map of the Feuds.
+cmd.night=A night has played out.
+cmd.forget=Every Brute and pack is gone.
+
+# ---------------------------------------------------------------- counts
+cmd.times.one={0} time
+cmd.times.many={0} times
+cmd.brutes.one={0} Brute
+cmd.brutes.many={0} Brutes
+cmd.grunts.one={0} grunts
+cmd.grunts.many={0} grunts
+
+# ---------------------------------------------------------------- where
+cmd.where.here=right here
+cmd.where.away={0} blocks {1}
+cmd.where.elsewhere=in another dimension
+cmd.dir.south=south
+cmd.dir.southwest=southwest
+cmd.dir.west=west
+cmd.dir.northwest=northwest
+cmd.dir.north=north
+cmd.dir.northeast=northeast
+cmd.dir.east=east
+cmd.dir.southeast=southeast
+
+# ---------------------------------------------------------------- /bloodfeud packs
+cmd.packs.header=☠ Packs around you
+cmd.packs.none=None yet. Packs form where you fight: kill a few mobs while their friends watch.
+cmd.packs.none_met=You haven't met any of the packs around here yet.
+cmd.packs.leader.none=no one
+cmd.packs.leader={0}, level {1}
+cmd.packs.leader.dead={0} (dead, for now)
+# {0} Boss/King, {1} leader, {2} Brutes, {3} grunts, {4} kneels/rules or nothing
+cmd.packs.members={0}: {1}. {2}, {3}{4}.
+cmd.packs.kneels=. Kneels to {0}
+cmd.packs.rules.one=. Rules {0} other pack
+cmd.packs.rules.many=. Rules {0} other packs
+cmd.packs.home={0}, home at {1} {2}
+cmd.packs.unmet.one=...and {0} pack nearby you haven't met.
+cmd.packs.unmet.many=...and {0} packs nearby you haven't met.
+cmd.packs.lone.one={0} Brute you know roams on its own nearby. /bloodfeud nemesis lists the ones after you.
+cmd.packs.lone.many={0} Brutes you know roam on its own nearby. /bloodfeud nemesis lists the ones after you.
+
+# ---------------------------------------------------------------- /bloodfeud nemesis
+cmd.nemesis.header=☠ Who is after you
+cmd.nemesis.none=No one, for now.
+# after the Brute's name: {0} level, {1} standing, {2} times, {3} where
+cmd.nemesis.line=, level {0} {1}. Killed you {2}. Last seen {3}.
+
+# ---------------------------------------------------------------- /bloodfeud brute <name>
+cmd.page.unknown=You don't know anyone called {0}.
+# {0} level, {1} standing, {2} family, {3} mob type, {4} alive or dead (and came back)
+cmd.page.line=Level {0} {1}. {2|cap}, {3}. {4}.
+cmd.page.alive=Alive
+cmd.page.dead_for_good=Dead for good
+cmd.page.dead=Dead, for now
+cmd.page.came_back=, came back {0}
+cmd.page.nemesis=Your Nemesis. {0}
+cmd.page.kills=It killed you {0}, you killed it {1}.
+
+# what a Brute remembers about you
+cmd.memory.killed_player=It killed you.
+cmd.memory.killed_player.how=It killed you ({0}).
+cmd.memory.rose=It rose by killing you.
+cmd.memory.saw_kills=It watched you kill its kin, and rose.
+cmd.memory.stood_ground=It stood its ground against you, lived, and rose.
+cmd.memory.was_killed=You killed it.
+cmd.memory.was_killed.how=You killed it ({0}).
+cmd.memory.returned=It came back from the dead.
+cmd.memory.player_fled=You ran from it.
+cmd.memory.it_fled=It ran from you.
+cmd.memory.stole=It took your {0}.
+cmd.memory.wrecked_camp=You killed the builders of its pack's camp.
+cmd.cause.melee=melee
+cmd.cause.arrow=arrow
+cmd.cause.fire=fire
+cmd.cause.fall=fall
+cmd.cause.explosion=explosion
+cmd.cause.drowning=drowning
+cmd.cause.beast=beast
+cmd.cause.other=other
+
+# ---------------------------------------------------------------- ops: rise, scar
+cmd.families=Families: {0}.
+cmd.rise={0} has risen.
+cmd.scars=Scars: {0}.
+cmd.scar.no_brute=No Brute by that name.
+cmd.scar.done={0} now bears the {1} scar.
+
+# ---------------------------------------------------------------- ops: camp
+cmd.tiers=Tiers: camp, outpost, stronghold, town.
+cmd.tier.ruined=Ruined {0}
+cmd.camp.ready={0|cap} ({1}) is ready at {2} {3} {4}.
+cmd.camp.no_ground=No dry, solid ground ahead of you to build {0}.
+cmd.camp.building=Building {0|cap} ({1}, {2}) at {3} {4} {5}...
+cmd.camp.upgraded={0|cap} now stands as {1}.
+cmd.camp.upgrading=Building {0|cap} as {1} at {2} {3} {4}...
+cmd.camp.skipped.zones=Protected nearby builds/terrain — skipped zones: {0}.
+cmd.camp.skipped.columns=Protected nearby builds/terrain — skipped {0} wall/street columns.
+cmd.camp.skipped.both=Protected nearby builds/terrain — skipped zones: {0}; and {1} wall/street columns.
+cmd.camp.ruined={0|cap}'s {1} now lies in ruins.
+cmd.camp.ruining=Ruining {0|cap} ({1}) at {2} {3} {4}...
+cmd.camps.off_note=Note: automatic pack camps are off (/bloodfeud camps on to re-enable).
+cmd.camps.enabled=ENABLED
+cmd.camps.disabled=DISABLED
+cmd.camps.status=Automatic pack camps & towns are currently {0} (buildCamps={1}). Use /bloodfeud camps {2} to toggle.
+cmd.camps.now=Automatic pack camps & towns are now {0} (saved to config/bloodfeud.properties).
+cmd.camps.now.cancelled=Automatic pack camps & towns are now {0} (saved to config/bloodfeud.properties). Any in-flight automatic builds were cancelled.
+
+# a settlement as a player finds it (the same as Pack.settlementLabel)
+cmd.settlement.building={0}, being built ({1}%)
+cmd.settlement.rebuilding={0}, being rebuilt ({1}%)
+cmd.settlement.moving={0} (on the move to a new home)
+cmd.settlement.unbuilt={0} (not built yet)
+
+# ---------------------------------------------------------------- /bloodfeud mind, strategy
+cmd.mind.off=The packs aren't scheming: the strategic layer is off (strategy=false).
+cmd.mind.none=You know no pack near enough to read.
+cmd.strategy.on=ON
+cmd.strategy.off=OFF
+# {0} ON/OFF, {1} decisions, {2} stale, {3} splits, {4} the word to type
+cmd.strategy.status=The strategic layer is {0}. Decisions so far: {1}, dropped as stale: {2}, splits: {3}. Use /bloodfeud strategy {4} to toggle.
+cmd.strategy.status.async=The strategic layer is {0} (decided off-thread). Decisions so far: {1}, dropped as stale: {2}, splits: {3}. Use /bloodfeud strategy {4} to toggle.
+cmd.strategy.now=The strategic layer is now {0} (saved to config/bloodfeud.properties).
+
+# ---------------------------------------------------------------- ops: /bloodfeud all
+cmd.all.header={0} packs, {1} Brutes ({2} alive).
+# {0} pack, {1} family key, {2} settlement, {3} dimension, {4} {5} x z, {6} boss, {7} Brutes, {8} grunts, {9} vassal
+cmd.all.pack={0|cap} [{1}]{2} {3} {4} {5}: {6}, {7} Brutes, {8} grunts{9}
+cmd.all.tier=[{0}]
+cmd.all.tier.built=[{0} built]
+cmd.all.boss={0} L{1}
+cmd.all.vassal=, vassal

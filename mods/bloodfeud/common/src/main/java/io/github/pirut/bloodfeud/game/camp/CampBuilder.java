@@ -2299,7 +2299,7 @@ public final class CampBuilder {
                     long posSeed = job.seed ^ (((long) pos.getX() * 341873128712L) ^ ((long) pos.getZ() * 132897987541L));
                     // Named first: applying components also applies the chest's (empty) contents, which wiped the loot.
                     be.applyComponents(be.components(), DataComponentPatch.builder()
-                            .set(DataComponents.CUSTOM_NAME, CampLoot.chestTitle(job.packTitle, lootTier))
+                            .set(DataComponents.CUSTOM_NAME, CampLoot.chestTitle(level, job.packId, job.packTitle, lootTier))
                             .build());
                     CampLoot.fill(container, job.family, lootTier, posSeed);
                     be.setChanged();

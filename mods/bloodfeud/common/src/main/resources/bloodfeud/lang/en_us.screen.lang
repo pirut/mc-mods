@@ -1,0 +1,191 @@
+# The Feud Ledger screen (client screen and the data the server sends it), in English. key=text; {0}, {1}... are blanks.
+# A key ending in .f is the feminine form some languages need for a witch; English has none.
+
+screen.title=Feud Ledger
+screen.day=Day {0}
+screen.tab.overview=Overview
+screen.tab.packs=Packs
+screen.tab.brutes=Brutes
+screen.tab.map=Map
+
+# ---------------------------------------------------------------- lists
+screen.no_packs=No packs yet. Packs form where you fight.
+screen.no_brutes=No Brutes yet. Kill a few mobs while their friends watch.
+screen.nothing=Nothing here yet.
+screen.list.dead_for_good=Dead for good
+screen.list.dead_for_now=Dead, for now
+screen.lv=Lv {0}
+screen.lv_rank=Lv {0} {1}
+screen.nemesis=Your Nemesis
+screen.hunting=Hunting you
+
+# ---------------------------------------------------------------- overview
+screen.so_far=The feud so far
+screen.known.one={0} pack known
+screen.known.many={0} packs known
+screen.kings.one=, {0} King among them
+screen.kings.many=, {0} Kings among them
+screen.met={0} Brutes met, {1} still alive.
+screen.h.after_you=Who's after you
+screen.no_one_now=No one, for now.
+screen.not_killed_yet=hasn't killed you yet
+screen.killed_you=killed you {0}
+screen.h.strongest=Strongest packs
+screen.king_name=King {0}
+screen.boss_name=Boss {0}
+screen.brutes.one={0} Brute
+screen.brutes.many={0} Brutes
+screen.grunts.one={0} grunt
+screen.grunts.many={0} grunts
+screen.bar.strength=strength
+screen.h.news=Latest news
+screen.h.how=How it works
+screen.how=Mobs that watch you kill their kind, or that kill you, rise as Brutes. Brutes band into packs, grow every night and fight each other. Fight a Brute to learn its strengths and weaknesses. Press {0} to open this Ledger anywhere.
+
+# ---------------------------------------------------------------- a pack's page
+screen.formed=formed day {0}
+screen.home=Home: {0}, {1} ({2}, {3})
+screen.kneels_king=Kneels to King {0}
+screen.kneels_to=Kneels to {0}
+screen.kneels_unmet=Kneels to a King you haven't met
+screen.rules.one=Rules {0} other pack as King
+screen.rules.many=Rules {0} other packs as King
+screen.show_map=Show on the map
+screen.bar.strength_cap=Strength
+screen.h.king=King
+screen.h.boss=Boss
+screen.no_one=No one
+screen.boss_unmet=??? You haven't met it
+screen.dead_now=dead for now
+screen.nemesis.caps=YOUR NEMESIS
+screen.h.brutes=Brutes
+screen.wants_boss=wants to be Boss
+screen.your_nemesis=your Nemesis
+screen.none_but_boss=None besides the Boss
+screen.unmet_brutes={0} more you haven't met
+screen.h.grunts=Grunts
+screen.grunt_caps={0}, in {1} caps
+screen.h.rivals=Rivals
+screen.unmet_rivals={0} more you don't know
+screen.h.mind=Its mind
+screen.h.grudge=Your grudge
+screen.pack.no_blood=No blood between you yet.
+screen.pack.none_killed=You haven't killed one of its Brutes yet.
+screen.pack.you_killed=You killed its Brutes {0}.
+screen.pack.never_killed_you=They never killed you.
+screen.pack.killed_you=They killed you {0}.
+screen.h.story=Its story
+
+screen.color.white=white
+screen.color.orange=orange
+screen.color.magenta=magenta
+screen.color.light_blue=light blue
+screen.color.yellow=yellow
+screen.color.lime=lime
+screen.color.pink=pink
+screen.color.gray=gray
+screen.color.light_gray=light gray
+screen.color.cyan=cyan
+screen.color.purple=purple
+screen.color.blue=blue
+screen.color.brown=brown
+screen.color.green=green
+screen.color.red=red
+screen.color.black=black
+
+# what the server says of a rival (then " · " and its state.* word)
+screen.rival.swallow=could swallow it
+screen.rival.swallowed=could be swallowed by it
+screen.rival.stronger=stronger
+screen.rival.weaker=weaker
+
+
+# ---------------------------------------------------------------- a Brute's page
+screen.level_rank=Level {0} {1}
+screen.bar.level=Level
+screen.of_pack=of {0}
+screen.family.rotten=Rotten
+screen.family.bones=Bones
+screen.family.illagers=Illagers
+screen.family.nether=Nether
+screen.family.spiders=Spiders
+screen.family.witches=Witches
+screen.alive=alive
+screen.dead_good=dead for good
+screen.dead_now_comma=dead, for now
+screen.came_back=came back {0}
+screen.hunting.caps=HUNTING YOU
+screen.brute.no_blood=No blood between you yet.
+screen.brute.never_killed_you=It never killed you.
+screen.brute.killed_you=It killed you {0}.
+screen.brute.you_never_killed=You never killed it.
+screen.brute.you_killed=You killed it {0}.
+screen.last_seen=Last seen {0}
+screen.h.scars=Scars
+screen.h.strengths=Strengths
+screen.h.weaknesses=Weaknesses
+screen.h.fears=Fears
+screen.trait.unknown=??? fight it to find out
+screen.trait.unknown.tip=You haven't found this out yet. Watch how it fights.
+screen.h.carries=Carries
+screen.yours=Your {0}
+screen.gear.wears=It wears it into fights
+screen.gear.fights=It fights with it
+screen.gear.keeps=It keeps it
+screen.kill_to_get_back=Kill it to get them back.
+screen.h.remembers=What it remembers
+screen.dead_caps=DEAD
+
+screen.scar.burned=Burned
+screen.scar.broken=A broken leg
+screen.scar.blasted=Half blown apart
+screen.scar.pierced=Full of arrow holes
+screen.scar.drowned=Drowned once
+screen.scar.cut=A face full of stitches
+screen.scar.mauled=Chewed by wolves
+
+# what a Brute remembers of you ({0} in .how is a screen.cause.* word)
+screen.mem.killed_player=It killed you.
+screen.mem.killed_player.how=It killed you ({0}).
+screen.mem.rose=It rose by killing you.
+screen.mem.saw_kills=It watched you kill its kin, and rose.
+screen.mem.stood_ground=It stood its ground against you, lived, and rose.
+screen.mem.was_killed=You killed it.
+screen.mem.was_killed.how=You killed it ({0}).
+screen.mem.returned=It came back from the dead.
+screen.mem.player_fled=You ran from it.
+screen.mem.it_fled=It ran from you.
+screen.mem.stole=It took your {0}.
+screen.mem.wrecked_camp=You killed the builders of its pack's camp.
+screen.cause.melee=melee
+screen.cause.arrow=arrow
+screen.cause.fire=fire
+screen.cause.fall=fall
+screen.cause.explosion=explosion
+screen.cause.drowning=drowning
+screen.cause.beast=beast
+screen.cause.other=other
+
+# ---------------------------------------------------------------- the map
+screen.home_at={0}, home at {1}
+screen.click_open=Click to open its page
+screen.map.north=N
+screen.map.blocks={0} blocks
+screen.map.help=Drag to move · Scroll to zoom · Click a banner
+
+# ---------------------------------------------------------------- words everywhere
+screen.where.here=right here
+screen.where.elsewhere=in another dimension
+screen.where.far={0} blocks {1}
+screen.dir.south=south
+screen.dir.southwest=southwest
+screen.dir.west=west
+screen.dir.northwest=northwest
+screen.dir.north=north
+screen.dir.northeast=northeast
+screen.dir.east=east
+screen.dir.southeast=southeast
+screen.times.never=never
+screen.times.once=once
+screen.times.twice=twice
+screen.times.many={0} times
