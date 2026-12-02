@@ -700,6 +700,8 @@ public final class Live {
             for (Active a : new ArrayList<>(active.values())) watch(a, gt);
             gruntCheck();
             entering(gt);
+            // every 10 s: packs with next to no ground take their first share as soon as their land is read
+            if (gt % 200 == 0 && data.feud.settleIn(spots())) data.changed();
             if (settler.tick(this::level, data.feud, gt)) data.changed();
         }
         boolean anyLeaving = false;
@@ -720,16 +722,22 @@ public final class Live {
         }
     }
 
-    public void runNight() {
-        settleStrategy(true);
-        Feud f = data.feud;
-        long now = now();
-        if (now < f.lastNight) f.lastNight = now; // time was turned back
+    /** Where every player (and test watcher) is: who keeps packs awake. */
+    List<Feud.PlayerSpot> spots() {
         List<Feud.PlayerSpot> spots = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!p.isSpectator()) spots.add(new Feud.PlayerSpot(p.getUUID(), dim(p.level()), p.getBlockX(), p.getBlockZ()));
         }
         spots.addAll(watchers);
+        return spots;
+    }
+
+    public void runNight() {
+        settleStrategy(true);
+        Feud f = data.feud;
+        long now = now();
+        if (now < f.lastNight) f.lastNight = now; // time was turned back
+        List<Feud.PlayerSpot> spots = spots();
         f.campsEnabled = BloodFeud.config().buildCamps;
         configure(f);
         long nightStart = System.nanoTime();

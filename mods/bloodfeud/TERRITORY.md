@@ -66,6 +66,11 @@ Three things came out differently from the design above, each for a measured rea
 - **Markers.** They go up and come down only on loaded ground, read straight from the loaded chunk: players load the
   ground round them, so markers stand before anyone can see that far. No ground is loaded for them.
 
+- **Settling in.** A pack with next to no ground (under 20 chunks: new, or from a world before territory) takes its
+  first share by day, as soon as its land is read: ring after ring, up to 40 chunks, as far as the land and its power
+  allow (`Feud.settleIn`, every 10 seconds near players, a few tries each). Its ground shows the day it settles,
+  not a chunk a night. After that it grows by night as above.
+
 And the numbers the economy settled on (Tuning): a pack's yields are what its cells give on average, times
 `cells / 400` kept between 0.25 and 1.2; crowding no longer cuts income (the fight for cells does that now); a
 neighbour's rich land at the border draws raids with the weight of a raid's own gain (`wGround` 1.6).

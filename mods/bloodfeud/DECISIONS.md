@@ -740,6 +740,12 @@ no terreno) e território só no mapa (o utilizador quer vê-lo no mundo). Ainda
 - **T4, ver.** O ecrã do Livro desenha os chunks de cada clã com a fronteira mais escura; entrar em terra de um clã
   diz de quem é na barra de ação (uma vez por minuto); as patrulhas encontram o jogador no território que o clã tem e os
   mineiros escavam só nele. Com `territory=false` tudo volta ao raio.
+- **Primeiro teste do utilizador.** No seu mundo, o primeiro dia mostrava o círculo antigo (um clã sem células) e, depois
+  de uma noite, só o chunk de casa: a terra à volta ainda não estava lida quando a noite a pediu, e depois só se cresce 4
+  chunks por noite. Agora um clã com menos de 20 chunks assenta de dia, anel a anel, até 40 chunks, logo que a terra é
+  lida (de 10 em 10 s perto de jogadores, poucas tentativas por clã). Num servidor real, antes de qualquer noite, os
+  clãs tinham já 39 a 54 chunks (os que estavam em água, 1 a 9). O utilizador também teve de ligar a estratégia: está
+  ligada por omissão, mas `/bloodfeud strategy off` grava `strategy=false` no ficheiro da instância, e o mod respeita-o.
 (d) Rejeitado: ler alturas reais (rigoroso, mas 400 vezes mais caro); carregar chão para pôr marcos (o custo dos chunks
 forçados foi o que prendeu o tick); recalcular distâncias todas as noites (o dobro do custo). Por fazer: o Mapa das
 Vendetas (item) mostra só os estandartes, sem as manchas.

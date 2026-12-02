@@ -283,6 +283,11 @@ public final class Territory {
      * home. Returns what changed hands, in order.
      */
     public List<Change> night(Ground ground, List<Claimant> all) {
+        return night(ground, all, settings.growthPerNight);
+    }
+
+    /** The same, with each awake pack taking up to {@code growth} cells (a new pack settling in takes more at once). */
+    public List<Change> night(Ground ground, List<Claimant> all, int growth) {
         Set<UUID> alive = new HashSet<>();
         for (Claimant c : all) alive.add(c.id());
         kept.keySet().retainAll(alive);
@@ -347,7 +352,7 @@ public final class Territory {
                 }
             }
             wants.sort(Comparator.comparingDouble((long[] w) -> -Double.longBitsToDouble(w[1])).thenComparingLong(w -> w[0]));
-            for (int i = 0; i < Math.min(Math.min(room, settings.growthPerNight), wants.size()); i++) {
+            for (int i = 0; i < Math.min(Math.min(room, growth), wants.size()); i++) {
                 bids.computeIfAbsent(wants.get(i)[0], k -> new ArrayList<>()).add(new Object[]{c, Double.longBitsToDouble(wants.get(i)[1])});
             }
         }

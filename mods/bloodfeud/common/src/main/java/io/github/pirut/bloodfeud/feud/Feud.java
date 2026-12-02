@@ -664,6 +664,7 @@ public final class Feud {
         p.homeX = x;
         p.homeZ = z;
         p.cells.clear(); // a new home: its ground grows again from there
+        settleTries.remove(p.id);
         for (Brute b : members(p)) {
             b.x = p.campX();
             b.z = p.campZ();
@@ -1561,6 +1562,51 @@ public final class Feud {
             out.put(p.id, near);
         }
         return out;
+    }
+
+    /** A new pack (or one from before territory) settles into its first ground in one go, by day: up to this many cells. */
+    public static final int SETTLE_IN_CELLS = 40;
+    /** Below this many cells a pack hasn't settled into its ground yet. */
+    public static final int SETTLED_CELLS = 20;
+    /** Packs that tried to settle in, and how often: one hemmed in by water can't, and stops trying after a few. */
+    private final Map<UUID, Integer> settleTries = new HashMap<>();
+
+    /**
+     * By day: packs near players with next to no ground yet take their first share at once, as far as the land read so
+     * far allows (TERRITORY.md), so a pack's ground shows the first day, not a chunk at a time over a week. The rest of
+     * the packs hold theirs; nothing is random. Returns whether anything changed.
+     */
+    public boolean settleIn(List<PlayerSpot> players) {
+        if (!territorial()) return false;
+        List<io.github.pirut.bloodfeud.feud.territory.Territory.Claimant> all = new ArrayList<>();
+        boolean any = false;
+        for (Pack p : packs.values()) {
+            if (p.settling && !p.siteSet) continue;
+            boolean settles = p.cells.size() < SETTLED_CELLS && awake(p, players) && settleTries.getOrDefault(p.id, 0) < 4;
+            if (settles) {
+                settleTries.merge(p.id, 1, Integer::sum);
+                any = true;
+            }
+            all.add(claimant(p, settles));
+        }
+        if (!any) return false;
+        // ground grows a ring at a time: ring after ring, until it has its share or the land stops it
+        boolean changed = false;
+        for (int round = 0; round < 8; round++) {
+            List<io.github.pirut.bloodfeud.feud.territory.Territory.Change> changes = territory.night(ground, all, SETTLE_IN_CELLS);
+            if (changes.isEmpty()) break;
+            changed = true;
+            groundTaken(changes);
+            List<io.github.pirut.bloodfeud.feud.territory.Territory.Claimant> next = new ArrayList<>();
+            for (io.github.pirut.bloodfeud.feud.territory.Territory.Claimant c : all) {
+                next.add(c.awake() && c.cells().size() >= SETTLE_IN_CELLS
+                        ? new io.github.pirut.bloodfeud.feud.territory.Territory.Claimant(c.id(), c.dimension(), c.homeCx(), c.homeCz(), c.power(), c.lack(), false, c.cells())
+                        : c);
+            }
+            all = next;
+        }
+        for (Pack p : packs.values()) ground(p);
+        return changed;
     }
 
     /** A pack that lost ground to another bears it a grudge and remembers it (once a night per pair). */

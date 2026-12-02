@@ -1001,6 +1001,14 @@ def scenario_territory(args):
         import random
         seed_packs(args.packs, random.Random(args.seed), sx, sz, 250, 700, grunts=8)
         cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        cmd("gamerule doDaylightCycle false", quiet=True)
+        # by day, before any night: packs settle into their first ground as soon as their land is read
+        time.sleep(40)
+        first = cmd("bloodfeud bridge land", quiet=True)
+        firstCells = sorted(int(kv(l)["cells"]) for l in first.splitlines() if l.startswith("pack "))
+        log.append(f"day 1, before any night: cells {firstCells}")
+        say(f"day 1, before any night: cells {firstCells}")
+        cmd("gamerule doDaylightCycle true", quiet=True)
         cmd("bloodfeud bridge perf reset", quiet=True)
 
         def each(n):
