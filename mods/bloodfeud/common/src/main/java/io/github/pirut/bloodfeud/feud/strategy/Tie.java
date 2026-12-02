@@ -46,6 +46,7 @@ public final class Tie {
      * WRECKED_CAMP        +0.5                                 (player) killed our builders
      * KILLED_THEM         x0.8                       x0.5      we killed the player
      * THEY_FLED                                      x0.8      the player ran from us
+     * LOST_GROUND         +0.25                      +0.05     it took some of our ground (TERRITORY.md)
      * </pre>
      */
     public enum Event {
@@ -64,7 +65,9 @@ public final class Tie {
         MASSACRE_WITNESSED(0.3, 0, 0, 1, 1, 1),
         WRECKED_CAMP(0.5, 0, 0, 1, 1, 1),
         KILLED_THEM(0, 0, 0, 0.8, 1, 0.5),
-        THEY_FLED(0, 0, 0, 1, 1, 0.8);
+        THEY_FLED(0, 0, 0, 1, 1, 0.8),
+        /** It took some of our ground (TERRITORY.md). */
+        LOST_GROUND(0.25, 0, 0.05, 1, 1, 1);
 
         public final double grudgeAdd, trustAdd, fearAdd, grudgeTimes, trustTimes, fearTimes;
 

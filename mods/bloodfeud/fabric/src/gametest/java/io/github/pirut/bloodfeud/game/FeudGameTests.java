@@ -28,6 +28,8 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import io.github.pirut.bloodfeud.feud.strategy.Resource;
 
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -461,6 +463,106 @@ public final class FeudGameTests implements FabricGameTest {
                     h.succeed();
                 } else if (t > 5 * MINUTES - 40) {
                     h.fail("no ore came home from 64 blocks out: " + l.miners.report() + " " + l.miners.who());
+                }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * AC-39 (TERRITORY.md): a pack holding 5 x 5 chunks gets a marker on each border chunk, except the one where a
+     * player has built (planks across its outer band), and none next to the planks; when its ground shrinks to 3 x 3,
+     * the old markers come down, leaving no block of theirs, and the new border gets its own.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 3 * MINUTES, batch = "markers")
+    public void bordersAreMarkedAndUnmarked(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-400, 0, 400);
+        int hx = c.getX() >> 4, hz = c.getZ() >> 4;
+        Runnable cleanUp = () -> {
+            forceAround(level, c, 48, false);
+            Live.get(server).configureStrategy(strategyWas);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        forceAround(level, c, 48, true);
+        Pack pack = live.bridgePack(Family.BONES, c.getX(), c.getZ(), 2, 8);
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++)
+            pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+        // a player's wall across the outer band of the east border chunk in the middle row
+        long blocked = io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 2, hz);
+        Integer y0 = SiteFinder.findSurfaceY(level, c.getX(), c.getZ());
+        if (y0 == null) {
+            cleanUp.run();
+            h.fail("no surface at " + c);
+        }
+        int y = y0;
+        List<BlockPos> planks = new java.util.ArrayList<>();
+        for (int x = (hx + 2) * 16 + 6; x <= (hx + 2) * 16 + 15; x++) {
+            for (int z = hz * 16; z <= hz * 16 + 15; z += 2) {
+                BlockPos at = new BlockPos(x, y, z);
+                level.setBlockAndUpdate(at, Blocks.OAK_PLANKS.defaultBlockState());
+                planks.add(at);
+            }
+        }
+        UUID id = pack.id;
+        long start = level.getGameTime();
+        int[] phase = {0};
+        List<BlockPos> old = new java.util.ArrayList<>();
+        h.onEachTick(() -> {
+            try {
+                Live l = Live.get(server);
+                Map<Long, Markers.Marker> m = l.data().markers.getOrDefault("minecraft:overworld", Map.of());
+                List<Markers.Marker> ours = m.values().stream().filter(mk -> mk.pack().equals(id)).toList();
+                long t = level.getGameTime() - start;
+                if (phase[0] == 0) {
+                    if (ours.size() < 15) {
+                        if (t > 1200) h.fail("only " + ours.size() + " of 15 border markers in 60 s");
+                        return;
+                    }
+                    for (Map.Entry<Long, Markers.Marker> e : m.entrySet()) {
+                        if (!e.getValue().pack().equals(id)) continue;
+                        if (e.getKey() == blocked) h.fail("a marker went up in the chunk a player built in");
+                        BlockPos at = BlockPos.of(e.getValue().pos());
+                        for (BlockPos pl : planks) {
+                            if (Math.abs(pl.getX() - at.getX()) <= 2 && Math.abs(pl.getZ() - at.getZ()) <= 2) h.fail("a marker by a player's block at " + at);
+                        }
+                        if (!(level.getBlockState(at.above(2)).getBlock() instanceof net.minecraft.world.level.block.BannerBlock)) {
+                            h.fail("no banner on the marker at " + at + ": " + level.getBlockState(at.above(2)));
+                        }
+                        old.add(at);
+                    }
+                    BloodFeud.LOG.info("[gametest] markers: {} border markers up after {} ticks", ours.size(), t);
+                    // the pack's ground shrinks to 3 x 3
+                    Pack p = l.feud().pack(id);
+                    p.cells.clear();
+                    for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+                        p.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+                    phase[0] = 1;
+                } else if (phase[0] == 1) {
+                    boolean outerGone = ours.stream().allMatch(mk -> {
+                        BlockPos at = BlockPos.of(mk.pos());
+                        return Math.abs((at.getX() >> 4) - hx) <= 1 && Math.abs((at.getZ() >> 4) - hz) <= 1;
+                    });
+                    if (!(outerGone && ours.size() == 8)) {
+                        if (t > 2400) h.fail("the markers didn't follow the shrunk ground: " + ours.size() + " standing");
+                        return;
+                    }
+                    for (BlockPos at : old) {
+                        if (Math.abs((at.getX() >> 4) - hx) <= 1 && Math.abs((at.getZ() >> 4) - hz) <= 1) continue;
+                        for (int dy = 0; dy < 3; dy++) {
+                            if (!level.getBlockState(at.above(dy)).isAir()) h.fail("a taken-down marker left " + level.getBlockState(at.above(dy)) + " at " + at.above(dy));
+                        }
+                    }
+                    BloodFeud.LOG.info("[gametest] markers: after shrinking, {} markers stand on the new border, the old ones are gone ({} ticks)", ours.size(), t);
+                    cleanUp.run();
+                    h.succeed();
                 }
             } catch (RuntimeException e) {
                 cleanUp.run();

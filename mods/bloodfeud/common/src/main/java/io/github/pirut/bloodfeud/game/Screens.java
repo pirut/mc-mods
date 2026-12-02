@@ -130,6 +130,9 @@ public final class Screens {
         t.putString("liege", top == pk ? "" : top.id.toString());
         t.putInt("vassals", f.vassals(pk).size());
         t.putDouble("strength", f.strength(pk));
+        if (f.territorial() && !pk.cells.isEmpty()) { // its ground, chunk by chunk (TERRITORY.md), for the map
+            t.putLongArray("cells", pk.cells.stream().mapToLong(Long::longValue).toArray());
+        }
         ListTag members = new ListTag();
         int unknown = 0;
         for (Brute m : f.members(pk)) {

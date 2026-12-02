@@ -57,6 +57,11 @@ public final class Config {
     public boolean strategy = true;
     /** Work out the packs' decisions away from the server thread and apply them on a later tick. */
     public boolean strategyAsync = false;
+    /**
+     * Packs hold their ground as chunks that grow over the land, along valleys and coasts, held back by mountains,
+     * rivers and stronger neighbours (TERRITORY.md); false keeps a radius round home. Needs the strategy on.
+     */
+    public boolean territory = true;
     /** Every number of the strategic layer, by name (config keys tuning.<name>). */
     public final Tuning tuning = Tuning.defaults();
 
@@ -88,6 +93,7 @@ public final class Config {
         c.risenRestSeconds = Math.max(0, PropertiesFile.integer(p, "risenRestSeconds", c.risenRestSeconds));
         c.strategy = PropertiesFile.bool(p, "strategy", c.strategy);
         c.strategyAsync = PropertiesFile.bool(p, "strategyAsync", c.strategyAsync);
+        c.territory = PropertiesFile.bool(p, "territory", c.territory);
         for (String key : p.stringPropertyNames()) {
             if (!key.startsWith("tuning.")) continue;
             String name = key.substring("tuning.".length());
@@ -157,12 +163,15 @@ public final class Config {
                 strategy=%b
                 # Work the packs' decisions out away from the server thread (applied a tick later).
                 strategyAsync=%b
+                # Packs hold their ground as chunks that grow over the land, along valleys and coasts, held back by
+                # mountains, rivers and stronger neighbours, with markers at their borders. false keeps a radius.
+                territory=%b
 
                 # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
                 """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
                 maxActiveBrutes, maxPacks, announceNews, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
-                strategy, strategyAsync);
+                strategy, strategyAsync, territory);
         StringBuilder tuned = new StringBuilder(text);
         for (java.util.Map.Entry<String, Double> e : tuning.values().entrySet()) {
             double v = e.getValue();

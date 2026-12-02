@@ -159,6 +159,10 @@ public final class Live {
     final Map<UUID, Long> lastCrit = new HashMap<>();
     /** Reads the ground round pack homes for the strategic layer, off the server thread. */
     private final BiomeTerrain terrain = new BiomeTerrain(this::level);
+    /** The land cell by cell, for packs' ground (TERRITORY.md). */
+    final CellGround land = new CellGround(this::level);
+    /** Border markers (TERRITORY.md, T3). */
+    final Markers markers = new Markers(this);
     /** The packs' miners (WORK.md). */
     final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
@@ -183,8 +187,9 @@ public final class Live {
     long[] modTickSamples;
     int modTickSampleCount;
     /** Test bridge only: the mod's part of each tick split up: its miners, its builder, and everything else. */
-    final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples();
-    private long minerNanos, builderNanos;
+    final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples(),
+            markerSamples = new Samples();
+    private long minerNanos, builderNanos, markerNanos;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -193,6 +198,7 @@ public final class Live {
         this.data.feud.campsEnabled = BloodFeud.config().buildCamps;
         configure(this.data.feud);
         this.data.feud.terrain = terrain;
+        this.data.feud.ground = land;
         campBuilder.setHiring(this::hireBuilder);
     }
 
@@ -207,6 +213,7 @@ public final class Live {
         else if (f.strategist == null) f.strategist = new io.github.pirut.bloodfeud.feud.strategy.UtilityStrategist();
         f.tuning = cfg.tuning;
         f.deferStrategy = cfg.strategy && cfg.strategyAsync;
+        f.territoryOn = cfg.territory;
     }
 
     /**
@@ -252,6 +259,27 @@ public final class Live {
             CampBuilder.outfitCrew(mob);
         }
         return mob;
+    }
+
+    /** The pack whose ground each player was on at the last check, and when they were last told whose it is. */
+    private final Map<UUID, UUID> onGround = new HashMap<>();
+    private final Map<String, Long> toldGround = new HashMap<>();
+
+    /** Walking into a pack's ground says whose it is on the action bar (TERRITORY.md), at most once a minute a pack. */
+    private void entering(long gt) {
+        if (!data.feud.territorial()) return;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.isSpectator()) continue;
+            Pack h = data.feud.holder(dim(p.level()), p.getX(), p.getZ());
+            UUID was = onGround.put(p.getUUID(), h == null ? null : h.id);
+            if (h == null || h.id.equals(was)) continue;
+            String key = p.getUUID() + "/" + h.id;
+            if (gt - toldGround.getOrDefault(key, Long.MIN_VALUE / 2) < 1200) continue;
+            toldGround.put(key, gt);
+            io.github.pirut.bloodfeud.feud.Lang lang = Langs.of(p);
+            Titles.actionBar(p, Component.literal(lang.t("game.entering", lang.clan(h)))
+                    .withStyle(s -> s.withColor(net.minecraft.world.item.DyeColor.byId(h.color).getTextColor())));
+        }
     }
 
     /** A grunt hired to mine: hired as a builder is (no loot, no experience, no burning), near the site. */
@@ -637,7 +665,8 @@ public final class Live {
                 modTickSamples[modTickSampleCount++] = lastLiveTickNanos;
                 minerSamples.add(minerNanos);
                 builderSamples.add(builderNanos);
-                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos);
+                markerSamples.add(markerNanos);
+                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos - markerNanos);
             }
         }
     }
@@ -650,10 +679,13 @@ public final class Live {
         long t1 = System.nanoTime();
         miners.tick(server, gt);
         long t2 = System.nanoTime();
+        markers.tick(server, gt);
+        long t3 = System.nanoTime();
+        markerNanos = t3 - t2;
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
         minerNanos = t2 - t1;
-        builderNanos = (t1 - t0) + (System.nanoTime() - t2);
+        builderNanos = (t1 - t0) + (System.nanoTime() - t3);
         long nightIndex = Math.floorDiv(now() - 13000, Feud.DAY);
         if (lastNightIndex == Long.MIN_VALUE) lastNightIndex = nightIndex;
         else if (nightIndex != lastNightIndex) {
@@ -664,6 +696,9 @@ public final class Live {
             rises(gt);
             for (Active a : new ArrayList<>(active.values())) watch(a, gt);
             gruntCheck();
+            entering(gt);
+            // every 10 s: packs with next to no ground take their first share as soon as their land is read
+            if (gt % 200 == 0 && data.feud.settleIn(spots())) data.changed();
             if (settler.tick(this::level, data.feud, gt)) data.changed();
         }
         boolean anyLeaving = false;
@@ -684,16 +719,22 @@ public final class Live {
         }
     }
 
-    public void runNight() {
-        settleStrategy(true);
-        Feud f = data.feud;
-        long now = now();
-        if (now < f.lastNight) f.lastNight = now; // time was turned back
+    /** Where every player (and test watcher) is: who keeps packs awake. */
+    List<Feud.PlayerSpot> spots() {
         List<Feud.PlayerSpot> spots = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!p.isSpectator()) spots.add(new Feud.PlayerSpot(p.getUUID(), dim(p.level()), p.getBlockX(), p.getBlockZ()));
         }
         spots.addAll(watchers);
+        return spots;
+    }
+
+    public void runNight() {
+        settleStrategy(true);
+        Feud f = data.feud;
+        long now = now();
+        if (now < f.lastNight) f.lastNight = now; // time was turned back
+        List<Feud.PlayerSpot> spots = spots();
         f.campsEnabled = BloodFeud.config().buildCamps;
         configure(f);
         long nightStart = System.nanoTime();

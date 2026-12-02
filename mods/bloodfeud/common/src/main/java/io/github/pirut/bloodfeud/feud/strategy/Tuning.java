@@ -93,6 +93,22 @@ public final class Tuning {
     /** Chance a night that a Brute over the threshold does walk out. */
     public double splitChance = 0.08;
 
+    // ---- territory (TERRITORY.md)
+    /**
+     * How far a pack's power carries over the land, in crossing cost (open ground costs 1 a chunk): a base, and more
+     * for each grunt, each Brute, each settlement level above a camp and its fame.
+     */
+    public double terrBase = 4, terrPerGrunt = 0.35, terrPerBrute = 1, terrPerTier = 2, terrFame = 3;
+    /** How much a neighbour's rich land at the border draws a raid. */
+    public double wGround = 1.6;
+    /**
+     * A pack's yields with territory: what its cells give on average, times (cells / terrCellsRef)^terrSizePow, kept
+     * between terrSizeMin and terrSizeMax (a bigger ground gives more, less than in step).
+     */
+    public double terrCellsRef = 400, terrSizePow = 1, terrSizeMin = 0.25, terrSizeMax = 1.2;
+    /** Border cells the winner of a raid takes from the loser, when their grounds touch. */
+    public double terrRaidCells = 3;
+
     public static Tuning defaults() {
         return new Tuning();
     }

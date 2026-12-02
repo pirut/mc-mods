@@ -24,13 +24,26 @@ public interface Strategist {
      * @param fame    how far its name carries, 0 and up
      * @param bossAlive whether its Boss was alive; one that died since makes a decision about the pack stale
      */
+    /**
+     * What a pack is, as seen by the others. {@code ground} is what its land gives on average, by resource, and
+     * {@code borders} the packs whose land touches its own (TERRITORY.md; empty without territory).
+     */
     record PackView(UUID id, Family family, String dimension, int x, int z, double strength, int grunts, int members,
                     double provisions, UUID top, Profile profile, Map<UUID, Tie> ties, Plan plan, int crowd,
                     UUID boss, boolean alarmed, double[] stores, double[] yields, double fame,
-                    boolean bossAlive) {
+                    boolean bossAlive, double[] ground, java.util.Set<UUID> borders) {
         public PackView {
             stores = stores == null ? new double[Resource.COUNT] : stores.clone();
             yields = yields == null ? new double[Resource.COUNT] : yields.clone();
+            ground = ground == null ? new double[Resource.COUNT] : ground.clone();
+            borders = borders == null ? java.util.Set.of() : java.util.Set.copyOf(borders);
+        }
+
+        public PackView(UUID id, Family family, String dimension, int x, int z, double strength, int grunts, int members,
+                        double provisions, UUID top, Profile profile, Map<UUID, Tie> ties, Plan plan, int crowd,
+                        UUID boss, boolean alarmed, double[] stores, double[] yields, double fame, boolean bossAlive) {
+            this(id, family, dimension, x, z, strength, grunts, members, provisions, top, profile, ties, plan, crowd, boss,
+                    alarmed, stores, yields, fame, bossAlive, null, null);
         }
     }
 

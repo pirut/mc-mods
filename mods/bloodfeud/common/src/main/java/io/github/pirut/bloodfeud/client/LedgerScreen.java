@@ -697,8 +697,24 @@ final class LedgerScreen extends Screen {
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;
             int sx = sx(p.x, cx), sy = sy(p.z, cy);
-            int r = (int) Math.max(6, (40 + p.grunts * 4 + p.members.size() * 12) * zoom);
-            disc(g, sx, sy, r, (DyeColor.byId(p.color).getTextureDiffuseColor() & 0xFFFFFF) | 0x38000000);
+            int tint = DyeColor.byId(p.color).getTextureDiffuseColor() & 0xFFFFFF;
+            if (p.cells.length > 0) { // its ground, chunk by chunk, with its border drawn darker
+                java.util.Set<Long> held = new java.util.HashSet<>();
+                for (long k : p.cells) held.add(k);
+                for (long k : p.cells) {
+                    int kx = (int) (k >> 32), kz = (int) k;
+                    int x0 = sx(kx * 16, cx), z0 = sy(kz * 16, cy), x1 = sx(kx * 16 + 16, cx), z1 = sy(kz * 16 + 16, cy);
+                    g.fill(x0, z0, Math.max(x1, x0 + 1), Math.max(z1, z0 + 1), tint | 0x40000000);
+                    int edge = tint | 0xB0000000;
+                    if (!held.contains(((long) (kx - 1) << 32) | (kz & 0xffffffffL))) g.fill(x0, z0, x0 + 1, z1, edge);
+                    if (!held.contains(((long) (kx + 1) << 32) | (kz & 0xffffffffL))) g.fill(x1 - 1, z0, x1, z1, edge);
+                    if (!held.contains(((long) kx << 32) | ((kz - 1) & 0xffffffffL))) g.fill(x0, z0, x1, z0 + 1, edge);
+                    if (!held.contains(((long) kx << 32) | ((kz + 1) & 0xffffffffL))) g.fill(x0, z1 - 1, x1, z1, edge);
+                }
+            } else {
+                int r = (int) Math.max(6, (40 + p.grunts * 4 + p.members.size() * 12) * zoom);
+                disc(g, sx, sy, r, tint | 0x38000000);
+            }
         }
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;

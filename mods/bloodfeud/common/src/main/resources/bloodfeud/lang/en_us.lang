@@ -165,3 +165,4 @@ label.building={0}, being built ({1}%)
 label.rebuilding={0}, being rebuilt ({1}%)
 label.moving={0} (on the move to a new home)
 label.not_built={0} (not built yet)
+news.ground={0|cap} took ground from {1}.

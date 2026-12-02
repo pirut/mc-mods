@@ -117,6 +117,22 @@ public final class UtilityStrategist implements Strategist {
 
     // ------------------------------------------------------------------ the options
 
+    /**
+     * How much of what {@code a} lacks {@code b}'s land gives beyond ordinary land, when their lands touch (a raid won
+     * takes border land, TERRITORY.md); 0 otherwise.
+     */
+    static double richGround(PackView a, PackView b, Tuning t) {
+        if (!a.borders().contains(b.id())) return 0;
+        double sum = 0;
+        for (int r = 0; r < Resource.COUNT; r++) {
+            double want = t.want(r);
+            double lack = want > 0 ? Math.max(0, Math.min(1, (want - a.stores()[r]) / want)) : 0;
+            // what its land has beyond ordinary land, of what we lack
+            sum += lack * Math.max(0, b.ground()[r] / Math.max(1e-9, Terrain.AVERAGE[r]) - 0.8);
+        }
+        return Math.min(2, sum);
+    }
+
     static Option raid(PackView a, PackView b, Tie tie, double win, double dist, boolean pact, Snapshot s, Tuning t) {
         Profile p = a.profile();
         double hunger = Math.max(0, 1 - a.provisions() / 10);
@@ -132,6 +148,7 @@ public final class UtilityStrategist implements Strategist {
                 .add("revenge", t.wGrudge * grudge * (0.5 + p.aggression))
                 .add("a pack of its kind to swallow", t.wAmbition * swallow)
                 .add("hunger", t.wHunger * hunger * win)
+                .add("rich ground at its border", t.wGround * win * richGround(a, b, t))
                 .add("a famous name to beat", t.wFame * Math.min(1, b.fame()) * (p.ambition * win - p.caution * (1 - win)))
                 .add("the risk of losing", -t.wRisk * (0.4 + p.caution) * risk)
                 .add("fear of them", -t.wFear * fear * (0.5 + p.caution))

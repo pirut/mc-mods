@@ -84,6 +84,17 @@ class SaveCompatTest {
         assertTrue(p.loads.isEmpty());
     }
 
+    /** TERRITORY.md (AC-38): a pack's ground is saved and loads as it was; an old pack has none and grows from home. */
+    @Test
+    void groundIsSaved() {
+        FeudData d = FeudData.load(version2(), null);
+        Pack p = d.feud.pack(PACK);
+        assertTrue(p.cells.isEmpty(), "an old pack starts with no ground");
+        for (int x = -3; x <= 3; x++) p.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(x, x * 2));
+        Pack q = FeudData.load(d.save(new CompoundTag(), null), null).feud.pack(PACK);
+        assertEquals(p.cells, q.cells);
+    }
+
     /** WORK.md: no miner outlives a restart, so what it carried is back at the face after a load. */
     @Test
     void whatMinersCarryIsSavedAtTheFace() {
