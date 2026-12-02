@@ -165,6 +165,7 @@ public final class Bridge {
                         }))
                         .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
+                .then(Commands.literal("workers").executes(c -> reply(c, live(c).workers.report())))
                 .then(Commands.literal("sites").executes(c -> reply(c, live(c).works.report()))
                         .then(Commands.literal("add").then(Commands.argument("kind", StringArgumentType.word())
                                 .then(Commands.argument("x", IntegerArgumentType.integer()).then(Commands.argument("z", IntegerArgumentType.integer())

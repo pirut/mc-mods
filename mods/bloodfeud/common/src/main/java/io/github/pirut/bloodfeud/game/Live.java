@@ -165,6 +165,8 @@ public final class Live {
     final Markers markers = new Markers(this);
     /** Worksites in the world (WORKSITES.md, W2). */
     final Works works = new Works(this);
+    /** Workers at the worksites, and the pens' animals (WORKSITES.md, W3). */
+    final Workers workers = new Workers(this);
     /** The packs' miners (WORK.md). */
     final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
@@ -316,6 +318,7 @@ public final class Live {
             for (Active a : instance.active.values()) a.bar.removeAllPlayers();
             instance.miners.clearAll(instance.server);
             instance.works.clearAll(instance.server);
+            instance.workers.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
@@ -478,6 +481,7 @@ public final class Live {
         }
         miners.died(mob); // drops what it carried
         works.died(mob);
+        workers.died(mob, source); // a worker drops its load; a pen's animal is a head of its herd lost
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -692,6 +696,7 @@ public final class Live {
         markerNanos = t3 - t2;
         works.tick(server, gt);
         if (gt % 2 == 0) works.crewTick(server, gt);
+        workers.tick(server, gt);
         long t4 = System.nanoTime();
         worksNanos = t4 - t3;
         t3 = t4;
