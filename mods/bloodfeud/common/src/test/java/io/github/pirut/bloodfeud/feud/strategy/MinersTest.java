@@ -93,7 +93,7 @@ class MinersTest {
     void unwatchedGroundReachesTheStoresOneNightLater() {
         Feud f = StrategyTesting.strategic(4);
         f.tuning.crowd = 0;
-        double[] ground = {1.0, 1.0, 1.3, 0.8, 0.5};
+        double[] ground = {1.0, 1.0, 1.3, 0.8, 0.5, 1.0};
         f.terrain = (d, x, z) -> ground.clone();
         Pack p = StrategyTesting.pack(f, Family.ROTTEN, 0, 0, 1, 6);
         Tuning t = f.tuning;

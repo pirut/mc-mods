@@ -83,7 +83,7 @@ public final class Profile {
                 if (r.nemesis) nemeses++;
                 for (Memory m : r.memories) {
                     switch (m.kind()) {
-                        case SAW_KILLS, WRECKED_CAMP -> sawKills++;
+                        case SAW_KILLS, WRECKED_CAMP, WRECKED_WORKS -> sawKills++;
                         case IT_FLED -> fled++;
                         case PLAYER_FLED -> drove++;
                         default -> {

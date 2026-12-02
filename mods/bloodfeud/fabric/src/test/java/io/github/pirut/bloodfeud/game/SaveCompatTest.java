@@ -95,6 +95,46 @@ class SaveCompatTest {
         assertEquals(p.cells, q.cells);
     }
 
+    /** WORKSITES.md (AC-41): worksites, wood and the chunks with no room are saved; an old pack has none and no wood. */
+    @Test
+    void worksitesAndWoodAreSaved() {
+        FeudData d = FeudData.load(version2(), null);
+        Pack p = d.feud.pack(PACK);
+        assertTrue(p.worksites.isEmpty(), "an old pack has no worksites");
+        assertEquals(0, p.stores[Resource.WOOD.ordinal()], 0.0, "and no wood");
+        io.github.pirut.bloodfeud.feud.Worksite w = new io.github.pirut.bloodfeud.feud.Worksite(41,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(3, -4));
+        w.built = 1;
+        w.condition = 0.6;
+        w.herd = 4;
+        w.pos = net.minecraft.core.BlockPos.asLong(50, 70, -60);
+        w.facing = 2;
+        w.variant = "minecraft:sheep";
+        w.stock[Resource.FOOD.ordinal()] = 0.7;
+        p.worksites.add(w);
+        p.stores[Resource.WOOD.ordinal()] = 5.5;
+        p.noRoom.computeIfAbsent(io.github.pirut.bloodfeud.feud.Worksite.Kind.FISHERY.ordinal(), k -> new java.util.HashSet<>()).add(77L);
+        d.feud.take(p, w, new UUID(9, 9), Resource.FOOD, 0.2); // a herder out: its load is saved at the face
+        FeudData e = FeudData.load(d.save(new CompoundTag(), null), null);
+        Pack q = e.feud.pack(PACK);
+        assertEquals(1, q.worksites.size());
+        io.github.pirut.bloodfeud.feud.Worksite v = q.worksites.get(0);
+        assertEquals(41, v.id);
+        assertEquals(w.kind, v.kind);
+        assertEquals(w.cell, v.cell);
+        assertEquals(1, v.built, 0.0);
+        assertEquals(0.6, v.condition, 1e-12);
+        assertEquals(4, v.herd);
+        assertEquals(w.pos, v.pos);
+        assertEquals(2, v.facing);
+        assertEquals("minecraft:sheep", v.variant);
+        assertEquals(0.5, v.stock[Resource.FOOD.ordinal()], 1e-12);
+        assertEquals(0.2, q.face[Resource.FOOD.ordinal()], 1e-12);
+        assertEquals(5.5, q.stores[Resource.WOOD.ordinal()], 1e-12);
+        assertEquals(java.util.Set.of(77L), q.noRoom.get(io.github.pirut.bloodfeud.feud.Worksite.Kind.FISHERY.ordinal()));
+        assertTrue(e.feud.nextWorksite > 41, "ids are never reused after a load");
+    }
+
     /** WORK.md: no miner outlives a restart, so what it carried is back at the face after a load. */
     @Test
     void whatMinersCarryIsSavedAtTheFace() {

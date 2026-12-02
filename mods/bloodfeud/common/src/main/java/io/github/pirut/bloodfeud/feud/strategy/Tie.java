@@ -47,6 +47,8 @@ public final class Tie {
      * KILLED_THEM         x0.8                       x0.5      we killed the player
      * THEY_FLED                                      x0.8      the player ran from us
      * LOST_GROUND         +0.25                      +0.05     it took some of our ground (TERRITORY.md)
+ * ROBBED              +0.15                                (player) robbed one of our worksites (WORKSITES.md)
+ * WRECKED_WORKS       +0.4                                 (player) broke one of our worksites
      * </pre>
      */
     public enum Event {
@@ -67,7 +69,11 @@ public final class Tie {
         KILLED_THEM(0, 0, 0, 0.8, 1, 0.5),
         THEY_FLED(0, 0, 0, 1, 1, 0.8),
         /** It took some of our ground (TERRITORY.md). */
-        LOST_GROUND(0.25, 0, 0.05, 1, 1, 1);
+        LOST_GROUND(0.25, 0, 0.05, 1, 1, 1),
+        /** (player) robbed one of our worksites (WORKSITES.md). */
+        ROBBED(0.15, 0, 0, 1, 1, 1),
+        /** (player) broke one of our worksites. */
+        WRECKED_WORKS(0.4, 0, 0, 1, 1, 1);
 
         public final double grudgeAdd, trustAdd, fearAdd, grudgeTimes, trustTimes, fearTimes;
 

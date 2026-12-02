@@ -27,6 +27,10 @@ public final class Pack {
     public final Set<Long> cells = new HashSet<>();
     /** What its cells give on average and the yields they make, worked out each night (TERRITORY.md). Not saved. */
     public double[] groundGives, groundYields;
+    /** Its worksites (WORKSITES.md): farms, pens, fisheries, lumber camps on its own chunks. Saved. */
+    public final java.util.List<Worksite> worksites = new java.util.ArrayList<>();
+    /** Chunks the game found no room on, for each kind of worksite (by {@code Worksite.Kind} ordinal). Saved. */
+    public final java.util.Map<Integer, Set<Long>> noRoom = new java.util.HashMap<>();
     /** What each of its miners out right now carries, by the miner's id. Saved as part of {@link #face}. */
     public final java.util.Map<UUID, double[]> loads = new java.util.LinkedHashMap<>();
     /** What its ground gives a night, or null until the terrain has been read for its home. Not saved. */
@@ -36,6 +40,8 @@ public final class Pack {
     /** Everything that came into and went out of {@link #stores} since the world loaded (for the books). Not saved. */
     public final double[] inflow = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
     public final double[] outflow = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** Food its worksites gave last night (into their stock), counted in {@link #netFood} the next night. Not saved. */
+    public double worksFood;
     /** Food its ground gave last night less what the pack ate. Not saved: worked out again each night it is awake. */
     public double netFood;
     /** What it has set its mind on, or null. */

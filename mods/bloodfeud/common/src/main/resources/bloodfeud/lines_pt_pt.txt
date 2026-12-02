@@ -61,6 +61,20 @@ Vou acabar aquele acampamento. Vais ser a primeira coisa pendurada no portão.
 Os construtores não se defendem. Eu defendo-me.
 Achavas que deixávamos de construir? Só precisamos de mãos novas. As tuas, talvez.
 
+[greet.robbed_works]
+Tinhas a nossa colheita nos bolsos, {player}. Quero-a de volta, com juros.
+Comeste bem dos nossos campos. Aproveita. É a última refeição que roubas.
+Um ladrão nos nossos currais. Cheirei-te do acampamento.
+Volta a mexer nos nossos barris e mexo eu em ti.
+Nós trabalhamos a terra. Tu roubas o que ela dá. Adivinha qual de nós a terra vai enterrar.
+
+[greet.wrecked_works]
+Deitaste abaixo o que construímos na nossa terra. Atrevido. Estúpido, mas atrevido.
+Cada estaca que derrubaste, voltamos a pô-la. A ti, não.
+Cultivávamos comida ali, {player}. Agora cultivamos rancor.
+Partiste o nosso trabalho. Vou partir alguma coisa tua.
+A terra era nossa, o trabalho era nosso, e em breve a tua pele também.
+
 [greet.killed_you]
 Voltaste para levar outra tareia?
 Lembras-te de mim? Fui eu que te pus debaixo da terra.
