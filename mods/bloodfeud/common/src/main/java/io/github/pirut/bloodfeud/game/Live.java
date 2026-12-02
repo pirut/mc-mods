@@ -618,7 +618,7 @@ public final class Live {
         ExperienceOrb.award(level, mob.position(), 10 + 5 * b.level);
         if (killer != null) {
             io.github.pirut.bloodfeud.feud.Lang lk = Langs.of(killer);
-            Titles.show(killer, Component.literal(lk.t("game.falls", b.name)).withStyle(ChatFormatting.DARK_RED),
+            title(killer, Component.literal(lk.t("game.falls", b.name)).withStyle(ChatFormatting.DARK_RED),
                     Component.literal(lk.t(forGood ? (finalBlow ? "game.falls.clean" : "game.falls.for_good")
                             : "game.falls.over")).withStyle(ChatFormatting.GRAY), 5, 50, 15);
             say(killer, b, Lines.falling(this, killer, b, forGood));
@@ -1884,7 +1884,7 @@ public final class Live {
         Ledger.firstMeeting(this, p);
         MutableComponent sub = Component.literal(lang.t("game.level_rank", b.level, lang.rank(rank))).withStyle(ChatFormatting.GRAY);
         if (rel.nemesis) sub = Component.literal(lang.t("game.nemesis") + " • ").withStyle(ChatFormatting.DARK_RED).append(sub);
-        Titles.show(p, Component.literal(lang.name(b)).withStyle(rankColor(rank), ChatFormatting.BOLD), sub);
+        title(p, Component.literal(lang.name(b)).withStyle(rankColor(rank), ChatFormatting.BOLD), sub, 10, 70, 20);
         if (pack != null) {
             p.sendSystemMessage(Component.literal(lang.name(b) + ", " + data.feud.standing(b, lang) + ".").withStyle(rankColor(rank)));
         }
@@ -1914,6 +1914,17 @@ public final class Live {
             s.append(' ').append(lang.t("game.known.scars", scars.toString()));
         }
         return Component.literal(s.toString()).withStyle(ChatFormatting.DARK_GRAY);
+    }
+
+    /** A title card, or with {@code showTitles} off the same words as one chat line. */
+    private static void title(ServerPlayer p, Component title, Component subtitle, int fadeIn, int stay, int fadeOut) {
+        if (BloodFeud.config().showTitles) Titles.show(p, title, subtitle, fadeIn, stay, fadeOut);
+        else p.sendSystemMessage(titleLine(title, subtitle));
+    }
+
+    /** What a title card says, on one line: "title: subtitle". */
+    static Component titleLine(Component title, Component subtitle) {
+        return Component.empty().append(title).append(Component.literal(": ").withStyle(ChatFormatting.GRAY)).append(subtitle);
     }
 
     void say(ServerPlayer p, Brute b, Component line) {
