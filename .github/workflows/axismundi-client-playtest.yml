@@ -1,0 +1,180 @@
+name: Axis Mundi client play-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      sections:
+        description: Comma-separated play-test sections to run (empty runs them all)
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'mods/axismundi/**'
+      - 'mods/chunks3/**'
+      - '.github/workflows/axismundi-client-playtest.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    strategy:
+      fail-fast: false
+      matrix:
+        loader: [fabric, neoforge]
+        variant: ${{ fromJSON(inputs.sections == 'end-fog' && '["end-fog"]' || '["gameplay","visuals","sodium-iris","shader","shader-bands","far","far-iris","end-fog"]') }}
+    env:
+      AXIS_PLAYTEST_LOADER: ${{ matrix.loader }}
+      AXIS_PLAYTEST_VARIANT: ${{ startsWith(matrix.variant, 'shader') && 'shader' || (matrix.variant == 'far-iris' && 'sodium-iris' || matrix.variant) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 flite1-dev
+      - name: Build the release jars and the play-test driver
+        run: |
+          loader="$AXIS_PLAYTEST_LOADER"
+          release=jar
+          driver=playtestClasses
+          if [[ "$loader" == fabric ]]; then release=remapJar; driver=retailTestClasses; fi
+          ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":axismundi:$loader:$release" ":axismundi:$loader:$driver"
+      - name: Release jars carry no harness
+        run: |
+          shopt -s nullglob
+          for mod in axismundi chunks3; do
+            jars=(mods/"$mod"/"$AXIS_PLAYTEST_LOADER"/build/libs/*.jar)
+            [[ ${#jars[@]} -gt 0 ]] || { echo "::error::missing $mod release jar"; exit 1; }
+            for jar in "${jars[@]}"; do
+              if unzip -Z1 "$jar" | grep -Ei 'playtest|axismundi/retail/|axisretailtest|supervisor\.py'; then
+                echo "::error::$jar contains play-test harness files"
+                exit 1
+              fi
+              echo "clean: $jar"
+            done
+          done
+      - name: Install pinned NeoForge graphics mods in the game directory
+        if: matrix.loader == 'neoforge' && (startsWith(matrix.variant, 'shader') || matrix.variant == 'sodium-iris' || matrix.variant == 'far-iris')
+        run: |
+          mkdir -p mods/axismundi/neoforge/run-playtest/mods
+          cd mods/axismundi/neoforge/run-playtest/mods
+          curl -fsSL --retry 3 'https://cdn.modrinth.com/data/YL57xq9U/versions/KduFYu4t/iris-neoforge-1.8.14-beta.1%2Bmc1.21.1.jar' -o iris.jar
+          curl -fsSL --retry 3 'https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar' -o sodium.jar
+          sha512sum --check <<'HASHES'
+          33fddb430e16222902eac75b8b3d57c381b0f3cc729f3b56c4628df12ca108f23a0b11e2feb167923d6d14d1fc7e8ee1a977ec421b19d1951bdca74c4092b9c5  iris.jar
+          4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390  sodium.jar
+          HASHES
+      - name: Install pinned MakeUp Ultra Fast shader pack (LGPL-3.0-or-later)
+        if: startsWith(matrix.variant, 'shader')
+        run: |
+          game="mods/axismundi/$AXIS_PLAYTEST_LOADER/run-playtest"
+          pack="MakeUp-UltraFast-9.6b.zip"
+          mkdir -p "$game/shaderpacks" "$game/config"
+          curl --fail --location --retry 3 "https://cdn.modrinth.com/data/izsIPI7a/versions/lmC9ppNR/$pack" -o "$game/shaderpacks/$pack"
+          echo "a44b5d1fc74d62aae61b91c76ee84d2213547586b79119ab84926b78e30cafd01ed7ded3451f478fd1634f2e7026e839b828a4eb197ccf4408f599d23dc2dce4  $game/shaderpacks/$pack" | sha512sum --check
+          printf 'enableShaders=true\nshaderPack=%s\n' "$pack" > "$game/config/iris.properties"
+      - name: Play-test in the client
+        env:
+          AXIS_PLAYTEST_BUDGET_MIN: '24'
+          AXIS_PLAYTEST_WALL_MIN: '28'
+          SELECTED: ${{ inputs.sections }}
+          STATIONS: ${{ matrix.variant }}
+        run: |
+          case "$STATIONS" in
+            end-fog) sections=end-fog ;;
+            gameplay) sections=world-spawn,nether-portal,stacked-portals,portal-boundary,fortress,rules,end-portal,end,overworld-crystal,reload,kill,gateway,respawn-dragon,exit-portal ;;
+            visuals) sections=overworld-sky,dig-crossing,descent,vent,flight,elytra,seabed,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
+            shader) sections=shader,reference-axis,reference-vanilla ;;
+            shader-bands) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain ;;
+            sodium-iris) sections=shader,overworld-sky,descent,climb,end-fade,night-vision,rain,reference-axis,reference-vanilla ;;
+            far) sections=far-terrain ;;
+            far-iris) sections=shader,far-terrain ;;
+          esac
+          export AXIS_PLAYTEST_SECTIONS="${SELECTED:-$sections}"
+          python3 mods/axismundi/neoforge/src/playtest/supervisor.py "$RUNNER_TEMP/axis-playtest"
+      - name: Assemble End fog sweep
+        if: always() && matrix.variant == 'end-fog'
+        run: |
+          sudo apt-get install -y imagemagick
+          cd "$RUNNER_TEMP/axis-playtest/screenshots/end-fog"
+          montage -font DejaVu-Sans -pointsize 14 -label '%t' y*.png -tile 6x -geometry 224x126+2+2 -background '#202028' -fill white sweep.jpg
+      - name: Upload screenshots, report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: axismundi-client-playtest-${{ matrix.loader }}-${{ matrix.variant }}
+          path: ${{ runner.temp }}/axis-playtest/
+          retention-days: 14
+          if-no-files-found: warn
+
+  immersive-portals:
+    if: inputs.sections != 'end-fog'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 flite1-dev python3-pil
+      - name: Create a linked shaft, install Immersive Portals 6.0.6 and traverse the saved pair
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          game=mods/axismundi/fabric/run-portals
+          mkdir -p "$game" "$RUNNER_TEMP/portals"
+          printf 'onboardAccessibility:false\npauseOnLostFocus:false\nrenderDistance:5\nsimulationDistance:5\n' > "$game/options.txt"
+          for phase in create reference revisit; do
+            args=()
+            if [[ $phase != create ]]; then
+              export AXIS_PORTAL_WATER="$phase"
+              args=(-PrevisitWorld)
+              if [[ $phase == reference ]]; then
+                # The direct view opens the frame. Keep the original linked save for IP conversion.
+                cp -R "$game/saves/$world" "$game/saves/water-reference"
+                export AXIS_PORTAL_SAVE=water-reference
+                capture=Fabric
+              else
+                export AXIS_PORTAL_SAVE="$world"
+                args+=(-PplaytestImmersive)
+                capture=Fabric-ImmersivePortals
+              fi
+            fi
+            timeout 12m xvfb-run -a ./gradlew --configure-on-demand :axismundi:fabric:runPortalClient "${args[@]}" | tee "$RUNNER_TEMP/portals/$phase.log"
+            grep -F 'AXIS TEST PASS' "$RUNNER_TEMP/portals/$phase.log"
+            if [[ $phase == create ]]; then
+              saves=("$game"/saves/*/level.dat)
+              world=$(basename "$(dirname "${saves[0]}")")
+            else
+              mkdir -p "$RUNNER_TEMP/portals/$capture"
+              mv "$game"/screenshots/water-*.png "$RUNNER_TEMP/portals/$capture/"
+            fi
+          done
+          /usr/bin/python3 mods/axismundi/fabric/src/retailTest/water.py "$RUNNER_TEMP/portals"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: axismundi-client-playtest-fabric-immersive
+          path: |
+            ${{ runner.temp }}/portals/
+            mods/axismundi/fabric/run-portals/screenshots/
+            mods/axismundi/fabric/run-portals/logs/latest.log

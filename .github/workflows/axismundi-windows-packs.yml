@@ -1,0 +1,101 @@
+name: Axis Mundi Windows packs
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mods/axismundi/**'
+      - 'mods/chunks3/**'
+      - '.github/axis-packs/**'
+      - '.github/workflows/axismundi-windows-packs.yml'
+      - 'build-logic/**'
+      - 'gradle.properties'
+
+permissions:
+  contents: read
+
+jobs:
+  packs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build production jars and separate drivers
+        run: >
+          ./gradlew :chunks3:fabric:remapJar :axismundi:fabric:remapJar :axismundi:fabric:remapRetailTestJar
+          :chunks3:neoforge:jar :axismundi:neoforge:jar :axismundi:neoforge:packTestJar
+      - name: Package and validate
+        run: python3 .github/axis-packs/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axis-release-packs
+          path: build/axis-packs/*.mrpack
+          if-no-files-found: error
+      - name: Collect CI drivers
+        run: |
+          mkdir drivers
+          cp mods/axismundi/fabric/build/retail-test/*-retail-test.jar mods/axismundi/neoforge/build/pack-test/*.jar drivers/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: axis-ci-drivers
+          path: drivers
+  windows:
+    needs: packs
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        pack: [plain-NeoForge, original-b944312, NeoForge, Pirut-QOL, Fabric, Fabric-ImmersivePortals]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: axis-release-packs
+          path: artifacts
+      - uses: actions/download-artifact@v4
+        with:
+          name: axis-ci-drivers
+          path: drivers
+      - name: Install Mesa llvmpipe and launcher
+        run: |
+          curl.exe -fLsS --retry 3 -o mesa.7z https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z
+          if ((Get-FileHash mesa.7z).Hash -ne '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1') { throw 'Mesa digest mismatch' }
+          7z x mesa.7z -omesa x64/* > $null
+          if ($LASTEXITCODE -ne 0) { throw 'Mesa extraction failed' }
+          Copy-Item mesa/x64/*.dll "$env:JAVA_HOME/bin/"
+          python -m pip install minecraft-launcher-lib==8.0
+      - name: Launch installed client
+        env:
+          GALLIUM_DRIVER: llvmpipe
+          PYTHONUTF8: '1'
+        run: python -u .github/axis-packs/windows.py ${{ matrix.pack }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-${{ matrix.pack }}
+          path: |
+            ${{ runner.temp }}/axis/cache-test/
+            ${{ runner.temp }}/axis/launch.args
+            ${{ runner.temp }}/axis/locator.log
+            ${{ runner.temp }}/axis/console.log
+            ${{ runner.temp }}/axis/game/logs/
+            ${{ runner.temp }}/axis/game/crash-reports/
+            ${{ runner.temp }}/axis/game/screenshots/

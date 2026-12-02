@@ -9,6 +9,7 @@ import io.github.pirut.bloodfeud.feud.Memory;
 import io.github.pirut.bloodfeud.feud.Pack;
 import io.github.pirut.bloodfeud.feud.Relation;
 import io.github.pirut.bloodfeud.feud.Scar;
+import io.github.pirut.bloodfeud.feud.SettlementTier;
 import io.github.pirut.bloodfeud.feud.Trait;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
@@ -30,7 +31,8 @@ import java.util.UUID;
 /** Every Brute and pack, saved with the world (data/bloodfeud.dat in the overworld's folder). */
 public final class FeudData extends SavedData {
     private static final String NAME = "bloodfeud";
-    private static final int VERSION = 1;
+    /** 2: settlements on the Earth are only recorded once their blocks were really written. */
+    private static final int VERSION = 2;
 
     public final Feud feud = new Feud(new Random());
     /** Items Brutes have taken from players, dropped when the Brute dies. */
@@ -58,6 +60,36 @@ public final class FeudData extends SavedData {
         ListTag packs = new ListTag();
         for (Pack p : feud.packs.values()) packs.add(savePack(p));
         tag.put("packs", packs);
+        ListTag abandoned = new ListTag();
+        for (Feud.AbandonedSite s : feud.abandonedSites) {
+            CompoundTag st = new CompoundTag();
+            st.putUUID("id", s.packId());
+            st.putString("family", s.family().key());
+            st.putInt("color", s.color());
+            st.putString("dimension", s.dimension());
+            st.putInt("siteX", s.siteX());
+            st.putInt("siteY", s.siteY());
+            st.putInt("siteZ", s.siteZ());
+            st.putInt("siteFacing", s.siteFacing());
+            st.putInt("builtTier", s.builtTier());
+            if (!s.vassalColors().isEmpty()) {
+                int[] vc = new int[s.vassalColors().size()];
+                for (int i = 0; i < vc.length; i++) vc[i] = s.vassalColors().get(i);
+                st.putIntArray("vassalColors", vc);
+            }
+            if (!s.skippedZones().isEmpty()) {
+                st.put("skippedZones", strings(new ArrayList<>(s.skippedZones())));
+            }
+            if (!s.skippedColumns().isEmpty()) {
+                long[] cols = new long[s.skippedColumns().size()];
+                int idx = 0;
+                for (Long c : s.skippedColumns()) cols[idx++] = c;
+                st.putLongArray("skippedColumns", cols);
+            }
+            savePlaced(st, s.placed());
+            abandoned.add(st);
+        }
+        tag.put("abandonedSites", abandoned);
         ListTag given = new ListTag();
         for (UUID u : ledgerGiven) given.add(StringTag.valueOf(u.toString()));
         tag.put("ledgerGiven", given);
@@ -88,6 +120,7 @@ public final class FeudData extends SavedData {
         t.putInt("timesReturned", b.timesReturned);
         t.putLong("risenAt", b.risenAt);
         if (b.hunting != null) t.putUUID("hunting", b.hunting);
+        if (b.restUntil > 0) t.putLong("restUntil", b.restUntil);
         ListTag rels = new ListTag();
         for (Map.Entry<UUID, Relation> e : b.relations.entrySet()) {
             Relation r = e.getValue();
@@ -119,6 +152,88 @@ public final class FeudData extends SavedData {
         return t;
     }
 
+    /** Saves a placed map compactly: the positions, and for each an index into a list of the block ids used. */
+    private static void savePlaced(CompoundTag t, Map<Long, String> placed) {
+        if (placed.isEmpty()) return;
+        List<String> palette = new ArrayList<>();
+        Map<String, Integer> index = new HashMap<>();
+        long[] at = new long[placed.size()];
+        int[] what = new int[placed.size()];
+        int i = 0;
+        for (Map.Entry<Long, String> e : placed.entrySet()) {
+            at[i] = e.getKey();
+            what[i] = index.computeIfAbsent(e.getValue(), k -> {
+                palette.add(k);
+                return palette.size() - 1;
+            });
+            i++;
+        }
+        CompoundTag p = new CompoundTag();
+        p.putLongArray("at", at);
+        p.putIntArray("block", what);
+        p.put("palette", strings(palette));
+        t.put("placed", p);
+    }
+
+    private static void loadPlaced(CompoundTag t, Map<Long, String> into) {
+        if (!t.contains("placed", Tag.TAG_COMPOUND)) return;
+        CompoundTag p = t.getCompound("placed");
+        long[] at = p.getLongArray("at");
+        int[] what = p.getIntArray("block");
+        ListTag palette = p.getList("palette", Tag.TAG_STRING);
+        for (int i = 0; i < Math.min(at.length, what.length); i++) {
+            if (what[i] >= 0 && what[i] < palette.size()) into.put(at[i], palette.getString(what[i]));
+        }
+    }
+
+    /** Works saves older than this kept no record of what they placed, and start over. */
+    private static final int WORKS_VERSION = 3;
+
+    private static CompoundTag saveWorks(Pack.Works w) {
+        CompoundTag t = new CompoundTag();
+        t.putBoolean("repair", w.repair);
+        t.putInt("from", w.fromTier);
+        t.putInt("to", w.toTier);
+        t.putInt("color", w.color);
+        t.putIntArray("vassalColors", w.vassalColors.stream().mapToInt(Integer::intValue).toArray());
+        t.put("skipZones", strings(new ArrayList<>(w.skipZones)));
+        t.putLongArray("skipColumns", w.skipColumns.stream().mapToLong(Long::longValue).toArray());
+        t.putInt("done", w.done);
+        t.putInt("total", w.total);
+        t.putInt("v", WORKS_VERSION);
+        t.putInt("placedCount", w.placedCount);
+        t.putIntArray("deferred", w.deferred.stream().mapToInt(Integer::intValue).toArray());
+        t.putLong("stalledUntil", w.stalledUntil);
+        if (w.wreckedBy != null) t.putUUID("wreckedBy", w.wreckedBy);
+        return t;
+    }
+
+    private static Pack.Works loadWorks(CompoundTag t) {
+        List<Integer> vassals = new ArrayList<>();
+        for (int c : t.getIntArray("vassalColors")) vassals.add(c);
+        java.util.Set<String> zones = new java.util.HashSet<>();
+        for (Tag s : t.getList("skipZones", Tag.TAG_STRING)) zones.add(s.getAsString());
+        java.util.Set<Long> cols = new java.util.HashSet<>();
+        for (long c : t.getLongArray("skipColumns")) cols.add(c);
+        int from = Math.max(0, Math.min(SettlementTier.TOWN.level, t.getInt("from")));
+        int to = Math.max(1, Math.min(SettlementTier.TOWN.level, t.getInt("to")));
+        Pack.Works w = new Pack.Works(t.getBoolean("repair"), from, Math.max(from, to), t.getInt("color"), vassals, zones, cols);
+        w.done = Math.max(0, t.getInt("done"));
+        w.total = Math.max(0, t.getInt("total"));
+        if (t.getInt("v") < WORKS_VERSION) {
+            // Saved by a build that kept no record of what it placed: start again from the first step, which passes
+            // over whatever already stands and never touches a player's block.
+            BloodFeud.LOG.info("Blood Feud: a settlement build saved by an older version starts over from its first step");
+            w.done = 0;
+            return w;
+        }
+        w.placedCount = Math.max(0, t.getInt("placedCount"));
+        for (int i : t.getIntArray("deferred")) if (i >= 0) w.deferred.add(i);
+        w.stalledUntil = t.getLong("stalledUntil");
+        if (t.hasUUID("wreckedBy")) w.wreckedBy = t.getUUID("wreckedBy");
+        return w;
+    }
+
     private static CompoundTag savePack(Pack p) {
         CompoundTag t = new CompoundTag();
         t.putUUID("id", p.id);
@@ -128,15 +243,45 @@ public final class FeudData extends SavedData {
         t.putInt("color", p.color);
         t.putInt("homeX", p.homeX);
         t.putInt("homeZ", p.homeZ);
+        if (p.retreatHome) t.putBoolean("retreatHome", true);
+        if (p.settling) {
+            t.putBoolean("settling", true);
+            t.putInt("settleFromX", p.settleFromX);
+            t.putInt("settleFromZ", p.settleFromZ);
+        }
         if (p.boss != null) t.putUUID("boss", p.boss);
         if (p.liege != null) t.putUUID("liege", p.liege);
         t.putInt("grunts", p.grunts);
         t.putLong("formedAt", p.formedAt);
         t.putLong("lastAwake", p.lastAwake);
         t.putInt("playerKills", p.playerKills);
+        t.putString("tier", (p.tier == null ? SettlementTier.CAMP : p.tier).key);
+        t.putInt("builtTier", p.builtTier);
+        t.putBoolean("ruined", p.ruined);
+        t.putBoolean("builtRuined", p.builtRuined);
+        t.putBoolean("siteSet", p.siteSet);
+        if (p.siteSet) {
+            t.putInt("siteX", p.siteX);
+            t.putInt("siteY", p.siteY);
+            t.putInt("siteZ", p.siteZ);
+            t.putInt("siteFacing", p.siteFacing);
+        }
+        if (p.bannersDirty) t.putBoolean("bannersDirty", true);
+        if (p.buildStarted) t.putBoolean("buildStarted", true);
+        if (!p.skippedZones.isEmpty()) {
+            t.put("skippedZones", strings(new ArrayList<>(p.skippedZones)));
+        }
+        if (!p.skippedColumns.isEmpty()) {
+            long[] cols = new long[p.skippedColumns.size()];
+            int idx = 0;
+            for (Long c : p.skippedColumns) cols[idx++] = c;
+            t.putLongArray("skippedColumns", cols);
+        }
         ListTag met = new ListTag();
         for (UUID u : p.met) met.add(StringTag.valueOf(u.toString()));
         t.put("met", met);
+        if (p.works != null) t.put("works", saveWorks(p.works));
+        savePlaced(t, p.placed);
         ListTag chronicle = new ListTag();
         for (Pack.Event e : p.chronicle) {
             CompoundTag c = new CompoundTag();
@@ -182,6 +327,7 @@ public final class FeudData extends SavedData {
                 if (t.hasUUID("killedBy")) b.killedBy = t.getUUID("killedBy");
                 b.timesReturned = t.getInt("timesReturned");
                 if (t.hasUUID("hunting")) b.hunting = t.getUUID("hunting");
+                b.restUntil = t.getLong("restUntil");
                 for (Tag rr : t.getList("relations", Tag.TAG_COMPOUND)) {
                     CompoundTag rt = (CompoundTag) rr;
                     Relation r = b.relation(rt.getUUID("player"));
@@ -212,6 +358,8 @@ public final class FeudData extends SavedData {
                 BloodFeud.LOG.warn("Skipped a Brute that couldn't be read: {}", e.toString());
             }
         }
+        f.campsEnabled = BloodFeud.config().buildCamps;
+        List<Pack> legacyPacks = new ArrayList<>();
         for (Tag raw : tag.getList("packs", Tag.TAG_COMPOUND)) {
             try {
                 CompoundTag t = (CompoundTag) raw;
@@ -219,12 +367,42 @@ public final class FeudData extends SavedData {
                 if (family == null) continue;
                 Pack p = new Pack(t.getUUID("id"), family, t.getString("dimension"), t.getString("place"),
                         t.getInt("color"), t.getInt("homeX"), t.getInt("homeZ"), t.getLong("formedAt"));
+                // Saves from before 0.1.0-beta.3 have no "settling": their packs keep the homes they have.
+                p.settling = t.getBoolean("settling");
+                p.retreatHome = t.getBoolean("retreatHome");
+                p.settleFromX = t.getInt("settleFromX");
+                p.settleFromZ = t.getInt("settleFromZ");
                 if (t.hasUUID("boss")) p.boss = t.getUUID("boss");
                 if (t.hasUUID("liege")) p.liege = t.getUUID("liege");
                 p.grunts = t.getInt("grunts");
                 p.lastAwake = t.getLong("lastAwake");
                 p.playerKills = t.getInt("playerKills");
+                if (t.contains("tier")) {
+                    SettlementTier parsed = SettlementTier.byKey(t.getString("tier"));
+                    p.tier = parsed != null ? parsed : SettlementTier.CAMP;
+                    p.builtTier = Math.max(0, Math.min(SettlementTier.TOWN.level, t.getInt("builtTier")));
+                    p.ruined = t.getBoolean("ruined");
+                    p.builtRuined = t.getBoolean("builtRuined");
+                    p.siteSet = t.getBoolean("siteSet");
+                    if (p.siteSet) {
+                        p.siteX = t.getInt("siteX");
+                        p.siteY = t.getInt("siteY");
+                        p.siteZ = t.getInt("siteZ");
+                        p.siteFacing = Math.floorMod(t.getInt("siteFacing"), 4);
+                    }
+                    p.bannersDirty = t.getBoolean("bannersDirty");
+                    p.buildStarted = t.getBoolean("buildStarted");
+                    for (Tag s : t.getList("skippedZones", Tag.TAG_STRING)) p.skippedZones.add(s.getAsString());
+                    for (long c : t.getLongArray("skippedColumns")) p.skippedColumns.add(c);
+                    if (unverifiedOnEarth(tag, p.dimension)) forgetSite(p);
+                } else {
+                    p.builtTier = 0;
+                    p.siteSet = false;
+                    legacyPacks.add(p);
+                }
                 for (Tag s : t.getList("met", Tag.TAG_STRING)) p.met.add(UUID.fromString(s.getAsString()));
+                if (p.siteSet && t.contains("works", Tag.TAG_COMPOUND)) p.works = loadWorks(t.getCompound("works"));
+                if (p.siteSet) loadPlaced(t, p.placed);
                 for (Tag c : t.getList("chronicle", Tag.TAG_COMPOUND)) {
                     p.remember(((CompoundTag) c).getLong("t"), ((CompoundTag) c).getString("s"));
                 }
@@ -233,7 +411,53 @@ public final class FeudData extends SavedData {
                 BloodFeud.LOG.warn("Skipped a pack that couldn't be read: {}", e.toString());
             }
         }
+        for (Pack p : legacyPacks) {
+            SettlementTier sustained = SettlementTier.forPack(f.members(p).size(), p.grunts, f.strength(p), !f.vassals(p).isEmpty());
+            p.tier = sustained == SettlementTier.NONE ? SettlementTier.CAMP : sustained;
+            p.ruined = sustained == SettlementTier.NONE;
+        }
+        for (Tag raw : tag.getList("abandonedSites", Tag.TAG_COMPOUND)) {
+            try {
+                CompoundTag st = (CompoundTag) raw;
+                Family fam = Family.byKey(st.getString("family"));
+                if (fam == null || !st.hasUUID("id") || unverifiedOnEarth(tag, st.getString("dimension"))) continue;
+                int bt = Math.max(1, Math.min(SettlementTier.TOWN.level, st.getInt("builtTier")));
+                List<Integer> vc = new ArrayList<>();
+                for (int c : st.getIntArray("vassalColors")) vc.add(c);
+                java.util.Set<String> sz = new java.util.HashSet<>();
+                for (Tag s : st.getList("skippedZones", Tag.TAG_STRING)) sz.add(s.getAsString());
+                java.util.Set<Long> sc = new java.util.HashSet<>();
+                for (long c : st.getLongArray("skippedColumns")) sc.add(c);
+                Map<Long, String> placed = new HashMap<>();
+                loadPlaced(st, placed);
+                f.abandonedSites.add(new Feud.AbandonedSite(
+                        st.getUUID("id"), fam, st.getInt("color"), st.getString("dimension"),
+                        st.getInt("siteX"), st.getInt("siteY"), st.getInt("siteZ"),
+                        Math.floorMod(st.getInt("siteFacing"), 4), bt, vc, sz, sc, placed));
+            } catch (RuntimeException e) {
+                BloodFeud.LOG.warn("Skipped an abandoned site that couldn't be read: {}", e.toString());
+            }
+        }
         return d;
+    }
+
+    /**
+     * Up to 0.1.0-alpha.5 a settlement on the Earth could be recorded as built without a block being placed. Keeping
+     * that record would treat whatever a player has since built there as the pack's own, to clear or overwrite.
+     */
+    private static boolean unverifiedOnEarth(CompoundTag saved, String dimension) {
+        return saved.getInt("version") < 2 && Earth.is(dimension);
+    }
+
+    /** The pack looks for a new site. Whatever does stand at the old one is now protected like a player's build. */
+    private static void forgetSite(Pack p) {
+        p.siteSet = false;
+        p.builtTier = 0;
+        p.builtRuined = false;
+        p.buildStarted = false;
+        p.bannersDirty = false;
+        p.skippedZones.clear();
+        p.skippedColumns.clear();
     }
 
     private static ListTag strings(List<String> values) {

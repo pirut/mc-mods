@@ -1,5 +1,216 @@
 # Changelog
 
+## 0.1.0-beta.6
+
+- Zoom in on distant terrain to see real blocks. The area under the crosshair sharpens first, including on supported multiplayer servers.
+- Panning while zoomed is smoother. Terrain planning and decoding run in the background, and large meshes upload a piece at a time.
+
+## 0.1.0-beta.5
+
+- Chunks3: far terrain shows trees worked out from the seed (#70)
+
+## Unreleased
+
+- **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
+  chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
+  per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows
+  each tree as a crown on its trunk; further out the canopy stands in groves at the trees' height. No tree is guessed
+  into cube columns players edited (`FarColumn.edited`), by the edit signals far terrain already keeps.
+  `CubeGenerator.farFingerprint` puts a generator's far mode in the stamp of far columns kept on disk.
+- **Known limitation:** a cleared forest can still show canopy from very far away (level 5+) until a build exists there.
+
+## 0.1.0-beta.4
+
+The engine follows Earth Platform up to build 87 (`9960621f`, with build 88's Create fixes), from build 74. Nothing
+here changes how a world made with 0.1.0-beta.3 is saved, and client and server still speak `cubic-3`.
+
+- **Vertical view.** Opt-in per-dimension vertical view window for stacked or layered worlds. Dimensions that do not set
+  one behave as before with no overhead.
+  - `VerticalView` and `VerticalView.Policy`, configured on a `CubicDimension` via `verticalView(Policy)`: describes the
+    visible world-Y window and fade margins for near cubes and far terrain as a function of camera height.
+  - Near and far terrain clip hidden heights and smoothly dissolve fragments across the fade zone (fog + screen-space
+    dither for opaque/cutout terrain, smooth alpha fade for translucent terrain and water), evaluated per fragment.
+  - Far water tracks and culls by its own water-mesh Y bounds across colour and depth passes and clips straddling water
+    to the active vertical view.
+  - Cave occlusion culling treats cubes outside the fully shown vertical window as open so hidden rock never occludes
+    visible cubes behind it.
+  - Entities, block entities (using render bounding boxes so tall visuals like beacon beams remain visible when overlapping
+    the window), and particles are render-culled against the active vertical view without affecting simulation.
+- **Arriving somewhere.** `CubicEvents.arriveWhenReady` lands a player once the cubes about the spot are in and the
+  structures there are known, so the first lookups there answer right; the cubes stay loaded while the arrival waits,
+  it never lands in a cube not yet loaded (which only looks like air), and it gives up with a message after about six
+  minutes. A player who dies or goes to another dimension first is not moved. It can name its level now, not only the
+  home one. The server thread never makes those cubes, nor the ones for a first join or a respawn.
+- **Chunk loaders.** `/forceload`, Nether portal tickets and NeoForge chunk-loader mods keep their cubes loaded and
+  ticking with nobody near: a forced chunk about 96 blocks up and down from where `/forceload` was run (`/forceload
+  query` says which), kept through restarts, and crops and saplings grow there away from its edges. They share a cap,
+  first come, first served: `chunkLoaderCubeLimit` (8,192 cubes) in the new `config/chunks3-server.properties`, or
+  `-Dchunks3.chunkLoaderCubeLimit`. Operators are told when loaders go past it. Weather in a column held that way waits
+  for its height to be known instead of reading the terrain on the server thread.
+- **Structures.** YUNG's structures, Aquamirae and others that failed in cubic worlds generate; the Generate
+  Structures option is honored, and surface structures stay off steep walls. Structure work no longer runs on the
+  server thread or waits behind another structure's lock, so big ones (ancient cities, trial chambers) no longer
+  freeze a server. Water, lava and redstone in a new structure flow on first load (the ticks it scheduled are handed
+  over as `CubeExtras`). Deep Dark blocks get their block entities, passengers ride their vehicles, geodes are whole.
+- **Generation.** Ores and trees other mods add to biomes generate, under the local floor. `SurfaceGenerator` can grow
+  regional tree shapes (`customTrees`, `regionalTree`), leave coarse dirt out (`disableCoarseDirt`), knows biome mods'
+  blocks (`gen.ModdedBiomes`), and keeps cave lava below sea level by default. Tree and biome caches are safe across
+  workers. A failure whose data is missing or pending is never counted against a structure or column.
+- **Saving and loading.** Saved cubes are read on reader threads, with their columns' sky tops, so the server thread
+  never reads terrain to take a cube in or to light one. Cubes saved as generated are written from a queue that a save
+  never waits on and the last save finishes; a region read that hangs can't hold up shutdown past 30 seconds without
+  progress, and an interrupted shutdown keeps its edits. Pregeneration (Chunky) fails a column as the server stops
+  rather than counting it done.
+- **Memory.** Near a full heap only a few heavy pieces of work run at once, a collection that leaves less than a
+  512 MB reserve counts as short, and caches give memory back on a thread of their own. `MemoryPressure` keeps that
+  512 MiB reserve (an eighth of the heap on heaps over 4 GB), so a 2 to 4 GB heap counts as tight much of the time and
+  runs with the limit on; give a big modpack more heap.
+- **Far terrain.** No gap where near cubes meet far terrain looking downhill, and no holes at cave entrances. Without a
+  shader pack far terrain always draws in its own finer depth (no z-fighting through a spyglass); `FarRenderer.preciseDepth`
+  is no longer read. Near cubes sort camera-relative far from the origin. Shader packs with neither Voxy nor Distant
+  Horizons support draw far terrain through their own terrain program (`far.terrainPacks`, a new switch); Iris looks up a
+  cubic dimension's shaders as the Overworld's unless the pack maps it (`-Dchunks3.iris.overworld`); Voxy outputs go to
+  the targets a pack names, with legacy texture calls and the lightmap. The depth pre-pass is off on AMD by default. On
+  Fabric, far terrain draws on the OpenGL 3.2 context Fabric and Sodium open. When far terrain can't draw, a chat line
+  says why once. The far cache's log says why it was emptied.
+- **Zooming in.** Zooming in no longer makes far terrain hitch. Far columns and stand-ins are read a few milliseconds
+  a tick (`far.decodeMs`), real columns before stand-ins, not a thousand at once. Nothing is dropped, and a real column
+  waiting to be read still counts as asked for. Far mesh uploads need only one a frame (it was eight). Every result
+  taken, thrown-away and empty ones too, stops at the deadline, and uploads stop at a byte limit (`far.uploadKb`) that
+  grows with the frame time, so one big mesh can't run past the deadline. The deadline and the meshers' queue follow a
+  smoothed frame time, not the last frame, and the queue grows at most 128 a tick. A zoomed view that turns plans at
+  most every few ticks (`far.zoomPlanTicks`); zooming in still plans at once. While a zoom settles the frame rate target
+  no longer steps the far sharpness down (`far.zoomSettleMs`, at most `far.zoomHoldMaxMs`), which used to leave the view
+  blurrier for minutes. Turning or flying while zoomed does not hold it. The performance log times far plans, horizons
+  and reads, and counts uploads, their bytes and the biggest one.
+- **Zoom cubes (test, off by default).** With `-Dchunks3.zoom.cubes=true`, in singleplayer and without a shader
+  pack, a zoomed view draws the ground it looks at in real blocks, about 48 blocks round the aim, rather than far
+  terrain: read-only copies from the game's own server (live, then saved, then generated, never kept or saved), with
+  ores no face shows hidden. Far terrain stays under it and is only left out inside each tile once all its cubes are in,
+  so it never shows a hole; zooming out and back draws them again at once. The debug screen's `Zoom patch` line says how
+  much is real and how long it took, or why it is off (shader pack, under water, multiplayer). Block entities and
+  entities are left out. For in-game testing before the server side and multiplayer come; flags in `FLAGS.md`.
+- **Near cubes.** Dynamic lights (with Sodium too) update cubic terrain as they move. Create's machines show after a
+  rejoin or reload, and relight, since Flywheel reads cubes from its own threads.
+- **Mods.** Vanilla filled maps draw the cubes, not the empty carrier chunk. Create's arms, pulleys, elevators,
+  scaffolding and schematics work at any height; Sable ships stay put far from the origin. Axiom on NeoForge through
+  Sinytra Connector. ProtoManly's Weather, Cold Sweat, Homeostatic and Tough as Nails work with cubic heights, and take
+  a generator's climate where it gives one (`CubeGenerator.latitude`, `climate`, `airTemperature`; a Web Mercator world
+  has latitudes by default). Ragdollified, Bloody Bits, Wakes and Immersive Vehicles.
+- API note for stacked-world mods: end an arrival with `CubicEvents.cancelArrival(player)` (or let it land or give
+  up), never by removing it from the queue yourself. The engine now also releases an arrival's hold that has no
+  queued arrival, but only on the next tick of that world. Holds are keyed on a type of the engine's own, so a mod's
+  `keepAround` holder, whatever it is named, is never released by that pass.
+- `/cubes status` counts chunk-ticket holds. Generation failures go to the performance log as near generation.
+- A list of the engine's developer flags, [`FLAGS.md`](FLAGS.md).
+
+Left in Earth Platform, as its own: its map data, forest type map, projections (BTE Dymaxion), sun and seasons by
+place, travel, fares, the `reached_place` advancement, bug reports, and its world settings (forest types, coarse
+dirt, regional trees and biome mods for the Earth).
+
+## 0.1.0-beta.3
+
+Near cubes for generators whose data is slow to come (downloads, a source level still making a column). All of it is
+opt-in: a generator that uses none of it behaves as before, but for the retry timing below.
+
+- Pending cubes: `generate` may throw `CubePending.until(future)` when the cube's data is on its way. The engine
+  parks the cube and frees the worker for other cubes. The tick after the future completes (normally or not), the
+  cube goes back to the normal request passes, so players' cubes are asked for again within their per-tick budget,
+  nearest first. It is no failure: nothing is logged or counted, and there is no fixed wait. A parked cube is let go
+  once nothing wants it, as checked at the time: no player near it, no lease holding it, no arrival still asking for
+  it. Nothing is attached to the future, so a stalled one holds nothing. When the server starts to stop, parked cubes
+  are let go and never made. `loadNow`, `pregenerate` and WorldEdit's `//regen` wait for the future and generate
+  again instead; `//regen` keeps running the server's tasks while it waits. A `CubePending` wrapped in another
+  exception counts too.
+- `ServerCubeWorld.generateFresh(keys)`: cubes generated as unvisited ones are, neither loaded nor saved, for tools
+  that remake terrain in place. As many at once as there are near workers, on Chunks3's own threads; the first
+  failure ends the batch, and the stop ends it too, with nothing entering the generator after. A cube still being
+  generated when the batch ends is dropped when it comes back.
+- Leases share one allowance a tick per world, new and waiting leases alike: at most 64 cubes, fewer as the pending
+  requests fill, and never past the pending cap. Players' cubes stop 16 short of the cap, so those slots stay the
+  leases' however busy players keep the workers. A big lease comes over several ticks.
+- `CubeGenerator.prepareAround(PlayerMotion)`: every `prepareAroundTicks()` ticks (5 by default), on the server
+  thread, for each player near the cubes: their cube and position (a rider's vehicle's), velocity in blocks per tick,
+  look vector, and the horizontal and vertical reach cubes are made in, so the generator can fetch ahead of them and
+  toward the next band up or down. It must not block. A generator that leaves it out costs nothing.
+- Failed cubes back off (from Earth Platform #309): a failure `missingData` claims (now asked of each cause in the
+  chain) waits 5 s, then 10, 20, 40 and 60 s; any other failure 30 s, 2 min, then 5 min. Previously every failure
+  waited a fixed 5 s. A cube made at last starts over, and logging is limited per kind of failure rather than overall.
+- `/cubes status` shows how many cubes are parked on data.
+
+## 0.1.0-beta.2
+
+- A **Cubic** world type on the Create World screen, on NeoForge and Fabric. Before, Chunks3 on its own made
+  every new world a vanilla one, and the far terrain never ran, since no dimension was cubic unless another mod
+  registered one. A Cubic world's overworld is cubic: vanilla's terrain, sea and biomes at vanilla's heights from
+  the seed, with the ground going on down past Y -64 to a bedrock floor at Y -4,096
+  (`-Dchunks3.cubic.bedrockY`), and the far terrain out to the horizon.
+- Cubic worlds show more continuous forests, steadier shores and better-preserved ridges at a distance.
+  Far terrain reuses height samples across neighbouring voxels and levels, with cheaper noise from 32-block
+  voxels out (`-Dchunks3.cubic.smoothLevel`). Filling far levels straight from the seed was inspired by
+  SeedGen by MobiusMeansBusiness.
+- New players and players respawning with no bed land on the ground in a cubic overworld, within the spawn radius.
+- A dimension a mod registers with `Cubic.register` is never adopted or dropped by the Cubic world type, so its
+  0.1.0-beta.1 options (sky ceilings, spawn bands) and leases stay as the mod set them.
+- Creating a Cubic world skips the experimental settings warning when nothing else is experimental (both
+  loaders), and so does opening one on Fabric (NeoForge remembers the answer itself).
+- `SurfaceGenerator` subclasses can set a fixed rock datum, the bedrock floor and what fills caves at each height.
+- **Settings, with a far distance slider.** Mods > Chunks3 > Config on NeoForge, Mod Menu's config button on
+  Fabric (Mod Menu optional), and a Chunks3 page in Sodium's Video Settings when Sodium is installed: the far
+  terrain's distance (37 to 397 km, default 94 km), its sharpness (Fast, as before, to Ultra), a frame rate to
+  hold, smooth far ground, textured levels, and the engine's switches (one-block textures, experimental and off;
+  fading between levels; zoom sharpening; cave and shadow culling; shader pack options). The distance and
+  sharpness are also on the pause menu in cubic worlds, and apply at once while playing; the switches apply at
+  the next start. Saved in `config/chunks3-client.properties`; `-Dchunks3.*` on the command line still wins.
+- **Smooth far ground in Cubic worlds.** From 32-block voxels out a Cubic world's far ground is drawn as a smooth
+  surface, not stairs of voxels; the four finer levels, which show what players built, keep their blocks. The
+  Smooth far ground setting (Cubic worlds, the default; On; Off) also turns it on or off everywhere; a dimension
+  another mod registers keeps its blocks unless it is On.
+- **Zooming in shows the ground's blocks.** A zoomed view (spyglass, zoom mod, narrow field of view) now spends
+  its far columns on the spot it looks at first, down to a new far level of single blocks (the near ground's own
+  heights, cover, trees and edits), then on the rest of the view: through a spyglass, single blocks 1 km off and
+  two-block voxels 8 km off, where a block is a pixel. It used to count less of the zoom until the whole view
+  fitted its budget, under three times for a spyglass, so far ground stayed in 16-block voxels 8 km off however
+  far it zoomed. `-Dchunks3.far.zoomSharpness` (default 2) sets how fine zoomed far terrain goes.
+- The far terrain engine follows Earth Platform up to build 74: far distance changes while playing, a frame rate
+  to hold, quick stand-ins for every far level (the whole far view stands within seconds of arriving; on in Cubic
+  worlds), far terrain kept on disk with the world, ground columns sent as vertical runs, faster zoom
+  sharpening, far trunks no longer brown posts, giant groves, near cube and far culling, shader packs made for
+  Distant Horizons, making room when memory runs short, and a fix for 20 or more cores. Earth's vanilla caves are
+  in for generators that ask for them; worlds keep the caves they were made with. The wire version is now
+  `cubic-3`, so client and server need the same build. On Fabric a server now refuses a client whose Chunks3 speaks
+  another version, saying so, as NeoForge does; either side without Chunks3 joins as before.
+- The performance report command is `/chunks3perf export` (was `/earthperf`), and it now finds the log Chunks3
+  writes (`chunks3/perf`); reports are named `chunks3-performance-*.zip`.
+
+## 0.1.0-beta.1
+
+An opt-in API for worlds stacked from several bands (Axis Mundi's Nether, Overworld and End in one dimension). A
+dimension that doesn't use it behaves as before.
+
+- Sky ceilings: `CubicDimension.skylight(SkylightPolicy)` bounds skylight to a band of heights, in the server's
+  gameplay light, the client's meshes and the plain brightness fallback alike; blocks above the ceiling never count
+  as a column's sky top. Block light is unchanged.
+- `CubeWorld.heightTop(type, x, z, minY, maxY)`: a heightmap query bounded to one band.
+- `CubicDimension.spawnBands(...)`: natural spawning samples round a player picked by band and nearest in 3D, inside
+  that player's band; a band without skylight doesn't need or use the sky top.
+- Cube leases: `ServerCubeWorld.lease(...)` requests cubes from the workers, completes a future once they are
+  loaded and keeps them loaded until released (released before then, the future is cancelled).
+- Generator extras: `CubeGenerator.generate(..., CubeExtras)` hands over scheduled block and fluid ticks and
+  post-processing marks. They are saved with the cube, through `pregenerate`, unloads and reloads, until it is
+  first ready (its 26 neighbors loaded, its carrier chunk ticking); then, once, post-processing runs and the ticks
+  are scheduled through the level's own tick lists.
+  Block entity tags with the id `DUMMY` are made through the block's own entity factory.
+  `CubeGenerator.handlesInitialPopulation()` skips the engine's extra first-animals pass.
+- `loadNow` on the server thread makes the cube on its own thread and runs the server's task queue (with every
+  level's chunk source, polled explicitly) while it waits, so a generator may wait on server-thread work; it never waits for a worker
+  pool slot. Once the server is asked to stop, nothing new is generated and the wait ends; when its stop event
+  comes, before the levels save, `serverExecutor()` stops taking tasks, waiting leases fail and
+  `CubeGenerator.serverStopping()` is called.
+- `PortalIndex` (public, replacing the package-private portal registry) with reciprocal frame links keyed by full
+  frame anchors, and `CubicPortals.frame`, `anchor`, `linkedFrame`, `aligned`, `exitPoint` and `exit` for exits
+  that keep an entity's X and Z.
+
 ## 0.1.0-alpha.1
 
 The first release: Earth Platform's cubic engine (as of Earth Platform build 69) as its own library mod, for

@@ -5,6 +5,8 @@ import com.mojang.blaze3d.platform.GlStateManager;
 import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.pirut.chunks3.platform.Loader;
 import java.nio.FloatBuffer;
+import java.util.Arrays;
+import java.util.List;
 import java.util.function.ToIntFunction;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
@@ -59,6 +61,9 @@ public final class FarLod {
     @Nullable private static Program merge, surface, smooth, deepen, sun;
     /** The water depth pass under way, which {@link #offset} sets the next column's place on. */
     @Nullable private static Program drawing;
+    private static final float[] deepenViewBounds = new float[4];
+    private static boolean deepenClipping;
+    private static int deepenClipWas;
     private static boolean failed;
     private static int drawnFrom, gameDepth, waterFrom, waterDepth, previousActive;
     private static final State saved = new State();
@@ -85,26 +90,47 @@ public final class FarLod {
     private static double cameraX, cameraY, cameraZ, lastX, lastY, lastZ;
     /** Whether {@link #shadows} holds last frame's far shadows, which this frame's far terrain reads. */
     private static boolean shadowsReady, sunUp;
+    /** Whether the pack was compiled with {@code DISTANT_HORIZONS} for far terrain (see {@link #lodDefine}). */
+    private static boolean dh;
 
     private FarLod() {}
 
     // The pack's side ---------------------------------------------------------------------------
 
     /**
-     * Whether a pack about to be compiled should get {@code VOXY}: not when Distant Horizons is
-     * installed, as packs give it its own path and refuse both at once. Remembers the answer.
+     * The define a pack about to be compiled should get for far terrain: {@code VOXY}, or
+     * {@code DISTANT_HORIZONS} for a pack with a Distant Horizons terrain program and no Voxy code
+     * (see {@link FarDhPack}). Neither when Distant Horizons is installed, as packs give it its own
+     * path and refuse both at once. Remembers the answer. Only called by Iris.
      */
-    public static boolean defineVoxy() {
+    @Nullable public static String lodDefine() {
         // Iris loads its pack before the mod list is up, so ask the loader.
         defined = ENABLED && !Loader.INSTANCE.isModLoaded("distanthorizons");
-        return defined;
+        dh = defined && FarDhPack.wanted();
+        return !defined ? null : dh ? "DISTANT_HORIZONS" : "VOXY";
     }
 
     static boolean voxyDefined() { return defined; }
 
-    /** True when far terrain draws into its own depth: a pack with Voxy support, compiled with {@code VOXY}. */
+    /** True when the pack was compiled to read far terrain's depth under Distant Horizons' names rather than Voxy's. */
+    public static boolean dhDefined() { return dh; }
+
+    /** True while far terrain is drawn with the pack's Distant Horizons terrain program. */
+    public static boolean dhActive() {
+        if (!dh || !ShaderBlocks.packInUse()) return false;
+        FarShaders.PackPatch patch = ShaderBlocks.voxyPatch();
+        return patch != null && patch.dh();
+    }
+
+    /** Far terrain's depth range and reach in blocks, as a pack reads Distant Horizons' ({@code dhNearPlane}, {@code dhFarPlane}, {@code dhRenderDistance}). */
+    public static float dhNearPlane() { return NEAR; }
+    public static float dhFarPlane() { return FarRenderer.depthFar(); }
+    public static int dhRenderDistance() { return (int) (0.95F * 0.5F * FarRenderer.depthFar()); }
+
+    /** True when far terrain draws into its own depth: a pack with Voxy support or a Distant Horizons program, compiled for it. */
     static boolean active() {
-        return defined && ShaderBlocks.packInUse() && ShaderBlocks.voxyPatch() != null;
+        FarShaders.PackPatch patch = ShaderBlocks.voxyPatch();
+        return defined && ShaderBlocks.packInUse() && patch != null && patch.ownDepth();
     }
 
     /** True when the pack fades and fogs far terrain by {@link #renderDistance} rather than the {@code far} uniform. */
@@ -127,11 +153,11 @@ public final class FarLod {
      */
     static int renderDistance() {
         if (ClientCubeWorld.current() == null) return Minecraft.getInstance().options.getEffectiveRenderDistance();
-        return (int) Math.ceil(0.95F * 0.5F * FarRenderer.DEPTH_FAR / 16.0F);
+        return (int) Math.ceil(0.95F * 0.5F * FarRenderer.depthFar() / 16.0F);
     }
 
     /** How far out from the camera, in blocks, the game's blocks reach before far terrain takes over. */
-    static float nearReach() {
+    public static float nearReach() {
         return Math.min(io.github.pirut.chunks3.Cubic.MAX_HORIZONTAL_RADIUS, Minecraft.getInstance().options.getEffectiveRenderDistance()) * 16.0F;
     }
 
@@ -182,7 +208,7 @@ public final class FarLod {
     /** Far terrain's projection for this frame: the game's, with far terrain's own near and far planes. */
     static Matrix4f project(Matrix4f game) {
         vanilla.set(game);
-        float near = NEAR, far = FarRenderer.DEPTH_FAR;
+        float near = NEAR, far = FarRenderer.depthFar();
         projection.set(game).m22((far + near) / (near - far)).m32(2.0F * far * near / (near - far));
         projection.invert(inverse);
         Matrix4f last = history[LevelPasses.inFrame()];
@@ -197,18 +223,35 @@ public final class FarLod {
     }
 
     /**
-     * Points far terrain's draw at the pack's first terrain target and at far terrain's own depth,
+     * Points far terrain's draw at the pack's terrain targets and at far terrain's own depth,
      * after the pack's terrain program has bound its buffers. The game's depth is bound on a unit
      * the far shader reads, so far terrain stays behind whatever the game drew.
      */
-    static void beginDraw(Matrix4fc view, double x, double y, double z) {
+    static void beginDraw(Matrix4fc view, double x, double y, double z, @Nullable FarShaders.PackPatch patch, List<Integer> voxyBuffers) {
         var target = Minecraft.getInstance().getMainRenderTarget();
         if (depth == 0 || target.width != width || target.height != height) resize(target.width, target.height);
         drawnFrom = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
         int colour = attached(GL11C.glGetInteger(GL20C.GL_DRAW_BUFFER0));
         gameDepth = attached(GL30C.GL_DEPTH_ATTACHMENT);
+        packTargets = dhActive() ? FarDhPack.targets() : null;
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, framebuffer);
-        GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, colour, 0);
+        dhDraw = packTargets != null;
+        faceLocation = patch == null ? 1 : patch.faceDepthLocation();
+        if (dhDraw) {
+            dhBlend = GL11C.glIsEnabled(GL11C.GL_BLEND);
+            GL11C.glDisable(GL11C.GL_BLEND);
+        } else if (voxyBuffers.size() > 1 && faceLocation >= voxyBuffers.size()
+                && faceLocation < maxDrawBuffers() && voxyBuffers.size() < maxColorAttachments()) {
+            int[] textures = FarLodIris.voxyTargets(voxyBuffers, width, height);
+            if (textures != null && textures[0] == colour) packTargets = textures;
+        }
+        if (packTargets == null) {
+            GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, colour, 0);
+        } else {
+            for (int i = 0; i < packTargets.length; i++) {
+                GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, packAttachment(i), GL11C.GL_TEXTURE_2D, packTargets[i], 0);
+            }
+        }
         GL20C.glDrawBuffers(targets(true, true));
         previousActive = GlStateManager._getActiveTexture();
         bind(VANILLA_UNIT, gameDepth);
@@ -255,23 +298,45 @@ public final class FarLod {
     static int width() { return width; }
     static int height() { return height; }
 
-    private static int maxDrawBuffers;
+    private static int maxDrawBuffers, maxColorAttachments, faceLocation;
+    /** Color textures for the pack's fragment outputs on this draw, or null for the original first target. */
+    @Nullable private static int[] packTargets;
+    private static boolean dhDraw, dhBlend;
+
+    /** Attachment 1 is held for far terrain's face depth, whichever output writes it. */
+    private static int packAttachment(int output) {
+        return output == 0 ? GL30C.GL_COLOR_ATTACHMENT0 : GL30C.GL_COLOR_ATTACHMENT1 + output;
+    }
+
+    private static int maxDrawBuffers() {
+        if (maxDrawBuffers == 0) maxDrawBuffers = Math.max(2, GL11C.glGetInteger(GL20C.GL_MAX_DRAW_BUFFERS));
+        return maxDrawBuffers;
+    }
+
+    private static int maxColorAttachments() {
+        if (maxColorAttachments == 0) maxColorAttachments = GL11C.glGetInteger(GL30C.GL_MAX_COLOR_ATTACHMENTS);
+        return maxColorAttachments;
+    }
 
     /**
-     * Far terrain's draw buffers by fragment output location: the pack's first target at 0 (when
-     * {@code colour}), and far terrain's faces' own depth at the location the pack's Voxy code
-     * leaves free for it (when {@code faces}; see {@link FarShaders#faceDepthLocation}). The pack's
-     * other outputs, such as Complementary's second, go to no buffer, so they are dropped rather
-     * than written into a target of the pack's that they weren't meant for.
+     * Whether a pack's Distant Horizons program with this many outputs can be drawn: each needs a
+     * draw buffer and an attachment, and far terrain's faces' depth one more of each.
      */
+    static boolean dhFits(int outputs) {
+        return outputs + 1 <= Math.min(maxDrawBuffers(), maxColorAttachments());
+    }
+
     private static int[] targets(boolean colour, boolean faces) {
-        FarShaders.PackPatch patch = ShaderBlocks.voxyPatch();
-        if (maxDrawBuffers == 0) maxDrawBuffers = Math.max(2, GL11C.glGetInteger(GL20C.GL_MAX_DRAW_BUFFERS));
-        int location = Math.min(patch == null ? 1 : patch.faceDepthLocation(), maxDrawBuffers - 1);
-        int[] buffers = new int[location + 1];
-        java.util.Arrays.fill(buffers, GL11C.GL_NONE);
-        if (colour) buffers[0] = GL30C.GL_COLOR_ATTACHMENT0;
-        if (faces) buffers[location] = GL30C.GL_COLOR_ATTACHMENT1;
+        return drawBuffers(packTargets == null ? 1 : packTargets.length, faceLocation, maxDrawBuffers(), colour, faces);
+    }
+
+    /** Maps fragment output locations to the attached pack colors and face depth for this pass. */
+    static int[] drawBuffers(int packOutputs, int faceLocation, int limit, boolean colour, boolean faces) {
+        int face = Math.min(faceLocation, limit - 1);
+        int[] buffers = new int[Math.min(Math.max(packOutputs, face + 1), limit)];
+        Arrays.fill(buffers, GL11C.GL_NONE);
+        if (colour) for (int i = 0; i < packOutputs && i < buffers.length; i++) buffers[i] = packAttachment(i);
+        if (faces) buffers[face] = GL30C.GL_COLOR_ATTACHMENT1;
         return buffers;
     }
 
@@ -339,10 +404,19 @@ public final class FarLod {
 
     static void endDraw() {
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, 0, 0);
+        if (packTargets != null) {
+            for (int i = 1; i < packTargets.length; i++) {
+                GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, packAttachment(i), GL11C.GL_TEXTURE_2D, 0, 0);
+            }
+        }
+        if (dhDraw && dhBlend) GL11C.glEnable(GL11C.GL_BLEND);
+        packTargets = null;
         unbind(SCRATCH_UNIT);
         unbind(VANILLA_UNIT);
         smooth();
-        shadows();
+        // A pack's Distant Horizons program takes no shadows from far terrain's own pass; it shades far terrain itself.
+        if (dhDraw) shadowsReady = false;
+        else shadows();
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, drawnFrom);
         GlStateManager._activeTexture(previousActive);
     }
@@ -404,7 +478,7 @@ public final class FarLod {
         GL11C.glDepthFunc(GL11C.GL_ALWAYS);
         GL11C.glDepthMask(true);
         GL20C.glUseProgram(smooth.id);
-        GL20C.glUniform2f(GL20C.glGetUniformLocation(smooth.id, "earth_NearFar"), NEAR, FarRenderer.DEPTH_FAR);
+        GL20C.glUniform2f(GL20C.glGetUniformLocation(smooth.id, "earth_NearFar"), NEAR, FarRenderer.depthFar());
         GL20C.glUniform1f(GL20C.glGetUniformLocation(smooth.id, "earth_Focal"), projection.m11() * 0.5F * height);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(smooth.id, "earth_NearReach"), nearReach());
         int step = GL20C.glGetUniformLocation(smooth.id, "earth_Step");
@@ -433,7 +507,7 @@ public final class FarLod {
      * ring around the blocks' lighter disk.) The caller draws the water, setting {@link #offset}
      * per column, then calls {@link #endDeepen}.
      */
-    static boolean beginDeepen(Matrix4fc modelView) {
+    static boolean beginDeepen(Matrix4fc modelView, @Nullable io.github.pirut.chunks3.VerticalView heights, double cameraY) {
         if (!programs()) return false;
         saved.save();
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, restoreFramebuffer);
@@ -455,7 +529,11 @@ public final class FarLod {
         }
         GL20C.glUniform1f(GL20C.glGetUniformLocation(deepen.id, "earth_GameSteps"), steps);
         GL20C.glUniform1f(GL20C.glGetUniformLocation(deepen.id, "earth_GameNear"), vanilla.m32() / (vanilla.m22() - 1.0F));
-        GL20C.glUniform2f(GL20C.glGetUniformLocation(deepen.id, "earth_NearFar"), NEAR, FarRenderer.DEPTH_FAR);
+        GL20C.glUniform2f(GL20C.glGetUniformLocation(deepen.id, "earth_NearFar"), NEAR, FarRenderer.depthFar());
+        float[] v = ViewHeights.relative(heights, cameraY, deepenViewBounds);
+        GL20C.glUniform4f(GL20C.glGetUniformLocation(deepen.id, "earth_VerticalView"), v[0], v[1], v[2], v[3]);
+        deepenClipping = heights != null;
+        if (deepenClipping) deepenClipWas = ViewHeights.clip(true);
         return true;
     }
 
@@ -465,6 +543,10 @@ public final class FarLod {
     }
 
     static void endDeepen() {
+        if (deepenClipping) {
+            ViewHeights.restoreClip(deepenClipWas);
+            deepenClipping = false;
+        }
         unbind(SCRATCH_UNIT);
         unbind(VANILLA_UNIT);
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
@@ -519,7 +601,7 @@ public final class FarLod {
      * water once more (setting {@link #offset} per column) into it where far terrain shows it, so
      * the pack finds the water's surface in front of what lies behind it.
      */
-    static void endWater(Matrix4fc modelView, Runnable water) {
+    static void endWater(Matrix4fc modelView, @Nullable io.github.pirut.chunks3.VerticalView heights, double cameraY, Runnable water) {
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, waterFrom);
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, waterDepth, 0);
         saved.save();
@@ -542,9 +624,15 @@ public final class FarLod {
             GL20C.glUniformMatrix4fv(GL20C.glGetUniformLocation(surface.id, "earth_GameProjection"), false, vanilla.get(matrix));
         }
         GL20C.glUniform1f(GL20C.glGetUniformLocation(surface.id, "earth_GameSteps"), waterSteps);
-        GL20C.glUniform2f(GL20C.glGetUniformLocation(surface.id, "earth_NearFar"), NEAR, FarRenderer.DEPTH_FAR);
+        GL20C.glUniform2f(GL20C.glGetUniformLocation(surface.id, "earth_NearFar"), NEAR, FarRenderer.depthFar());
+        float[] v = ViewHeights.relative(heights, cameraY, deepenViewBounds);
+        GL20C.glUniform4f(GL20C.glGetUniformLocation(surface.id, "earth_VerticalView"), v[0], v[1], v[2], v[3]);
+        int clipWas = heights != null ? ViewHeights.clip(true) : 0;
         long timer = FarGpuTimers.begin("water depth restore");
-        try { water.run(); } finally { FarGpuTimers.end(timer); }
+        try { water.run(); } finally {
+            FarGpuTimers.end(timer);
+            if (heights != null) ViewHeights.restoreClip(clipWas);
+        }
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
 
         unbind(SCRATCH_UNIT);

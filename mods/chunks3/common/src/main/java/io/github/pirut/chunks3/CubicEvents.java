@@ -5,6 +5,7 @@ import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.net.CubePayloads;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import javax.annotation.Nullable;
 import io.github.pirut.chunks3.gen.SurfaceGenerator;
 import net.minecraft.ChatFormatting;
@@ -14,6 +15,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
@@ -27,9 +29,11 @@ public final class CubicEvents {
     private CubicEvents() {}
 
     public static void load(LevelAccessor levelAccessor) {
-        if (!(levelAccessor instanceof ServerLevel level) || !Cubic.isCubic(level.dimension())) return;
+        if (!(levelAccessor instanceof ServerLevel level) || !Cubic.isCubic(level.dimension()) || CubicLevel.of(level) != null) return;
         var folder = DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
         CubeGenerator generator = Cubic.open(level, folder);
+        // Caches and far workers make room when memory runs short (see MemoryPressure); started once, by the first cubic level.
+        io.github.pirut.chunks3.util.MemoryPressure.watch(Cubic.LOGGER::warn);
         ((CubicLevel) level).chunks3$setCubes(new ServerCubeWorld(level, generator));
         // Fetch the data around the arrival point now, so the first visit does not wait on it.
         int[] home = generator.arrival();
@@ -39,14 +43,73 @@ public final class CubicEvents {
             generator.prepareNear(home[0], home[1]);
             generator.prepareFar(home[0], home[1]);
         });
+        // Beside them, the little the horizon's quick stand-ins read, and the stand-ins themselves, ready for the first player.
+        if (CubicLevel.of(level) instanceof ServerCubeWorld cubes) standIns(generator, cubes, home[0], home[1]);
+    }
+
+    /** Fetches the data of the far stand-ins round a place and makes them ahead of a player arriving there, off-thread. */
+    private static void standIns(CubeGenerator generator, ServerCubeWorld cubes, int x, int z) {
+        if (!generator.farPreviews(io.github.pirut.chunks3.far.Far.MAX_LEVEL)) return;
+        Util.ioPool().execute(() -> {
+            try {
+                generator.preparePreview(x, z, io.github.pirut.chunks3.far.Far.BACKDROP_LEVEL);
+                cubes.far().warmPreviews(x, z);
+            } catch (RuntimeException failure) {
+                Cubic.LOGGER.warn("Could not make the far stand-ins ahead", failure);
+            }
+        });
+    }
+
+    /**
+     * A new world's spawn, when its overworld is cubic: a dry, gentle landing near the generator's arrival
+     * point, on the ground. Null for any other level, which vanilla gives its spawn as usual.
+     */
+    public static @Nullable BlockPos initialSpawn(ServerLevel level) {
+        if (level.dimension() != Level.OVERWORLD || !Cubic.isCubic(level.dimension())) return null;
+        load(level);
+        if (!(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return null;
+        int[] spot = landing(cubes, null);
+        Vec3 stand = standOn(cubes, spot[0], spot[1], STAND_REACH, true);
+        if (stand == null) return null; // its cubes could not be made: vanilla's spawn, rather than none
+        BlockPos spawn = BlockPos.containing(stand);
+        Cubic.LOGGER.info("Cubic world: spawn at {}", spawn.toShortString());
+        return spawn;
+    }
+
+    /**
+     * Where a player starts about the world spawn of a cubic overworld (a first join, or a respawn with no
+     * bed): a spot on the ground with its cubes loaded, never farther from the spawn than the spawnRadius rule
+     * (0 is the spawn column itself) nor past the world border, as vanilla keeps it. Null for other levels.
+     */
+    public static @Nullable BlockPos spawnNear(ServerLevel level, BlockPos spawn) {
+        if (level.dimension() != Level.OVERWORLD || !(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return null;
+        int border = net.minecraft.util.Mth.floor(level.getWorldBorder().getDistanceToBorder(spawn.getX(), spawn.getZ()));
+        int radius = Math.max(0, Math.min(level.getServer().getSpawnRadius(level), border - 1));
+        int[] spot = scatter(cubes, new int[]{spawn.getX(), spawn.getZ()}, radius);
+        int moved = Math.max(Math.abs(spot[0] - spawn.getX()), Math.abs(spot[1] - spawn.getZ()));
+        // The radius bounds where the spot is scattered; the search round it stays local, however wide the radius.
+        Vec3 stand = standOn(cubes, spot[0], spot[1], Math.min(STAND_REACH, radius - moved), true);
+        return stand == null ? null : BlockPos.containing(stand);
     }
 
     public static void save(LevelAccessor levelAccessor) {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) cubes.save();
     }
 
+    /**
+     * The server starts to stop, before any level saves: each cubic world stops taking requests, fails its waiting
+     * leases and lets its generator release whatever waits on the server thread.
+     */
+    public static void stopping(net.minecraft.server.MinecraftServer server) {
+        for (ServerLevel level : server.getAllLevels()) {
+            if (CubicLevel.of(level) instanceof ServerCubeWorld cubes) cubes.stopping();
+        }
+    }
+
     public static void unload(LevelAccessor levelAccessor) {
         if (levelAccessor instanceof ServerLevel level && CubicLevel.of(level) instanceof ServerCubeWorld cubes) {
+            // Arrivals waiting on this world's cubes go with it, and their holds close with it.
+            ARRIVALS.removeIf(arrival -> arrival.cubes == cubes);
             cubes.close();
             ((CubicLevel) level).chunks3$setCubes(null);
         }
@@ -59,34 +122,102 @@ public final class CubicEvents {
         }
     }
 
-    /** A travel waiting for the cubes at its landing spot; the player stays where they are meanwhile. */
-    private record Arrival(CommandSourceStack source, ServerPlayer player, int x, int z, int waited, @Nullable int[] view) {}
+    /**
+     * A travel waiting for the cubes at its landing spot; the player stays where they are meanwhile. {@code from} is the
+     * dimension it set off from; {@code waited} its clock (see {@link ArrivalWait}).
+     */
+    private record Arrival(ServerCubeWorld cubes, CommandSourceStack source, ServerPlayer player, ResourceKey<Level> from, int x, int z,
+                           ArrivalWait.Wait waited, @Nullable int[] view) {
+        /** What keeps the cubes at the landing loaded while it waits (see {@link ServerCubeWorld#keepAround}). */
+        ArrivalHold holder() { return new ArrivalHold(player.getUUID()); }
 
-    /** At most this many ticks of waiting before the rest of the cubes are loaded on the spot. */
-    private static final int ARRIVAL_PATIENCE = 200;
-    private static final List<Arrival> ARRIVALS = new ArrayList<>();
+        Arrival waiting(ArrivalWait.Wait then) { return new Arrival(cubes, source, player, from, x, z, then, view); }
+    }
 
     /**
-     * Moves each waiting traveller once the workers have the cubes around their landing spot, so
-     * several players travelling at once never generate those cubes on the server thread.
+     * What keeps an arrival's cubes loaded. A type of the engine's own, so no other holder can collide with it:
+     * {@link #arrive} releases the holds of this type that have no arrival queued.
+     */
+    record ArrivalHold(java.util.UUID player) {}
+
+    private static final List<Arrival> ARRIVALS = new ArrayList<>();
+
+    /** Whether a teleport put the player in {@code level} at {@code at}: false when something (a mod) stopped the move. */
+    public static boolean arrivedAt(ServerPlayer player, ServerLevel level, Vec3 at) {
+        return !player.isRemoved() && player.level() == level && player.position().distanceToSqr(at) < 1.0;
+    }
+
+    /**
+     * Moves each waiting traveller as {@link ArrivalWait} allows, onto loaded ground: the server thread never makes
+     * those cubes, so never waits behind a structure start or on a generator's data for them, and the first lookups
+     * where they land answer right. One whose cubes cannot be had in time is given up; one whose player died, left or
+     * went to another dimension is dropped. The cubes about the landing are held loaded while it waits.
      */
     private static void arrive(ServerLevel level, ServerCubeWorld cubes) {
+        // A hold whose arrival was removed from ARRIVALS without releasing it (a caller that bypassed cancelArrival) would keep
+        // its cubes until the world closes: let go of any arrival hold with no arrival queued here.
+        if (cubes.residentHolders() > 0) {
+            java.util.Set<ArrivalHold> live = new java.util.HashSet<>();
+            for (Arrival arrival : ARRIVALS) if (arrival.cubes == cubes) live.add(arrival.holder());
+            cubes.releaseStale(ArrivalHold.class, live::contains);
+        }
         for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
             Arrival arrival = ARRIVALS.get(i);
-            if (arrival.player.isRemoved()) { ARRIVALS.remove(i); continue; }
+            if (arrival.cubes != cubes) continue;
+            String why = Trips.whyCalledOff(arrival.player.isRemoved(), arrival.player.isDeadOrDying(), arrival.from, arrival.player.level().dimension());
+            if (why != null) {
+                ARRIVALS.remove(i);
+                cubes.release(arrival.holder());
+                if (!arrival.player.isRemoved()) arrival.source.sendFailure(Component.literal(why));
+                continue;
+            }
             CubeGenerator generator = cubes.generator();
             int ground = Math.max(generator.surfaceY(arrival.x, arrival.z), generator.waterY(arrival.x, arrival.z));
-            if (!cubes.readyAround(new BlockPos(arrival.x, ground, arrival.z)) && arrival.waited < ARRIVAL_PATIENCE) {
-                ARRIVALS.set(i, new Arrival(arrival.source, arrival.player, arrival.x, arrival.z, arrival.waited + 1, arrival.view));
+            BlockPos at = new BlockPos(arrival.x, ground, arrival.z);
+            // Nobody may be there yet: the cubes in first must not go again while the rest, or the structures, are made.
+            cubes.keepAround(arrival.holder(), at);
+            ArrivalWait.Next next = ArrivalWait.step(arrival.waited, ArrivalWait.around(cubes, at));
+            Vec3 stand = next.step() == ArrivalWait.Step.GO ? standOn(cubes, arrival.x, arrival.z, STAND_REACH, false) : null;
+            if (stand == null) {
+                if (next.step() == ArrivalWait.Step.GIVE_UP || arrival.waited.ticks() >= ArrivalWait.TOTAL) {
+                    ARRIVALS.remove(i);
+                    cubes.release(arrival.holder());
+                    arrival.source.sendFailure(Component.literal("Could not load the terrain there in time. Try again in a minute."));
+                    continue;
+                }
+                ARRIVALS.set(i, arrival.waiting(next.then()));
                 continue;
             }
             ARRIVALS.remove(i);
-            Vec3 stand = standOn(cubes, arrival.x, arrival.z);
-            float yaw = lookOut(cubes, stand, facing(stand, arrival.view, arrival.player.getYRot()));
-            arrival.player.teleportTo(level, stand.x, stand.y, stand.z, yaw, 0.0F);
-            Cubic.arrived(arrival.player);
-            tellPlace(arrival.source, cubes, BlockPos.containing(stand));
+            // The hold goes however landing ends (the player stands there now, which keeps the cubes).
+            cubes.landHeld(arrival.holder(), () -> {
+                float yaw = lookOut(cubes, stand, facing(stand, arrival.view, arrival.player.getYRot()));
+                arrival.player.teleportTo(level, stand.x, stand.y, stand.z, yaw, 0.0F);
+                // A mod that stopped the move leaves the player where they were, not arrived.
+                if (!arrivedAt(arrival.player, level, stand)) return;
+                Cubic.arrived(arrival.player);
+                tellPlace(arrival.source, cubes, BlockPos.containing(stand));
+            });
         }
+    }
+
+    /**
+     * Server thread. Calls off a player's arrival still waiting to land (another way there taken at once, say): it is
+     * dropped and its cubes let go. Stacked-world mods that drop arrivals of their own should call this, not edit the queue.
+     */
+    public static void cancelArrival(ServerPlayer player) {
+        for (int i = ARRIVALS.size() - 1; i >= 0; i--) {
+            Arrival arrival = ARRIVALS.get(i);
+            if (arrival.player != player) continue;
+            ARRIVALS.remove(i);
+            arrival.cubes.release(arrival.holder());
+        }
+    }
+
+    /** Server thread. Whether a player has an arrival waiting to land. */
+    public static boolean arrivalPending(ServerPlayer player) {
+        for (Arrival arrival : ARRIVALS) if (arrival.player == player) return true;
+        return false;
     }
 
     /**
@@ -139,11 +270,17 @@ public final class CubicEvents {
      * joining a server don't all land on one block inside each other: a random dry column within
      * the {@code spawnRadius} game rule (vanilla's 10 when it is 0) that is not much higher or lower than the spot itself.
      */
-    private static int[] scatter(ServerCubeWorld cubes, int[] spot) {
+    public static int[] scatter(ServerCubeWorld cubes, int[] spot) {
         if (!(cubes.level() instanceof ServerLevel level)) return spot;
         // An Earth world sets the rule to 0 so vanilla never searches the stand-in overworld for a
         // spawn; the Earth then scatters over vanilla's default instead.
-        int rule = level.getServer().getSpawnRadius(level), radius = rule > 0 ? rule : DEFAULT_SPAWN_RADIUS;
+        int rule = level.getServer().getSpawnRadius(level);
+        return scatter(cubes, spot, rule > 0 ? rule : DEFAULT_SPAWN_RADIUS);
+    }
+
+    /** A random dry column within {@code radius} blocks of a spot, as {@link #scatter(ServerCubeWorld, int[])}; the spot itself for 0. */
+    private static int[] scatter(ServerCubeWorld cubes, int[] spot, int radius) {
+        if (radius <= 0 || !(cubes.level() instanceof ServerLevel level)) return spot;
         CubeGenerator generator = cubes.generator();
         int ground = generator.surfaceY(spot[0], spot[1]);
         for (int attempt = 0; attempt < 16; attempt++) {
@@ -154,11 +291,11 @@ public final class CubicEvents {
         return spot;
     }
 
-    /** The world's arrival point, with its cubes loaded so the player lands on solid ground. */
-    public static Vec3 arrival(ServerCubeWorld cubes) { return arrival(cubes, null); }
+    /** The world's arrival point, with its cubes loaded so the player lands on solid ground; null where they could not be. */
+    @Nullable public static Vec3 arrival(ServerCubeWorld cubes) { return arrival(cubes, null); }
 
     /** The arrival point, drawn within sight of {@code view} (a landmark column) when the start is too far off to see it. */
-    public static Vec3 arrival(ServerCubeWorld cubes, @Nullable int[] view) {
+    @Nullable public static Vec3 arrival(ServerCubeWorld cubes, @Nullable int[] view) {
         return arrivalAt(cubes, landing(cubes, view));
     }
 
@@ -172,31 +309,59 @@ public final class CubicEvents {
         return landing(cubes.generator(), withinSight(start, view), 4096, true);
     }
 
-    /** The arrival point about a landing spot found before, scattered as {@link #arrival} does. */
-    public static Vec3 arrivalAt(ServerCubeWorld cubes, int[] landing) {
+    /** The arrival point about a landing spot found before, scattered as {@link #arrival} does; null where its cubes could not be loaded. */
+    @Nullable public static Vec3 arrivalAt(ServerCubeWorld cubes, int[] landing) {
         int[] spot = scatter(cubes, landing);
-        return standOn(cubes, spot[0], spot[1]);
+        return standOn(cubes, spot[0], spot[1], STAND_REACH, true);
     }
+
+    /**
+     * The world's arrival point, as {@link #arrival}, or null where it cannot be had now: its cubes failed, or the
+     * landing search or scatter found the generator's data unavailable (a respawn then takes vanilla's, rather than failing).
+     */
+    @Nullable public static Vec3 arrivalIfAvailable(ServerCubeWorld cubes, @Nullable int[] view) {
+        return ArrivalWait.orNone(() -> arrival(cubes, view));
+    }
+
+    /** As {@link #arrivalAt}, or null where the generator's data there is unavailable. */
+    @Nullable public static Vec3 arrivalAtIfAvailable(ServerCubeWorld cubes, int[] landing) {
+        return ArrivalWait.orNone(() -> arrivalAt(cubes, landing));
+    }
+
+    /**
+     * A place to stand at a column already scattered (see {@link #scatter}) and waited for, in loaded
+     * cubes only, never making one here; null while there is nowhere loaded to stand yet.
+     */
+    @Nullable public static Vec3 standAt(ServerCubeWorld cubes, int[] spot) { return standOn(cubes, spot[0], spot[1], STAND_REACH, false); }
+
+    /** How far, in blocks, a landing looks from its column for a better spot to stand. */
+    private static final int STAND_REACH = 15;
 
     /**
      * A place to stand near a column, on the ground or swimming on water, with the cubes there
      * loaded: the nearest spot within a few blocks with room above the ground (grass and a dusting
      * of snow leave room) and not on powder snow, which a player sinks into and freezes in; else on
-     * top of whatever stands there, such as a tree, with a drift underfoot packed firm.
+     * top of whatever stands there, such as a tree, with a drift underfoot packed firm. Never in a
+     * cube not loaded, which looks open and would put the player inside the ground once it loads.
+     * Unless {@code loadAll}, the cubes there are the workers' to make, and null is returned while
+     * nowhere loaded will do; with it, the cubes needed are loaded at once, and null is returned
+     * where one could not be (its generation failed): never a spot whose feet, head or footing is not loaded.
+     * It looks no more than {@code reach} blocks from the column for a better spot.
      */
-    private static Vec3 standOn(ServerCubeWorld cubes, int x, int z) {
+    @Nullable private static Vec3 standOn(ServerCubeWorld cubes, int x, int z, int reach, boolean loadAll) {
         CubeGenerator generator = cubes.generator();
         int ground = Math.max(generator.surfaceY(x, z), generator.waterY(x, z));
-        cubes.loadAround(new BlockPos(x, ground, z));
+        if (loadAll) cubes.loadAround(new BlockPos(x, ground, z));
+        else cubes.readyAround(new BlockPos(x, ground, z)); // asked of the workers, never made here
         // First somewhere dry and roomy, so nobody arrives in a one-block pit facing a wall, then dry
         // with headroom; swimming only where there is no dry ground (a start on a sea stack or islet).
         for (int pass = 0; pass < 4; pass++)
-            for (int radius = 0; radius <= 15; radius++) for (int dz = -radius; dz <= radius; dz++) for (int dx = -radius; dx <= radius; dx++) {
+            for (int radius = 0; radius <= reach; radius++) for (int dz = -radius; dz <= radius; dz++) for (int dx = -radius; dx <= radius; dx++) {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) != radius) continue;
                 boolean roomy = pass % 2 == 0, dry = generator.waterY(x + dx, z + dz) < generator.surfaceY(x + dx, z + dz);
                 if (pass < 2 && !dry) continue;
                 int y = Math.max(generator.surfaceY(x + dx, z + dz), generator.waterY(x + dx, z + dz)) + 1;
-                if (open(cubes, x + dx, y, z + dz) && open(cubes, x + dx, y + 1, z + dz)
+                if (open(cubes, x + dx, y, z + dz) && open(cubes, x + dx, y + 1, z + dz) && cubes.isLoaded(new BlockPos(x + dx, y - 1, z + dz))
                         && !cubes.getBlockState(new BlockPos(x + dx, y - 1, z + dz)).is(net.minecraft.world.level.block.Blocks.POWDER_SNOW)
                         && (!roomy || roomy(cubes, x + dx, y, z + dz))) {
                     if (!roomy) clearLeaves(cubes, x + dx, y, z + dz);
@@ -209,8 +374,17 @@ public final class CubicEvents {
             clearLeaves(cubes, x, y, z);
             return new Vec3(x + 0.5, y, z + 0.5);
         }
-        while (y < ground + 48 && !(open(cubes, x, y, z) && open(cubes, x, y + 1, z))) y++;
+        for (; y < ground + 48; y++) {
+            boolean in = loaded(cubes, x, y - 1, z, loadAll) && loaded(cubes, x, y, z, loadAll) && loaded(cubes, x, y + 1, z, loadAll);
+            if (!in) {
+                // The first open spot may lie in a cube not loaded: wait for it rather than pass it by.
+                if (!loadAll) cubes.readyAround(new BlockPos(x, y, z));
+                return null;
+            }
+            if (open(cubes, x, y, z) && open(cubes, x, y + 1, z)) break;
+        }
         BlockPos under = new BlockPos(x, y - 1, z);
+        if (!(open(cubes, x, y, z) && open(cubes, x, y + 1, z) && cubes.isLoaded(under))) return null;
         if (cubes.getBlockState(under).is(net.minecraft.world.level.block.Blocks.POWDER_SNOW))
             cubes.level().setBlockAndUpdate(under, net.minecraft.world.level.block.Blocks.SNOW_BLOCK.defaultBlockState());
         return new Vec3(x + 0.5, y, z + 0.5);
@@ -246,10 +420,20 @@ public final class CubicEvents {
         return open(cubes, x, y, z) || cubes.getBlockState(new BlockPos(x, y, z)).is(net.minecraft.tags.BlockTags.LEAVES);
     }
 
-    /** Whether a player fits in a block: air, or a dry one they walk through, such as grass or a thin layer of snow. */
+    /**
+     * Whether a player fits in a block: air, or a dry one they walk through, such as grass or a thin layer of snow.
+     * Never one in a cube not loaded, which only looks like air.
+     */
     private static boolean open(ServerCubeWorld cubes, int x, int y, int z) {
         var state = cubes.getBlockState(new BlockPos(x, y, z));
+        if (state == CubeWorld.UNLOADED) return false;
         return state.isAir() || state.canBeReplaced() && state.getFluidState().isEmpty();
+    }
+
+    /** Whether the cube holding a block is loaded; with {@code load}, loading it at once first. */
+    private static boolean loaded(ServerCubeWorld cubes, int x, int y, int z, boolean load) {
+        if (load && !cubes.isLoaded(new BlockPos(x, y, z))) cubes.loadNow(x >> 4, y >> 4, z >> 4);
+        return cubes.isLoaded(new BlockPos(x, y, z));
     }
 
     public static void commands(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -309,6 +493,7 @@ public final class CubicEvents {
             return 0;
         }
         Vec3 spot = arrival(cubes);
+        if (spot == null) { source.sendFailure(Component.literal("Could not make the cubes there; see the log.")); return 0; }
         player.teleportTo(level, spot.x, spot.y, spot.z, player.getYRot(), player.getXRot());
         tellPlace(source, cubes, BlockPos.containing(spot));
         String credits = cubes.generator().credits();
@@ -350,12 +535,26 @@ public final class CubicEvents {
     /**
      * Moves a player to a block column once the workers have its cubes, landing on the ground there
      * facing {@code view} (a block column, or null). Replies go to {@code source}; a newer request for
-     * the same player replaces this one. The {@linkplain Cubic#onArrival arrival listeners} hear of it after the move. Server thread.
+     * the same player replaces this one. The {@linkplain Cubic#onArrival arrival listeners} hear of it after the move.
+     * The cubes about the landing are held loaded while it waits; it lands once they are in and the structures there are
+     * known, and is given up (telling {@code source}) when they can't be had in time (see {@link ArrivalWait}), or when
+     * the player dies or goes to another dimension first. In the home cubic dimension ({@link Cubic#home}). Server thread.
      */
     public static void arriveWhenReady(CommandSourceStack source, ServerPlayer player, int x, int z, @Nullable int[] view) {
-        if (player.isRemoved()) return;
-        ARRIVALS.removeIf(waiting -> waiting.player == player);
-        ARRIVALS.add(new Arrival(source, player, x, z, 0, view));
+        ResourceKey<Level> home = Cubic.home();
+        ServerLevel level = home == null ? null : source.getServer().getLevel(home);
+        if (level != null) arriveWhenReady(source, player, level, x, z, view);
+    }
+
+    /** As above, in a given cubic level; nothing happens if it is not cubic. */
+    public static void arriveWhenReady(CommandSourceStack source, ServerPlayer player, ServerLevel level, int x, int z, @Nullable int[] view) {
+        if (player.isRemoved() || !(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return;
+        ARRIVALS.removeIf(waiting -> {
+            if (waiting.player != player) return false;
+            waiting.cubes.release(waiting.holder());
+            return true;
+        });
+        ARRIVALS.add(new Arrival(cubes, source, player, player.level().dimension(), x, z, ArrivalWait.Wait.NEW, view));
     }
 
     /** Test helper: stand next to the nearest loaded block of a kind, facing it. */

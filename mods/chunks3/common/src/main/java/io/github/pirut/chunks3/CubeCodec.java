@@ -4,6 +4,7 @@ import com.mojang.serialization.Codec;
 import io.netty.buffer.Unpooled;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.Registry;
@@ -31,18 +32,49 @@ public final class CubeCodec {
     public static final String UNPOPULATED = "unpopulated";
     /** Entities a fresh cube starts with (chest minecarts), not yet placed in the level. */
     public static final String ENTITIES = "entities";
+    /** What a fresh cube still owes the world ({@link io.github.pirut.chunks3.gen.CubeExtras}), until it is applied. */
+    public static final String EXTRAS = "extras";
     private static final Codec<PalettedContainer<BlockState>> STATES = PalettedContainer.codecRW(
             Block.BLOCK_STATE_REGISTRY, BlockState.CODEC, PalettedContainer.Strategy.SECTION_STATES, Blocks.AIR.defaultBlockState());
     private final Codec<PalettedContainerRO<Holder<Biome>>> biomes;
     private final Registry<Biome> biomeRegistry;
+    private final UnaryOperator<CompoundTag> savedBlockStates;
 
     public CubeCodec(Registry<Biome> biomeRegistry) {
+        this(biomeRegistry, UnaryOperator.identity());
+    }
+
+    CubeCodec(Registry<Biome> biomeRegistry, UnaryOperator<CompoundTag> savedBlockStates) {
+        this.savedBlockStates = savedBlockStates;
         this.biomeRegistry = biomeRegistry;
         this.biomes = PalettedContainer.codecRO(biomeRegistry.asHolderIdMap(), biomeRegistry.holderByNameCodec(),
                 PalettedContainer.Strategy.SECTION_BIOMES, biomeRegistry.getHolderOrThrow(Biomes.PLAINS));
     }
 
-    public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities) {}
+    /**
+     * One scheduled block or fluid tick captured while generating a structure, at an absolute block position: what a
+     * generator hands the engine as {@link io.github.pirut.chunks3.gen.CubeExtras} ticks.
+     */
+    public record PendingTick<T>(net.minecraft.core.BlockPos pos, T type, int delay, net.minecraft.world.ticks.TickPriority priority) {
+        public PendingTick {
+            pos = pos.immutable();
+            delay = Math.max(0, delay);
+            priority = priority == null ? net.minecraft.world.ticks.TickPriority.NORMAL : priority;
+        }
+
+        public int x() { return pos.getX(); }
+        public int y() { return pos.getY(); }
+        public int z() { return pos.getZ(); }
+
+        /** As the saved tick vanilla's tick lists take. */
+        public net.minecraft.world.ticks.SavedTick<T> saved() { return new net.minecraft.world.ticks.SavedTick<>(type, pos, delay, priority); }
+    }
+
+    public record Decoded(LevelChunkSection section, List<CompoundTag> blockEntities, boolean migrated) {
+        public Decoded(LevelChunkSection section, List<CompoundTag> blockEntities) {
+            this(section, blockEntities, false);
+        }
+    }
 
     /** Main thread: block entities are saved through their owners. */
     public CompoundTag write(Cube cube, HolderLookup.Provider registries) {
@@ -90,13 +122,15 @@ public final class CubeCodec {
      * the cube (someone's build) survives instead of the whole cube being regenerated.
      */
     public Decoded read(CompoundTag tag) {
-        PalettedContainer<BlockState> states = STATES.parse(NbtOps.INSTANCE, tag.get("blocks"))
+        CompoundTag original = tag.getCompound("blocks");
+        CompoundTag blocks = savedBlockStates.apply(original);
+        PalettedContainer<BlockState> states = STATES.parse(NbtOps.INSTANCE, blocks)
                 .promotePartial(error -> missing(tag, error)).getOrThrow();
         PalettedContainerRO<Holder<Biome>> biomeData = biomes.parse(NbtOps.INSTANCE, tag.get("biomes"))
                 .promotePartial(error -> missing(tag, error)).getOrThrow();
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
         section.recalcBlockCounts();
-        return new Decoded(section, tags(tag, "block_entities"));
+        return new Decoded(section, tags(tag, "block_entities"), blocks != original);
     }
 
     private static void missing(CompoundTag tag, String error) {

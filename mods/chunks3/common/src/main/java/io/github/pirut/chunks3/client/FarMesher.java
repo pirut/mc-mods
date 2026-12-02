@@ -16,7 +16,9 @@ import net.minecraft.core.Direction;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.HugeMushroomBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
@@ -39,8 +41,8 @@ final class FarMesher {
      * seam against a coarser or finer level's ground there, which differs by a few voxels at most.
      */
     static final int WALL_DEPTH = 8;
-    /** How far below a column's own top it closes seams against cubes drawn up close, in voxels. */
-    static final int SEAM_DEPTH = 16;
+    /** How far below a column's ground it closes seams against cubes drawn up close, in voxels: deep enough for cave openings. */
+    static final int SEAM_DEPTH = 64;
     /** Face groups: the column's own faces by direction (down, up, north, south, west, east), then its walls north, south, west, east. */
     static final int GROUPS = 10, FIRST_WALL = 6;
     /**
@@ -56,14 +58,32 @@ final class FarMesher {
     private FarMesher() {}
 
     /** A same-level column next to this one: north, south, west, east. */
-    record Side(@Nullable LevelChunkSection[] sections, int bottom, char[] drops, @Nullable FarSurfacePacket packet) {
-        Side(@Nullable LevelChunkSection[] sections, int bottom, char[] drops) { this(sections, bottom, drops, null); }
+    record Side(@Nullable LevelChunkSection[] sections, int bottom, char[] drops, @Nullable FarSurfacePacket packet,
+                @Nullable LongOpenHashSet drawn) {
+        Side(@Nullable LevelChunkSection[] sections, int bottom, char[] drops) { this(sections, bottom, drops, null, null); }
+        Side(@Nullable LevelChunkSection[] sections, int bottom, char[] drops, @Nullable FarSurfacePacket packet) {
+            this(sections, bottom, drops, packet, null);
+        }
+        int height() { return packet == null ? (sections == null ? 0 : sections.length * 16) : packet.height(); }
     }
 
     /** Everything a worker needs; sections are never changed after they arrive, so sharing them is safe. */
     record Job(long key, int version, int level, int slot, int x0, int z0, int bottom, LevelChunkSection[] sections, char[] drops,
                @Nullable Side[] sides, @Nullable Side[] diagonals, @Nullable LongOpenHashSet drawn, boolean textured, FarLooks looks,
-               FarFaces faces, @Nullable Object2IntMap<BlockState> shaderIds, float[] shade, float[] white, @Nullable FarSurfacePacket packet) {
+               FarFaces faces, @Nullable Object2IntMap<BlockState> shaderIds, float[] shade, float[] white, @Nullable FarSurfacePacket packet,
+               int smoothFrom, boolean cutsWater) {
+        Job(long key, int version, int level, int slot, int x0, int z0, int bottom, LevelChunkSection[] sections, char[] drops,
+            @Nullable Side[] sides, @Nullable Side[] diagonals, @Nullable LongOpenHashSet drawn, boolean textured, FarLooks looks,
+            FarFaces faces, @Nullable Object2IntMap<BlockState> shaderIds, float[] shade, float[] white, @Nullable FarSurfacePacket packet,
+            int smoothFrom) {
+            this(key,version,level,slot,x0,z0,bottom,sections,drops,sides,diagonals,drawn,textured,looks,faces,shaderIds,shade,white,packet,smoothFrom,
+                    EarthView.cutsWater(false));
+        }
+        Job(long key, int version, int level, int slot, int x0, int z0, int bottom, LevelChunkSection[] sections, char[] drops,
+            @Nullable Side[] sides, @Nullable Side[] diagonals, @Nullable LongOpenHashSet drawn, boolean textured, FarLooks looks,
+            FarFaces faces, @Nullable Object2IntMap<BlockState> shaderIds, float[] shade, float[] white, @Nullable FarSurfacePacket packet) {
+            this(key,version,level,slot,x0,z0,bottom,sections,drops,sides,diagonals,drawn,textured,looks,faces,shaderIds,shade,white,packet,SMOOTH_FROM);
+        }
         Job(long key, int version, int level, int slot, int x0, int z0, int bottom, LevelChunkSection[] sections, char[] drops,
             @Nullable Side[] sides, @Nullable Side[] diagonals, @Nullable LongOpenHashSet drawn, boolean textured, FarLooks looks,
             FarFaces faces, @Nullable Object2IntMap<BlockState> shaderIds, float[] shade, float[] white) {
@@ -74,7 +94,7 @@ final class FarMesher {
             Side[] plainSides=denseSides(sides),plainDiagonals=denseSides(diagonals);
             if(packet==null&&plainSides==sides&&plainDiagonals==diagonals)return this;
             return new Job(key,version,level,slot,x0,z0,bottom,packet==null?sections:packet.materializeForMeshing().toArray(LevelChunkSection[]::new),drops,
-                    plainSides,plainDiagonals,drawn,textured,looks,faces,shaderIds,shade,white);
+                    plainSides,plainDiagonals,drawn,textured,looks,faces,shaderIds,shade,white,null,smoothFrom,cutsWater);
         }
     }
     @Nullable private static Side[] denseSides(@Nullable Side[] sides) {
@@ -82,7 +102,7 @@ final class FarMesher {
         Side[] dense=sides;
         for(int i=0;i<dense.length;i++) if(dense[i]!=null && dense[i].packet!=null) {
             if(dense==sides)dense=sides.clone();
-            Side side=dense[i];dense[i]=new Side(side.packet.materializeForMeshing().toArray(LevelChunkSection[]::new),side.bottom,side.drops);
+            Side side=dense[i];dense[i]=new Side(side.packet.materializeForMeshing().toArray(LevelChunkSection[]::new),side.bottom,side.drops,null,side.drawn);
         }
         return dense;
     }
@@ -101,7 +121,8 @@ final class FarMesher {
      * faces per group in order, the points of its smooth ground (see {@link FarSmoothGround}) or null, and
      * its water, drawn see-through after everything opaque.
      */
-    record Built(long key, int version, int[] quads, int[] counts, @Nullable int[] grid, @Nullable Part water, @Nullable Part[] waterWalls) {
+    record Built(long key, int version, int[] quads, int[] counts, @Nullable int[] grid, @Nullable Part water, @Nullable Part[] waterWalls,
+                 float waterMinY, float waterMaxY) {
         void free() {
             if (water != null) water.free();
             for (Part wall : waterWalls) if (wall != null) wall.free();
@@ -126,16 +147,21 @@ final class FarMesher {
             try {
                 var packet=FarSurfacePacket.fromDense(job.level,job.bottom,job.sections,job.drops);
                 if(packet!=null)job=new Job(job.key,job.version,job.level,job.slot,job.x0,job.z0,job.bottom,job.sections,job.drops,
-                        job.sides,job.diagonals,job.drawn,job.textured,job.looks,job.faces,job.shaderIds,job.shade,job.white,packet);
+                        job.sides,job.diagonals,job.drawn,job.textured,job.looks,job.faces,job.shaderIds,job.shade,job.white,packet,job.smoothFrom,job.cutsWater);
             }catch(RuntimeException failure){PerfFailures.record(PerfFailures.Stage.RUN_CONVERSION,failure);}
             if(job.packet==null)RUN_FALLBACK.increment();else RUN_USED.increment();
         }
         return buildPrepared(job);
     }
-    static Built build(Job job) { return AUTO_RUNS&&job.packet==null?buildRunPrototype(job):buildPrepared(job); }
+    static Built build(Job job) {
+        // With the run mesher switched off for a comparison, columns that came as runs are filled back into sections.
+        if (!AUTO_RUNS) return buildPrepared(job.dense());
+        return job.packet==null?buildRunPrototype(job):buildPrepared(job);
+    }
     private static Built buildPrepared(Job job) {
         // Bounded direct consumer: coverage masks, smooth terrain and edit overlays retain the dense oracle.
-        if (job.packet != null && (smooth(job) || job.drawn != null && !job.drawn.isEmpty() || job.packet.editCount() != 0)) job=job.dense();
+        // Smooth ground reads its neighbours' sections too, so it is filled in even when only they came as runs.
+        if (smooth(job) || job.packet != null && (job.drawn != null && !job.drawn.isEmpty() || job.packet.editCount() != 0)) job=job.dense();
         return new FarColumnMesh(job).build();
     }
 
@@ -143,23 +169,47 @@ final class FarMesher {
     static final boolean CACHE_COVERAGE = Boolean.parseBoolean(System.getProperty("chunks3.far.cacheCoverage", "true"));
 
     /**
-     * Whether far ground is drawn smooth: off by default, so far terrain stays blocks all the way out
-     * as Minecraft looks; on with {@code -Dchunks3.far.smooth=true}.
-     * Every level is smooth, the textured ones too, or only from a later level with
-     * {@code -Dchunks3.far.smoothFrom}.
+     * The first level whose ground is drawn smooth in the world being played, or MAX_VALUE for none: the level
+     * past {@link Far#EDIT_LEVELS}, or a later one with {@code -Dchunks3.far.smoothFrom}, so the levels that
+     * show a player's edits always keep their blocks. Set as each world's far terrain starts (see {@link #smoothFor}).
      */
-    static final boolean SMOOTH = Boolean.getBoolean("chunks3.far.smooth");
-    static final int SMOOTH_FROM = Integer.getInteger("chunks3.far.smoothFrom", 1);
+    static volatile int SMOOTH_FROM = Integer.MAX_VALUE;
+
+    /**
+     * Smooth ground for a world: {@code -Dchunks3.far.smooth} (the Smooth far ground setting) {@code true} smooths
+     * every cubic dimension's far ground, {@code false} none, and when it is not set (the default) a Cubic world's
+     * alone. Its vanilla hills read as stairs of voxels from 32 blocks out, where a voxel spans more than their
+     * slope; a dimension another mod registers keeps the blocks it has always had unless the setting says so.
+     */
+    static int smoothFor(boolean cubicWorld) {
+        String smooth = System.getProperty("chunks3.far.smooth");
+        boolean on = smooth == null ? cubicWorld : Boolean.parseBoolean(smooth);
+        return on ? Math.clamp(Integer.getInteger("chunks3.far.smoothFrom", Far.EDIT_LEVELS + 1), Far.EDIT_LEVELS + 1, Far.MAX_LEVEL) : Integer.MAX_VALUE;
+    }
     /** Grid points along each side of a column's smooth ground: its two edges and the middles of its 16 voxel columns. */
     static final int POINTS = 18;
     /** The levels whose water is textured; further out it is flat-coloured and merged. */
     static final int TEXTURED_WATER_LEVELS = 2;
+    /** The least alpha of the flat-coloured water further out. */
+    static final int COARSE_WATER_ALPHA = 250;
     /** Face kinds past the six block directions: a piece of smooth ground, and a wall hanging from its edge. */
     static final int SMOOTH_TOP = 6, SMOOTH_WALL = 7;
 
-    /** True when a column's ground is drawn as a smooth surface: any level with nothing of its own drawn up close. */
+    /** True when a column's ground is drawn as a smooth surface: a level from its job's first smooth one, with nothing of its ground drawn up close. */
     static boolean smooth(Job job) {
-        return SMOOTH && job.level >= SMOOTH_FROM && (job.drawn == null || job.drawn.isEmpty());
+        return smooth(job.level, job.smoothFrom, job.bottom, job.height(), job.drawn);
+    }
+
+    static boolean smooth(int level, int smoothFrom, int bottom, int rows, @Nullable LongOpenHashSet drawn) {
+        if (level <= Far.EDIT_LEVELS || level < smoothFrom) return false;
+        if (drawn == null || drawn.isEmpty()) return true;
+        int voxel = Far.voxel(level), baseY = bottom * 16 * voxel, top = baseY + rows * voxel;
+        for (long key : drawn) {
+            int y = CubeKey.y(key) << 4;
+            if (y + 16 > baseY && y < top) return false;
+        }
+        // Cubes drawn far above or below the column's own height cut no blocky square into its ground.
+        return true;
     }
 
     /** A visible part of a voxel's side, from and to in 1/256 blocks above the column's base. */
@@ -219,7 +269,7 @@ final class FarMesher {
     static int groundRow(Job job,int x,int z) {
         return job.packet==null ? groundRow(job.sections,x,z) : job.packet.top(z*16+x,state->!state.isAir() && !seeThrough(state) && !foliage(state));
     }
-    private static int groundRow(Side side,int x,int z) {
+    static int groundRow(Side side,int x,int z) {
         return side.packet==null ? groundRow(side.sections,x,z) : side.packet.top(z*16+x,state->!state.isAir() && !seeThrough(state) && !foliage(state));
     }
 
@@ -301,18 +351,15 @@ final class FarMesher {
         return surface;
     }
 
-    /**
-     * The ground's slope at each voxel column, from the ground heights either side of it, so a
-     * stepped hillside is lit, with or without a shader pack, as the slope it stands for instead
-     * of as stripes of lit tops and dark risers. Columns next door give the heights past the
-     * edges, where they are known.
-     */
-    static int[] normals(Job job, int voxel) {
+    /** Ground top heights in 1/{@link #UNIT} blocks above this column's base, on an 18 x 18 grid including cardinal neighbours. */
+    record GroundHeights(int[] height, boolean[] known) {}
+
+    static GroundHeights groundHeights(Job job, int voxel, int[] groundRows) {
         int[] ground = new int[18 * 18];
         boolean[] known = new boolean[18 * 18];
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
             int cell = z * 16 + x;
-            ground[(z + 1) * 18 + x + 1] = (groundRow(job, x, z) + 1) * voxel - job.drops[cell];
+            ground[(z + 1) * 18 + x + 1] = (groundRows[cell] + 1) * voxel - job.drops[cell];
             known[(z + 1) * 18 + x + 1] = true;
         }
         for (int side = 0; side < 4 && job.sides != null; side++) {
@@ -326,13 +373,24 @@ final class FarMesher {
                 known[gz * 18 + gx] = true;
             }
         }
+        return new GroundHeights(ground, known);
+    }
+
+    /**
+     * The ground's slope at each voxel column, from the ground heights either side of it, so a
+     * stepped hillside is lit, with or without a shader pack, as the slope it stands for instead
+     * of as stripes of lit tops and dark risers. Columns next door give the heights past the
+     * edges, where they are known.
+     */
+    static int[] normals(GroundHeights heights, int voxel) {
         int[] normals = new int[256];
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
             int at = (z + 1) * 18 + x + 1;
-            normals[z * 16 + x] = normalCode(slope(ground, known, at, 1, voxel), slope(ground, known, at, 18, voxel));
+            normals[z * 16 + x] = normalCode(slope(heights.height, heights.known, at, 1, voxel), slope(heights.height, heights.known, at, 18, voxel));
         }
         return normals;
     }
+
 
     /** Rise over run across a voxel column along one axis, from whichever neighbours are known. */
     private static float slope(int[] ground, boolean[] known, int at, int step, int voxel) {
@@ -353,8 +411,15 @@ final class FarMesher {
         return nx | nz << 6;
     }
 
-    /** The finest level whose ground cover is evened out (see {@link #evenCover}); finer ones sit by the real blocks and keep theirs. */
-    static final int COVER_FROM = Integer.getInteger("chunks3.far.coverFrom", 2);
+    /**
+     * The finest level whose ground cover is evened out (see {@link #evenCover}). Level 1, with
+     * its 2-block voxels, is included: it is the finest far level, and through a zoom it fills the
+     * screen out to tens of kilometres, where left as it came its cover read as a mosaic of flat
+     * squares. It does meet the real blocks at the edge of the render distance; 2 leaves it as it
+     * was, sitting by them with the cover of its own blocks. On level 1 only natural ground is
+     * evened, so what players built stays as built there; levels 2 and up even every block.
+     */
+    static final int COVER_FROM = Integer.getInteger("chunks3.far.coverFrom", 1);
 
     /**
      * Evens out what the ground shows from voxel to voxel. A far voxel takes the block found at
@@ -365,14 +430,20 @@ final class FarMesher {
      * afar. Its shape and height stay as they are. Ground under a tree top shows nothing and has
      * no say: from 16-block voxels a forest's leaves lie on the stone voxel under them, and that
      * hidden stone outvoted the grass of every clearing, which stood as pale stone squares in
-     * the forest while the coarse levels stood in after arriving.
+     * the forest while the coarse levels stood in after arriving. On level 1 only natural ground
+     * takes part (see {@link #natural}): what a player built, a path or a marker of wool a voxel
+     * wide, keeps its own block there and does not lend it to its neighbours, so does any other
+     * block the generator lays that is not natural ground. From level 2 up every ground block
+     * takes part, built or not, as it always has.
      */
     @Nullable static BlockState[] evenCover(Job job, int[] groundRows) {
         BlockState[] cover = new BlockState[256];
         boolean any = false;
         for (int cell = 0; cell < 256; cell++) {
             if (groundRows[cell] < 0 || foliage(at(job, cell & 15, groundRows[cell] + 1, cell >> 4))) continue;
-            cover[cell] = at(job, cell & 15, groundRows[cell], cell >> 4);
+            BlockState state = at(job, cell & 15, groundRows[cell], cell >> 4);
+            if (job.level() == Far.MIN_LEVEL && !natural(state)) continue;
+            cover[cell] = state;
             any = true;
         }
         if (!any) return null;
@@ -404,6 +475,25 @@ final class FarMesher {
             cover = next;
         }
         return cover;
+    }
+
+    /** Ground blocks the generator lays that no vanilla ground tag holds. */
+    private static final List<Block> EXTRA_GROUND = List.of(Blocks.GRAVEL, Blocks.CLAY, Blocks.SANDSTONE, Blocks.RED_SANDSTONE,
+            Blocks.CALCITE, Blocks.SMOOTH_BASALT, Blocks.BLACKSTONE, Blocks.PACKED_MUD);
+
+    /**
+     * Whether a ground block is one the generator lays as ground cover, the only kind {@link #evenCover}
+     * works on at level 1; from level 2 up it works on every block. A far voxel holds only a block, not whether a player put it there, so what was built is
+     * told from natural ground by its material: soils, sands, snow, ice, base rocks and terracottas by
+     * tag, the few other ground blocks the generator lays (above), and the mushroom blocks it stands as
+     * a huge mushroom's cap. A natural block that is missing from these is simply left as it is on level 1. A
+     * pattern a player makes from natural blocks, such as a gravel path on grass, is evened like the
+     * ground it lies on.
+     */
+    static boolean natural(BlockState state) {
+        return state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.SNOW) || state.is(BlockTags.ICE)
+                || state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.TERRACOTTA)
+                || EXTRA_GROUND.contains(state.getBlock()) || state.getBlock() instanceof HugeMushroomBlock;
     }
 
     /** The highest voxel row of ground in a voxel column: solid, not water and not foliage. */
@@ -468,20 +558,75 @@ final class FarMesher {
     }
 
     /**
+     * The drop of a voxel column here or on the facing edge of a cardinal neighbour column;
+     * missing neighbours, corners and out-of-footprint queries fall back to this column's clamped edge.
+     */
+    static int drop(char[] drops, @Nullable Side[] sides, int x, int z) {
+        if (x >= 0 && x <= 15 && z >= 0 && z <= 15) return drops[z * 16 + x];
+        if (sides != null) {
+            int wall = -1;
+            if (z >= 0 && z <= 15) {
+                if (x == -1) wall = 2;
+                else if (x == 16) wall = 3;
+            } else if (x >= 0 && x <= 15) {
+                if (z == -1) wall = 0;
+                else if (z == 16) wall = 1;
+            }
+            if (wall >= 0) {
+                Side side = sides[wall];
+                if (side != null && side.drops != null) return side.drops[(z & 15) * 16 + (x & 15)];
+            }
+        }
+        return drops[Mth.clamp(z, 0, 15) * 16 + Mth.clamp(x, 0, 15)];
+    }
+
+    /**
      * True when the cubes under a voxel are all drawn by the cube renderer. A voxel is drawn lowered by its column's
      * drop, so it can reach into the cube below its own row: with only the air cube above the ground compiled, a far
      * water voxel lowered into a cube still loading would otherwise vanish and leave a hole down to the sky.
      */
     static boolean drawn(Job job, int x, int vy, int z) {
-        LongOpenHashSet drawn = job.drawn;
-        if (drawn == null) return false;
-        int v = 1 << job.level;
-        int drop = job.drops[Mth.clamp(z, 0, 15) * 16 + Mth.clamp(x, 0, 15)];
-        int bx = job.x0 + x * v, by = job.bottom * (Far.SIZE << job.level) + vy * v, bz = job.z0 + z * v;
+        return drawn(job.drawn, job.level, job.x0, job.z0, job.bottom, x, vy, z, drop(job.drops, job.sides, x, z));
+    }
+
+    static boolean drawn(@Nullable LongOpenHashSet drawn, int level, int x0, int z0, int bottom, int x, int vy, int z, int drop) {
+        if (drawn == null || drawn.isEmpty()) return false;
+        int v = 1 << level;
+        int bx = x0 + x * v, by = bottom * (Far.SIZE << level) + vy * v, bz = z0 + z * v;
         int low = by - Mth.positiveCeilDiv(drop, Far.DROP_UNIT), high = by + v - 1 - drop / Far.DROP_UNIT, cubes = Math.max(1, v >> 4);
         for (int cy = low >> 4; cy <= high >> 4; cy++) for (int cz = bz >> 4; cz < (bz >> 4) + cubes; cz++)
             for (int cx = bx >> 4; cx < (bx >> 4) + cubes; cx++) if (!drawn.contains(CubeKey.pack(cx, cy, cz))) return false;
         return true;
+    }
+
+    /** True when every near cube covered by voxel column {@code (x, z)} at cube row {@code cy} is drawn. */
+    static boolean cubeDrawn(Job job, int x, int cy, int z) {
+        return cubeDrawn(job.drawn, job.level, job.x0, job.z0, x, cy, z);
+    }
+
+    static boolean cubeDrawn(@Nullable LongOpenHashSet drawn, int level, int x0, int z0, int x, int cy, int z) {
+        if (drawn == null || drawn.isEmpty()) return false;
+        int v = 1 << level, cubes = Math.max(1, v >> 4);
+        int bx = x0 + x * v, bz = z0 + z * v;
+        for (int cz = bz >> 4; cz < (bz >> 4) + cubes; cz++)
+            for (int cx = bx >> 4; cx < (bx >> 4) + cubes; cx++)
+                if (!drawn.contains(CubeKey.pack(cx, cy, cz))) return false;
+        return true;
+    }
+
+    /** True when any near cube overlapped by voxel column {@code (x, z)} at cube row {@code cy} is drawn. */
+    static boolean anyCubeDrawn(Job job, int x, int cy, int z) {
+        return anyCubeDrawn(job.drawn, job.level, job.x0, job.z0, x, cy, z);
+    }
+
+    static boolean anyCubeDrawn(@Nullable LongOpenHashSet drawn, int level, int x0, int z0, int x, int cy, int z) {
+        if (drawn == null || drawn.isEmpty()) return false;
+        int v = 1 << level, cubes = Math.max(1, v >> 4);
+        int bx = x0 + x * v, bz = z0 + z * v;
+        for (int cz = bz >> 4; cz < (bz >> 4) + cubes; cz++)
+            for (int cx = bx >> 4; cx < (bx >> 4) + cubes; cx++)
+                if (drawn.contains(CubeKey.pack(cx, cy, cz))) return true;
+        return false;
     }
 
     /** Corners in order top-left, bottom-left, bottom-right, top-right as seen from outside. */

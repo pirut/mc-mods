@@ -1,8 +1,10 @@
 package io.github.pirut.chunks3.gen;
 
+import io.github.pirut.chunks3.gen.ModdedBiomes;
 import io.github.pirut.chunks3.far.Far;
 import java.util.ArrayList;
 import java.util.List;
+import io.github.pirut.chunks3.util.MemoryPressure;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.Holder;
@@ -18,6 +20,7 @@ import net.minecraft.tags.BiomeTags;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.HugeMushroomBlock;
@@ -58,12 +61,16 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      * is spruce for a roll under {@code spruce} tenths, then birch for the next {@code birch}
      * tenths, else {@code broadleaf}. Plants: a roll in thousandths under {@code grass} gives grass
      * (or a fern when {@code ferns}), else under {@code flowers} a flower; on sand they are dead
-     * bushes and cacti.
+     * bushes and cacti. {@code scrub} marks bare dirt that was coarse dirt in a world made without it, so
+     * dry-scrub plants still grow there as they would have on coarse dirt.
      */
     public record Surface(Holder<Biome> biome, BlockState top, BlockState under, int trees, int spruce, int birch,
-                          int grass, int flowers, boolean ferns, Tree broadleaf) {
+                          int grass, int flowers, boolean ferns, Tree broadleaf, boolean scrub) {
         public Surface(Holder<Biome> biome, BlockState top, BlockState under, int trees, int spruce, int birch, int grass, int flowers, boolean ferns) {
-            this(biome, top, under, trees, spruce, birch, grass, flowers, ferns, Tree.OAK);
+            this(biome, top, under, trees, spruce, birch, grass, flowers, ferns, Tree.OAK, false);
+        }
+        public Surface(Holder<Biome> biome, BlockState top, BlockState under, int trees, int spruce, int birch, int grass, int flowers, boolean ferns, Tree broadleaf) {
+            this(biome, top, under, trees, spruce, birch, grass, flowers, ferns, broadleaf, false);
         }
         public Tree tree(int roll) { return roll < spruce ? Tree.SPRUCE : roll < spruce + birch ? Tree.BIRCH : broadleaf; }
     }
@@ -78,6 +85,9 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     private final ConcurrentHashMap<Long, LevelChunkSection> bases = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, Column> columns = new ConcurrentHashMap<>();
     private final Vegetation vegetation = new Vegetation(this);
+    @Nullable private volatile TerrainSlabs terrainSlabs;
+    /** Whether coarse dirt may generate; worlds keep it unless they pinned it off. */
+    private volatile boolean coarseDirt = true;
 
     /** Cave noise is drawn from {@code random} after whatever the subclass drew from it. */
     protected SurfaceGenerator(long seed, Registry<Biome> biomes, RandomSource random) {
@@ -85,8 +95,31 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         this.biomeIds = biomes.asHolderIdMap();
         this.biomeRegistry = biomes;
         below = new Underground(this, seed, biomes, random);
+        // Chunks3 keeps the caves its worlds were made with unless a generator asks for vanilla's (see #vanillaCaves).
+        if (!vanillaCaves()) below.vanillaCaves(false);
     }
     Underground underground() { return below; }
+
+    /**
+     * Whether this generator carves vanilla's own caves ({@link VanillaCaves}, Earth Platform's from build 70) rather
+     * than the older caves Chunks3 0.1.0-alpha.1 made. Off by default, so the cubes of worlds made before stay the
+     * same as new ones are made beside them. Called from the constructor: it may not read the subclass's fields.
+     */
+    protected boolean vanillaCaves() { return false; }
+
+    /** Pinned in a new Earth world's settings when it is made with vanilla's caves. */
+    public static final String VANILLA_CAVES = "vanilla-1.21";
+
+    /** Keeps the caves worlds made before vanilla's caves were made with; call before any cube is made. */
+    public final void legacyCaves() { below.vanillaCaves(false); }
+    /** Adds optional half-block steps to a world that pinned them before its first cube. */
+    public final void enableTerrainSlabs() { terrainSlabs = TerrainSlabs.load(); }
+    /** Leaves coarse dirt out of a world that pinned it off before its first cube: natural soil, grass and podzol take its place. */
+    public final void disableCoarseDirt() { coarseDirt = false; onCoarseDirtOff(); }
+    /** Whether this world generates coarse dirt (it does unless pinned off). */
+    public final boolean coarseDirt() { return coarseDirt; }
+    /** Lets a subclass reach its own parts when coarse dirt is turned off. */
+    protected void onCoarseDirtOff() {}
     protected static Holder<Biome> holder(Registry<Biome> registry, ResourceKey<Biome> key) { return registry.getHolderOrThrow(key); }
 
     /** Fractal noise: {@code octaves} layers of {@code noise}, each half as strong and 2.03x as fine, averaged by weight. */
@@ -116,11 +149,81 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /** Whether a cube column whose highest ground is {@code maxGround} is mountainous enough for emeralds. */
     protected abstract boolean emeralds(int maxGround);
 
+    /** {@link #datum} of a world whose rock layers hang from the smoothed lowest ground around each column. */
+    public static final int SMOOTHED = Integer.MIN_VALUE;
+
+    /**
+     * The height the rock layers, ores and fixed-depth structures hang from, as vanilla's Y 64:
+     * {@link #SMOOTHED} (the default) follows the lowest ground around each column, so valleys and
+     * seabeds anywhere get vanilla's layers under them; a fixed height lays them out at vanilla's
+     * own heights everywhere.
+     */
+    protected int datum() { return SMOOTHED; }
+
+    /** The lowest Y of the bedrock floor, a few rough blocks thick; everything below it is bedrock too. */
+    protected int bedrockY() { return io.github.pirut.chunks3.CubeWorld.MIN_Y; }
+
+    /**
+     * What fills a cave at a height over a column's {@linkplain #datum floor}: air, or lava where vanilla's
+     * deep caves hold it; null keeps the rock, so no cave opens there.
+     */
+    @Nullable protected BlockState cavity(int y, int floor) { return Underground.cavity(y, floor, seaLevel()); }
+
     /** Whether giant sequoia groves may be near a column; their trees stand far taller than any other. */
     protected boolean giants(int x, int z) { return false; }
 
+    /**
+     * Whether giant sequoia groves should be rasterised at a far terrain voxel of width {@code voxel}.
+     * Defaults to {@link #giants(int, int)}.
+     */
+    protected boolean farGiants(int x, int z, int voxel) { return giants(x, z); }
+
+    /**
+     * How tall the real trees round a column stand, in metres, where the generator knows; -1 where it does not,
+     * and trees grow to the heights vanilla gives them.
+     */
+    protected int canopy(int x, int z) { return -1; }
+
+    /**
+     * Canopy height in metres for a far terrain voxel of width {@code voxel}, or -1 when unknown or skipped
+     * at coarse distances. Defaults to {@link #canopy(int, int)}.
+     */
+    protected int farCanopy(int x, int z, int voxel) { return canopy(x, z); }
+
+    /**
+     * Which form a giant tree rooted at a column takes: {@link Giants#SEQUOIA}, {@link Giants#REDWOOD} or
+     * {@link Giants#FIR}; or -1 for the one sequoia worlds made before build 70 have.
+     */
+    protected int giantForm(int x, int z) { return -1; }
+
+    /** Optional {@code {bark, furrow, leaves}} override for giant conifers (0 sequoia, 1 redwood, 2 fir), or null for vanilla blocks. */
+    @Nullable protected BlockState[] giantBlocks(int form) { return null; }
+
+    /** Whether trees' bare log ends at the top of their crowns are covered with leaves; worlds made before build 70 keep vanilla's. */
+    protected boolean cappedCrowns() { return false; }
+
+    /** Whether palms that other mods add to a biome may grow at a column; true unless the generator knows it is too cold. */
+    protected boolean palmsGrow(int x, int z, int y) { return true; }
+
+    /** Whether custom regional tree shapes are grown where the world chooses them, rather than vanilla shapes alone. */
+    protected boolean customTrees() { return false; }
+
+    /**
+     * A custom regional tree species to grow at (x, z) for a column whose cover chose {@code kind},
+     * or null to grow vanilla's tree for that family. Called only when {@link #customTrees()} is true.
+     */
+    @Nullable protected RegionalTrees.Species regionalTree(int x, int z, int y, Surface surface, Tree kind, long roll) { return null; }
+
+    /** Whether cacti may grow naturally at a column. */
+    protected boolean cacti(int x, int z) { return true; }
+
     /** Whether the water over a column is iced over: by default wherever its biome freezes. */
     protected boolean iced(Surface surface, int x, int z) { return surface.biome().value().getBaseTemperature() < 0.15f; }
+    /** Whether submerged plants grow in open water; frozen oceans stay bare even between ice floes. */
+    protected boolean underwaterPlants(Surface surface, int x, int z) {
+        return !surface.biome().is(Biomes.FROZEN_OCEAN) && !surface.biome().is(Biomes.DEEP_FROZEN_OCEAN);
+    }
+
     /** The rock layers a column shows in its cliff faces, or null for plain stone. */
     protected Strata.Layers layers(int x, int z) { return null; }
 
@@ -139,7 +242,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      * otherwise stood as grey stone walls under a few blocks of red.
      */
     private static boolean bedrock(BlockState under) {
-        return under.is(Blocks.SANDSTONE) || under.is(Blocks.RED_SANDSTONE) || under.is(BlockTags.TERRACOTTA);
+        return ModdedBiomes.isSandstone(under) || under.is(BlockTags.TERRACOTTA);
     }
 
     // Columns ------------------------------------------------------------------------------------
@@ -174,14 +277,34 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             surface[dz * 16 + dx] = surface(x0 + dx, z0 + dz, y, w[i], slope);
             layers[dz * 16 + dx] = layers(x0 + dx, z0 + dz);
         }
+        // Water falling over a chunk boundary reads the four cardinal 1-block border strips in falls()
+        // (excluding the four diagonal corners, which falls() never inspects).
+        for (int d = 1; d <= 16; d++) {
+            maxWater = Math.max(maxWater, Math.max(Math.max(w[d], w[17 * 18 + d]), Math.max(w[d * 18], w[d * 18 + 17])));
+        }
         Column made = new Column(h, w, surface, layers, min, max, maxWater);
-        if (columns.size() > 8192) columns.clear();
+        if (columns.size() > MemoryPressure.scaled(8192)) columns.clear();
         columns.putIfAbsent(key, made);
         return made;
     }
 
     /** The cube column's own lowest ground, from the column its cubes are made from. */
     @Override public final int lowestGround(int cubeX, int cubeZ) { return column(cubeX, cubeZ).min; }
+
+    @Override public final int lowestSurface(int cubeX, int cubeZ) {
+        Column column = column(cubeX, cubeZ);
+        int low = Integer.MAX_VALUE;
+        for (int z = 1; z <= 16; z++) for (int x = 1; x <= 16; x++) {
+            int i = z * 18 + x;
+            low = Math.min(low, Math.max(column.height[i], column.water[i]));
+        }
+        return low;
+    }
+
+    @Override public final int highestSurface(int cubeX, int cubeZ) {
+        Column column = column(cubeX, cubeZ);
+        return Math.max(column.max, column.maxWater);
+    }
 
     @Override public final int surfaceY(int x, int z) {
         Column cached = columns.get(columnKey(x >> 4, z >> 4));
@@ -191,6 +314,38 @@ public abstract class SurfaceGenerator implements CubeGenerator {
 
     /** Ground and water of columns asked about before their cube column is made, packed as ground << 32 | water. */
     private final ConcurrentHashMap<Long, java.util.concurrent.atomic.AtomicLongArray> grounds = new ConcurrentHashMap<>();
+    /** Exact maximum ground height per chunk, used as a cheap neighbour bound for sky cubes. */
+    private final ConcurrentHashMap<Long, Integer> maxGrounds = new ConcurrentHashMap<>();
+
+    /** Exact maximum ground height in chunk (cx, cz), scanning all 256 columns without generating surface cover. */
+    final int maxGround(int cx, int cz) {
+        long key = columnKey(cx, cz);
+        Integer known = maxGrounds.get(key);
+        if (known != null) return known;
+        if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
+        return maxGrounds.computeIfAbsent(key, k -> {
+            int x0 = cx << 4, z0 = cz << 4, max = Integer.MIN_VALUE;
+            int[] sample = new int[2];
+            for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
+                ground(x0 + dx, z0 + dz, sample);
+                max = Math.max(max, sample[0]);
+            }
+            return max;
+        });
+    }
+
+    /** Drops column caches that are over the short cap. Called when memory runs short, from the watcher thread. */
+    private void shedCaches() {
+        if (!MemoryPressure.high()) return;
+        if (columns.size() > MemoryPressure.scaled(8192)) columns.clear();
+        if (grounds.size() > MemoryPressure.scaled(8192)) grounds.clear();
+        if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
+        if (bases.size() > MemoryPressure.scaled(4096)) bases.clear();
+        vegetation.shedCaches();
+    }
+    /** Keeps {@link #shedCaches} registered for as long as this generator is alive. */
+    @SuppressWarnings("unused")
+    private final MemoryPressure.Hook pressure = MemoryPressure.keep(this::shedCaches);
     private static final long UNKNOWN = Long.MIN_VALUE;
 
     /**
@@ -203,7 +358,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         if (known == null) {
             java.util.concurrent.atomic.AtomicLongArray fresh = new java.util.concurrent.atomic.AtomicLongArray(256);
             for (int i = 0; i < 256; i++) fresh.set(i, UNKNOWN);
-            if (grounds.size() > 8192) grounds.clear();
+            if (grounds.size() > MemoryPressure.scaled(8192)) grounds.clear();
             known = grounds.putIfAbsent(key, fresh);
             if (known == null) known = fresh;
         }
@@ -241,31 +396,60 @@ public abstract class SurfaceGenerator implements CubeGenerator {
 
     // Far terrain: voxel columns sampled from the same height, cover and tree rules -------------
 
-    private static final boolean SURFACE_PACKETS = Boolean.getBoolean("chunks3.far.surfacePackets");
-
     @Override public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
-        farColumn(level, columnX, columnZ, out, SURFACE_PACKETS);
+        farColumn(level, columnX, columnZ, out, false, true, true, false);
+    }
+
+    /**
+     * Where the column is only ground, water and cover, it comes as runs alone ({@link FarColumn#packet}, no
+     * sections), which is far less to make, send and keep; anywhere else as {@link #farColumn} makes it.
+     */
+    @Override public void farColumnCompact(int level, int columnX, int columnZ, FarColumn out) {
+        farColumn(level, columnX, columnZ, out, true, false, true, false);
     }
 
     /** Explicit control for the dense oracle; never changes near cube generation. */
     final void farColumn(int level, int columnX, int columnZ, FarColumn out, boolean packets) {
-        farColumn(level, columnX, columnZ, out, packets, true);
+        farColumn(level, columnX, columnZ, out, packets, true, true, false);
     }
 
-    /** Bounded direct prototype: null requires the caller to use the existing dense path. */
+    /** The column as runs, or null where only the dense form can hold it. */
     @Nullable public final FarSurfacePacket surfacePacket(int level, int columnX, int columnZ) {
-        if (level < Far.MIN_LEVEL || level > Far.MAX_LEVEL) throw new IllegalArgumentException("Unsupported far level");
+        if (level < Far.FINEST_LEVEL || level > Far.MAX_LEVEL) throw new IllegalArgumentException("Unsupported far level");
         FarColumn out = new FarColumn();
-        farColumn(level, columnX, columnZ, out, true, false);
+        farColumn(level, columnX, columnZ, out, true, false, false, false);
         return out.packet;
     }
 
-    private void farColumn(int level, int columnX, int columnZ, FarColumn out, boolean packets, boolean materialize) {
+    /**
+     * A quick stand-in for a far column: the same voxels built from {@link #previewGround} and
+     * {@link #previewSurface} in place of the full ground and surface, with no rock layers.
+     */
+    @Override public void farPreview(int level, int columnX, int columnZ, FarColumn out) {
+        previewing(level);
+        try { farColumn(level, columnX, columnZ, out, false, true, true, true); }
+        finally { previewing(0); }
+    }
+
+    /** Told the level as this thread starts a quick stand-in and 0 as it ends, for rules that read less while one is made. */
+    protected void previewing(int level) {}
+    /** A column's ground and water for a quick stand-in, as {@link #farGround} gives them. */
+    protected void previewGround(int level, int x, int z, int[] out) { farGround(level, x, z, out); }
+    /** A column's surface for a quick stand-in, as {@link #farSurface} gives it. */
+    protected Surface previewSurface(int level, int x, int z, int ground, int water, int slope) { return farSurface(level, x, z, ground, water, slope); }
+
+    /** Blocks a forest's crowns stand above the ground where trees are not drawn one by one: a voxel of the 8-block level. */
+    private static final int CROWN = 8;
+    /** Solid rock kept below the lowest ground in fine far columns, so cave mouths do not immediately reach {@code vy = 0}. */
+    private static final int CAVE_DEPTH = 32;
+
+    private void farColumn(int level, int columnX, int columnZ, FarColumn out, boolean packets, boolean materialize, boolean dense, boolean preview) {
         out.packet = null;
         int v = 1 << level, width = 16 * v, x0 = columnX * width, z0 = columnZ * width, half = v >> 1;
         int[] ground = new int[18 * 18], water = new int[18 * 18], sample = new int[2];
         for (int j = 0; j < 18; j++) for (int i = 0; i < 18; i++) {
-            farGround(level, x0 + (i - 1) * v + half, z0 + (j - 1) * v + half, sample);
+            if (preview) previewGround(level, x0 + (i - 1) * v + half, z0 + (j - 1) * v + half, sample);
+            else farGround(level, x0 + (i - 1) * v + half, z0 + (j - 1) * v + half, sample);
             // Far below a water surface nothing shows, so deep seabeds are raised to save sections.
             int floor = sample[1] == DRY ? Integer.MIN_VALUE : sample[1] - width;
             ground[j * 18 + i] = Math.max(sample[0], floor);
@@ -282,7 +466,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             int g = (cz + 1) * 18 + cx + 1, h = ground[g], cell = cz * 16 + cx;
             int wx = x0 + cx * v + half, wz = z0 + cz * v + half;
             int slope = (Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18])) / v;
-            Surface surface = farSurface(level, wx, wz, h, water[g], slope);
+            Surface surface = preview ? previewSurface(level, wx, wz, h, water[g], slope) : farSurface(level, wx, wz, h, water[g], slope);
             biome[cell] = surface.biome();
             top[cell] = surface.top();
             ice[cell] = water[g] > h && iced(surface, wx, wz);
@@ -290,30 +474,35 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             if (water[g] <= h && Trees.snowy(surface) && !top[cell].is(Blocks.ICE) && !top[cell].is(Blocks.PACKED_ICE)
                     && !top[cell].is(Blocks.POWDER_SNOW)) top[cell] = SNOW_BLOCK;
             under[cell] = v > 2 && !bedrock(surface.under()) ? STONE : surface.under();
-            rock[cell] = layers(wx, wz);
+            rock[cell] = preview ? null : layers(wx, wz);
             // Voxels wider than a tree show forests as leaves: at 8 blocks a voxel above the ground, about a tree's
             // height, so they meet the rasterised trees nearer; wider voxels would stand too tall, so leaves lie on the ground voxel.
             if (v >= 8) {
                 BlockState leaves = water[g] > h ? null : canopy(surface, wx, wz, v);
                 if (leaves != null && v == 8) crown[cell] = leaves;
                 else if (leaves != null) top[cell] = leaves;
+            } else if (preview && water[g] <= h) {
+                // A quick stand-in rasterises no trees: forests stand as the crowns the 8-block level draws, one to
+                // each 8-block square, until the real column brings the trees themselves.
+                crown[cell] = canopy(surface, (wx & ~7) + 4, (wz & ~7) + 4, 8);
             }
             min = Math.min(min, h);
             max = Math.max(max, Math.max(h, water[g]));
             // Where water steps down beside this column it pours over the edge here, as it does up close, rather
             // than leaving a dark slot under the higher water's lip.
             int beside = Math.max(Math.max(water[g - 1], water[g + 1]), Math.max(water[g - 18], water[g + 18]));
-            if (beside != DRY && beside > Math.max(h, water[g])) {
+            if (beside != DRY && beside > Math.max(h, water[g]) && (v <= 8 || water[g] > h)) {
                 pours[cell] = Math.floorDiv(beside, v) * v;
                 max = Math.max(max, beside);
             }
         }
-        // Room for trees: drawn as they are out to 4-block voxels, sequoias out to 16.
-        boolean giants = v <= 16 && giants(x0 + width / 2, z0 + width / 2);
-        if (giants) max += Sequoia.TALLEST + 1;
-        else if (v <= 4) max += Trees.TALLEST + 1;
+        // Room for trees: drawn as they are out to 4-block voxels, sequoias out to 16 (when farGiants allows).
+        boolean giants = !preview && v <= 16 && farGiants(x0 + width / 2, z0 + width / 2, v);
+        if (giants) max += Sequoia.TALLEST + 2;
+        else if (v <= 4) max += preview ? CROWN : Trees.TALLEST + 2;
         else if (v == 8) max += v;
-        int bottom = (min - v) >> (level + 4), highest = max >> (level + 4);
+        int depth = level <= Far.EDIT_LEVELS ? Math.max(v, CAVE_DEPTH) : v;
+        int bottom = (min - depth) >> (level + 4), highest = max >> (level + 4);
         // Columns taller than the section budget keep their top, where the view is.
         bottom = Math.max(bottom, highest - Far.MAX_SECTIONS + 1);
         int sections = highest - bottom + 1, base = bottom * width;
@@ -362,11 +551,10 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             java.util.List<Holder<Biome>> quarts = new java.util.ArrayList<>(16);
             for (int qz = 0; qz < 4; qz++) for (int qx = 0; qx < 4; qx++) quarts.add(biome[(qz * 4 + 1) * 16 + qx * 4 + 1]);
             out.packet = FarSurfacePacket.generated(level, bottom, rows, out.drops, biome[8 * 16 + 8], quarts, runOffsets, packedRuns);
-            // Legacy adapter preserves current wire/mesh/edit ordering until a direct consumer is validated.
             if (materialize) out.sections.addAll(out.packet.materialize(biomeIds));
             return;
         }
-        if (!materialize) return; // Unsupported direct request: caller retains the dense fallback.
+        if (!dense) return;
         LevelChunkSection[] stack = new LevelChunkSection[sections];
         for (int si = 0; si < sections; si++) {
             LevelChunkSection section = new LevelChunkSection(
@@ -382,14 +570,14 @@ public abstract class SurfaceGenerator implements CubeGenerator {
                         if (rock[cz * 16 + cx] != null) state = rock[cz * 16 + cx].at(y0 + (v >> 1));
                         else if (state == STONE && bedrock(under[cz * 16 + cx])) state = under[cz * 16 + cx];
                     }
-                    if (state == AIR && crown[cz * 16 + cx] != null && ground[g] < y0 && ground[g] >= y0 - v) state = crown[cz * 16 + cx];
+                    if (state == AIR && crown[cz * 16 + cx] != null && ground[g] < y0 && ground[g] >= y0 - Math.max(v, CROWN)) state = crown[cz * 16 + cx];
                     if (state == AIR && y0 <= pours[cz * 16 + cx]) state = WATER;
                     if (state != AIR) section.setBlockState(cx, vy, cz, state, false);
                 }
             }
             stack[si] = section;
         }
-        if (v <= 4 || giants) farTrees(level, x0, z0, bottom, stack, v > 4);
+        if (!preview && (v <= 4 || giants)) farTrees(level, x0, z0, bottom, stack, v > 4);
         for (LevelChunkSection section : stack) {
             section.recalcBlockCounts();
             out.sections.add(section.hasOnlyAir() ? null : section);
@@ -437,8 +625,8 @@ public abstract class SurfaceGenerator implements CubeGenerator {
 
     /**
      * Rasterises the real trees into voxels of 2 or 4 blocks, or only the sequoias into wider
-     * ones: a voxel turns to leaves or log once a quarter of it is (an eighth for sequoias, whose
-     * crowns are looser than a voxel that wide).
+     * ones: a voxel turns to crown or log once a quarter of it is tree (an eighth for sequoias, whose
+     * crowns are looser than a voxel that wide), and to log only where the trunk has next to no leaves by it.
      */
     private void farTrees(int level, int x0, int z0, int bottom, LevelChunkSection[] stack, boolean giantsOnly) {
         int v = 1 << level, width = 16 * v, height = stack.length * 16, baseY = bottom * width;
@@ -457,12 +645,18 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         };
         vegetation.trees(x0, baseY, z0, x0 + width - 1, baseY + height * v - 1, z0 + width - 1, giantsOnly, sink);
         int quarter = Math.max(1, v * v * v / (giantsOnly ? 8 : 4));
+        // A sequoia's crown is clumps on long branches: a wide voxel shows as crown on far fewer leaves. Its trunk is
+        // drawn as crown too: out here the forest round it is a flat sheet of leaves, and a voxel-wide trunk on that
+        // is a brown post, where a dark spire is what a giant looks like from this far.
+        int loose = giantsOnly ? v * v * v / 24 : Integer.MAX_VALUE;
         for (int i = 0; i < leafCount.length; i++) {
-            if (leafCount[i] < quarter && logCount[i] < quarter) continue;
+            if (leafCount[i] + logCount[i] < quarter && leafCount[i] < loose) continue;
             int vx = i & 15, vz = i >> 4 & 15, vy = i >> 8;
             LevelChunkSection section = stack[vy >> 4];
             if (!section.getBlockState(vx, vy & 15, vz).isAir()) continue;
-            BlockState state = logCount[i] >= quarter && logCount[i] * 2 >= leafCount[i] ? logKind[i] : leafKind[i];
+            // A trunk inside its crown shows as crown: a voxel is log only where the trunk stands nearly bare, or a
+            // thick trunk under a thin top would stand out of the forest as a brown post as wide as the voxel.
+            BlockState state = leafCount[i] >= loose || leafCount[i] * 4 >= logCount[i] ? leafKind[i] : logCount[i] < quarter ? null : giantsOnly ? Vegetation.leaves(Tree.SEQUOIA) : logKind[i];
             // Crowns' top leaves under snow that covers a quarter of the voxel, lying in it or just above, show white;
             // the leaves below them stay green, as the trees' sides do nearer.
             boolean above = i + 256 < snowCount.length;
@@ -477,37 +671,100 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      * Leaves for a far cell that trees cover, or null. Uses tree()'s placement odds, since a voxel
      * many blocks wide cannot follow individual trees.
      */
-    private BlockState canopy(Surface surface, int wx, int wz, int v) {
-        if (surface.top() != GRASS && surface.top() != MUD && !surface.top().is(Blocks.PODZOL) || surface.trees() <= 0) return null;
+    @Nullable protected BlockState canopy(Surface surface, int wx, int wz, int v) {
+        if (!canopyGround(surface)) return null;
+        int trees = Trees.effectiveTrees(surface.trees(), farCanopy(wx, wz, v));
+        if (trees <= 0) return null;
         long r = mix(wx, v, wz);
         Tree kind = surface.tree((int) Math.floorMod(r >>> 24, 10));
-        // Thousandths covered, from the trees' attempts per 256 columns. Crowns standing a voxel tall (8 blocks) show
-        // their shaded sides and hide the ground between them, so a crown covering about 20 columns looks as dense as
-        // the trees drawn nearer. Leaves lying flat on wider voxels show neither, so they cover what a crown's 4-block
-        // voxels fill nearer, about 80 columns, overlapping at random: 1 - e^-(trees per column x 80). Otherwise
-        // forests turn paler and browner past the last standing crowns.
-        int attempts = surface.trees() * Trees.full(kind);
-        int covered = v == 8 ? attempts * 3 / 4 : (int) (1000 * (1 - Math.exp(-attempts / 25600.0 * 80)));
-        if (Math.floorMod(r, 1000) >= Math.min(950, covered)) return null;
+        // Standing crowns show shaded sides. Flat crowns need a wider area to give the same impression of density.
+        int attempts = trees * Trees.full(kind);
+        int covered = v == 8 ? Math.min(950, attempts * 3 / 4) : canopyCoverage(attempts, 80);
+        if (Math.floorMod(r, 1000) >= covered) return null;
         // Where snow falls it lies on most crowns, as it does on the trees nearer.
         return Trees.snowy(surface) && Math.floorMod(r >>> 40, 3) != 0 ? SNOW_BLOCK : Vegetation.leaves(kind);
+    }
+
+    static boolean canopyGround(Surface surface) {
+        return surface.trees() > 0 && (surface.top() == GRASS || surface.top() == MUD || surface.top().is(Blocks.PODZOL));
+    }
+
+    /** Thousandths covered by overlapping crowns of this projected area, from tree attempts per chunk. */
+    static int canopyCoverage(int attempts, int area) {
+        return Math.min(950, (int) (1000 * (1 - Math.exp(-attempts / 25600.0 * area))));
     }
 
     // Cubes --------------------------------------------------------------------------------------
 
     @Override public LevelChunkSection generate(int cx, int cy, int cz) { return generate(cx, cy, cz, new ArrayList<>(), new ArrayList<>()); }
 
-    @Override public void attach(ServerLevel level) { vanilla = new VanillaStructures(level, new StructureHost(), seed); }
+    @Override public void attach(ServerLevel level) {
+        detached = false;
+        below.attach(level.registryAccess(), level.dimensionType());
+        if (structures(level)) vanilla = new VanillaStructures(level, new StructureHost(), seed);
+    }
+
+    /** Whether vanilla's structures generate in a level; always, unless a generator says otherwise. */
+    protected boolean structures(ServerLevel level) { return true; }
+
+    /** For tests: reads a base cube through {@link StructureHost#cube(int, int, int)}. */
+    @Nullable LevelChunkSection structureCube(int cx, int cy, int cz) { return new StructureHost().cube(cx, cy, cz); }
+
+    /** For tests: this generator's structures from some registries, as {@link #attach} makes them for a level. */
+    VanillaStructures attachStructures(net.minecraft.core.RegistryAccess registries, net.minecraft.world.level.levelgen.RandomState randomState) {
+        detached = false;
+        VanillaStructures made = new VanillaStructures(null, registries, randomState, true, new StructureHost(), seed);
+        vanilla = made;
+        return made;
+    }
+
+    @Override public void loaded(int cubeX, int cubeY, int cubeZ) {
+        VanillaStructures structures = vanilla;
+        if (structures != null) structures.warm(cubeX, cubeZ);
+    }
+
+    @Override public void detach() {
+        detached = true;
+        VanillaStructures structures = vanilla;
+        if (structures != null) structures.close();
+    }
+
+    /** Set when the world closes, so base cubes queued for structure layouts are not made. */
+    private volatile boolean detached;
+    /** Base cubes queued for structure layouts and not yet made, at most {@link #MOST_PREPARED}. */
+    private final java.util.concurrent.atomic.AtomicInteger preparing = new java.util.concurrent.atomic.AtomicInteger();
+    private static final int MOST_PREPARED = 4096;
 
     @Override public LevelChunkSection generate(int cx, int cy, int cz, List<CompoundTag> blockEntities, List<CompoundTag> entities) {
+        return generate(cx, cy, cz, blockEntities, entities, new CubeExtras());
+    }
+
+    /**
+     * Also hands the engine the block and fluid ticks the cube's vanilla structures scheduled while they were placed
+     * (their water and lava settling, their redstone), as {@link CubeExtras}: run once the cube is ready.
+     */
+    @Override public LevelChunkSection generate(int cx, int cy, int cz, List<CompoundTag> blockEntities, List<CompoundTag> entities, CubeExtras extras) {
+        List<io.github.pirut.chunks3.CubeCodec.PendingTick<Block>> blockTicks = new ArrayList<>();
+        List<io.github.pirut.chunks3.CubeCodec.PendingTick<net.minecraft.world.level.material.Fluid>> fluidTicks = new ArrayList<>();
+        LevelChunkSection section = generate(cx, cy, cz, blockEntities, entities, blockTicks, fluidTicks);
+        for (var tick : blockTicks) extras.blockTicks().add(tick.saved());
+        for (var tick : fluidTicks) extras.fluidTicks().add(tick.saved());
+        return section;
+    }
+
+    /** The cube, collecting its structures' scheduled ticks (at absolute positions inside the cube). */
+    LevelChunkSection generate(int cx, int cy, int cz, List<CompoundTag> blockEntities, List<CompoundTag> entities,
+                               List<io.github.pirut.chunks3.CubeCodec.PendingTick<Block>> blockTicks,
+                               List<io.github.pirut.chunks3.CubeCodec.PendingTick<net.minecraft.world.level.material.Fluid>> fluidTicks) {
         LevelChunkSection section = terrain(cx, cy, cz, blockEntities, entities);
         Vegetation.bees(section, cx << 4, cy << 4, cz << 4, blockEntities);
         VanillaStructures structures = vanilla;
         if (structures != null) {
-            structures.place(section, cx, cy, cz, blockEntities, entities);
+            structures.place(section, cx, cy, cz, blockEntities, entities, blockTicks, fluidTicks);
             section.recalcBlockCounts();
         }
         dropStrayBlockEntities(section, cx, cy, cz, blockEntities);
+        dropStrayTicks(section, cx, cy, cz, blockTicks, fluidTicks);
         return section;
     }
 
@@ -525,6 +782,26 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         });
     }
 
+    /** Drops pending structure ticks whose target block or fluid was overwritten by another structure in the same cube. */
+    private static void dropStrayTicks(LevelChunkSection section, int cx, int cy, int cz,
+                                       List<io.github.pirut.chunks3.CubeCodec.PendingTick<Block>> blockTicks,
+                                       List<io.github.pirut.chunks3.CubeCodec.PendingTick<net.minecraft.world.level.material.Fluid>> fluidTicks) {
+        if (!blockTicks.isEmpty()) {
+            blockTicks.removeIf(tick -> {
+                var pos = tick.pos();
+                if (pos.getX() >> 4 != cx || pos.getY() >> 4 != cy || pos.getZ() >> 4 != cz) return true;
+                return !section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15).is(tick.type());
+            });
+        }
+        if (!fluidTicks.isEmpty()) {
+            fluidTicks.removeIf(tick -> {
+                var pos = tick.pos();
+                if (pos.getX() >> 4 != cx || pos.getY() >> 4 != cy || pos.getZ() >> 4 != cz) return true;
+                return !section.getBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15).getFluidState().is(tick.type());
+            });
+        }
+    }
+
     @Override public @Nullable net.minecraft.core.BlockPos locate(java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> structure, int x, int z, int radius) {
         VanillaStructures structures = vanilla;
         return structures == null ? null : structures.locate(structure, x, z, radius);
@@ -535,10 +812,33 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         return structures == null ? List.of() : structures.startsAt(chunkX, chunkZ);
     }
 
+    @Override public List<net.minecraft.world.level.levelgen.structure.StructureStart> structureStarts(int chunkX, int chunkZ,
+            java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> wanted) {
+        VanillaStructures structures = vanilla;
+        return structures == null ? List.of() : structures.startsAt(chunkX, chunkZ, wanted);
+    }
+
+    @Override public List<net.minecraft.world.level.levelgen.structure.StructureStart> structureStarts(int chunkX, int chunkZ,
+            java.util.function.Predicate<net.minecraft.world.level.levelgen.structure.Structure> wanted, boolean probe) {
+        VanillaStructures structures = vanilla;
+        return structures == null ? List.of() : structures.startsAt(chunkX, chunkZ, wanted, probe);
+    }
+
     @Override public @Nullable net.minecraft.world.level.levelgen.structure.StructureStart structureStart(net.minecraft.world.level.levelgen.structure.Structure structure, int chunkX, int chunkZ) {
         VanillaStructures structures = vanilla;
         return structures == null ? null : structures.startOf(structure, chunkX, chunkZ);
     }
+
+    @Override public @Nullable net.minecraft.world.level.levelgen.structure.StructureStart structureStart(net.minecraft.world.level.levelgen.structure.Structure structure, int chunkX, int chunkZ, boolean probe) {
+        VanillaStructures structures = vanilla;
+        return structures == null ? null : structures.startOf(structure, chunkX, chunkZ, probe);
+    }
+
+    @Override public boolean structuresReady(int chunkX, int chunkZ) {
+        VanillaStructures structures = vanilla;
+        return structures == null || structures.ready(chunkX, chunkZ);
+    }
+
 
     @Override public @Nullable net.minecraft.world.level.levelgen.structure.StructureStart placedStructure(net.minecraft.world.level.levelgen.structure.Structure structure, int chunkX, int chunkZ) {
         VanillaStructures structures = vanilla;
@@ -618,6 +918,11 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         return surface(x, z, sample[0], sample[1], Math.abs(east - west) + Math.abs(south - north)).biome();
     }
 
+    /** Threads that make the base cubes a structure layout reads (see {@link StructureHost#prepare}). */
+    private static final java.util.concurrent.ExecutorService STRUCTURE_TERRAIN = java.util.concurrent.Executors.newFixedThreadPool(
+            Math.max(2, Math.min(8, Runtime.getRuntime().availableProcessors() - 2)),
+            io.github.pirut.chunks3.util.NamedThreads.numbered("Cubic structure terrain", Thread.NORM_PRIORITY - 1));
+
     /** What vanilla structure code reads of this world: the terrain before structures. */
     private final class StructureHost implements VanillaStructures.Host {
         @Override public int ground(int x, int z) { return surfaceY(x, z); }
@@ -625,6 +930,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         @Override public Holder<Biome> biome(int x, int y, int z) { return biomeAt(x, y, z); }
         @Override public int floor(int x, int z) { return below.floor(x, z); }
         @Override public int seaLevel() { return SurfaceGenerator.this.seaLevel() + 1; }
+        @Override public boolean missingData(Throwable failure) { return SurfaceGenerator.this.missingData(failure); }
         @Override public java.util.stream.Stream<Holder<Biome>> possibleBiomes() {
             return biomeRegistry.holders().filter(h -> h.is(BiomeTags.IS_OVERWORLD)).map(h -> (Holder<Biome>) h);
         }
@@ -632,14 +938,63 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             Surface surface = column(x >> 4, z >> 4).surface[(z & 15) * 16 + (x & 15)];
             return depth <= 0 ? surface.top() : depth < 4 ? surface.under() : below.rock(x, y, z, below.floor(x, z));
         }
+        /**
+         * Makes the base cubes a layout is about to read on a few threads at once. Made one by one as
+         * its pieces asked, the few hundred an ancient city or a big mineshaft reads held the cube that
+         * started it for half a minute or more, and the server thread with it when that cube was loaded
+         * at once. The cubes are the same either way. Past half of what the cache keeps, the layout
+         * makes them as it reads them.
+         */
+        @Override public void prepare(it.unimi.dsi.fastutil.longs.LongCollection cubes) {
+            if (detached || cubes.size() < 2 || cubes.size() > MemoryPressure.scaled(4096) / 2) return;
+            if (preparing.addAndGet(cubes.size()) > MOST_PREPARED) { preparing.addAndGet(-cubes.size()); return; }
+            List<java.util.concurrent.CompletableFuture<?>> making = new ArrayList<>();
+            int queued = 0;
+            try {
+                for (var it = cubes.iterator(); it.hasNext(); ) {
+                    long key = it.nextLong();
+                    if (bases.containsKey(key)) continue;
+                    int cx = SectionPos.x(key), cy = SectionPos.y(key), cz = SectionPos.z(key);
+                    making.add(java.util.concurrent.CompletableFuture.runAsync(() -> {
+                        try {
+                            if (!detached) cube(cx, cy, cz);
+                        } finally {
+                            preparing.decrementAndGet();
+                        }
+                    }, STRUCTURE_TERRAIN));
+                    queued++; // only once it is on the pool, so a refusal releases what it held
+                }
+            } finally {
+                preparing.addAndGet(queued - cubes.size());
+            }
+            // Waits a tenth of a second at a time, so a world closing is not held up behind it.
+            for (var cube : making) {
+                while (!detached) {
+                    try {
+                        cube.get(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        break;
+                    } catch (java.util.concurrent.TimeoutException waiting) {
+                        // again
+                    } catch (java.util.concurrent.ExecutionException | java.util.concurrent.CancellationException failed) {
+                        break; // the layout makes it again as it reads it, and reports what fails
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (detached) return;
+            }
+        }
+
         @Nullable @Override public LevelChunkSection cube(int cx, int cy, int cz) {
             Column col = column(cx, cz);
-            if (cy << 4 > Math.max(col.max + 16, col.maxWater)) return null;
+            int y0 = cy << 4;
+            if (y0 > Math.max(col.max + 16, col.maxWater) && !vegetation.hasTreesReaching(cx, cz, y0, col.max)) return null;
             long key = SectionPos.asLong(cx, cy, cz);
             LevelChunkSection cached = bases.get(key);
             if (cached != null) return cached;
             LevelChunkSection made = terrain(cx, cy, cz, new ArrayList<>(), new ArrayList<>());
-            if (bases.size() > 4096) bases.clear();
+            if (bases.size() > MemoryPressure.scaled(4096)) bases.clear();
             bases.putIfAbsent(key, made);
             return made;
         }
@@ -661,15 +1016,57 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         LevelChunkSection section = new LevelChunkSection(
                 new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, AIR, PalettedContainer.Strategy.SECTION_STATES),
                 caveBiome != null ? new PalettedContainer<>(biomeIds, caveBiome, PalettedContainer.Strategy.SECTION_BIOMES) : biomes(col, fallback));
-        // Empty sky cubes: nothing generated, not even trees, above the tallest possible tree.
-        if (y0 > Math.max(col.max + vegetation.tallest(cx, cz), col.maxWater)) { section.recalcBlockCounts(); return section; }
+        // Empty sky cubes: nothing generated above ground, water and any trees reaching in from this or neighbouring chunks.
+        if (y0 > Math.max(col.max + vegetation.tallest(cx, cz), col.maxWater)) {
+            if (vegetation.hasOverhangingTrees(cx, cz, y0, col.max)) vegetation.placeTrees(section, x0, y0, z0, col.height, col.water);
+            section.recalcBlockCounts();
+            return section;
+        }
         double[] caveField = y0 > col.max ? null : below.caveField(x0, y0, z0);
-        int[] floor = new int[256], roof = new int[256];
+        int[] floor = new int[256], roof = new int[256], ceiling = new int[256];
         for (int lz = 0; lz < 16; lz++) for (int lx = 0; lx < 16; lx++) {
             int ci = lz * 16 + lx, gi = (lz + 1) * 18 + lx + 1, h = col.height[gi];
             floor[ci] = below.floor(x0 + lx, z0 + lz, h);
             int slope = Math.abs(col.height[gi + 1] - col.height[gi - 1]) + Math.abs(col.height[gi + 18] - col.height[gi - 18]);
             roof[ci] = below.caveRoof(x0 + lx, z0 + lz, h, col.water[gi], slope);
+            ceiling[ci] = h - roof[ci];
+        }
+        if (y0 <= col.max) {
+            int shell = Underground.CLIFF_SHELL;
+            int minNear = col.min, maxNear = col.max;
+            for (int d = -shell; d <= 15 + shell; d += 5) {
+                int p1 = surfaceY(x0 + d, z0 - shell), p2 = surfaceY(x0 + d, z0 + 15 + shell);
+                int p3 = surfaceY(x0 - shell, z0 + d), p4 = surfaceY(x0 + 15 + shell, z0 + d);
+                minNear = Math.min(minNear, Math.min(Math.min(p1, p2), Math.min(p3, p4)));
+                maxNear = Math.max(maxNear, Math.max(Math.max(p1, p2), Math.max(p3, p4)));
+            }
+            if (maxNear - minNear > 1 && y0 + 15 >= minNear - 16) {
+                int side = 16 + 2 * shell;
+                int[] near = new int[side * side];
+                for (int nz = 0; nz < side; nz++) for (int nx = 0; nx < side; nx++) {
+                    int lx = nx - shell, lz = nz - shell;
+                    near[nz * side + nx] = lx >= -1 && lx <= 16 && lz >= -1 && lz <= 16
+                            ? col.height[(lz + 1) * 18 + lx + 1]
+                            : surfaceY(x0 + lx, z0 + lz);
+                }
+                for (int lz = 0; lz < 16; lz++) for (int lx = 0; lx < 16; lx++) {
+                    int ci = lz * 16 + lx, r = roof[ci];
+                    if (r <= 0) continue;
+                    int reach = Math.min(r - 1, shell);
+                    int ox = lx + shell, oz = lz + shell, cap = near[oz * side + ox];
+                    for (int dz = -reach; dz <= reach; dz++) {
+                        int span = reach - Math.abs(dz);
+                        int row = (oz + dz) * side + ox;
+                        for (int dx = -span; dx <= span; dx++) {
+                            int dist = Math.abs(dx) + Math.abs(dz);
+                            if (dist == 0) continue;
+                            int c = near[row + dx] + dist;
+                            if (c < cap) cap = c;
+                        }
+                    }
+                    ceiling[ci] = cap - r;
+                }
+            }
         }
         for (int ly = 0; ly < 16; ly++) {
             int y = y0 + ly;
@@ -687,13 +1084,20 @@ public abstract class SurfaceGenerator implements CubeGenerator {
                     if (rock != null && rock.shows(depth, col.height, gi)) state = rock.at(y);
                     else if (rock == null && depth >= 4 && bedrock(surface.under()) && Strata.Layers.face(depth, col.height, gi)) state = surface.under();
                     // Cave mouths open the top blocks only where nothing grows on them.
-                    boolean open = depth >= roof[ci] && (depth > 1 || surface.trees() == 0 && (Underground.rock(surface.top()) || surface.top() == GRAVEL));
-                    if (open && state != Underground.BEDROCK && Underground.cave(caveField, lx, ly, lz)) state = Underground.cavity(y, floor[ci]);
+                    boolean open = y <= ceiling[ci] && (depth > 1 || surface.trees() == 0 && (Underground.rock(surface.top()) || surface.top() == GRAVEL));
+                    if (open && state != Underground.BEDROCK && Underground.cave(caveField, lx, ly, lz)) {
+                        BlockState hollow = cavity(y, floor[ci]);
+                        if (hollow != null) state = hollow;
+                    }
                 }
                 if (state != AIR) section.setBlockState(lx, ly, lz, state, false);
             }
         }
         if (!underground) vegetation.decorate(section, x0, y0, z0, col.height, col.water, col.surface);
+        TerrainSlabs slabs = terrainSlabs;
+        if (slabs != null && y0 <= col.max + 1 && y0 + 15 > col.min) {
+            slabs.decorate(section, y0, col.height, col.water, col.surface);
+        }
         if (y0 <= col.max) below.finish(section, cx, cy, cz, caves, blockEntities, entities);
         section.recalcBlockCounts();
         return section;

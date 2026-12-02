@@ -7,6 +7,7 @@ import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.compat.CubicMaps;
+import io.github.pirut.chunks3.compat.FlywheelCompat;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.platform.Platform;
 import javax.annotation.Nullable;
@@ -31,7 +32,8 @@ public final class ClientCubeWorld extends CubeWorld {
     @Nullable private Object shaderIds;
 
     public ClientCubeWorld(ClientLevel level) {
-        super(level);
+        // Shared reads: Flywheel's workers read blocks and light while they build and relight machines.
+        super(level, true);
         this.client = level;
         this.biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
         this.renderer = new CubeRenderer(this);
@@ -42,9 +44,11 @@ public final class ClientCubeWorld extends CubeWorld {
     @Nullable public static ClientCubeWorld current() { return attach(Minecraft.getInstance().level); }
 
     @Nullable public static ClientCubeWorld attach(@Nullable ClientLevel level) {
-        if (level == null || !Cubic.isCubic(level.dimension())) return null;
-        CubeWorld existing = CubicLevel.of(level);
-        if (existing instanceof ClientCubeWorld world) return world;
+        if (level == null) return null;
+        if (CubicLevel.of(level) instanceof ClientCubeWorld world) return world;
+        // A dedicated server's adopted dimensions are known here only by their dimension type.
+        Cubic.adoptLevel(level.dimension(), level.dimensionTypeRegistration().is(Cubic.CUBIC_TYPE));
+        if (!Cubic.isCubic(level.dimension())) return null;
         ClientCubeWorld created = new ClientCubeWorld(level);
         ((CubicLevel) level).chunks3$setCubes(created);
         return created;
@@ -53,6 +57,7 @@ public final class ClientCubeWorld extends CubeWorld {
     public ClientLevel client() { return client; }
     public CubeRenderer renderer() { return renderer; }
     public FarRenderer far() { return far; }
+    @Override public double mercatorMetresPerBlock() { return far.metresPerBlock(); }
 
     /** Unknown columns count as open sky until the server sends their tops. */
     @Override protected int baselineTop(int x, int z) { return MIN_Y - 1; }
@@ -61,6 +66,15 @@ public final class ClientCubeWorld extends CubeWorld {
 
     /** A cube a mod rewrote in place, such as an Axiom edit, is meshed again. */
     @Override protected void onRewritten(Cube cube) { renderer.cubeArrived(cube.key); }
+
+    /** Flywheel hears of it as of one a chunk stored, including one replacing another in the same block. */
+    @Override protected void blockEntityStored(BlockEntity entity) {
+        FlywheelCompat.blockEntityStored(client, entity, ViewHeights::blockEntityVisible);
+    }
+
+    @Override protected void blockEntityRemoved(BlockEntity entity) {
+        FlywheelCompat.blockEntityRemoved(entity);
+    }
 
     @Override protected void onStateStored(Cube cube, BlockPos pos, BlockState old, BlockState state) {
         renderer.blockChanged(pos, old, state);
@@ -76,7 +90,10 @@ public final class ClientCubeWorld extends CubeWorld {
         adopt(cube);
         for (CompoundTag tag : payload.blockEntities()) {
             BlockEntity entity = getBlockEntity(new BlockPos(tag.getInt("x"), tag.getInt("y"), tag.getInt("z")), true);
-            if (entity != null) Platform.INSTANCE.handleUpdateTag(entity, tag, client.registryAccess());
+            if (entity != null) {
+                Platform.INSTANCE.handleUpdateTag(entity, tag, client.registryAccess());
+                FlywheelCompat.blockEntityUpdated(client, entity, ViewHeights::blockEntityVisible);
+            }
         }
         renderer.cubeArrived(cube.key);
         CubicMaps.columnChanged(client, cube.x, cube.z);
@@ -100,14 +117,17 @@ public final class ClientCubeWorld extends CubeWorld {
             CubicMaps.columnChanged(client, pos.getX() >> 4, pos.getZ() >> 4);
             if (change.blockEntity() != null) {
                 BlockEntity entity = getBlockEntity(pos, true);
-                if (entity != null) Platform.INSTANCE.handleUpdateTag(entity, change.blockEntity(), client.registryAccess());
+                if (entity != null) {
+                    Platform.INSTANCE.handleUpdateTag(entity, change.blockEntity(), client.registryAccess());
+                    FlywheelCompat.blockEntityUpdated(client, entity, ViewHeights::blockEntityVisible);
+                }
             }
         }
     }
 
     public void tops(CubePayloads.ColumnTops payload) {
         long column = CubeKey.column(payload.cubeX(), payload.cubeZ());
-        int[] old = tops.put(column, payload.tops());
+        int[] old = putTops(column, payload.tops());
         renderer.topsChanged(payload.cubeX(), payload.cubeZ(), old, payload.tops());
         CubicMaps.columnChanged(client, payload.cubeX(), payload.cubeZ());
     }
@@ -127,12 +147,14 @@ public final class ClientCubeWorld extends CubeWorld {
             forget(cube);
             renderer.drop(cube.key);
         }
-        tops.clear();
+        clearTops();
     }
 
     public void close() {
         renderer.close();
         far.close();
         for (Cube cube : new java.util.ArrayList<>(cubes.values())) forget(cube);
+        clearTops();
+        FlywheelCompat.levelClosed();
     }
 }

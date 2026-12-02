@@ -1,0 +1,130 @@
+package io.github.pirut.chunks3.client;
+
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+
+/**
+ * Far columns and stand-ins received and not yet read. A player in the same process is never held back (see
+ * {@code Throttle}), so a zoom could bring a thousand stand-ins and dozens of columns in one tick, every one read on the
+ * render thread as it came. They wait here, and a tick reads them while its share of time lasts (see
+ * {@link CubeWorkBudget}; the first always goes).
+ *
+ * <p>Real columns and stand-ins wait in two lanes, each in the order they came, and the real lane is read first: a real
+ * column holds one of the few requests the client keeps open (see {@code FarRenderer#request}), and behind a thousand
+ * stand-ins it held it for seconds. Stand-ins waiting still get a share of every tick, at least one of them, so a long
+ * fill of real columns never leaves the zoomed view bare where only a stand-in has come. Nothing is dropped. One sent
+ * again before it was read takes the place of the one waiting, where that one stood; a real column takes its stand-in
+ * out of the stand-in lane, and a stand-in never takes the place of a real column. A real column waiting here still counts as asked for, so the plan does not ask for
+ * it again; a stand-in waiting does not (see {@link #waitingReal}). Render thread only.
+ */
+final class FarDecodeQueue<T> {
+    private final LinkedHashMap<Long, T> real = new LinkedHashMap<>(), previews = new LinkedHashMap<>();
+    private int peak;
+
+    /** Queues {@code payload} for {@code key}; false if it was left out, a stand-in for a key whose real column waits. */
+    boolean offer(long key, T payload, boolean preview) {
+        if (preview) {
+            if (real.containsKey(key)) return false;
+            previews.put(key, payload);
+        } else {
+            previews.remove(key);
+            real.put(key, payload);
+        }
+        peak = Math.max(peak, size());
+        return true;
+    }
+
+    /** Whether anything for {@code key} waits, a real column or a stand-in. */
+    boolean contains(long key) { return real.containsKey(key) || previews.containsKey(key); }
+
+    /** Whether the real column for {@code key} waits: it is on its way, and asking for it again would only make it twice. */
+    boolean waitingReal(long key) { return real.containsKey(key); }
+
+    int size() { return real.size() + previews.size(); }
+
+    /** The most that waited at once since the last call. */
+    int takePeak() {
+        int most = peak;
+        peak = size();
+        return most;
+    }
+
+    /**
+     * Reads the waiting ones for {@code nanos} from {@code start} (both on {@code clock}), each lane in order: the real
+     * columns first, until {@code standInNanos} before the deadline while stand-ins wait, then the stand-ins until the
+     * deadline. The first of each lane always goes (see {@link CubeWorkBudget}), so a tick reads at least one stand-in
+     * whenever any wait, even past the deadline; every stand-in after it starts before the deadline. Returns how many
+     * were read.
+     */
+    int drain(long start, long nanos, long standInNanos, LongSupplier clock, Consumer<T> read) {
+        long share = previews.isEmpty() ? 0 : Math.clamp(standInNanos, 0, nanos);
+        int n = drain(real, new CubeWorkBudget(start, nanos - share, Integer.MAX_VALUE), clock, read);
+        if (previews.isEmpty()) return n;
+        // The tick's own deadline: a real read that ran over leaves the stand-ins their one, and no more.
+        return n + drain(previews, new CubeWorkBudget(start, nanos, Integer.MAX_VALUE), clock, read);
+    }
+
+    private static <T> int drain(LinkedHashMap<Long, T> lane, CubeWorkBudget budget, LongSupplier clock, Consumer<T> read) {
+        int n = 0;
+        for (Iterator<T> it = lane.values().iterator(); it.hasNext(); ) {
+            if (!budget.take(clock.getAsLong())) break;
+            T payload = it.next();
+            it.remove();
+            read.accept(payload);
+            n++;
+        }
+        return n;
+    }
+
+    /** Submit in lane order, interleaved so a short scheduling budget still feeds both workers. */
+    void prepare(int limit, long deadline, LongSupplier clock, Consumer<T> prepare) {
+        var realJobs = real.values().iterator();
+        var previewJobs = previews.values().iterator();
+        int realLeft = limit, previewLeft = limit;
+        while (clock.getAsLong() < deadline) {
+            boolean hasReal = realLeft > 0 && realJobs.hasNext();
+            boolean hasPreview = previewLeft > 0 && previewJobs.hasNext();
+            if (!hasReal && !hasPreview) break;
+            if (hasPreview && (previewNext || !hasReal)) {
+                prepare.accept(previewJobs.next());
+                previewLeft--;
+                previewNext = false;
+            } else {
+                prepare.accept(realJobs.next());
+                realLeft--;
+                previewNext = hasPreview;
+            }
+        }
+    }
+
+    private boolean previewNext;
+
+    void drainReady(long start, long nanos, long previewShare, LongSupplier clock,
+                   java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
+        long deadline = start + nanos;
+        long reserve = previews.isEmpty() ? 0 : previewShare;
+        long realWork = installReady(real, deadline - reserve, nanos - reserve, clock, ready, install);
+        // Account for the unpacking that used to run inside this budget. Moving it off-thread
+        // must not flood the meshers and compete with the real zoom patch during a pan.
+        installReady(previews, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
+    }
+
+    private long installReady(LinkedHashMap<Long,T> lane, long deadline, long credit, LongSupplier clock,
+                              java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
+        long spent = 0;
+        for (var it = lane.values().iterator(); it.hasNext() && spent < credit && clock.getAsLong() - deadline < 0;) {
+            T job = it.next();
+            if (!ready.test(job)) break;
+            it.remove();
+            spent += install.applyAsLong(job);
+        }
+        return spent;
+    }
+
+    void clear() {
+        real.clear();
+        previews.clear();
+    }
+}

@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.gen;
 
 import io.github.pirut.chunks3.CubeWorld;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
@@ -32,17 +33,21 @@ import net.minecraft.world.level.levelgen.synth.ImprovedNoise;
  * the ground can stand anywhere from the deep seabed to Everest, so the layers hang from a
  * <em>floor</em> instead: the lowest ground around a column, smoothed over a few hundred blocks.
  * A block's vanilla-equivalent height is {@code y - floor + 64}, so deepslate starts 64 blocks
- * under a valley or seabed, diamonds and lava lie about 120 under it, and a mountain is solid
+ * under a valley or seabed, diamonds lie about 120 under it, and a mountain is solid
  * rock above its valleys with iron, coal and emeralds as vanilla's mountains have. Below the
- * depth where vanilla's world ends, the bottom layers carry on down to bedrock at the true
- * bottom of the world.
+ * depth where vanilla's world ends, the bottom layers carry on down to bedrock at the
+ * generator's {@linkplain SurfaceGenerator#bedrockY bedrock floor} (the true bottom of the world unless it
+ * says otherwise). A generator with a fixed {@linkplain SurfaceGenerator#datum datum} hangs the layers from
+ * that height everywhere instead, as vanilla does. Cave lava uses the floor capped at the world's sea level
+ * instead: above sea level its ceiling stays flat at sea level minus 118 blocks; below sea level, including
+ * deep seabeds and basins, lava stays strictly more than 118 blocks under the local floor.
  */
 final class Underground {
     static final BlockState AIR = Blocks.AIR.defaultBlockState(), STONE = Blocks.STONE.defaultBlockState(),
             DEEPSLATE = Blocks.DEEPSLATE.defaultBlockState(), LAVA = Blocks.LAVA.defaultBlockState(),
             BEDROCK = Blocks.BEDROCK.defaultBlockState(), GRAVEL = Blocks.GRAVEL.defaultBlockState();
 
-    /** Vanilla heights where deepslate starts to mix in and where caves below fill with lava. */
+    /** Vanilla heights for deepslate mixing and cave lava; lava uses a sea-level-capped floor. */
     static final int DEEPSLATE_TOP = 8, LAVA_TOP = -54;
     /** Ore and rock odds below vanilla's bottom stay as they are at its bottom, and above its mountains as at their tops. */
     private static final int ORE_FLOOR = -60, ORE_CEILING = 320;
@@ -53,6 +58,14 @@ final class Underground {
     private final Holder<Biome> lushCaves, dripstoneCaves, deepDarkCaves;
     private final ConcurrentHashMap<Long, Integer> floorNodes = new ConcurrentHashMap<>();
     final Structures structures;
+    /** Ores other mods add to biomes, placed after vanilla's own veins. */
+    private final ModOres modOres;
+    /** Vanilla's caves, or null for the caves worlds made before build 70 carry on with. */
+    @Nullable private volatile VanillaCaves vanillaCaves;
+    /** Cave fields of recent cubes (up to about 3 KB each), by cube: structures test blocks of the cubes around theirs, which then reuse them. */
+    private volatile ConcurrentHashMap<Long, double[]> caveFields = new ConcurrentHashMap<>(), olderCaveFields = new ConcurrentHashMap<>();
+    /** Fields kept per generation of the cache: when one fills, the older one is dropped, so the fields in use stay. */
+    private static final int CAVE_FIELDS = 1024;
 
     /**
      * The first four noises come from the world's shared random in the order caves always drew
@@ -72,7 +85,24 @@ final class Underground {
         dripstoneCaves = biomes.getHolderOrThrow(Biomes.DRIPSTONE_CAVES);
         deepDarkCaves = biomes.getHolderOrThrow(Biomes.DEEP_DARK);
         structures = new Structures(this, seed);
+        modOres = new ModOres(terrain, this, seed, biomes);
+        vanillaCaves = new VanillaCaves(seed);
     }
+
+    /** Switches between vanilla's caves (new worlds) and the caves of worlds made before them; set before any cube is made. */
+    void vanillaCaves(boolean on) {
+        vanillaCaves = on ? new VanillaCaves(seed) : null;
+        caveFields = new ConcurrentHashMap<>(); olderCaveFields = new ConcurrentHashMap<>();
+    }
+    boolean vanillaCaves() { return vanillaCaves != null; }
+
+    /** Supplies live registries and dimension type to modded ore features once a server level attaches. */
+    void attach(net.minecraft.core.RegistryAccess registries, net.minecraft.world.level.dimension.DimensionType dimensionType) {
+        modOres.attach(registries, dimensionType);
+    }
+
+    /** For tests: direct access to modded ore placement. */
+    ModOres modOres() { return modOres; }
 
     // Floor ---------------------------------------------------------------------------------------
 
@@ -80,12 +110,17 @@ final class Underground {
 
     /** The smoothed lowest ground around a column, from which the layers hang. Never above the column's own ground. */
     int floor(int x, int z, int ground) {
+        int datum = terrain.datum();
+        if (datum != SurfaceGenerator.SMOOTHED) return datum;
         int nx = Math.floorDiv(x, NODE), nz = Math.floorDiv(z, NODE);
         double tx = (x - nx * NODE) / (double) NODE, tz = (z - nz * NODE) / (double) NODE;
         double f = Mth.lerp2(tx, tz, node(nx, nz), node(nx + 1, nz), node(nx, nz + 1), node(nx + 1, nz + 1));
         return Math.min(ground, Mth.floor(f));
     }
-    int floor(int x, int z) { return floor(x, z, terrain.surfaceY(x, z)); }
+    int floor(int x, int z) {
+        int datum = terrain.datum();
+        return datum != SurfaceGenerator.SMOOTHED ? datum : floor(x, z, terrain.surfaceY(x, z));
+    }
 
     private int node(int nx, int nz) {
         long key = it.unimi.dsi.fastutil.HashCommon.mix(((long) nx << 32) | (nz & 0xFFFFFFFFL));
@@ -103,9 +138,10 @@ final class Underground {
 
     // Rock and caves -----------------------------------------------------------------------------
 
-    /** Stone, deepslate or bedrock for solid rock at a height, before veins. */
+    /** Stone, deepslate or bedrock for solid rock at a height, before veins; bedrock all through below the floor. */
     BlockState rock(int x, int y, int z, int floor) {
-        if (y <= CubeWorld.MIN_Y + 4 && y - CubeWorld.MIN_Y < 1 + Math.floorMod(mix(x, y, z), 5)) return BEDROCK;
+        int bottom = terrain.bedrockY();
+        if (y < bottom || y <= bottom + 4 && y - bottom < 1 + Math.floorMod(mix(x, y, z), 5)) return BEDROCK;
         int vy = vanillaY(y, floor);
         BlockState vein = largeVein(x, y, z, vy);
         if (vein != null) return vein;
@@ -140,8 +176,13 @@ final class Underground {
         return copper ? GRANITE : TUFF;
     }
 
-    /** What fills a cave at a height: air, or lava at the vanilla depth where lava lies. */
-    static BlockState cavity(int y, int floor) { return vanillaY(y, floor) < LAVA_TOP ? LAVA : AIR; }
+    /** Air, or lava strictly below 118 blocks under the floor capped at the world's sea level. */
+    static BlockState cavity(int y, int floor, int sea) {
+        int lavaFloor = Math.min(floor, sea);
+        return vanillaY(y, lavaFloor) < LAVA_TOP ? LAVA : AIR;
+    }
+
+    int lavaY(int y, int floor) { return vanillaY(y, Math.min(floor, terrain.seaLevel())); }
 
     /** The cave noise at a grid node: tunnels, noodles and caverns. Nodes sit every 4 blocks. */
     private double caveNode(int x, int y, int z) {
@@ -157,15 +198,119 @@ final class Underground {
         return value;
     }
 
-    /** Cave noise on the 4-block grid of one cube, 5³ nodes. */
+    /** 22/20/22-bit mixed cube key for {@link #caveFields}, collision-free across the entire Earth span. */
+    static long caveFieldKey(int cx, int cy, int cz) {
+        return it.unimi.dsi.fastutil.HashCommon.mix(io.github.pirut.chunks3.CubeKey.pack(cx, cy, cz));
+    }
+
+    /** Cave noise over one cube: vanilla's cells, or the older caves' 4-block grid of 5³ nodes. */
     double[] caveField(int x0, int y0, int z0) {
+        VanillaCaves caves = vanillaCaves;
+        long key = caveFieldKey(x0 >> 4, y0 >> 4, z0 >> 4);
+        ConcurrentHashMap<Long, double[]> fields = caveFields;
+        double[] cached = fields.get(key);
+        if (cached != null) return cached;
+        double[] made = olderCaveFields.get(key);
+        if (made == null) made = caves == null ? legacyField(x0, y0, z0) : vanillaField(caves, x0, y0, z0);
+        if (fields.size() >= CAVE_FIELDS) {
+            synchronized (this) {
+                if (caveFields == fields) { olderCaveFields = fields; caveFields = new ConcurrentHashMap<>(); }
+            }
+        }
+        caveFields.putIfAbsent(key, made);
+        return made;
+    }
+
+    private double[] legacyField(int x0, int y0, int z0) {
         double[] field = new double[5 * 5 * 5];
         for (int iy = 0; iy < 5; iy++) for (int iz = 0; iz < 5; iz++) for (int ix = 0; ix < 5; ix++)
             field[(iy * 5 + iz) * 5 + ix] = caveNode(x0 + ix * 4, y0 + iy * 4, z0 + iz * 4);
         return field;
     }
 
+    /** Horizontal radius, in blocks, over which rock cover counts nearby cliff faces for vanilla cave density. */
+    private static final int COVER_REACH = 16;
+    /** Maximum horizontal radius, in blocks, over which a column's cave roof protects against cliff-face holes. */
+    static final int CLIFF_SHELL = 5;
+    private static final int[] COVER_DX, COVER_DZ, COVER_DIST;
+    static {
+        List<int[]> offsets = new ArrayList<>();
+        for (int dz = -4; dz <= 4; dz++) for (int dx = -4; dx <= 4; dx++) {
+            if (dx == 0 && dz == 0) continue;
+            int dist = (int) Math.round(Math.hypot(dx * 4.0, dz * 4.0));
+            if (dist <= COVER_REACH) offsets.add(new int[]{dx, dz, dist});
+        }
+        offsets.sort(java.util.Comparator.comparingInt(o -> o[2]));
+        COVER_DX = new int[offsets.size()];
+        COVER_DZ = new int[offsets.size()];
+        COVER_DIST = new int[offsets.size()];
+        for (int i = 0; i < offsets.size(); i++) {
+            COVER_DX[i] = offsets.get(i)[0];
+            COVER_DZ[i] = offsets.get(i)[1];
+            COVER_DIST[i] = offsets.get(i)[2];
+        }
+    }
+
+    private double[] vanillaField(VanillaCaves caves, int x0, int y0, int z0) {
+        double[] field = new double[VanillaCaves.NODES * VanillaCaves.VALUES];
+        int[] grounds = new int[VanillaCaves.NX * VanillaCaves.NZ];
+        int[] floors = new int[VanillaCaves.NX * VanillaCaves.NZ];
+        int minG = Integer.MAX_VALUE, maxG = Integer.MIN_VALUE;
+        for (int iz = 0; iz < VanillaCaves.NZ; iz++) for (int ix = 0; ix < VanillaCaves.NX; ix++) {
+            int x = x0 + ix * 4, z = z0 + iz * 4, g = terrain.surfaceY(x, z);
+            int ci = iz * VanillaCaves.NX + ix;
+            grounds[ci] = g;
+            floors[ci] = floor(x, z, g);
+            if (g < minG) minG = g;
+            if (g > maxG) maxG = g;
+        }
+        int[] grid = null;
+        if (maxG >= y0) {
+            int[] probes = {
+                    terrain.surfaceY(x0 - 16, z0 + 8), terrain.surfaceY(x0 + 32, z0 + 8),
+                    terrain.surfaceY(x0 + 8, z0 - 16), terrain.surfaceY(x0 + 8, z0 + 32),
+                    terrain.surfaceY(x0 - 12, z0 - 12), terrain.surfaceY(x0 + 28, z0 - 12),
+                    terrain.surfaceY(x0 - 12, z0 + 28), terrain.surfaceY(x0 + 28, z0 + 28)
+            };
+            for (int p : probes) {
+                if (p < minG) minG = p;
+                if (p > maxG) maxG = p;
+            }
+            if (maxG - minG > 12 && y0 + 16 > minG - COVER_REACH) {
+                grid = new int[13 * 13];
+                for (int gz = 0; gz < 13; gz++) for (int gx = 0; gx < 13; gx++) {
+                    if (gx >= 4 && gx < 9 && gz >= 4 && gz < 9) {
+                        grid[gz * 13 + gx] = grounds[(gz - 4) * VanillaCaves.NX + (gx - 4)];
+                    } else {
+                        grid[gz * 13 + gx] = terrain.surfaceY(x0 + (gx - 4) * 4, z0 + (gz - 4) * 4);
+                    }
+                }
+            }
+        }
+        for (int iz = 0; iz < VanillaCaves.NZ; iz++) for (int ix = 0; ix < VanillaCaves.NX; ix++) {
+            int x = x0 + ix * 4, z = z0 + iz * 4;
+            int ci = iz * VanillaCaves.NX + ix, ground = grounds[ci], floor = floors[ci];
+            for (int iy = 0; iy < VanillaCaves.NY; iy++) {
+                int y = y0 + iy * 8;
+                int cover = ground - y;
+                if (grid != null && cover > 0) {
+                    int cx = ix + 4, cz = iz + 4;
+                    for (int k = 0; k < COVER_DIST.length; k++) {
+                        int d = COVER_DIST[k];
+                        if (d >= cover) break;
+                        int h = grid[(cz + COVER_DZ[k]) * 13 + cx + COVER_DX[k]];
+                        int c = h < y ? d : d + (h - y);
+                        if (c < cover) cover = c;
+                    }
+                }
+                caves.corner(field, ((iy * VanillaCaves.NZ + iz) * VanillaCaves.NX + ix) * VanillaCaves.VALUES, x, vanillaY(y, floor), z, cover);
+            }
+        }
+        return field;
+    }
+
     static boolean cave(double[] f, int lx, int ly, int lz) {
+        if (f.length == VanillaCaves.NODES * VanillaCaves.VALUES) return VanillaCaves.carved(f, lx, ly, lz);
         int ix = lx >> 2, iy = ly >> 2, iz = lz >> 2;
         double tx = (lx & 3) / 4.0, ty = (ly & 3) / 4.0, tz = (lz & 3) / 4.0;
         double c000 = f[(iy * 5 + iz) * 5 + ix], c100 = f[(iy * 5 + iz) * 5 + ix + 1];
@@ -177,10 +322,7 @@ final class Underground {
 
     /** The same test at one block, exactly as a cube's field gives it. */
     private boolean cave(int x, int y, int z) {
-        int gx = x & ~3, gy = y & ~3, gz = z & ~3;
-        double tx = (x - gx) / 4.0, ty = (y - gy) / 4.0, tz = (z - gz) / 4.0;
-        return Mth.lerp3(tx, ty, tz, caveNode(gx, gy, gz), caveNode(gx + 4, gy, gz), caveNode(gx, gy + 4, gz), caveNode(gx + 4, gy + 4, gz),
-                caveNode(gx, gy, gz + 4), caveNode(gx + 4, gy, gz + 4), caveNode(gx, gy + 4, gz + 4), caveNode(gx + 4, gy + 4, gz + 4)) > 0;
+        return cave(caveField(x & ~15, y & ~15, z & ~15), x & 15, y & 15, z & 15);
     }
 
     /**
@@ -194,13 +336,34 @@ final class Underground {
         return 6;
     }
 
+    /**
+     * Highest y at which caves may open in column {@code (x, z)}, keeping at least {@code roof}
+     * blocks of vertical cover and up to {@link #CLIFF_SHELL} + 1 blocks of horizontal cover from
+     * sheer cliff faces and narrow ridges. Equals {@code ground - roof} on terrain gentler than 45°.
+     */
+    int caveCeiling(int x, int z, int ground, int roof) {
+        if (roof <= 0) return ground;
+        int reach = Math.min(roof - 1, CLIFF_SHELL);
+        int cap = ground;
+        for (int dz = -reach; dz <= reach; dz++) {
+            int span = reach - Math.abs(dz);
+            for (int dx = -span; dx <= span; dx++) {
+                int dist = Math.abs(dx) + Math.abs(dz);
+                if (dist == 0) continue;
+                cap = Math.min(cap, terrain.surfaceY(x + dx, z + dz) + dist);
+            }
+        }
+        return cap - roof;
+    }
+
     /** Whether a block is solid ground as generated, before veins, plants and structures. */
     boolean solid(int x, int y, int z) {
         int ground = terrain.surfaceY(x, z);
         if (y > ground) return false;
-        int depth = ground - y;
-        if (depth < caveRoofAt(x, z, ground)) return true;
-        return !cave(x, y, z);
+        int roof = caveRoofAt(x, z, ground);
+        if (ground - y < roof) return true;
+        if (!cave(x, y, z) || terrain.cavity(y, floor(x, z, ground)) == null) return true;
+        return roof > 0 && y > caveCeiling(x, z, ground, roof);
     }
     private int caveRoofAt(int x, int z, int ground) {
         int slope = Math.abs(terrain.surfaceY(x + 1, z) - terrain.surfaceY(x - 1, z)) + Math.abs(terrain.surfaceY(x, z + 1) - terrain.surfaceY(x, z - 1));
@@ -232,13 +395,14 @@ final class Underground {
     // After the rock is laid: veins, cave plants, structures -------------------------------------
 
     /**
-     * Adds a cube's rock and ore veins, cave plants and structures. {@code kind} is the cube's
-     * cave kind, or null when it holds the surface.
+     * Adds a cube's rock and ore veins, ores other mods add, cave plants and structures.
+     * {@code kind} is the cube's cave kind, or null when it holds the surface.
      */
     void finish(LevelChunkSection section, int cx, int cy, int cz, @Nullable Kind kind,
                 List<CompoundTag> blockEntities, List<CompoundTag> entities) {
         veins(section, cx, cy, cz);
-        if (kind != null) plants(section, cx, cy, cz, kind);
+        modOres.place(section, cx, cy, cz);
+        if (kind != null) plants(section, cx, cy, cz, kind, blockEntities);
         structures.place(section, cx, cy, cz, blockEntities, entities);
     }
 
@@ -412,7 +576,7 @@ final class Underground {
      * regions. Plants need the block beside them inside this cube, so the cube's outer layers
      * above and below go bare.
      */
-    private void plants(LevelChunkSection section, int cx, int cy, int cz, Kind kind) {
+    void plants(LevelChunkSection section, int cx, int cy, int cz, Kind kind, List<CompoundTag> blockEntities) {
         RandomSource random = random(seed ^ mix(cx, cy, cz) ^ 0x504C414E54L);
         int x0 = cx << 4, y0 = cy << 4, z0 = cz << 4;
         for (int ly = 1; ly < 15; ly++) for (int lz = 0; lz < 16; lz++) for (int lx = 0; lx < 16; lx++) {
@@ -438,10 +602,16 @@ final class Underground {
                     boolean patch = Math.floorMod(mix(x0 + lx >> 2, y0 + ly >> 2, z0 + lz >> 2), 100) < 60;
                     if (floor && stone(below) && patch) {
                         section.setBlockState(lx, ly - 1, lz, SCULK, false);
-                        if (roll < 12) section.setBlockState(lx, ly, lz, Blocks.SCULK_SENSOR.defaultBlockState(), false);
-                        else if (roll < 16) section.setBlockState(lx, ly, lz, SHRIEKER, false);
-                        else if (roll < 18) section.setBlockState(lx, ly - 1, lz, Blocks.SCULK_CATALYST.defaultBlockState(), false);
-                        else if (roll < 120) section.setBlockState(lx, ly, lz, VEIN_DOWN, false);
+                        if (roll < 12) {
+                            section.setBlockState(lx, ly, lz, Blocks.SCULK_SENSOR.defaultBlockState(), false);
+                            blockEntities.add(sculkBlockEntity("minecraft:sculk_sensor", x0 + lx, y0 + ly, z0 + lz));
+                        } else if (roll < 16) {
+                            section.setBlockState(lx, ly, lz, SHRIEKER, false);
+                            blockEntities.add(sculkBlockEntity("minecraft:sculk_shrieker", x0 + lx, y0 + ly, z0 + lz));
+                        } else if (roll < 18) {
+                            section.setBlockState(lx, ly - 1, lz, Blocks.SCULK_CATALYST.defaultBlockState(), false);
+                            blockEntities.add(sculkBlockEntity("minecraft:sculk_catalyst", x0 + lx, y0 + ly - 1, z0 + lz));
+                        } else if (roll < 120) section.setBlockState(lx, ly, lz, VEIN_DOWN, false);
                     } else if (ceiling && stone(above) && patch) {
                         section.setBlockState(lx, ly + 1, lz, SCULK, false);
                     } else if (ceiling && roll < 60) section.setBlockState(lx, ly, lz, VEIN_UP, false);
@@ -470,6 +640,15 @@ final class Underground {
                 }
             }
         }
+    }
+
+    private static CompoundTag sculkBlockEntity(String id, int x, int y, int z) {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("id", id);
+        tag.putInt("x", x);
+        tag.putInt("y", y);
+        tag.putInt("z", z);
+        return tag;
     }
 
     private static boolean stone(BlockState state) { return rock(state); }

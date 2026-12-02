@@ -15,7 +15,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
  */
 public final class CubeLight {
     public static final int SIZE = 48, AREA = SIZE * SIZE, VOLUME = AREA * SIZE;
-    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState(), STONE = Blocks.STONE.defaultBlockState();
     private static final ThreadLocal<Field> FIELDS = ThreadLocal.withInitial(Field::new);
     /**
      * Fills a cube whose palette holds one state at once instead of block by block, starts the skylight's spread from
@@ -31,6 +31,7 @@ public final class CubeLight {
     public static final class Field {
         public final BlockState[] states = new BlockState[VOLUME];
         public final byte[] sky = new byte[VOLUME], block = new byte[VOLUME];
+        private final byte[] reducedOpacity = new byte[VOLUME];
         private int[] queue = new int[VOLUME];
         /** Each column's lowest sky block, or {@link #SIZE} with none. */
         private final int[] lowest = new int[AREA];
@@ -48,13 +49,44 @@ public final class CubeLight {
 
     /** As {@link #light(PalettedContainer[], int[][], int)}, the fast way or block by block. */
     public static Field light(@Nullable PalettedContainer<BlockState>[] states, @Nullable int[][] tops, int cy, boolean fast) {
+        return light(states, tops, cy, fast, SkylightPolicy.DEFAULT);
+    }
+
+    /** As {@link #light(PalettedContainer[], int[][], int)}, with skylight only where the dimension's policy has it. */
+    public static Field light(@Nullable PalettedContainer<BlockState>[] states, @Nullable int[][] tops, int cy, SkylightPolicy policy) {
+        return light(states, tops, cy, FAST_LIGHT, policy);
+    }
+
+    /**
+     * As {@link #light(PalettedContainer[], int[][], int, boolean)}: skylight is seeded and spreads only inside the
+     * policy's band ({@link SkylightPolicy#hasSkylight}); block light spreads everywhere. Both ways give the same bytes.
+     */
+    public static Field light(@Nullable PalettedContainer<BlockState>[] states, @Nullable int[][] tops, int cy, boolean fast, SkylightPolicy policy) {
+        return light(states, tops, cy, fast, policy, null);
+    }
+
+    /**
+     * As {@link #light(PalettedContainer[], int[][], int, boolean, SkylightPolicy)}, optionally accepting reduced
+     * outside-served-range halo sections ({@code reducedHalos[c]} is 4,096 packed {@code (opacity << 4 | emission)}
+     * bytes, indexed {@code y << 8 | z << 4 | x}). Reduced slots preserve BOTH exact 4-bit opacity and exact 4-bit
+     * emission losslessly without real block IDs.
+     */
+    public static Field light(@Nullable PalettedContainer<BlockState>[] states, @Nullable int[][] tops, int cy, boolean fast,
+                              SkylightPolicy policy, @Nullable byte[][] reducedHalos) {
         Field field = FIELDS.get();
+        int baseY = (cy - 1) << 4;
+        // The rows of the neighbourhood skylight may reach, as indices; low > high when none.
+        int low = (int) Math.max(0, (long) policy.skyMinY() - baseY), high = (int) Math.min(SIZE - 1, (long) policy.skyMaxY() - baseY);
+        if (reducedHalos != null) {
+            lightWithReduced(field, states, reducedHalos, tops, cy, low, high);
+            return field;
+        }
         if (fast) {
             fillFast(field, states);
-            lightFast(field, states, tops, cy);
+            lightFast(field, states, tops, cy, low, high);
         } else {
             fill(field, states);
-            light(field, tops, cy);
+            light(field, tops, cy, low, high);
         }
         return field;
     }
@@ -108,7 +140,7 @@ public final class CubeLight {
         return state.isAir() ? 0 : state.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
     }
 
-    private static void light(Field field, @Nullable int[][] tops, int cy) {
+    private static void light(Field field, @Nullable int[][] tops, int cy, int skyLow, int skyHigh) {
         byte[] sky = field.sky, block = field.block;
         Arrays.fill(sky, (byte) 0);
         Arrays.fill(block, (byte) 0);
@@ -116,19 +148,19 @@ public final class CubeLight {
         for (int z = 0; z < SIZE; z++) for (int x = 0; x < SIZE; x++) {
             int[] column = tops[(z >> 4) * 3 + (x >> 4)];
             int top = column == null ? CubeWorld.MIN_Y - 1 : column[(z & 15) << 4 | (x & 15)];
-            for (int y = SIZE - 1; y >= 0 && baseY + y > top; y--) sky[index(x, y, z)] = 15;
+            for (int y = skyHigh; y >= skyLow && baseY + y > top; y--) sky[index(x, y, z)] = 15;
         }
         int tail = 0;
         for (int i = 0; i < VOLUME; i++) {
             if (sky[i] == 15 && hasDarkNeighbour(sky, i)) field.queue[tail++] = i;
         }
-        spread(field, sky, tail);
+        spread(field, sky, tail, skyLow, skyHigh);
         tail = 0;
         for (int i = 0; i < VOLUME; i++) {
             int emission = field.states[i].getLightEmission();
             if (emission > 0) { block[i] = (byte) emission; field.queue[tail++] = i; }
         }
-        spread(field, block, tail);
+        spread(field, block, tail, 0, SIZE - 1);
     }
 
     /**
@@ -137,7 +169,8 @@ public final class CubeLight {
      * lowest sky: the spread starts from those, column by column. Light sources are looked for only in the cubes whose
      * palette holds one.
      */
-    private static void lightFast(Field field, @Nullable PalettedContainer<BlockState>[] containers, @Nullable int[][] tops, int cy) {
+    private static void lightFast(Field field, @Nullable PalettedContainer<BlockState>[] containers, @Nullable int[][] tops, int cy,
+                                  int skyLow, int skyHigh) {
         byte[] sky = field.sky, block = field.block;
         Arrays.fill(sky, (byte) 0);
         Arrays.fill(block, (byte) 0);
@@ -146,9 +179,10 @@ public final class CubeLight {
         for (int z = 0; z < SIZE; z++) for (int x = 0; x < SIZE; x++) {
             int[] column = tops[(z >> 4) * 3 + (x >> 4)];
             int top = column == null ? CubeWorld.MIN_Y - 1 : column[(z & 15) << 4 | (x & 15)];
-            int y = SIZE - 1;
-            for (; y >= 0 && baseY + y > top; y--) sky[index(x, y, z)] = 15;
-            lowest[z * SIZE + x] = y + 1;
+            int y = skyHigh;
+            for (; y >= skyLow && baseY + y > top; y--) sky[index(x, y, z)] = 15;
+            // A column with no sky in the band (under the policy's ceiling or above its floor) has none at all.
+            lowest[z * SIZE + x] = y == skyHigh ? SIZE : y + 1;
         }
         int tail = 0;
         for (int z = 0; z < SIZE; z++) for (int x = 0; x < SIZE; x++) {
@@ -160,9 +194,9 @@ public final class CubeLight {
             if (x < SIZE - 1) high = Math.max(high, lowest[z * SIZE + x + 1] - 1);
             if (z > 0) high = Math.max(high, lowest[(z - 1) * SIZE + x] - 1);
             if (z < SIZE - 1) high = Math.max(high, lowest[(z + 1) * SIZE + x] - 1);
-            for (int y = low, end = Math.min(high, SIZE - 1); y <= end; y++) field.queue[tail++] = index(x, y, z);
+            for (int y = low, end = Math.min(high, skyHigh); y <= end; y++) field.queue[tail++] = index(x, y, z);
         }
-        spread(field, sky, tail);
+        spread(field, sky, tail, skyLow, skyHigh);
         tail = 0;
         for (int c = 0; c < 27; c++) {
             PalettedContainer<BlockState> container = containers[c];
@@ -176,7 +210,7 @@ public final class CubeLight {
                 }
             }
         }
-        spread(field, block, tail);
+        spread(field, block, tail, 0, SIZE - 1);
     }
 
     private static boolean hasDarkNeighbour(byte[] light, int i) {
@@ -185,8 +219,11 @@ public final class CubeLight {
                 || (z > 0 && light[i - SIZE] < 15) || (z < SIZE - 1 && light[i + SIZE] < 15) || (y < SIZE - 1 && light[i + AREA] < 15);
     }
 
-    /** Breadth-first spread; every step costs at least one level, more through translucent blocks. */
-    private static void spread(Field field, byte[] light, int tail) {
+    /**
+     * Breadth-first spread; every step costs at least one level, more through translucent blocks. Light never enters
+     * rows below {@code low} or above {@code high}.
+     */
+    private static void spread(Field field, byte[] light, int tail, int low, int high) {
         int head = 0;
         while (head < tail) {
             int i = field.queue[head++];
@@ -200,10 +237,130 @@ public final class CubeLight {
                     case 1 -> { if (x == SIZE - 1) continue; n = i + 1; }
                     case 2 -> { if (z == 0) continue; n = i - SIZE; }
                     case 3 -> { if (z == SIZE - 1) continue; n = i + SIZE; }
-                    case 4 -> { if (y == 0) continue; n = i - AREA; }
-                    default -> { if (y == SIZE - 1) continue; n = i + AREA; }
+                    case 4 -> { if (y <= low) continue; n = i - AREA; }
+                    default -> { if (y >= high) continue; n = i + AREA; }
                 }
                 int next = level - Math.max(1, opacity(field.states[n]));
+                if (next > light[n]) {
+                    light[n] = (byte) next;
+                    if (tail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);
+                    field.queue[tail++] = n;
+                }
+            }
+        }
+    }
+
+    private static void lightWithReduced(Field field, @Nullable PalettedContainer<BlockState>[] containers,
+                                         byte[][] reducedHalos, @Nullable int[][] tops, int cy, int skyLow, int skyHigh) {
+        BlockState[] states = field.states;
+        byte[] opacities = field.reducedOpacity;
+        byte[] sky = field.sky, block = field.block;
+        Arrays.fill(sky, (byte) 0);
+        Arrays.fill(block, (byte) 0);
+        int blockTail = 0;
+        for (int c = 0; c < 27; c++) {
+            int ox = (c % 3) * 16, oz = (c / 3 % 3) * 16, oy = (c / 9) * 16;
+            byte[] reduced = c < reducedHalos.length ? reducedHalos[c] : null;
+            if (reduced != null && reduced.length == 4096) {
+                for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) {
+                    int base = index(ox, oy + y, oz + z);
+                    int rbase = (y << 8) | (z << 4);
+                    for (int x = 0; x < 16; x++) {
+                        byte packed = reduced[rbase | x];
+                        int op = (packed >>> 4) & 0xF;
+                        int em = packed & 0xF;
+                        int i = base + x;
+                        states[i] = op >= 15 ? STONE : AIR;
+                        opacities[i] = (byte) op;
+                        if (em > 0) {
+                            block[i] = (byte) em;
+                            if (blockTail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);
+                            field.queue[blockTail++] = i;
+                        }
+                    }
+                }
+                continue;
+            }
+            PalettedContainer<BlockState> container = containers[c];
+            if (container == null) {
+                for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) {
+                    int base = index(ox, oy + y, oz + z);
+                    Arrays.fill(states, base, base + 16, AIR);
+                    Arrays.fill(opacities, base, base + 16, (byte) 0);
+                }
+                continue;
+            }
+            BlockState only = container.get(0, 0, 0);
+            if (!container.maybeHas(s -> s != only)) {
+                byte op = (byte) opacity(only);
+                int em = only.getLightEmission();
+                for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) {
+                    int base = index(ox, oy + y, oz + z);
+                    Arrays.fill(states, base, base + 16, only);
+                    Arrays.fill(opacities, base, base + 16, op);
+                    if (em > 0) {
+                        for (int i = base; i < base + 16; i++) {
+                            block[i] = (byte) em;
+                            if (blockTail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);
+                            field.queue[blockTail++] = i;
+                        }
+                    }
+                }
+                continue;
+            }
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) {
+                int base = index(ox, oy + y, oz + z);
+                for (int x = 0; x < 16; x++) {
+                    BlockState state = container.get(x, y, z);
+                    int i = base + x;
+                    states[i] = state;
+                    opacities[i] = (byte) opacity(state);
+                    int em = state.getLightEmission();
+                    if (em > 0) {
+                        block[i] = (byte) em;
+                        if (blockTail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);
+                        field.queue[blockTail++] = i;
+                    }
+                }
+            }
+        }
+        spreadReduced(field, block, blockTail, 0, SIZE - 1);
+
+        int baseY = (cy - 1) << 4;
+        for (int z = 0; z < SIZE; z++) for (int x = 0; x < SIZE; x++) {
+            int[] column = tops[(z >> 4) * 3 + (x >> 4)];
+            int top = column == null ? CubeWorld.MIN_Y - 1 : column[(z & 15) << 4 | (x & 15)];
+            for (int y = skyHigh; y >= skyLow && baseY + y > top; y--) sky[index(x, y, z)] = 15;
+        }
+        int skyTail = 0;
+        for (int i = 0; i < VOLUME; i++) {
+            if (sky[i] == 15 && hasDarkNeighbour(sky, i)) {
+                if (skyTail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);
+                field.queue[skyTail++] = i;
+            }
+        }
+        spreadReduced(field, sky, skyTail, skyLow, skyHigh);
+    }
+
+    private static void spreadReduced(Field field, byte[] light, int tail, int low, int high) {
+        byte[] opacities = field.reducedOpacity;
+        int head = 0;
+        while (head < tail) {
+            int i = field.queue[head++];
+            int level = light[i];
+            if (level <= 1) continue;
+            int x = i % SIZE, z = i / SIZE % SIZE, y = i / AREA;
+            for (int d = 0; d < 6; d++) {
+                int n;
+                switch (d) {
+                    case 0 -> { if (x == 0) continue; n = i - 1; }
+                    case 1 -> { if (x == SIZE - 1) continue; n = i + 1; }
+                    case 2 -> { if (z == 0) continue; n = i - SIZE; }
+                    case 3 -> { if (z == SIZE - 1) continue; n = i + SIZE; }
+                    case 4 -> { if (y <= low) continue; n = i - AREA; }
+                    default -> { if (y >= high) continue; n = i + AREA; }
+                }
+                int next = level - Math.max(1, opacities[n] & 0xFF);
                 if (next > light[n]) {
                     light[n] = (byte) next;
                     if (tail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);

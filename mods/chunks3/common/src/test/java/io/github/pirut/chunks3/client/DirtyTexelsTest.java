@@ -7,6 +7,20 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DirtyTexelsTest {
+    @Test void aReplacementPublishesAllDirtySlotsOnceAndRetriesAfterFailure() {
+        DirtyTexels dirty = new DirtyTexels();
+        dirty.mark(100);
+        dirty.mark(1);
+        assertThrows(IllegalStateException.class, () -> dirty.flushWhole(() -> { throw new IllegalStateException(); }));
+        int[] published = {0};
+        dirty.flushWhole(() -> published[0]++);
+        dirty.flushWhole(() -> published[0]++);
+        assertEquals(1, published[0]);
+        dirty.mark(1);
+        dirty.flushWhole(() -> published[0]++);
+        assertEquals(2, published[0]);
+    }
+
     @Test void coalescesOnlyAdjacentRecordsAndHandlesZeroDuplicatesAndReuse() {
         DirtyTexels dirty = new DirtyTexels();
         for (int slot : new int[] {9, 0, 4, 3, 4, 10, 262143}) dirty.mark(slot);

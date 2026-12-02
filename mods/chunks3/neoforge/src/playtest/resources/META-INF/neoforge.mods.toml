@@ -1,0 +1,21 @@
+# CI-only play-test driver. Never released: it lives in the playtest source set, which no jar packages.
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "chunks3playtest"
+version = "0.0.0"
+displayName = "Chunks3 CI play-test"
+description = '''Drives a GitHub Actions client through the Chunks3 play-test scenarios. Does nothing elsewhere.'''
+
+# Chunks3 offers its "flawless frames" switch to mods that name a handler here (see Chunks3's Flawless).
+[modproperties.chunks3playtest]
+"frex:flawless_frames_handler" = "io.github.pirut.chunks3.playtest.PlaytestFlawless"
+
+[[dependencies.chunks3playtest]]
+modId = "chunks3"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"

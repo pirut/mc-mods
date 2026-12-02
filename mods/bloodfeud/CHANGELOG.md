@@ -1,5 +1,88 @@
 # Changelog
 
+## 0.1.0-beta.3
+
+- **Packs don't settle where you fought them.** A pack that forms withdraws 150 to 400 blocks first, to dry, level
+  ground inside the world border that no other pack holds (read from the world generator or the Earth's map data,
+  without loading anything), and makes its home and camp there. With no such ground, or in the Nether, it settles
+  where it formed. Packs that already have a home keep it.
+- **Packs patrol their ground.** Within about 500 blocks of its home, away from its camp, a pack's patrol can find you:
+  a Brute and a few grunts, out of the dark and away from player blocks. A Brute of the pack that is hunting you
+  always comes this way, Boss or not, anywhere in that ground. Every mob a pack sends out (a patrol, a garrison, a
+  Packcaller's grunts) comes out the same way, drops nothing and gives no experience (after a reload too), and goes
+  back to the pack when it's over: nothing it sent out stays behind. A pack whose Brutes are resting sends at most one
+  wave of grunts until they're back.
+- **A Brute that rises leaves.** It turns and walks off, toward its pack's home if it has one, and is gone once you
+  can't see it (20 seconds at most). It never walks into ground that isn't loaded, and it can't hurt you while it
+  goes. It rests about 5 minutes (saved, so a restart doesn't cut it short), then comes back through the feud:
+  hunting you, on patrol, or at its pack's home.
+- A mob rises at most once. A mob that saw kills while it wasn't loaded, or while too many Brutes were out, now rises
+  later instead of never.
+- The Ledger and `/bloodfeud packs` say "Camp (on the move to a new home)" while a pack picks its ground.
+- New settings `retreatMinDistance`, `retreatMaxDistance`, `patrolRange`, `patrolChancePercent`, `risenLeaveSeconds`
+  and `risenRestSeconds`.
+
+## 0.1.0-beta.2
+
+- **Camps get built whether or not you stay near.** Up to beta.1 a settlement was only built once every player was
+  past a standoff distance (about 270 blocks at the default view distance), so a pack whose home you stayed around
+  never got its camp or stronghold, though the Ledger said it had one.
+- **You can watch them build.** While you can see the site, a crew of the pack's own mobs puts its new camp, upgrade or
+  repair up block by block, a few blocks a second. While nobody can, it is built off screen, quickly, on ground loaded
+  just for the build and let go after. It's one saved build either way: it carries on from the same step when you come
+  into view, leave, or the server restarts.
+- On the Earth, a site nobody can see has its cubes asked for, and with Earth Platform build 78 or later kept loaded,
+  just for its build. Nothing is ever written to ground that isn't loaded, or to the Earth's void air.
+- Killing a pack's builders stalls its build until the pack sends a new crew, about five minutes later. Its Brutes
+  remember who killed their builders and say so.
+- The Ledger, `/bloodfeud packs` and the maps say how far along a settlement is: "Camp, being built (40%)", or "Camp
+  (not built yet)" before a pack has picked its site.
+- Builders only place a block they can reach and see, and are only moved where it's safe to stand. A block no builder
+  can get at is put up off screen later. Builders drop nothing, gear included, give no experience, and don't burn in
+  daylight.
+- A camp counts as its own only the blocks it put down, while they still stand: a player's block in the site is never
+  replaced, even across a restart. A pack beaten down mid-build falls to ruin over everything it put up.
+- A pack's site keeps room for a Stronghold, and no other pack builds there.
+- New setting `campBlocksPerMinute`: each builder's pace (default 60). Stashes are filled as they are placed.
+
+## 0.1.0-beta.1
+
+- Blood Feud is now in beta. This release has the same code as 0.1.0-alpha.6; see its notes below.
+
+## 0.1.0-alpha.6
+
+- **Works in Earth Platform worlds.** Packs find ground and build their camps, outposts, strongholds and towns at
+  real heights, from below sea level to the high mountains, with or without Sable. Earth Platform stays optional.
+- Fixed Earth servers freezing, and being stopped by the watchdog, while a pack far from any player looked for a camp
+  site: it waited for map downloads on the server thread.
+- On the Earth, player builds and containers are protected at every height and while no one is near to keep them
+  loaded. A settlement only counts as built once its blocks are really in the world.
+- Settlements that older versions recorded on the Earth are let go, because some were never built: those packs find
+  a new site, and whatever stands at the old one is left alone.
+- On the Earth, bells scare Brutes, the spawn safe radius follows where new players arrive, and new packs are named
+  after the biome they stand in.
+- If Blood Feud can't work with the installed Earth Platform, it says so once in the log and builds nothing there.
+- Fixed camps writing over player blocks that stand in the camp's own places, in every dimension: bricks where a
+  campfire was are no longer turned back into a campfire by a ruin, repair or upgrade, and the rest of the camp still
+  ruins and repairs around them.
+- Fixed camp stash chests always being empty: their loot was wiped as they were named. A repair still never refills a
+  stash that was emptied.
+
+## 0.1.0-alpha.5
+
+- Automatic settlement changes (new camps, tier upgrades, ruinations, repairs, abandoned-site crumbling, and faction banner swaps) now only happen off-screen while players are outside view/standoff range, preventing structures from popping in front of players.
+- In-flight automatic settlement builds immediately pause if a player approaches and seamlessly finish once the player leaves.
+- Off-screen settlement updates use brief, auto-expiring, concurrency-capped chunk tickets that are released immediately upon completion, pause, cancellation, or shutdown.
+- Manual operator commands (`/bloodfeud camp ...`, `upgrade`, `ruin`) continue to apply immediately on demand.
+
+## 0.1.0-alpha.4
+
+- **Growing gang camps and towns.** Packs now build physical settlements at their home and expand them as they grow: **Camp -> Outpost -> Stronghold -> Town** (crowning a King unlocks a Town). Each of the six mob families builds in its own vanilla block palette, with tents, watchtowers, boss halls, fortified walls, gatehouses, tavern, jail, war forge, smuggler stalls, loot stashes, and garrison patrols. Settlements build incrementally only in loaded chunks and protect player builds and containers.
+- **Ruined settlements and recovery.** All four tiers have ruined forms (**Ruined Camp / Outpost / Stronghold / Town**) when a pack's numbers are beaten down or when a pack is wiped out, and packs automatically repair their home if they rebuild.
+- **Toggleable.** Set `buildCamps=false` in `config/bloodfeud.properties` or run `/bloodfeud camps off` in-game to return to classic Blood Feud without physical settlements.
+- **Operator camp commands.** Spawn, upgrade, or ruin camps on demand with `/bloodfeud camp <family> [camp|outpost|stronghold|town] [ruined]`, `/bloodfeud camp upgrade`, `/bloodfeud camp ruin`, and `/bloodfeud camps [on|off]`.
+- Needs Pirut Lib 0.1.0-alpha.3.
+
 ## 0.1.0-alpha.3
 
 - **Scars you can see on the body.** With Blood Feud on your client, a Brute that came back from death wears its

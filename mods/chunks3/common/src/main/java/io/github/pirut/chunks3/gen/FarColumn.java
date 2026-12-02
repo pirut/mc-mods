@@ -11,7 +11,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 public final class FarColumn {
     /** The lowest section's Y in this level's section units; everything below counts as solid ground. */
     public int bottom;
-    /** Optional immutable prototype base; sections remain the authoritative legacy/edit boundary. */
+    /** The column as runs. With sections too, both hold the same; with none, the runs alone are the column. */
     @javax.annotation.Nullable public FarSurfacePacket packet;
     /** Sections from the bottom upward; null for one that is all air. Everything above is air. */
     public final List<LevelChunkSection> sections = new ArrayList<>();
@@ -21,4 +21,26 @@ public final class FarColumn {
      * or water height; from 0 up to one voxel.
      */
     public final short[] drops = new short[256];
+
+    /**
+     * Which cube columns under this column players have edited (see the far server's edit signals), so a generator
+     * that guesses trees from the seed leaves them out there. Null when nothing is known, as in tests.
+     */
+    @javax.annotation.Nullable public Edited edited;
+
+    /** Which cube columns players have edited. Asked on the thread making the column. */
+    @FunctionalInterface
+    public interface Edited {
+        boolean edited(int cubeX, int cubeZ);
+    }
+
+    /** Whether the cube column holding block x, z has been edited. */
+    public boolean editedAt(int blockX, int blockZ) { return edited != null && edited.edited(blockX >> 4, blockZ >> 4); }
+
+    /** Whether any cube column under the square of blocks from x0, z0, {@code width} wide, has been edited. */
+    public boolean editedIn(int x0, int z0, int width) {
+        if (edited == null) return false;
+        for (int cz = z0 >> 4; cz <= (z0 + width - 1) >> 4; cz++) for (int cx = x0 >> 4; cx <= (x0 + width - 1) >> 4; cx++) if (edited.edited(cx, cz)) return true;
+        return false;
+    }
 }

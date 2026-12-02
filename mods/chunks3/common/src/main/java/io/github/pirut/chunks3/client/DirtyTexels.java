@@ -16,6 +16,12 @@ final class DirtyTexels {
         dirty.set(texel);
     }
 
+    void flushWhole(Runnable publish) {
+        if (dirty.isEmpty()) return;
+        publish.run();
+        dirty.clear();
+    }
+
     /** Uploads each run of adjacent texels once. A run whose upload throws stays dirty, as do the runs after it. */
     void flush(Upload upload) {
         int first = dirty.nextSetBit(0);
