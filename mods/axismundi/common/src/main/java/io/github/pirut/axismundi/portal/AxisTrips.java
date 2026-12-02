@@ -74,6 +74,9 @@ public final class AxisTrips {
     private static final AtomicLong DEFERRED = new AtomicLong();
     private static final AtomicLong IMMEDIATE = new AtomicLong();
     private static final AtomicLong UNREADY_RUNS = new AtomicLong();
+    private static final AtomicLong REKEYED_RUNS = new AtomicLong();
+    /** The cubes the running step was leased and checked for (server thread, set only while a step runs). */
+    @Nullable private static long[] runningStepKeys;
     private static final AtomicLong LONGEST_ADVANCE_NANOS = new AtomicLong();
 
     private AxisTrips() {}
@@ -84,8 +87,14 @@ public final class AxisTrips {
     /** Destinations returned straight to vanilla, the cubes already loaded. */
     public static long immediateTeleports() { return IMMEDIATE.get(); }
 
-    /** Steps that found a cube missing when they were about to run (re-leased instead). Should stay 0. */
+    /** Steps that found a cube of their own lease missing when they ran (re-leased instead). Should stay 0. */
     public static long unreadyRuns() { return UNREADY_RUNS.get(); }
+
+    /**
+     * Steps that found they need cubes they were not leased for, because the world changed while they waited (another
+     * trip linked or built a frame nearby), and so asked for those cubes and waited again. Expected now and then.
+     */
+    public static long rekeyedRuns() { return REKEYED_RUNS.get(); }
 
     /** Longest time one call into a trip's steps took on the server thread, in milliseconds (building included). */
     public static double longestAdvanceMillis() { return LONGEST_ADVANCE_NANOS.get() / 1_000_000.0; }
@@ -194,12 +203,15 @@ public final class AxisTrips {
             if (trip.exit == null) {
                 if (!trip.stepReady()) return null;
                 Outcome outcome;
+                runningStepKeys = trip.stepKeys;
                 try {
                     outcome = trip.step.run(trip.axis, trip.cubes, trip.entity);
                 } catch (RuntimeException failure) {
                     AxisMundi.LOGGER.error("Axis Mundi {} trip for {} failed", trip.kind, trip.entity, failure);
                     trip.close();
                     return null;
+                } finally {
+                    runningStepKeys = null;
                 }
                 if (outcome instanceof Stop stop) {
                     AxisMundi.LOGGER.debug("Axis Mundi {} trip for {} stopped: {}", trip.kind, trip.entity, stop.why());
@@ -331,15 +343,27 @@ public final class AxisTrips {
         }
     }
 
-    /** Whether every cube of a key set is loaded (for steps that check before reading). */
+    /**
+     * Whether every cube of a key set is loaded (for steps that check before reading). A missing cube the running step
+     * was leased for counts as {@link #unreadyRuns} (a bug: leased cubes stay loaded); one it was not leased for, as
+     * {@link #rekeyedRuns} (its key set grew while it waited).
+     */
     static boolean loaded(ServerCubeWorld cubes, long[] keys) {
         for (long key : keys) {
             if (cubes.cube(key) == null) {
-                UNREADY_RUNS.incrementAndGet();
+                (contains(runningStepKeys, key) ? UNREADY_RUNS : REKEYED_RUNS).incrementAndGet();
                 return false;
             }
         }
         return true;
+    }
+
+    private static boolean contains(@Nullable long[] keys, long key) {
+        if (keys == null) return false;
+        for (long k : keys) {
+            if (k == key) return true;
+        }
+        return false;
     }
 
     /** Joins key arrays, dropping repeats. */

@@ -902,10 +902,12 @@ class AxisPortalsIntegrationTest {
             // ---- Readiness summary ----
             assertSourcesUntouched(server, "before Readiness summary");
             AxisMundi.LOGGER.info("[AxisPortalsTest] phase: Readiness summary (max tick so far {} ms)", String.format("%.0f", maxTickMillis(server)));
-            assertEquals(unreadyBefore, AxisTrips.unreadyRuns(), "No trip step may run with a cube missing");
+            // A step whose key set grew while it waited (another trip linked a frame nearby) re-leases: that is
+            // rekeyedRuns, not a step running without its cubes.
+            assertEquals(unreadyBefore, AxisTrips.unreadyRuns(), "No trip step may run with a cube of its lease missing");
             waitUntil(server, () -> AxisTrips.active(server) == 0, 30_000, "every trip finished");
-            AxisMundi.LOGGER.info("[AxisPortalsTest] immediate={} deferred={} gatewayProbes={} longestPortalStepMs={} maxTickMs={}",
-                    AxisTrips.immediateTeleports(), AxisTrips.deferredTeleports(), AxisGateways.probes(),
+            AxisMundi.LOGGER.info("[AxisPortalsTest] immediate={} deferred={} rekeyed={} gatewayProbes={} longestPortalStepMs={} maxTickMs={}",
+                    AxisTrips.immediateTeleports(), AxisTrips.deferredTeleports(), AxisTrips.rekeyedRuns(), AxisGateways.probes(),
                     String.format("%.1f", AxisTrips.longestAdvanceMillis()),
                     String.format("%.1f", maxTickMillis(server)));
             onServer(server, () -> server.getPlayerList().remove(player.get()));
