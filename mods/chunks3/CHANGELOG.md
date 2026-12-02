@@ -11,6 +11,14 @@
 
 ## Unreleased
 
+- **Issue fixes from Earth Platform's build 89.** A tree another mod builds with a null root placer no longer fails
+  the cube (it left a square hole); each hook into another mod is checked against the installed mod and left out with
+  one log line when it no longer fits (`MixinTargetCheck`); ProtoManly's Weather storms no longer stop the game;
+  Twilight Forest 4.8 portals light again; HBM Nuclear Tech nuclear blasts carve their crater in a cubic world;
+  Xaero's maps draw on Fabric; the game starts with Embeddium installed; with Sable, the sea is not drawn inside a
+  sealed hull; a chunk loader that still would not fit no longer lets go of lapsed portal exits; biomes carry the
+  `minecraft:overworld` biome tag some mods' spawn rules ask for; a generator can set how deep cave lava starts
+  (`SurfaceGenerator.caveLavaDepth`).
 - **Stability pass.** A cube whose read or generation ends in an error is tried again instead of staying pending for
   good; the periodic save hands regions to the writer instead of waiting on the disk (a flushing save still waits) and
   `/save-off` holds the cube files still; one region that cannot be written no longer stops the others; a failed far
@@ -24,6 +32,10 @@
   terrain (Earth Platform #348, #308). Hidden-range culling after the depth pre-pass sizes its depth pyramid itself:
   Mesa answered textureSize wrongly for small levels, and BSL and Complementary showed sky-colored holes in far hills.
   The Photon adapter (Macs, software GL) handles Photon 1.4 and 1.2a.
+- **Credits page.** Chunks3's settings screen has a Credits button: the projects the engine learned from (Voxy,
+  Distant Horizons, Horizon, SeedGen, Cubic Chunks, Earth Platform), everyone who reported a Chunks3 issue and everyone
+  whose Chunks3 pull request was merged. The lists come from `CREDITS.md` and GitHub through `tools/update_credits.py`,
+  which each Chunks3 release runs before it builds.
 - **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
   chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
   per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows
