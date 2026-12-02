@@ -167,6 +167,9 @@ public final class Live {
     final Works works = new Works(this);
     /** Workers at the worksites, and the pens' animals (WORKSITES.md, W3). */
     final Workers workers = new Workers(this);
+    /** Mobs breaking in to their player ({@code sieges=true}). */
+    final Sieges sieges = new Sieges();
+    private boolean siegesWereOn;
     /** The packs' miners (WORK.md). */
     final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
@@ -723,6 +726,13 @@ public final class Live {
             for (ServerPlayer p : server.getPlayerList().getPlayers()) encounters(p, gt);
         }
         if (gt % 40 == 11) sendScars();
+        if (BloodFeud.config().sieges) {
+            siegesWereOn = true;
+            if (gt % Sieges.PERIOD == 3) sieges.tick(this, gt);
+        } else if (siegesWereOn) {
+            siegesWereOn = false;
+            sieges.clear(server);
+        }
         if (gt % 5 == 2) {
             for (Active a : active.values()) {
                 Brute b = data.feud.brute(a.brute);
@@ -1148,8 +1158,16 @@ public final class Live {
         mob.setTarget(p);
         Brute boss = f.brute(pk.boss);
         String type = boss != null ? boss.entityType : leader.entityType;
-        int grunts = Math.min(pk.grunts, 2 + random.nextInt(2));
+        boolean siege = BloodFeud.config().sieges;
+        int tier = siegeTier(pk);
+        // With sieges on, a stronger pack sends more: two more grunts a tier, and from a Stronghold up a creeper.
+        int grunts = Math.min(pk.grunts, 2 + random.nextInt(2) + (siege ? 2 * (tier - 1) : 0));
         int out = 0;
+        if (siege && tier >= SettlementTier.STRONGHOLD.level
+                && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) {
+            Mob sapper = spawnMember(level, pk, "minecraft:creeper", mob.blockPosition(), false, outing, pk.id);
+            if (sapper != null) sapper.setTarget(p);
+        }
         for (int i = 0; i < grunts; i++) {
             Mob g = spawnMember(level, pk, type, mob.blockPosition(), false, outing, pk.id);
             if (g == null) continue;
@@ -1233,6 +1251,32 @@ public final class Live {
             long rest = Outings.restAfter(o, gt);
             if (o.pack != null && rest > 0) rested.merge(o.pack, rest, Math::max);
         }
+    }
+
+    /**
+     * Everything the feud has out that could lay siege: each Brute in the world that isn't walking off, and each
+     * member of an outing, with the tier of its pack (1 for a lone Brute's).
+     */
+    void eachSieger(java.util.function.ObjIntConsumer<Mob> each) {
+        for (Active a : new ArrayList<>(active.values())) {
+            if (a.leaveUntil >= 0) continue;
+            ServerLevel level = server.getLevel(a.dimension);
+            Brute b = data.feud.brute(a.brute);
+            if (level == null || b == null || !(level.getEntity(a.entity) instanceof Mob mob) || !mob.isAlive()) continue;
+            each.accept(mob, siegeTier(data.feud.packOf(b)));
+        }
+        for (Outings.Outing o : outings.all()) {
+            int tier = siegeTier(o.pack == null ? null : data.feud.pack(o.pack));
+            for (UUID m : new ArrayList<>(o.members)) {
+                if (memberEntity(m) instanceof Mob mob && mob.isAlive()) each.accept(mob, tier);
+            }
+        }
+    }
+
+    /** How strong a pack's siege is: its settlement's tier, built or earned, and 1 for no pack. */
+    static int siegeTier(Pack pk) {
+        if (pk == null) return 1;
+        return Math.max(1, Math.max(pk.builtTier, pk.tier == null ? 1 : pk.tier.level));
     }
 
     private Entity memberEntity(UUID id) {

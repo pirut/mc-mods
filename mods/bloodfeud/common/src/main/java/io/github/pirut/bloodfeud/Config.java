@@ -62,6 +62,11 @@ public final class Config {
      * rivers and stronger neighbours (TERRITORY.md); false keeps a radius round home. Needs the strategy on.
      */
     public boolean territory = true;
+    /**
+     * Sieges: what a pack sends after a player breaks through the blocks in its way (never containers, never with
+     * mobGriefing off), and strong packs send bigger parties, with a creeper. Off unless a world turns it on.
+     */
+    public boolean sieges = false;
     /** Every number of the strategic layer, by name (config keys tuning.<name>). */
     public final Tuning tuning = Tuning.defaults();
 
@@ -94,6 +99,7 @@ public final class Config {
         c.strategy = PropertiesFile.bool(p, "strategy", c.strategy);
         c.strategyAsync = PropertiesFile.bool(p, "strategyAsync", c.strategyAsync);
         c.territory = PropertiesFile.bool(p, "territory", c.territory);
+        c.sieges = PropertiesFile.bool(p, "sieges", c.sieges);
         for (String key : p.stringPropertyNames()) {
             if (!key.startsWith("tuning.")) continue;
             String name = key.substring("tuning.".length());
@@ -166,12 +172,19 @@ public final class Config {
                 # Packs hold their ground as chunks that grow over the land, along valleys and coasts, held back by
                 # mountains, rivers and stronger neighbours, with markers at their borders. false keeps a radius.
                 territory=%b
+                # Sieges (off unless you turn them on). The mobs a pack sends after you break through the blocks in
+                # their way when they can't reach you: wood, glass and stone for a camp's pack, deepslate for an
+                # Outpost's, iron for a Stronghold's, anything short of obsidian for a Town's. Blocks drop as if mined. They never
+                # break chests or anything else that holds something, and do nothing with the mobGriefing game rule
+                # off. Stronger packs also send bigger patrols, and from a Stronghold up a creeper comes along and
+                # blows itself up at your wall (an explosion does break chests, and spills what was in them).
+                sieges=%b
 
                 # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
                 """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
                 maxActiveBrutes, maxPacks, announceNews, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
-                strategy, strategyAsync, territory);
+                strategy, strategyAsync, territory, sieges);
         StringBuilder tuned = new StringBuilder(text);
         for (java.util.Map.Entry<String, Double> e : tuning.values().entrySet()) {
             double v = e.getValue();

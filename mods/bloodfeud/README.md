@@ -146,6 +146,23 @@ Settings in `config/bloodfeud.properties`: `campBlocksPerMinute` (each builder's
 `risenRestSeconds` (how long a risen Brute stays away, default 300). Turn automatic
 pack settlements off or back on anytime with `buildCamps=false` or `/bloodfeud camps off` and `/bloodfeud camps on`.
 
+## Sieges (off unless you turn them on)
+
+Out of the box, Blood Feud never touches what you built: a wall keeps a pack out. Set `sieges=true` in
+`config/bloodfeud.properties` and that changes.
+
+- **They break in.** A Brute or a pack mob that is after you and can't reach you stops at the wall for a second, then
+  breaks the block in its way, with the cracks and sounds of someone digging, and comes through. It cuts a doorway on
+  the level, steps up to a player above it and down to one below.
+- **Stronger packs break harder things.** A lone Brute or a camp's pack gets through wood, dirt, glass,
+  stone and bricks; an Outpost's through deepslate and end stone too; a Stronghold's through iron doors, iron bars and
+  metal blocks; a Town's through anything short of obsidian. Obsidian always holds.
+- **Stronger packs send more.** A patrol brings two more grunts for every step its pack's settlement has grown, and
+  from a Stronghold up a creeper comes with it and blows itself up at your wall.
+- **What they leave alone.** A broken block drops as if you had mined it. They never break a chest, furnace, bed, sign
+  or anything else that holds something (a creeper's blast is still a blast). With the `mobGriefing` game rule off
+  nothing is broken and no creeper comes.
+
 ## Relics
 
 Kill a Boss, a King or a Brute of level 10 or more and it drops its **relic**: a weapon named after it ("Vosk's
