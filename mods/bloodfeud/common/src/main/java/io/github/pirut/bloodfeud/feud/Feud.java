@@ -719,7 +719,19 @@ public final class Feud {
 
     /** Whether {@code (x, z)} in {@code dimension} is in the ground a pack patrols. */
     public boolean inTerritory(Pack p, String dimension, double x, double z) {
+        if (territorial() && p.cells.size() > 1) { // its ground as it holds it (TERRITORY.md)
+            return p.dimension.equals(dimension) && p.cells.contains(io.github.pirut.bloodfeud.feud.territory.Territory.key(
+                    homeCell((int) Math.floor(x)), homeCell((int) Math.floor(z))));
+        }
         return p.distanceTo(dimension, x, z) <= patrolRange;
+    }
+
+    /** The pack whose ground holds a place, or null (TERRITORY.md; with territory off, none). */
+    public Pack holder(String dimension, double x, double z) {
+        if (!territorial()) return null;
+        long k = io.github.pirut.bloodfeud.feud.territory.Territory.key(homeCell((int) Math.floor(x)), homeCell((int) Math.floor(z)));
+        for (Pack p : packs.values()) if (p.dimension.equals(dimension) && p.cells.contains(k)) return p;
+        return null;
     }
 
     /**

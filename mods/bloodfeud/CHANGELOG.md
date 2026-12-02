@@ -10,6 +10,12 @@
   (caves included) off the server thread. Upkeep, tribute to Kings, and settlement upgrades that cost stone, ore and a
   food surplus. Rare ore makes a Boss stronger.
 - **Splits**: a Brute bound to a player it hunts can walk out of an ambitious, bitter pack and found its own.
+- **Packs hold real ground.** A pack's ground is no longer a circle: it is the chunks it has won, grown out from home
+  across the land the way the land allows, along valleys and coasts, held back by mountains, rivers and the sea, drawn
+  to what it lacks, pushed back by stronger neighbours. Raids take border ground; a weakened pack shrinks. Its borders
+  are marked in the world with posts and banners in its colour (never by your builds), the Ledger's map shows each
+  pack's ground, and walking into it tells you whose it is. What a pack's land gives is what it lives on. New setting
+  `territory` (on; off keeps the old radius). See TERRITORY.md.
 - **Blood Feud speaks European Portuguese.** Each player sees it in their own game language (Portuguese for any
   Portuguese, English otherwise), without the mod on the client: Brutes' lines and epithets, news, pack chronicles,
   the Ledger (book and screen), `/bloodfeud` replies, relics, the map, stashes. Place names and pack titles follow

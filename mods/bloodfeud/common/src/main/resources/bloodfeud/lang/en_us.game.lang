@@ -80,3 +80,4 @@ relic.hexblade.text=Curses what it cuts: weakness and slowness.
 relic.remembers=Remembers: {0}
 relic.remembers.poisons=Remembers: {0} (poisons)
 relic.remembers.slows=Remembers: {0} (slows)
+game.entering=Ground of {0}

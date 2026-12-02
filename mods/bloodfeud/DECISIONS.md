@@ -45,6 +45,13 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-31 | o mesmo GameTest e o cenário `mine`, com um reinício real | passa nos dois (D-40) |
 | AC-32 | `tools/bridge` cenário `mine` | passa: p95 da parte do mod 1,37 ms com 20 packs a minerar (D-41, D-42) |
 | AC-33 | GameTest `FeudGameTests.minersGoFarWhenNothingIsNear` (Fabric) | passa: rocha só a 64 blocos (D-42) |
+| AC-34 | `territory/TerritoryTest` | passa: redondo em terreno plano, segue o vale com uma serra, não atravessa um rio fechado (D-45) |
+| AC-35 | `territory/TerritoryTest` | passa: o mais forte fica com mais terra, o enfraquecido perde bordas, fronteira estável 100 noites |
+| AC-36 | `territory/TerritoryTest` | passa: um só dono por célula, tudo ligado a casa, mesma história dá o mesmo mapa |
+| AC-37 | `territory/FeudTerritoryTest` e cenário `territory` | passa: 66 a 69 ms por noite com 1000 clãs; p95 do mod 0,27 a 0,51 ms entre noites num servidor real |
+| AC-38 | cenário `territory` (reinício real) e `SaveCompatTest` | passa: o território de cada clã igual depois de parar e arrancar |
+| AC-39 | GameTest `bordersAreMarkedAndUnmarked` e cenário `territory` | passa nos dois (D-45) |
+| AC-40 | `territory/GroundTest` | passa: terra rica na fronteira atrai incursões (0,071 contra 0,015 sem o fator) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -701,6 +708,41 @@ dá à geopolítica objetivos concretos (terra fértil, fronteiras naturais); o 
 fora da thread do servidor. (d) **Mudança de contrato** quando for feito: o raio de 192 blocos do D-5 é substituído
 pelas células; o A4 muda outra vez. Alternativas rejeitadas: fronteira contínua de blocos (muitos blocos, mexe muito
 no terreno) e território só no mapa (o utilizador quer vê-lo no mundo). Ainda não há código: começa pela fase T1.
+
+### D-45 O território orgânico, feito e medido (T1 a T4)
+
+(a) O D-44 fixou o desenho; esta entrada diz o que a construção mostrou. (b) e (c), por fase:
+- **T1, o motor.** As células crescem a partir de casa pelo custo de atravessar (caminho mais curto), com influência =
+  poder − custo + atração do que falta; um vizinho só tira uma célula com margem (15 % e +1). Primeiro resultado: em
+  terreno plano saía um losango (irregularidade 1,59), porque os passos eram só em quatro direções; com as diagonais
+  (custo √2, só entre células abertas) sai redondo. Custo com 1000 clãs acordados: 446 ms por noite com mapas e filas
+  de objetos, 138 ms com arrays, **66 a 69 ms** guardando as distâncias de uma noite para a outra (a noite sem território
+  custa 74 ms com 1000 clãs; o AC-26 mede a escala, e esta é linear).
+- **T2, a terra.** Os rendimentos passam a vir das células (média do que dão × tamanho). A primeira afinação deixava a
+  economia rica demais (68 clãs, 11,1 capangas, nível 2,4 contra 39, 4,2 e 1,38 sem território), porque o "aperto"
+  deixou de cortar e o tamanho pesava pouco; com `células / 400` entre 0,25 e 1,2 ficou **34 clãs, 5,9 capangas, nível
+  1,61**, incursões e pactos semelhantes, trocas a descer (11 contra 24). O fator "terra rica na fronteira" começou
+  pequeno demais para mudar decisões (efeito 0,016 contra 0,031 sem ele, ruído); reescalado para o que a terra tem acima
+  do comum e com o peso do ganho de uma incursão, dá **0,071 contra 0,015** em mais de mil incursões (AC-40).
+- **Ler a terra num servidor real.** Pedir alturas ao gerador custava cerca de **11 ms por chunk**: em 12 noites
+  leram-se 528 de 9 000 células, e os clãs ficavam presos (uma célula por ler conta como fechada). Lendo o ruído do
+  clima que o próprio jogo usa (continentalidade, erosão, picos e vales) e as etiquetas do bioma, custa **28 µs**: 7 988
+  chunks lidos em 222 ms, todos na primeira noite. As colinas pesavam como montanhas (metade do mapa "cara"); suavizadas.
+  Em 12 clãs e 14 noites, 6 a 7 passam de 20 chunks (os maiores no limite de 4 por noite) com irregularidade de 1,32 a
+  1,93; os pequenos tinham a casa dentro ou à beira de água, posta pelo cenário (no jogo um clã escolhe terra seca).
+- **T3, os marcos.** Pilar e vedação da família com estandarte na cor do clã, em chão natural, nunca a menos de dois
+  blocos de algo construído; registados e gravados, tirados quando a célula muda de dono. Num servidor real, procurar
+  um sítio chegou a prender um tick **6,7 s**: ler blocos pelo `level` deixava o gestor de chunks correr, dentro da
+  chamada, o trabalho dos 675 chunks forçados que se estavam a gerar. Lendo diretamente do chunk carregado
+  (`getChunkNow`) o pior ficou em 16,6 ms, com 0 ms de CPU do mod (a thread à espera de vez nos 4 núcleos). Os marcos
+  aparecem só em chão carregado: os jogadores carregam o chão à sua volta, por isso estão de pé antes de se verem; não se
+  carrega chão para eles (mudança ao desenho, que dizia "fora de vista, como os acampamentos").
+- **T4, ver.** O ecrã do Livro desenha os chunks de cada clã com a fronteira mais escura; entrar em terra de um clã
+  diz de quem é na barra de ação (uma vez por minuto); as patrulhas encontram o jogador no território que o clã tem e os
+  mineiros escavam só nele. Com `territory=false` tudo volta ao raio.
+(d) Rejeitado: ler alturas reais (rigoroso, mas 400 vezes mais caro); carregar chão para pôr marcos (o custo dos chunks
+forçados foi o que prendeu o tick); recalcular distâncias todas as noites (o dobro do custo). Por fazer: o Mapa das
+Vendetas (item) mostra só os estandartes, sem as manchas.
 
 ## Ambiguidades do blueprint
 

@@ -80,3 +80,4 @@ relic.hexblade.text=Amaldiçoa o que corta: fraqueza e lentidão.
 relic.remembers=Lembra-se: {0}
 relic.remembers.poisons=Lembra-se: {0} (envenena)
 relic.remembers.slows=Lembra-se: {0} (abranda)
+game.entering=Terra {0|de}

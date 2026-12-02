@@ -63,4 +63,22 @@ class FeudTerritoryTest {
         System.out.println("AC-37 territory night, 1000 packs: " + best / 1_000_000 + " ms");
         assertTrue(best < 2_000_000_000L, "a territory night took " + best / 1_000_000 + " ms");
     }
+
+    /** T4: with territory, a pack's ground is the chunks it holds: patrols find you there, and a place has one holder. */
+    @Test
+    void groundIsWhatItHolds() {
+        io.github.pirut.bloodfeud.feud.Feud f = new io.github.pirut.bloodfeud.feud.Feud(new java.util.Random(1));
+        f.strategist = new io.github.pirut.bloodfeud.feud.strategy.UtilityStrategist();
+        f.ground = ROUGH;
+        io.github.pirut.bloodfeud.feud.Brute b = f.rise("minecraft:zombie", io.github.pirut.bloodfeud.feud.Family.ROTTEN,
+                "minecraft:overworld", 0, 0, null, null, null, null, 0);
+        Pack p = f.form(b, (r, d, x, z) -> "Mossy Ravine", 0, 6);
+        for (int x = 0; x < 3; x++) p.cells.add(Territory.key(x, 0));
+        assertTrue(f.inTerritory(p, "minecraft:overworld", 40, 5), "in a held chunk");
+        assertTrue(!f.inTerritory(p, "minecraft:overworld", 5, 40), "a chunk it doesn't hold, however near");
+        assertTrue(f.holder("minecraft:overworld", 20, 3) == p);
+        assertTrue(f.holder("minecraft:overworld", 20, 300) == null);
+        f.territoryOn = false;
+        assertTrue(f.inTerritory(p, "minecraft:overworld", 5, 40), "territory off: the old radius");
+    }
 }

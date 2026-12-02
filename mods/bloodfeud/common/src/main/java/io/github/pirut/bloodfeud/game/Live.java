@@ -263,6 +263,27 @@ public final class Live {
         return mob;
     }
 
+    /** The pack whose ground each player was on at the last check, and when they were last told whose it is. */
+    private final Map<UUID, UUID> onGround = new HashMap<>();
+    private final Map<String, Long> toldGround = new HashMap<>();
+
+    /** Walking into a pack's ground says whose it is on the action bar (TERRITORY.md), at most once a minute a pack. */
+    private void entering(long gt) {
+        if (!data.feud.territorial()) return;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.isSpectator()) continue;
+            Pack h = data.feud.holder(dim(p.level()), p.getX(), p.getZ());
+            UUID was = onGround.put(p.getUUID(), h == null ? null : h.id);
+            if (h == null || h.id.equals(was)) continue;
+            String key = p.getUUID() + "/" + h.id;
+            if (gt - toldGround.getOrDefault(key, Long.MIN_VALUE / 2) < 1200) continue;
+            toldGround.put(key, gt);
+            io.github.pirut.bloodfeud.feud.Lang lang = Langs.of(p);
+            Titles.actionBar(p, Component.literal(lang.t("game.entering", lang.clan(h)))
+                    .withStyle(s -> s.withColor(net.minecraft.world.item.DyeColor.byId(h.color).getTextColor())));
+        }
+    }
+
     /** A grunt hired to mine: hired as a builder is (no loot, no experience, no burning), near the site. */
     Mob hireMiner(ServerLevel level, Pack pack, BlockPos near) {
         return hireBuilder(level, pack, near, Miners.NEAR);
@@ -678,6 +699,7 @@ public final class Live {
             rises(gt);
             for (Active a : new ArrayList<>(active.values())) watch(a, gt);
             gruntCheck();
+            entering(gt);
             if (settler.tick(this::level, data.feud, gt)) data.changed();
         }
         boolean anyLeaving = false;

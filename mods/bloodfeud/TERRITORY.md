@@ -40,16 +40,35 @@ This is the first of three parts the user chose to do before the Vendettas and t
 
 ## The game
 
-- **Border markers.** Builders put up a marker on the border cells a player can see, at most one per border cell, at a
-  natural surface spot near the cell's outer edge: a pole of the family's material with its banner in the pack's
-  colour (bones and a skull for the Bones, mossy cobble and a head for the Rotten, and so on). Never on or next to a
-  player's blocks. Out of sight they go up off screen, as camps do. When a cell changes hands its marker is taken down
+- **Border markers.** A marker on each border chunk, at most one per chunk, at a natural surface spot near the chunk's
+  outer side: the family's pillar block, a fence and a standing banner in the pack's colour. Never on or within two
+  blocks of anything a player built (only natural ground round it). They go up as their ground is loaded. When a cell changes hands its marker is taken down
   and the new holder's goes up; markers are recorded like a settlement's placed blocks, so only the pack's own are ever
   removed.
 - **Entering.** Walking into a pack's ground shows "Terra do Clã da Ravina Musgosa" on the action bar (once a minute).
 - **Seen.** The Map of the Feuds and the Ledger screen draw each known pack's cells in its colour.
 - **Works and patrols.** Miners, and later the works by biome, work inside the pack's own cells. Patrols roam its
   ground, not a radius.
+
+## As built (D-45)
+
+Three things came out differently from the design above, each for a measured reason:
+
+- **Reading the land.** A cell is read from the noise world generation picks biomes with, not from the ground's
+  height: its biome (what it gives, and rivers, mountains, hills, forests, swamps, oceans), and three climate values,
+  continentalness (sea or land: the deep sea is closed, the sea dear), erosion (low is rugged ground) and peaks and
+  valleys (ridges). Asking the generator for heights cost about 11 ms a chunk; this costs about 28 µs, and a pack's
+  whole surroundings are read within the first night.
+- **Distances.** Steps go in eight directions (a diagonal costs the square root of 2, and only between two open
+  cells), so even ground spreads round instead of in a diamond; each pack's distances are kept from night to night,
+  worked out a little beyond its power, and only worked out again when its home, the known land or its power past
+  that margin change.
+- **Markers.** They go up and come down only on loaded ground, read straight from the loaded chunk: players load the
+  ground round them, so markers stand before anyone can see that far. No ground is loaded for them.
+
+And the numbers the economy settled on (Tuning): a pack's yields are what its cells give on average, times
+`cells / 400` kept between 0.25 and 1.2; crowding no longer cuts income (the fight for cells does that now); a
+neighbour's rich land at the border draws raids with the weight of a raid's own gain (`wGround` 1.6).
 
 ## Acceptance criteria
 
