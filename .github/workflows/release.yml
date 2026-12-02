@@ -217,6 +217,10 @@ jobs:
               git add -- "mods/$m/CHANGELOG.md"
             fi
           done
+          # The "Refresh Chunks3 credits" step rewrites this tracked file. Commit it with the bump, so
+          # the tag holds the lists the jar was built with and the tree is clean for the pull below.
+          credits="mods/chunks3/common/src/main/resources/assets/chunks3/credits/credits.json"
+          case " $MODS " in *" chunks3 "*) git add -- "$credits" ;; esac
 
           if git diff --cached --quiet; then
             echo "No staged changes under mods/."
@@ -234,7 +238,7 @@ jobs:
 
           pushed=0
           for attempt in 1 2 3; do
-            git pull --rebase origin "$target_branch"
+            git pull --rebase --autostash origin "$target_branch"
             if git push origin "HEAD:$target_branch"; then
               pushed=1
               break
