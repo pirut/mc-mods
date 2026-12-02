@@ -41,6 +41,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - name: Install Xvfb and Mesa
         run: |
           sudo apt-get update
@@ -143,6 +145,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 flite1-dev python3-pil
       - name: Fetch dependencies and client assets
         run: |

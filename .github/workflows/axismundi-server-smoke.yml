@@ -2,7 +2,8 @@ name: Axis Mundi dedicated server
 
 # Boots a real dedicated server (NeoForge and Fabric) with the release jars on an Axis Mundi world, drives it over
 # RCON (locate in every layer, force-load and edit a column in each layer, save), stops it, and boots it again.
-# See mods/axismundi/servertest/server_smoke.py.
+# Then joins two headless players on a fresh world and takes them across the layers (portals, deaths, rejoins, a
+# restart). See mods/axismundi/servertest/server_smoke.py and server_multiplayer.py.
 
 on:
   workflow_dispatch:
@@ -26,7 +27,7 @@ jobs:
       matrix:
         loader: [neoforge, fabric]
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,6 +37,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - name: Build the release jars
         run: |
           loader='${{ matrix.loader }}'
@@ -49,6 +52,7 @@ jobs:
             sleep "$pause"
           done
       - name: Install the dedicated server
+        id: install
         run: |
           loader='${{ matrix.loader }}'
           mc=$(sed -n 's/^minecraft_version=//p' gradle.properties)
@@ -73,6 +77,23 @@ jobs:
         run: |
           read -r -a launch < "$RUNNER_TEMP/launch"
           python3 mods/axismundi/servertest/server_smoke.py "$RUNNER_TEMP/server" "$RUNNER_TEMP/server-smoke" -- "${launch[@]}"
+      # The headless players are vanilla clients (mineflayer), which a NeoForge server turns away at its network
+      # handshake. Axis Mundi's server code is shared by both loaders (each loader adds about 30 lines of glue), so the
+      # two-player run is on Fabric; NeoForge players are covered by the NeoForge client play-test.
+      - uses: actions/setup-node@v4
+        if: always() && steps.install.outcome == 'success' && matrix.loader == 'fabric'
+        with:
+          node-version: 22
+      - name: Two players across the layers
+        if: always() && steps.install.outcome == 'success' && matrix.loader == 'fabric'
+        run: |
+          bots="$RUNNER_TEMP/bots"
+          mkdir -p "$bots"
+          cp mods/axismundi/servertest/bot.js "$bots/"
+          (cd "$bots" && npm init -y > /dev/null && npm install --no-audit --no-fund mineflayer@4.39.0)
+          rm -rf "$RUNNER_TEMP/server/world"
+          read -r -a launch < "$RUNNER_TEMP/launch"
+          python3 mods/axismundi/servertest/server_multiplayer.py "$RUNNER_TEMP/server" "$RUNNER_TEMP/server-multiplayer" "$bots" -- "${launch[@]}"
       - name: Upload logs and report
         if: always()
         uses: actions/upload-artifact@v4
@@ -80,6 +101,7 @@ jobs:
           name: axismundi-server-smoke-${{ matrix.loader }}
           path: |
             ${{ runner.temp }}/server-smoke/
+            ${{ runner.temp }}/server-multiplayer/
             ${{ runner.temp }}/server/logs/
             ${{ runner.temp }}/server/crash-reports/
           retention-days: 14

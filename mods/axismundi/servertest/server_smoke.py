@@ -10,7 +10,9 @@ The server dir must already hold the server install and the mods. This script wr
 server.properties itself.
 """
 import json
+import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -89,8 +91,10 @@ class Server:
         self.lines = []
         self.done = threading.Event()
         self.log = open(log_path, "w", encoding="utf-8")
+        # A session of its own, so kill() also ends the java a launch script (NeoForge's run.sh) started.
         self.proc = subprocess.Popen(launch, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+                                     stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1,
+                                     start_new_session=True)
         threading.Thread(target=self._pump, daemon=True).start()
 
     def _pump(self):
@@ -111,11 +115,17 @@ class Server:
                 raise AssertionError(f"server did not finish starting within {START_LIMIT_S} s")
         return time.monotonic() - start
 
+    def kill(self):
+        try:
+            os.killpg(self.proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
     def wait_stopped(self):
         try:
             self.proc.wait(STOP_LIMIT_S)
         except subprocess.TimeoutExpired:
-            self.proc.kill()
+            self.kill()
             raise AssertionError(f"server still running {STOP_LIMIT_S} s after /stop")
         return self.proc.returncode
 
@@ -244,7 +254,7 @@ def run_boot(root, launch, out, label, steps, report):
     except AssertionError as error:
         report.check(f"{label}: boot", False, str(error))
         if server.proc.poll() is None:
-            server.proc.kill()
+            server.kill()
     finally:
         if rcon:
             rcon.close()
