@@ -7,8 +7,8 @@ import io.github.pirut.chunks3.far.Far;
  * server sends or what is saved.
  */
 final class FarAtmosphere {
-    /** Haze over the ground far below, and textures fading to their average, with {@code -Dchunks3.far.atmosphere=true}. */
-    static final boolean ENABLED = Boolean.getBoolean("chunks3.far.atmosphere");
+    /** Haze over the ground far below, and textures fading to their average, unless {@code -Dchunks3.far.atmosphere=false}. */
+    static final boolean ENABLED = !"false".equals(System.getProperty("chunks3.far.atmosphere"));
     /** The first level smooth ground can reach: the levels that show a player's edits keep their blocks. */
     static final int FIRST_SMOOTH = Far.EDIT_LEVELS + 1;
     /**
