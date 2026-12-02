@@ -48,6 +48,8 @@ public final class FeudData extends SavedData {
     public final Map<UUID, List<ItemStack>> stolen = new HashMap<>();
     /** Border markers standing in the world, by dimension and chunk (TERRITORY.md, T3). */
     final Map<String, Map<Long, Markers.Marker>> markers = new HashMap<>();
+    /** What the game put down for each worksite, by its id (WORKSITES.md, W2). */
+    final Map<Long, Works.Placed> worksBuilt = new HashMap<>();
     /** Players who have been handed a Feud Ledger, so they get one only once. */
     public final java.util.Set<UUID> ledgerGiven = new java.util.HashSet<>();
 
@@ -73,6 +75,7 @@ public final class FeudData extends SavedData {
         for (Pack p : feud.packs.values()) packs.add(savePack(p));
         tag.put("packs", packs);
         if (!markers.isEmpty()) tag.put("markers", Markers.save(markers));
+        if (!worksBuilt.isEmpty()) tag.put("worksBuilt", Works.save(worksBuilt));
         ListTag abandoned = new ListTag();
         for (Feud.AbandonedSite s : feud.abandonedSites) {
             CompoundTag st = new CompoundTag();
@@ -502,6 +505,7 @@ public final class FeudData extends SavedData {
         Feud f = d.feud;
         f.lastNight = tag.getLong("lastNight");
         Markers.load(tag.getList("markers", Tag.TAG_COMPOUND), d.markers);
+        Works.load(tag.getList("worksBuilt", Tag.TAG_COMPOUND), d.worksBuilt);
         for (Tag u : tag.getList("ledgerGiven", Tag.TAG_STRING)) d.ledgerGiven.add(UUID.fromString(u.getAsString()));
         for (Tag raw : tag.getList("brutes", Tag.TAG_COMPOUND)) {
             try {

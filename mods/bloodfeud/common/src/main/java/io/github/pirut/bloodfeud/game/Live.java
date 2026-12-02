@@ -163,6 +163,8 @@ public final class Live {
     final CellGround land = new CellGround(this::level);
     /** Border markers (TERRITORY.md, T3). */
     final Markers markers = new Markers(this);
+    /** Worksites in the world (WORKSITES.md, W2). */
+    final Works works = new Works(this);
     /** The packs' miners (WORK.md). */
     final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
@@ -190,8 +192,8 @@ public final class Live {
     int modTickSampleCount;
     /** Test bridge only: the mod's part of each tick split up: its miners, its builder, and everything else. */
     final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples(),
-            markerSamples = new Samples();
-    private long minerNanos, builderNanos, markerNanos;
+            markerSamples = new Samples(), worksSamples = new Samples();
+    private long minerNanos, builderNanos, markerNanos, worksNanos;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -313,6 +315,7 @@ public final class Live {
         if (instance != null) {
             for (Active a : instance.active.values()) a.bar.removeAllPlayers();
             instance.miners.clearAll(instance.server);
+            instance.works.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
@@ -474,6 +477,7 @@ public final class Live {
             return;
         }
         miners.died(mob); // drops what it carried
+        works.died(mob);
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -668,7 +672,8 @@ public final class Live {
                 minerSamples.add(minerNanos);
                 builderSamples.add(builderNanos);
                 markerSamples.add(markerNanos);
-                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos - markerNanos);
+                worksSamples.add(worksNanos);
+                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos - markerNanos - worksNanos);
             }
         }
     }
@@ -685,6 +690,11 @@ public final class Live {
         markers.tick(server, gt);
         long t3 = System.nanoTime();
         markerNanos = t3 - t2;
+        works.tick(server, gt);
+        if (gt % 2 == 0) works.crewTick(server, gt);
+        long t4 = System.nanoTime();
+        worksNanos = t4 - t3;
+        t3 = t4;
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
         minerNanos = t2 - t1;
