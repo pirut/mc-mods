@@ -301,8 +301,8 @@ public final class Feud {
     /**
      * A plain mob becomes a Brute.
      *
-     * @param why      {@link Memory.Kind#ROSE} if it killed the player, {@link Memory.Kind#SAW_KILLS} if it watched
-     *                 the player kill its kind, or null (a pack grew one, or a command made it)
+     * @param why      {@link Memory.Kind#ROSE} if it killed the player, {@link Memory.Kind#STOOD_GROUND} if it
+     *                 fought the player and lived, or null (a pack grew one, or a command made it)
      * @param packHint the pack it was a grunt of, or null
      */
     public Brute rise(String entityType, Family family, String dimension, int x, int z, UUID player, Memory.Kind why,

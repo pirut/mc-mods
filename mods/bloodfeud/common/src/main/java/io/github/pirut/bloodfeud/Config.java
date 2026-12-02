@@ -8,8 +8,8 @@ import java.util.Properties;
 
 /** config/bloodfeud.properties. Read at start and updated when toggled in game. */
 public final class Config {
-    /** Kills of its kind a mob has to see (and live through) to become a Brute. */
-    public int killsToRise = 3;
+    /** Hits a mob has to land on a player itself (after taking one from them, and living through it) to become a Brute. */
+    public int hitsToRise = 3;
     /** Seconds after a mob rises because of a player before another can rise because of the same player. */
     public int riseCooldownSeconds = 90;
     /** Seconds between one player's encounters with Brutes, at least. */
@@ -71,7 +71,7 @@ public final class Config {
         Config c = new Config();
         c.file = file;
         Properties p = PropertiesFile.read(file, (f, e) -> BloodFeud.LOG.warn("Couldn't read {}: {}", f, e.toString()));
-        c.killsToRise = Math.max(1, PropertiesFile.integer(p, "killsToRise", c.killsToRise));
+        c.hitsToRise = Math.max(1, Math.min(50, PropertiesFile.integer(p, "hitsToRise", c.hitsToRise)));
         c.riseCooldownSeconds = Math.max(0, PropertiesFile.integer(p, "riseCooldownSeconds", c.riseCooldownSeconds));
         c.encounterCooldownSeconds = PropertiesFile.integer(p, "encounterCooldownSeconds", c.encounterCooldownSeconds);
         c.encounterChancePercent = PropertiesFile.integer(p, "encounterChancePercent", c.encounterChancePercent);
@@ -115,8 +115,9 @@ public final class Config {
         String text = """
                 # Blood Feud settings. Delete a line to get its default back.
 
-                # Kills of its kind a mob has to see (and live through) to become a Brute.
-                killsToRise=%d
+                # A mob that lands this many hits on you, takes a hit from you, and is still standing 10 seconds later
+                # rises as a Brute (1 to 50). Only its own fight counts. (Replaces killsToRise.)
+                hitsToRise=%d
                 # Seconds after a mob rises because of you before another can (keeps busy nights from flooding the world).
                 riseCooldownSeconds=%d
                 # Seconds between one player's encounters with Brutes, at least.
@@ -168,7 +169,7 @@ public final class Config {
                 territory=%b
 
                 # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
-                """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
+                """.formatted(hitsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
                 maxActiveBrutes, maxPacks, announceNews, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
                 strategy, strategyAsync, territory);

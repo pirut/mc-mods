@@ -16,11 +16,11 @@ Everything here is original, drawn for Blood Feud. `make-art.py` redraws every i
 - **Name:** Blood Feud. Always two words, both capitalized. Never "the Nemesis System" or anything borrowed from
   other games.
 - **Tagline:** Mobs that remember you.
-- **One line:** Kill a few zombies while their friends watch, and one of them walks away with a name, a grudge and a
+- **One line:** Fight a zombie that hits back and lives, and it walks away with a name, a grudge and a
   level.
 - **Short (Modrinth summary, under 100 characters):** Mobs that remember you: named rivals, packs, Kings, scars and
   relic weapons.
-- **Alternate taglines:** "It remembers. Do you?" · "Every kill has a witness." · "Somebody saw that."
+- **Alternate taglines:** "It remembers. Do you?" · "You should have finished it." · "Still standing."
 
 ## Colors
 

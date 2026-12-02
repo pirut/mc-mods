@@ -329,6 +329,7 @@ public final class Screens {
             case KILLED_PLAYER -> d.isEmpty() ? lang.t("screen.mem.killed_player") : lang.t("screen.mem.killed_player.how", how);
             case ROSE -> lang.t("screen.mem.rose");
             case SAW_KILLS -> lang.t("screen.mem.saw_kills");
+            case STOOD_GROUND -> lang.t("screen.mem.stood_ground");
             case WAS_KILLED -> d.isEmpty() ? g(lang, "screen.mem.was_killed", fem) : g(lang, "screen.mem.was_killed.how", fem, how);
             case RETURNED -> lang.t("screen.mem.returned");
             case PLAYER_FLED -> g(lang, "screen.mem.player_fled", fem);
