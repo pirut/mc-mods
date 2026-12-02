@@ -244,6 +244,7 @@ public final class FeudCommand {
             case KILLED_PLAYER -> "It killed you" + (d.isEmpty() ? "." : " (" + d + ").");
             case ROSE -> "It rose by killing you.";
             case SAW_KILLS -> "It watched you kill its kin, and rose.";
+            case STOOD_GROUND -> "It stood its ground against you, lived, and rose.";
             case WAS_KILLED -> "You killed it" + (d.isEmpty() ? "." : " (" + d + ").");
             case RETURNED -> "It came back from the dead.";
             case PLAYER_FLED -> "You ran from it.";

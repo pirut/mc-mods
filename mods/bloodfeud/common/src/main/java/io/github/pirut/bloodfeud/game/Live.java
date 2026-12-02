@@ -61,7 +61,6 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.DyedItemColor;
 import net.minecraft.world.level.block.BannerBlock;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -83,12 +82,12 @@ public final class Live {
     public static final String TAG_BRUTE = "bloodfeud.brute";
     public static final String TAG_GRUNT = "bloodfeud.grunt";
     private static final String TAG_ID = "bloodfeud.id:";
+    /** Up to 0.1.0-beta.3: how many kills a mob had seen. Only cleaned off old mobs now. */
     private static final String TAG_SAW = "bloodfeud.saw:";
     private static final ResourceLocation LEVEL_MOD = BloodFeud.id("level");
     private static final ResourceLocation HIDE_MOD = BloodFeud.id("hide");
     private static final ResourceLocation SIZE_MOD = BloodFeud.id("size");
     private static final ResourceLocation SCAR_MOD = BloodFeud.id("scar");
-    private static final int WITNESS_RADIUS = 16;
     private static final int BAR_RANGE = 48;
     private static final int WITHDRAW_RANGE = 96;
     private static final int PACK_ENCOUNTER_RANGE = 80;
@@ -125,7 +124,7 @@ public final class Live {
         long leftAt;
         /** Where it stood when it rose: its record goes back here if it has no pack. */
         double roseX, roseZ;
-        /** Where the player it saw (or killed) stood then, which it walks away from. */
+        /** Where the player it fought (or killed) stood then, which it walks away from. */
         double awayX, awayZ;
         /** Out on patrol from its pack's home: it isn't called back to its settlement while it hunts. */
         boolean patrol;
@@ -149,6 +148,7 @@ public final class Live {
     /** Everything packs and lone Brutes have sent out: patrols, encounters and garrisons (see {@link Outings}). */
     private final Outings outings = new Outings();
     private final Rises rises = new Rises();
+    private final Scuffles scuffles = new Scuffles();
     private final Map<UUID, Long> nextEncounter = new HashMap<>();
     private final Map<UUID, Long> lastRise = new HashMap<>();
     /** Brutes (and packs) that just left: they don't come straight back. */
@@ -312,23 +312,30 @@ public final class Live {
             data.changed();
         }
         rises.forget(mob.getUUID());
-        Family family = Families.of(mob.getType());
-        if (family != null && source.getEntity() instanceof ServerPlayer killer && !killer.isCreative()) {
-            witness(mob, family, killer, owner);
-        }
+        scuffles.forget(mob.getUUID());
     }
 
-    private void witness(Mob victim, Family family, ServerPlayer killer, UUID pack) {
-        AABB box = victim.getBoundingBox().inflate(WITNESS_RADIUS);
-        for (Mob m : victim.level().getEntitiesOfClass(Mob.class, box, m -> m.isAlive() && m != victim)) {
-            if (bruteOfEntity.containsKey(m.getUUID()) || Families.of(m.getType()) != family) continue;
-            int saw = sawCount(m) + 1;
-            setSawCount(m, saw);
-            if (saw >= BloodFeud.config().killsToRise && !rises.isMarked(m.getUUID()) && mayRise(killer)) {
-                rises.mark(m.getUUID(), new Rises.Mark(m.level().dimension(), killer.getUUID(), gameTime(),
-                        pack != null ? pack : grunts.get(m.getUUID()), killer.getX(), killer.getZ()));
-            }
-        }
+    /**
+     * A plain mob of a family and a player hit each other. A mob that lands enough hits on the player itself, takes a
+     * hit from them, and is still standing a little later rises as a Brute. Only its own fight counts: what happens
+     * to other mobs never changes it.
+     *
+     * @param mobHit true if the mob hit the player, false if the player hit the mob
+     */
+    void scuffle(Mob mob, ServerPlayer player, boolean mobHit) {
+        if (player.isCreative() || player.isSpectator()) return;
+        // A hit while the target is still flashing from the last one does nothing in vanilla, so it doesn't count.
+        if ((mobHit ? player.invulnerableTime : mob.invulnerableTime) > 10) return;
+        if (Families.of(mob.getType()) == null || !Rises.canRise(mob, bruteOfEntity) || rises.isMarked(mob.getUUID())) return;
+        if (mob.getTags().contains(TAG_GRUNT) && grunts.get(mob.getUUID()) == null) return; // a stale grunt
+        int need = BloodFeud.config().hitsToRise;
+        long gt = gameTime();
+        boolean earned = mobHit ? scuffles.mobHit(mob.getUUID(), player.getUUID(), gt, need)
+                : scuffles.playerHit(mob.getUUID(), player.getUUID(), gt, need);
+        if (!earned || !mayRise(player)) return; // a later hit asks again
+        scuffles.forget(mob.getUUID());
+        rises.mark(mob.getUUID(), new Rises.Mark(mob.level().dimension(), player.getUUID(), gt,
+                grunts.get(mob.getUUID()), player.getX(), player.getZ()));
     }
 
     /** One mob rises per player at a time, and not again until the cooldown is over. */
@@ -336,24 +343,6 @@ public final class Live {
         if (killer.level().getDifficulty() == net.minecraft.world.Difficulty.PEACEFUL) return false;
         if (rises.hasMarkFor(killer.getUUID())) return false;
         return lastRise.getOrDefault(killer.getUUID(), Long.MIN_VALUE / 2) + BloodFeud.config().riseCooldownSeconds * 20L <= gameTime();
-    }
-
-    private static int sawCount(Entity e) {
-        for (String t : e.getTags()) {
-            if (t.startsWith(TAG_SAW)) {
-                try {
-                    return Integer.parseInt(t.substring(TAG_SAW.length()));
-                } catch (NumberFormatException ignored) {
-                    return 0;
-                }
-            }
-        }
-        return 0;
-    }
-
-    private static void setSawCount(Entity e, int n) {
-        for (String t : new ArrayList<>(e.getTags())) if (t.startsWith(TAG_SAW)) e.removeTag(t);
-        e.addTag(TAG_SAW + n);
     }
 
     private void playerDied(ServerPlayer player, DamageSource source) {
@@ -384,7 +373,8 @@ public final class Live {
             gruntLevel.remove(mob.getUUID());
             mob.removeTag(TAG_GRUNT);
             promoteMember(mob);
-            rises.forget(mob.getUUID()); // it rose this way: it won't rise again for the kills it saw
+            rises.forget(mob.getUUID()); // it rose this way: its fight is settled
+            scuffles.forget(mob.getUUID());
             b = f.rise(EntityType.getKey(mob.getType()).toString(), family, dim(mob.level()), mob.getBlockX(),
                     mob.getBlockZ(), player.getUUID(), Memory.Kind.ROSE, cause, pack, now());
             takeGear(mob, b, player);
@@ -614,8 +604,9 @@ public final class Live {
         return false;
     }
 
-    /** Mobs that saw their kin die and lived through it walk off as Brutes. */
+    /** Mobs that stood their ground against a player and lived through it walk off as Brutes. */
     private void rises(long gt) {
+        scuffles.tick(gt);
         rises.tick(gt, (id, m) -> {
             ServerLevel level = server.getLevel(m.dimension());
             if (level == null) return Rises.Outcome.NEVER;
@@ -630,14 +621,14 @@ public final class Live {
             mob.removeTag(TAG_GRUNT);
             promoteMember(mob);
             Brute b = data.feud.rise(EntityType.getKey(mob.getType()).toString(), family, dim(level), mob.getBlockX(),
-                    mob.getBlockZ(), m.player(), Memory.Kind.SAW_KILLS, null, pack != null ? pack : m.pack(), now());
+                    mob.getBlockZ(), m.player(), Memory.Kind.STOOD_GROUND, null, pack != null ? pack : m.pack(), now());
             becomeBrute(mob, b);
             lastRise.put(m.player(), gt);
             ServerPlayer player = server.getPlayerList().getPlayer(m.player());
             if (player != null && player.level() == level && player.distanceTo(mob) < 96) {
                 introduce(player, mob, b, false);
             }
-            sendAway(mob, b, m.witnessX(), m.witnessZ());
+            sendAway(mob, b, m.awayX(), m.awayZ());
             data.feud.drainNews();
             data.changed();
             return Rises.Outcome.ROSE;
@@ -734,7 +725,7 @@ public final class Live {
      * world, it stays away {@code risenRestSeconds} after that. It comes back later, through the feud: a pack forming
      * round it, its pack's patrols, or hunting you down.
      *
-     * @param awayX where the player it saw or killed stood at the time
+     * @param awayX where the player it fought or killed stood at the time
      */
     private void sendAway(Mob mob, Brute b, double awayX, double awayZ) {
         Active a = active.get(b.id);
@@ -1764,7 +1755,7 @@ public final class Live {
     /** Ops only: makes a Brute of a family at a player and brings it out. */
     public Brute makeBrute(ServerPlayer p, Family family) {
         Brute b = data.feud.rise(family.defaultType, family, dim(p.level()), p.getBlockX(), p.getBlockZ(), p.getUUID(),
-                Memory.Kind.SAW_KILLS, null, null, now());
+                Memory.Kind.STOOD_GROUND, null, null, now());
         data.feud.drainNews();
         Mob mob = spawnBrute(p.serverLevel(), b, p.blockPosition(), 6, 12);
         if (mob != null) introduce(p, mob, b, false);
@@ -1783,7 +1774,7 @@ public final class Live {
         UUID playerId = player.getUUID();
         Feud f = data.feud;
         Brute boss = f.rise(family.defaultType, family, dim(level), origin.getX(), origin.getZ(),
-                playerId, Memory.Kind.SAW_KILLS, null, null, now());
+                playerId, Memory.Kind.STOOD_GROUND, null, null, now());
         Pack pack = f.form(boss, this::placeName, now(), ruined ? 0 : target.minGrunts);
         pack.siteSet = true;
         pack.siteX = origin.getX();
@@ -1979,6 +1970,7 @@ public final class Live {
         settler.clear();
         outings.clear();
         rises.clear();
+        scuffles.clear();
         data.changed();
     }
 }

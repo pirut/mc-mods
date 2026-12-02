@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Brutes rise from their own fights now** ([#73](https://github.com/pirut/mc-mods/issues/73)). A mob that lands
+  three hits on you, takes a hit from you, and is still standing 10 seconds later walks off as a named Brute. A mob
+  no longer rises because it watched you kill others of its kind: what happens to one mob never changes another.
+  Killing you still makes a Brute on the spot. New Brutes say new things about the fight they lived through.
+- New setting `hitsToRise` (default 3) replaces `killsToRise`.
+
 ## 0.1.0-beta.3
 
 - **Packs don't settle where you fought them.** A pack that forms withdraws 150 to 400 blocks first, to dry, level

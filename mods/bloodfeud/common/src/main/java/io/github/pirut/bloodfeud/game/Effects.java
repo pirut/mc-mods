@@ -83,6 +83,9 @@ public final class Effects {
                 return hitByBrute(live, b, (LivingEntity) attacker, player, source, amount);
             }
         }
+        // A plain mob's own fight with a player, which is the only way it can earn a rise.
+        if (attacker instanceof Mob mob && target instanceof ServerPlayer player) live.scuffle(mob, player, true);
+        else if (target instanceof Mob mob && attacker instanceof ServerPlayer player) live.scuffle(mob, player, false);
         return amount;
     }
 
