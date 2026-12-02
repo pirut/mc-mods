@@ -750,6 +750,30 @@ no terreno) e território só no mapa (o utilizador quer vê-lo no mundo). Ainda
 forçados foi o que prendeu o tick); recalcular distâncias todas as noites (o dobro do custo). Por fazer: o Mapa das
 Vendetas (item) mostra só os estandartes, sem as manchas.
 
+## Trabalhos por bioma (WORKSITES.md)
+
+### D-46 Quintas, pastos, pescarias e lenhadores, com madeira como sexto recurso
+
+(a) Depois do território, o utilizador quer que cada clã aproveite a terra que tem, com obras de blocos reais conforme
+o bioma, para dar à geopolítica objetivos concretos (terra fértil, florestas, costas). (b) Escolhas do utilizador:
+entram as **quatro obras** (quintas de cultivo, pastos com animais, pescarias, lenhadores); a **madeira é um recurso
+novo** (sexto, acrescentado no fim para manter a ordem gravada), gasta em povoações e obras; os trabalhadores **mexem em
+blocos reais, natureza incluída** (os agricultores colhem e voltam a semear; os lenhadores cortam árvores a sério e
+plantam um rebento onde cada uma estava); os jogadores podem **roubar e destruir** (culturas, animais, barris; partir
+blocos), e o clã perde o que a obra dá até a reparar e lembra-se. O desenho e os critérios (AC-41 a AC-48) estão no
+WORKSITES.md. (c) As contas ficam no motor puro (INV-2): a obra tem um `stock`, como a frente dos mineiros, que os
+trabalhadores levam para casa quando há quem veja e que chega à casa na noite seguinte quando não há; assim um clã que
+ninguém vê fica com o mesmo, uma noite depois. Escolher onde e o quê é uma regra determinista do motor (o que falta
+vezes o que o chunk serve), não uma ação do estratega: o estratega continua a decidir guerra, pactos e trocas, e passa
+a trocar e saquear madeira. No jogo nada se constrói nem se corta em chão por carregar, e não se carrega chão para isso
+(a lição do D-45); os lenhadores só cortam árvores naturais (troncos com folhas naturais, sobre terra, nada construído
+a três blocos, no máximo 64 troncos) no chão do próprio clã, para nunca tocarem numa construção de um jogador.
+(d) **Mudança de contrato:** o `Resource` passa a ter seis valores e os níveis de povoação custam madeira; a economia
+volta a ser afinada no laboratório (AC-48). Alternativas rejeitadas: obras só no mapa (o utilizador quer blocos reais);
+lenhadores só por animação (o utilizador escolheu mexer na natureza); obras como ação do estratega (mais lento de afinar
+e sem ganho visível: a escolha da terra já é a parte interessante). Para depois: ofícios (o que se faz com madeira,
+couro, lã), incursões vistas ao vivo (A18).
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
