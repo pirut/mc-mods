@@ -30,7 +30,7 @@ class MixinConfigTest {
     private static final String MOD_ID = "chunks3";
     /** Packages only a client has: a mixin every side loads must not name them. */
     private static final List<String> CLIENT_PACKAGES = List.of("net.minecraft.client.", "com.mojang.blaze3d.", "io.github.pirut.chunks3.client.");
-    private static final Set<String> COMMON = Set.of("chunks3.mixins.json", "chunks3.axiom.mixins.json"),
+    private static final Set<String> COMMON = Set.of("chunks3.mixins.json", "chunks3.compat.mixins.json", "chunks3.axiom.mixins.json"),
             NEOFORGE = Set.of("chunks3.neoforge.mixins.json", "chunks3.create.mixins.json"),
             FABRIC = Set.of("chunks3.fabric.mixins.json");
 
@@ -112,12 +112,26 @@ class MixinConfigTest {
                 Path dir = sources.resolve(pkg.replace('.', '/'));
                 if (!Files.isDirectory(dir)) continue;
                 try (Stream<Path> found = Files.walk(dir)) {
-                    found.filter(file -> file.toString().endsWith(".java")).forEach(file -> files.add(dir.relativize(file).toString().replace(java.io.File.separatorChar, '.').replaceAll("\\.java$", "")));
+                    // A package inside this one that another config holds (the hooks into other mods) is that config's to list.
+                    found.filter(file -> file.toString().endsWith(".java")).filter(file -> !inAnotherConfig(file, sources, pkg, name)).forEach(file -> files.add(dir.relativize(file).toString().replace(java.io.File.separatorChar, '.').replaceAll("\\.java$", "")));
                 }
             }
             assertEquals(new TreeSet<>(listed), files, name + ": a listed mixin with no source in " + pkg + ", or a class there that no list names (Mixin refuses to load an application class from a mixin package)");
             String plugin = config.has("plugin") ? config.get("plugin").getAsString() : null;
             if (plugin != null) assertFalse(plugin.startsWith(pkg + "."), name + " has its plugin inside its own mixin package");
+        }
+    }
+
+    private static boolean inAnotherConfig(Path file, Path sources, String pkg, String name) {
+        try {
+            for (String other : union(union(COMMON, NEOFORGE), FABRIC)) {
+                if (other.equals(name)) continue;
+                String otherPkg = config(other).get("package").getAsString();
+                if (otherPkg.startsWith(pkg + ".") && file.startsWith(sources.resolve(otherPkg.replace('.', '/')))) return true;
+            }
+            return false;
+        } catch (IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
         }
     }
 

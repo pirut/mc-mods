@@ -21,7 +21,7 @@ public record Memory(Kind kind, long time, String detail) {
         STOLE,
         /** It rose to Brute by killing the player. */
         ROSE,
-        /** It saw the player kill its own kind and walked away. */
+        /** Old saves only: up to 0.1.0-beta.3 a mob could rise by seeing the player kill its own kind. */
         SAW_KILLS,
         /** It came back from the dead. */
         RETURNED,
@@ -30,7 +30,9 @@ public record Memory(Kind kind, long time, String detail) {
         /** The player robbed one of its pack's worksites (WORKSITES.md); the detail is the worksite's kind. */
         ROBBED_WORKS,
         /** The player broke one of its pack's worksites; the detail is the worksite's kind. */
-        WRECKED_WORKS;
+        WRECKED_WORKS,
+        /** It rose to Brute by standing its ground in a fight with the player and living through it. */
+        STOOD_GROUND;
 
         public String key() {
             return name().toLowerCase(java.util.Locale.ROOT);

@@ -69,6 +69,7 @@ cmd.memory.killed_player=Matou-te.
 cmd.memory.killed_player.how=Matou-te ({0}).
 cmd.memory.rose=Ergueu-se ao matar-te.
 cmd.memory.saw_kills=Viu-te matar os seus e ergueu-se.
+cmd.memory.stood_ground=Aguentou-se contra ti, sobreviveu e ergueu-se.
 cmd.memory.was_killed=Morreu às tuas mãos.
 cmd.memory.was_killed.how=Morreu às tuas mãos ({0}).
 cmd.memory.returned=Voltou dos mortos.
