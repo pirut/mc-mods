@@ -804,7 +804,7 @@ final class FarShaders {
             uniform float earth_FogEnd;
             uniform vec4 earth_FogColor;
             in float earth_edge;
-            #if defined(EARTH_ATMOSPHERE) || defined(EARTH_PATCH_MASK)
+            #if defined(EARTH_ATMOSPHERE) || defined(EARTH_PATCH_MASK) || defined(EARTH_RELIEF)
             in vec3 earth_position;
             #endif
             #ifdef EARTH_PATCH_MASK
@@ -843,7 +843,11 @@ final class FarShaders {
                 fog = max(fog, earth_edge);
             #ifdef EARTH_RELIEF
                 // Two hazes: the thin air of the first few kilometres, which sets ridge behind ridge, and the long haze to the horizon.
-                fog = max(fog, 0.3 * (1.0 - exp(-earth_distance / 5000.0)) + 0.5 * (1.0 - exp(-earth_distance * earth_Haze)));
+                // The haze lies in the low air: a line of sight down from high above crosses less of it, as one up to a summit does.
+                float above = max(-earth_position.y, 0.0) / """ + HAZE_HEIGHT + """
+                ;
+                float hazed = earth_distance * (above > 0.01 ? (1.0 - exp(-above)) / above : 1.0);
+                fog = max(fog, 0.3 * (1.0 - exp(-hazed / 5000.0)) + 0.5 * (1.0 - exp(-hazed * earth_Haze)));
             #endif
             #ifdef EARTH_ATMOSPHERE
                 // From high up, the air between the camera and the ground far below hazes it.
