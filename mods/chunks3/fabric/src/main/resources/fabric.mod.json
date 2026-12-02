@@ -10,6 +10,7 @@
     "sources": "https://github.com/pirut/mc-mods/tree/main/mods/chunks3",
     "issues": "https://github.com/pirut/mc-mods/issues"
   },
+  "icon": "assets/chunks3/icon.png",
   "license": "${mod_license}",
   "environment": "*",
   "entrypoints": {

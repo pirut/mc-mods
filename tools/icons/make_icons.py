@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Draw the project icons for Bug Courier, CC: Agent, Create: Seaworthy and Pirut Lib.
+"""Draw the project icons for Bug Courier, CC: Agent, Create: Seaworthy, Pirut Lib and Pirut Compat.
 
 Each icon is a 32x32 pixel-art grid on a full-square background, the same style as the
 Axis Mundi, Blood Feud and Chunks3 icons. The art sits centred with at least two cells of
@@ -69,6 +69,19 @@ def pirut_lib():
         for x in range(8, 24):
             if g.px[x, y] == hexc(gold):
                 g.set(x, y, dark)
+    return g
+
+
+def pirut_compat():
+    # The Pirut Lib "P" with a teal plug: the compat fixes that plug mods into each other.
+    g = pirut_lib()
+    teal, teal_dark, prong = "#4aa39a", "#2c6e67", "#d3d7da"
+    g.rect(18, 19, 26, 24, teal)
+    g.rect(18, 24, 26, 24, teal_dark)
+    g.rect(26, 19, 26, 24, teal_dark)
+    g.rect(21, 17, 23, 18, teal)
+    g.rect(19, 25, 20, 27, prong)
+    g.rect(24, 25, 25, 27, prong)
     return g
 
 
@@ -160,6 +173,7 @@ def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "build/icons")
     root = Path(__file__).resolve().parents[2]
     export(pirut_lib(), "pirutlib", out)
+    export(pirut_compat(), "pirutcompat", out)
     export(bug_courier(), "bugcourier", out)
     export(seaworthy(), "seaworthy", out)
     export(cc_agent(root / "tools/icons/ccagent-art.png"), "ccagent", out)
