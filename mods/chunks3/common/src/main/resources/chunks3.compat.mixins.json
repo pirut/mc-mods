@@ -59,6 +59,7 @@
     "ComputerCraftModemRangeMixin",
     "ImmersiveVehiclesWorldMixin",
     "ImmersiveVehiclesEntityMixin",
+    "HbmNukeRaysMixin",
     "PMWeatherServerConfigMixin",
     "PMWeatherLevelUpdaterMixin",
     "PMWeatherSeasonalUpdaterMixin",
