@@ -1866,6 +1866,12 @@ public final class Feud {
         if (!grievedTonight.add(player + "/" + w.id + "/" + deed)) return;
         felt(p, player, event);
         p.met.add(player);
+        Memory.Kind kind = event == Tie.Event.ROBBED ? Memory.Kind.ROBBED_WORKS : Memory.Kind.WRECKED_WORKS;
+        for (Brute b : members(p)) {
+            Relation r = b.relation(player);
+            r.met = true;
+            r.remember(new Memory(kind, now, w.kind.key()));
+        }
         tellAt(p, News.Kind.RAID, Msg.of("news.site." + deed, playerName == null ? "?" : playerName, nc(p),
                 new Msg.Term("site." + w.kind.key())));
     }

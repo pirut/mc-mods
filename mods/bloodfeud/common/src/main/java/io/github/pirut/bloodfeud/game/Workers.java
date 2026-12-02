@@ -114,6 +114,8 @@ final class Workers {
     /** For the bridge. */
     long delivered, lost, harvested, replanted, felled, logsFelled, saplings, casts, born, herdLost, ticks, nanos, maxNanos;
     private static final int[][] TREE_RING = ring();
+    /** Where the last trees were felled (for the tests: a sapling should stand there). */
+    final List<BlockPos> felledAt = new ArrayList<>();
     /** How the last head of a herd was lost, for the bridge. */
     String lastLoss = "-";
 
@@ -433,6 +435,8 @@ final class Workers {
             level.setBlock(at, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         }
         BlockState sapling = sapling(kind);
+        if (felledAt.size() > 64) felledAt.remove(0);
+        felledAt.add(base);
         if (sapling != null && level.getBlockState(base).isAir() && sapling.canSurvive(level, base)) {
             level.setBlock(base, sapling, Block.UPDATE_ALL);
             saplings++;
@@ -543,6 +547,7 @@ final class Workers {
             if (level == null) continue;
             for (Worksite w : p.worksites) {
                 if (w.pos == Worksite.NOWHERE || !w.whole() || level.getChunkSource().getChunkNow(Territory.cx(w.cell), Territory.cz(w.cell)) == null) continue;
+                if (!live.works.standing(level, p, w)) continue;
                 BlockPos at = BlockPos.of(w.pos);
                 boolean seen = sight.seen(server, level, at, WorkBlueprint.radius(w.kind) + 2);
                 if (seen) seenAt.put(w.id, gt);
@@ -635,7 +640,7 @@ final class Workers {
                 if (w.kind != Worksite.Kind.PEN || w.pos == Worksite.NOWHERE || !w.whole()) continue;
                 pens.add(w.id);
                 BlockPos at = BlockPos.of(w.pos);
-                if (!level.isPositionEntityTicking(at)) continue;
+                if (!level.isPositionEntityTicking(at) || !live.works.standing(level, p, w)) continue; // no fence yet, no animals
                 Set<UUID> herd = herds.computeIfAbsent(w.id, k -> new HashSet<>());
                 // the pen's animals as the world has them (after a restart, from their tags)
                 AABB box = new AABB(at).inflate(STRAYED + 8);
@@ -661,7 +666,7 @@ final class Workers {
                 }
                 if (herd.size() < w.herd) {
                     WorkBlueprint.Grid g = new WorkBlueprint.Grid(at, Direction.from2DDataValue(w.facing));
-                    BlockPos spawn = g.at(random.nextInt(5) - 2, 1, random.nextInt(5) - 2);
+                    BlockPos spawn = g.at(random.nextInt(3) - 1, 1, random.nextInt(3));
                     Animal a = animal(w.variant).create(level);
                     if (a != null) {
                         a.moveTo(spawn.getX() + 0.5, spawn.getY(), spawn.getZ() + 0.5, random.nextFloat() * 360, 0);

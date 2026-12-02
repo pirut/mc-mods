@@ -268,6 +268,13 @@ final class Works {
                 || s.is(Blocks.SOUL_SAND) || s.is(Blocks.COARSE_DIRT);
     }
 
+    /** Whether every block of a worksite has been put down in the world (its animals and workers wait for it). */
+    boolean standing(ServerLevel level, Pack p, Worksite w) {
+        List<WorkBlueprint.Step> s = steps(level, p, w);
+        Placed pl = live.data().worksBuilt.get(w.id);
+        return s != null && pl != null && pl.done >= s.size();
+    }
+
     private Placed placed(Pack p, Worksite w) {
         return live.data().worksBuilt.computeIfAbsent(w.id, k -> new Placed(p.dimension, p.family, p.color, 0));
     }
@@ -645,6 +652,52 @@ final class Works {
 
     void died(Mob mob) {
         crews.values().removeIf(c -> c.mob.equals(mob.getUUID()));
+    }
+
+    // ---------------------------------------------------------------- players against worksites (W4)
+
+    /**
+     * A player broke a block. If it was a worksite's: a ripe crop is robbery (the crop's share of the stock), the
+     * barrel is robbery of everything in it and a wreck, anything else a wreck; the pack knows who did it.
+     */
+    void playerBroke(ServerPlayer pl, ServerLevel level, BlockPos pos, BlockState was) {
+        Feud f = live.feud();
+        if (!f.working()) return;
+        String dim = Live.dim(level);
+        for (Pack p : f.packs.values()) {
+            if (!p.dimension.equals(dim)) continue;
+            for (Worksite w : p.worksites) {
+                if (w.pos == Worksite.NOWHERE || BlockPos.of(w.pos).distSqr(pos) > 14 * 14) continue;
+                List<WorkBlueprint.Step> s = steps(level, p, w);
+                if (s == null) continue;
+                WorkBlueprint.Step hit = null;
+                for (WorkBlueprint.Step st : s) if (st.role() != WorkBlueprint.Role.CLEAR && st.pos().equals(pos)) hit = st;
+                if (hit == null) continue;
+                String name = pl.getGameProfile().getName();
+                Resource r = w.kind.gives;
+                if (hit.role() == WorkBlueprint.Role.CROP) {
+                    if (WorkBlueprint.ripe(was) && f.robbed(p, w, pl.getUUID(), name, r, Workers.HARVEST, live.now()) >= 0) robberies++;
+                    live.changed();
+                    return;
+                }
+                if (hit.role() == WorkBlueprint.Role.BARREL) {
+                    f.robbed(p, w, pl.getUUID(), name, r, w.stock[r.ordinal()], live.now()); // its items fell out for them
+                    barrelSeen.remove(w.id);
+                    robberies++;
+                }
+                int missing = 0, counted = 0;
+                for (WorkBlueprint.Step st : s) {
+                    if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.CROP) continue;
+                    counted++;
+                    if (loaded(level, st.pos()) && !st.matches(level.getBlockState(st.pos()))) missing++;
+                }
+                f.wrecked(p, w, pl.getUUID(), name, Math.min(w.condition, 1 - missing / (double) Math.max(1, counted)), live.now());
+                missingSeen.put(w.id, missing);
+                wrecks++;
+                live.changed();
+                return;
+            }
+        }
     }
 
     // ---------------------------------------------------------------- barrels

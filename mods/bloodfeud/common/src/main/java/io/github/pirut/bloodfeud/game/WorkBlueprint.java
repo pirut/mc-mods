@@ -179,11 +179,11 @@ final class WorkBlueprint {
         BlockState ground = nether ? Blocks.CRIMSON_NYLIUM.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState();
         for (int lx = -4; lx <= 4; lx++) for (int lz = -4; lz <= 4; lz++) out.add(new Step(g.at(lx, 0, lz), ground, Role.GROUND));
         ring(out, g, pal);
-        out.add(new Step(g.at(-3, 1, -3), Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3), Role.PART));
-        out.add(new Step(g.at(2, 1, -3), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
-        out.add(new Step(g.at(3, 1, -3), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
-        out.add(new Step(g.at(3, 2, -3), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
-        out.add(new Step(g.at(3, 1, 3), Blocks.BARREL.defaultBlockState(), Role.BARREL));
+        // nothing against the fence: an animal that climbs onto it jumps the fence
+        out.add(new Step(g.at(-2, 1, -2), Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3), Role.PART));
+        out.add(new Step(g.at(1, 1, -2), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(2, 1, -2), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(2, 1, 2), Blocks.BARREL.defaultBlockState(), Role.BARREL));
     }
 
     private static void lumber(List<Step> out, Grid g, FamilyPalette pal, String variant) {

@@ -4,6 +4,7 @@
   "package": "io.github.pirut.bloodfeud.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "PlayerBreakMixin",
     "SkeletonFormMixin",
     "ZombieFormMixin"
   ],

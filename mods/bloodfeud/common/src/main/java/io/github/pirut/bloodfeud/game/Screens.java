@@ -317,6 +317,8 @@ public final class Screens {
             case IT_FLED -> lang.t("screen.mem.it_fled");
             case STOLE -> lang.t("screen.mem.stole", d);
             case WRECKED_CAMP -> lang.t("screen.mem.wrecked_camp");
+            case ROBBED_WORKS -> lang.t("screen.mem.robbed_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
+            case WRECKED_WORKS -> lang.t("screen.mem.wrecked_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
         };
     }
 
