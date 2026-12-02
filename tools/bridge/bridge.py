@@ -1077,6 +1077,134 @@ def scenario_territory(args):
     say(verdict + "; saved in " + d)
 
 
+def site_rows():
+    """The worksites as the bridge lists them: (head, {site id: row})."""
+    lines = cmd("bloodfeud bridge sites", quiet=True).splitlines()
+    head = kv(lines[0]) if lines else {}
+    rows = {l.split()[1]: kv(l) for l in lines[1:] if l.startswith("site ")}
+    return head, rows
+
+
+def scenario_sites(args):
+    """WORKSITES.md on a real server, on real ground: camps round spawn hold ground, are given what a worksite costs, and
+    live nights; they choose worksites by their land and needs, which go up on loaded ground (AC-44); in sight, workers
+    work them (AC-45); the tick cost with all of it (AC-47); and a real stop and start keeps them (AC-44)."""
+    d = out_dir("sites")
+    log = []
+    sites = []
+    no_watchdog = {"max-tick-time": "-1"}
+    start(world="sites", seed=args.seed, fresh=True, strategy="on", props=no_watchdog)
+    try:
+        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
+            cmd("gamerule " + rule, quiet=True)
+        cmd("time set 1000", quiet=True)
+        sx, sz = spawn_point()
+        import math
+        spots = [(sx + int(math.cos(2 * math.pi * i / 16 + ring * 0.2) * (300 + 220 * ring)),
+                  sz + int(math.sin(2 * math.pi * i / 16 + ring * 0.2) * (300 + 220 * ring)))
+                 for ring in range(4) for i in range(16)]
+        for x, z in spots:
+            if len(sites) >= args.packs:
+                break
+            # the pack's ground reaches some 4 to 6 chunks from its camp, and its worksites stand anywhere on it
+            cmd(f"forceload add {x - 88} {z - 88} {x + 88} {z + 88}", quiet=True)
+            out = cmd(f"bloodfeud bridge camp illagers {x} {z} camp", quiet=True)
+            if "error=" in out or "id=" not in out:
+                cmd(f"forceload remove {x - 88} {z - 88} {x + 88} {z + 88}", quiet=True)
+                continue
+            sites.append((kv(out)["id"][:8], x, z))
+        log.append(f"camps asked for: {len(sites)} of {args.packs}")
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
+        t0 = time.time()
+        while time.time() - t0 < args.timeout:
+            built = [l for l in cmd("bloodfeud bridge works", quiet=True).splitlines()
+                     if l.startswith("works id=") and int(kv(l)["builtTier"]) >= 1]
+            if len(built) >= len(sites):
+                break
+            time.sleep(3)
+        time.sleep(30)  # the land read, and every pack settled into its first ground by day
+        land = cmd("bloodfeud bridge land", quiet=True)
+        log.append("ground: " + str(sorted(int(kv(l)["cells"]) for l in land.splitlines() if l.startswith("pack "))))
+        cmd("bloodfeud bridge sites fund", quiet=True)
+        # nights: packs choose worksites (one each at a camp) and build them off screen; their stock fills
+        def each(n):
+            head, rows = site_rows()
+            kinds = {}
+            for r in rows.values():
+                kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+            line = (f"night {n}: {len(rows)} worksites {kinds}; sited {head.get('sited')} noRoom {head.get('noRoom')} "
+                    f"siteCalls {head.get('siteCalls')} unloadedSkips {head.get('unloadedSkips')} refusals {head.get('refusals')}")
+            log.append(line)
+            say(line)
+            cmd("bloodfeud bridge sites fund", quiet=True)
+            # a day passes in a second here; in play it is 20 minutes: give the game a while to find room and build
+            cmd("time set 1000", quiet=True)
+            time.sleep(args.day)
+        wait_nights(args.nights, on_night=each)
+        cmd("time set 1000", quiet=True)
+        # what is standing on loaded ground
+        t0 = time.time()
+        while time.time() - t0 < 240:
+            head, rows = site_rows()
+            placed = [r for r in rows.values() if r["pos"] != "-" and r["done"].split("/")[0] == r["done"].split("/")[1] != "0"]
+            if rows and len(placed) >= len([r for r in rows.values() if r["pos"] != "-"]):
+                break
+            time.sleep(5)
+        head, rows = site_rows()
+        write(os.path.join(d, "sites.txt"), cmd("bloodfeud bridge sites", quiet=True))
+        sited = [r for r in rows.values() if r["pos"] != "-"]
+        standing = [r for r in sited if r["done"].split("/")[0] == r["done"].split("/")[1] != "0"]
+        kinds = {}
+        for r in standing:
+            kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+        variants = sorted({f"{r['kind']}:{r['variant']}" for r in standing})
+        log.append(f"worksites: {len(rows)} chosen, {len(sited)} sited, {len(standing)} standing {kinds}; "
+                   f"no room on {head.get('noRoom')} chunks; {variants}")
+        # AC-45/AC-47: workers in sight, and what it costs
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(args.window)
+        perf_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        perf = {**kv(perf_lines[0]), **kv(perf_lines[2])}
+        parts = kv(perf_lines[3]) if len(perf_lines) > 3 else {}
+        wk = cmd("bloodfeud bridge workers", quiet=True)
+        write(os.path.join(d, "workers.txt"), wk)
+        wh = kv(wk.splitlines()[0])
+        log.append("workers: " + wk.splitlines()[0])
+        log.append("perf: " + " ".join(f"{k}={perf.get(k)}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
+                                                                      "modTickP95Ms", "longestModTickMs")))
+        log.append("parts: " + " ".join(f"{k}={v}" for k, v in parts.items() if k.startswith(("works", "markers", "miners"))))
+        head, rows = site_rows()
+        # what was put down stays put down: where each standing worksite is, and that it stands whole
+        before = {k: (r["pos"], r["done"]) for k, r in rows.items() if r["pos"] != "-" and r["done"].split("/")[0] == r["done"].split("/")[1]}
+        check_log()
+    finally:
+        stop()
+    start(world="sites", seed=args.seed, fresh=False, strategy="on", props=no_watchdog)
+    try:
+        time.sleep(30)
+        head, rows = site_rows()
+        after = {k: (r["pos"], r["done"]) for k, r in rows.items() if r["pos"] != "-"}
+        kept = before == {k: v for k, v in after.items() if k in before} and set(before) <= set(after)
+        log.append(f"after a real restart: {len(after)} worksites sited, the same as before: {kept}")
+        check_log()
+    finally:
+        stop()
+    work_ok = int(wh.get("delivered", 0)) > 0 and (int(wh.get("harvested", 0)) + int(wh.get("felled", 0)) + int(wh.get("casts", 0))) > 0
+    verdicts = [
+        f"AC-44: {'PASS' if standing and kept else 'FAIL'} ({len(standing)} worksites standing {kinds}, kept across a real restart: {kept})",
+        f"AC-45: {'PASS' if work_ok else 'FAIL'} (workers: delivered {wh.get('delivered')}, harvested {wh.get('harvested')}, felled {wh.get('felled')} "
+        f"trees ({wh.get('logs')} logs, {wh.get('saplings')} saplings), casts {wh.get('casts')}, animals born {wh.get('born')})",
+        f"AC-47: {'PASS' if float(perf.get('modTickP95Ms', 99)) < 5 else 'FAIL'} (mod p95 {perf.get('modTickP95Ms')} ms, longest mod tick "
+        f"{perf.get('longestModTickMs')} ms; works p95 {parts.get('worksP95Ms')} ms, max {parts.get('worksMaxMs')} ms)",
+    ]
+    log += verdicts
+    write(os.path.join(d, "verdict.txt"), "\n".join(log))
+    print("\n".join(log))
+    say("saved in " + d)
+
+
 def lang_keys(code):
     """Every key of a language's tables (all parts)."""
     keys = set()
@@ -1257,7 +1385,7 @@ def main(argv):
     pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
     pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army", "mine", "lang", "territory"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army", "mine", "lang", "territory", "sites"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
@@ -1265,6 +1393,7 @@ def main(argv):
     sc.add_argument("--min-done", type=int, default=20)
     sc.add_argument("--sizes", default="100,300,600", help="army: how many mobs, comma-separated")
     sc.add_argument("--window", type=int, default=20, help="army: seconds measured per mode")
+    sc.add_argument("--day", type=int, default=45, help="sites: seconds of day after each night")
     sc.add_argument("--settle", type=int, default=480, help="mine: seconds to wait for every pack to send miners")
     sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
     sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")
@@ -1287,10 +1416,10 @@ def main(argv):
             prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0, "mine": 20, "lang": 12, "territory": 12}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0, "mine": 20, "lang": 12, "territory": 12, "sites": 10}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
              "showcase": scenario_showcase, "army": scenario_army, "mine": scenario_mine, "lang": scenario_lang,
-             "territory": scenario_territory}[a.name](a)
+             "territory": scenario_territory, "sites": scenario_sites}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

@@ -584,7 +584,7 @@ public final class FeudGameTests implements FabricGameTest {
         boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
         live.configureStrategy(true);
         level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
-        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(700, 0, -700);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, -3000);
         int hx = c.getX() >> 4, hz = c.getZ() >> 4;
         Runnable cleanUp = () -> {
             forceAround(level, c, 40, false);
@@ -628,7 +628,7 @@ public final class FeudGameTests implements FabricGameTest {
                     for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
                         for (WorkBlueprint.Step st : l.works.steps(level, p, w)) {
                             BlockState now = level.getBlockState(st.pos());
-                            if (st.role() == WorkBlueprint.Role.CLEAR) continue;
+                            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL) continue;
                             if (!st.matches(now)) h.fail("not as built at " + st.pos() + ": " + now + " for " + st.state() + " " + l.works.report());
                             if (now.is(Blocks.FARMLAND)) farmland++;
                             if (st.role() == WorkBlueprint.Role.CROP) crops++;
@@ -698,7 +698,7 @@ public final class FeudGameTests implements FabricGameTest {
         boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
         live.configureStrategy(true);
         level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
-        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-900, 0, -900);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-3000, 0, -3000);
         int hx = c.getX() >> 4, hz = c.getZ() >> 4;
         Runnable cleanUp = () -> {
             forceAround(level, c, 48, false);
@@ -809,7 +809,7 @@ public final class FeudGameTests implements FabricGameTest {
         boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
         live.configureStrategy(true);
         level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
-        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(1100, 0, 300);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, 3000);
         int hx = c.getX() >> 4, hz = c.getZ() >> 4;
         Runnable cleanUp = () -> {
             forceAround(level, c, 32, false);

@@ -32,13 +32,20 @@ import java.util.List;
  * or the water), {@code ly} up from the ground block at the spot.
  */
 final class WorkBlueprint {
-    /** What a step does: clears the air above the ground, lays the ground, puts up a part, plants. */
-    enum Role { CLEAR, GROUND, PART, CROP, BARREL, BANNER }
+    /**
+     * What a step does: clears the air above the ground, fills a hollow under it (only where there is nothing solid),
+     * lays the ground, puts up a part, plants.
+     */
+    enum Role { CLEAR, FILL, GROUND, PART, CROP, BARREL, BANNER }
+
+    /** How far the ground under a worksite may rise or fall from its spot: it is levelled, cut and filled. */
+    static final int LEVEL = 2;
 
     record Step(BlockPos pos, BlockState state, Role role) {
         /** Whether the world's block here still counts as this step (a crop at any age, farmland trodden to dirt). */
         boolean matches(BlockState actual) {
             if (role == Role.CLEAR) return true;
+            if (role == Role.FILL) return !actual.isAir() && !actual.canBeReplaced() && actual.getFluidState().isEmpty();
             if (actual.is(state.getBlock())) return true;
             if (state.is(Blocks.FARMLAND)) return actual.is(Blocks.DIRT); // trodden: still ours, mended later
             if (role == Role.BANNER) return actual.getBlock() instanceof BannerBlock;
@@ -100,6 +107,9 @@ final class WorkBlueprint {
     private static void clearAbove(List<Step> out, Grid g, int r, int height) {
         for (int ly = 1; ly <= height; ly++)
             for (int lx = -r; lx <= r; lx++) for (int lz = -r; lz <= r; lz++) out.add(new Step(g.at(lx, ly, lz), Blocks.AIR.defaultBlockState(), Role.CLEAR));
+        // hollows under the levelled ground are filled with earth, deepest first
+        for (int ly = -LEVEL; ly <= -1; ly++)
+            for (int lx = -r; lx <= r; lx++) for (int lz = -r; lz <= r; lz++) out.add(new Step(g.at(lx, ly, lz), Blocks.DIRT.defaultBlockState(), Role.FILL));
     }
 
     /** The fence round a farm or pen: pillars at the corners, a gate in front. */
@@ -243,7 +253,7 @@ final class WorkBlueprint {
     /** Steps that count for what is left of a worksite: everything but clearing the air. */
     static int counted(List<Step> steps) {
         int n = 0;
-        for (Step s : steps) if (s.role() != Role.CLEAR) n++;
+        for (Step s : steps) if (s.role() != Role.CLEAR && s.role() != Role.FILL) n++;
         return n;
     }
 }

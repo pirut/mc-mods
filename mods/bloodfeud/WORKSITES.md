@@ -96,6 +96,26 @@ repairs them, and it remembers who did it. Choices behind it: DECISIONS.md, D-46
 - **Seen.** The Ledger screen marks each worksite on its chunk; the pack's mind says what it is building and why;
   `/bloodfeud bridge works` (bridge servers) lists worksites, their state and their workers.
 
+## As built (D-47, D-48)
+
+- **Wood only where worksites are.** With territory off (no worksites), settlements cost no wood and wear none: the
+  economy is the one before (INV-3).
+- **Worksite food counts in the surplus** a settlement needs to grow, the night after it is made.
+- **Pens** keep nothing against the fence (hay, trough and barrel stand inside, a block in): an animal that climbs onto
+  something by the fence jumps it. Animals are born only once every block of the pen is down.
+- **Room** is looked for one spot at a time; a spot whose ground round it isn't loaded is tried again later and doesn't
+  count against the chunk.
+- **Missing blocks.** Only new losses lower a worksite's condition; blocks still missing after the pack has mended it
+  are on their way back (put back quickly unseen, by a crew in sight).
+- **Levelled.** Farms, pens and lumber camps take ground that rises or falls up to two blocks: cut above, filled with
+  earth below (only where there is nothing solid). No worksite goes up on, or by, another's.
+- **Room** is tried spot by spot; a chunk with no room is given up and the pack chooses another the next night.
+- **Robbery and wrecks by a player** are seen through a hook on a player breaking a block (`PlayerBreakMixin`): a ripe
+  crop is the crop's share of the stock, the barrel everything in it (and a wreck), anything else a wreck. The pack's
+  Brutes remember it (new memories `robbed_works`, `wrecked_works`, with lines in both languages).
+- **Seen.** The Ledger's map draws a small square on each worksite (faint while it is being built); the pack's mind
+  lists its worksites and why it builds the next one.
+
 ## Acceptance criteria
 
 - **AC-41 Wood (engine).** Wood flows like the other resources: conservation holds with wood (AC-27 with six

@@ -105,6 +105,13 @@ final class Works {
     private final Map<Long, Long> stepsFor = new HashMap<>();
     /** Where the search for room has got to, per worksite. */
     private final Map<Long, Integer> searched = new HashMap<>();
+    /** Worksites with spots that couldn't be judged in this pass of the search (their ground wasn't loaded). */
+    private final java.util.Set<Long> unknown = new java.util.HashSet<>();
+    private final Map<Long, Integer> passes = new HashMap<>();
+    /** Searches of a chunk that had spots it couldn't judge before it is given up. */
+    static final int MAX_PASSES = 3;
+    /** Why spots were turned down, and how often (for the bridge). */
+    final Map<String, Integer> refusals = new java.util.TreeMap<>();
     /** How many of our items each barrel held at the last look. */
     private final Map<Long, Integer> barrelSeen = new HashMap<>();
     /** How many of each worksite's blocks were missing at the last look. */
@@ -113,7 +120,7 @@ final class Works {
     private final Map<Long, Long> seenAt = new HashMap<>();
     private int cursor;
     /** For the bridge: steps put down quickly and by crews, worksites sited and given up, robberies, wrecks seen. */
-    long fastSteps, crewSteps, sited, noRoom, robberies, wrecks;
+    long fastSteps, crewSteps, sited, noRoom, robberies, wrecks, siteCalls, unloadedSkips;
     long nanos, maxNanos, ticks;
 
     Works(Live live) {
@@ -148,10 +155,14 @@ final class Works {
                 Pack p = (Pack) e[0];
                 Worksite w = (Worksite) e[1];
                 ServerLevel level = live.level(p.dimension);
-                if (level == null || level.getChunkSource().getChunkNow(Territory.cx(w.cell), Territory.cz(w.cell)) == null) continue;
+                if (level == null || level.getChunkSource().getChunkNow(Territory.cx(w.cell), Territory.cz(w.cell)) == null) {
+                    if (w.pos == Worksite.NOWHERE) unloadedSkips++;
+                    continue;
+                }
                 if (w.pos == Worksite.NOWHERE) {
                     if (tries > 0) {
                         tries--;
+                        siteCalls++;
                         site(level, f, p, w);
                     }
                     continue;
@@ -198,7 +209,7 @@ final class Works {
             int missing = 0;
             List<WorkBlueprint.Step> gone = new ArrayList<>();
             for (WorkBlueprint.Step st : s) {
-                if (st.role() == WorkBlueprint.Role.CLEAR) continue;
+                if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL) continue;
                 if (!loaded(level, st.pos())) return new int[]{put, looked + s.size()};
                 if (!st.matches(level.getBlockState(st.pos()))) {
                     gone.add(st);
@@ -251,6 +262,11 @@ final class Works {
         if (st.role() == WorkBlueprint.Role.CLEAR) {
             if (now.isAir() || !Markers.natural(now) || now.is(Blocks.WATER) || now.is(Blocks.LAVA)) return false;
             level.setBlock(at, Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
+            return true;
+        }
+        if (st.role() == WorkBlueprint.Role.FILL) {
+            if (st.matches(now) || !(now.isAir() || (now.canBeReplaced() && Markers.natural(now)))) return false;
+            level.setBlock(at, st.state(), Block.UPDATE_ALL);
             return true;
         }
         if (st.matches(now) && !(st.state().is(Blocks.FARMLAND) && now.is(Blocks.DIRT))) return false;
@@ -312,6 +328,9 @@ final class Works {
         int i = searched.getOrDefault(w.id, 0);
         if (i >= spots.size()) {
             searched.remove(w.id);
+            // some spots couldn't be judged (ground not loaded): all again, a few times, then the chunk is given up
+            if (unknown.remove(w.id) && passes.merge(w.id, 1, Integer::sum) < MAX_PASSES) return;
+            passes.remove(w.id);
             f.noRoom(p, w);
             noRoom++;
             live.changed();
@@ -319,13 +338,18 @@ final class Works {
         }
         int x = Territory.cx(w.cell) * 16 + spots.get(i)[0], z = Territory.cz(w.cell) * 16 + spots.get(i)[1];
         Object[] found = room(level, w.kind, x, z, p);
-        if (found == NOT_LOADED) return; // the ground round it isn't loaded yet: the same spot again later
         searched.put(w.id, i + 1);
+        if (found == NOT_LOADED) { // the ground round it isn't loaded: no room isn't known yet
+            unknown.add(w.id);
+            refusals.merge("unloaded", 1, Integer::sum);
+            return;
+        }
         if (found == null) return;
         BlockPos pos = (BlockPos) found[0];
         Direction facing = (Direction) found[1];
         f.sited(w, pos.asLong(), facing.get2DDataValue(), (String) found[2]);
         searched.remove(w.id);
+        unknown.remove(w.id);
         sited++;
         live.changed();
     }
@@ -344,6 +368,8 @@ final class Works {
 
     private Object[] refused(String why) {
         refusedWhy = why;
+        int cut = why.indexOf(' ');
+        refusals.merge(cut < 0 ? why : why.substring(0, cut), 1, Integer::sum);
         return null;
     }
 
@@ -357,7 +383,11 @@ final class Works {
         int y = here.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x & 15, z & 15); // a chunk gives the top block itself
         BlockPos ground = new BlockPos(x, y, z);
         boolean nether = level.dimensionType().ultraWarm();
-        if (kind == Worksite.Kind.FISHERY) return shore(level, ground);
+        if (crowded(level, ground, kind)) return refused("crowded");
+        if (kind == Worksite.Kind.FISHERY) {
+            Object[] at = shore(level, ground);
+            return at == null ? refused("noshore") : at;
+        }
         int r = WorkBlueprint.radius(kind);
         for (int dx = -r - CLEAR; dx <= r + CLEAR; dx++) {
             for (int dz = -r - CLEAR; dz <= r + CLEAR; dz++) {
@@ -368,12 +398,17 @@ final class Works {
                 BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos(x + dx, top, z + dz);
                 BlockState g = c.getBlockState(at);
                 if (inside) {
-                    if (Math.abs(top - y) > 1) return refused("steep"); // too steep
+                    if (Math.abs(top - y) > WorkBlueprint.LEVEL) return refused("steep"); // too steep to level
                     if (!Markers.firm(g) || !g.getFluidState().isEmpty()) return refused("ground " + g);
                     if (kind == Worksite.Kind.FARM && !nether && !g.is(BlockTags.DIRT) && !g.is(Blocks.GRASS_BLOCK)) return refused("not earth " + g);
                     for (int ly = y + 1; ly <= y + 3; ly++) {
                         BlockState s = c.getBlockState(at.setY(ly));
-                        if (!(s.isAir() || s.canBeReplaced() || s.is(BlockTags.LEAVES)) || !s.getFluidState().isEmpty()) return refused("in the way " + s);
+                        if (!s.getFluidState().isEmpty()) return refused("in the way " + s);
+                        if (ly <= top) { // ground above the level: cut away, if it is plain earth or rock
+                            if (!Markers.firm(s)) return refused("in the way " + s);
+                        } else if (!(s.isAir() || s.canBeReplaced() || s.is(BlockTags.LEAVES))) {
+                            return refused("in the way " + s);
+                        }
                     }
                 }
                 for (int ly = Math.min(top, y) - 1; ly <= y + 3; ly++) {
@@ -390,6 +425,22 @@ final class Works {
         };
         if (variant == null) return refused("no trees"); // a lumber camp with no trees round it
         return new Object[]{ground, towardHome(ground, p), variant};
+    }
+
+    /** Whether another worksite (any pack's) stands, or will stand, too close to one of this kind at {@code at}. */
+    private boolean crowded(ServerLevel level, BlockPos at, Worksite.Kind kind) {
+        String dim = Live.dim(level);
+        int reach = WorkBlueprint.radius(kind) + (kind == Worksite.Kind.FISHERY ? WorkBlueprint.JETTY : 0) + CLEAR;
+        for (Pack o : live.feud().packs.values()) {
+            if (!o.dimension.equals(dim)) continue;
+            for (Worksite w : o.worksites) {
+                if (w.pos == Worksite.NOWHERE) continue;
+                BlockPos b = BlockPos.of(w.pos);
+                int other = WorkBlueprint.radius(w.kind) + (w.kind == Worksite.Kind.FISHERY ? WorkBlueprint.JETTY : 0);
+                if (Math.abs(b.getX() - at.getX()) <= reach + other && Math.abs(b.getZ() - at.getZ()) <= reach + other) return true;
+            }
+        }
+        return false;
     }
 
     private static Direction towardHome(BlockPos at, Pack p) {
@@ -471,8 +522,8 @@ final class Works {
     static String wood(ServerLevel level, BlockPos at) {
         Map<String, Integer> found = new HashMap<>();
         int trees = 0;
-        for (int dx = -12; dx <= 12; dx += 3) {
-            for (int dz = -12; dz <= 12; dz += 3) {
+        for (int dx = -12; dx <= 12; dx++) {
+            for (int dz = -12; dz <= 12; dz++) {
                 LevelChunk c = chunk(level, at.getX() + dx, at.getZ() + dz);
                 if (c == null) continue;
                 int top = c.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, (at.getX() + dx) & 15, (at.getZ() + dz) & 15); // a chunk gives the top block itself
@@ -553,7 +604,9 @@ final class Works {
                     WorkBlueprint.Step st = s.get(placed.done);
                     if (!loaded(level, st.pos())) break;
                     BlockState now = level.getBlockState(st.pos());
-                    boolean nothing = st.role() == WorkBlueprint.Role.CLEAR ? now.isAir() || !Markers.natural(now) : st.matches(now) && !now.is(Blocks.DIRT);
+                    boolean nothing = st.role() == WorkBlueprint.Role.CLEAR ? now.isAir() || !Markers.natural(now)
+                            : st.role() == WorkBlueprint.Role.FILL ? !(now.isAir() || now.canBeReplaced())
+                            : st.matches(now) && !now.is(Blocks.DIRT);
                     if (!nothing) {
                         next = st;
                         break;
@@ -606,7 +659,7 @@ final class Works {
         int counted = WorkBlueprint.counted(s), missing = 0;
         WorkBlueprint.Step first = null, crop = null;
         for (WorkBlueprint.Step st : s) {
-            if (st.role() == WorkBlueprint.Role.CLEAR || !loaded(level, st.pos())) continue;
+            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL || !loaded(level, st.pos())) continue;
             if (st.matches(level.getBlockState(st.pos()))) continue;
             if (st.role() == WorkBlueprint.Role.CROP) {
                 if (crop == null) crop = st;
@@ -623,7 +676,7 @@ final class Works {
     private static double standing(ServerLevel level, List<WorkBlueprint.Step> s) {
         int counted = 0, missing = 0;
         for (WorkBlueprint.Step st : s) {
-            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.CROP) continue;
+            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL || st.role() == WorkBlueprint.Role.CROP) continue;
             counted++;
             if (loaded(level, st.pos()) && !st.matches(level.getBlockState(st.pos()))) missing++;
         }
@@ -671,7 +724,7 @@ final class Works {
                 List<WorkBlueprint.Step> s = steps(level, p, w);
                 if (s == null) continue;
                 WorkBlueprint.Step hit = null;
-                for (WorkBlueprint.Step st : s) if (st.role() != WorkBlueprint.Role.CLEAR && st.pos().equals(pos)) hit = st;
+                for (WorkBlueprint.Step st : s) if (st.role() != WorkBlueprint.Role.CLEAR && st.role() != WorkBlueprint.Role.FILL && st.pos().equals(pos)) hit = st;
                 if (hit == null) continue;
                 String name = pl.getGameProfile().getName();
                 Resource r = w.kind.gives;
@@ -687,7 +740,7 @@ final class Works {
                 }
                 int missing = 0, counted = 0;
                 for (WorkBlueprint.Step st : s) {
-                    if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.CROP) continue;
+                    if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL || st.role() == WorkBlueprint.Role.CROP) continue;
                     counted++;
                     if (loaded(level, st.pos()) && !st.matches(level.getBlockState(st.pos()))) missing++;
                 }
@@ -821,7 +874,7 @@ final class Works {
         if (s == null) return;
         for (int i = s.size() - 1; i >= 0; i--) {
             WorkBlueprint.Step st = s.get(i);
-            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.GROUND || !loaded(level, st.pos())) continue;
+            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL || st.role() == WorkBlueprint.Role.GROUND || !loaded(level, st.pos())) continue;
             BlockState now = level.getBlockState(st.pos());
             if (st.matches(now)) level.setBlock(st.pos(), Blocks.AIR.defaultBlockState(), Block.UPDATE_ALL);
         }
@@ -859,16 +912,19 @@ final class Works {
         double n = Math.max(1, ticks);
         out.add(String.format(java.util.Locale.ROOT,
                 "works fastSteps=%d crewSteps=%d sited=%d noRoom=%d robberies=%d wrecks=%d crews=%d meanMs=%.4f maxMs=%.3f refused=%s",
-                fastSteps, crewSteps, sited, noRoom, robberies, wrecks, crews.size(), nanos / n / 1e6, maxNanos / 1e6, refusedWhy.replace(' ', '_')));
+                fastSteps, crewSteps, sited, noRoom, robberies, wrecks, crews.size(), nanos / n / 1e6, maxNanos / 1e6, refusedWhy.replace(' ', '_'))
+                + " refusals=" + refusals.toString().replace(" ", "") + " siteCalls=" + siteCalls + " unloadedSkips=" + unloadedSkips);
         for (Pack p : f.packs.values()) {
             for (Worksite w : p.worksites) {
                 Placed pl = live.data().worksBuilt.get(w.id);
                 List<WorkBlueprint.Step> s = steps.get(w.id);
                 out.add(String.format(java.util.Locale.ROOT,
-                        "site %d pack=%s kind=%s cell=%d,%d pos=%s facing=%d variant=%s built=%.2f condition=%.2f herd=%d done=%d/%d stock=%.2f crew=%s",
+                        "site %d pack=%s kind=%s cell=%d,%d pos=%s facing=%d variant=%s built=%.2f condition=%.2f herd=%d done=%d/%d stock=%.2f crew=%s searched=%d unknown=%s loaded=%s",
                         w.id, p.id, w.kind.key(), Territory.cx(w.cell), Territory.cz(w.cell),
                         w.pos == Worksite.NOWHERE ? "-" : BlockPos.of(w.pos).toShortString().replace(" ", ""), w.facing, w.variant.isEmpty() ? "-" : w.variant,
-                        w.built, w.condition, w.herd, pl == null ? 0 : pl.done, s == null ? 0 : s.size(), w.stocked(), crews.containsKey(w.id)));
+                        w.built, w.condition, w.herd, pl == null ? 0 : pl.done, s == null ? 0 : s.size(), w.stocked(), crews.containsKey(w.id),
+                        searched.getOrDefault(w.id, 0), unknown.contains(w.id),
+                        live.level(p.dimension) != null && live.level(p.dimension).getChunkSource().getChunkNow(Territory.cx(w.cell), Territory.cz(w.cell)) != null));
             }
         }
         return out;

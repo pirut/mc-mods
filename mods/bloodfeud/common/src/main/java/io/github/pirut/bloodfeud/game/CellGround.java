@@ -179,16 +179,16 @@ final class CellGround implements Territory.Ground {
         } else if (b.is(BiomeTags.IS_END)) {
             // nothing grows there
         } else if (b.is(BiomeTags.IS_RIVER)) {
-            fish = b.is(Biomes.FROZEN_RIVER) ? 0.8 : 1.5;
+            fish = b.is(Biomes.FROZEN_RIVER) ? 0.7 : 1.2;
             farm = 0.4;
         } else if (b.is(BiomeTags.IS_BEACH)) {
-            fish = 1.2;
-        } else if (b.is(BiomeTags.IS_OCEAN)) {
-            fish = b.is(Biomes.FROZEN_OCEAN) ? 0.5 : 1.0;
-        } else if (b.is(Biomes.MANGROVE_SWAMP)) {
-            fish = 1.1;
-        } else if (b.is(Biomes.SWAMP)) {
             fish = 1.0;
+        } else if (b.is(BiomeTags.IS_OCEAN)) {
+            fish = b.is(Biomes.FROZEN_OCEAN) ? 0.4 : 0.8;
+        } else if (b.is(Biomes.MANGROVE_SWAMP)) {
+            fish = 0.9;
+        } else if (b.is(Biomes.SWAMP)) {
+            fish = 0.8;
             farm = 0.3;
         } else if (b.is(Biomes.PLAINS) || b.is(Biomes.SUNFLOWER_PLAINS) || b.is(Biomes.MEADOW)) {
             farm = 1.3;

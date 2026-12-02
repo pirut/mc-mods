@@ -52,6 +52,14 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-38 | cenário `territory` (reinício real) e `SaveCompatTest` | passa: o território de cada clã igual depois de parar e arrancar |
 | AC-39 | GameTest `bordersAreMarkedAndUnmarked` e cenário `territory` | passa nos dois (D-45) |
 | AC-40 | `territory/GroundTest` | passa: terra rica na fronteira atrai incursões (0,071 contra 0,015 sem o fator) |
+| AC-41 | `WorksitesTest`, `SaveCompatTest`, `WorksCalibrationTest` | passa: a madeira conserva-se como os outros recursos; gravada; trocas sobem de 24 para 74 com a madeira (D-47) |
+| AC-42 | `WorksitesTest` | passa: com fome em terra fértil, quinta; sem madeira junto à floresta, serração; nunca onde não havia espaço; mesma semente, mesmas escolhas |
+| AC-43 | `WorksitesTest` | passa: rendimento pela aptidão, estado e rebanho; o stock chega à casa na noite seguinte; conservação com roubos |
+| AC-44 | GameTest `worksitesAreBuiltAndMended` e cenário `sites` | passa: 7 obras de pé em terreno real, iguais depois de um reinício real (D-48) |
+| AC-45 | GameTest `workersWorkTheLand` e cenário `sites` | passa: colheita e sementeira reais, árvores naturais abatidas com rebento, animais no pasto, cargas entregues (D-48) |
+| AC-46 | GameTest `playersRobAndWreckWorksites` e `worksitesAreBuiltAndMended` | passa: colher uma cultura madura rouba, partir uma vedação estraga, os Brutos lembram-se; o estrago é visto e reparado |
+| AC-47 | cenário `sites` | passa: p95 do mod 0,54 a 1,2 ms com obras, trabalhadores, marcos e mineiros; a parte das obras 0,17 a 0,37 ms (D-48) |
+| AC-48 | `WorksCalibrationTest` | passa: 41 clãs, 7,2 capangas, nível 1,56 contra 35, 5,8 e 1,58 sem obras (D-47) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -794,6 +802,36 @@ couro, lã), incursões vistas ao vivo (A18).
   clã sem madeira nunca a teria. Uma de cada vez; o máximo por nível é 1, 2, 4 e 6.
 (d) Rejeitado: obras sem custo (o clã enchia o máximo logo nas primeiras noites); escolher sempre o mesmo tipo pelo que
 falta (sem o fator 0,6 por cada obra do mesmo tipo, os pastos quase não apareciam, 0,02 por clã).
+
+### D-48 As obras no mundo, medidas num servidor real (W2 a W4)
+
+(a) O D-46 fixou o desenho e o D-47 o motor; esta entrada diz o que as fases do jogo mostraram. (b) e (c):
+- **A altura do chunk.** Lida diretamente do chunk carregado, a altura do mapa de alturas já é a do bloco de cima (no
+  nível é a do primeiro ar); eu subtraía mais um e todos os sítios eram recusados. Corrigido nas obras.
+- **Chão por carregar.** Um sítio com chão à volta por carregar não conta como falhado: é tentado outra vez, até três
+  voltas à chunk; antes, a procura ficava presa nesse sítio ou recomeçava para sempre sem nunca dar "sem espaço".
+- **Terreno real.** No primeiro cenário (10 clãs, semente 20261129), quase todos os sítios para uma quinta ou um
+  pasto de 9 × 9 tinham mais de um bloco de desnível: só 3 de 10 obras ficaram de pé. Agora o chão é nivelado até dois
+  blocos (cortado por cima, cheio de terra por baixo, só onde não há nada sólido). Uma chunk sem espaço é trocada por
+  outra na noite seguinte, como desenhado.
+- **Pastos.** Feno, bebedouro e barril encostados à vedação deixavam os animais subir e saltar: 1 a 2 de 3 fugiam no
+  teste. Agora ficam por dentro, e os animais só nascem quando a vedação está toda posta: nenhum fugiu.
+- **Sobreposição.** Duas obras (de clãs diferentes, ou o cais de uma pescaria que entra na chunk ao lado) não ficam
+  sobrepostas: um sítio perto de outra obra é recusado.
+- **Pescarias.** Nos rios ganhavam quase sempre (aptidão 1,5, mais a falta de água); com 1,2 e metade do peso da água,
+  o primeiro cenário passou de 7 pescarias e 3 serrações para quintas, pastos e pescarias conforme a terra.
+- **Cenário `sites`** (servidor real, 10 acampamentos, 4 noites com um minuto de dia entre elas): 10 obras escolhidas,
+  14 chunks sem espaço trocadas por outras, **7 obras de pé** (5 quintas de trigo e batata, 1 pescaria de bacalhau, 1
+  pasto de ovelhas), iguais depois de parar e arrancar o servidor. Em 2 minutos à vista: 15 cargas entregues, 8
+  lançamentos de cana, 6 animais nascidos; noutra volta, 5 árvores abatidas (42 troncos) e 5 rebentos plantados.
+  **p95 do mod 0,54 ms**, a parte das obras e trabalhadores 0,17 ms (máximo 1,5 ms). As recusas de sítio mais comuns:
+  sem margem para o cais (1153), desnível (515), algo construído perto (34).
+- **Testes no jogo.** Quinta e pasto construídos, barril com o stock, estrago visto e reparado (14 vedações de volta);
+  agricultor colhe e volta a semear, lenhador abate árvores naturais e planta o rebento, pasto com o seu rebanho; um
+  jogador que colhe uma cultura madura rouba e um que parte a vedação estraga, e os Brutos lembram-se.
+(d) Por fazer: as culturas acabadas de plantar levam dias de jogo a amadurecer, por isso no cenário os agricultores só
+cuidaram das culturas, não colheram (a colheita está provada no teste, com culturas maduras). No NeoForge, os testes
+unitários passam e o mixin usa os nomes do próprio jogo, mas só o Fabric foi corrido com um jogador a partir blocos.
 
 ## Ambiguidades do blueprint
 

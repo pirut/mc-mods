@@ -1689,7 +1689,7 @@ public final class Feud {
     /** How much a pack lacks what a kind of worksite gives: 0.2 even when it lacks nothing, up to 1.2. */
     double need(Pack p, Worksite.Kind k) {
         double n = lack(p, k.gives.ordinal());
-        if (k == Worksite.Kind.FISHERY) n = Math.min(1, n + 0.3 * lack(p, Resource.WATER.ordinal()));
+        if (k == Worksite.Kind.FISHERY) n = Math.min(1, n + 0.15 * lack(p, Resource.WATER.ordinal()));
         return 0.2 + n;
     }
 

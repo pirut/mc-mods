@@ -131,6 +131,8 @@ public final class Bridge {
                             };
                             l.campBuilder().setSight(watched);
                             l.miners.setSight(watched); // the miners go out under the same eyes
+                            l.works.setSight(watched); // and the worksites' crews and workers (WORKSITES.md)
+                            l.workers.setSight(watched);
                             return reply(c, List.of("sight=watchers range=" + SIGHT_RANGE));
                         }))
                         .then(Commands.literal("real").executes(c -> {
@@ -167,6 +169,18 @@ public final class Bridge {
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
                 .then(Commands.literal("workers").executes(c -> reply(c, live(c).workers.report())))
                 .then(Commands.literal("sites").executes(c -> reply(c, live(c).works.report()))
+                        .then(Commands.literal("fund").executes(c -> {
+                            // every pack gets what starting a worksite takes, so a scenario needn't wait weeks for it
+                            Live l = live(c);
+                            for (io.github.pirut.bloodfeud.feud.Pack p : l.feud().packs.values()) {
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOD.ordinal()] = Math.max(10, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOD.ordinal()]);
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()] = Math.max(6, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()]);
+                                // short of food, as a pack that hasn't worked its land yet is: it wants food more than anything
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 4;
+                            }
+                            l.changed();
+                            return reply(c, List.of("funded=" + l.feud().packs.size()));
+                        }))
                         .then(Commands.literal("add").then(Commands.argument("kind", StringArgumentType.word())
                                 .then(Commands.argument("x", IntegerArgumentType.integer()).then(Commands.argument("z", IntegerArgumentType.integer())
                                         .then(Commands.argument("built", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0, 1)).executes(c ->

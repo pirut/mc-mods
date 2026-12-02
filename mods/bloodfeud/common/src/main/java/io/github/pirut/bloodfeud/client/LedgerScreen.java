@@ -716,6 +716,18 @@ final class LedgerScreen extends Screen {
                 disc(g, sx, sy, r, tint | 0x38000000);
             }
         }
+        // worksites: a small square on each, by kind (farm, pen, fishery, lumber camp); faint while being built
+        int[] siteColors = {0xE0D8B437, 0xE0A0663A, 0xE03A7FD0, 0xE02F6B2A};
+        for (PackV p : order) {
+            if (!p.dim.equals(view.meDim)) continue;
+            for (int i = 0; i + 2 < p.sites.length; i += 3) {
+                int wx = sx(p.sites[i], cx), wz = sy(p.sites[i + 1], cy), kind = p.sites[i + 2] >> 1;
+                int col = siteColors[Math.max(0, Math.min(3, kind))];
+                if ((p.sites[i + 2] & 1) == 0) col = (col & 0xFFFFFF) | 0x70000000;
+                g.fill(wx - 2, wz - 2, wx + 3, wz + 3, 0xC0201810);
+                g.fill(wx - 1, wz - 1, wx + 2, wz + 2, col);
+            }
+        }
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;
             int sx = sx(p.x, cx), sy = sy(p.z, cy);
