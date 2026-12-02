@@ -23,6 +23,8 @@ public final class Config {
     public int maxPacks = 64;
     /** Tell players what the packs near them did each night. */
     public boolean announceNews = true;
+    /** Show a Brute's name across the screen when it finds you or falls. Off says the same in chat. */
+    public boolean showTitles = true;
     /** Hand each player a Feud Ledger the first time a Brute finds them. */
     public boolean giveLedger = true;
     /** A Brute that kills you takes your weapon and armor, fights with them, and drops them when it dies. */
@@ -58,6 +60,7 @@ public final class Config {
         c.maxActiveBrutes = PropertiesFile.integer(p, "maxActiveBrutes", c.maxActiveBrutes);
         c.maxPacks = Math.max(1, PropertiesFile.integer(p, "maxPacks", c.maxPacks));
         c.announceNews = PropertiesFile.bool(p, "announceNews", c.announceNews);
+        c.showTitles = PropertiesFile.bool(p, "showTitles", c.showTitles);
         c.giveLedger = PropertiesFile.bool(p, "giveLedger", c.giveLedger);
         c.takeGear = PropertiesFile.bool(p, "takeGear", c.takeGear);
         c.buildCamps = PropertiesFile.bool(p, "buildCamps", c.buildCamps);
@@ -94,6 +97,9 @@ public final class Config {
                 maxPacks=%d
                 # Tell players what the packs near them did each night.
                 announceNews=%b
+                # Show a Brute's name across the middle of the screen when it finds you or falls.
+                # false keeps the screen clear and says the same in chat.
+                showTitles=%b
                 # Hand each player a Feud Ledger (a book about the packs they know) the first time a Brute finds them.
                 giveLedger=%b
                 # A Brute that kills you takes your best weapon and your armor, fights with them, and drops them when you kill it.
@@ -118,7 +124,7 @@ public final class Config {
                 # Seconds after it is gone before it can turn up again.
                 risenRestSeconds=%d
                 """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
-                maxActiveBrutes, maxPacks, announceNews, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
+                maxActiveBrutes, maxPacks, announceNews, showTitles, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds);
         PropertiesFile.writeText(file, text, (f, e) -> BloodFeud.LOG.warn("Couldn't write {}: {}", f, e.toString()));
     }

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New setting `showTitles` (on by default). `showTitles=false` in `config/bloodfeud.properties` stops a Brute's name
+  showing across the middle of the screen when it finds you or falls; the same words come as one chat line instead.
+
 ## 0.1.0-beta.3
 
 - **Packs don't settle where you fought them.** A pack that forms withdraws 150 to 400 blocks first, to dry, level

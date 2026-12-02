@@ -100,7 +100,8 @@ Ruins, the crumbling of abandoned settlements, and banner changes still happen o
 Settings in `config/bloodfeud.properties`: `campBlocksPerMinute` (each builder's pace, default 60),
 `retreatMinDistance` and `retreatMaxDistance` (how far a new pack withdraws from the fight, default 150 and 400),
 `patrolRange` (default 500), `patrolChancePercent` (default 20), `risenLeaveSeconds` (default 20) and
-`risenRestSeconds` (how long a risen Brute stays away, default 300). Turn automatic
+`risenRestSeconds` (how long a risen Brute stays away, default 300). `showTitles=false` keeps a Brute's name off the
+middle of the screen when it finds you or falls, and says the same in chat. Turn automatic
 pack settlements off or back on anytime with `buildCamps=false` or `/bloodfeud camps off` and `/bloodfeud camps on`.
 
 ## Relics
