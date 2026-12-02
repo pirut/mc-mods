@@ -24,6 +24,11 @@ public final class Config {
     public int maxPacks = 64;
     /** Tell players what the packs near them did each night. */
     public boolean announceNews = true;
+    /**
+     * The language Blood Feud talks to players in: auto (each player's own game language: Portuguese for any
+     * Portuguese, English otherwise), en_us or pt_pt for everyone.
+     */
+    public String language = "auto";
     /** Hand each player a Feud Ledger the first time a Brute finds them. */
     public boolean giveLedger = true;
     /** A Brute that kills you takes your weapon and armor, fights with them, and drops them when it dies. */
@@ -69,6 +74,8 @@ public final class Config {
         c.maxActiveBrutes = PropertiesFile.integer(p, "maxActiveBrutes", c.maxActiveBrutes);
         c.maxPacks = Math.max(1, PropertiesFile.integer(p, "maxPacks", c.maxPacks));
         c.announceNews = PropertiesFile.bool(p, "announceNews", c.announceNews);
+        String lang = p.getProperty("language", c.language).trim().toLowerCase(java.util.Locale.ROOT);
+        c.language = lang.equals("en_us") || lang.equals("pt_pt") ? lang : "auto";
         c.giveLedger = PropertiesFile.bool(p, "giveLedger", c.giveLedger);
         c.takeGear = PropertiesFile.bool(p, "takeGear", c.takeGear);
         c.buildCamps = PropertiesFile.bool(p, "buildCamps", c.buildCamps);
@@ -118,6 +125,9 @@ public final class Config {
                 maxPacks=%d
                 # Tell players what the packs near them did each night.
                 announceNews=%b
+                # The language Blood Feud speaks: auto (each player's game language; Portuguese for any Portuguese,
+                # English for the rest), en_us or pt_pt for everyone.
+                language=%s
                 # Hand each player a Feud Ledger (a book about the packs they know) the first time a Brute finds them.
                 giveLedger=%b
                 # A Brute that kills you takes your best weapon and your armor, fights with them, and drops them when you kill it.
@@ -150,7 +160,7 @@ public final class Config {
 
                 # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
                 """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
-                maxActiveBrutes, maxPacks, announceNews, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
+                maxActiveBrutes, maxPacks, announceNews, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
                 strategy, strategyAsync);
         StringBuilder tuned = new StringBuilder(text);

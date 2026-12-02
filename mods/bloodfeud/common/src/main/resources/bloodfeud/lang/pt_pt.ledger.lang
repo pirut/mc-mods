@@ -1,0 +1,156 @@
+# As palavras do Livro das Vendetas em português europeu (TRANSLATING.md). chave=texto; {0}, {1}... são os espaços.
+# Os espaços no início e no fim são cortados: o código do livro põe o espaço depois de um rótulo.
+# <chave>.f é a forma no feminino, para as Brutas (as bruxas), quando a frase muda.
+
+ledger.book=Livro das Vendetas
+ledger.found=Encontraste um Livro das Vendetas. Vai-se preenchendo à medida que conheces os clãs.
+ledger.date=Dia {0}, {1}
+ledger.packs.one=Conheces {0} clã
+ledger.packs.many=Conheces {0} clãs
+ledger.kings.one={0} Rei entre eles
+ledger.kings.many={0} Reis entre eles
+ledger.after.none=Ninguém anda atrás de ti
+ledger.after.one={0} Bruto anda atrás de ti
+ledger.after.many={0} Brutos andam atrás de ti
+ledger.map=[Esboçar um mapa]
+ledger.map.hover=Um mapa com a casa de cada clã que conheces marcada
+ledger.empty=Ainda nada. Os clãs formam-se onde lutas: mata algumas criaturas enquanto as companheiras delas veem.
+ledger.contents=Índice
+ledger.nemeses=Quem anda atrás de ti
+ledger.nemesis.line=Nv {0}. Matou-te {1}. {2}.
+ledger.elsewhere=noutra dimensão
+ledger.lone=Brutos Solitários
+ledger.lone.text=Ainda sem clã. Dois da mesma espécie que se encontrem fundam um.
+ledger.lone.line=Nv {0}, {1}
+
+# ---------------------------------------------------------------- a página de um clã
+ledger.home=Casa: {0}, {1} ({2}, {3})
+ledger.formed=Formado no dia {0}
+ledger.kneels=Ajoelha-se perante
+ledger.kneels.pack=Ajoelha-se perante {0}
+ledger.rules.one=Governa {0} outro clã como Rei
+ledger.rules.many=Governa {0} outros clãs como Rei
+ledger.boss=CHEFE
+ledger.king=REI
+ledger.no_one=Ninguém
+ledger.lv=Nv {0}
+ledger.dead_for_now=, morto por agora
+ledger.dead_for_now.f=, morta por agora
+ledger.boss_nemesis=. A TUA NÉMESIS
+ledger.unmet=??? ainda por conhecer
+ledger.brutes=BRUTOS
+ledger.wants_boss=, quer ser Chefe
+ledger.your_nemesis=, a tua Némesis
+ledger.none=Nenhum
+ledger.unknown={0} que ainda não conheces
+ledger.grunts=CAPANGAS
+ledger.grunts.line={0}, de barrete {1}
+ledger.rivals=RIVAIS
+ledger.rival.swallow=: podia engoli-lo
+ledger.rival.swallowed=: podia ser engolido por ele
+ledger.rival.stronger=: mais forte
+ledger.rival.weaker=: mais fraco
+ledger.rivals.unknown=mais {0} que não conheces
+ledger.mind=O QUE TEM EM MENTE
+ledger.grudge=O VOSSO RANCOR
+ledger.grudge.none=Ainda não correu sangue entre vós.
+ledger.grudge.line=Mataste os seus Brutos {0}. Eles mataram-te {1}.
+ledger.story=A SUA HISTÓRIA
+ledger.day=Dia {0}:
+ledger.times.one=uma vez
+ledger.times.two=duas vezes
+ledger.times.many={0} vezes
+
+# as cores dos barretes dos capangas
+ledger.dye.white=branco
+ledger.dye.orange=cor de laranja
+ledger.dye.magenta=magenta
+ledger.dye.light_blue=azul-claro
+ledger.dye.yellow=amarelo
+ledger.dye.lime=verde-lima
+ledger.dye.pink=cor-de-rosa
+ledger.dye.gray=cinzento
+ledger.dye.light_gray=cinzento-claro
+ledger.dye.cyan=ciano
+ledger.dye.purple=roxo
+ledger.dye.blue=azul
+ledger.dye.brown=castanho
+ledger.dye.green=verde
+ledger.dye.red=vermelho
+ledger.dye.black=preto
+
+# onde fica a casa de um clã ou um Bruto
+ledger.where.here=mesmo aqui
+ledger.where={0} blocos a {1}
+ledger.dir.south=sul
+ledger.dir.southwest=sudoeste
+ledger.dir.west=oeste
+ledger.dir.northwest=noroeste
+ledger.dir.north=norte
+ledger.dir.northeast=nordeste
+ledger.dir.east=este
+ledger.dir.southeast=sudeste
+
+# a povoação
+ledger.tier.ruined={0} em Ruínas
+ledger.tier.building={0}, em construção ({1}%)
+ledger.tier.rebuilding={0}, em reconstrução ({1}%)
+ledger.tier.moving={0} (a mudar-se para uma nova casa)
+ledger.tier.unbuilt={0} (ainda por construir)
+
+# ---------------------------------------------------------------- a página de um Bruto
+ledger.level={1} de nível {0}
+ledger.of=do
+ledger.of.f=da
+ledger.alive=Vivo
+ledger.alive.f=Viva
+ledger.dead_for_good=Morto de vez
+ledger.dead_for_good.f=Morta de vez
+ledger.dead=Morto, por agora
+ledger.dead.f=Morta, por agora
+ledger.back=, voltou {0}
+ledger.nemesis=A TUA NÉMESIS
+ledger.scars=CICATRIZES
+ledger.scar.burned=Queimaduras
+ledger.scar.broken=Uma perna partida
+ledger.scar.blasted=Meio desfeito por uma explosão
+ledger.scar.blasted.f=Meio desfeita por uma explosão
+ledger.scar.pierced=Crivado de flechas
+ledger.scar.pierced.f=Crivada de flechas
+ledger.scar.drowned=Afogou-se uma vez
+ledger.scar.cut=Uma cara cheia de pontos
+ledger.scar.mauled=Roído pelos lobos
+ledger.scar.mauled.f=Roída pelos lobos
+ledger.strengths=PONTOS FORTES
+ledger.weaknesses=FRAQUEZAS
+ledger.fears=MEDOS
+ledger.trait.hidden=??? luta com ele para descobrires
+ledger.trait.hidden.f=??? luta com ela para descobrires
+ledger.carries=LEVA CONSIGO
+ledger.carries.item={0}, que te roubou
+ledger.remembers=O QUE RECORDA
+ledger.open=Clica para abrires a sua página
+
+# o que um Bruto recorda ({0} em .how é como alguém morreu)
+ledger.memory.killed_player=Matou-te.
+ledger.memory.killed_player.how=Matou-te ({0}).
+ledger.memory.rose=Ascendeu ao matar-te.
+ledger.memory.saw_kills=Viu-te matar os seus e ascendeu.
+ledger.memory.was_killed=Mataste-o.
+ledger.memory.was_killed.f=Mataste-a.
+ledger.memory.was_killed.how=Mataste-o ({0}).
+ledger.memory.was_killed.how.f=Mataste-a ({0}).
+ledger.memory.returned=Voltou dos mortos.
+ledger.memory.player_fled=Fugiste dele.
+ledger.memory.player_fled.f=Fugiste dela.
+ledger.memory.it_fled=Fugiu de ti.
+ledger.memory.stole=Roubou-te: {0}.
+ledger.memory.wrecked_camp=Mataste os construtores do acampamento do seu clã.
+ledger.cause.melee=corpo a corpo
+ledger.cause.arrow=flecha
+ledger.cause.fire=fogo
+ledger.cause.fall=queda
+ledger.cause.explosion=explosão
+ledger.cause.drowning=afogamento
+ledger.cause.beast=fera
+ledger.cause.other=outra causa

@@ -1,0 +1,209 @@
+# O ecrã do Livro das Vendetas (o ecrã do cliente e o que o servidor lhe envia), em português europeu.
+# chave=texto; {0}, {1}... são os espaços a preencher. Uma chave acabada em .f é a forma no feminino, para as bruxas.
+# Glossário: o de pt_pt.lang (Bruto, Chefe, Rei, Clã, capanga, Livro das Vendetas...).
+
+screen.title=Livro das Vendetas
+screen.day=Dia {0}
+screen.tab.overview=Resumo
+screen.tab.packs=Clãs
+screen.tab.brutes=Brutos
+screen.tab.map=Mapa
+
+# ---------------------------------------------------------------- listas
+screen.no_packs=Ainda não há clãs. Os clãs formam-se onde lutas.
+screen.no_brutes=Ainda não há Brutos. Mata alguns monstros enquanto os amigos deles veem.
+screen.nothing=Ainda não há nada aqui.
+screen.list.dead_for_good=Morto de vez
+screen.list.dead_for_good.f=Morta de vez
+screen.list.dead_for_now=Morto, por agora
+screen.list.dead_for_now.f=Morta, por agora
+screen.lv=Nv {0}
+screen.lv_rank=Nv {0} {1}
+screen.nemesis=A tua Némesis
+screen.hunting=Anda à tua caça
+
+# ---------------------------------------------------------------- resumo
+screen.so_far=A vendeta até agora
+screen.known.one={0} clã conhecido
+screen.known.many={0} clãs conhecidos
+screen.kings.one=, {0} Rei entre eles
+screen.kings.many=, {0} Reis entre eles
+screen.met=Brutos encontrados: {0}; ainda vivos: {1}.
+screen.h.after_you=Quem anda atrás de ti
+screen.no_one_now=Ninguém, por agora.
+screen.not_killed_yet=ainda não te matou
+screen.killed_you=matou-te {0}
+screen.h.strongest=Clãs mais fortes
+screen.king_name=Rei {0}
+screen.boss_name=Chefe {0}
+screen.brutes.one={0} Bruto
+screen.brutes.many={0} Brutos
+screen.grunts.one={0} capanga
+screen.grunts.many={0} capangas
+screen.bar.strength=força
+screen.h.news=Últimas notícias
+screen.h.how=Como funciona
+screen.how=Os monstros que te veem matar os da sua espécie, ou que te matam, erguem-se como Brutos. Os Brutos juntam-se em clãs, ficam mais fortes todas as noites e lutam entre si. Luta com um Bruto para descobrires as suas forças e fraquezas. Carrega em {0} para abrires este Livro em qualquer lado.
+
+# ---------------------------------------------------------------- a página de um clã
+screen.formed=formado no dia {0}
+screen.home=Lar: {0}, {1} ({2}, {3})
+screen.kneels_king=Ajoelha-se perante o Rei {0}
+screen.kneels_to=Ajoelha-se perante o {0}
+screen.kneels_unmet=Ajoelha-se perante um Rei que não conheces
+screen.rules.one=Governa {0} outro clã como Rei
+screen.rules.many=Governa {0} outros clãs como Rei
+screen.show_map=Mostrar no mapa
+screen.bar.strength_cap=Força
+screen.h.king=Rei
+screen.h.boss=Chefe
+screen.no_one=Ninguém
+screen.boss_unmet=??? Ainda não o conheces
+screen.dead_now=morto por agora
+screen.dead_now.f=morta por agora
+screen.nemesis.caps=A TUA NÉMESIS
+screen.h.brutes=Brutos
+screen.wants_boss=quer ser Chefe
+screen.your_nemesis=a tua Némesis
+screen.none_but_boss=Nenhum além do Chefe
+screen.unmet_brutes=mais {0} que não conheces
+screen.h.grunts=Capangas
+screen.grunt_caps={0}, de gorro {1}
+screen.h.rivals=Rivais
+screen.unmet_rivals=mais {0} que não conheces
+screen.h.mind=O que pensa
+screen.h.grudge=O teu rancor
+screen.pack.no_blood=Ainda não correu sangue entre ti e este clã.
+screen.pack.none_killed=Ainda não mataste nenhum dos seus Brutos.
+screen.pack.you_killed=Mataste os seus Brutos {0}.
+screen.pack.never_killed_you=Nunca te mataram.
+screen.pack.killed_you=Mataram-te {0}.
+screen.h.story=A sua história
+
+screen.color.white=branco
+screen.color.orange=laranja
+screen.color.magenta=magenta
+screen.color.light_blue=azul-claro
+screen.color.yellow=amarelo
+screen.color.lime=verde-lima
+screen.color.pink=cor-de-rosa
+screen.color.gray=cinzento
+screen.color.light_gray=cinzento-claro
+screen.color.cyan=ciano
+screen.color.purple=roxo
+screen.color.blue=azul
+screen.color.brown=castanho
+screen.color.green=verde
+screen.color.red=vermelho
+screen.color.black=preto
+
+# o que o servidor diz de um rival (depois " · " e a palavra state.*)
+screen.rival.swallow=podia engoli-lo
+screen.rival.swallowed=podia ser engolido por ele
+screen.rival.stronger=mais forte
+screen.rival.weaker=mais fraco
+
+
+# ---------------------------------------------------------------- a página de um Bruto
+screen.level_rank={1} de nível {0}
+screen.bar.level=Nível
+screen.of_pack=do {0}
+screen.family.rotten=Podres
+screen.family.bones=Ossudos
+screen.family.illagers=Saqueadores
+screen.family.nether=Nether
+screen.family.spiders=Aranhas
+screen.family.witches=Bruxas
+screen.alive=vivo
+screen.alive.f=viva
+screen.dead_good=morto de vez
+screen.dead_good.f=morta de vez
+screen.dead_now_comma=morto, por agora
+screen.dead_now_comma.f=morta, por agora
+screen.came_back=voltou {0}
+screen.hunting.caps=ANDA À TUA CAÇA
+screen.brute.no_blood=Ainda não correu sangue entre ti e este Bruto.
+screen.brute.never_killed_you=Nunca te matou.
+screen.brute.killed_you=Matou-te {0}.
+screen.brute.you_never_killed=Nunca o mataste.
+screen.brute.you_never_killed.f=Nunca a mataste.
+screen.brute.you_killed=Mataste-o {0}.
+screen.brute.you_killed.f=Mataste-a {0}.
+screen.last_seen=Visto pela última vez {0}
+screen.last_seen.f=Vista pela última vez {0}
+screen.h.scars=Cicatrizes
+screen.h.strengths=Forças
+screen.h.weaknesses=Fraquezas
+screen.h.fears=Medos
+screen.trait.unknown=??? luta para descobrires
+screen.trait.unknown.tip=Ainda não descobriste isto. Observa como luta.
+screen.h.carries=Leva consigo
+screen.yours={0}, que te roubou
+screen.gear.wears=Veste isto para lutar
+screen.gear.fights=Luta com isto
+screen.gear.keeps=Guarda isto consigo
+screen.kill_to_get_back=Mata-o para os recuperares.
+screen.kill_to_get_back.f=Mata-a para os recuperares.
+screen.h.remembers=Do que se lembra
+screen.dead_caps=MORTO
+screen.dead_caps.f=MORTA
+
+screen.scar.burned=Queimado
+screen.scar.burned.f=Queimada
+screen.scar.broken=Uma perna partida
+screen.scar.blasted=Meio desfeito por uma explosão
+screen.scar.blasted.f=Meio desfeita por uma explosão
+screen.scar.pierced=Crivado de flechas
+screen.scar.pierced.f=Crivada de flechas
+screen.scar.drowned=Já se afogou uma vez
+screen.scar.cut=Uma cara cheia de pontos
+screen.scar.mauled=Mastigado por lobos
+screen.scar.mauled.f=Mastigada por lobos
+
+# o que um Bruto se lembra de ti ({0} em .how é uma palavra screen.cause.*)
+screen.mem.killed_player=Matou-te.
+screen.mem.killed_player.how=Matou-te ({0}).
+screen.mem.rose=Ergueu-se ao matar-te.
+screen.mem.saw_kills=Viu-te matar os seus, e ergueu-se.
+screen.mem.was_killed=Mataste-o.
+screen.mem.was_killed.f=Mataste-a.
+screen.mem.was_killed.how=Mataste-o ({0}).
+screen.mem.was_killed.how.f=Mataste-a ({0}).
+screen.mem.returned=Voltou dos mortos.
+screen.mem.player_fled=Fugiste dele.
+screen.mem.player_fled.f=Fugiste dela.
+screen.mem.it_fled=Fugiu de ti.
+screen.mem.stole=Roubou-te: {0}.
+screen.mem.wrecked_camp=Mataste os construtores do acampamento do seu clã.
+screen.cause.melee=corpo a corpo
+screen.cause.arrow=flecha
+screen.cause.fire=fogo
+screen.cause.fall=queda
+screen.cause.explosion=explosão
+screen.cause.drowning=afogamento
+screen.cause.beast=fera
+screen.cause.other=outra coisa
+
+# ---------------------------------------------------------------- o mapa
+screen.home_at={0}, lar: {1}
+screen.click_open=Clica para abrir a sua página
+screen.map.north=N
+screen.map.blocks={0} blocos
+screen.map.help=Arrasta para mover · Roda para ampliar · Clica num estandarte
+
+# ---------------------------------------------------------------- palavras de todo o lado
+screen.where.here=mesmo aqui
+screen.where.elsewhere=noutra dimensão
+screen.where.far=a {0} blocos para {1}
+screen.dir.south=sul
+screen.dir.southwest=sudoeste
+screen.dir.west=oeste
+screen.dir.northwest=noroeste
+screen.dir.north=norte
+screen.dir.northeast=nordeste
+screen.dir.east=este
+screen.dir.southeast=sudeste
+screen.times.never=nunca
+screen.times.once=uma vez
+screen.times.twice=duas vezes
+screen.times.many={0} vezes
