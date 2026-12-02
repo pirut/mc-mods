@@ -80,6 +80,26 @@ class SaveCompatTest {
         assertEquals(6, p.stores[Resource.FOOD.ordinal()], 1e-9);
         assertTrue(p.ties.isEmpty() && p.playerTies.isEmpty() && p.plan == null);
         assertTrue(p.met.contains(PLAYER));
+        for (double v : p.face) assertEquals(0, v, 0.0, "an old pack has nothing at its face");
+        assertTrue(p.loads.isEmpty());
+    }
+
+    /** WORK.md: no miner outlives a restart, so what it carried is back at the face after a load. */
+    @Test
+    void whatMinersCarryIsSavedAtTheFace() {
+        FeudData d = FeudData.load(version2(), null);
+        Pack p = d.feud.pack(PACK);
+        p.face[Resource.STONE.ordinal()] = 0.75;
+        p.face[Resource.RARE_ORE.ordinal()] = 0.1;
+        d.feud.dig(p, new UUID(7, 7), Resource.STONE, 0.25);
+        p.face[Resource.ORE.ordinal()] = 0.5;
+        d.feud.dig(p, new UUID(7, 8), Resource.ORE, 0.5);
+        Pack q = FeudData.load(d.save(new CompoundTag(), null), null).feud.pack(PACK);
+        assertEquals(0.75, q.face[Resource.STONE.ordinal()], 1e-12);
+        assertEquals(0.5, q.face[Resource.ORE.ordinal()], 1e-12);
+        assertEquals(0.1, q.face[Resource.RARE_ORE.ordinal()], 1e-12);
+        assertTrue(q.loads.isEmpty());
+        assertEquals(2, p.loads.size(), "the running world keeps its miners' loads");
     }
 
     @Test

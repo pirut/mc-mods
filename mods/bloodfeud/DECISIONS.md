@@ -38,6 +38,13 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-24 | GameTest `FeudGameTests.worksSurviveLosingTheCrewAndARestart` (Fabric) e `tools/bridge` cenário `restart` | passa nos dois, incluindo um reinício real do servidor (D-25) |
 | AC-25 | `strategy/TerrainCacheTest` (motor) e `tools/bridge` cenário `terrain` (jogo) | passa nos dois (D-23) |
 | AC-26 | `strategy/ScalingTest` | o mesmo orçamento do AC-13 |
+| AC-27 | `strategy/MinersTest` (conservação e uma noite de atraso) | passa (WORK.md, D-38) |
+| AC-28 | `strategy/MinersTest.digsWhatItLacks` | passa |
+| AC-29 | GameTest `FeudGameTests.minersDigCarryHomeAndDropWhatTheyCarry` (Fabric) | passa: nenhum bloco muda em 81 × 81 |
+| AC-30 | o mesmo GameTest e `tools/bridge` cenário `mine` | passa nos dois (D-40) |
+| AC-31 | o mesmo GameTest e o cenário `mine`, com um reinício real | passa nos dois (D-40) |
+| AC-32 | `tools/bridge` cenário `mine` | passa: p95 da parte do mod 1,37 ms com 20 packs a minerar (D-41, D-42) |
+| AC-33 | GameTest `FeudGameTests.minersGoFarWhenNothingIsNear` (Fabric) | passa: rocha só a 64 blocos (D-42) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -319,6 +326,335 @@ O utilizador trabalha em Guix System, mas esta sessão corre num contentor de nu
 caminho correu; o manifesto e o caminho Guix não foram testados. O servidor corre sem janela (`nogui`) e não precisa de
 bibliotecas gráficas.
 
+## Sala de guerra em Clojure — prova de viabilidade C0
+
+O utilizador propôs uma IA simbólica em Clojure para generais e líderes, e pediu primeiro um teste de viabilidade e de
+desempenho. Nada disto é ainda uma funcionalidade do mod: é a prova, com uma doutrina de teste (`TACTICS.md`).
+
+### D-29 Âmbito e portões do C0
+
+(a) O utilizador não fixou os portões de desempenho. (b) Valores iniciais, a rever por ele:
+- **C0.1** — o runtime do Clojure e um namespace compilado AOT carregam dentro do mod, nos dois loaders, a partir do jar
+  final instalado num servidor real, sem compilar Clojure durante o jogo.
+- **C0.2** (motor puro) — com 50 líderes e 1000 mobs, a doutrina em Clojure gasta menos de 100 ms de CPU por ronda
+  (general e todos os líderes, numa só thread) e o p95 por líder fica abaixo de 5 ms; regista-se também o rácio
+  Clojure/Java, sem portão.
+- **C0.3** (em jogo) — com 300 ou mais mobs comandados, a parte do mod na thread do servidor fica abaixo de 5 ms por tick
+  e as decisões chegam antes de passar o segundo para que foram tomadas; regista-se também onde o próprio jogo deixa de
+  aguentar.
+(c) O orçamento de um tick é 50 ms; 5 ms deixa 90 % ao jogo. (d) Portões mais apertados sem números do jogo seriam
+arbitrários; o utilizador pode mudá-los quando vir os resultados.
+
+Ferramentas: doutrina em `TACTICS.md`; contrato `feud/tactics/Commander` e `Field`; referência Java
+`DoctrineCommander`; IA simbólica `common/src/main/clojure/bloodfeud/tactics/doctrine.clj`; banco de ensaio
+`TacticsLab`; em jogo, `ArmyTest` e o cenário `army` da ponte; servidores reais com `tools/bridge/bridge prod-check
+fabric|neoforge`. O Clojure (1.12.6, com spec.alpha e core.specs.alpha) é compilado AOT por `clojure.gradle` e vai
+dentro do jar (`include` no Fabric, `jarJar` no NeoForge).
+
+### D-30 Arrancar o Clojure no NeoForge
+
+(a) Para o Clojure encontrar os namespaces do mod, a thread tem de usar o *class loader* do mod como *context class
+loader*. (b) Arranque em duas fases (`ClojureRuntime`): o runtime arranca com o class loader do próprio Clojure, e as
+chamadas seguintes usam o do mod. (c) Medido num servidor NeoForge real: arrancar com o class loader do mod falha
+(`ExceptionInInitializerError`; o `clojure.core` não encontra `clojure/version.properties`, porque o jar do Clojure fica
+noutra camada de módulos e os recursos dele não se veem a partir do mod). Com as duas fases, passa nos dois loaders. No
+Fabric tudo está num só class loader e não muda nada. (d) Pôr o Clojure fora do jar (como mod à parte) obrigaria quem
+joga a instalar mais um ficheiro.
+
+Também medido nos dois servidores reais: arrancar o runtime custa 390 a 660 ms, uma vez por JVM; carregar o namespace
+cerca de 10 ms; cada chamada depois disso, menos de 1 ms. O arranque tem de acontecer fora da thread do servidor (no
+teste em jogo acontece na thread da sala de guerra). O RCON do NeoForge fecha uma ligação reaproveitada; a ponte abre uma
+por comando.
+
+**Licença (por confirmar, não é aconselhamento jurídico):** o Clojure é distribuído sob a EPL-1.0, e o repositório é
+LGPL-3.0/GPL-3.0. A EPL-1.0 é conhecida por ser incompatível com a GPL. Antes de publicar uma versão com o Clojure dentro
+do jar, é preciso confirmar se essa combinação pode ser distribuída.
+
+### D-31 Executar ordens: um orçamento para pedir caminhos
+
+(a) No C0.3, a primeira versão aplicava cada ordem com `getNavigation().moveTo(...)` assim que as decisões chegavam. O
+Minecraft calcula o caminho (A*) nessa chamada, na thread do servidor: com 600 mobs a parte do mod chegou a 671 ms
+num tick. (b) As ordens entram numa fila; cada tick pede caminhos até gastar 2 ms; uma ordem para menos de 3 blocos de
+onde o mob já vai não pede caminho nenhum. (c) A parte do mod no pior tick desceu para 4–21 ms em terreno real e para
+4,6–11 ms em terreno plano. (d) Pedir todos os caminhos de uma vez congela o servidor; espalhá-los pelos ticks atrasa
+as ordens de alguns mobs uma fração de segundo, o que um combate aguenta.
+
+### D-32 Resultados do C0 (medidos aqui, num contentor Ubuntu de 4 CPUs)
+
+- **C0.1 — PASSA.** Servidores reais de Fabric e NeoForge com o jar final: o Clojure 1.12.6 arranca, os namespaces
+  compilados AOT carregam e a regra simbólica dispara. Arranque do runtime: 387 a 673 ms, uma vez; carregar um
+  namespace: ~10 ms; cada chamada depois disso: menos de 1 ms. No NeoForge só passou depois da correção do D-30.
+- **C0.2 — PASSA.** Java e Clojure dão exatamente as mesmas decisões (mais de 1 milhão de ordens comparadas, diferença
+  máxima 0,0). Com 50 líderes e 1000 mobs, o Clojure gasta 0,20 a 0,28 ms de CPU por ronda e o p95 por líder fica nos
+  microssegundos. Em todos os tamanhos, até 100 bandos e 2000 mobs, fica abaixo de 0,5 ms por ronda. O Clojure custa
+  1,7 a 3,9 vezes o Java em CPU e 2,3 a 5 vezes em memória alocada: com estes números, não pesa.
+- **C0.3 — FALHA no portão como foi escrito (pior tick do mod abaixo de 5 ms).** Mundo plano, bandos de 20, 20 s por
+  modo:
+
+  | mobs | sem sala de guerra: tick p50 / p95 | com sala de guerra: tick p50 / p95 | mod p50 / p95 / pior | decidir (média) |
+  | --- | --- | --- | --- | --- |
+  | 300 | 5,9 / 9,8 ms | 7,9–8,4 / 11,3–11,5 ms | 2,0–2,5 / 3,5–3,7 / 4,6–5,2 ms | 1,2 ms |
+  | 600 | 11,2 / 15,8 ms | 14,2–14,4 / 20,0–20,4 ms | 2,5 / 3,9 / 9,9–10,9 ms | 0,8–1,1 ms |
+
+  O p95 da parte do mod cumpre os 5 ms; os picos acima vêm de um único cálculo de caminho do Minecraft que ultrapassa o
+  orçamento de 2 ms, e não da IA, que decide em ~1 ms fora da thread do servidor. O que mais pesa é o próprio jogo: 600
+  mobs parados já custam 11 ms por tick. Mudar o portão para o p95, ou fazer caminhos mais curtos (pontos intermédios,
+  limite de nós) até o pior tick caber em 5 ms, é decisão do utilizador; o portão não foi mudado.
+- **Por verificar:** em terreno real com água, perderam-se mobs (de 300 para 92) durante o teste. A hipótese é que os
+  husks submersos se convertem em zombies (a entidade original desaparece); no mundo plano não se perdeu nenhum.
+
+### D-33 O jar do Fabric não remapeava as classes do Clojure
+
+(a) No PC do utilizador (Guix), `prod-check fabric` falhou no `remapJar` do Loom: `ArrayIndexOutOfBoundsException:
+Index -1 out of bounds for length 2` em `tinyremapper.AsmClassRemapper$AsmMethodRemapper.processLocals`. Reproduzido
+aqui depois de uma compilação limpa: o `prod-check` anterior tinha passado antes de a doutrina entrar na compilação AOT,
+e depois disso só tinham corrido os testes, que não geram o jar remapeado. O erro era nosso, não do ambiente dele. (b)
+Depois da compilação AOT, `clojure.gradle` retira das classes do Clojure só as tabelas de variáveis locais (com ASM
+9.7.1); os números de linha ficam. (c) O tiny-remapper não aguenta as tabelas de variáveis locais que o Clojure escreve
+para a doutrina; essas classes não usam nada do Minecraft, por isso não há nada nelas a remapear, e os nomes de
+variáveis locais só servem a depuradores. Depois disso, os dois jars compilam de raiz e passam no `prod-check`. (d) Pôr
+as classes do Clojure num jar aninhado à parte evitava o remapeamento, mas obrigava a mais uma peça de build por loader.
+
+O `prod-check` passou também a verificar a doutrina verdadeira dentro do jar (o Clojure e o Java dão os mesmos 6 planos
+e 72 ordens numa pequena batalha), e não só a sonda; e a ponte passou a encontrar sozinha o JDK (com `javac`) quando o
+`JAVA_HOME` aponta para um Java sem compilador, como no Guix fora do `guix shell`.
+
+Resultados do C0.3 no PC do utilizador (mundo plano, 4 threads de líderes): com 300 mobs, parte do mod p50 2,1–2,5 ms,
+p95 3,3–3,9 ms e pior 4,4–4,8 ms; com 600 mobs, p95 3,7 ms e pior 7,5–9,5 ms; 600 mobs parados custam ao jogo 9,2 ms
+por tick (p50). Mesma conclusão que no D-32: o portão falha no pior tick e cumpre-se no p95.
+
+### D-34 Portão do C0.3 aceite; licença adiada
+
+(a) O C0.3 falhava o portão do D-29 no pior tick (até 9,5 a 10,9 ms com 600 mobs) e cumpria-o no p95 (3,7 a 3,9 ms).
+(b) **Decisão do utilizador (2026-12-01):** o portão do C0.3 passa a ser o p95 da parte do mod abaixo de 5 ms por
+tick, com o pior tick registado ao lado. Com esse portão, o C0.3 **passa** nas duas máquinas (D-32, D-33), e o C0
+fica completo: C0.1, C0.2 e C0.3 passam. O cenário `army` da ponte avalia o portão novo. (c) Os picos vêm de cálculos
+de caminho do Minecraft, não da IA; encurtá-los fica como melhoria da camada de execução, se vier a ser preciso.
+
+**Licença — adiada pelo utilizador**, que não pensa publicar por agora; quer, mais à frente, um dialeto de Lisp
+compatível com LGPL/GPL. O que foi visto (fontes públicas; não é aconselhamento jurídico):
+- **Clojure:** EPL-1.0, que a FSF lista como incompatível com a GPL. A EPL-2.0 permite uma licença secundária
+  compatível, mas o Clojure continua em EPL-1.0.
+- **Kawa** (Scheme na JVM): o núcleo é X11/MIT (fora o JEmacs e o código BRL, que não entram por omissão). A MIT é
+  compatível com LGPL/GPL. Compila para bytecode da JVM antes de correr, como o AOT do Clojure.
+- **ABCL** (Common Lisp na JVM): GPL com a exceção Classpath (a mesma família do Java), que permite ligá-lo a módulos
+  independentes sem que o conjunto caia na GPL; alterações ao próprio ABCL ficam GPL. Mais pesado de arrancar.
+O código da sala de guerra fala com o resto do mod só pelo contrato `Commander`/`Field`, e o `CommanderEquivalenceTest`
+exige as mesmas decisões que a referência em Java: trocar de dialeto seria reescrever `doctrine.clj` e repetir o C0.1 e o
+C0.2 com o novo runtime. Fica aberto como A17.
+
+### D-35 Trocar o Clojure pelo Kawa e repetir o C0
+
+(a) O utilizador quer a IA simbólica num dialeto de Lisp cuja licença seja compatível com LGPL/GPL, e preferiu trocar já,
+antes de construir mais em cima do Clojure (EPL-1.0, A17). (b) **Kawa 3.1.1** (Scheme na JVM, núcleo X11/MIT), compilado
+antes do jogo para classes Java normais (`kawa.gradle`, `kawa.repl -C`). A doutrina simbólica passa a ser a classe
+`bloodfeud.tactics.KawaDoctrine`, de `common/src/main/kawa/bloodfeud/tactics/doctrine.scm`, carregada por nome
+(`SymbolicCommander`, `LispRuntime`); a sonda é `KawaProbe` (`/bloodfeud bridge lisp`). O Clojure saiu do código, do
+build e dos jars; D-30 e D-33 ficam como história (o passo que retira as tabelas de variáveis locais mantém-se para as
+classes do Kawa). O C0 repete-se inteiro com o Kawa, com os mesmos portões (D-29, D-34). (c) O contrato
+`Commander`/`Field`, a referência em Java e o teste de equivalência não mudam, por isso a troca só toca na IA
+simbólica. (d) Manter o Clojure e resolver a licença depois obrigaria a refazer tudo mais tarde, como o utilizador
+apontou; o ABCL também é compatível, mas é mais pesado.
+
+**Proveniência do Kawa.** A GNU distribui o Kawa 3.1.1 em `ftp.gnu.org/pub/gnu/kawa/kawa-3.1.1.zip`, assinado. A
+assinatura foi verificada com o porta-chaves oficial da GNU (`gnu-keyring.gpg`): "Good signature from Per Bothner",
+chave `B6CE08389509C79596B4FE46A53CBE55D269E756`, de 16-01-2020. O `lib/kawa.jar` desse zip é byte a byte igual ao
+artefacto `com.github.arvyy:kawa:3.1.1` do Maven Central (republicação por terceiros): SHA-1
+`d4db8e9a7b4714fd5a4b77a0a23085d317bfaa27`, SHA-256 `6eb9507cdf2e3f15cfbfd74693027e7fb270285f8b32ce3a97290866a2746e70`. O
+build usa o artefacto do Maven Central e recusa-o se o SHA-256 for outro (`verifyKawa`). O jar padrão não traz o JEmacs
+nem o BRL (as partes com outra licença); o aviso da licença MIT vai em `META-INF/LICENSE-kawa.txt`.
+
+Primeiras medidas (servidores reais com o jar final): a classe compilada carrega em ~5 ms; a primeira chamada leva 128 ms
+(Fabric) a 165 ms (NeoForge), o Kawa a iniciar o seu ambiente Scheme; as seguintes, ~0,1 ms. O Clojure precisava de 390
+a 920 ms para arrancar.
+
+### D-36 No NeoForge, as classes do Kawa vão dentro do jar do mod, sem o META-INF do Kawa
+
+(a) Com o jar do Kawa embutido (`jarJar`), o servidor NeoForge real nem arrancava: o carregador de módulos rejeita o
+ficheiro `META-INF/services/javax.script.ScriptEngineFactory` do Kawa (a linha "kawa.standard.SchemeScriptEngineFactory
+#Scheme" não é um identificador Java; o Java aceita o comentário, o NeoForge não). (b) No NeoForge, as classes do Kawa
+entram no próprio jar do mod, sem o `META-INF` do Kawa; no Fabric o jar do Kawa continua embutido tal como está (o Fabric
+não lê esse ficheiro). (c) Esse serviço só serve para usar o Kawa como motor de `javax.script`, que o mod não usa. Com
+isto, o servidor NeoForge arranca e a sonda do Kawa corre. (d) Publicar uma cópia corrigida do jar do Kawa como
+dependência obrigava a um repositório local de artefactos só para isto. Risco aceite: se outro mod trouxer também as
+classes do Kawa no seu jar, os pacotes `gnu.*`/`kawa.*` repetem-se no NeoForge.
+
+### D-37 Resultados do C0 com o Kawa (contentor Ubuntu de 4 CPUs)
+
+- **C0.1 — PASSA** nos dois servidores reais (Fabric e NeoForge) com o jar final. As classes compiladas do Kawa
+  carregam em 5 a 9 ms; a primeira chamada leva 161 a 209 ms (o Kawa a iniciar o seu ambiente Scheme, uma vez por
+  servidor, a fazer fora da thread do servidor); as seguintes, ~0,1 ms. A doutrina verdadeira dentro do jar dá os mesmos
+  6 planos e 72 ordens que a referência em Java.
+- **C0.2 — PASSA.** A doutrina simbólica em Kawa (regras como dados em S-expressions, um motor de factos e a primeira
+  regra que se cumpre dispara) dá exatamente as mesmas decisões que o Java: 5000 campos aleatórios, 840 905 ordens, e
+  173 600 ordens nos tamanhos do banco de ensaio, diferença máxima 0,00. O teste de equivalência passou a exigir
+  igualdade exata dos pontos (antes tolerava 1e-9, o que deixava passar versões estragadas que só mexem nos últimos bits;
+  o subagente mostrou-o com duas cópias estragadas). Com 50 líderes e 1000 mobs, o Kawa gasta 0,41 a 0,48 ms de CPU por
+  ronda (limite 100 ms) e o p95 por líder fica nos microssegundos. Custa 3 a 7 vezes o Java (o Clojure custava 2 a 4):
+  o protocolo de chamada de closures do Kawa e os factos em caixas, não reflexão (verificado no bytecode; o build compila
+  com os avisos do Kawa tratados como erros).
+- **C0.3 — PASSA** (portão do D-34: p95 da parte do mod abaixo de 5 ms, com 300 ou mais mobs). Mundo plano, bandos de 20:
+  com 300 mobs o Kawa fica em p50 2,3 ms, p95 3,9 ms e pior 5,3 ms; com 600, p50 2,6 ms, p95 3,9 ms e pior 5,5 ms; decidir
+  custa 1,1 a 1,3 ms de média fora da thread do servidor. Os ticks totais e os picos são os mesmos que com o Java e com o
+  Clojure: o peso está no próprio jogo e nos caminhos, não no dialeto.
+
+No PC do utilizador (Guix, OpenJDK 21.0.2, 16 núcleos), em 2026-12-01, tudo passou também:
+- **C0.1:** `prod-check` PASSA em Fabric e NeoForge, `doctrine same=true`; a primeira chamada leva 85 a 114 ms.
+- **C0.2:** PASSA, com 0,58 ms por ronda com 50 líderes e 1000 mobs. A diferença para o Java é maior do que aqui (17
+  vezes, contra 5): o Java fica em 0,03 ms nessa máquina e o custo do Kawa cresce com o número de unidades (1,2 ms com
+  2000). Em valor absoluto continua muito abaixo do portão; se a doutrina real crescer muito, a otimização óbvia é gerar
+  código direto para as tabelas de regras (macros) em vez de closures.
+- **C0.3:** PASSA, com p95 da parte do mod de 3,6 a 3,9 ms e pior tick de 6,2 a 7,7 ms; 600 mobs parados custam 8,6 ms
+  por tick (p50).
+
+O C0 está completo com o Kawa, que fica como fundação da sala de guerra.
+
+## Trabalho visível — mineiros (WORK.md)
+
+### D-38 Mineiros que se veem, sem mexer no terreno, com carga que se pode roubar
+
+(a) O F8 pede papéis visíveis: a estratégia decide *o quê*, os mobs fazem-no à vista, o progresso fica no pack e
+interromper tem consequências. Havia quatro tensões:
+1. **Os construtores já existiam.** O D-15 dizia que os construtores animados "não foram feitos", e isso estava errado:
+   desde a beta.2 (upstream #32) uma equipa do pack anda até cada sítio e põe o bloco; matá-la para a obra e o progresso
+   fica gravado (`Pack.Works`, AC-24). O D-15 fica como estava, corrigido por esta entrada. O que faltava eram os
+   mineiros.
+2. **"Não tocar" em `game/camp/*`** (tabela "Onde modificar" do blueprint) contra trabalho visível que lá vive.
+3. **Escavar a sério ou só animar**, e **o que acontece quando o jogador interfere**: decisões de jogo, perguntadas ao
+   utilizador. Escolheu **só animação** e **roubar a carga**.
+4. **Ligar a extração visível à economia abstrata sem a duplicar**, com o mesmo resultado para um pack que ninguém vê.
+
+(b) O que escolhi:
+- Os mineiros vivem num ficheiro novo, `game/Miners.java`. De `game/camp/*` só uso o que já era público (`Sight`,
+  `seenByPlayer`, `safeToStand`, `outfitCrew`); não alterei nenhuma linha lá.
+- **A face.** No motor, a pedra, o minério e o minério raro que o terreno dá numa noite vão para `Pack.face` e não
+  diretamente para as reservas. Os mineiros levam-nos para casa às cargas (`Feud.dig`, `delivered`); o que ninguém
+  levou entra nas reservas no início da noite seguinte. Morrer perde a carga (`loadLost`, e o jogo deixa-a cair: 8
+  pedregulhos por unidade de pedra, 2 ferros brutos por unidade de minério, 1 diamante por unidade de minério raro);
+  sair sem morrer devolve-a à face (`loadBack`). Os mineiros escavam o que falta mais ao pack (`digFor`) e a mente do
+  pack diz o quê e porquê.
+- **Animação só.** Rachas que crescem no bloco, o braço a bater e o som do bloco; nenhum bloco é tirado nem trocado. A
+  face tem de ser pedra ou minério natural com um lado livre onde um mob caiba; sem minério à mão, escavam pedra também
+  para o minério (um veio por trás da rocha).
+- **Qualquer morte deixa cair a carga**, não só a morte por um jogador: é a regra mais simples de ver, e uma carga
+  perdida para um creeper também é uma perda real.
+- **Nenhum mineiro sobrevive a um reinício.** Ao gravar, as cargas somam-se à face; o mob gravado no chunk é descartado
+  ao carregar (é um grunt que o `Live` já não conhece, a regra que já existia). O pack volta a mandar mineiros.
+- **Procura de faces:** um anel de colunas entre 8 e 40 blocos de casa, da mais perto para a mais longe, no máximo 8
+  colunas por tick para todos os packs juntos, 2 de cada vez por pack, à vez; cada coluna lê 16 blocos a partir da
+  superfície, só em chunks carregados.
+
+(c) Porquê: as contas ficam no motor puro (INV-2), testadas sem Minecraft (AC-27, AC-28). Os campos novos são
+opcionais e um mundo antigo carrega com a face vazia (INV-8). Com a estratégia desligada não há face nem mineiros
+(INV-3). Para um pack que ninguém vê, a economia é a mesma com uma noite de atraso na pedra e no minério. Corri os
+testes existentes depois da mudança, sem alterar nenhum, e todos passaram (AC-05, AC-22, o laboratório e a equivalência
+com o motor antigo incluídos). A mudança em `feud/` é a funcionalidade pedida, não a correção de um erro; a regra "não
+mexer no motor salvo erro" era da tarefa da ponte.
+
+(d) Alternativas rejeitadas:
+- Dar rendimento extra aos packs que estão a ser vistos: enriquecia os packs perto do jogador e mudava o equilíbrio.
+- Mineiros como teatro, sem consequências: contraria o F8 ("interromper tem consequências reais").
+- Tirar a carga das reservas quando o mineiro sai: seria fingir que ele a escavou.
+- Gravar os mineiros e as cargas por mob: mais estado frágil, e os construtores também são recontratados.
+- Escavar a sério: o utilizador preferiu não mudar o terreno.
+
+O A15 fica resolvido em parte: o jogador pode roubar minério aos mineiros. Intercetar caravanas continua por fazer.
+
+### D-39 Os mobs do Blood Feud não mudam de forma
+
+(a) O utilizador viu num jogo um Brute zombie afundar-se e virar zombie afogado: o afogado ficou com o título do
+Brute, e o Brute voltou "ao normal", como zombie. O motivo está no jogo: um zombie (ou husk, ou zombie aldeão) que
+fica 30 s com os olhos debaixo de água começa a converter-se e, 15 s depois, o jogo põe um mob **novo** no lugar dele.
+O nome passa para o novo, mas as marcas do Blood Feud não passam. O mod perdia a entidade do Brute, dava-o por
+desaparecido ao fim de 10 s, e como o Brute continuava vivo nos dados voltava a pô-lo no mundo como zombie. O mesmo
+acontecia aos grunts e, na neve fofa, aos esqueletos (que viram strays). O mod original tem o mesmo defeito. Era a
+hipótese que deixei no C0.3 para os mobs perdidos na água (D-34).
+(b) Os Brutes e os grunts não começam a conversão: uma mixin em `Zombie.startUnderWaterConversion` e outra em
+`Skeleton.startFreezeConversion` cancelam-na para os mobs com as marcas do Blood Feud (`KeepForm`). Os mobs selvagens
+convertem-se como sempre.
+(c) É o que o mod já faz aos piglins (`setImmuneToZombification`). Testado no GameTest `packZombiesDontDrown`: na mesma
+piscina, um zombie selvagem vira afogado (ao fim de 331 ticks) e o do pack continua o mesmo. Nos jars finais dos dois
+carregadores, o `prod-check` chama `/bloodfeud bridge form`, que pede a conversão a um zombie e a um esqueleto do pack e
+a dois selvagens: em 2026-12-01 passou nos dois servidores reais (Fabric e NeoForge, jars finais), com o zombie e o
+esqueleto do pack a recusar a conversão e os selvagens a começá-la.
+(d) Alternativa rejeitada: deixar converter e passar a identidade do Brute para o mob novo (um Brute afogado). Pede
+reaplicar atributos, efeitos e o registo do mod a uma entidade nova a meio do jogo, em dois carregadores com eventos
+diferentes (o Fabric nem permite cancelar). Fica como ideia, se o utilizador quiser Brutes que mudam com o sítio.
+É a primeira mixin do Blood Feud (configuração `bloodfeud.mixins.json`, ligada no `fabric.mod.json` e no
+`neoforge.mods.toml`). A classe que a mixin chama não pode estar no pacote das mixins: o primeiro GameTest apanhou-o
+(o Mixin recusa e o jogo rebentaria no primeiro zombie do pack dentro de água).
+
+### D-40 Resultados dos mineiros num servidor real (contentor Ubuntu de 4 CPUs)
+
+Cenário `mine` da ponte (2026-12-01, semente 20261129): 20 acampamentos à volta do spawn, uma noite para encher as
+faces, um vigia em cada um.
+- **Mineiros:** 27 fora ao mesmo tempo, em 13 dos 20 packs (os outros 7 não tinham face ao alcance, ou ainda não a
+  tinham encontrado); 10 cargas entregues no minuto medido.
+- **AC-32 — PASSA:** p95 da parte do mod 3,97 ms (portão de 5 ms, o do C0.3), p50 0,73 ms, pior tick do mod 21,7 ms;
+  no máximo 8 colunas lidas num tick, 10 824 no total. Fica perto do portão. Não medi quanto disto é dos mineiros e
+  quanto é do resto do mod (obras, vigias, noites); se crescer, é a primeira coisa a medir. O tick do servidor inteiro
+  ficou em 28 ms (p50), quase tudo do próprio jogo: 20 zonas de 7 × 7 chunks carregadas à força.
+- **AC-30 — PASSA:** um mineiro morto com 0,277 de carga; o pack passou de 10,5862 para 10,3096 (−0,2766, o
+  arredondamento da linha) e mais nenhum mudou.
+- **AC-31 — PASSA:** depois de parar e arrancar o servidor, os 20 packs tinham exatamente o mesmo (reservas + face +
+  cargas), e 9 mineiros voltaram a sair no primeiro minuto (27 antes da paragem).
+- **Três defeitos do cenário, corrigidos antes deste resultado, nenhum dos mineiros:** (1) `bridge camp` cria uma obra
+  como `/bloodfeud camp`, que conta com um jogador para ter o chão carregado; sem ninguém, ficava parada para sempre:
+  o cenário passa a carregar o chão com `/forceload`. (2) Os vigias só iam para o sítio depois da noite, por isso os
+  packs dormiam e as faces ficavam vazias: na primeira execução nenhum mineiro saiu, e os veredictos "passavam" sem
+  nada medido; agora falham quando não há mineiros a trabalhar ou um mineiro carregado para matar. (3) `/forceload` em
+  chão novo gera os chunks na thread do servidor, e num deles o tick passou de 60 s e o vigilante do Minecraft fechou o
+  servidor: o servidor deste cenário corre sem vigilante (`max-tick-time=-1`). Só a preparação é afetada, a medição
+  vem depois.
+- Muitos sítios dos anéis à volta do spawn não têm chão para um acampamento ("no surface there"); o cenário tenta mais
+  sítios até ter os 20.
+
+### D-41 O custo dos mineiros: medido, encontrado e cortado
+
+(a) Com 20 packs a minerar, o p95 da parte do mod era 3,97 a 4,21 ms, perto do portão de 5 ms (D-40), e não se sabia
+de quem era. (b) Medi de duas formas no mesmo mundo (cenário `mine`, 20 acampamentos): a parte do mod dividida em cada
+tick (mineiros, construtor, resto: linha `parts` de `bridge perf`, e os tempos internos dos mineiros em `bridge mine`)
+e uma janela igual com os mineiros desligados (`bridge mine off`).
+
+| Medição (ms) | p50 | p95 | pior |
+| --- | --- | --- | --- |
+| Mod, mineiros ligados (antes) | 0,69 | 4,21 | 16,0 |
+| Mod, mineiros desligados | 0,015 | 0,059 | 0,25 |
+| Só os mineiros (antes) | 0,68 | 4,60 | 16,0 |
+| Mod, mineiros ligados (depois) | 0,53 | 1,54 | 3,1 |
+| Só os mineiros (depois) | 0,50 | 1,52 | 3,0 |
+
+Quase tudo era dos mineiros; o construtor e o resto custam centésimas. Dentro dos mineiros havia duas causas:
+- **A procura de faces** (0,58 ms por tick em média, até 15,8 ms): para cada bloco de pedra de uma coluna, e debaixo da
+  terra quase todos o são, testava logo se um mob cabia ao lado, o que lê dezenas de blocos. Agora testa primeiro se
+  há um lado aberto (4 leituras). Depois: 0,09 ms em média, no máximo 0,34 ms.
+- **Os caminhos** (o trabalho dos mineiros chegava a 11 ms num tick): cada mineiro pedia um caminho novo a cada
+  segundo, mesmo depois de um falhado, e o A* corre na thread do servidor (o mesmo custo do C0.3, D-34). Agora há no
+  máximo 2 pedidos de caminho por tick para todos, e quem falha 3 vezes desiste dessa face (ou, a caminho de casa,
+  entrega). Depois: no máximo 2,9 ms.
+
+(c) O portão do C0.3 fica com folga (1,54 contra 5 ms), o que deixa espaço para os mineiros irem mais longe. Os
+mineiros entregaram mais no mesmo minuto (19 cargas contra 10 a 13): menos caminhos falhados repetidos. (d) Rejeitado:
+tirar a procura de faces da thread do servidor. Lê blocos do mundo, o que fora da thread do servidor não é seguro, e
+com o teste barato já custa menos de 0,1 ms.
+
+### D-42 Mineiros que vão longe, e a vez na procura
+
+(a) O utilizador pediu que os packs sem rocha perto mandassem mineiros mais longe: no D-40 só 13 dos 20 packs tinham
+mineiros. (b) A procura passou a ter duas partes: todas as colunas de 8 a 40 blocos de casa e, depois, uma em cada 3
+(em cada sentido) de 40 a 96 blocos; uma face de minério longe só ganha a uma face de rocha perto se não houver nenhuma
+perto. Os tempos de caminhada crescem com a distância (WORK.md, AC-33). E a procura deixou de dar a mesma vez a todos:
+os packs sem face nenhuma leem primeiro, os outros ficam com o resto do orçamento (os mesmos 8 colunas por tick).
+(c) O cenário com o código de ir longe mostrou a causa verdadeira: os 7 packs sem mineiros não estavam longe de rocha,
+estavam à espera de vez. Os packs que já tinham faces continuavam a procurar minério raro (raro, e a lista quase nunca
+fica cheia), e a vez repartida por 20 dava a cada pack umas 540 colunas em todo o cenário, contra 4800 no anel de perto.
+Com a prioridade, no mesmo mundo, **os 20 packs mandaram mineiros em 15 s**, todos com faces a menos de 40 blocos; p95
+da parte do mod 1,37 ms, AC-30 e AC-31 passam outra vez. Ir longe só foi preciso no GameTest
+`minersGoFarWhenNothingIsNear` (rocha só a 64 blocos: um mineiro saiu aos 722 ticks e o minério chegou a casa aos
+2267): neste mundo real nenhum pack precisou. Fica provado num mundo plano, não ainda em terreno real.
+(d) Rejeitado: subir o orçamento de colunas por tick. A causa era a vez, não o orçamento, e o custo da procura fica
+igual (0,08 ms por tick em média).
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -337,5 +673,7 @@ bibliotecas gráficas.
 | A12 | Resolvido | O custo de guerra (`raidCost`) mantém-se |
 | A13 | Resolvido | Economia abstrata substituída por recursos tipados (D-5) |
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
-| A15 | Em aberto | Intercetar caravanas: não feito |
+| A15 | Em parte | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: não feito |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
+| A17 | Resolvido | O Clojure (EPL-1.0) foi trocado pelo Kawa (MIT), compatível com LGPL/GPL (D-35) |
+| A18 | Para depois | Ver ao vivo os packs e os seus líderes a fazer incursões (hoje só se sabe delas pelas notícias): o utilizador viu a de um rival sem ver os mobs. Fica para depois das Vendetas e da sala de guerra, que lhe dão a forma |

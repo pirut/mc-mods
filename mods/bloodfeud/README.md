@@ -226,3 +226,15 @@ the map all use vanilla. Players who install it too get the Ledger and Map scree
 
 NeoForge and Fabric, Minecraft 1.21.1. Blood Feud is inspired by the nemesis-style rivals of other games; its names,
 lines and rules are its own.
+
+## Building it yourself
+
+`tools/build-bloodfeud` pulls the branch you are on, builds Blood Feud and the Pirut Lib it needs, and puts the jars
+in `dist/bloodfeud/<version>-<commit>/` with their SHA-256 sums. On Guix it runs itself in `guix shell` with JDK 21.
+`--loader fabric|neoforge` builds one loader, `--test` runs the unit tests first, `--no-pull` builds what is checked
+out, and `--mods <folder>` (with `--loader`) also puts the jars in a game instance's mods folder, in place of older
+`bloodfeud-*` and `pirutlib-*` jars there:
+
+```bash
+tools/build-bloodfeud --loader fabric --mods ~/ATLauncher/instances/<instance>/mods
+```

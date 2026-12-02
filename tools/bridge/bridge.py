@@ -727,6 +727,280 @@ def scenario_showcase(args):
     say(f"world: {zpath} ({os.path.getsize(zpath) // 1024} KB)")
 
 
+def mine_rows():
+    """`bloodfeud bridge mine` as (head, {pack id prefix: row})."""
+    lines = cmd("bloodfeud bridge mine", quiet=True).splitlines()
+    head = kv(lines[0]) if lines else {}
+    rows = {}
+    for line in lines[1:]:
+        m = re.match(r"pack (\S+)", line)
+        if m:
+            rows[m.group(1)[:8]] = {"line": line, **kv(line)}
+    return head, rows
+
+
+def scenario_mine(args):
+    """WORK.md: AC-30, AC-31 and AC-32 on a real server, on real ground. Camps are built round spawn, a night fills
+    their faces, a watcher by each makes it seen; the miners go out on their own. Then: the tick cost with every pack
+    mining in sight (AC-32), a miner killed (its load leaves the pack, AC-30), and a real stop and start (what they
+    carried is back at the face, and they go out again, AC-31)."""
+    d = out_dir("mine")
+    log = []
+    sites = []
+    # /forceload on new ground generates its chunks right away on the server thread; on a small machine one command can
+    # take over a minute, and the watchdog would stop the server for it. Setup only: the cost is measured after.
+    no_watchdog = {"max-tick-time": "-1"}
+    start(world="mine", seed=args.seed, fresh=True, strategy="on", props=no_watchdog)
+    try:
+        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
+            cmd("gamerule " + rule, quiet=True)
+        cmd("time set 1000", quiet=True)
+        sx, sz = spawn_point()
+        import math
+        # camps on a ring round spawn, 130 blocks apart and more: built off screen (no one watches yet), so quickly
+        # spots on rings round spawn, 130 blocks apart and more, until enough have ground for a camp (water has none)
+        spots = [(sx + int(math.cos(2 * math.pi * i / 24 + ring * 0.13) * (400 + 160 * ring)),
+                  sz + int(math.sin(2 * math.pi * i / 24 + ring * 0.13) * (400 + 160 * ring)))
+                 for ring in range(4) for i in range(24)]
+        for x, z in spots:
+            if len(sites) >= args.packs:
+                break
+            # a camp asked for by command (like /bloodfeud camp) builds on ground a player keeps loaded; with nobody
+            # on the server the scenario keeps it loaded, which the miners need anyway
+            cmd(f"forceload add {x - 48} {z - 48} {x + 48} {z + 48}", quiet=True)
+            out = cmd(f"bloodfeud bridge camp illagers {x} {z} camp", quiet=True)
+            if "error=" in out or "id=" not in out:
+                log.append(f"no camp at {x},{z}: {out}")
+                continue
+            sites.append((kv(out)["id"][:8], x, z))
+        log.append(f"camps asked for: {len(sites)} of {args.packs}")
+        # a watcher by each camp from now on: packs sleep with nobody within 2000 blocks, and a sleeping pack's ground
+        # gives nothing in the night
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
+        t0 = time.time()
+        while time.time() - t0 < args.timeout:
+            built = [l for l in cmd("bloodfeud bridge works", quiet=True).splitlines()
+                     if l.startswith("works id=") and int(kv(l)["builtTier"]) >= 1]
+            if len(built) >= len(sites):
+                break
+            time.sleep(2)
+        built_ids = {kv(l)["id"] for l in cmd("bloodfeud bridge works", quiet=True).splitlines()
+                     if l.startswith("works id=") and int(kv(l)["builtTier"]) >= 1}
+        sites = [s_ for s_ in sites if s_[0] in built_ids]
+        log.append(f"camps built: {len(sites)}")
+        if len(sites) < 5:
+            raise BridgeError("fewer than 5 camps got built: " + cmd("bloodfeud bridge works", quiet=True))
+        wait_nights(1)  # what the ground gave lies at the face
+        cmd("time set 1000", quiet=True)
+        # packs with somewhere to dig send miners at once; packs with nothing near search out to 96 blocks first, which
+        # takes minutes with 20 packs: wait until every pack has had miners out once, or --settle seconds
+        t0 = time.time()
+        ever = set()
+        checkpoints = {}
+        while time.time() - t0 < args.settle:
+            head, rows = mine_rows()
+            ever |= {k for k, _, _ in sites if int(rows.get(k, {}).get("miners", 0)) > 0}
+            for mark in (60, 180, 300, 480):
+                if time.time() - t0 >= mark and mark not in checkpoints:
+                    checkpoints[mark] = len(ever)
+            if len(ever) >= len(sites):
+                break
+            time.sleep(3)
+        head, rows = mine_rows()
+        out_now = len(ever)
+        far_faces = sum(int(rows.get(k, {}).get("farFaces", 0)) for k, _, _ in sites)
+        far_packs = sum(1 for k, _, _ in sites if int(rows.get(k, {}).get("farFaces", 0)) > 0)
+        log.append(f"after {time.time() - t0:.0f} s: {head.get('miners')} miners out; packs that sent miners: {out_now} of {len(sites)} "
+                   f"(by 60/180/300/480 s: {checkpoints}); far faces (past 40 blocks): {far_faces} in {far_packs} packs")
+        write(os.path.join(d, "mine-start.txt"), cmd("bloodfeud bridge mine", quiet=True) + "\n" + cmd("bloodfeud bridge mine who", quiet=True))
+        # AC-32: the tick with every pack's miners at work in sight
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(args.window)
+        perf_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        perf = {**kv(perf_lines[0]), **kv(perf_lines[2])}
+        head, rows = mine_rows()
+        log.append("perf: " + " ".join(f"{k}={perf[k]}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
+                                                                  "modTickP95Ms", "longestModTickMs")))
+        log.append("mine: " + " ".join(f"{k}={v}" for k, v in head.items()))
+        parts = kv(perf_lines[3]) if len(perf_lines) > 3 else {}
+        log.append("parts (miners on): " + " ".join(f"{k}={v}" for k, v in parts.items()))
+        # A/B on the same world and camps: the same window with the miners sent back in and none sent out
+        cmd("bloodfeud bridge mine off", quiet=True)
+        time.sleep(5)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(args.window)
+        off_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        off = {**kv(off_lines[0]), **kv(off_lines[2])}
+        log.append("perf (miners off): " + " ".join(f"{k}={off[k]}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms",
+                                                                              "modTickP95Ms", "longestModTickMs")))
+        log.append("parts (miners off): " + (off_lines[3] if len(off_lines) > 3 else ""))
+        cmd("bloodfeud bridge mine on", quiet=True)
+        ab = (f"miners on: mod p50 {perf['modTickP50Ms']} p95 {perf['modTickP95Ms']} ms; off: p50 {off['modTickP50Ms']} "
+              f"p95 {off['modTickP95Ms']} ms; the miners' own part: p50 {parts.get('minersP50Ms')} p95 {parts.get('minersP95Ms')} "
+              f"max {parts.get('minersMaxMs')} ms")
+        log.append("A/B: " + ab)
+        write(os.path.join(d, "cost.txt"), "\n".join(l for l in log if l.startswith(("perf", "parts", "mine:", "A/B"))))
+        mining = int(head["miners"]) > 0 and int(head["delivered"]) > 0
+        cost_ok = mining and float(perf["modTickP95Ms"]) < 5 and int(head["mostColumnsInATick"]) <= 8
+        columns = head["mostColumnsInATick"]
+        # AC-30: a miner killed with something in its load
+        victim = None
+        t0 = time.time()
+        while victim is None and time.time() - t0 < 240:  # one that carries something (after "mine on" they look for faces anew)
+            loaded = [kv(l) | {"id": l.split()[1]} for l in cmd("bloodfeud bridge mine who", quiet=True).splitlines()
+                      if l.startswith("miner ") and float(kv(l).get("load", 0)) >= 0.1]
+            if loaded:
+                victim = max(loaded, key=lambda r: float(r["load"]))
+            else:
+                time.sleep(2)
+        if victim is None:
+            raise BridgeError("no miner carried anything in 240 s: " + cmd("bloodfeud bridge mine who", quiet=True))
+        before_head, before = mine_rows()
+        killed = cmd(f"kill {victim['id']}", quiet=True) + f" (load {victim['load']})"
+        time.sleep(2)
+        after_head, after = mine_rows()
+        lost_one = int(after_head["lost"]) > int(before_head["lost"])
+        drops = []
+        for k in before:
+            if k in after and abs(float(after[k]["held"]) - float(before[k]["held"])) > 1e-3:
+                drops.append(f"{k}: held {before[k]['held']} -> {after[k]['held']}")
+        log.append(f"killed: {killed.strip()}; lost loads {before_head['lost']} -> {after_head['lost']}; {drops}")
+        # a miner killed with a load: exactly one pack holds less (an empty-handed one would prove nothing: then FAIL)
+        kill_ok = lost_one and len(drops) == 1
+        held_before = {k: float(r["held"]) for k, r in after.items()}
+        miners_before = int(after_head["miners"])
+        check_log()
+    finally:
+        stop()
+    # AC-31: a real stop and start. The clock stands still (no night), so nothing should change what each pack holds.
+    start(world="mine", seed=args.seed, fresh=False, strategy="on", props=no_watchdog)
+    try:
+        head, rows = mine_rows()
+        moved = [f"{k}: {held_before[k]} -> {rows[k]['held']}" for k in held_before
+                 if k in rows and abs(float(rows[k]["held"]) - held_before[k]) > 1e-3]
+        missing = [k for k in held_before if k not in rows]
+        log.append(f"after the restart: {len(rows)} packs with something at the face, moved {moved}, missing {missing}")
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
+        t0 = time.time()
+        while time.time() - t0 < 120 and int(mine_rows()[0].get("miners", 0)) == 0:
+            time.sleep(3)
+        again = int(mine_rows()[0].get("miners", 0))
+        log.append(f"miners out again after the restart: {again} (before the stop: {miners_before})")
+        check_log()
+        restart_ok = bool(held_before) and not moved and not missing and again > 0
+        verdicts = [
+            f"AC-32: {'PASS' if cost_ok else 'FAIL'} (miners at work; mod p95 {perf['modTickP95Ms']} ms < 5, at most {columns} columns a tick)",
+            f"AC-30: {'PASS' if kill_ok else 'FAIL'} (a miner killed: loads lost {before_head['lost']} -> {after_head['lost']}, held changed in {len(drops)} pack)",
+            f"AC-31: {'PASS' if restart_ok else 'FAIL'} (held unchanged across a real restart in {len(held_before) - len(moved) - len(missing)} of {len(held_before)} packs; {again} miners out again)",
+            f"miners out at once: {miners_before}; packs that sent miners: {out_now} of {len(sites)}; far faces in {far_packs} packs",
+            "A/B: " + ab,
+        ]
+        log += verdicts
+        write(os.path.join(d, "verdict.txt"), "\n".join(verdicts))
+    finally:
+        write(os.path.join(d, "mine.txt"), "\n".join(log))
+        print("\n".join(log))
+        stop()
+        say("saved in " + d)
+
+
+def prod_check(loader, keep=False):
+    """Against the real thing: a dedicated server installed from the loader's own installer, with the mod's
+    built jar in mods/ exactly as a player installs it, checked over RCON.
+    Uses mods/bloodfeud/<loader>/run-prod/ (git-ignored)."""
+    import shutil
+    import urllib.request
+    mc, fabric_loader, fabric_api, neo = "1.21.1", "0.16.14", "0.116.17+1.21.1", "21.1.259"
+    d = os.path.join(ROOT, "mods", "bloodfeud", loader, "run-prod")
+    os.makedirs(os.path.join(d, "mods"), exist_ok=True)
+
+    def fetch(url, dest):
+        if not os.path.exists(dest):
+            say("downloading " + url)
+            with urllib.request.urlopen(url) as r, open(dest, "wb") as f:
+                shutil.copyfileobj(r, f)
+        return dest
+
+    say(f"building the {loader} jar")
+    subprocess.run([os.path.join(ROOT, "gradlew"), "--console=plain", "-q", f":bloodfeud:{loader}:build", "-x", "test"],
+                   cwd=ROOT, check=True)
+    libs = os.path.join(ROOT, "mods", "bloodfeud", loader, "build", "libs")
+    jar = [f for f in os.listdir(libs) if f.endswith(".jar") and not f.endswith("-sources.jar")][0]
+    for f in os.listdir(os.path.join(d, "mods")):
+        if f.startswith("bloodfeud-"):
+            os.remove(os.path.join(d, "mods", f))
+    shutil.copy(os.path.join(libs, jar), os.path.join(d, "mods", jar))
+    java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if os.environ.get("JAVA_HOME") else "java"
+    if loader == "fabric":
+        launcher = fetch(f"https://meta.fabricmc.net/v2/versions/loader/{mc}/{fabric_loader}/1.1.2/server/jar",
+                         os.path.join(d, "fabric-server-launch.jar"))
+        fetch(f"https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/{fabric_api}/fabric-api-{fabric_api}.jar",
+              os.path.join(d, "mods", f"fabric-api-{fabric_api}.jar"))
+        command = [java, "-Dbloodfeud.bridge=true", "-Xmx2G", "-jar", launcher, "nogui"]
+    else:
+        args = os.path.join(d, "libraries", "net", "neoforged", "neoforge", neo, "unix_args.txt")
+        if not os.path.exists(args):
+            inst = fetch(f"https://maven.neoforged.net/releases/net/neoforged/neoforge/{neo}/neoforge-{neo}-installer.jar",
+                         os.path.join(d, "neoforge-installer.jar"))
+            say("installing the NeoForge server")
+            subprocess.run([java, "-jar", inst, "--installServer", d], cwd=d, check=True, stdout=subprocess.DEVNULL)
+        command = [java, "-Dbloodfeud.bridge=true", "-Xmx2G", "@" + args, "nogui"]
+    with open(os.path.join(d, "eula.txt"), "w") as f:
+        f.write("# Accepted by tools/bridge/bridge.py for this test server folder only.\neula=true\n")
+    password = secrets.token_hex(12)
+    world = "prodcheck"
+    shutil.rmtree(os.path.join(d, world), ignore_errors=True)
+    write_properties(world, 20261129, password, d)
+    log_path = os.path.join(d, "prod-check.log")
+    log = open(log_path, "w")
+    proc = subprocess.Popen(command, cwd=d, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    results = []
+    try:
+        t0 = time.time()
+        while True:
+            text = "\n".join(read_lines(log_path))
+            if re.search(r"Done \([0-9.]+s\)! For help", text):
+                break
+            if proc.poll() is not None or time.time() - t0 > 900:
+                for l in read_lines(log_path)[-40:]:
+                    print("  " + l)
+                raise BridgeError(f"the {loader} server didn't start (log: {log_path})")
+            time.sleep(2)
+        say(f"{loader} server ready after {time.time() - t0:.0f} s")
+        for c in ("bloodfeud bridge status", "bloodfeud bridge form"):
+            r = Rcon(password)  # one connection per command: NeoForge's RCON closes a reused one
+            try:
+                out = r.command(c)
+            finally:
+                r.close()
+            results.append(f"{c}: {out}")
+            print(out)
+        traces = [t for t in stacktraces(read_lines(log_path)) if t[2]]
+        if traces:
+            raise BridgeError("stack trace through the mod: " + traces[0][0])
+        form = kv(results[1])
+        want = {"packZombieTurning": "false", "packSkeletonTurning": "false", "wildZombieTurning": "true", "wildSkeletonTurning": "true"}
+        if any(form.get(k) != v for k, v in want.items()):
+            raise BridgeError("the feud's mobs don't keep their form in the jar (D-39): " + results[1])
+        say(f"real {loader} server started with {jar}")
+        say(f"D-39 on a real {loader} server: PASS (the feud's zombie and skeleton refuse to turn, wild ones turn)")
+    finally:
+        try:
+            proc.stdin.write(b"stop\n")
+            proc.stdin.flush()
+            proc.wait(timeout=120)
+        except Exception:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass  # it had already ended (a server that failed to start, say)
+    return results
+
+
 # ---------------------------------------------------------------- command line
 
 def main(argv):
@@ -749,12 +1023,14 @@ def main(argv):
     r.add_argument("--debug", action="store_true", help="also the mod's DEBUG lines (logs/debug.log)")
     sub.add_parser("status")
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
     sc.add_argument("--timeout", type=int, default=600)
     sc.add_argument("--min-done", type=int, default=20)
+    sc.add_argument("--window", type=int, default=20, help="seconds measured per perf window")
+    sc.add_argument("--settle", type=int, default=480, help="mine: seconds to wait for every pack to send miners")
     sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
     sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")
     a = p.parse_args(argv)
@@ -774,9 +1050,9 @@ def main(argv):
             print(status())
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
-             "showcase": scenario_showcase}[a.name](a)
+             "showcase": scenario_showcase, "mine": scenario_mine}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

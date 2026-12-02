@@ -2,6 +2,14 @@ plugins {
     id 'mcmods.fabric'
 }
 
+loom {
+    mixin {
+        // Fabric Loader 0.16's Mixin needs the refmap (as Chunks3 and Earth Platform)
+        useLegacyMixinAp = true
+        defaultRefmapName = 'bloodfeud.refmap.json'
+    }
+}
+
 // The Earth Platform tests start Minecraft's registries, which log into the working folder.
 tasks.named('test', Test) { workingDir = temporaryDir }
 
