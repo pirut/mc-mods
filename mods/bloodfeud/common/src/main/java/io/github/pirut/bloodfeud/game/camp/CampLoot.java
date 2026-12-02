@@ -29,12 +29,26 @@ public final class CampLoot {
     }
 
     public static Component chestTitle(String packTitle, SettlementTier tier) {
-        String label = switch (tier) {
-            case TOWN -> "King's Treasury";
-            case STRONGHOLD -> "Stronghold Stash";
-            case OUTPOST -> "Boss Stash";
-            default -> "Camp Stash";
-        };
+        return chestTitle(packTitle, tier, io.github.pirut.bloodfeud.feud.Lang.english());
+    }
+
+    /** A stash's name for a pack's settlement, in the language most players speak (Langs.shared). */
+    public static Component chestTitle(net.minecraft.server.level.ServerLevel level, java.util.UUID packId, String englishTitle,
+                                       SettlementTier tier) {
+        io.github.pirut.bloodfeud.feud.Lang lang = io.github.pirut.bloodfeud.game.Langs.shared(level.getServer());
+        io.github.pirut.bloodfeud.game.Live live = io.github.pirut.bloodfeud.game.Live.current();
+        io.github.pirut.bloodfeud.feud.Pack pack = live == null ? null : live.feud().pack(packId);
+        return chestTitle(pack == null ? englishTitle : lang.title(pack), tier, lang);
+    }
+
+    /** A stash's name, in one language for everyone who opens it (Langs.shared). */
+    public static Component chestTitle(String packTitle, SettlementTier tier, io.github.pirut.bloodfeud.feud.Lang lang) {
+        String label = lang.t(switch (tier) {
+            case TOWN -> "stash.town";
+            case STRONGHOLD -> "stash.stronghold";
+            case OUTPOST -> "stash.outpost";
+            default -> "stash.camp";
+        });
         return Component.literal(label + " (" + packTitle + ")").withStyle(ChatFormatting.GOLD);
     }
 

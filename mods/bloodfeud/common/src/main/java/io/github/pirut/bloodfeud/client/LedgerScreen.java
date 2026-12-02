@@ -7,6 +7,7 @@ import io.github.pirut.bloodfeud.client.FeudView.Event;
 import io.github.pirut.bloodfeud.client.FeudView.PackV;
 import io.github.pirut.bloodfeud.client.FeudView.Rival;
 import io.github.pirut.bloodfeud.client.FeudView.TraitV;
+import io.github.pirut.bloodfeud.feud.Lang;
 import io.github.pirut.bloodfeud.game.Screens;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
@@ -54,7 +55,7 @@ final class LedgerScreen extends Screen {
     private static final int LEATHER = 0xFF3A2216, LEATHER_HI = 0xFF5A3624, PAPER = 0xFFEDE2C8, PAPER_DARK = 0xFFDCCDAA,
             PAPER_LINE = 0xFFC9B68F, INK = 0xFF2B1A12, FADED = 0xFF7A6652, BLOOD = 0xFF9A1222, BRUTE = 0xFF9A5A00,
             KING = 0xFF6A1E9A, GOOD = 0xFF1E6B1E, LINK = 0xFF1B3F8E, HOVER = 0x30FFFFFF;
-    private static final String[] TABS = {"Overview", "Packs", "Brutes", "Map"};
+    private static final String[] TABS = {"screen.tab.overview", "screen.tab.packs", "screen.tab.brutes", "screen.tab.map"};
     private static final ResourceLocation TERRAIN = BloodFeud.id("ledger_terrain");
 
     private FeudView view;
@@ -73,7 +74,7 @@ final class LedgerScreen extends Screen {
     private int px, py, pw, ph, bodyY, listW;
 
     LedgerScreen(FeudView view) {
-        super(Component.literal("Feud Ledger"));
+        super(Component.literal(lang().t("screen.title")));
         update(view);
     }
 
@@ -135,18 +136,19 @@ final class LedgerScreen extends Screen {
         g.fill(px, py, px + pw, py + ph, PAPER);
         g.fill(px, py, px + pw, py + 22, PAPER_DARK);
         g.fill(px, py + 22, px + pw, py + 23, PAPER_LINE);
-        int tw = g.drawString(font, Component.literal("☠ Feud Ledger").withStyle(s -> s.withBold(true)), px + 8, py + 7, BLOOD, false);
-        String sub = "Day " + view.day + " · " + view.meName;
+        Lang l = lang();
+        int tw = g.drawString(font, Component.literal("☠ " + l.t("screen.title")).withStyle(s -> s.withBold(true)), px + 8, py + 7, BLOOD, false);
+        String sub = l.t("screen.day", view.day) + " · " + view.meName;
         if (pw > 360) g.drawString(font, sub, tw + 10, py + 7, FADED, false);
         // Tabs, right-aligned
         int tx = px + pw - 6;
         for (int i = TABS.length - 1; i >= 0; i--) {
-            int w = font.width(TABS[i]) + 12;
+            int w = font.width(l.t(TABS[i])) + 12;
             tx -= w;
             boolean hot = in(mx, my, tx, py + 3, w, 18);
             if (i == tab) g.fill(tx, py + 3, tx + w, py + 23, PAPER);
             else if (hot) g.fill(tx, py + 3, tx + w, py + 22, 0x20000000);
-            g.drawString(font, TABS[i], tx + 6, py + 9, i == tab ? BLOOD : hot ? INK : FADED, false);
+            g.drawString(font, l.t(TABS[i]), tx + 6, py + 9, i == tab ? BLOOD : hot ? INK : FADED, false);
             tx -= 2;
         }
         switch (tab) {
@@ -193,10 +195,12 @@ final class LedgerScreen extends Screen {
                 out.add(new Entry(p.id, banner(p.color), p.name, p.liege.isEmpty() && p.vassals > 0 ? KING : INK, sub, FADED));
             }
         } else {
+            Lang l = lang();
             for (BruteV b : brutes()) {
-                String sub = !b.alive ? (b.dead4good ? "Dead for good" : "Dead, for now")
-                        : b.nemesis ? "Your Nemesis · Lv " + b.level : b.hunting ? "Hunting you · Lv " + b.level
-                        : "Lv " + b.level + " " + b.rankTitle;
+                boolean fem = fem(b);
+                String sub = !b.alive ? g(b.dead4good ? "screen.list.dead_for_good" : "screen.list.dead_for_now", fem)
+                        : b.nemesis ? l.t("screen.nemesis") + " · " + lv(b.level) : b.hunting ? l.t("screen.hunting") + " · " + lv(b.level)
+                        : l.t("screen.lv_rank", b.level, b.rankTitle);
                 out.add(new Entry(b.id, egg(b.type), b.full, b.alive ? rankInk(b.rank) : FADED, sub,
                         b.after() ? BLOOD : FADED));
             }
@@ -211,8 +215,7 @@ final class LedgerScreen extends Screen {
         g.enableScissor(x, y0, px + listW, y0 + h);
         String sel = tab == 1 ? selPack : selBrute;
         if (es.isEmpty()) {
-            g.drawWordWrap(font, FormattedText.of(tab == 1 ? "No packs yet. Packs form where you fight."
-                    : "No Brutes yet. Kill a few mobs while their friends watch."), x + 4, y0 + 4, listW - 12, FADED);
+            g.drawWordWrap(font, FormattedText.of(lang().t(tab == 1 ? "screen.no_packs" : "screen.no_brutes")), x + 4, y0 + 4, listW - 12, FADED);
         }
         for (int i = 0; i < es.size(); i++) {
             Entry e = es.get(i);
@@ -328,38 +331,39 @@ final class LedgerScreen extends Screen {
     }
 
     private Doc empty(int width) {
-        return new DocBuilder(width, 0, 0).text("Nothing here yet.", FADED).done();
+        return new DocBuilder(width, 0, 0).text(lang().t("screen.nothing"), FADED).done();
     }
 
     private Doc overview(int width) {
         DocBuilder b = new DocBuilder(width, 0, 0);
         long kings = view.packs.values().stream().filter(p -> p.liege.isEmpty() && p.vassals > 0).count();
         long alive = view.brutes.values().stream().filter(x -> x.alive).count();
-        b.bold("The feud so far", INK);
-        b.text(view.packs.size() + (view.packs.size() == 1 ? " pack" : " packs") + " known" + (kings > 0 ? ", "
-                + kings + (kings == 1 ? " King" : " Kings") + " among them" : "") + ". " + view.brutes.size()
-                + " Brutes met, " + alive + " still alive.", FADED);
+        Lang l = lang();
+        b.bold(l.t("screen.so_far"), INK);
+        b.text(l.t(view.packs.size() == 1 ? "screen.known.one" : "screen.known.many", view.packs.size())
+                + (kings > 0 ? l.t(kings == 1 ? "screen.kings.one" : "screen.kings.many", kings) : "") + ". "
+                + l.t("screen.met", view.brutes.size(), alive), FADED);
 
         List<BruteV> after = brutes().stream().filter(BruteV::after).toList();
-        b.heading("Who's after you");
-        if (after.isEmpty()) b.text("No one, for now.", FADED);
+        b.heading(l.t("screen.h.after_you"));
+        if (after.isEmpty()) b.text(l.t("screen.no_one_now"), FADED);
         for (BruteV x : after) {
-            b.iconRow(egg(x.type), x.full, BLOOD, "brute:" + x.id, (x.nemesis ? "Your Nemesis" : "Hunting you") + " · Lv "
-                    + x.level + (x.killedYou == 0 ? " · hasn't killed you yet" : " · killed you " + times(x.killedYou)) + " · " + where(x.dim, x.x, x.z), FADED);
+            b.iconRow(egg(x.type), x.full, BLOOD, "brute:" + x.id, l.t(x.nemesis ? "screen.nemesis" : "screen.hunting") + " · "
+                    + lv(x.level) + " · " + (x.killedYou == 0 ? l.t("screen.not_killed_yet") : l.t("screen.killed_you", times(x.killedYou))) + " · " + where(x.dim, x.x, x.z), FADED);
         }
 
         List<PackV> strong = new ArrayList<>(view.packs.values());
         strong.sort(Comparator.comparingDouble((PackV p) -> -p.strength));
         if (!strong.isEmpty()) {
-            b.heading("Strongest packs");
+            b.heading(l.t("screen.h.strongest"));
             double top = strong.get(0).strength;
             for (PackV p : strong.subList(0, Math.min(4, strong.size()))) {
                 BruteV boss = view.brutes.get(p.boss);
                 b.iconRow(banner(p.color), p.name, p.liege.isEmpty() && p.vassals > 0 ? KING : LINK, "pack:" + p.id,
                         (p.tierTitle.isEmpty() ? "" : p.tierTitle + " · ")
-                                + (boss != null ? (p.vassals > 0 ? "King " : "Boss ") + boss.name + " · " : "")
-                                + plural(p.members.size(), "Brute") + ", " + plural(p.grunts, "grunt") + " · " + where(p.dim, p.x, p.z), FADED);
-                b.bar("strength", (float) (p.strength / Math.max(0.01, top)), 0xFFB2121F, 20);
+                                + (boss != null ? l.t(p.vassals > 0 ? "screen.king_name" : "screen.boss_name", boss.name) + " · " : "")
+                                + plural(p.members.size(), "screen.brutes") + ", " + plural(p.grunts, "screen.grunts") + " · " + where(p.dim, p.x, p.z), FADED);
+                b.bar(l.t("screen.bar.strength"), (float) (p.strength / Math.max(0.01, top)), 0xFFB2121F, 20);
                 b.gap(3);
             }
         }
@@ -376,85 +380,90 @@ final class LedgerScreen extends Screen {
             }
         }
         if (!news.isEmpty()) {
-            b.heading("Latest news");
+            b.heading(l.t("screen.h.news"));
             List<Integer> order = new ArrayList<>();
             for (int i = 0; i < news.size(); i++) order.add(i);
             order.sort(Comparator.comparingLong((Integer i) -> -days.get(i)).thenComparingInt(i -> -i));
             for (int i : order.subList(0, Math.min(10, order.size()))) {
-                b.text(Component.literal("Day " + days.get(i) + "  ").withStyle(s -> s.withColor(BLOOD & 0xFFFFFF))
+                b.text(Component.literal(l.t("screen.day", days.get(i)) + "  ").withStyle(s -> s.withColor(BLOOD & 0xFFFFFF))
                         .append(Component.literal(news.get(i)[0]).withStyle(s -> s.withColor(INK & 0xFFFFFF))), INK,
                         "pack:" + news.get(i)[1], null, 0);
                 b.gap(2);
             }
         }
-        b.heading("How it works");
-        b.text("Mobs that watch you kill their kind, or that kill you, rise as Brutes. Brutes band into packs, grow "
-                + "every night and fight each other. Fight a Brute to learn its strengths and weaknesses. Press "
-                + FeudClient.LEDGER.getTranslatedKeyMessage().getString() + " to open this Ledger anywhere.", FADED);
+        b.heading(l.t("screen.h.how"));
+        b.text(l.t("screen.how", FeudClient.LEDGER.getTranslatedKeyMessage().getString()), FADED);
         return b.done();
     }
 
     private Doc packPage(int width, PackV p) {
         if (p == null) return empty(width);
         DocBuilder b = new DocBuilder(width, 44, 40);
+        Lang l = lang();
         boolean king = p.liege.isEmpty() && p.vassals > 0;
         b.bold(p.name, king ? KING : INK);
-        b.text(p.familyTitle + (p.tierTitle.isEmpty() ? "" : " · " + p.tierTitle) + " · formed day " + p.formed, FADED);
-        b.text("Home: " + p.place + ", " + where(p.dim, p.x, p.z) + " (" + p.x + ", " + p.z + ")", INK);
+        b.text(p.familyTitle + (p.tierTitle.isEmpty() ? "" : " · " + p.tierTitle) + " · " + l.t("screen.formed", p.formed), FADED);
+        b.text(l.t("screen.home", p.place, where(p.dim, p.x, p.z), p.x, p.z), INK);
         if (!p.liege.isEmpty()) {
             PackV top = view.packs.get(p.liege);
             BruteV k = top == null ? null : view.brutes.get(top.boss);
-            if (k != null) b.text(Component.literal("Kneels to King ").append(Component.literal(k.full)
-                    .withStyle(Style.EMPTY.withUnderlined(true))), KING, "brute:" + k.id, null, 0);
-            else b.text("Kneels to " + (top == null ? "a King you haven't met" : top.name), KING);
+            if (k != null) b.text(linked("screen.kneels_king", k.full), KING, "brute:" + k.id, null, 0);
+            else b.text(top == null ? l.t("screen.kneels_unmet") : l.t("screen.kneels_to", top.name), KING);
         }
-        if (p.vassals > 0) b.text("Rules " + p.vassals + (p.vassals == 1 ? " other pack" : " other packs") + " as King", KING);
-        b.link("Show on the map", LINK, "map:" + p.id);
+        if (p.vassals > 0) b.text(l.t(p.vassals == 1 ? "screen.rules.one" : "screen.rules.many", p.vassals), KING);
+        b.link(l.t("screen.show_map"), LINK, "map:" + p.id);
         double max = view.packs.values().stream().mapToDouble(q -> q.strength).max().orElse(1);
         b.gap(3);
-        b.bar("Strength", (float) (p.strength / Math.max(0.01, max)), 0xFFB2121F);
+        b.bar(l.t("screen.bar.strength_cap"), (float) (p.strength / Math.max(0.01, max)), 0xFFB2121F);
 
-        b.heading(king ? "King" : "Boss");
+        b.heading(l.t(king ? "screen.h.king" : "screen.h.boss"));
         BruteV boss = view.brutes.get(p.boss);
-        if (boss == null) b.text(p.boss.isEmpty() ? "No one" : "??? You haven't met it", FADED);
-        else b.iconRow(egg(boss.type), boss.full, rankInk(boss.rank), "brute:" + boss.id, "Lv " + boss.level
-                + (boss.alive ? "" : ", dead for now") + (boss.nemesis ? " · YOUR NEMESIS" : ""), boss.nemesis ? BLOOD : FADED);
+        if (boss == null) b.text(l.t(p.boss.isEmpty() ? "screen.no_one" : "screen.boss_unmet"), FADED);
+        else b.iconRow(egg(boss.type), boss.full, rankInk(boss.rank), "brute:" + boss.id, lv(boss.level)
+                + (boss.alive ? "" : ", " + g("screen.dead_now", fem(boss))) + (boss.nemesis ? " · " + l.t("screen.nemesis.caps") : ""), boss.nemesis ? BLOOD : FADED);
 
-        b.heading("Brutes");
+        b.heading(l.t("screen.h.brutes"));
         int shown = 0;
         for (String id : p.members) {
             BruteV m = view.brutes.get(id);
             if (m == null || id.equals(p.boss)) continue;
             shown++;
-            b.iconRow(egg(m.type), m.full, m.alive ? BRUTE : FADED, "brute:" + m.id, "Lv " + m.level
-                    + (m.wantsBoss ? " · wants to be Boss" : "") + (m.nemesis ? " · your Nemesis" : ""), m.wantsBoss ? BLOOD : FADED);
+            b.iconRow(egg(m.type), m.full, m.alive ? BRUTE : FADED, "brute:" + m.id, lv(m.level)
+                    + (m.wantsBoss ? " · " + l.t("screen.wants_boss") : "") + (m.nemesis ? " · " + l.t("screen.your_nemesis") : ""), m.wantsBoss ? BLOOD : FADED);
         }
-        if (shown == 0 && p.unknown == 0) b.text("None besides the Boss", FADED);
-        if (p.unknown > 0) b.text(p.unknown + (p.unknown == 1 ? " more you haven't met" : " more you haven't met"), FADED);
+        if (shown == 0 && p.unknown == 0) b.text(l.t("screen.none_but_boss"), FADED);
+        if (p.unknown > 0) b.text(l.t("screen.unmet_brutes", p.unknown), FADED);
 
-        b.heading("Grunts");
-        b.text(plural(p.grunts, "grunt") + ", in " + DyeColor.byId(p.color).getName().replace('_', ' ') + " caps", INK);
+        b.heading(l.t("screen.h.grunts"));
+        String dye = DyeColor.byId(p.color).getName();
+        b.text(l.t("screen.grunt_caps", plural(p.grunts, "screen.grunts"),
+                l.raw("screen.color." + dye) != null ? l.t("screen.color." + dye) : dye.replace('_', ' ')), INK);
 
         if (!p.rivals.isEmpty() || p.unmetRivals > 0) {
-            b.heading("Rivals");
+            b.heading(l.t("screen.h.rivals"));
             for (Rival r : p.rivals) {
                 PackV q = view.packs.get(r.id());
                 if (q == null) continue;
                 b.iconRow(banner(q.color), q.name, LINK, "pack:" + q.id, r.how(), FADED);
             }
-            if (p.unmetRivals > 0) b.text(p.unmetRivals + " more you don't know", FADED);
+            if (p.unmetRivals > 0) b.text(l.t("screen.unmet_rivals", p.unmetRivals), FADED);
         }
 
-        b.heading("Your grudge");
-        b.text(p.youKilled == 0 && p.theyKilled == 0 ? "No blood between you yet."
-                : (p.youKilled == 0 ? "You haven't killed one of its Brutes yet." : "You killed its Brutes " + times(p.youKilled) + ".")
-                + (p.theyKilled == 0 ? " They never killed you." : " They killed you " + times(p.theyKilled) + "."), INK);
+        if (!p.mind.isEmpty()) {
+            b.heading(l.t("screen.h.mind"));
+            for (String line : p.mind) b.text(line, INK);
+        }
+
+        b.heading(l.t("screen.h.grudge"));
+        b.text(p.youKilled == 0 && p.theyKilled == 0 ? l.t("screen.pack.no_blood")
+                : (p.youKilled == 0 ? l.t("screen.pack.none_killed") : l.t("screen.pack.you_killed", times(p.youKilled)))
+                + " " + (p.theyKilled == 0 ? l.t("screen.pack.never_killed_you") : l.t("screen.pack.killed_you", times(p.theyKilled))), INK);
 
         if (!p.story.isEmpty()) {
-            b.heading("Its story");
+            b.heading(l.t("screen.h.story"));
             for (int i = p.story.size() - 1; i >= 0; i--) {
                 Event e = p.story.get(i);
-                b.text(Component.literal("Day " + e.day() + "  ").withStyle(s -> s.withColor(BLOOD & 0xFFFFFF))
+                b.text(Component.literal(l.t("screen.day", e.day()) + "  ").withStyle(s -> s.withColor(BLOOD & 0xFFFFFF))
                         .append(Component.literal(e.text()).withStyle(s -> s.withColor(INK & 0xFFFFFF))), INK, null, null, 0);
                 b.gap(2);
             }
@@ -465,47 +474,48 @@ final class LedgerScreen extends Screen {
     private Doc brutePage(int width, BruteV x) {
         if (x == null) return empty(width);
         DocBuilder b = new DocBuilder(width, 80, 96);
+        Lang l = lang();
+        boolean fem = fem(x);
         b.bold(x.name, rankInk(x.rank));
         if (!x.epithet.isEmpty()) b.text(x.epithet, rankInk(x.rank));
-        b.text("Level " + x.level + " " + x.rankTitle, INK);
-        b.bar("Level", x.level / 20f, rankInk(x.rank));
+        b.text(l.t("screen.level_rank", x.level, x.rankTitle), INK);
+        b.bar(l.t("screen.bar.level"), x.level / 20f, rankInk(x.rank));
         PackV p = view.packOf(x);
-        if (p != null) b.text(Component.literal("of ").append(Component.literal(p.name).withStyle(Style.EMPTY.withUnderlined(true))),
-                LINK, "pack:" + p.id, null, 0);
-        b.text(cap(x.family) + " · " + (x.alive ? "alive" : x.dead4good ? "dead for good" : "dead, for now")
-                + (x.returned > 0 ? " · came back " + times(x.returned) : ""), FADED);
-        if (x.nemesis) b.bold("YOUR NEMESIS", BLOOD);
-        else if (x.hunting) b.bold("HUNTING YOU", BLOOD);
-        b.text(x.killedYou == 0 && x.youKilled == 0 ? "No blood between you yet."
-                : (x.killedYou == 0 ? "It never killed you." : "It killed you " + times(x.killedYou) + ".")
-                + (x.youKilled == 0 ? " You never killed it." : " You killed it " + times(x.youKilled) + "."), INK);
+        if (p != null) b.text(linked("screen.of_pack", p.name), LINK, "pack:" + p.id, null, 0);
+        b.text(familyName(x.family) + " · " + g(x.alive ? "screen.alive" : x.dead4good ? "screen.dead_good" : "screen.dead_now_comma", fem)
+                + (x.returned > 0 ? " · " + l.t("screen.came_back", times(x.returned)) : ""), FADED);
+        if (x.nemesis) b.bold(l.t("screen.nemesis.caps"), BLOOD);
+        else if (x.hunting) b.bold(l.t("screen.hunting.caps"), BLOOD);
+        b.text(x.killedYou == 0 && x.youKilled == 0 ? l.t("screen.brute.no_blood")
+                : (x.killedYou == 0 ? l.t("screen.brute.never_killed_you") : l.t("screen.brute.killed_you", times(x.killedYou)))
+                + " " + (x.youKilled == 0 ? g("screen.brute.you_never_killed", fem) : g("screen.brute.you_killed", fem, times(x.youKilled))), INK);
         if (x.after()) {
-            b.text("Last seen " + where(x.dim, x.x, x.z) + ".", FADED);
-            b.link("Show on the map", LINK, "map:" + x.id);
+            b.text(g("screen.last_seen", fem, where(x.dim, x.x, x.z)) + ".", FADED);
+            b.link(l.t("screen.show_map"), LINK, "map:" + x.id);
         }
 
         if (!x.scars.isEmpty()) {
-            b.heading("Scars");
+            b.heading(l.t("screen.h.scars"));
             for (String s : x.scars) b.text("• " + s, INK);
         }
-        traits(b, x, "Strengths", GOOD, "IMMUNITY", "STRENGTH");
-        traits(b, x, "Weaknesses", BLOOD, "WEAKNESS", null);
-        traits(b, x, "Fears", KING, "FEAR", null);
+        traits(b, x, l.t("screen.h.strengths"), GOOD, "IMMUNITY", "STRENGTH");
+        traits(b, x, l.t("screen.h.weaknesses"), BLOOD, "WEAKNESS", null);
+        traits(b, x, l.t("screen.h.fears"), KING, "FEAR", null);
         if (!x.carries.isEmpty()) {
-            b.heading("Carries");
+            b.heading(l.t("screen.h.carries"));
             List<ItemStack> items = items(x);
             for (int i = 0; i < x.carries.size(); i++) {
                 ItemStack it = i < items.size() ? items.get(i) : ItemStack.EMPTY;
-                if (it.isEmpty()) b.text("Your " + x.carries.get(i), INK);
-                else b.iconRow(it, "Your " + x.carries.get(i), INK, null, gearNote(it), FADED);
+                if (it.isEmpty()) b.text(l.t("screen.yours", x.carries.get(i)), INK);
+                else b.iconRow(it, l.t("screen.yours", it.getHoverName().getString()), INK, null, gearNote(it), FADED);
             }
-            b.text("Kill it to get them back.", BLOOD);
+            b.text(g("screen.kill_to_get_back", fem), BLOOD);
         }
         if (!x.memories.isEmpty()) {
-            b.heading("What it remembers");
+            b.heading(l.t("screen.h.remembers"));
             for (int i = x.memories.size() - 1; i >= 0; i--) {
                 Event e = x.memories.get(i);
-                b.text(Component.literal("Day " + e.day() + "  ").withStyle(s -> s.withColor(BLOOD & 0xFFFFFF))
+                b.text(Component.literal(l.t("screen.day", e.day()) + "  ").withStyle(s -> s.withColor(BLOOD & 0xFFFFFF))
                         .append(Component.literal(e.text()).withStyle(s -> s.withColor(INK & 0xFFFFFF))), INK, null, null, 0);
             }
         }
@@ -521,8 +531,8 @@ final class LedgerScreen extends Screen {
                 b.text(Component.literal("◆ " + t.title()), color, null,
                         List.of(Component.literal(t.title()).withStyle(s -> s.withBold(true)), Component.literal(t.desc())), 0);
             } else {
-                b.text(Component.literal("◇ ??? fight it to find out"), FADED, null,
-                        List.of(Component.literal("You haven't found this out yet. Watch how it fights.")), 0);
+                b.text(Component.literal("◇ " + lang().t("screen.trait.unknown")), FADED, null,
+                        List.of(Component.literal(lang().t("screen.trait.unknown.tip"))), 0);
             }
         }
     }
@@ -548,7 +558,7 @@ final class LedgerScreen extends Screen {
                     InventoryScreen.renderEntityInInventoryFollowsMouse(g, rx, Math.max(y, ry), rx + doc.reserveW - 4,
                             ry + doc.reserveH - 4, scale, 0.0625f, mx, my, e);
                 }
-                if (!bv.alive) g.drawString(font, "DEAD", rx + 4, ry + 4, FADED, false);
+                if (!bv.alive) g.drawString(font, g("screen.dead_caps", fem(bv)), rx + 4, ry + 4, FADED, false);
             } else if (tab == 1 && view.packs.get(selPack) != null) {
                 PackV pv = view.packs.get(selPack);
                 g.pose().pushPose();
@@ -602,10 +612,10 @@ final class LedgerScreen extends Screen {
     }
 
     private static String gearNote(ItemStack it) {
-        if (it.getItem() instanceof net.minecraft.world.item.ArmorItem) return "It wears it into fights";
+        if (it.getItem() instanceof net.minecraft.world.item.ArmorItem) return lang().t("screen.gear.wears");
         if (it.has(DataComponents.ATTRIBUTE_MODIFIERS) || it.getItem() instanceof net.minecraft.world.item.BowItem
-                || it.getItem() instanceof net.minecraft.world.item.TieredItem) return "It fights with it";
-        return "It keeps it";
+                || it.getItem() instanceof net.minecraft.world.item.TieredItem) return lang().t("screen.gear.fights");
+        return lang().t("screen.gear.keeps");
     }
 
     private LivingEntity portrait(BruteV b) {
@@ -671,6 +681,7 @@ final class LedgerScreen extends Screen {
             g.fill(x, sy, x + w, sy + 1, 0x18000000);
         }
 
+        Lang lg = lang();
         List<Marker> markers = new ArrayList<>();
         // Ties between vassals and their King
         for (PackV p : view.packs.values()) {
@@ -686,8 +697,24 @@ final class LedgerScreen extends Screen {
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;
             int sx = sx(p.x, cx), sy = sy(p.z, cy);
-            int r = (int) Math.max(6, (40 + p.grunts * 4 + p.members.size() * 12) * zoom);
-            disc(g, sx, sy, r, (DyeColor.byId(p.color).getTextureDiffuseColor() & 0xFFFFFF) | 0x38000000);
+            int tint = DyeColor.byId(p.color).getTextureDiffuseColor() & 0xFFFFFF;
+            if (p.cells.length > 0) { // its ground, chunk by chunk, with its border drawn darker
+                java.util.Set<Long> held = new java.util.HashSet<>();
+                for (long k : p.cells) held.add(k);
+                for (long k : p.cells) {
+                    int kx = (int) (k >> 32), kz = (int) k;
+                    int x0 = sx(kx * 16, cx), z0 = sy(kz * 16, cy), x1 = sx(kx * 16 + 16, cx), z1 = sy(kz * 16 + 16, cy);
+                    g.fill(x0, z0, Math.max(x1, x0 + 1), Math.max(z1, z0 + 1), tint | 0x40000000);
+                    int edge = tint | 0xB0000000;
+                    if (!held.contains(((long) (kx - 1) << 32) | (kz & 0xffffffffL))) g.fill(x0, z0, x0 + 1, z1, edge);
+                    if (!held.contains(((long) (kx + 1) << 32) | (kz & 0xffffffffL))) g.fill(x1 - 1, z0, x1, z1, edge);
+                    if (!held.contains(((long) kx << 32) | ((kz - 1) & 0xffffffffL))) g.fill(x0, z0, x1, z0 + 1, edge);
+                    if (!held.contains(((long) kx << 32) | ((kz + 1) & 0xffffffffL))) g.fill(x0, z1 - 1, x1, z1, edge);
+                }
+            } else {
+                int r = (int) Math.max(6, (40 + p.grunts * 4 + p.members.size() * 12) * zoom);
+                disc(g, sx, sy, r, tint | 0x38000000);
+            }
         }
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;
@@ -728,14 +755,14 @@ final class LedgerScreen extends Screen {
             m.tip = new ArrayList<>();
             m.tip.add(Component.literal(p.name + (p.tierTitle.isEmpty() ? "" : " (" + p.tierTitle + ")"))
                     .withStyle(s -> s.withBold(true).withColor(DyeColor.byId(p.color).getTextColor())));
-            m.tip.add(Component.literal(p.familyTitle + ", home at " + p.place).withStyle(s -> s.withColor(0xAAAAAA)));
-            if (boss != null) m.tip.add(Component.literal((p.vassals > 0 ? "King " : "Boss ") + boss.full + ", Lv " + boss.level));
-            m.tip.add(Component.literal(plural(p.members.size(), "Brute") + ", " + plural(p.grunts, "grunt")));
+            m.tip.add(Component.literal(lg.t("screen.home_at", p.familyTitle, p.place)).withStyle(s -> s.withColor(0xAAAAAA)));
+            if (boss != null) m.tip.add(Component.literal(lg.t(p.vassals > 0 ? "screen.king_name" : "screen.boss_name", boss.full) + ", " + lv(boss.level)));
+            m.tip.add(Component.literal(plural(p.members.size(), "screen.brutes") + ", " + plural(p.grunts, "screen.grunts")));
             if (!p.liege.isEmpty() && view.packs.containsKey(p.liege)) {
-                m.tip.add(Component.literal("Kneels to " + view.packs.get(p.liege).name).withStyle(s -> s.withColor(0xC080FF)));
+                m.tip.add(Component.literal(lg.t("screen.kneels_to", view.packs.get(p.liege).name)).withStyle(s -> s.withColor(0xC080FF)));
             }
             m.tip.add(Component.literal(where(p.dim, p.x, p.z)).withStyle(s -> s.withColor(0xAAAAAA)));
-            m.tip.add(Component.literal("Click to open its page").withStyle(s -> s.withColor(0x777777)));
+            m.tip.add(Component.literal(lg.t("screen.click_open")).withStyle(s -> s.withColor(0x777777)));
             markers.add(m);
         }
         // Brutes after you
@@ -748,9 +775,9 @@ final class LedgerScreen extends Screen {
             m.sx = sx;
             m.sy = sy;
             m.tip = List.of(Component.literal(b.full).withStyle(s -> s.withBold(true).withColor(0xFF5555)),
-                    Component.literal((b.nemesis ? "Your Nemesis" : "Hunting you") + ", Lv " + b.level),
-                    Component.literal("Last seen " + where(b.dim, b.x, b.z)).withStyle(s -> s.withColor(0xAAAAAA)),
-                    Component.literal("Click to open its page").withStyle(s -> s.withColor(0x777777)));
+                    Component.literal(lg.t(b.nemesis ? "screen.nemesis" : "screen.hunting") + ", " + lv(b.level)),
+                    Component.literal(g("screen.last_seen", fem(b), where(b.dim, b.x, b.z))).withStyle(s -> s.withColor(0xAAAAAA)),
+                    Component.literal(lg.t("screen.click_open")).withStyle(s -> s.withColor(0x777777)));
             markers.add(m);
         }
         // You
@@ -762,18 +789,18 @@ final class LedgerScreen extends Screen {
         g.fill(x, y + h - 1, x + w, y + h, PAPER_LINE);
         g.fill(x, y, x + 1, y + h, PAPER_LINE);
         g.fill(x + w - 1, y, x + w, y + h, PAPER_LINE);
-        g.drawString(font, "N", x + w - 14, y + 6, BLOOD, false);
+        g.drawString(font, lg.t("screen.map.north"), x + w - 14, y + 6, BLOOD, false);
         g.fill(x + w - 12, y + 16, x + w - 11, y + 26, BLOOD);
         int bar = step;
         int bw = (int) (bar * zoom);
         g.fill(x + 8, y + h - 12, x + 8 + bw, y + h - 10, INK);
-        g.drawString(font, bar + " blocks", x + 12 + bw, y + h - 15, INK, false);
-        String help = "Drag to move · Scroll to zoom · Click a banner";
+        g.drawString(font, lg.t("screen.map.blocks", bar), x + 12 + bw, y + h - 15, INK, false);
+        String help = lg.t("screen.map.help");
         int hx = x + w - font.width(help) - 8;
         g.fill(hx - 3, y + h - 16, x + w - 5, y + h - 4, 0xC0EDE2C8);
         g.drawString(font, help, hx, y + h - 14, FADED, false);
         if (view.packs.isEmpty()) {
-            String s = "No packs yet. Packs form where you fight.";
+            String s = lg.t("screen.no_packs");
             g.drawString(font, s, x + (w - font.width(s)) / 2, y + h / 2 - 20, INK, false);
         }
 
@@ -900,7 +927,7 @@ final class LedgerScreen extends Screen {
         // Tabs
         int tx = px + pw - 6;
         for (int i = TABS.length - 1; i >= 0; i--) {
-            int w = font.width(TABS[i]) + 12;
+            int w = font.width(lang().t(TABS[i])) + 12;
             tx -= w;
             if (in(mx, my, tx, py + 3, w, 18)) {
                 setTab(i);
@@ -1014,8 +1041,52 @@ final class LedgerScreen extends Screen {
 
     // ------------------------------------------------------------------ helpers
 
+    /** The language the player plays in. */
+    private static Lang lang() {
+        return Lang.of(net.minecraft.client.Minecraft.getInstance().options.languageCode);
+    }
+
+    /** A key's text, in its feminine form ({@code .f}) for a feminine Brute when the language has one. */
+    private static String g(String key, boolean fem, Object... args) {
+        Lang l = lang();
+        return l.t(fem && l.raw(key + ".f") != null ? key + ".f" : key, args);
+    }
+
+    /** Witches are spoken of in the feminine. */
+    private static boolean fem(BruteV b) {
+        return "witches".equals(b.family);
+    }
+
+    /** A key's text with its {0} as an underlined name (a link). */
+    private static Component linked(String key, String name) {
+        String s = lang().t(key, "\u0001");
+        int i = s.indexOf('\u0001');
+        if (i < 0) return Component.literal(s);
+        return Component.literal(s.substring(0, i)).append(Component.literal(name).withStyle(Style.EMPTY.withUnderlined(true)))
+                .append(Component.literal(s.substring(i + 1)));
+    }
+
+    private static String lv(int level) {
+        return lang().t("screen.lv", level);
+    }
+
+    /** "Rotten", "Podres": a family by its key. */
+    private static String familyName(String key) {
+        Lang l = lang();
+        return l.raw("screen.family." + key) != null ? l.t("screen.family." + key) : cap(key);
+    }
+
+    /** "312 blocks northwest" from the player, "right here", or "in another dimension". */
     private String where(String dim, int x, int z) {
-        return dim.equals(view.meDim) ? view.where(x, z) : "in another dimension";
+        Lang l = lang();
+        if (!dim.equals(view.meDim)) return l.t("screen.where.elsewhere");
+        double dx = x - view.meX, dz = z - view.meZ;
+        int d = (int) Math.round(Math.hypot(dx, dz));
+        if (d < 24) return l.t("screen.where.here");
+        String[] dirs = {"south", "southwest", "west", "northwest", "north", "northeast", "east", "southeast"};
+        double angle = Math.toDegrees(Math.atan2(-dx, dz));
+        int i = (int) Math.round(((angle % 360) + 360) % 360 / 45) % 8;
+        return l.t("screen.where.far", d, l.t("screen.dir." + dirs[i]));
     }
 
     private static ItemStack banner(int color) {
@@ -1041,12 +1112,14 @@ final class LedgerScreen extends Screen {
         return font.plainSubstrByWidth(s, w - font.width("…")) + "…";
     }
 
-    private static String plural(int n, String what) {
-        return n + " " + what + (n == 1 ? "" : "s");
+    /** "1 Brute", "3 grunts": {@code key.one} or {@code key.many}. */
+    private static String plural(int n, String key) {
+        return lang().t(key + (n == 1 ? ".one" : ".many"), n);
     }
 
     private static String times(int n) {
-        return n == 0 ? "never" : n == 1 ? "once" : n == 2 ? "twice" : n + " times";
+        Lang l = lang();
+        return n == 0 ? l.t("screen.times.never") : n == 1 ? l.t("screen.times.once") : n == 2 ? l.t("screen.times.twice") : l.t("screen.times.many", n);
     }
 
     private static String cap(String s) {

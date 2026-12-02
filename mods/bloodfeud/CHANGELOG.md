@@ -1,5 +1,46 @@
 # Changelog
 
+## Unreleased
+
+- **Packs that scheme** (the strategic layer, `strategy=true` by default). Packs near players weigh each night what to
+  do by their own character instead of raiding by chance: raid, swear a pact (and maybe break it), kneel to a stronger
+  pack of their kind, trade, or keep to themselves, and they hold to a plan for a few nights. They remember other packs
+  and players (grudge, trust, fear) and size each other up with imperfect information.
+- **Packs live off their ground**: food, water, stone, ore and rare ore, read from the biomes round their homes
+  (caves included) off the server thread. Upkeep, tribute to Kings, and settlement upgrades that cost stone, ore and a
+  food surplus. Rare ore makes a Boss stronger.
+- **Splits**: a Brute bound to a player it hunts can walk out of an ambitious, bitter pack and found its own.
+- **Packs hold real ground.** A pack's ground is no longer a circle: it is the chunks it has won, grown out from home
+  across the land the way the land allows, along valleys and coasts, held back by mountains, rivers and the sea, drawn
+  to what it lacks, pushed back by stronger neighbours. Raids take border ground; a weakened pack shrinks. Its borders
+  are marked in the world with posts and banners in its colour (never by your builds), the Ledger's map shows each
+  pack's ground, and walking into it tells you whose it is. What a pack's land gives is what it lives on. New setting
+  `territory` (on; off keeps the old radius). A new pack, or one from an older world, settles into its first
+  ground the day its land is read (up to 40 chunks), not a chunk a night. See TERRITORY.md.
+- **Blood Feud speaks European Portuguese.** Each player sees it in their own game language (Portuguese for any
+  Portuguese, English otherwise), without the mod on the client: Brutes' lines and epithets, news, pack chronicles,
+  the Ledger (book and screen), `/bloodfeud` replies, relics, the map, stashes. Place names and pack titles follow
+  Portuguese grammar ("o Clã da Ravina Musgosa"). New setting `language` (`auto`, `en_us`, `pt_pt`). English reads
+  exactly as before. See TRANSLATING.md to add a language.
+- **Miners you can watch, and rob.** What a pack's ground gives in stone and ore has to be carried home. While you can
+  see a pack's settlement, two or three of its grunts walk out with pickaxes to real stone or ore nearby, dig at it
+  (the cracks, swings and sounds only: they never take or change a block) and carry it home. Kill a miner on its way
+  and it drops what it carried (cobblestone, raw iron, the odd diamond), and the pack has lost it. What nobody carries
+  home reaches the pack's stores the next night anyway. `/bloodfeud mind` says what its miners dig and why.
+- Every choice goes in the pack's story with its reason; the Ledger (book and screen) shows each pack's mind.
+- **Fix: a Brute that sank no longer splits in two.** A zombie Brute left under water turned into a drowned that kept
+  its title, while the Brute itself came back as a zombie; skeletons did the same in powder snow (turning into strays),
+  and so did pack grunts. The feud's Brutes and grunts now keep their form; wild mobs still turn as in vanilla.
+- New commands `/bloodfeud mind` and `/bloodfeud strategy [on|off]`; new settings `strategy`, `strategyAsync` and
+  `tuning.*`. With `strategy=false` the feud plays exactly as in beta.3 (tested night by night against it).
+- Save format 3: worlds from earlier versions load as they were, and their packs get a character the first time it is
+  needed.
+- The ground round pack homes is read on one thread of its own, started with the world: on small machines the first
+  reads no longer start a pool of threads on the server thread, and reading never takes more than one core.
+- For developers: a test bridge (`tools/bridge`) that runs a headless dedicated server with the mod and drives it over
+  RCON (`/bloodfeud bridge …` commands exist only with `-Dbloodfeud.bridge=true`), and Fabric game tests
+  (`./gradlew :bloodfeud:fabric:runGametest`).
+
 ## 0.1.0-beta.3
 
 - **Packs don't settle where you fought them.** A pack that forms withdraws 150 to 400 blocks first, to dry, level

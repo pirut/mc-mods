@@ -12,6 +12,9 @@ authors = "${mod_authors}"
 logoFile = "assets/bloodfeud/icon.png"
 description = '''${mod_description}'''
 
+[[mixins]]
+config = "bloodfeud.mixins.json"
+
 
 [[dependencies.${mod_id}]]
 modId = "neoforge"
