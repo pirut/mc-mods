@@ -65,6 +65,7 @@ public final class FeudData extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("version", VERSION);
         tag.putLong("lastNight", feud.lastNight);
+        tag.putLong("nextWorksite", feud.nextWorksite);
         ListTag brutes = new ListTag();
         for (Brute b : feud.brutes.values()) brutes.add(saveBrute(b, registries));
         tag.put("brutes", brutes);
@@ -336,6 +337,15 @@ public final class FeudData extends SavedData {
             long[] cells = p.cells.stream().mapToLong(Long::longValue).sorted().toArray();
             t.putLongArray("cells", cells);
         }
+        if (!p.worksites.isEmpty()) t.put("worksites", saveWorksites(p));
+        if (!p.noRoom.isEmpty()) {
+            CompoundTag nr = new CompoundTag();
+            for (Map.Entry<Integer, java.util.Set<Long>> e : p.noRoom.entrySet()) {
+                io.github.pirut.bloodfeud.feud.Worksite.Kind k = io.github.pirut.bloodfeud.feud.Worksite.Kind.values()[e.getKey()];
+                nr.putLongArray(k.key(), e.getValue().stream().mapToLong(Long::longValue).sorted().toArray());
+            }
+            t.put("noRoom", nr);
+        }
         t.put("ties", saveTies(p.ties));
         t.put("playerTies", saveTies(p.playerTies));
         if (p.plan != null) {
@@ -350,6 +360,50 @@ public final class FeudData extends SavedData {
         t.putLong("alarmNight", p.alarmNight);
         if (!p.lastWhy.isEmpty()) t.putString("lastWhy", p.lastWhy);
         return t;
+    }
+
+    /** A pack's worksites (WORKSITES.md); what workers carry is already back at the face (see "face"). */
+    private static ListTag saveWorksites(Pack p) {
+        ListTag l = new ListTag();
+        for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
+            CompoundTag c = new CompoundTag();
+            c.putLong("id", w.id);
+            c.putString("kind", w.kind.key());
+            c.putLong("cell", w.cell);
+            c.putDouble("built", w.built);
+            c.putDouble("condition", w.condition);
+            c.putInt("herd", w.herd);
+            if (w.pos != io.github.pirut.bloodfeud.feud.Worksite.NOWHERE) {
+                c.putLong("pos", w.pos);
+                c.putInt("facing", w.facing);
+            }
+            if (!w.variant.isEmpty()) c.putString("variant", w.variant);
+            CompoundTag stock = new CompoundTag();
+            for (Resource r : Resource.values()) if (w.stock[r.ordinal()] > 0) stock.putDouble(r.key(), w.stock[r.ordinal()]);
+            if (!stock.isEmpty()) c.put("stock", stock);
+            l.add(c);
+        }
+        return l;
+    }
+
+    static void loadWorksites(ListTag list, Pack p) {
+        for (Tag raw : list) {
+            CompoundTag c = (CompoundTag) raw;
+            io.github.pirut.bloodfeud.feud.Worksite.Kind k = io.github.pirut.bloodfeud.feud.Worksite.Kind.byKey(c.getString("kind"));
+            if (k == null) continue;
+            io.github.pirut.bloodfeud.feud.Worksite w = new io.github.pirut.bloodfeud.feud.Worksite(c.getLong("id"), k, c.getLong("cell"));
+            w.built = Math.max(0, Math.min(1, finite(c.getDouble("built"))));
+            w.condition = c.contains("condition") ? Math.max(0, Math.min(1, finite(c.getDouble("condition")))) : 1;
+            w.herd = Math.max(0, Math.min(io.github.pirut.bloodfeud.feud.Worksite.HERD, c.getInt("herd")));
+            if (c.contains("pos")) {
+                w.pos = c.getLong("pos");
+                w.facing = c.getInt("facing") & 3;
+            }
+            w.variant = c.getString("variant");
+            CompoundTag st = c.getCompound("stock");
+            for (Resource r : Resource.values()) if (st.contains(r.key())) w.stock[r.ordinal()] = Math.max(0, finite(st.getDouble(r.key())));
+            p.worksites.add(w);
+        }
     }
 
     private static ListTag saveTies(Map<UUID, Tie> ties) {
@@ -399,6 +453,14 @@ public final class FeudData extends SavedData {
             }
         }
         for (long k : t.getLongArray("cells")) p.cells.add(k);
+        loadWorksites(t.getList("worksites", Tag.TAG_COMPOUND), p);
+        CompoundTag nr = t.getCompound("noRoom");
+        for (io.github.pirut.bloodfeud.feud.Worksite.Kind k : io.github.pirut.bloodfeud.feud.Worksite.Kind.values()) {
+            long[] cells = nr.getLongArray(k.key());
+            if (cells.length == 0) continue;
+            java.util.Set<Long> s = p.noRoom.computeIfAbsent(k.ordinal(), kk -> new java.util.HashSet<>());
+            for (long cell : cells) s.add(cell);
+        }
         loadTies(t.getList("ties", Tag.TAG_COMPOUND), p.ties);
         loadTies(t.getList("playerTies", Tag.TAG_COMPOUND), p.playerTies);
         if (t.contains("plan", Tag.TAG_COMPOUND)) {
@@ -583,6 +645,11 @@ public final class FeudData extends SavedData {
                 BloodFeud.LOG.warn("Skipped an abandoned site that couldn't be read: {}", e.toString());
             }
         }
+        long next = Math.max(1, tag.getLong("nextWorksite"));
+        for (io.github.pirut.bloodfeud.feud.Pack p : f.packs.values()) {
+            for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) next = Math.max(next, w.id + 1);
+        }
+        f.nextWorksite = next;
         return d;
     }
 

@@ -19,7 +19,14 @@ class CalibrationTest {
         int count = 0;
         for (long s = 1; s <= 4; s++) {
             StrategyLab lab = StrategyLab.of(48, s, s + 1, true, 900, true);
-            if (land) lab.feud().ground = new NoiseGround(s, false);
+            if (land) {
+                lab.feud().ground = new NoiseGround(s, false);
+                // land alone, as in D-45: worksites and wood are WorksCalibrationTest's (WORKSITES.md, AC-48)
+                lab.feud().tuning.siteStone = 1e9;
+                lab.feud().tuning.lumberFood = 1e9;
+                lab.feud().tuning.woodPerTier = 0;
+                lab.feud().tuning.woodWear = 0;
+            }
             Feud f = lab.feud();
             for (int n = 0; n < 100; n++) {
                 lab.night();

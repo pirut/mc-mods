@@ -109,6 +109,23 @@ public final class Tuning {
     /** Border cells the winner of a raid takes from the loser, when their grounds touch. */
     public double terrRaidCells = 3;
 
+    // ---------------------------------------------------------------- wood and worksites (WORKSITES.md)
+
+    /** Wood the ground gives by itself (deadfall), a night, times its wood yield. */
+    public double woodIncome = 1.0;
+    /** How much wood a pack wants in store. */
+    public double wantWood = 8;
+    /** Wood a settlement level costs (times the level), and wears out a night (times the level). */
+    public double woodPerTier = 2, woodWear = 0.08;
+    /** What a worksite costs to start: wood and stone (a lumber camp: no wood, more food instead). */
+    public double siteWood = 3, siteStone = 1, lumberFood = 2;
+    /** How far a worksite gets built a night off screen. */
+    public double buildPerNight = 0.5;
+    /** What a built worksite on typical ground gives a night, whole: farm, pen and fishery food, fishery water, lumber wood. */
+    public double farmYield = 0.8, penYield = 0.7, fishYield = 0.6, fishWater = 0.3, lumberYield = 2.0;
+    /** How much of a worksite's state is mended a night, and the wood a whole one costs to mend. */
+    public double repairPerNight = 0.25, repairWood = 2;
+
     public static Tuning defaults() {
         return new Tuning();
     }
@@ -120,6 +137,7 @@ public final class Tuning {
             case STONE -> wantStone;
             case ORE -> wantOre;
             case RARE_ORE -> wantRare;
+            case WOOD -> wantWood;
         };
     }
 

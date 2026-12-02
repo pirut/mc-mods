@@ -664,6 +664,7 @@ public final class Feud {
         p.homeX = x;
         p.homeZ = z;
         p.cells.clear(); // a new home: its ground grows again from there
+        p.worksites.clear(); // and what it built on the old ground is left to the world
         settleTries.remove(p.id);
         for (Brute b : members(p)) {
             b.x = p.campX();
@@ -1253,13 +1254,26 @@ public final class Feud {
     /** Less than this at the face is not worth a trip. */
     public static final double DIG_MIN = 0.05;
 
-    /** Whatever nobody carried home from the face is brought home off screen. */
-    private void settleFace(Pack p) {
-        for (int r : DUG) {
+    /**
+     * Whatever nobody carried home from the face, or from its worksites, is brought home off screen. Returns the food
+     * its worksites gave since the last night (carried home or not), which is part of what its land feeds it.
+     */
+    private double settleFace(Pack p) {
+        double food = p.worksFood;
+        p.worksFood = 0;
+        for (int r = 0; r < Resource.COUNT; r++) {
             double v = p.face[r];
             p.face[r] = 0;
             credit(p, r, v);
         }
+        for (Worksite w : p.worksites) {
+            for (int r = 0; r < Resource.COUNT; r++) {
+                double v = w.stock[r];
+                w.stock[r] = 0;
+                credit(p, r, v);
+            }
+        }
+        return food;
     }
 
     /** What a pack's miners should dig: what it lacks most, among what lies at its face. Null for nothing. */
@@ -1338,7 +1352,19 @@ public final class Feud {
         return load;
     }
 
-    /** A miner left without dying: its load goes back to the face. */
+    /** A worker (WORKSITES.md) takes up to {@code amount} of {@code r} from its worksite's stock into its load. */
+    public double take(Pack p, Worksite w, UUID worker, Resource r, double amount) {
+        int i = r.ordinal();
+        double[] load = p.loads.computeIfAbsent(worker, k -> new double[Resource.COUNT]);
+        double room = LOAD;
+        for (double v : load) room -= v;
+        double got = Math.max(0, Math.min(Math.min(amount, room), w.stock[i]));
+        w.stock[i] -= got;
+        load[i] += got;
+        return got;
+    }
+
+    /** A miner (or worker) left without dying: its load goes back to the face, and home with it the next night. */
     public void loadBack(Pack p, UUID miner) {
         double[] load = p.loads.remove(miner);
         if (load == null) return;
@@ -1349,6 +1375,7 @@ public final class Feud {
     public static double held(Pack p, Resource r) {
         int i = r.ordinal();
         double v = p.stores[i] + p.face[i];
+        for (Worksite w : p.worksites) v += w.stock[i];
         for (double[] load : p.loads.values()) v += load[i];
         return v;
     }
@@ -1384,7 +1411,7 @@ public final class Feud {
         int food = Resource.FOOD.ordinal(), water = Resource.WATER.ordinal(), stone = Resource.STONE.ordinal();
         int ore = Resource.ORE.ordinal(), rare = Resource.RARE_ORE.ordinal();
         int living = members(p).size();
-        settleFace(p);
+        double worksFood = settleFace(p);
         double[] y = yields(p);
         // with territory, the fight for land takes the place of crowding (TERRITORY.md)
         double crowd = territorial() ? 1 : 1 + crowding.getOrDefault(p.id, 0) * t.crowd;
@@ -1394,6 +1421,8 @@ public final class Feud {
         income[stone] = t.stoneIncome * y[stone] / crowd;
         income[ore] = t.oreIncome * y[ore] / crowd;
         income[rare] = t.rareIncome * y[rare] / crowd;
+        int wood = Resource.WOOD.ordinal();
+        income[wood] = t.woodIncome * y[wood] / crowd;
         // water first: short of it, the land gives half its food
         credit(p, water, income[water]);
         double thirst = t.waterPerGrunt * p.grunts + t.waterPerBrute * living;
@@ -1402,7 +1431,7 @@ public final class Feud {
         Pack king = p.liege == null ? null : top(p);
         if (king != null && king != p && packs.containsKey(king.id)) {
             double paid = 0;
-            for (int r : new int[]{food, stone, ore, rare}) {
+            for (int r : new int[]{food, stone, ore, rare, wood}) {
                 double tax = income[r] * t.tributeShare;
                 income[r] -= tax;
                 credit(king, r, tax);
@@ -1411,14 +1440,17 @@ public final class Feud {
             if (paid > 0) tie(p, king.id).apply(Tie.Event.TRIBUTE_PAID);
         }
         credit(p, food, income[food]);
+        credit(p, wood, income[wood]);
         for (int r : DUG) if (income[r] > 0) p.face[r] += income[r]; // dug out, to be brought home
-        if (campsEnabled) { // a settlement wears out stone and ore
+        if (campsEnabled) { // a settlement wears out stone, ore and wood
             int level = p.tier == null ? 1 : Math.max(1, p.tier.level);
             debit(p, stone, t.stoneWear * level);
             debit(p, ore, t.oreWear * level);
+            if (working()) debit(p, wood, t.woodWear * level);
         }
+        worksNight(p);
         double upkeep = t.upkeepPerGrunt * p.grunts + t.upkeepPerBrute * living;
-        p.netFood = income[food] - upkeep;
+        p.netFood = income[food] + worksFood - upkeep;
         double fed = debit(p, food, upkeep);
         if (fed + 1e-9 < upkeep) { // hunger: grunts drift away
             int lost = Math.min(p.grunts, 1 + (int) Math.floor((upkeep - fed) / 2));
@@ -1460,9 +1492,12 @@ public final class Feud {
             SettlementTier next = SettlementTier.byLevel(at.level + 1);
             if (p.netFood + 1e-9 < tuning.netFoodPerTier * (next.level - 1)) break; // no surplus to feed the work
             double needStone = tuning.stonePerTier * next.level, needOre = tuning.orePerTier * next.level;
-            if (p.stores[stone] + 1e-9 < needStone || p.stores[ore] + 1e-9 < needOre) break;
+            double needWood = working() ? tuning.woodPerTier * next.level : 0; // wood counts where worksites are
+            int wood = Resource.WOOD.ordinal();
+            if (p.stores[stone] + 1e-9 < needStone || p.stores[ore] + 1e-9 < needOre || p.stores[wood] + 1e-9 < needWood) break;
             debit(p, stone, needStone);
             debit(p, ore, needOre);
+            debit(p, wood, needWood);
             at = next;
         }
         return at;
@@ -1609,9 +1644,253 @@ public final class Feud {
         return changed;
     }
 
+    // ---------------------------------------------------------------- worksites (WORKSITES.md)
+
+    /** The next worksite id: never reused, saved. */
+    public long nextWorksite = 1;
+    /** How many worksites a pack may have, by settlement level (none without a settlement). */
+    static final int[] WORKSITES_BY_LEVEL = {0, 1, 2, 4, 6};
+    /** A chunk must suit a kind at least this well to be worth a worksite. */
+    public static final double SUITS_MIN = 0.5;
+    /** Robbery and wrecks a pack has already taken to heart tonight, by player, worksite and kind of deed. */
+    private final Set<String> grievedTonight = new HashSet<>();
+    private long grievedNight = Long.MIN_VALUE;
+
+    /** Whether packs build worksites: they hold ground as cells. */
+    public boolean working() {
+        return territorial();
+    }
+
+    public static int maxWorksites(Pack p) {
+        int level = p.tier == null ? 0 : Math.max(0, Math.min(WORKSITES_BY_LEVEL.length - 1, p.tier.level));
+        return WORKSITES_BY_LEVEL[level];
+    }
+
+    /** The worksite with this id, with the pack that holds it, or null. */
+    public Object[] worksite(long id) {
+        for (Pack p : packs.values()) for (Worksite w : p.worksites) if (w.id == id) return new Object[]{p, w};
+        return null;
+    }
+
+    /** What a kind of worksite costs to start: wood, stone, food. */
+    double[] siteCost(Worksite.Kind k) {
+        double[] c = new double[Resource.COUNT];
+        c[Resource.STONE.ordinal()] = tuning.siteStone;
+        if (k == Worksite.Kind.LUMBER) c[Resource.FOOD.ordinal()] = tuning.lumberFood;
+        else c[Resource.WOOD.ordinal()] = tuning.siteWood;
+        return c;
+    }
+
+    private boolean affords(Pack p, double[] cost) {
+        for (int r = 0; r < Resource.COUNT; r++) if (p.stores[r] + 1e-9 < cost[r]) return false;
+        return true;
+    }
+
+    /** How much a pack lacks what a kind of worksite gives: 0.2 even when it lacks nothing, up to 1.2. */
+    double need(Pack p, Worksite.Kind k) {
+        double n = lack(p, k.gives.ordinal());
+        if (k == Worksite.Kind.FISHERY) n = Math.min(1, n + 0.3 * lack(p, Resource.WATER.ordinal()));
+        return 0.2 + n;
+    }
+
+    private double lack(Pack p, int r) {
+        double want = tuning.want(r);
+        return want > 0 ? Math.max(0, Math.min(1, (want - p.stores[r]) / want)) : 0;
+    }
+
+    /** How well a chunk suits a kind of worksite, as far as its land is known (0 if not). */
+    public double suits(Pack p, long cell, Worksite.Kind k) {
+        io.github.pirut.bloodfeud.feud.territory.Territory.CellInfo info = territory.info(ground, p.dimension, cell);
+        return info == null ? 0 : info.suits(k.ordinal());
+    }
+
+    /** A pack's worksites' night: what they give into their stock, a pen's herd, repairs, building, a new one. */
+    private void worksNight(Pack p) {
+        if (!working()) return;
+        Tuning t = tuning;
+        int food = Resource.FOOD.ordinal(), water = Resource.WATER.ordinal(), wood = Resource.WOOD.ordinal();
+        for (Worksite w : p.worksites) {
+            if (!w.whole()) {
+                w.built = Math.min(1, w.built + t.buildPerNight);
+                if (w.whole() && w.kind == Worksite.Kind.PEN) w.herd = Math.max(w.herd, Worksite.HERD_START);
+                continue;
+            }
+            double s = suits(p, w.cell, w.kind), c = w.condition < 0.5 ? 0 : w.condition;
+            switch (w.kind) {
+                case FARM -> give(p, w, food, t.farmYield * s * c);
+                case PEN -> {
+                    give(p, w, food, t.penYield * s * c * w.herd / Worksite.HERD);
+                    if (w.herd < Worksite.HERD) w.herd++;
+                }
+                case FISHERY -> {
+                    give(p, w, food, t.fishYield * s * c);
+                    w.stock[water] += t.fishWater * s * c;
+                }
+                case LUMBER -> w.stock[wood] += t.lumberYield * s * c;
+            }
+            if (w.condition < 1) { // mended as far as the wood goes
+                double amount = Math.min(t.repairPerNight, 1 - w.condition), cost = t.repairWood * amount;
+                double paid = debit(p, wood, cost);
+                w.condition = Math.min(1, w.condition + (cost > 0 ? amount * paid / cost : amount));
+            }
+        }
+        chooseWork(p);
+    }
+
+    private static void give(Pack p, Worksite w, int r, double amount) {
+        w.stock[r] += amount;
+        if (r == Resource.FOOD.ordinal()) p.worksFood += amount;
+    }
+
+    /**
+     * Starts a worksite if the pack may have another, has none under way and can pay: the kind it needs most times how
+     * well its best free chunk suits it, on that chunk (nearest home among the best). Deterministic.
+     */
+    private void chooseWork(Pack p) {
+        if (p.tier == null || p.tier.level < 1 || p.settling || p.cells.size() < 2) return;
+        if (p.worksites.size() >= maxWorksites(p)) return;
+        for (Worksite w : p.worksites) if (!w.whole()) return;
+        Set<Long> used = new HashSet<>();
+        for (Worksite w : p.worksites) used.add(w.cell);
+        int hx = homeCell(p.campX()), hz = homeCell(p.campZ());
+        long home = io.github.pirut.bloodfeud.feud.territory.Territory.key(hx, hz);
+        Worksite.Kind bestKind = null;
+        long bestCell = 0;
+        double best = 0, bestD = 0;
+        for (Worksite.Kind k : Worksite.Kind.values()) {
+            double[] cost = siteCost(k);
+            if (!affords(p, cost)) continue;
+            int have = 0;
+            for (Worksite w : p.worksites) if (w.kind == k) have++;
+            double need = need(p, k) * Math.pow(0.6, have);
+            Set<Long> none = p.noRoom.getOrDefault(k.ordinal(), Set.of());
+            for (long cell : p.cells) {
+                if (cell == home || used.contains(cell) || none.contains(cell)) continue;
+                double s = suits(p, cell, k);
+                if (s < SUITS_MIN) continue;
+                double score = need * s;
+                double d = Math.hypot(io.github.pirut.bloodfeud.feud.territory.Territory.cx(cell) - hx,
+                        io.github.pirut.bloodfeud.feud.territory.Territory.cz(cell) - hz);
+                if (score > best + 1e-12 || (Math.abs(score - best) <= 1e-12 && bestKind != null
+                        && (k.ordinal() < bestKind.ordinal() || (k == bestKind && (d < bestD - 1e-12
+                        || (Math.abs(d - bestD) <= 1e-12 && cell < bestCell)))))) {
+                    best = score;
+                    bestKind = k;
+                    bestCell = cell;
+                    bestD = d;
+                }
+            }
+        }
+        if (bestKind == null) return;
+        double[] cost = siteCost(bestKind);
+        for (int r = 0; r < Resource.COUNT; r++) debit(p, r, cost[r]);
+        p.worksites.add(new Worksite(nextWorksite++, bestKind, bestCell));
+        dirty();
+        p.remember(clock, Msg.of("news.site.start", nc(p), new Msg.Term("site." + bestKind.key())));
+    }
+
+    /** Why a pack builds (or would build) a kind of worksite, for its mind. */
+    public String workWhy(Pack p, Worksite.Kind k, Lang lang) {
+        Resource r = k.gives;
+        double want = tuning.want(r.ordinal());
+        return p.stores[r.ordinal()] < want ? lang.t("dig.short", lang.resource(r), lang.num(p.stores[r.ordinal()]), lang.num(want))
+                : lang.t("site.why.land", lang.resource(r));
+    }
+
+    /** The game found no room for a worksite on its chunk: it is dropped, paid back, and that chunk is not tried again. */
+    public void noRoom(Pack p, Worksite w) {
+        if (!p.worksites.remove(w)) return;
+        p.noRoom.computeIfAbsent(w.kind.ordinal(), k -> new HashSet<>()).add(w.cell);
+        double[] cost = siteCost(w.kind);
+        for (int r = 0; r < Resource.COUNT; r++) {
+            credit(p, r, cost[r] + w.stock[r]);
+        }
+        dirty();
+    }
+
+    /** The game put a worksite somewhere: where, which way, and what it grows or keeps. */
+    public void sited(Worksite w, long pos, int facing, String variant) {
+        w.pos = pos;
+        w.facing = facing;
+        w.variant = variant == null ? "" : variant;
+        dirty();
+    }
+
+    /** A crew in sight put down blocks: the worksite is built that far (never back). */
+    public void building(Worksite w, double built) {
+        w.built = Math.max(w.built, Math.min(1, built));
+        if (w.whole() && w.kind == Worksite.Kind.PEN) w.herd = Math.max(w.herd, Worksite.HERD_START);
+    }
+
+    /**
+     * A player took {@code amount} of {@code r} from a worksite (crops, a barrel): it comes out of the stock, as far as
+     * the stock has it, and the pack takes it to heart (once a night for a player and a worksite). Returns what it lost.
+     */
+    public double robbed(Pack p, Worksite w, UUID player, String playerName, Resource r, double amount, long now) {
+        clock = now;
+        int i = r.ordinal();
+        double took = Math.max(0, Math.min(amount, w.stock[i]));
+        w.stock[i] -= took;
+        p.outflow[i] += took;
+        grieve(p, w, player, playerName, "robbed", Tie.Event.ROBBED, now);
+        return took;
+    }
+
+    /** A player killed or took one of a pen's animals. */
+    public void herdLost(Pack p, Worksite w, UUID player, String playerName, long now) {
+        clock = now;
+        w.herd = Math.max(0, w.herd - 1);
+        if (player != null) grieve(p, w, player, playerName, "robbed", Tie.Event.ROBBED, now);
+    }
+
+    /** What is left of a worksite after a player (or null: nobody knows who) broke some of it, 0 to 1. */
+    public void wrecked(Pack p, Worksite w, UUID player, String playerName, double left, long now) {
+        clock = now;
+        w.condition = Math.max(0, Math.min(w.condition, left));
+        dirty();
+        if (player != null) grieve(p, w, player, playerName, "wrecked", Tie.Event.WRECKED_WORKS, now);
+    }
+
+    /** The game put back missing blocks: what is standing now. */
+    public void mended(Worksite w, double standing) {
+        w.condition = Math.max(w.condition, Math.min(1, standing));
+    }
+
+    private void grieve(Pack p, Worksite w, UUID player, String playerName, String deed, Tie.Event event, long now) {
+        if (player == null) return;
+        long night = Math.floorDiv(now, DAY);
+        if (night != grievedNight) {
+            grievedNight = night;
+            grievedTonight.clear();
+        }
+        if (!grievedTonight.add(player + "/" + w.id + "/" + deed)) return;
+        felt(p, player, event);
+        p.met.add(player);
+        tellAt(p, News.Kind.RAID, Msg.of("news.site." + deed, playerName == null ? "?" : playerName, nc(p),
+                new Msg.Term("site." + w.kind.key())));
+    }
+
+    /** A worksite goes with its chunk: to the pack that took it, or to nobody (left to the world). */
+    private void worksiteGoes(io.github.pirut.bloodfeud.feud.territory.Territory.Change c) {
+        if (c.loser() == null) return;
+        Pack from = pack(c.loser());
+        if (from == null) return;
+        for (java.util.Iterator<Worksite> it = from.worksites.iterator(); it.hasNext(); ) {
+            Worksite w = it.next();
+            if (w.cell != c.cell()) continue;
+            it.remove();
+            Pack to = c.winner() == null ? null : pack(c.winner());
+            if (to != null && to.dimension.equals(from.dimension)) {
+                to.worksites.add(w);
+                to.remember(clock, Msg.of("news.site.taken", nc(to), new Msg.Term("site." + w.kind.key()), nc(from)));
+            }
+        }
+    }
+
     /** A pack that lost ground to another bears it a grudge and remembers it (once a night per pair). */
-    private void groundTaken(List<io.github.pirut.bloodfeud.feud.territory.Territory.Change> changes) {
+    void groundTaken(List<io.github.pirut.bloodfeud.feud.territory.Territory.Change> changes) {
         Set<String> told = new HashSet<>();
+        for (io.github.pirut.bloodfeud.feud.territory.Territory.Change c : changes) worksiteGoes(c);
         for (io.github.pirut.bloodfeud.feud.territory.Territory.Change c : changes) {
             if (c.loser() == null || c.winner() == null) continue;
             Pack loser = pack(c.loser()), winner = pack(c.winner());

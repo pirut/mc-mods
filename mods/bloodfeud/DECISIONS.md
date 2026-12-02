@@ -774,6 +774,27 @@ lenhadores só por animação (o utilizador escolheu mexer na natureza); obras c
 e sem ganho visível: a escolha da terra já é a parte interessante). Para depois: ofícios (o que se faz com madeira,
 couro, lã), incursões vistas ao vivo (A18).
 
+### D-47 O motor das obras, feito e afinado (W1)
+
+(a) O D-46 fixou o desenho; esta entrada diz o que a fase W1 (motor) mostrou. (b) e (c):
+- **A madeira só conta onde há obras.** Primeiro, a madeira pesava também sem território: sem obras, o único sítio
+  onde se arranja é o chão, e o nível médio das povoações caiu de 1,37 para 1,19. Como o D-46 diz que sem território não
+  há obras (INV-3), também não há gasto de madeira: com `territory=false` a economia é a de antes.
+- **A comida das obras conta no excedente.** A comida das obras vai para o `stock` e só chega à casa na noite seguinte,
+  por isso não entrava no excedente que subir de nível exige; os clãs alimentavam mais capangas mas não subiam (nível
+  1,22 contra 1,58). Agora a comida que as obras deram conta no excedente da noite seguinte.
+- **Afinação** (laboratório, 4 mundos × 48 clãs × 100 noites, com terra): sem obras, 35 clãs, 5,8 capangas, nível 1,58,
+  993 incursões, 413 pactos, 24 trocas; com obras (quinta 0,8, pasto 0,7, pescaria 0,6 de comida e 0,3 de água,
+  serração 2,0 de madeira, por noite e por aptidão), **41 clãs, 7,2 capangas, nível 1,56, 959 incursões, 407 pactos, 74
+  trocas**, 1,63 obras por clã (quintas 0,51, pastos 0,20, pescarias 0,51, serrações 0,41). Com rendimentos o dobro
+  destes, os capangas subiam 40 % e os clãs 40 %. As obras tornam os clãs mais fortes, como o utilizador pediu, sem
+  mudar a guerra e a diplomacia; as trocas triplicam porque a madeira passa a ser trocada entre quem tem floresta e quem
+  não tem (AC-41).
+- **Custos.** Uma obra custa 3 de madeira e 1 de pedra; a serração não custa madeira (2 de comida e 1 de pedra), senão um
+  clã sem madeira nunca a teria. Uma de cada vez; o máximo por nível é 1, 2, 4 e 6.
+(d) Rejeitado: obras sem custo (o clã enchia o máximo logo nas primeiras noites); escolher sempre o mesmo tipo pelo que
+falta (sem o fator 0,6 por cada obra do mesmo tipo, os pastos quase não apareciam, 0,02 por clã).
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
