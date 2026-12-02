@@ -20,6 +20,7 @@
   "depends": {
     "fabricloader": ">=${loader_version}",
     "fabric-api": "*",
+    "pirutlib": "${pirutlib_fabric_range}",
     "minecraft": "${minecraft_version}",
     "computercraft": ">=${cc_version_min}",
     "java": ">=21"

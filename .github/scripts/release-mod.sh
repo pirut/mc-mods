@@ -28,6 +28,20 @@ project=$(prop modrinth_project_id "$dir/gradle.properties")
 cf_project=$(prop curseforge_project_id "$dir/gradle.properties")
 required=$(prop modrinth_required "$dir/gradle.properties")
 cf_required=$(prop curseforge_required "$dir/gradle.properties")
+# Pirut Lib and Chunks3 are never nested in other mods' jars, so a mod that needs them (uses_pirut_lib=true,
+# uses_chunks3=true) lists them as required dependencies on both stores, and launchers install them with it. Their
+# store ids come from the library's own gradle.properties (modrinth_project_id, curseforge_slug). If a library isn't
+# on a store yet, that store's upload fails instead of publishing a version that can't start.
+mr_missing=""
+cf_missing=""
+for lib in pirutlib chunks3; do
+  flag=uses_$lib; [ "$lib" = pirutlib ] && flag=uses_pirut_lib
+  [ "$mod" != "$lib" ] && [ "$(prop "$flag" "$dir/gradle.properties")" = true ] || continue
+  lib_mr=$(prop modrinth_project_id "mods/$lib/gradle.properties")
+  lib_cf=$(prop curseforge_slug "mods/$lib/gradle.properties")
+  if [ -n "$lib_mr" ]; then required="${required:+$required,}$lib_mr"; else mr_missing="$mr_missing $lib"; fi
+  if [ -n "$lib_cf" ]; then cf_required="${cf_required:+$cf_required,}$lib_cf"; else cf_missing="$cf_missing $lib"; fi
+done
 tag="$mod-v$version"
 repo="${GITHUB_REPOSITORY:-pirut/mc-mods}"
 release_url="https://github.com/$repo/releases/tag/$tag"
@@ -117,9 +131,14 @@ if [ -z "${MODRINTH_TOKEN:-}" ]; then
   modrinth_status="Skipped (no token)"
   return 0
 fi
+if [ -n "$mr_missing" ]; then
+  echo "::error::$mod needs$mr_missing, which has no modrinth_project_id yet, so $tag was not uploaded to Modrinth (it would install without its dependency)."
+  modrinth_status="Failed (dependency not on Modrinth:$mr_missing)"
+  return 1
+fi
 api=https://api.modrinth.com/v2
 # modrinth_required: comma-separated Modrinth project ids the mod needs on every loader.
-deps_common=$(jq -nc --arg r "$required" '$r | split(",") | map(select(length > 0) | {project_id: ., dependency_type: "required"})')
+deps_common=$(jq -nc --arg r "$required" '$r | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(length > 0)) | unique | map({project_id: ., dependency_type: "required"})')
 local mr_uploaded=0 mr_skipped=0
 
 upload() { # version-number title jar-file loaders-json dependencies-json
@@ -178,6 +197,11 @@ if [ -z "${CURSEFORGE_TOKEN:-}" ]; then
   curseforge_status="Skipped (no token)"
   return 0
 fi
+if [ -n "$cf_missing" ]; then
+  echo "::error::$mod needs$cf_missing, which has no curseforge_slug yet, so $tag was not uploaded to CurseForge (it would install without its dependency)."
+  curseforge_status="Failed (dependency not on CurseForge:$cf_missing)"
+  return 1
+fi
 local cf=https://minecraft.curseforge.com/api
 get() { curl -sS --fail-with-body -A "$agent" -H "X-Api-Token: $CURSEFORGE_TOKEN" "$cf/$1"; }
 get game/version-types > "$RUNNER_TEMP/cf-types.json" || { cat "$RUNNER_TEMP/cf-types.json"; echo "::error::CurseForge refused the token."; curseforge_status="Failed (auth)"; return 1; }
@@ -194,7 +218,7 @@ mcv=$(id_of "$mc" "^minecraft-") ; neo=$(id_of NeoForge '^modloader$'); fab=$(id
 # Java and side tags only help players filter; left off if CurseForge renames them.
 extras=$(for t in "Java 21:^java$" "Client:^environment$" "Server:^environment$"; do id_of "${t%%:*}" "${t#*:}"; done | jq -sc '.')
 # curseforge_required: comma-separated CurseForge project slugs the mod needs on every loader.
-cf_deps_common=$(jq -nc --arg r "$cf_required" '$r | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(length > 0) | {slug: ., type: "requiredDependency"})')
+cf_deps_common=$(jq -nc --arg r "$cf_required" '$r | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(length > 0)) | unique | map({slug: ., type: "requiredDependency"})')
 cf_upload() { # display-name jar game-version-ids-json relations-json
   jq -n --arg name "$1" --arg changelog "$changelog" --arg type "$type" \
     --argjson versions "$3" --argjson extras "$extras" --argjson relations "$4" \

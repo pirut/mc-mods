@@ -1,14 +1,18 @@
 # Pirut Lib
 
 The shared library behind Pirut's mods. It does the things every mod would otherwise build again: hooking into
-NeoForge and Fabric the same way, title cards, world save data and finding places for mobs to stand. Mods nest it in
-their own jars, so players never install it by hand.
+NeoForge and Fabric the same way, title cards, world save data and finding places for mobs to stand. It is a mod of its
+own: the mods that use it list it as a required dependency on Modrinth and CurseForge, so launchers install it with
+them. No mod nests it in its jars.
 
 ## Using it from a mod in this repo
 
-Add `uses_pirut_lib=true` to the mod's `gradle.properties`. The build compiles against it, nests it in both loaders'
-jars, and loads it in dev runs. Add it as a required dependency in `neoforge.mods.toml` (`modId = "pirutlib"`) and
-`fabric.mod.json` (`"pirutlib": ">=0.1.0-alpha.1"`).
+Add `uses_pirut_lib=true` and `pirutlib_min=<oldest Pirut Lib version the mod works with>` to the mod's
+`gradle.properties`. The build compiles against it (and common-lib) and loads it in dev runs, but does not nest it.
+Add it as a required dependency in `neoforge.mods.toml` (`modId = "pirutlib"`,
+`versionRange = "${pirutlib_version_range}"`) and `fabric.mod.json` (`"pirutlib": "${pirutlib_fabric_range}"`). The
+release script lists it on Modrinth and CurseForge for you, from this mod's `modrinth_project_id` and
+`curseforge_slug`.
 
 ## What's in it
 
@@ -26,5 +30,6 @@ The plain-Java helpers that need no game classes (such as `PropertiesFile` for c
 
 ## Rules for changing it
 
-The newest copy any installed mod carries is the one that loads, so changes must stay backward compatible: add
-methods and classes, don't rename or remove them, and bump `mod_version` with every change.
+Players get the newest Pirut Lib, whichever mods they run, so changes must stay backward compatible: add methods and
+classes, don't rename or remove them. When a mod starts using something new, raise its `pirutlib_min` to the first
+Pirut Lib version that has it.

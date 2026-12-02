@@ -21,16 +21,25 @@ dependencies {
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
 }
 
+// common-lib is nested only in Pirut Lib's jar; mods that build on Pirut Lib get it from there.
 if (usesCommonLib) {
     dependencies { include project(':common-lib') }
 }
 
-// Pirut Lib (mods/pirutlib), when the mod asks for it with uses_pirut_lib=true: compiled against, nested in the
-// jar, and loaded as a mod in dev runs.
-if (findProperty('uses_pirut_lib')?.toString() == 'true' && project.path != ':pirutlib:fabric') {
+// Pirut Lib (mods/pirutlib), when the mod asks for it with uses_pirut_lib=true: compiled against and loaded as a mod
+// in dev runs, but not nested. Players get it as a required dependency.
+if (usesPirutLib) {
     evaluationDependsOn(':pirutlib:fabric')
     dependencies {
         implementation project(path: ':pirutlib:fabric', configuration: 'namedElements')
-        include project(':pirutlib:fabric')
     }
 }
+
+def checkNestedMods = tasks.register('checkNoNestedMods') {
+    group = 'verification'
+    description = 'Fails when the jar nests another mod instead of depending on it.'
+    def jarFile = tasks.named('remapJar').flatMap { it.archiveFile }
+    inputs.file(jarFile)
+    doLast { checkNoNestedMods(jarFile.get().asFile) }
+}
+tasks.named('check') { dependsOn checkNestedMods }
