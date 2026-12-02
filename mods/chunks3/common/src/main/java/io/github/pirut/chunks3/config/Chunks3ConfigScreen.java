@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.options.OptionsSubScreen;
@@ -32,6 +33,8 @@ public final class Chunks3ConfigScreen extends OptionsSubScreen {
         List<OptionInstance<?>> toggles = new ArrayList<>();
         for (EngineToggles.Toggle toggle : EngineToggles.ALL) toggles.add(toggle(toggle));
         list.addSmall(toggles.toArray(OptionInstance<?>[]::new));
+        list.addSmall(Button.builder(Component.translatable("chunks3.credits.button"),
+                button -> minecraft.setScreen(new Chunks3CreditsScreen(this))).width(310).build(), null);
     }
 
     /** The far distance, in kilometres and miles, from 4 (about 37 km) to {@link Far#MAX_DETAIL}; past {@link Far#NORMAL_DETAIL} marked extreme. */

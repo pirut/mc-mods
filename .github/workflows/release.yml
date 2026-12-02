@@ -176,6 +176,15 @@ jobs:
 
           echo "commit_msg=$commit_msg" >> "$GITHUB_OUTPUT"
 
+      # Chunks3's Credits page lists everyone who opened a Chunks3 issue or had a Chunks3 pull request merged.
+      # Refresh it from GitHub so the release carries the current lists; if GitHub can't be read, the script keeps
+      # the checked-in lists and the build goes on.
+      - name: Refresh Chunks3 credits
+        if: contains(format(' {0} ', steps.pick.outputs.mods), ' chunks3 ')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 mods/chunks3/tools/update_credits.py
+
       - name: Build
         id: build
         if: steps.pick.outputs.mods != ''
