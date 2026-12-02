@@ -1014,6 +1014,19 @@ def scenario_territory(args):
         time.sleep(30)
         land = cmd("bloodfeud bridge land", quiet=True)
         rows = [kv(l) for l in land.splitlines() if l.startswith("pack ")]
+        cmd("gamerule doDaylightCycle false", quiet=True)  # no night from here on: nothing should move but markers
+        # markers: load the ground round the three biggest packs (as a player there would), and let them go up
+        big = sorted(rows, key=lambda r: -int(r["cells"]))[:3]
+        for r in big:
+            hx, hz = (int(v) for v in r["home"].split(","))
+            out = cmd(f"forceload add {(hx - 7) * 16} {(hz - 7) * 16} {(hx + 7) * 16} {(hz + 7) * 16}", quiet=True)  # 15 x 15: the most one command takes is 256
+            log.append("forceload: " + out.strip())
+        time.sleep(40)
+        before = cmd("bloodfeud bridge land", quiet=True)
+        mk_before = kv(before.splitlines()[0])
+        cells_before = {l.split()[1]: (kv(l)["cells"], kv(l)["sum"])
+                        for l in before.splitlines() if l.startswith("pack ")}
+        log.append("markers before the restart: " + before.splitlines()[0])
         world = cmd(f"bloodfeud bridge land map {sx >> 4} {sz >> 4} 60", quiet=True)
         perf = cmd("bloodfeud bridge perf", quiet=True).splitlines()
         write(os.path.join(d, "land.txt"), land)
@@ -1022,6 +1035,25 @@ def scenario_territory(args):
         check_log()
     finally:
         stop()
+    # AC-38: a real stop and start; every pack's ground and every marker as they were
+    start(world="territory", seed=args.seed, fresh=False, strategy="on")
+    try:
+        time.sleep(20)
+        after = cmd("bloodfeud bridge land", quiet=True)
+        mk_after = kv(after.splitlines()[0])
+        cells_after = {l.split()[1]: (kv(l)["cells"], kv(l)["sum"]) for l in after.splitlines() if l.startswith("pack ")}
+        log.append("markers after the restart: " + after.splitlines()[0])
+        check_log()
+    finally:
+        stop()
+    same_ground = cells_before == cells_after
+    # every marker recorded before the stop is still recorded, and every loaded one stands (more may go up after it)
+    markers_kept = (int(mk_after.get("markers", 0)) >= int(mk_before.get("markers", 1)) and int(mk_after.get("loaded", 0)) > 0
+                    and int(mk_after.get("standing", 0)) == int(mk_after.get("loaded", -1)))
+    log.append(f"AC-38: {'PASS' if same_ground else 'FAIL'} (every pack's ground the same after a real restart: {same_ground})")
+    log.append(f"AC-39: {'PASS' if markers_kept and int(mk_before.get('markers', 0)) > 0 else 'FAIL'} "
+               f"({mk_before.get('markers')} markers up round the three biggest packs, {mk_after.get('standing')} of "
+               f"{mk_after.get('loaded')} loaded ones standing after the restart)")
     grown = [r for r in rows if int(r["cells"]) >= 20]
     irr = sorted(float(r["irregularity"]) for r in grown)
     p = {**kv(perf[0]), **kv(perf[2])} if len(perf) > 2 else {}
@@ -1032,6 +1064,8 @@ def scenario_territory(args):
     log.append(verdict)
     write(os.path.join(d, "verdict.txt"), "\n".join(log))
     print(world)
+    for line in log[-2:]:
+        say(line)
     say(verdict + "; saved in " + d)
 
 

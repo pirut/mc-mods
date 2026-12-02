@@ -181,6 +181,8 @@ public final class Bridge {
                             l.minerSamples.reset();
                             l.builderSamples.reset();
                             l.restSamples.reset();
+                            l.markerSamples.reset();
+                            l.markers.slowest = 0;
                             l.miners.resetStats();
                             l.terrain().stats.reset();
                             return reply(c, List.of("perf=reset"));
@@ -329,7 +331,8 @@ public final class Bridge {
         out.add(String.format(Locale.ROOT, "mod modTickP50Ms=%.3f modTickP95Ms=%.3f modTickP99Ms=%.3f", pct(m, 0.50), pct(m, 0.95), pct(m, 0.99)));
         // the mod's part split up (D-41): miners, builder, the rest; each a percentile of its own, so they don't add up
         StringBuilder parts = new StringBuilder("parts");
-        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"builder", l.builderSamples}, {"rest", l.restSamples}}) {
+        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"markers", l.markerSamples}, {"builder", l.builderSamples},
+                {"rest", l.restSamples}}) {
             double[] v = ((Samples) part[1]).millis();
             parts.append(String.format(Locale.ROOT, " %sP50Ms=%.3f %sP95Ms=%.3f %sP99Ms=%.3f %sMaxMs=%.3f",
                     part[0], v[0], part[0], v[1], part[0], v[2], part[0], v[3]));
@@ -396,11 +399,25 @@ public final class Bridge {
         Feud f = l.feud();
         List<String> out = new ArrayList<>();
         CellGround g = l.land;
-        out.add(String.format(Locale.ROOT, "land territorial=%s known=%d waiting=%d asked=%d read=%d readMs=%.1f",
-                f.territorial(), g.known(), g.waiting(), g.asked.get(), g.read.get(), g.readNanos.get() / 1e6));
+        int standing = 0, loaded = 0;
+        for (Map.Entry<String, Map<Long, Markers.Marker>> d : l.data().markers.entrySet()) {
+            net.minecraft.server.level.ServerLevel level = l.level(d.getKey());
+            if (level == null) continue;
+            for (Markers.Marker m : d.getValue().values()) {
+                net.minecraft.core.BlockPos at = net.minecraft.core.BlockPos.of(m.pos());
+                if (!level.hasChunk(at.getX() >> 4, at.getZ() >> 4)) continue;
+                loaded++;
+                if (level.getBlockState(at.above(2)).getBlock() instanceof net.minecraft.world.level.block.BannerBlock) standing++;
+            }
+        }
+        out.add(String.format(Locale.ROOT, "land territorial=%s known=%d waiting=%d asked=%d read=%d readMs=%.1f markers=%d up=%d down=%d loaded=%d standing=%d slowestMarkerMs=%.2f slowestMarker=%s",
+                f.territorial(), g.known(), g.waiting(), g.asked.get(), g.read.get(), g.readNanos.get() / 1e6,
+                l.markers.count(), l.markers.up, l.markers.down, loaded, standing, l.markers.slowest / 1e6, l.markers.slowestWhat));
         for (Pack p : f.packs.values()) {
-            out.add(String.format(Locale.ROOT, "pack %s cells=%d power=%.1f irregularity=%.2f home=%d,%d",
-                    p.id.toString().substring(0, 8), p.cells.size(), f.power(p),
+            long sum = 0;
+            for (long k : p.cells) sum = sum * 31 + k;
+            out.add(String.format(Locale.ROOT, "pack %s cells=%d sum=%d power=%.1f irregularity=%.2f home=%d,%d",
+                    p.id.toString().substring(0, 8), p.cells.size(), p.cells.stream().mapToLong(Long::longValue).sum(), f.power(p),
                     io.github.pirut.bloodfeud.feud.territory.Territory.irregularity(p.cells),
                     Feud.homeCell(p.campX()), Feud.homeCell(p.campZ())));
         }

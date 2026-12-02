@@ -46,6 +46,8 @@ public final class FeudData extends SavedData {
     public final Feud feud = new Feud(new Random());
     /** Items Brutes have taken from players, dropped when the Brute dies. */
     public final Map<UUID, List<ItemStack>> stolen = new HashMap<>();
+    /** Border markers standing in the world, by dimension and chunk (TERRITORY.md, T3). */
+    final Map<String, Map<Long, Markers.Marker>> markers = new HashMap<>();
     /** Players who have been handed a Feud Ledger, so they get one only once. */
     public final java.util.Set<UUID> ledgerGiven = new java.util.HashSet<>();
 
@@ -69,6 +71,7 @@ public final class FeudData extends SavedData {
         ListTag packs = new ListTag();
         for (Pack p : feud.packs.values()) packs.add(savePack(p));
         tag.put("packs", packs);
+        if (!markers.isEmpty()) tag.put("markers", Markers.save(markers));
         ListTag abandoned = new ListTag();
         for (Feud.AbandonedSite s : feud.abandonedSites) {
             CompoundTag st = new CompoundTag();
@@ -436,6 +439,7 @@ public final class FeudData extends SavedData {
         FeudData d = new FeudData();
         Feud f = d.feud;
         f.lastNight = tag.getLong("lastNight");
+        Markers.load(tag.getList("markers", Tag.TAG_COMPOUND), d.markers);
         for (Tag u : tag.getList("ledgerGiven", Tag.TAG_STRING)) d.ledgerGiven.add(UUID.fromString(u.getAsString()));
         for (Tag raw : tag.getList("brutes", Tag.TAG_COMPOUND)) {
             try {

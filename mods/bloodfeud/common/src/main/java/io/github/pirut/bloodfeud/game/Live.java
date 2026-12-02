@@ -161,6 +161,8 @@ public final class Live {
     private final BiomeTerrain terrain = new BiomeTerrain(this::level);
     /** The land cell by cell, for packs' ground (TERRITORY.md). */
     final CellGround land = new CellGround(this::level);
+    /** Border markers (TERRITORY.md, T3). */
+    final Markers markers = new Markers(this);
     /** The packs' miners (WORK.md). */
     final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
@@ -187,8 +189,9 @@ public final class Live {
     long[] modTickSamples;
     int modTickSampleCount;
     /** Test bridge only: the mod's part of each tick split up: its miners, its builder, and everything else. */
-    final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples();
-    private long minerNanos, builderNanos;
+    final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples(),
+            markerSamples = new Samples();
+    private long minerNanos, builderNanos, markerNanos;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -643,7 +646,8 @@ public final class Live {
                 modTickSamples[modTickSampleCount++] = lastLiveTickNanos;
                 minerSamples.add(minerNanos);
                 builderSamples.add(builderNanos);
-                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos);
+                markerSamples.add(markerNanos);
+                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos - markerNanos);
             }
         }
     }
@@ -657,10 +661,13 @@ public final class Live {
         long t1 = System.nanoTime();
         miners.tick(server, gt);
         long t2 = System.nanoTime();
+        markers.tick(server, gt);
+        long t3 = System.nanoTime();
+        markerNanos = t3 - t2;
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
         minerNanos = t2 - t1;
-        builderNanos = (t1 - t0) + (System.nanoTime() - t2);
+        builderNanos = (t1 - t0) + (System.nanoTime() - t3);
         long nightIndex = Math.floorDiv(now() - 13000, Feud.DAY);
         if (lastNightIndex == Long.MIN_VALUE) lastNightIndex = nightIndex;
         else if (nightIndex != lastNightIndex) {
