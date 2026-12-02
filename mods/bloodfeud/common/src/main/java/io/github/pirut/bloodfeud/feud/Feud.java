@@ -247,6 +247,13 @@ public final class Feud {
         return r.title + " of " + p.title();
     }
 
+    /** "Boss of the Mossy Ravine Pack", "Chefe do Clã da Ravina Musgosa". */
+    public String standing(Brute b, Lang lang) {
+        Pack p = packOf(b);
+        Rank r = rank(b);
+        return p == null ? lang.rank(r) : lang.t("standing.of", lang.rank(r), lang.clan(p));
+    }
+
     public List<Brute> alive(String dimension, double x, double z, double radius) {
         List<Brute> out = new ArrayList<>();
         for (Brute b : brutes.values()) {
@@ -337,7 +344,7 @@ public final class Feud {
             if (why == Memory.Kind.ROSE) felt(p, player, Tie.Event.KILLED_THEM);
         }
         if (announce) {
-            tell(News.Kind.ROSE, b.fullName() + " has risen" + (p != null && p.id.equals(b.pack) ? " in " + p.title() : "") + ".", b);
+            tell(News.Kind.ROSE, p != null && p.id.equals(b.pack) ? Msg.of("news.rose.in", nb(b), nc(p)) : Msg.of("news.rose", nb(b)), b);
         }
         trim(now, List.of());
         return b;
@@ -401,7 +408,7 @@ public final class Feud {
         }
         p.met.add(player);
         felt(p, player, Tie.Event.WRECKED_CAMP);
-        tellAt(p, News.Kind.RAID, playerName + " killed the builders of " + p.title() + "'s " + what + ".");
+        tellAt(p, News.Kind.RAID, Msg.of("news.wrecked", playerName, nc(p), new Msg.Term("tier." + what)));
     }
 
     public void gruntKilled(Pack p, long now) {
@@ -523,7 +530,7 @@ public final class Feud {
         Pack p = packOf(b);
         if (p == null || members(p).size() >= MAX_MEMBERS) { b.pack = null; dirty(); }
         else if (brute(p.boss) == null || !brute(p.boss).alive) p.boss = b.id;
-        tell(News.Kind.RETURNED, b.fullName() + " is back from the dead.", b);
+        tell(News.Kind.RETURNED, Msg.of("news.returned", nb(b)), b);
     }
 
     private void travel(long now, List<PlayerSpot> players) {
@@ -541,7 +548,7 @@ public final class Feud {
             b.z += (int) Math.round((target.z() - b.z) / d * step);
             if (p != null && p.distanceTo(b.dimension, b.x, b.z) > PACK_RANGE) {
                 leavePack(b, now);
-                tell(News.Kind.HUNTING, b.fullName() + " has left " + p.title() + " to hunt someone down.", b);
+                tell(News.Kind.HUNTING, Msg.of("news.hunting", nb(b), nc(p)), b);
             }
         }
     }
@@ -564,7 +571,7 @@ public final class Feud {
                 dirty();
                 b.x = near.campX();
                 b.z = near.campZ();
-                tell(News.Kind.JOINED, b.fullName() + " has joined " + near.title() + ".", b);
+                tell(News.Kind.JOINED, Msg.of("news.joined", nb(b), nc(near)), b);
                 continue;
             }
             Brute other = null;
@@ -582,12 +589,11 @@ public final class Feud {
                 second.pack = p.id;
                 dirty();
                 settleAway(p);
-                tell(News.Kind.FORMED, boss.fullName() + " and " + second.fullName() + " have formed " + p.title()
-                        + ", with " + boss.name + " as its Boss.", boss, second);
+                tell(News.Kind.FORMED, Msg.of("news.formed.two", nb(boss), nb(second), nc(p), boss.name), boss, second);
             } else if (random.nextDouble() < 0.3) {
                 Pack p = form(b, places, now, 2 + random.nextInt(3));
                 settleAway(p);
-                tell(News.Kind.FORMED, b.fullName() + " has gathered a following: " + p.title() + ".", b);
+                tell(News.Kind.FORMED, Msg.of("news.formed.one", nb(b), nc(p)), b);
             }
         }
     }
@@ -760,7 +766,7 @@ public final class Feud {
             Brute boss = brute(p.boss);
             String type = boss != null ? boss.entityType : p.family.defaultType;
             Brute b = rise(type, p.family, p.dimension, p.homeX, p.homeZ, null, null, null, p.id, now, false);
-            tell(News.Kind.GREW, "A new Brute has risen in " + p.title() + ": " + b.fullName() + ".", b);
+            tell(News.Kind.GREW, Msg.of("news.grew", nc(p), nb(b)), b);
         }
     }
 
@@ -878,23 +884,23 @@ public final class Feud {
         return p.tier;
     }
 
-    public static String settlementNews(Pack p, SettlementTier tier) {
-        return switch (tier) {
-            case OUTPOST -> cap(p.title()) + " has fortified its camp into an outpost.";
-            case STRONGHOLD -> cap(p.title()) + " has raised a stronghold.";
-            case TOWN -> cap(p.title()) + " now runs a full town.";
-            default -> cap(p.title()) + " has pitched camp.";
-        };
+    public static Msg settlementNews(Pack p, SettlementTier tier) {
+        return Msg.of(switch (tier) {
+            case OUTPOST -> "news.settled.outpost";
+            case STRONGHOLD -> "news.settled.stronghold";
+            case TOWN -> "news.settled.town";
+            default -> "news.settled.camp";
+        }, nc(p));
     }
 
-    public static String ruinedNews(Pack p, SettlementTier tier) {
+    public static Msg ruinedNews(Pack p, SettlementTier tier) {
         SettlementTier t = tier == null || tier == SettlementTier.NONE ? SettlementTier.CAMP : tier;
-        return "With its numbers broken, " + p.title() + "'s " + t.key + " has fallen into ruin.";
+        return Msg.of("news.ruined", nc(p), new Msg.Term("tier." + t.key));
     }
 
-    public static String rebuiltNews(Pack p, SettlementTier tier) {
+    public static Msg rebuiltNews(Pack p, SettlementTier tier) {
         SettlementTier t = tier == null || tier == SettlementTier.NONE ? SettlementTier.CAMP : tier;
-        return cap(p.title()) + " has rebuilt its ruined " + t.key + ".";
+        return Msg.of("news.rebuilt", nc(p), new Msg.Term("tier." + t.key));
     }
 
     private void challenge(Pack p, long now) {
@@ -915,12 +921,11 @@ public final class Feud {
         if (won) p.boss = winner.id;
         if (random.nextDouble() < 0.6) {
             die(loser, DeathCause.MELEE, null, false, now);
-            tell(News.Kind.CHALLENGE, challenger.fullName() + " challenged " + boss.fullName() + " for " + p.title()
-                    + ". " + loser.name + " was cut down.", winner, loser);
+            tell(News.Kind.CHALLENGE, Msg.of("news.challenge.killed", nb(challenger), nb(boss), nc(p), loser.name), winner, loser);
         } else {
             loser.levelUp(-1);
-            tell(News.Kind.CHALLENGE, challenger.fullName() + " challenged " + boss.fullName() + " for " + p.title()
-                    + ". " + loser.name + " lost and kneels to " + winner.name + ".", winner, loser);
+            tell(News.Kind.CHALLENGE, Msg.of("news.challenge.kneels", nb(challenger), nb(boss), nc(p), loser.name, winner.name),
+                    winner, loser);
         }
     }
 
@@ -953,21 +958,21 @@ public final class Feud {
         double margin = Math.max(sa, sd) / Math.max(0.1, Math.min(sa, sd));
         loser.grunts = Math.max(0, loser.grunts - Math.max(1, loser.grunts / 2));
         winner.grunts = Math.max(0, winner.grunts - random.nextInt(2));
-        StringBuilder text = new StringBuilder(cap(attacker.title()) + " raided " + defender.title() + ". "
-                + cap(winner.title()) + " won.");
+        List<Msg> text = new ArrayList<>(List.of(Msg.of("news.raid", nc(attacker), nc(defender), nc(winner))));
         List<Brute> losers = members(loser);
         losers.removeIf(x -> x.id.equals(loser.boss));
         if (!losers.isEmpty() && random.nextDouble() < 0.3) {
             Brute fallen = losers.get(random.nextInt(losers.size()));
             die(fallen, DeathCause.MELEE, null, false, now);
-            text.append(" ").append(fallen.fullName()).append(" fell.");
+            text.add(Msg.of("news.raid.fell", nb(fallen)));
         }
         Brute wb = brute(winner.boss);
         if (wb != null) wb.levelUp(1);
         boolean decisive = margin > 1.3 || loser.grunts == 0;
         if (decisive && winner.family == loser.family && winner.distanceTo(loser) <= KING_RANGE) {
-            loser.remember(clock, text.toString());
-            tell(News.Kind.RAID, text.toString(), wb);
+            Msg told = Msg.join(text.toArray(new Msg[0]));
+            loser.remember(clock, told);
+            tell(News.Kind.RAID, told, wb);
             swallow(winner, loser);
             return winner;
         }
@@ -975,11 +980,12 @@ public final class Feud {
             Brute lb = brute(loser.boss);
             if (lb != null && lb.alive) {
                 die(lb, DeathCause.MELEE, null, false, now);
-                text.append(" Its Boss ").append(lb.fullName()).append(" was slain.");
+                text.add(Msg.of("news.raid.slain", nb(lb)));
             }
         }
-        loser.remember(clock, text.toString());
-        tell(News.Kind.RAID, text.toString(), wb);
+        Msg told = Msg.join(text.toArray(new Msg[0]));
+        loser.remember(clock, told);
+        tell(News.Kind.RAID, told, wb);
         return winner;
     }
 
@@ -1000,11 +1006,11 @@ public final class Feud {
         loser.bannersDirty = true;
         king.bannersDirty = true;
         Brute kb = brute(king.boss);
-        String kingName = kb != null ? kb.fullName() : cap(king.title());
-        tell(News.Kind.SWALLOWED, cap(loser.title()) + " now kneels to " + kingName + ".", kb);
+        Object kingName = kb != null ? nb(kb) : nc(king);
+        tell(News.Kind.SWALLOWED, Msg.of("news.kneels", nc(loser), kingName), kb);
         if (strategist != null) king.fame += tuning.fameSwallow;
-        if (crowned && kb != null) tell(News.Kind.CROWNED, kb.fullName() + " is now King of " + king.family.title
-                + " around " + king.place + ".", kb);
+        if (crowned && kb != null) tell(News.Kind.CROWNED, Msg.of("news.crowned", nb(kb),
+                new Msg.Term("family." + king.family.key()), new Msg.Place(king.place)), kb);
         advanceSettlement(king);
     }
 
@@ -1042,8 +1048,7 @@ public final class Feud {
             }
             dirty();
             p.bannersDirty = true;
-            tellAt(p, News.Kind.SPLIT, "With its King gone, " + p.title() + " has lost its hold: " + vassals.size()
-                    + (vassals.size() == 1 ? " pack goes" : " packs go") + " its own way.");
+            tellAt(p, News.Kind.SPLIT, Msg.of(vassals.size() == 1 ? "news.hold.one" : "news.hold.many", nc(p), vassals.size()));
         }
         Brute next = null;
         for (Brute b : members(p)) {
@@ -1052,7 +1057,7 @@ public final class Feud {
         }
         if (next != null) {
             p.boss = next.id;
-            tell(News.Kind.CHALLENGE, next.fullName() + " now leads " + p.title() + ".", next);
+            tell(News.Kind.CHALLENGE, Msg.of("news.leads", nb(next), nc(p)), next);
             return;
         }
         Brute old = brute(p.boss);
@@ -1091,7 +1096,7 @@ public final class Feud {
         }
         for (Brute b : brutes.values()) if (p.id.equals(b.pack)) b.pack = null;
         dirty();
-        if (announce) tellAt(p, News.Kind.SPLIT, cap(p.title()) + " has scattered.");
+        if (announce) tellAt(p, News.Kind.SPLIT, Msg.of("news.scattered", nc(p)));
     }
 
     private void trim(long now, List<PlayerSpot> players) {
@@ -1106,7 +1111,7 @@ public final class Feud {
                     .orElse(null);
             if (fade == null) break;
             disband(fade, false);
-            tellAt(fade, News.Kind.FADED, cap(fade.title()) + " has faded away.");
+            tellAt(fade, News.Kind.FADED, Msg.of("news.faded", nc(fade)));
         }
         if (brutes.values().removeIf(b -> b.finalDeath && now - b.diedAt > 10 * DAY)) dirty();
         while (brutes.size() > maxBrutes) {
@@ -1254,11 +1259,15 @@ public final class Feud {
 
     /** Why its miners dig {@code r}, for the pack's mind. */
     public String digWhy(Pack p, Resource r) {
-        if (r == null) return "nothing to dig";
+        return digWhy(p, r, Lang.english());
+    }
+
+    public String digWhy(Pack p, Resource r, Lang lang) {
+        if (r == null) return lang.t("dig.nothing");
         int i = r.ordinal();
         double want = tuning.want(i);
-        return p.stores[i] < want ? "short of " + r.title + " (" + fmt(p.stores[i]) + " of " + fmt(want) + ")"
-                : "the most " + r.title + " at its face";
+        return p.stores[i] < want ? lang.t("dig.short", lang.resource(r), lang.num(p.stores[i]), lang.num(want))
+                : lang.t("dig.most", lang.resource(r));
     }
 
     private static String fmt(double v) {
@@ -1405,13 +1414,13 @@ public final class Feud {
             Brute boss = brute(p.boss);
             String type = boss != null ? boss.entityType : p.family.defaultType;
             Brute b = rise(type, p.family, p.dimension, p.homeX, p.homeZ, null, null, null, p.id, now, false);
-            tell(News.Kind.GREW, "A new Brute has risen in " + p.title() + ": " + b.fullName() + ".", b);
+            tell(News.Kind.GREW, Msg.of("news.grew", nc(p), nb(b)), b);
         }
         Brute boss = brute(p.boss);
         if (boss != null && boss.alive && boss.level < Math.min(20, t.rareMaxLevel) && p.stores[rare] >= t.rareForLevel) {
             debit(p, rare, t.rareForLevel);
             boss.levelUp(1);
-            p.remember(clock, boss.fullName() + " grew stronger on the rare ore " + p.title() + " dug up.");
+            p.remember(clock, Msg.of("news.rare_ore", nb(boss), nc(p)));
         }
     }
 
@@ -1546,7 +1555,7 @@ public final class Feud {
         boolean samePlan = a.plan != null && a.plan.active(night) && a.plan.action() == d.action() && b.id.equals(a.plan.target());
         if (!samePlan) a.plan = new Plan(d.action(), b.id, night, night + tuning.inertiaNights);
         a.lastWhy = d.why();
-        a.remember(clock, cap(a.title()) + " " + deed(d.action(), b, d) + ": it " + d.why() + ".");
+        a.remember(clock, Msg.of("news.decision", nc(a), deed(d.action(), b, d), new Msg.Why(d.why())));
         switch (d.action()) {
             case RAID -> {
                 if (tie(a, b.id).pact(night)) betray(a, b, night);
@@ -1559,7 +1568,7 @@ public final class Feud {
                     t.apply(Tie.Event.PACT_SWORN);
                     t.lastNight = night;
                 }
-                String text = cap(a.title()) + " and " + b.title() + " have sworn to leave each other be.";
+                Msg text = Msg.of("news.pact", nc(a), nc(b));
                 b.remember(clock, text);
                 tellAt(a, News.Kind.PACT, text);
             }
@@ -1573,15 +1582,27 @@ public final class Feud {
         }
     }
 
-    private static String deed(Strategist.Action action, Pack b, Strategist.Decision d) {
+    private static Msg deed(Strategist.Action action, Pack b, Strategist.Decision d) {
         return switch (action) {
-            case RAID -> "set out to raid " + b.title();
-            case PACT -> "offered " + b.title() + " a pact";
-            case SUBMIT -> "knelt to " + b.title();
-            case TRADE -> "traded " + Resource.values()[Math.max(0, d.give())].title + " for "
-                    + Resource.values()[Math.max(0, d.take())].title + " with " + b.title();
-            default -> "kept to itself";
+            case RAID -> Msg.of("deed.raid", nc(b));
+            case PACT -> Msg.of("deed.pact", nc(b));
+            case SUBMIT -> Msg.of("deed.submit", nc(b));
+            case TRADE -> Msg.of("deed.trade", res(Math.max(0, d.give())), res(Math.max(0, d.take())), nc(b));
+            default -> Msg.of("deed.idle");
         };
+    }
+
+    /** A Brute and a pack as they are named now, for a message ({@link Msg}). */
+    static Msg.BruteName nb(Brute b) {
+        return Msg.BruteName.of(b);
+    }
+
+    static Msg.Clan nc(Pack p) {
+        return Msg.Clan.of(p);
+    }
+
+    static Msg.Term res(int r) {
+        return new Msg.Term("res." + Resource.values()[r].key());
     }
 
     /** {@code a} raids {@code b} while sworn to peace with it: the pact is over and {@code b} won't forget. */
@@ -1594,7 +1615,7 @@ public final class Feud {
         Profile pa = profile(a);
         pa.honor -= tuning.eta;
         pa.clamp();
-        String text = cap(a.title()) + " has broken its word to " + b.title() + ".";
+        Msg text = Msg.of("news.betrayed", nc(a), nc(b));
         b.remember(clock, text);
         tellAt(a, News.Kind.PACT, text);
     }
@@ -1611,10 +1632,9 @@ public final class Feud {
             t.apply(Tie.Event.TRADED);
             t.lastNight = night;
         }
-        b.remember(clock, cap(b.title()) + " traded " + Resource.values()[take].title + " for "
-                + Resource.values()[give].title + " with " + a.title() + ".");
-        news.add(new News(News.Kind.TRADE, cap(a.title()) + " traded " + Resource.values()[give].title + " for "
-                + Resource.values()[take].title + " with " + b.title() + ".", a.dimension, a.campX(), a.campZ(), List.of()));
+        b.remember(clock, Msg.of("news.traded", nc(b), res(take), res(give), nc(a)));
+        Msg told = Msg.of("news.traded", nc(a), res(give), res(take), nc(b));
+        news.add(new News(News.Kind.TRADE, told.english(), a.dimension, a.campX(), a.campZ(), List.of(), told));
     }
 
     private void strategicRaid(Pack a, Pack b, long now, long night) {
@@ -1704,8 +1724,7 @@ public final class Feud {
                 settleAway(q);
                 splits.add(new Split(p.id, q.id, b.id, drive, true, night));
                 while (splits.size() > MAX_SPLITS) splits.remove(0);
-                String text = b.fullName() + " has walked out of " + p.title() + " with " + take
-                        + (take == 1 ? " grunt" : " grunts") + " and founded " + q.title() + ".";
+                Msg text = Msg.of(take == 1 ? "news.split.one" : "news.split.many", nb(b), nc(p), take, nc(q));
                 p.remember(clock, text);
                 tell(News.Kind.SPLIT, text, b);
                 break;
@@ -1734,7 +1753,8 @@ public final class Feud {
 
     // ---------------------------------------------------------------- news
 
-    private void tell(News.Kind kind, String text, Brute... about) {
+    private void tell(News.Kind kind, Msg msg, Brute... about) {
+        String text = msg.english();
         Brute first = null;
         List<UUID> ids = new ArrayList<>();
         java.util.Set<Pack> chronicled = new java.util.HashSet<>();
@@ -1743,15 +1763,15 @@ public final class Feud {
             if (first == null) first = b;
             ids.add(b.id);
             Pack p = packOf(b);
-            if (p != null && chronicled.add(p)) p.remember(clock, text);
+            if (p != null && chronicled.add(p)) p.remember(clock, msg);
         }
         news.add(new News(kind, text, first == null ? "" : first.dimension, first == null ? 0 : first.x,
-                first == null ? 0 : first.z, ids));
+                first == null ? 0 : first.z, ids, msg));
     }
 
-    private void tellAt(Pack p, News.Kind kind, String text) {
-        p.remember(clock, text);
-        news.add(new News(kind, text, p.dimension, p.campX(), p.campZ(), List.of()));
+    private void tellAt(Pack p, News.Kind kind, Msg msg) {
+        p.remember(clock, msg);
+        news.add(new News(kind, msg.english(), p.dimension, p.campX(), p.campZ(), List.of(), msg));
     }
 
     public static String cap(String s) {

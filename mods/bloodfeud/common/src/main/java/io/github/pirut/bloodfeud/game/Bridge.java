@@ -97,6 +97,8 @@ public final class Bridge {
                     return reply(c, List.of("log=" + level));
                 })))
                 .then(Commands.literal("minds").executes(c -> reply(c, minds(live(c)))))
+                .then(Commands.literal("lang").then(Commands.argument("code", StringArgumentType.word()).executes(c ->
+                        reply(c, speak(live(c), io.github.pirut.bloodfeud.feud.Lang.of(StringArgumentType.getString(c, "code")))))))
                 .then(Commands.literal("form").executes(c -> reply(c, List.of(form(c.getSource().getServer().overworld())))))
                 .then(Commands.literal("mine").executes(c -> reply(c, live(c).miners.report()))
                         .then(Commands.literal("off").executes(c -> {
@@ -317,5 +319,21 @@ public final class Bridge {
             }
         }
         return out.toString();
+    }
+
+    /** What a player reading in {@code lang} would see of every pack: its name, settlement, chronicle and mind. */
+    static List<String> speak(Live l, io.github.pirut.bloodfeud.feud.Lang lang) {
+        Feud f = l.feud();
+        List<String> out = new ArrayList<>();
+        out.add("lang=" + lang.code + " packs=" + f.packs.size());
+        for (Pack p : f.packs.values()) {
+            Brute boss = f.brute(p.boss);
+            out.add("pack " + Feud.cap(lang.title(p)) + " | " + p.settlementLabel(true, lang) + " | "
+                    + (boss == null ? "-" : lang.name(boss) + ", " + f.standing(boss, lang)));
+            int n = 0;
+            for (Pack.Event e : p.chronicle) if (n++ < 4) out.add("  chronicle " + e.text(lang));
+            for (String s : Report.of(f, p, null, lang)) out.add("  mind " + s);
+        }
+        return out;
     }
 }

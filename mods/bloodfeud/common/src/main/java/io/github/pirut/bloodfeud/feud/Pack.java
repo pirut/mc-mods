@@ -185,16 +185,49 @@ public final class Pack {
         return title;
     }
 
+    /** The same in a language. */
+    public String settlementLabel(boolean campsEnabled, Lang lang) {
+        String title = displayTierTitle(campsEnabled, lang);
+        if (title.isEmpty() || !campsEnabled) return title;
+        if (works != null) {
+            String what = lang.tierTitle(SettlementTier.byLevel(works.toTier), false);
+            return lang.t(works.repair ? "label.rebuilding" : "label.building", what, works.percent());
+        }
+        if (settling && !siteSet) return lang.t("label.moving", title);
+        if (!ruined && builtTier < (tier == null ? SettlementTier.CAMP : tier).level) return lang.t("label.not_built", title);
+        return title;
+    }
+
+    public String displayTierTitle(boolean campsEnabled, Lang lang) {
+        SettlementTier t = displayTier(campsEnabled);
+        if (t == SettlementTier.NONE) return "";
+        boolean showRuined = campsEnabled ? ruined : (builtTier > 0 && (builtRuined || ruined));
+        return lang.tierTitle(t, showRuined);
+    }
+
     /** What happened to the pack, oldest first, for the Feud Ledger. */
     public final java.util.Deque<Event> chronicle = new java.util.ArrayDeque<>();
     public static final int CHRONICLE = 16;
 
-    public record Event(long time, String text) {
+    /** A chronicle line: a {@link Msg} saved encoded, or a line of plain English saved before (TRANSLATING.md). */
+    public record Event(long time, String stored) {
+        /** In English, as it always read. */
+        public String text() {
+            return Msg.render(stored, Lang.english());
+        }
+
+        public String text(Lang lang) {
+            return Msg.render(stored, lang);
+        }
     }
 
     public void remember(long time, String text) {
         chronicle.addLast(new Event(time, text));
         while (chronicle.size() > CHRONICLE) chronicle.removeFirst();
+    }
+
+    public void remember(long time, Msg msg) {
+        remember(time, msg.encode());
     }
 
     public Pack(UUID id, Family family, String dimension, String place, int color, int homeX, int homeZ, long formedAt) {

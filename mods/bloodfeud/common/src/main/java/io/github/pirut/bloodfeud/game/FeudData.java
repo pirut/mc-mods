@@ -295,7 +295,7 @@ public final class FeudData extends SavedData {
         for (Pack.Event e : p.chronicle) {
             CompoundTag c = new CompoundTag();
             c.putLong("t", e.time());
-            c.putString("s", e.text());
+            c.putString("s", e.stored());
             chronicle.add(c);
         }
         t.put("chronicle", chronicle);

@@ -43,6 +43,23 @@ class BridgeError(Exception):
     pass
 
 
+def find_jdk():
+    """Gradle needs a JDK (with javac), not just a Java runtime. If JAVA_HOME doesn't point to one, use the JDK whose
+    javac is on PATH (inside `guix shell -m tools/bridge/manifest.scm`, the openjdk@21:jdk output)."""
+    home = os.environ.get("JAVA_HOME")
+    if home and os.path.exists(os.path.join(home, "bin", "javac")):
+        return
+    import shutil
+    javac = shutil.which("javac")
+    if javac:
+        os.environ["JAVA_HOME"] = os.path.dirname(os.path.dirname(os.path.realpath(javac)))
+    else:
+        print("[bridge] warning: no javac on PATH and no JDK in JAVA_HOME; Gradle may not build", flush=True)
+
+
+find_jdk()
+
+
 def say(msg):
     print(f"[bridge] {msg}", flush=True)
 
@@ -62,7 +79,7 @@ def save_state(st):
         json.dump(st, f, indent=2)
 
 
-def write_properties(world, seed, password):
+def write_properties(world, seed, password, run_dir=None, extra=None):
     """server.properties for the bridge: RCON on, offline, small view distance. Kept apart from any real server."""
     props = {
         "enable-rcon": "true",
@@ -82,7 +99,8 @@ def write_properties(world, seed, password):
         "enable-command-block": "false",
         "white-list": "false",
     }
-    path = os.path.join(RUN_DIR, "server.properties")
+    props.update(extra or {})
+    path = os.path.join(run_dir or RUN_DIR, "server.properties")
     with open(path, "w") as f:
         f.write("# Written by tools/bridge/bridge.py. Overwritten on every start.\n")
         for k, v in props.items():
@@ -264,9 +282,9 @@ def alive(pid):
         return False
 
 
-def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900, config=None):
+def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900, config=None, props=None):
     """Starts the server. `config` sets lines of config/bloodfeud.properties first; every scenario passes its own, so
-    one scenario's settings never leak into the next (defaults: campBlocksPerMinute=60)."""
+    one scenario's settings never leak into the next (defaults: campBlocksPerMinute=60, language=auto)."""
     if load_state().get("pgid") and alive(load_state()["pgid"]):
         raise BridgeError("a bridge server is already running; `bridge.py stop` first")
     os.makedirs(RUN_DIR, exist_ok=True)
@@ -276,10 +294,10 @@ def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900
         import shutil
         shutil.rmtree(os.path.join(RUN_DIR, world), ignore_errors=True)
     password = secrets.token_hex(12)
-    write_properties(world, seed, password)
+    write_properties(world, seed, password, extra=props)
     if strategy is not None:
         set_mod_config("strategy", "true" if strategy == "on" else "false")
-    for k, v in {"campBlocksPerMinute": "60", "buildCamps": "true", **(config or {})}.items():
+    for k, v in {"campBlocksPerMinute": "60", "buildCamps": "true", "language": "auto", **(config or {})}.items():
         set_mod_config(k, v)
     log = open(GRADLE_LOG, "w")
     gradle = os.path.join(ROOT, "gradlew")
@@ -908,6 +926,60 @@ def scenario_mine(args):
         say("saved in " + d)
 
 
+def lang_keys(code):
+    """Every key of a language's tables (all parts)."""
+    keys = set()
+    d = os.path.join(ROOT, "mods", "bloodfeud", "common", "src", "main", "resources", "bloodfeud", "lang")
+    for part in ("", ".game", ".commands", ".ledger", ".screen"):
+        f = os.path.join(d, code + part + ".lang")
+        if os.path.exists(f):
+            for line in open(f, encoding="utf-8"):
+                if "=" in line and not line.strip().startswith("#"):
+                    keys.add(line.split("=", 1)[0].strip())
+    return keys
+
+
+def lang_problems(text):
+    """Bare keys a player would see, and lines that look English, in text meant to be Portuguese."""
+    keys = lang_keys("en_us")
+    bare = sorted({t for t in re.findall(r"\b[a-z_]+(?:\.[a-z_]+)+\b", text) if t in keys})
+    english = [l for l in text.splitlines()
+               if re.search(r"\b(the|has|have|with|its|Pack|Nest|Coven|raided|kneels|Mood|Plan|Stores)\b", l)]
+    return bare, english
+
+
+def scenario_lang(args):
+    """TRANSLATING.md on a real server: packs live a few nights; then everything a Portuguese player would read of
+    them (names, settlements, chronicles, minds) must be Portuguese, with no bare key and no English sentence."""
+    d = out_dir("lang")
+    start(world="lang", seed=args.seed, fresh=True, strategy="on", config={"language": "pt_pt"})
+    try:
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        import random
+        seed_packs(args.packs, random.Random(args.seed), sx, sz, 300, 900)
+        cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        wait_nights(args.nights)
+        pt = cmd("bloodfeud bridge lang pt_pt", quiet=True)
+        en = cmd("bloodfeud bridge lang en_us", quiet=True)
+        console = cmd("bloodfeud mind", quiet=True)
+        write(os.path.join(d, "pt_pt.txt"), pt + "\n\n" + console)
+        write(os.path.join(d, "en_us.txt"), en)
+        check_log()
+    finally:
+        stop()
+    bare, english = lang_problems(pt)
+    lines = [l for l in pt.splitlines() if l.strip()]
+    verdict = (f"lang: {'PASS' if not bare and not english and len(lines) > args.packs else 'FAIL'} "
+               f"({len(lines)} lines in Portuguese; bare keys {bare}; English-looking lines {len(english)})")
+    for l in english[:10]:
+        verdict += "\n  english? " + l
+    verdict += "\n  console: " + console.strip()
+    write(os.path.join(d, "verdict.txt"), verdict)
+    print("\n".join(pt.splitlines()[:40]))
+    say(verdict + "; saved in " + d)
+
+
 def prod_check(loader, keep=False):
     """Against the real thing: a dedicated server installed from the loader's own installer, with the mod's
     built jar in mods/ exactly as a player installs it, checked over RCON.
@@ -971,7 +1043,8 @@ def prod_check(loader, keep=False):
                 raise BridgeError(f"the {loader} server didn't start (log: {log_path})")
             time.sleep(2)
         say(f"{loader} server ready after {time.time() - t0:.0f} s")
-        for c in ("bloodfeud bridge status", "bloodfeud bridge form"):
+        for c in ("bloodfeud bridge status", "bloodfeud bridge form",
+                  "bloodfeud bridge pack rotten 200 200 2 6", "bloodfeud bridge lang pt_pt"):
             r = Rcon(password)  # one connection per command: NeoForge's RCON closes a reused one
             try:
                 out = r.command(c)
@@ -988,6 +1061,10 @@ def prod_check(loader, keep=False):
             raise BridgeError("the feud's mobs don't keep their form in the jar (D-39): " + results[1])
         say(f"real {loader} server started with {jar}")
         say(f"D-39 on a real {loader} server: PASS (the feud's zombie and skeleton refuse to turn, wild ones turn)")
+        bare, english = lang_problems(results[3])
+        if "Clã" not in results[3] or bare or english:
+            raise BridgeError(f"the jar doesn't speak Portuguese (bare keys {bare}, English {english}): " + results[3])
+        say(f"Portuguese on a real {loader} server: PASS (the jar's language tables are there and complete)")
     finally:
         try:
             proc.stdin.write(b"stop\n")
@@ -1022,8 +1099,10 @@ def main(argv):
     r.add_argument("--check", action="store_true", help="fail if a stack trace goes through the mod")
     r.add_argument("--debug", action="store_true", help="also the mod's DEBUG lines (logs/debug.log)")
     sub.add_parser("status")
+    pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
+    pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine", "lang"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
@@ -1048,11 +1127,13 @@ def main(argv):
             read_log(a.all, a.check, a.debug)
         elif a.what == "status":
             print(status())
+        elif a.what == "prod-check":
+            prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20, "lang": 12}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
-             "showcase": scenario_showcase, "mine": scenario_mine}[a.name](a)
+             "showcase": scenario_showcase, "mine": scenario_mine, "lang": scenario_lang}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

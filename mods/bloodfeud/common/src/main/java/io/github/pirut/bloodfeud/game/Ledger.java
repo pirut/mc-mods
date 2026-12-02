@@ -2,12 +2,16 @@ package io.github.pirut.bloodfeud.game;
 
 import io.github.pirut.bloodfeud.BloodFeud;
 import io.github.pirut.bloodfeud.feud.Brute;
+import io.github.pirut.bloodfeud.feud.DeathCause;
+import io.github.pirut.bloodfeud.feud.Family;
 import io.github.pirut.bloodfeud.feud.Feud;
+import io.github.pirut.bloodfeud.feud.Lang;
 import io.github.pirut.bloodfeud.feud.Memory;
 import io.github.pirut.bloodfeud.feud.Pack;
 import io.github.pirut.bloodfeud.feud.Rank;
 import io.github.pirut.bloodfeud.feud.Relation;
 import io.github.pirut.bloodfeud.feud.Scar;
+import io.github.pirut.bloodfeud.feud.SettlementTier;
 import io.github.pirut.bloodfeud.feud.Trait;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.component.DataComponents;
@@ -69,9 +73,10 @@ public final class Ledger {
 
     /** Rewrites the book for this player. Marked unresolved so vanilla sends the new pages when it opens. */
     public static void refresh(Live live, ServerPlayer p, ItemStack book) {
+        Lang lang = Langs.of(p);
         List<Filterable<Component>> pages = new ArrayList<>();
-        for (Component c : write(live, p)) pages.add(Filterable.passThrough(c));
-        book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough("Feud Ledger"),
+        for (Component c : write(live, p, lang)) pages.add(Filterable.passThrough(c));
+        book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough(lang.t("ledger.book")),
                 "Blood Feud", 0, pages, false));
     }
 
@@ -79,7 +84,7 @@ public final class Ledger {
     static void firstMeeting(Live live, ServerPlayer p) {
         if (!BloodFeud.config().giveLedger || !live.data().ledgerGiven.add(p.getUUID())) return;
         give(live, p);
-        p.sendSystemMessage(Component.literal("You found a Feud Ledger. It fills in as you learn about the packs.")
+        p.sendSystemMessage(Component.literal(Langs.of(p).t("ledger.found"))
                 .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
         live.data().changed();
     }
@@ -100,15 +105,19 @@ public final class Ledger {
     // ---------------------------------------------------------------- writing
 
     static List<Component> write(Live live, ServerPlayer p) {
+        return write(live, p, Langs.of(p));
+    }
+
+    static List<Component> write(Live live, ServerPlayer p, Lang lang) {
         // Twice: the first pass finds which page each pack and Brute starts on, the second writes links to them.
         Book first = new Book(Map.of());
-        compose(first, live, p);
+        compose(first, live, p, lang);
         Book second = new Book(first.anchors);
-        compose(second, live, p);
+        compose(second, live, p, lang);
         return second.pages();
     }
 
-    private static void compose(Book b, Live live, ServerPlayer p) {
+    private static void compose(Book b, Live live, ServerPlayer p, Lang lang) {
         Feud f = live.feud();
         UUID me = p.getUUID();
         String dim = Live.dim(p.level());
@@ -130,114 +139,115 @@ public final class Ledger {
 
         // Cover and contents
         b.anchor("contents");
-        b.line(text("☠ Feud Ledger", BLOOD).withStyle(ChatFormatting.BOLD));
-        b.line(text("Day " + day(live.now()) + ", " + p.getName().getString(), FADED));
+        b.line(text("☠ " + lang.t("ledger.book"), BLOOD).withStyle(ChatFormatting.BOLD));
+        b.line(text(lang.t("ledger.date", day(live.now()), p.getName().getString()), FADED));
         b.gap();
         long kings = packs.stream().filter(pk -> pk.liege == null && !f.vassals(pk).isEmpty()).count();
-        b.line(text(packs.size() + (packs.size() == 1 ? " pack" : " packs") + " you know", INK));
-        if (kings > 0) b.line(text(kings + (kings == 1 ? " King" : " Kings") + " among them", KING));
-        b.line(after.isEmpty() ? text("No one is after you", INK)
-                : text(after.size() + (after.size() == 1 ? " Brute is" : " Brutes are") + " after you", BLOOD));
-        b.line(text("[Sketch a map]", GOOD).withStyle(Style.EMPTY.withColor(GOOD).withUnderlined(true)
+        b.line(text(lang.t(packs.size() == 1 ? "ledger.packs.one" : "ledger.packs.many", packs.size()), INK));
+        if (kings > 0) b.line(text(lang.t(kings == 1 ? "ledger.kings.one" : "ledger.kings.many", kings), KING));
+        b.line(after.isEmpty() ? text(lang.t("ledger.after.none"), INK)
+                : text(lang.t(after.size() == 1 ? "ledger.after.one" : "ledger.after.many", after.size()), BLOOD));
+        b.line(text(lang.t("ledger.map"), GOOD).withStyle(Style.EMPTY.withColor(GOOD).withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/bloodfeud map"))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
-                        Component.literal("A map with every pack home you know marked")))));
+                        Component.literal(lang.t("ledger.map.hover"))))));
         b.gap();
         if (packs.isEmpty() && known.isEmpty()) {
-            b.para(text("Nothing yet. Packs form where you fight: kill a few mobs while their friends watch.", FADED));
+            b.para(text(lang.t("ledger.empty"), FADED));
         }
-        if (!after.isEmpty()) b.line(link(b, "nemeses", "▸ Who's after you", BLOOD));
-        for (Pack pk : packs) b.line(link(b, "pack:" + pk.id, "▸ " + cap(pk.title().substring(4)), LINK));
-        if (!lone.isEmpty()) b.line(link(b, "lone", "▸ Lone Brutes", LINK));
+        if (!after.isEmpty()) b.line(link(b, "nemeses", "▸ " + lang.t("ledger.nemeses"), BLOOD));
+        for (Pack pk : packs) b.line(link(b, "pack:" + pk.id, "▸ " + packName(pk, lang), LINK));
+        if (!lone.isEmpty()) b.line(link(b, "lone", "▸ " + lang.t("ledger.lone"), LINK));
 
         if (!after.isEmpty()) {
             b.page();
             b.anchor("nemeses");
-            b.line(text("Who's after you", BLOOD).withStyle(ChatFormatting.BOLD));
+            b.line(text(lang.t("ledger.nemeses"), BLOOD).withStyle(ChatFormatting.BOLD));
             for (Brute br : after) {
                 Relation r = br.relation(me);
-                b.line(bruteLink(b, f, br));
-                b.para(text("Lv " + br.level + ". Killed you " + times(r.killedPlayer) + ". "
-                        + (br.dimension.equals(dim) ? cap(FeudCommand.where(p.getX(), p.getZ(), br.x, br.z)) : "In another dimension")
-                        + ".", FADED));
+                b.line(bruteLink(b, f, br, lang));
+                String at = br.dimension.equals(dim) ? where(lang, p.getX(), p.getZ(), br.x, br.z) : lang.t("ledger.elsewhere");
+                b.para(text(lang.t("ledger.nemesis.line", br.level, times(lang, r.killedPlayer), Feud.cap(at)), FADED));
             }
-            b.line(back(b));
+            b.line(back(b, lang));
         }
 
-        for (Pack pk : packs) writePack(b, live, p, pk);
+        for (Pack pk : packs) writePack(b, live, p, pk, lang);
 
         if (!lone.isEmpty()) {
             b.page();
             b.anchor("lone");
-            b.line(text("Lone Brutes", INK).withStyle(ChatFormatting.BOLD));
-            b.para(text("No pack yet. Two of a kind that meet start one.", FADED));
+            b.line(text(lang.t("ledger.lone"), INK).withStyle(ChatFormatting.BOLD));
+            b.para(text(lang.t("ledger.lone.text"), FADED));
             for (Brute br : lone) {
-                b.line(bruteLink(b, f, br));
-                b.line(text("Lv " + br.level + ", " + cap(br.family.title), FADED));
+                b.line(bruteLink(b, f, br, lang));
+                b.line(text(lang.t("ledger.lone.line", br.level, Feud.cap(lang.family(br.family))), FADED));
             }
-            b.line(back(b));
+            b.line(back(b, lang));
         }
 
-        for (Brute br : known) writeBrute(b, live, p, br);
+        for (Brute br : known) writeBrute(b, live, p, br, lang);
     }
 
-    private static void writePack(Book b, Live live, ServerPlayer p, Pack pk) {
+    private static void writePack(Book b, Live live, ServerPlayer p, Pack pk, Lang lang) {
         Feud f = live.feud();
         UUID me = p.getUUID();
         b.page();
         b.anchor("pack:" + pk.id);
         DyeColor dye = DyeColor.byId(pk.color);
         b.line(Component.literal("■ ").withStyle(s -> s.withColor(dye.getTextColor()))
-                .append(text(cap(pk.title().substring(4)), INK).withStyle(ChatFormatting.BOLD)));
-        String tierTitle = pk.settlementLabel(BloodFeud.config().buildCamps);
+                .append(text(packName(pk, lang), INK).withStyle(ChatFormatting.BOLD)));
+        String tierTitle = settlementLabel(pk, BloodFeud.config().buildCamps, lang);
         String tierSuffix = tierTitle.isEmpty() ? "" : " · " + tierTitle;
-        b.line(text(cap(pk.family.title) + tierSuffix, FADED));
-        String dist = pk.dimension.equals(Live.dim(p.level())) ? FeudCommand.where(p.getX(), p.getZ(), pk.campX(), pk.campZ())
-                : "in another dimension";
-        b.para(text("Home: " + pk.place + ", " + dist + " (" + pk.campX() + ", " + pk.campZ() + ")", INK));
-        b.line(text("Formed day " + day(pk.formedAt), FADED));
+        b.line(text(Feud.cap(lang.family(pk.family)) + tierSuffix, FADED));
+        String dist = pk.dimension.equals(Live.dim(p.level())) ? where(lang, p.getX(), p.getZ(), pk.campX(), pk.campZ())
+                : lang.t("ledger.elsewhere");
+        b.para(text(lang.t("ledger.home", lang.placeName(pk.place), dist, pk.campX(), pk.campZ()), INK));
+        b.line(text(lang.t("ledger.formed", day(pk.formedAt)), FADED));
         Pack top = f.top(pk);
         if (top != pk) {
             Brute king = f.brute(top.boss);
-            MutableComponent l = text("Kneels to ", KING);
-            b.para(king != null && known(king, me) ? l.append(bruteLink(b, f, king)) : l.append(text(cap(top.title()), KING)));
+            b.para(king != null && known(king, me) ? text(lang.t("ledger.kneels") + " ", KING).append(bruteLink(b, f, king, lang))
+                    : text(lang.t("ledger.kneels.pack", lang.clan(top)), KING));
         }
         List<Pack> vassals = f.vassals(pk);
         if (!vassals.isEmpty()) {
-            b.para(text("Rules " + vassals.size() + (vassals.size() == 1 ? " other pack" : " other packs") + " as King", KING));
+            b.para(text(lang.t(vassals.size() == 1 ? "ledger.rules.one" : "ledger.rules.many", vassals.size()), KING));
         }
 
         Brute boss = f.brute(pk.boss);
         b.gap();
-        b.line(text(vassals.isEmpty() ? "BOSS" : "KING", BLOOD).withStyle(ChatFormatting.BOLD));
-        if (boss == null) b.line(text("No one", FADED));
+        b.line(text(lang.t(vassals.isEmpty() ? "ledger.boss" : "ledger.king"), BLOOD).withStyle(ChatFormatting.BOLD));
+        if (boss == null) b.line(text(lang.t("ledger.no_one"), FADED));
         else if (known(boss, me)) {
-            b.line(bruteLink(b, f, boss));
+            b.line(bruteLink(b, f, boss, lang));
             Relation r = boss.relations.get(me);
-            b.line(text("Lv " + boss.level + (boss.alive ? "" : ", dead for now")
-                    + (r != null && r.nemesis ? ". YOUR NEMESIS" : ""), r != null && r.nemesis ? BLOOD : FADED));
-        } else b.line(text("??? not met yet", FADED));
+            b.line(text(lang.t("ledger.lv", boss.level) + (boss.alive ? "" : g(lang, "ledger.dead_for_now", boss))
+                    + (r != null && r.nemesis ? lang.t("ledger.boss_nemesis") : ""), r != null && r.nemesis ? BLOOD : FADED));
+        } else b.line(text(lang.t("ledger.unmet"), FADED));
 
         List<Brute> members = f.members(pk);
         members.removeIf(x -> x.id.equals(pk.boss));
         b.gap();
-        b.line(text("BRUTES", BLOOD).withStyle(ChatFormatting.BOLD));
+        b.line(text(lang.t("ledger.brutes"), BLOOD).withStyle(ChatFormatting.BOLD));
         int unknown = 0;
         for (Brute m : members) {
             if (!known(m, me)) {
                 unknown++;
                 continue;
             }
-            b.line(bruteLink(b, f, m));
-            String note = boss != null && boss.alive && m.level >= boss.level + 2 ? ", wants to be Boss"
-                    : m.relation(me).nemesis ? ", your Nemesis" : "";
-            b.line(text("Lv " + m.level + note, FADED));
+            b.line(bruteLink(b, f, m, lang));
+            String note = boss != null && boss.alive && m.level >= boss.level + 2 ? lang.t("ledger.wants_boss")
+                    : m.relation(me).nemesis ? lang.t("ledger.your_nemesis") : "";
+            b.line(text(lang.t("ledger.lv", m.level) + note, FADED));
         }
-        if (members.isEmpty()) b.line(text("None", FADED));
-        if (unknown > 0) b.line(text(unknown + " you haven't met", FADED));
+        if (members.isEmpty()) b.line(text(lang.t("ledger.none"), FADED));
+        if (unknown > 0) b.line(text(lang.t("ledger.unknown", unknown), FADED));
         b.gap();
-        b.para(Component.empty().append(text("GRUNTS ", BLOOD).withStyle(ChatFormatting.BOLD)).append(text(pk.grunts + ", in "
-                + dye.getName().replace('_', ' ') + " caps", INK)));
+        String dyeName = lang.raw("ledger.dye." + dye.getName());
+        if (dyeName == null) dyeName = dye.getName().replace('_', ' ');
+        b.para(Component.empty().append(text(lang.t("ledger.grunts") + " ", BLOOD).withStyle(ChatFormatting.BOLD))
+                .append(text(lang.t("ledger.grunts.line", pk.grunts, dyeName), INK)));
 
         // Rivals: packs close enough to raid, that don't kneel to the same King
         List<Pack> rivals = new ArrayList<>();
@@ -249,22 +259,22 @@ public final class Ledger {
         }
         if (!rivals.isEmpty() || unmetRivals > 0) {
             b.gap();
-            b.line(text("RIVALS", BLOOD).withStyle(ChatFormatting.BOLD));
+            b.line(text(lang.t("ledger.rivals"), BLOOD).withStyle(ChatFormatting.BOLD));
             double mine = f.strength(pk);
             for (Pack q : rivals) {
                 String how = q.family == pk.family
-                        ? (mine >= f.strength(q) ? ": could swallow it" : ": could be swallowed by it")
-                        : (mine >= f.strength(q) ? ": stronger" : ": weaker");
-                b.para(link(b, "pack:" + q.id, cap(q.title().substring(4)), LINK).append(text(how, FADED)));
+                        ? (mine >= f.strength(q) ? "ledger.rival.swallow" : "ledger.rival.swallowed")
+                        : (mine >= f.strength(q) ? "ledger.rival.stronger" : "ledger.rival.weaker");
+                b.para(link(b, "pack:" + q.id, packName(q, lang), LINK).append(text(lang.t(how), FADED)));
             }
-            if (unmetRivals > 0) b.line(text(unmetRivals + " more you don't know", FADED));
+            if (unmetRivals > 0) b.line(text(lang.t("ledger.rivals.unknown", unmetRivals), FADED));
         }
 
         // What it has in mind (the strategic layer): its mood, plan and why, stores, and feelings
-        List<String> mind = io.github.pirut.bloodfeud.feud.strategy.Report.of(f, pk, me);
+        List<String> mind = io.github.pirut.bloodfeud.feud.strategy.Report.of(f, pk, me, lang);
         if (!mind.isEmpty()) {
             b.gap();
-            b.line(text("ITS MIND", BLOOD).withStyle(ChatFormatting.BOLD));
+            b.line(text(lang.t("ledger.mind"), BLOOD).withStyle(ChatFormatting.BOLD));
             for (String line : mind) b.para(text(line, INK));
         }
 
@@ -278,24 +288,24 @@ public final class Ledger {
             youKilled += r.killedByPlayer;
         }
         b.gap();
-        b.line(text("YOUR GRUDGE", BLOOD).withStyle(ChatFormatting.BOLD));
-        b.para(text(youKilled == 0 && theyKilled == 0 ? "No blood between you yet."
-                : "You killed its Brutes " + times(youKilled) + ". They killed you " + times(theyKilled) + ".", INK));
+        b.line(text(lang.t("ledger.grudge"), BLOOD).withStyle(ChatFormatting.BOLD));
+        b.para(text(youKilled == 0 && theyKilled == 0 ? lang.t("ledger.grudge.none")
+                : lang.t("ledger.grudge.line", times(lang, youKilled), times(lang, theyKilled)), INK));
 
         if (!pk.chronicle.isEmpty()) {
             b.gap();
-            b.line(text("ITS STORY", BLOOD).withStyle(ChatFormatting.BOLD));
+            b.line(text(lang.t("ledger.story"), BLOOD).withStyle(ChatFormatting.BOLD));
             List<Pack.Event> events = new ArrayList<>(pk.chronicle);
             for (int i = Math.max(0, events.size() - 8); i < events.size(); i++) {
                 Pack.Event e = events.get(i);
-                b.para(text("Day " + day(e.time()) + ": ", BLOOD).append(text(e.text(), INK)));
+                b.para(text(lang.t("ledger.day", day(e.time())) + " ", BLOOD).append(text(e.text(lang), INK)));
             }
         }
         b.gap();
-        b.line(back(b));
+        b.line(back(b, lang));
     }
 
-    private static void writeBrute(Book b, Live live, ServerPlayer p, Brute br) {
+    private static void writeBrute(Book b, Live live, ServerPlayer p, Brute br, Lang lang) {
         Feud f = live.feud();
         UUID me = p.getUUID();
         Relation r = br.relation(me);
@@ -303,48 +313,53 @@ public final class Ledger {
         b.page();
         b.anchor("brute:" + br.id);
         b.line(text(br.name, rankInk(rank)).withStyle(ChatFormatting.BOLD));
-        if (br.epithet != null && !br.epithet.isEmpty()) b.line(text(br.epithet, rankInk(rank)));
-        b.para(text("Level " + br.level + " " + rank.title, INK));
+        if (br.epithet != null && !br.epithet.isEmpty()) {
+            b.line(text(lang.epithet(br.epithet, br.family == Family.WITCHES), rankInk(rank)));
+        }
+        b.para(text(lang.t("ledger.level", br.level, lang.rank(rank)), INK));
         Pack pk = f.packOf(br);
         if (pk != null) {
-            MutableComponent of = text("of ", INK);
-            b.para(pk.met.contains(me) ? of.append(link(b, "pack:" + pk.id, cap(pk.title().substring(4)), LINK))
-                    : of.append(text(cap(pk.title().substring(4)), INK)));
+            MutableComponent of = text(lang.t(lang.packWord(pk.family).g() == 'f' ? "ledger.of.f" : "ledger.of") + " ", INK);
+            b.para(pk.met.contains(me) ? of.append(link(b, "pack:" + pk.id, packName(pk, lang), LINK))
+                    : of.append(text(packName(pk, lang), INK)));
         }
-        b.para(text(cap(br.family.title) + ". " + (br.alive ? "Alive" : br.finalDeath ? "Dead for good" : "Dead, for now")
-                + (br.timesReturned > 0 ? ", back " + times(br.timesReturned) : "") + ".", FADED));
-        if (r.nemesis) b.line(text("YOUR NEMESIS", BLOOD).withStyle(ChatFormatting.BOLD));
+        String state = br.alive ? g(lang, "ledger.alive", br) : br.finalDeath ? g(lang, "ledger.dead_for_good", br)
+                : g(lang, "ledger.dead", br);
+        b.para(text(Feud.cap(lang.family(br.family)) + ". " + state
+                + (br.timesReturned > 0 ? lang.t("ledger.back", times(lang, br.timesReturned)) : "") + ".", FADED));
+        if (r.nemesis) b.line(text(lang.t("ledger.nemesis"), BLOOD).withStyle(ChatFormatting.BOLD));
 
         if (!br.scars.isEmpty()) {
             b.gap();
-            b.line(text("SCARS", BLOOD).withStyle(ChatFormatting.BOLD));
-            for (Scar s : br.scars) b.line(text("■ " + scarName(s), INK));
+            b.line(text(lang.t("ledger.scars"), BLOOD).withStyle(ChatFormatting.BOLD));
+            for (Scar s : br.scars) b.line(text("■ " + g(lang, "ledger.scar." + s.key(), br), INK));
         }
-        traits(b, br, r, "STRENGTHS", GOOD, Trait.Kind.IMMUNITY, Trait.Kind.STRENGTH);
-        traits(b, br, r, "WEAKNESSES", BLOOD, Trait.Kind.WEAKNESS, null);
-        traits(b, br, r, "FEARS", KING, Trait.Kind.FEAR, null);
+        traits(b, br, r, lang.t("ledger.strengths"), GOOD, Trait.Kind.IMMUNITY, Trait.Kind.STRENGTH, lang);
+        traits(b, br, r, lang.t("ledger.weaknesses"), BLOOD, Trait.Kind.WEAKNESS, null, lang);
+        traits(b, br, r, lang.t("ledger.fears"), KING, Trait.Kind.FEAR, null, lang);
 
         List<ItemStack> stolen = live.data().stolen.get(br.id);
         if (stolen != null && !stolen.isEmpty()) {
             b.gap();
-            b.line(text("CARRIES", BLOOD).withStyle(ChatFormatting.BOLD));
-            for (ItemStack s : stolen) b.para(text("Your " + s.getHoverName().getString().toLowerCase(Locale.ROOT), INK));
+            b.line(text(lang.t("ledger.carries"), BLOOD).withStyle(ChatFormatting.BOLD));
+            for (ItemStack s : stolen) b.para(carried(lang, s));
         }
         if (!r.memories.isEmpty()) {
             b.gap();
-            b.line(text("WHAT IT REMEMBERS", BLOOD).withStyle(ChatFormatting.BOLD));
+            b.line(text(lang.t("ledger.remembers"), BLOOD).withStyle(ChatFormatting.BOLD));
             List<Memory> ms = new ArrayList<>(r.memories);
             for (int i = Math.max(0, ms.size() - 8); i < ms.size(); i++) {
                 Memory m = ms.get(i);
-                b.para(text("Day " + day(m.time()) + ": ", BLOOD).append(text(FeudCommand.memory(m), INK)));
+                b.para(text(lang.t("ledger.day", day(m.time())) + " ", BLOOD).append(text(memory(lang, m, br), INK)));
             }
         }
         b.gap();
-        if (pk != null && pk.met.contains(me)) b.line(link(b, "pack:" + pk.id, "◀ " + cap(pk.title().substring(4)), LINK));
-        b.line(back(b));
+        if (pk != null && pk.met.contains(me)) b.line(link(b, "pack:" + pk.id, "◀ " + packName(pk, lang), LINK));
+        b.line(back(b, lang));
     }
 
-    private static void traits(Book b, Brute br, Relation r, String title, int color, Trait.Kind kind, Trait.Kind also) {
+    private static void traits(Book b, Brute br, Relation r, String title, int color, Trait.Kind kind, Trait.Kind also,
+                               Lang lang) {
         List<Trait> knownTraits = new ArrayList<>();
         int hidden = 0;
         for (Trait t : br.traits) {
@@ -356,21 +371,22 @@ public final class Ledger {
         b.gap();
         b.line(text(title, color).withStyle(ChatFormatting.BOLD));
         for (Trait t : knownTraits) {
-            b.para(text(t.title, INK).withStyle(Style.EMPTY.withColor(INK)
-                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(t.description))))
+            b.para(text(lang.trait(t), INK).withStyle(Style.EMPTY.withColor(INK)
+                    .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, Component.literal(lang.traitText(t)))))
                     .append(text(" (?)", FADED)));
         }
-        for (int i = 0; i < hidden; i++) b.line(text("??? fight it to find out", FADED));
+        for (int i = 0; i < hidden; i++) b.line(text(g(lang, "ledger.trait.hidden", br), FADED));
     }
 
     // ---------------------------------------------------------------- pieces
 
-    private static MutableComponent bruteLink(Book b, Feud f, Brute br) {
+    private static MutableComponent bruteLink(Book b, Feud f, Brute br, Lang lang) {
         Rank rank = f.rank(br);
-        MutableComponent hover = Component.literal(br.fullName()).withStyle(Live.rankColor(rank))
-                .append(Component.literal("\nLevel " + br.level + " " + f.standing(br)).withStyle(ChatFormatting.GRAY))
-                .append(Component.literal("\nClick to open its page").withStyle(ChatFormatting.DARK_GRAY));
-        return Component.literal(br.fullName()).withStyle(Style.EMPTY.withColor(rankInk(rank)).withUnderlined(true)
+        String standing = f.standing(br, lang);
+        MutableComponent hover = Component.literal(lang.name(br)).withStyle(Live.rankColor(rank))
+                .append(Component.literal("\n" + lang.t("ledger.level", br.level, standing)).withStyle(ChatFormatting.GRAY))
+                .append(Component.literal("\n" + lang.t("ledger.open")).withStyle(ChatFormatting.DARK_GRAY));
+        return Component.literal(lang.name(br)).withStyle(Style.EMPTY.withColor(rankInk(rank)).withUnderlined(true)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.CHANGE_PAGE, Integer.toString(b.pageOf("brute:" + br.id))))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT, hover)));
     }
@@ -380,8 +396,8 @@ public final class Ledger {
                 .withClickEvent(new ClickEvent(ClickEvent.Action.CHANGE_PAGE, Integer.toString(b.pageOf(anchor)))));
     }
 
-    private static MutableComponent back(Book b) {
-        return link(b, "contents", "◀ Contents", LINK);
+    private static MutableComponent back(Book b, Lang lang) {
+        return link(b, "contents", "◀ " + lang.t("ledger.contents"), LINK);
     }
 
     private static MutableComponent text(String s, int color) {
@@ -401,28 +417,78 @@ public final class Ledger {
         return r != null && r.met;
     }
 
-    private static String scarName(Scar s) {
-        return switch (s) {
-            case BURNED -> "Burned";
-            case BROKEN -> "A broken leg";
-            case BLASTED -> "Half blown apart";
-            case PIERCED -> "Full of arrow holes";
-            case DROWNED -> "Drowned once";
-            case CUT -> "A face full of stitches";
-            case MAULED -> "Chewed by wolves";
+    /** A key's text, in its feminine form ({@code <key>.f}) for a Brute that is a she (the witches) when there is one. */
+    private static String g(Lang lang, String key, Brute br, Object... args) {
+        if (br.family == Family.WITCHES && lang.raw(key + ".f") != null) return lang.t(key + ".f", args);
+        return lang.t(key, args);
+    }
+
+    /** "Mossy Ravine Pack", "Clã da Ravina Musgosa": a pack's name without its article, capitalized. */
+    private static String packName(Pack pk, Lang lang) {
+        return Feud.cap(lang.clan(pk).bare(lang));
+    }
+
+    /** "right here", "120 blocks northeast": how far and which way from the player. */
+    private static String where(Lang lang, double fromX, double fromZ, int x, int z) {
+        double dx = x - fromX, dz = z - fromZ;
+        int d = (int) Math.round(Math.hypot(dx, dz));
+        if (d < 24) return lang.t("ledger.where.here");
+        String[] dirs = {"south", "southwest", "west", "northwest", "north", "northeast", "east", "southeast"};
+        double angle = Math.toDegrees(Math.atan2(-dx, dz));
+        int i = (int) Math.round(((angle % 360) + 360) % 360 / 45) % 8;
+        return lang.t("ledger.where", d, lang.t("ledger.dir." + dirs[i]));
+    }
+
+    /** "Camp", "Stronghold, being built (40%)", "Ruined Camp": {@link Pack#settlementLabel} in this language. */
+    private static String settlementLabel(Pack pk, boolean campsEnabled, Lang lang) {
+        SettlementTier t = pk.displayTier(campsEnabled);
+        if (t == SettlementTier.NONE) return "";
+        boolean showRuined = campsEnabled ? pk.ruined : (pk.builtTier > 0 && (pk.builtRuined || pk.ruined));
+        String title = showRuined ? lang.t("ledger.tier.ruined", lang.tier(t)) : lang.tier(t);
+        if (!campsEnabled) return title;
+        if (pk.works != null) {
+            String what = lang.tier(SettlementTier.byLevel(pk.works.toTier));
+            return lang.t(pk.works.repair ? "ledger.tier.rebuilding" : "ledger.tier.building", what, pk.works.percent());
+        }
+        if (pk.settling && !pk.siteSet) return lang.t("ledger.tier.moving", title);
+        if (!pk.ruined && pk.builtTier < (pk.tier == null ? SettlementTier.CAMP : pk.tier).level) {
+            return lang.t("ledger.tier.unbuilt", title);
+        }
+        return title;
+    }
+
+    /** What a Brute remembers of the player, one line. */
+    private static String memory(Lang lang, Memory m, Brute br) {
+        String d = m.detail();
+        String cause = d.isEmpty() ? d : lang.raw("ledger.cause." + d) != null ? lang.t("ledger.cause." + d) : d;
+        return switch (m.kind()) {
+            case KILLED_PLAYER -> d.isEmpty() ? lang.t("ledger.memory.killed_player") : lang.t("ledger.memory.killed_player.how", cause);
+            case ROSE -> lang.t("ledger.memory.rose");
+            case SAW_KILLS -> lang.t("ledger.memory.saw_kills");
+            case WAS_KILLED -> d.isEmpty() ? g(lang, "ledger.memory.was_killed", br) : g(lang, "ledger.memory.was_killed.how", br, cause);
+            case RETURNED -> lang.t("ledger.memory.returned");
+            case PLAYER_FLED -> g(lang, "ledger.memory.player_fled", br);
+            case IT_FLED -> lang.t("ledger.memory.it_fled");
+            case STOLE -> lang.t("ledger.memory.stole", d);
+            case WRECKED_CAMP -> lang.t("ledger.memory.wrecked_camp");
         };
+    }
+
+    /**
+     * "Your iron sword": a stolen item. In English as it always read; in other languages the item's own name goes to
+     * the client as it is, so the player's game names it in their language.
+     */
+    private static MutableComponent carried(Lang lang, ItemStack s) {
+        if (!lang.portuguese()) return text(lang.t("ledger.carries.item", s.getHoverName().getString().toLowerCase(Locale.ROOT)), INK);
+        return Langs.with(lang.t("ledger.carries.item", Langs.MARK), s.getHoverName()).withStyle(Style.EMPTY.withColor(INK));
     }
 
     private static long day(long time) {
         return time / Feud.DAY + 1;
     }
 
-    private static String times(int n) {
-        return n == 1 ? "once" : n == 2 ? "twice" : n + " times";
-    }
-
-    private static String cap(String s) {
-        return s.isEmpty() ? s : s.substring(0, 1).toUpperCase(Locale.ROOT) + s.substring(1);
+    private static String times(Lang lang, int n) {
+        return n == 1 ? lang.t("ledger.times.one") : n == 2 ? lang.t("ledger.times.two") : lang.t("ledger.times.many", n);
     }
 
     /** Lays text out in book pages of 14 lines of 114 pixels, and remembers where each section starts. */
