@@ -165,6 +165,7 @@ screen.mem.killed_player=Matou-te.
 screen.mem.killed_player.how=Matou-te ({0}).
 screen.mem.rose=Ergueu-se ao matar-te.
 screen.mem.saw_kills=Viu-te matar os seus, e ergueu-se.
+screen.mem.stood_ground=Aguentou-se contra ti, sobreviveu e ergueu-se.
 screen.mem.was_killed=Mataste-o.
 screen.mem.was_killed.f=Mataste-a.
 screen.mem.was_killed.how=Mataste-o ({0}).

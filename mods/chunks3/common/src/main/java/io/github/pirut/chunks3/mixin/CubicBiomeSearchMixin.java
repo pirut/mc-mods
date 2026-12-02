@@ -13,13 +13,23 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** /locate biome (and mods that search the same way) finds the Earth world's biomes, not the carrier's plains. */
+/**
+ * /locate biome (and anything else searching the level's biomes, such as biome compasses) finds the cubic world's
+ * biomes, not the carrier's fixed plains. The world's generator searches first, as it knows its own layout (Earth's
+ * ground and caves, a stacked world's layers at their real heights). Only a generator with no search of its own, or
+ * one that found nothing, falls back to vanilla's 3D spiral against the generator's biomes.
+ *
+ * <p>This used to be two injections at the head of the same method; the spiral one ran first and always answered,
+ * so a generator's own search was never reached (a stacked world could not find its upper layer's biomes at all).
+ */
 @Mixin(ServerLevel.class)
 abstract class CubicBiomeSearchMixin {
     @Inject(method = "findClosestBiome3d", at = @At("HEAD"), cancellable = true)
-    private void chunks3$earthBiomes(Predicate<Holder<Biome>> filter, BlockPos origin, int radius, int horizontalStep, int verticalStep,
+    private void chunks3$cubicBiomes(Predicate<Holder<Biome>> filter, BlockPos origin, int radius, int horizontalStep, int verticalStep,
             CallbackInfoReturnable<Pair<BlockPos, Holder<Biome>>> result) {
         CubeGenerator generator = CubicBiomes.generator((ServerLevel) (Object) this);
-        if (generator != null) result.setReturnValue(CubicBiomes.closest(generator, filter, origin, radius, horizontalStep, verticalStep));
+        if (generator == null) return;
+        Pair<BlockPos, Holder<Biome>> own = generator.findBiome(filter, origin, radius, Math.max(1, horizontalStep));
+        result.setReturnValue(own != null ? own : CubicBiomes.closest(generator, filter, origin, radius, horizontalStep, verticalStep));
     }
 }

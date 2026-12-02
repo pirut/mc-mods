@@ -32,19 +32,7 @@ repositories {
         url = 'https://api.modrinth.com/maven'
         content { includeGroup 'maven.modrinth' }
     }
-    // Google's copy of Maven Central first: Central answers GitHub's runners with 429 Too Many Requests when
-    // several jobs fetch the NeoForge tools at once. Anything missing there still comes from Central itself.
-    maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
     mavenCentral()
-}
-
-// Central itself goes last, after the repositories a mod's own build and the loader plugins add: Gradle gives up on a
-// 429 instead of trying the next repository, so a NeoForge or mod-host artifact must never be asked of Central first.
-afterEvaluate {
-    def central = repositories.findAll {
-        it instanceof MavenArtifactRepository && it.url.toString().startsWith('https://repo.maven.apache.org/')
-    }
-    central.each { repositories.remove(it); repositories.add(it) }
 }
 
 // Code and assets shared by the loaders live in mods/<mod>/common and go into every loader's jar.

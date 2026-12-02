@@ -12,11 +12,7 @@ java {
     withSourcesJar()
 }
 
-repositories {
-    // Google's copy of Maven Central first, as in mcmods.mod.gradle (Central rate-limits GitHub's runners).
-    maven { url = 'https://maven-central.storage-download.googleapis.com/maven2/' }
-    mavenCentral()
-}
+repositories { mavenCentral() }
 
 dependencies {
     testImplementation platform('org.junit:junit-bom:5.11.4')
