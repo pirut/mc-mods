@@ -159,6 +159,8 @@ public final class Live {
     final Map<UUID, Long> lastCrit = new HashMap<>();
     /** Reads the ground round pack homes for the strategic layer, off the server thread. */
     private final BiomeTerrain terrain = new BiomeTerrain(this::level);
+    /** The land cell by cell, for packs' ground (TERRITORY.md). */
+    final CellGround land = new CellGround(this::level);
     /** The packs' miners (WORK.md). */
     final Miners miners = new Miners(this);
     /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
@@ -195,6 +197,7 @@ public final class Live {
         this.data.feud.campsEnabled = BloodFeud.config().buildCamps;
         configure(this.data.feud);
         this.data.feud.terrain = terrain;
+        this.data.feud.ground = land;
         campBuilder.setHiring(this::hireBuilder);
     }
 
@@ -209,6 +212,7 @@ public final class Live {
         else if (f.strategist == null) f.strategist = new io.github.pirut.bloodfeud.feud.strategy.UtilityStrategist();
         f.tuning = cfg.tuning;
         f.deferStrategy = cfg.strategy && cfg.strategyAsync;
+        f.territoryOn = cfg.territory;
     }
 
     /**

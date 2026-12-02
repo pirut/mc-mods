@@ -1460,8 +1460,11 @@ public final class Feud {
 
     /** Whether packs hold ground as cells: the strategic layer is on and the game reads the land. */
     public boolean territorial() {
-        return strategist != null && ground != null;
+        return strategist != null && ground != null && territoryOn;
     }
+
+    /** The {@code territory} setting: off keeps packs' ground a radius round home, as before. */
+    public boolean territoryOn = true;
 
     /** How far a pack's power carries over the land, in crossing cost. */
     public double power(Pack p) {

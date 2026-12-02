@@ -989,6 +989,48 @@ def scenario_mine(args):
         say("saved in " + d)
 
 
+def scenario_territory(args):
+    """TERRITORY.md on a real server (T2): packs live nights on real generated land; their ground must grow as chunks
+    read from the land, organic in shape, without loading chunks or holding the server thread."""
+    d = out_dir("territory")
+    start(world="territory", seed=args.seed, fresh=True, strategy="on")
+    log = []
+    try:
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        import random
+        seed_packs(args.packs, random.Random(args.seed), sx, sz, 250, 700, grunts=8)
+        cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+
+        def each(n):
+            head = cmd("bloodfeud bridge land", quiet=True).splitlines()[0]
+            log.append(f"night {n}: {head}")
+            say(f"night {n}: {head}")
+        wait_nights(args.nights, on_night=each)
+        land = cmd("bloodfeud bridge land", quiet=True)
+        rows = [kv(l) for l in land.splitlines() if l.startswith("pack ")]
+        world = cmd(f"bloodfeud bridge land map {sx >> 4} {sz >> 4} 60", quiet=True)
+        perf = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        write(os.path.join(d, "land.txt"), land)
+        write(os.path.join(d, "map.txt"), world)
+        write(os.path.join(d, "perf.txt"), "\n".join(perf))
+        check_log()
+    finally:
+        stop()
+    grown = [r for r in rows if int(r["cells"]) >= 20]
+    irr = sorted(float(r["irregularity"]) for r in grown)
+    p = {**kv(perf[0]), **kv(perf[2])} if len(perf) > 2 else {}
+    ok = len(grown) * 2 >= len(rows) and rows
+    verdict = (f"territory: {'PASS' if ok else 'FAIL'} ({len(grown)} of {len(rows)} packs hold 20 chunks or more; "
+               f"cells {sorted(int(r['cells']) for r in rows)}; irregularity {irr}; longest night {p.get('longestNightMs')} ms, "
+               f"mod p95 {p.get('modTickP95Ms')} ms, longest mod tick {p.get('longestModTickMs')} ms)")
+    log.append(verdict)
+    write(os.path.join(d, "verdict.txt"), "\n".join(log))
+    print(world)
+    say(verdict + "; saved in " + d)
+
+
 def lang_keys(code):
     """Every key of a language's tables (all parts)."""
     keys = set()
@@ -1169,7 +1211,7 @@ def main(argv):
     pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
     pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army", "mine", "lang"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "army", "mine", "lang", "territory"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
@@ -1199,9 +1241,10 @@ def main(argv):
             prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0, "mine": 20, "lang": 12}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "army": 0, "mine": 20, "lang": 12, "territory": 12}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
-             "showcase": scenario_showcase, "army": scenario_army, "mine": scenario_mine, "lang": scenario_lang}[a.name](a)
+             "showcase": scenario_showcase, "army": scenario_army, "mine": scenario_mine, "lang": scenario_lang,
+             "territory": scenario_territory}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

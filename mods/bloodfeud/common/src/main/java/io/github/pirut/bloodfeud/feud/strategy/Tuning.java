@@ -105,7 +105,7 @@ public final class Tuning {
      * A pack's yields with territory: what its cells give on average, times (cells / terrCellsRef)^terrSizePow, kept
      * between terrSizeMin and terrSizeMax (a bigger ground gives more, less than in step).
      */
-    public double terrCellsRef = 100, terrSizePow = 0.5, terrSizeMin = 0.6, terrSizeMax = 1.6;
+    public double terrCellsRef = 400, terrSizePow = 1, terrSizeMin = 0.25, terrSizeMax = 1.2;
     /** Border cells the winner of a raid takes from the loser, when their grounds touch. */
     public double terrRaidCells = 3;
 
