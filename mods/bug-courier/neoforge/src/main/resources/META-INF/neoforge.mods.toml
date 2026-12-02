@@ -8,6 +8,7 @@ modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
 displayURL="https://github.com/pirut/mc-mods/tree/main/mods/bug-courier"
+logoFile="assets/bugcourier/icon.png"
 authors="${mod_authors}"
 # Client-side only: it adds no blocks, items or network traffic, so servers and clients never need to match.
 displayTest="IGNORE_ALL_VERSION"

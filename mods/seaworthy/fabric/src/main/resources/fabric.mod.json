@@ -10,6 +10,7 @@
     "sources": "https://github.com/pirut/mc-mods/tree/main/mods/seaworthy",
     "issues": "https://github.com/pirut/mc-mods/issues"
   },
+  "icon": "assets/seaworthy/icon.png",
   "license": "${mod_license}",
   "environment": "*",
   "entrypoints": {

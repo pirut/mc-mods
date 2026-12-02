@@ -8,6 +8,7 @@ modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
 displayURL = "https://github.com/pirut/mc-mods/tree/main/mods/seaworthy"
+logoFile = "assets/seaworthy/icon.png"
 authors = "${mod_authors}"
 description = '''${mod_description}'''
 
