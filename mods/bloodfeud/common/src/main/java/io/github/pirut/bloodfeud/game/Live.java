@@ -1166,7 +1166,10 @@ public final class Live {
         if (siege && tier >= SettlementTier.STRONGHOLD.level
                 && level.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) {
             Mob sapper = spawnMember(level, pk, "minecraft:creeper", mob.blockPosition(), false, outing, pk.id);
-            if (sapper != null) sapper.setTarget(p);
+            if (sapper != null) {
+                sapper.setTarget(p);
+                BloodFeud.LOG.debug("Blood Feud: a creeper came with the patrol of {} for {}'s walls", pk.title(), p.getName().getString());
+            }
         }
         for (int i = 0; i < grunts; i++) {
             Mob g = spawnMember(level, pk, type, mob.blockPosition(), false, outing, pk.id);
@@ -1259,7 +1262,7 @@ public final class Live {
      */
     void eachSieger(java.util.function.ObjIntConsumer<Mob> each) {
         for (Active a : new ArrayList<>(active.values())) {
-            if (a.leaveUntil >= 0) continue;
+            if (a.leaveUntil >= 0 || a.fleeUntil > gameTime()) continue; // walking off, or running: not laying siege
             ServerLevel level = server.getLevel(a.dimension);
             Brute b = data.feud.brute(a.brute);
             if (level == null || b == null || !(level.getEntity(a.entity) instanceof Mob mob) || !mob.isAlive()) continue;

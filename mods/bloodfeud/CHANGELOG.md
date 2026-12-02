@@ -5,7 +5,8 @@
 - **Sieges, if you turn them on** (`sieges=true`, off by default; asked for in #94 and #26). What a pack sends after
   you breaks through the blocks in its way when it can't reach you: wood, glass and stone for a camp's pack, deepslate for
   an Outpost's, iron for a Stronghold's, anything short of obsidian for a Town's. Blocks drop as if mined; chests and
-  anything else that holds something are never broken; nothing happens with the `mobGriefing` game rule off. Stronger
+  anything else that holds something are never broken; nothing happens with the `mobGriefing` game rule off. What
+  a pack sent out no longer forgets a player it can't see: it is after the nearest one within 24 blocks. Stronger
   packs send bigger patrols, and from a Stronghold up a creeper comes along for the wall. With `sieges=false` nothing
   changes: Blood Feud still never touches a player's build.
 - **Packs that scheme** (the strategic layer, `strategy=true` by default). Packs near players weigh each night what to

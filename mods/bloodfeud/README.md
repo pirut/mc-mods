@@ -154,6 +154,8 @@ Out of the box, Blood Feud never touches what you built: a wall keeps a pack out
 - **They break in.** A Brute or a pack mob that is after you and can't reach you stops at the wall for a second, then
   breaks the block in its way, with the cracks and sounds of someone digging, and comes through. It cuts a doorway on
   the level, steps up to a player above it and down to one below.
+- **A wall doesn't hide you.** In the plain game a mob forgets you three seconds after it loses sight of you. With
+  sieges on, what a pack sent out is after the nearest player within 24 blocks, seen or not.
 - **Stronger packs break harder things.** A lone Brute or a camp's pack gets through wood, dirt, glass,
   stone and bricks; an Outpost's through deepslate and end stone too; a Stronghold's through iron doors, iron bars and
   metal blocks; a Town's through anything short of obsidian. Obsidian always holds.

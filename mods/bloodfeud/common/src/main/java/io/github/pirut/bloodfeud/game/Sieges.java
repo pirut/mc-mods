@@ -1,5 +1,6 @@
 package io.github.pirut.bloodfeud.game;
 
+import io.github.pirut.bloodfeud.BloodFeud;
 import io.github.pirut.bloodfeud.feud.SiegeRules;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceKey;
@@ -30,7 +31,8 @@ import java.util.UUID;
  * Rules:
  * <ul>
  * <li>Only mobs the feud sent out (Brutes, and the members of their outings) that are after a player, within
- * {@value #RANGE} blocks, and have stood still with no way to them for {@value #STUCK_TICKS} ticks.</li>
+ * {@value #RANGE} blocks, and have stood still with no way to them for {@value #STUCK_TICKS} ticks. A wall
+ * doesn't hide a player from them: with no target of its own, such a mob is after the nearest player in reach.</li>
  * <li>They break the block in their way toward the player, one at a time, with the cracks and sounds of a player
  * digging. The block drops as if mined, so nothing is lost for good.</li>
  * <li>How hard a block they can break grows with their pack ({@link SiegeRules#maxHardness}): a camp gets through wood, glass
@@ -71,6 +73,16 @@ final class Sieges {
         live.eachSieger((mob, tier) -> {
             if (!(mob.level() instanceof ServerLevel level)) return;
             LivingEntity target = mob.getTarget();
+            if (target == null) {
+                // The game only goes after what it can see, and forgets a target it hasn't seen for three seconds.
+                // A siege knows its player is in there: the nearest one in reach is who it is after.
+                Player near = level.getNearestPlayer(mob.getX(), mob.getY(), mob.getZ(), RANGE,
+                        e -> e instanceof Player q && q.isAlive() && !q.isCreative() && !q.isSpectator());
+                if (near != null) {
+                    mob.setTarget(near);
+                    target = near;
+                }
+            }
             if (!(target instanceof Player p) || p.isCreative() || p.isSpectator()) {
                 stop(live.server, mob.getUUID());
                 return;
@@ -140,6 +152,7 @@ final class Sieges {
                 }
                 if (mob instanceof Creeper creeper) {
                     creeper.ignite();
+                    BloodFeud.LOG.debug("Blood Feud: a siege creeper lit itself at the wall at {}", pos);
                     return;
                 }
                 job.pos = pos;
