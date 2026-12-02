@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-alpha.4
+
+- **Pirut Lib is its own download now.** Blood Feud, CC: Agent and Bug Courier no longer pack it inside their jars; they
+  list it as a required dependency on Modrinth and CurseForge, so launchers install it with them. It also carries the
+  small plain-Java helpers (common-lib) those mods used to pack themselves.
+
 ## 0.1.0-alpha.3
 
 - `ClientHooks.livingLayer`: add a render layer to every mob renderer (players excluded), on both loaders.

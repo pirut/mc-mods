@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.0-beta.4
 
+- **Pirut Lib is now a separate download.** It is no longer packed inside this mod. Launchers that install from Modrinth or CurseForge add it for you; if you install jars by hand, put [Pirut Lib](https://modrinth.com/mod/pirut-lib) in your mods folder too.
 - **Sieges, if you turn them on** (`sieges=true`, off by default; asked for in #94 and #26). What a pack sends after
   you breaks through the blocks in its way when it can't reach you: wood, glass and stone for a camp's pack, deepslate for
   an Outpost's, iron for a Stronghold's, anything short of obsidian for a Town's. Blocks drop as if mined; chests and

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.3-beta.2
+
+- **Pirut Lib is now a separate download.** It is no longer packed inside this mod. Launchers that install from Modrinth or CurseForge add it for you; if you install jars by hand, put [Pirut Lib](https://modrinth.com/mod/pirut-lib) in your mods folder too.
+
 ## 0.5.3-beta.1
 
 - Both loader JARs omit the pty4j Windows native bundle. For Windows full-screen terminals,
