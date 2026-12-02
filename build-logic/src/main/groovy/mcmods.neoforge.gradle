@@ -23,6 +23,7 @@ neoForge {
     }
 }
 
+// common-lib is nested only in Pirut Lib's jar; mods that build on Pirut Lib get it from there.
 if (usesCommonLib) {
     dependencies {
         jarJar(project(':common-lib'))
@@ -30,16 +31,25 @@ if (usesCommonLib) {
     }
 }
 
-// Pirut Lib (mods/pirutlib), when the mod asks for it with uses_pirut_lib=true: compiled against, nested in the
-// jar, and loaded as a mod in dev runs.
-if (findProperty('uses_pirut_lib')?.toString() == 'true' && project.path != ':pirutlib:neoforge') {
+// Pirut Lib (mods/pirutlib), when the mod asks for it with uses_pirut_lib=true: compiled against and loaded as a mod
+// in dev runs, but not nested. Players get it as a required dependency.
+if (usesPirutLib) {
     evaluationDependsOn(':pirutlib:neoforge')
     def lib = project(':pirutlib:neoforge')
     dependencies {
         implementation lib
-        jarJar(lib)
+        additionalRuntimeClasspath project(':common-lib')
     }
     neoForge.mods {
         pirutlib { sourceSet lib.sourceSets.main }
     }
 }
+
+def checkNestedMods = tasks.register('checkNoNestedMods') {
+    group = 'verification'
+    description = 'Fails when the jar nests another mod instead of depending on it.'
+    def jarFile = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(jarFile)
+    doLast { checkNoNestedMods(jarFile.get().asFile) }
+}
+tasks.named('check') { dependsOn checkNestedMods }

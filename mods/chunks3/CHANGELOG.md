@@ -1,16 +1,9 @@
 # Changelog
 
-## 0.1.0-beta.6
+## 0.1.0-beta.7
 
-- Zoom in on distant terrain to see real blocks. The area under the crosshair sharpens first, including on supported multiplayer servers.
-- Panning while zoomed is smoother. Terrain planning and decoding run in the background, and large meshes upload a piece at a time.
-
-## 0.1.0-beta.5
-
-- Chunks3: far terrain shows trees worked out from the seed (#70)
-
-## Unreleased
-
+- **One biome search, not two.** A generator's own biome search (`/locate biome`) now runs before the generic spiral
+  instead of never running.
 - **Issue fixes from Earth Platform's build 89.** A tree another mod builds with a null root placer no longer fails
   the cube (it left a square hole); each hook into another mod is checked against the installed mod and left out with
   one log line when it no longer fits (`MixinTargetCheck`); ProtoManly's Weather storms no longer stop the game;
@@ -43,6 +36,15 @@
   into cube columns players edited (`FarColumn.edited`), by the edit signals far terrain already keeps.
   `CubeGenerator.farFingerprint` puts a generator's far mode in the stamp of far columns kept on disk.
 - **Known limitation:** a cleared forest can still show canopy from very far away (level 5+) until a build exists there.
+
+## 0.1.0-beta.6
+
+- Zoom in on distant terrain to see real blocks. The area under the crosshair sharpens first, including on supported multiplayer servers.
+- Panning while zoomed is smoother. Terrain planning and decoding run in the background, and large meshes upload a piece at a time.
+
+## 0.1.0-beta.5
+
+- Chunks3: far terrain shows trees worked out from the seed (#70)
 
 ## 0.1.0-beta.4
 

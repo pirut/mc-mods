@@ -123,7 +123,7 @@ jobs:
           mod_labels=()
           while IFS= read -r m; do
             [ -n "$m" ] && mod_labels+=("$m")
-          done < <(jq -r '[.[] | select(startswith("mod:")) | sub("^mod:"; "") | select(length > 0)] | unique | sort_by([(. != "pirutlib"), .]) | .[]' <<<"$labels_json")
+          done < <(jq -r '[.[] | select(startswith("mod:")) | sub("^mod:"; "") | select(length > 0)] | unique | sort_by([(. != "pirutlib"), (. != "chunks3"), .]) | .[]' <<<"$labels_json")
 
           if [ "${#release_labels[@]}" -eq 0 ]; then
             if [ -n "$comment_id" ]; then

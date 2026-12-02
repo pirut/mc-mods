@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.1
+
+- **Pirut Lib is now a separate download.** It is no longer packed inside this mod. Launchers that install from Modrinth or CurseForge add it for you; if you install jars by hand, put [Pirut Lib](https://modrinth.com/mod/pirut-lib) in your mods folder too.
+
 ## 0.1.0
 
 First full release, for Minecraft 1.21.1 on NeoForge 21.1.256 or later and on Fabric (with Fabric API).

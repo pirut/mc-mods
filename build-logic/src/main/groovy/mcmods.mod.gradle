@@ -86,14 +86,68 @@ metadata.mod_version = mod_version
 // The same values for the loader plugins' dependencies (a mod's own gradle.properties isn't a property of its
 // loader projects: the repo's shared value would win there).
 ext.modMetadata = metadata
+
+// Pirut Lib and Chunks3 are mods of their own that players install next to the mods that need them (launchers
+// fetch them from Modrinth and CurseForge as required dependencies). A mod never nests another mod in its jars.
+//
+// uses_pirut_lib=true: the mod builds on Pirut Lib (mods/pirutlib), and on common-lib, which Pirut Lib carries.
+//   Set pirutlib_min to the oldest Pirut Lib version the mod works with; the metadata files get it as
+//   ${pirutlib_version_range} (neoforge.mods.toml) and ${pirutlib_fabric_range} (fabric.mod.json).
+// uses_chunks3=true: the mod needs Chunks3 (mods/chunks3). Set chunks3_min the same way (${chunks3_version_range},
+//   ${chunks3_fabric_range}). The mod's loader build.gradle adds the Chunks3 project itself (see mods/axismundi).
+// The release script lists both as required dependencies on Modrinth and CurseForge.
+def modName = project.parent.name
+ext.isPirutLib = modName == 'pirutlib'
+ext.usesPirutLib = !isPirutLib && metadata.uses_pirut_lib == 'true'
+ext.usesChunks3 = modName != 'chunks3' && metadata.uses_chunks3 == 'true'
+// common-lib is nested only in Pirut Lib's jars, so exactly one mod ships it.
+ext.usesCommonLib = isPirutLib
+if (!isPirutLib && metadata.uses_common_lib == 'true') {
+    throw new GradleException("${modName}: uses_common_lib is gone. common-lib now ships inside Pirut Lib: set " +
+            "uses_pirut_lib=true and pirutlib_min in mods/${modName}/gradle.properties instead.")
+}
+['pirutlib': usesPirutLib, 'chunks3': usesChunks3].each { lib, used ->
+    if (!used) return
+    def min = metadata["${lib}_min"]
+    if (!min) {
+        throw new GradleException("${modName}: uses_${lib == 'pirutlib' ? 'pirut_lib' : lib}=true needs ${lib}_min " +
+                "(the oldest ${lib} version it works with) in mods/${modName}/gradle.properties.")
+    }
+    metadata["${lib}_version_range"] = "[${min},)".toString()
+    metadata["${lib}_fabric_range"] = ">=${min}".toString()
+}
+// After the Pirut Lib / Chunks3 ranges are in, so the metadata files can use them.
 tasks.named('processResources', ProcessResources) {
     inputs.properties metadata
     filesMatching(['META-INF/neoforge.mods.toml', 'fabric.mod.json']) { expand metadata }
 }
 
-// Bundles the internal library (common-lib) into the jar when the mod asks for it with uses_common_lib=true.
-// Each loader plugin nests it its own way (jarJar / include); the newest copy wins when several mods have it.
-ext.usesCommonLib = findProperty('uses_common_lib')?.toString() == 'true'
-if (usesCommonLib) {
+if (usesCommonLib || usesPirutLib) {
     dependencies { implementation project(':common-lib') }
+}
+
+// Fails the build when a jar nests another mod. Nested plain libraries (common-lib in Pirut Lib, pty4j in CC: Agent)
+// are fine; a nested jar with its own neoforge.mods.toml, or a fabric.mod.json that Loom didn't generate for a plain
+// library, is a mod and must be a dependency instead. Each loader plugin points it at its final jar.
+ext.checkNoNestedMods = { File jarFile ->
+    def bad = []
+    new java.util.zip.ZipFile(jarFile).withCloseable { outer ->
+        outer.entries().findAll { !it.directory && it.name.endsWith('.jar') &&
+                (it.name.startsWith('META-INF/jarjar/') || it.name.startsWith('META-INF/jars/')) }.each { e ->
+            def zin = new java.util.zip.ZipInputStream(outer.getInputStream(e))
+            def entry
+            while ((entry = zin.nextEntry) != null) {
+                if (entry.name == 'META-INF/neoforge.mods.toml' || entry.name == 'META-INF/mods.toml') {
+                    bad << e.name
+                } else if (entry.name == 'fabric.mod.json' && !new String(zin.readAllBytes(), 'UTF-8').contains('fabric-loom:generated')) {
+                    bad << e.name
+                }
+            }
+            zin.close()
+        }
+    }
+    if (bad) {
+        throw new GradleException("${jarFile.name} nests other mods: ${bad.unique().join(', ')}. Mods must not bundle " +
+                "mods; declare them as required dependencies instead (see uses_pirut_lib / uses_chunks3 in build-logic).")
+    }
 }

@@ -30,10 +30,26 @@ mods/<mod>/           one folder per mod
   neoforge/ fabric/   entry points and loader-only code
   example/            optional: a never-released example mod that uses it (see mods/chunks3)
 build-logic/          shared Gradle plugins: mcmods.neoforge, mcmods.fabric, mcmods.library
-common-lib/           plain-Java internal library a mod can bundle into its jars (uses_common_lib=true)
+common-lib/           plain-Java internal library, shipped inside Pirut Lib's jars
 mods/pirutlib/        Pirut Lib: shared loader hooks and game helpers a mod can build on (uses_pirut_lib=true)
 template/             a buildable example mod to copy for a new one
 ```
+
+### Libraries are dependencies, never bundled
+
+No mod nests another mod in its jars. Pirut Lib (`mods/pirutlib`, which also carries common-lib) and Chunks3
+(`mods/chunks3`) are released as mods of their own, and the mods that need them say so:
+
+- `uses_pirut_lib=true` + `pirutlib_min=<oldest version it works with>`, or `uses_chunks3=true` + `chunks3_min=...`,
+  in the mod's `gradle.properties`.
+- A required dependency in `neoforge.mods.toml` (`versionRange = "${pirutlib_version_range}"`) and `fabric.mod.json`
+  (`"pirutlib": "${pirutlib_fabric_range}"`); the build fills the ranges in from the `_min` value.
+- The release script adds the library to the version's required dependencies on Modrinth (from the library's
+  `modrinth_project_id`) and CurseForge (its `curseforge_slug`), so launchers install it with the mod. If the library
+  isn't on CurseForge yet, the CurseForge upload fails rather than publishing a version that can't start. Modrinth is
+  optional: a mod whose library isn't on Modrinth just skips Modrinth.
+- `./gradlew build` fails (`checkNoNestedMods`) if a jar nests another mod. Plain libraries (common-lib inside Pirut
+  Lib, pty4j inside CC: Agent) are fine.
 
 The repo's `gradle.properties` holds the versions every mod shares (Minecraft, NeoForge, Fabric Loader and
 API, Parchment). A mod can override any of them in its own `gradle.properties`, and every value there fills

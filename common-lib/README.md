@@ -1,8 +1,9 @@
 # common-lib
 
-Internal code shared by the mods in this repo. It is not a mod and is never released on its own: a mod that
-sets `uses_common_lib=true` in its `gradle.properties` gets it nested inside its jars (`jarJar` on NeoForge,
-`include` on Fabric), so players never need an extra download.
+Internal code shared by the mods in this repo. It is not a mod and is never released on its own: it is nested
+only inside [Pirut Lib](../mods/pirutlib)'s jars (`jarJar` on NeoForge, `include` on Fabric). A mod that sets
+`uses_pirut_lib=true` compiles against it and gets it at run time from Pirut Lib, which players install next to
+the mod (launchers fetch it as a required dependency).
 
 What's in it:
 
