@@ -5,7 +5,7 @@
 - **Chunks3 is listed as a required download** on Modrinth and CurseForge, so launchers install it with Axis Mundi.
 - **`/locate` finds biomes in every layer.** Axis Mundi's own biome search now runs before the generic one: End biomes
   can be located, and Nether biomes are no longer found thousands of blocks away in the lower blend band (fixed in
-  Chunks3; now needs Chunks3 0.1.0-beta.7 or newer).
+  Chunks3 0.1.0-beta.7, so update Chunks3 too).
 - Tested on dedicated servers (NeoForge and Fabric), including two players crossing between layers through Nether and
   End portals, bed and respawn-anchor respawns, a rejoin and a restart.
 
