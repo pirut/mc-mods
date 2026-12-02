@@ -302,7 +302,9 @@ def first_boot(s):
 
     # B sets a bed at the portal site in the Overworld band, dies in the Nether, and wakes at the bed.
     bx, by, bz = px - 2, py, pz + 2
-    s.cmd(f"{IN_AXIS} setblock {bx} {by} {bz} minecraft:red_bed[facing=south,part=foot]")
+    placed = until(lambda: s.cmd(f"{IN_AXIS} setblock {bx} {by} {bz} minecraft:red_bed[facing=south,part=foot]"),
+                   lambda a: "changed the block" in a.lower(), 30)
+    report.check(f"{s.label}: the bed is placed", "changed the block" in placed.lower(), placed.strip()[:120])
     s.cmd(f"{IN_AXIS} setblock {bx} {by} {bz + 1} minecraft:red_bed[facing=south,part=head]")
     s.cmd(f"{IN_AXIS} spawnpoint AxisB {bx} {by} {bz}")
     s.tp("AxisB", -300.5, -330, 200.5)
@@ -315,7 +317,9 @@ def first_boot(s):
     if s.settled("AxisB", "is back in the Nether", in_band("nether")):
         s.cmd(f"{IN_AXIS} fill {ax - 4} {ay} {az - 4} {ax + 4} {ay + 3} {az + 4} minecraft:air")
         s.cmd(f"{IN_AXIS} fill {ax - 4} {ay - 1} {az - 4} {ax + 4} {ay - 1} {az + 4} minecraft:netherrack")
-        s.cmd(f"{IN_AXIS} setblock {ax} {ay} {az} minecraft:respawn_anchor[charges=4]")
+        placed = until(lambda: s.cmd(f"{IN_AXIS} setblock {ax} {ay} {az} minecraft:respawn_anchor[charges=4]"),
+                       lambda a: "changed the block" in a.lower(), 30)
+        report.check(f"{s.label}: the anchor is placed", "changed the block" in placed.lower(), placed.strip()[:120])
         s.cmd(f"{IN_AXIS} spawnpoint AxisB {ax} {ay} {az}")
         s.tp("AxisB", 0.5, 720, 0.5)
         if s.settled("AxisB", "is in the End", in_band("end")):

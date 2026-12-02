@@ -4,8 +4,7 @@
 //
 // Reads one command per line on stdin and answers each with one JSON line on stdout:
 //   status            -> {pos, health, dim, spawned, deaths, ready}
-//   mark              -> forgets the cubes received so far
-//   has <cx> <cy> <cz> -> whether that cube arrived since the last mark
+//   has <cx> <cy> <cz> -> whether the client holds that cube now (sent and not unloaded since)
 //   step <dx> <dz>    -> moves by a small horizontal step (as walking would)
 //   quit              -> leaves the server
 // Events (join, death, kick, end) are printed as they happen with an "ev" field.
@@ -34,6 +33,17 @@ bot._client.on('custom_payload', p => {
     const at = { i: 0 }
     const x = varint(p.data, at), y = varint(p.data, at), z = varint(p.data, at)
     cubes.add(`${x},${y},${z}`)
+  } else if (p.channel === 'chunks3:cube_unload') {
+    // A long array of Chunks3 CubeKey.pack keys: x and z in 22 bits each, y in 20, all signed.
+    const at = { i: 0 }
+    const count = varint(p.data, at)
+    for (let n = 0; n < count; n++) {
+      const key = p.data.readBigInt64BE(at.i)
+      at.i += 8
+      const signed = (value, bits) => Number(BigInt.asIntN(bits, value))
+      const x = signed(key >> 42n, 22), z = signed(key >> 20n, 22), y = signed(key, 20)
+      cubes.delete(`${x},${y},${z}`)
+    }
   } else if (p.channel === 'axismundi:spawn_ready') {
     ready = true
   }
@@ -59,8 +69,6 @@ require('readline').createInterface({ input: process.stdin }).on('line', line =>
   if (cmd === 'status') {
     out({ pos: p && { x: p.x, y: p.y, z: p.z }, health: bot.health, dim: bot.game && bot.game.dimension,
       spawned, deaths, ready, ended })
-  } else if (cmd === 'mark') {
-    cubes.clear(); out({ ok: true })
   } else if (cmd === 'has') {
     out({ has: cubes.has(args.join(',')) })
   } else if (cmd === 'step') {
