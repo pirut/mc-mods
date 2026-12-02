@@ -1,6 +1,6 @@
 # Axis Mundi: copy
 
-Lines marked **[verify]** describe portal or dragon behaviour. Check each one against the shipped jar before it goes anywhere public, and cut it if the behaviour changed.
+The portal, dragon and advancement lines below are checked by the client play-test (`axismundi-client-playtest.yml`) and the NeoForge integration tests. If that behaviour changes, update the lines here too.
 
 ## Name
 
@@ -22,9 +22,9 @@ Lines marked **[verify]** describe portal or dragon behaviour. Check each one ag
 > - **Every layer full-scale, nothing squeezed.** The Nether, the Overworld and the End are the real vanilla generators at full vanilla scale, stacked on cubic chunks.
 > - **Full-scale vanilla terrain and structures for your seed, with reworked seams.** The Nether's roof and the Overworld's floor are replaced by transition bands.
 > - **Blended seams you can dig or fly through.** Between Y −272 and −65, deepslate gives way to blackstone. Between Y 320 and 639, the sky darkens into end-stone islets.
-> - **Portals become shafts.** A Nether portal lit in the Overworld takes you straight down to the same X and Z in the Nether, and back. **[verify]**
-> - **The End portal launches you up** to the End, which starts at Y 640. **[verify]**
-> - **The dragon fight happens in the End layer of the same world.** **[verify]**
+> - **Portals become shafts.** A Nether portal lit in the Overworld takes you straight down to the same X and Z in the Nether, and back.
+> - **The End portal launches you up** to the End, which starts at Y 640.
+> - **The dragon fight happens in the End layer of the same world.**
 >
 > Built on Chunks3, a cubic-chunks engine. NeoForge and Fabric, Minecraft 1.21.1.
 
@@ -56,9 +56,9 @@ Lines marked **[verify]** describe portal or dragon behaviour. Check each one ag
   - Y 640 and climbing!
 - **Advancements:**
   - **Axis Mundi** (root): One world, three layers.
-  - **Through the Floor:** Dig down into the Nether. **[verify]** the trigger (entering Y −272 or below)
-  - **Above the Clouds:** Climb into the upper transition. **[verify]** the trigger (reaching Y 320 or above)
-  - **Dragon Overhead:** Fight the dragon in the End layer of the same world. **[verify]**
+  - **Through the Floor:** Dig down into the Nether. (Trigger: reaching Y −273 or below, the Nether layer.)
+  - **Above the Clouds:** Climb into the upper transition. (Trigger: reaching Y 320 or above.)
+  - **Dragon Overhead:** Fight the dragon in the End layer of the same world. (Trigger: killing the dragon there.)
 
 ## README section dividers
 

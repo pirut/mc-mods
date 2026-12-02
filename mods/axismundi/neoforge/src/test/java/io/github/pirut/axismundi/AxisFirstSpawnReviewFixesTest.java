@@ -658,6 +658,14 @@ class AxisFirstSpawnReviewFixesTest {
             int bxLeaf = lx + 32;
             int bzLeaf = lz + 32;
             BlockPos[] leafProbePos = new BlockPos[1];
+            // The single CubicEvents.tick below must land C (and so fire the listener) in that very tick. Arrivals only
+            // go once the cubes round the landing are loaded and its structures known, and the spawn's cubes can be let
+            // go while the players stand away from it. Wait for the structures here, then load the cubes in the same
+            // server task as the tick, so the landing is ready whatever the runner's timing.
+            waitUntil(server, () -> {
+                ServerCubeWorld cubes = (ServerCubeWorld) CubicLevel.of(axis);
+                return cubes.structuresReadyAround(landingAt(cubes, lx, lz));
+            }, 120_000, "structures known round the spawn landing");
             NeoForge.EVENT_BUS.addListener(midArriveMutator);
             try {
                 onServer(server, () -> {
@@ -688,6 +696,11 @@ class AxisFirstSpawnReviewFixesTest {
                     assertTrue(CubicEvents.arrivalPending(playerA));
                     assertTrue(CubicEvents.arrivalPending(playerB));
                     assertTrue(CubicEvents.arrivalPending(playerC));
+
+                    BlockPos landing = landingAt(cubes, lx, lz);
+                    AxisReadiness.ensureLoadedSync(axis, landing, 1);
+                    assertTrue(cubes.readyAround(landing) && cubes.structuresReadyAround(landing),
+                            "Precondition: the spawn landing must be ready so C lands in this tick");
 
                     AxisRespawn.STAND_ON_INVOKED_FOR_TEST.clear();
                     AxisRespawn.recordStandOnForTest = true;
@@ -1354,5 +1367,10 @@ class AxisFirstSpawnReviewFixesTest {
         } finally {
             server.stopAndJoin();
         }
+    }
+
+    /** The block CubicEvents.arrive waits on for an arrival at this column: the ground or water surface. */
+    private static BlockPos landingAt(ServerCubeWorld cubes, int x, int z) {
+        return new BlockPos(x, Math.max(cubes.generator().surfaceY(x, z), cubes.generator().waterY(x, z)), z);
     }
 }

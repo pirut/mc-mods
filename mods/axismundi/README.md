@@ -45,12 +45,13 @@ The whole world is one dimension, so Axis Mundi applies each layer's look and ru
 | Monster spawn light | Nether rule | Overworld rule | Overworld rule | Overworld rule | Overworld rule |
 | Phantoms (still need night and open sky) | no | no | yes | yes | no |
 
-Compass and clock behaviour by layer and per-layer music are not in this beta. Shader packs that draw their own sky pick it by dimension, so with Iris they show one sky for the whole world. These rules are marked **[verify]** until they are checked against the released jar.
+Compass and clock behaviour by layer and per-layer music are not in this beta. Shader packs that draw their own sky pick it by dimension, so with Iris they show one sky for the whole world.
 
 ## How to start
 
 - **Singleplayer:** on the Create World screen, set the world type to **Axis Mundi**.
-- **Server:** in `server.properties`, set `level-type=axismundi\:axis_mundi` before the first start. The world type cannot be switched on an existing world.
+- **Server:** in `server.properties`, set `level-type=axismundi\:axis_mundi` before the first start. The world type cannot be switched on an existing world. Commands typed in the server console (or sent over RCON) run in `minecraft:overworld`, which in an Axis Mundi world is a hidden source level. Prefix them with `execute in axismundi:world run`, for example `execute in axismundi:world run locate structure minecraft:fortress`. Commands run by a player already run in the right world.
+- **Force-loading:** `/forceload` keeps the cubes around the height it was run from, and each chunk keeps up to four such heights. To keep a farm loaded in the Nether or End layer, run it while standing there, or with `execute positioned <x> <y> <z> run forceload add <x> <z>`.
 
 The world type has no tooltip on the picker (Minecraft 1.21.1 only shows one for Amplified). In short: the Nether below, the End above, one world, every layer full-scale.
 
@@ -58,11 +59,9 @@ Install [Chunks3](../chunks3) `0.1.0-beta.4` or newer next to Axis Mundi. On Fab
 
 ## How portals work
 
-<!-- [verify] Check the dragon line against the shipped jar and cut it if the behaviour changed. The portal lines are covered by AxisPortalsIntegrationTest. -->
-
 - A Nether portal lit in the Overworld searches for an exit near the same X and Z in the Nether. The linked exit brings you back.
 - The End portal launches you up to the End, which starts at Y 640.
-- The dragon fight happens in the End layer of the same world. **[verify]**
+- The dragon fight happens in the End layer of the same world.
 
 There are no separate dimensions to travel to, so portals become shafts within the one world.
 
@@ -88,7 +87,6 @@ Axis Mundi adds a tab with four advancements: **Axis Mundi** (root), **Through t
 - Features whose placement depends on chunk generation order (such as chorus flowers at the outer End island borders) match vanilla only when chunks are requested in the same order.
 - The Nether's roof and the Overworld's floor are not vanilla. The transition bands replace them.
 - The advancement tab is English only for now.
-- Dragon, transition and atmosphere behaviour is marked **[verify]** until it is checked against the released jar.
 
 ## Generation parity
 
