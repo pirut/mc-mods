@@ -164,6 +164,19 @@ public final class Live {
     /** Longest the server waits for off-thread decisions when a new night starts before deciding them itself. */
     private static final long STRATEGY_TIMEOUT_MS = 2000;
     private long lastNightIndex = Long.MIN_VALUE;
+    /**
+     * Test bridge only ({@link Bridge}): places that count as a player standing there when a night is played, so packs
+     * wake on a server nobody has joined. Never filled unless the server runs with -Dbloodfeud.bridge=true.
+     */
+    final List<Feud.PlayerSpot> watchers = new ArrayList<>();
+    /** Nights played since the server started, and the longest one (for the test bridge). */
+    int nightsPlayed;
+    long longestNightNanos;
+    /** Test bridge only: every tick's time since the last perf reset, in nanoseconds (null when not recording). */
+    long[] tickSamples;
+    int tickSampleCount;
+    /** How long the mod's own part of the last tick took, and the longest since the last perf reset. */
+    long lastLiveTickNanos, longestLiveTickNanos;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -250,6 +263,79 @@ public final class Live {
         }
         Earth.stopped();
         instance = null;
+    }
+
+    // ---------------------------------------------------------------- test bridge (only with -Dbloodfeud.bridge=true)
+
+    /**
+     * The time the previous server tick took, into {@link #tickSamples}: the server's own record of it plus this mod's
+     * part. The mod runs at the end of the tick (Fabric's END_SERVER_TICK, NeoForge's ServerTickEvent.Post), which on
+     * 1.21.1 comes after the server has recorded the tick's time, so the server's record alone leaves the mod out.
+     */
+    private void recordTick() {
+        long[] times = server.getTickTimesNanos();
+        long last = times[Math.floorMod(server.getTickCount() - 1, times.length)] + lastLiveTickNanos;
+        if (tickSampleCount == tickSamples.length) tickSamples = java.util.Arrays.copyOf(tickSamples, tickSamples.length * 2);
+        tickSamples[tickSampleCount++] = last;
+    }
+
+    BiomeTerrain terrain() {
+        return terrain;
+    }
+
+    CampBuilder campBuilder() {
+        return campBuilder;
+    }
+
+    MinecraftServer serverRef() {
+        return server;
+    }
+
+    /** Turns the strategic layer on or off for this server's life (not saved to the config file). */
+    void configureStrategy(boolean on) {
+        BloodFeud.config().strategy = on;
+        configure(data.feud);
+    }
+
+    boolean strategyPending() {
+        return strategyJob != null || data.feud.pendingStrategy() != null;
+    }
+
+    /** A pack of {@code family} living at (x, z), with a Boss, {@code brutes - 1} more Brutes and {@code grunts}. */
+    Pack bridgePack(Family family, int x, int z, int brutes, int grunts) {
+        Feud f = data.feud;
+        String dimension = dim(server.overworld());
+        Brute boss = f.rise(family.defaultType, family, dimension, x, z, null, null, null, null, now());
+        Pack p = f.form(boss, this::placeName, now(), grunts);
+        for (int i = 1; i < brutes; i++) f.rise(family.defaultType, family, dimension, x, z, null, null, null, p.id, now());
+        p.grunts = grunts;
+        f.drainNews();
+        data.changed();
+        return p;
+    }
+
+    /**
+     * Like {@code /bloodfeud camp}, at a place instead of ahead of a player: a new pack and a settlement build at
+     * (x, z) on the surface, facing south. Null if there is no surface there.
+     */
+    Pack bridgeCamp(Family family, int x, int z, SettlementTier tier) {
+        ServerLevel level = server.overworld();
+        level.getChunk(x >> 4, z >> 4); // load (and if need be generate) the ground first
+        Integer y = SiteFinder.findSurfaceY(level, x, z);
+        if (y == null) return null;
+        Feud f = data.feud;
+        Brute boss = f.rise(family.defaultType, family, dim(level), x, z, null, null, null, null, now());
+        Pack pack = f.form(boss, this::placeName, now(), tier.minGrunts);
+        pack.siteSet = true;
+        pack.siteX = x;
+        pack.siteY = y;
+        pack.siteZ = z;
+        pack.siteFacing = 0;
+        f.upgradeSettlement(pack, tier, now());
+        f.drainNews();
+        data.changed();
+        campBuilder.queueBuild(level, f, pack, 0, tier.level, false, gameTime(), () -> rested.remove(pack.id));
+        return pack;
     }
 
     /** Called live when the strategic layer is turned on or off. */
@@ -507,6 +593,17 @@ public final class Live {
     // ---------------------------------------------------------------- the tick
 
     public void tick() {
+        long start = System.nanoTime();
+        if (tickSamples != null) recordTick();
+        try {
+            tickBody();
+        } finally {
+            lastLiveTickNanos = System.nanoTime() - start;
+            if (tickSamples != null) longestLiveTickNanos = Math.max(longestLiveTickNanos, lastLiveTickNanos);
+        }
+    }
+
+    private void tickBody() {
         long gt = gameTime();
         if (strategyJob != null) settleStrategy(false);
         campBuilder.tick(server, data, gt);
@@ -551,9 +648,13 @@ public final class Live {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!p.isSpectator()) spots.add(new Feud.PlayerSpot(p.getUUID(), dim(p.level()), p.getBlockX(), p.getBlockZ()));
         }
+        spots.addAll(watchers);
         f.campsEnabled = BloodFeud.config().buildCamps;
         configure(f);
+        long nightStart = System.nanoTime();
         f.night(now, spots, this::placeName);
+        nightsPlayed++;
+        longestNightNanos = Math.max(longestNightNanos, System.nanoTime() - nightStart);
         if (f.pendingStrategy() != null && f.strategist != null) {
             strategyJob = io.github.pirut.bloodfeud.feud.strategy.StrategyRunner.start(f.pendingStrategy(), f.strategist);
         }

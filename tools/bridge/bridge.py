@@ -1,0 +1,787 @@
+#!/usr/bin/env python3
+"""Blood Feud test bridge: a dedicated Minecraft server with the mod, no window, driven over RCON.
+
+    bridge.py start [--world NAME] [--seed N] [--fresh] [--strategy on|off] [--timeout S]
+    bridge.py stop
+    bridge.py cmd "<command>"            (no leading slash needed)
+    bridge.py wait-nights N
+    bridge.py read-log [--all] [--check]
+    bridge.py status
+    bridge.py scenario base|terrain|restart [options]
+
+The server is `./gradlew :bloodfeud:fabric:runBridge` (a Fabric dev server in mods/bloodfeud/fabric/run-bridge, with
+-Dbloodfeud.bridge=true so the /bloodfeud bridge commands exist). The EULA is accepted in that folder only. Standard
+library only; see README.md (Guix: tools/bridge/bridge wraps this in `guix shell -m manifest.scm`).
+"""
+import argparse
+import datetime
+import json
+import os
+import random
+import re
+import secrets
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+RUN_DIR = os.path.join(ROOT, "mods", "bloodfeud", "fabric", "run-bridge")
+OUT_DIR = os.path.join(ROOT, "tools", "bridge", "out")
+STATE = os.path.join(RUN_DIR, "bridge-state.json")
+GRADLE_LOG = os.path.join(RUN_DIR, "bridge-gradle.log")
+DEBUG_LOG = os.path.join(RUN_DIR, "logs", "debug.log")  # the dev server's DEBUG lines (the mod's site searches...)
+SERVER_PORT = int(os.environ.get("BRIDGE_SERVER_PORT", "25590"))
+RCON_PORT = int(os.environ.get("BRIDGE_RCON_PORT", "25591"))
+MOD_TRACE = re.compile(r"^\s+at (io\.github\.pirut\.(bloodfeud|lib)\.)")
+TRACE_START = re.compile(r"(Exception|Error)(:|$| )")
+
+
+class BridgeError(Exception):
+    pass
+
+
+def say(msg):
+    print(f"[bridge] {msg}", flush=True)
+
+
+# ---------------------------------------------------------------- state and files
+
+def load_state():
+    if not os.path.exists(STATE):
+        return {}
+    with open(STATE) as f:
+        return json.load(f)
+
+
+def save_state(st):
+    os.makedirs(RUN_DIR, exist_ok=True)
+    with open(STATE, "w") as f:
+        json.dump(st, f, indent=2)
+
+
+def write_properties(world, seed, password):
+    """server.properties for the bridge: RCON on, offline, small view distance. Kept apart from any real server."""
+    props = {
+        "enable-rcon": "true",
+        "rcon.port": str(RCON_PORT),
+        "rcon.password": password,
+        "broadcast-rcon-to-ops": "false",
+        "server-port": str(SERVER_PORT),
+        "online-mode": "false",
+        "level-name": world,
+        "level-seed": str(seed),
+        "spawn-protection": "0",
+        "view-distance": "6",
+        "simulation-distance": "6",
+        "max-players": "4",
+        "motd": "Blood Feud test bridge",
+        "sync-chunk-writes": "true",
+        "enable-command-block": "false",
+        "white-list": "false",
+    }
+    path = os.path.join(RUN_DIR, "server.properties")
+    with open(path, "w") as f:
+        f.write("# Written by tools/bridge/bridge.py. Overwritten on every start.\n")
+        for k, v in props.items():
+            f.write(f"{k}={v}\n")
+
+
+def set_mod_config(key, value):
+    """Sets one line of config/bloodfeud.properties in the bridge folder (read when the server starts)."""
+    cfg_dir = os.path.join(RUN_DIR, "config")
+    os.makedirs(cfg_dir, exist_ok=True)
+    path = os.path.join(cfg_dir, "bloodfeud.properties")
+    lines = []
+    if os.path.exists(path):
+        with open(path) as f:
+            lines = [l for l in f.read().splitlines() if not l.startswith(key + "=")]
+    lines.append(f"{key}={value}")
+    with open(path, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+# ---------------------------------------------------------------- RCON (Source RCON protocol, as Minecraft speaks it)
+
+class Rcon:
+    def __init__(self, password, port=RCON_PORT, host="127.0.0.1", timeout=30):
+        self.sock = socket.create_connection((host, port), timeout=timeout)
+        self.next_id = 1
+        self._send(3, password)
+        rid, _, _ = self._read()
+        if rid == -1:
+            raise BridgeError("RCON refused the password")
+
+    def _send(self, kind, body):
+        rid = self.next_id
+        self.next_id += 1
+        data = struct.pack("<ii", rid, kind) + body.encode("utf-8") + b"\x00\x00"
+        self.sock.sendall(struct.pack("<i", len(data)) + data)
+        return rid
+
+    def _recv(self, n):
+        buf = b""
+        while len(buf) < n:
+            chunk = self.sock.recv(n - len(buf))
+            if not chunk:
+                raise BridgeError("RCON connection closed")
+            buf += chunk
+        return buf
+
+    def _read(self):
+        (length,) = struct.unpack("<i", self._recv(4))
+        payload = self._recv(length)
+        rid, kind = struct.unpack("<ii", payload[:8])
+        return rid, kind, payload[8:-2].decode("utf-8", "replace")
+
+    def command(self, cmd):
+        """Runs a command; long answers come in several packets, so a marker command follows and ends the answer."""
+        rid = self._send(2, cmd)
+        marker = self._send(2, "seed")  # any cheap command: its answer marks the end of the first one
+        parts = []
+        while True:
+            got, _, body = self._read()
+            if got == marker:
+                return "".join(parts)
+            if got == rid:
+                parts.append(body)
+
+    def close(self):
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def rcon():
+    st = load_state()
+    if not st.get("password"):
+        raise BridgeError("the bridge server isn't running (no state); run `bridge.py start` first")
+    return Rcon(st["password"])
+
+
+def cmd(command, quiet=False, tries=3):
+    """One command over a fresh RCON connection; a dropped connection is retried (the command is read-only or
+    idempotent in every use here, except `stop`, which goes through stop())."""
+    for attempt in range(tries):
+        try:
+            r = rcon()
+            try:
+                out = r.command(command.lstrip("/"))
+            finally:
+                r.close()
+            break
+        except (OSError, BridgeError) as e:
+            if attempt == tries - 1 or "isn't running" in str(e):
+                raise BridgeError(f"RCON failed for `{command}`: {e}")
+            time.sleep(1)
+    if not quiet:
+        print(out)
+    return out
+
+
+# ---------------------------------------------------------------- the log
+
+def read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, errors="replace") as f:
+        return f.read().splitlines()
+
+
+def stacktraces(lines):
+    """Groups stack traces: (header line, frames, whether a frame is in the mod or Pirut Lib)."""
+    out = []
+    i = 0
+    while i < len(lines):
+        if TRACE_START.search(lines[i]) and i + 1 < len(lines) and lines[i + 1].lstrip().startswith("at "):
+            head, frames, j = lines[i], [], i + 1
+            while j < len(lines) and (lines[j].lstrip().startswith(("at ", "...", "Caused by", "Suppressed")) or lines[j].startswith("\t")):
+                frames.append(lines[j])
+                j += 1
+            out.append((head, frames, any(MOD_TRACE.match(f) for f in frames)))
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def read_log(show_all=False, check=False, debug=False):
+    if debug:  # the mod's DEBUG lines go only to logs/debug.log
+        for line in read_lines(DEBUG_LOG):
+            if "(bloodfeud)" in line or "Blood Feud" in line:
+                print(line)
+    lines = read_lines(GRADLE_LOG)
+    if not lines:
+        say("no log yet (" + GRADLE_LOG + ")")
+        return 0
+    keep = re.compile(r"(WARN|ERROR|FATAL|Exception|bloodfeud|Blood Feud|\[pirut)", re.I)
+    for line in lines if show_all else [l for l in lines if keep.search(l)]:
+        print(line)
+    traces = stacktraces(lines)
+    mod = [t for t in traces if t[2]]
+    say(f"{len(lines)} log lines, {len(traces)} stack traces, {len(mod)} through the mod")
+    for head, frames, _ in mod:
+        print("MOD STACKTRACE: " + head)
+        for f in frames[:12]:
+            print(f)
+    if check and mod:
+        raise BridgeError(f"{len(mod)} stack trace(s) through the mod in the server log")
+    return len(mod)
+
+
+# ---------------------------------------------------------------- start and stop
+
+def server_pids():
+    """The bridge server's JVM, found by its arguments (it is forked by Gradle, outside our process group)."""
+    pids = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                c = f.read().replace(b"\x00", b" ")
+        except OSError:
+            continue
+        if b"-Dbloodfeud.bridge=true" in c and b"java" in c:
+            pids.append(int(d))
+    return pids
+
+
+def alive(pid):
+    """Whether a process is running. A zombie (it ended, nobody reaped it yet) is not; if it is ours, reap it."""
+    try:
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except (OSError, IndexError):
+        return False
+
+
+def start(world="bridge", seed=20261129, fresh=False, strategy=None, timeout=900, config=None):
+    """Starts the server. `config` sets lines of config/bloodfeud.properties first; every scenario passes its own, so
+    one scenario's settings never leak into the next (defaults: campBlocksPerMinute=60)."""
+    if load_state().get("pgid") and alive(load_state()["pgid"]):
+        raise BridgeError("a bridge server is already running; `bridge.py stop` first")
+    os.makedirs(RUN_DIR, exist_ok=True)
+    with open(os.path.join(RUN_DIR, "eula.txt"), "w") as f:  # this folder only, for the test server
+        f.write("# Accepted by tools/bridge/bridge.py for the Blood Feud test server in this folder only.\neula=true\n")
+    if fresh:
+        import shutil
+        shutil.rmtree(os.path.join(RUN_DIR, world), ignore_errors=True)
+    password = secrets.token_hex(12)
+    write_properties(world, seed, password)
+    if strategy is not None:
+        set_mod_config("strategy", "true" if strategy == "on" else "false")
+    for k, v in {"campBlocksPerMinute": "60", "buildCamps": "true", **(config or {})}.items():
+        set_mod_config(k, v)
+    log = open(GRADLE_LOG, "w")
+    gradle = os.path.join(ROOT, "gradlew")
+    proc = subprocess.Popen([gradle, "--no-daemon", "--console=plain", ":bloodfeud:fabric:runBridge"], cwd=ROOT,
+                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    save_state({"pgid": proc.pid, "password": password, "world": world, "seed": seed,
+                "started": datetime.datetime.now().isoformat(timespec="seconds")})
+    say(f"starting the server (world {world}, seed {seed}); log: {GRADLE_LOG}")
+    t0 = time.time()
+    while True:
+        lines = read_lines(GRADLE_LOG)
+        text = "\n".join(lines)
+        if re.search(r"Done \([0-9.]+s\)! For help", text):
+            break
+        failed = None
+        if "BUILD FAILED" in text or "FAILURE: Build failed" in text:
+            failed = "the Gradle build failed"
+        elif "Failed to start the minecraft server" in text or "Encountered an unexpected exception" in text:
+            failed = "Minecraft failed to start"
+        elif proc.poll() is not None:
+            failed = f"the server process ended (exit {proc.returncode}) before it was ready"
+        elif time.time() - t0 > timeout:
+            failed = f"the server wasn't ready after {timeout} s"
+        if failed:
+            say("last log lines:")
+            for l in lines[-40:]:
+                print("  " + l)
+            stop(quiet=True)
+            raise BridgeError(failed)
+        time.sleep(2)
+    say(f"ready after {time.time() - t0:.0f} s")
+    # wait for RCON to listen
+    for _ in range(30):
+        try:
+            Rcon(password).close()
+            break
+        except (OSError, BridgeError):
+            time.sleep(1)
+    else:
+        stop(quiet=True)
+        raise BridgeError("RCON didn't answer")
+    traces = [t for t in stacktraces(read_lines(GRADLE_LOG)) if t[2]]
+    if traces:
+        stop(quiet=True)
+        raise BridgeError("the mod threw while starting: " + traces[0][0])
+    if "nights=" not in cmd("bloodfeud bridge status", quiet=True):
+        stop(quiet=True)
+        raise BridgeError("the /bloodfeud bridge commands are missing (was -Dbloodfeud.bridge=true passed?)")
+
+
+def stop(quiet=False, timeout=180):
+    st = load_state()
+    if not st:
+        if not quiet:
+            say("no bridge server running")
+        return
+    try:
+        r = Rcon(st["password"], timeout=10)
+        r._send(2, "stop")
+        r.close()
+        if not quiet:
+            say("asked the server to stop (it saves the world first)")
+    except (OSError, BridgeError):
+        pass
+    t0 = time.time()
+    pgid = st.get("pgid")
+    while time.time() - t0 < timeout:
+        if (not pgid or not alive(pgid)) and not server_pids():
+            break
+        time.sleep(1)
+    else:
+        say("the server didn't stop in time: killing it")
+        for pid in server_pids():
+            os.kill(pid, signal.SIGKILL)
+        if pgid:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
+    st.pop("pgid", None)
+    st.pop("password", None)
+    save_state(st)
+    if not quiet:
+        say("stopped")
+
+
+# ---------------------------------------------------------------- reading answers
+
+def kv(line):
+    """`a=1 b="x y"` -> {'a': '1', 'b': 'x y'}"""
+    return {m.group(1): (m.group(3) if m.group(3) is not None else m.group(2))
+            for m in re.finditer(r'(\w+)=(?:"([^"]*)"|(\S+))', line)}
+
+
+def status():
+    return kv(cmd("bloodfeud bridge status", quiet=True))
+
+
+def wait_nights(n, per_night_timeout=120, on_night=None):
+    """Moves the clock on a full day N times (/time add 24000: always forward, so the mod never sees time turned
+    back) and waits each time until the mod has played the night and any off-thread decisions are applied."""
+    for i in range(n):
+        before = int(status()["nights"])
+        cmd("time add 24000", quiet=True)
+        t0 = time.time()
+        while True:
+            s = status()
+            if int(s["nights"]) > before and s["pending"] == "false":
+                break
+            if time.time() - t0 > per_night_timeout:
+                raise BridgeError(f"night {i + 1} didn't play within {per_night_timeout} s: {s}")
+            time.sleep(0.5)
+        if on_night:
+            on_night(i + 1)
+    return status()
+
+
+def check_log():
+    traces = [t for t in stacktraces(read_lines(GRADLE_LOG)) if t[2]]
+    if traces:
+        raise BridgeError("stack trace through the mod: " + traces[0][0] + " / " + (traces[0][1][0] if traces[0][1] else ""))
+
+
+# ---------------------------------------------------------------- scenarios
+
+def out_dir(name):
+    d = os.path.join(OUT_DIR, datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + name)
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def write(path, text):
+    with open(path, "w") as f:
+        f.write(text if text.endswith("\n") else text + "\n")
+
+
+def spawn_point():
+    out = cmd("bloodfeud bridge status", quiet=True)
+    s = kv(out)
+    return int(s.get("spawnX", 0)), int(s.get("spawnZ", 0))
+
+
+def seed_packs(count, rng, cx, cz, min_r, max_r, grunts=6):
+    families = ["rotten", "bones", "illagers", "spiders", "witches"]
+    made = []
+    for i in range(count):
+        import math
+        a = rng.random() * 2 * math.pi
+        r = min_r + (max_r - min_r) * math.sqrt(rng.random())
+        x, z = cx + int(math.cos(a) * r), cz + int(math.sin(a) * r)
+        fam = families[i % len(families)]
+        out = cmd(f"bloodfeud bridge pack {fam} {x} {z} {2 + i % 2} {grunts}", quiet=True)
+        if "error=" in out or not out.startswith("pack "):
+            raise BridgeError("couldn't make a pack: " + out)
+        made.append(out)
+    return made
+
+
+def summary(packs_text, status_kv):
+    rows = [kv(l) for l in packs_text.splitlines() if l.startswith("pack ")]
+    tiers = {}
+    for r in rows:
+        tiers[r["tier"]] = tiers.get(r["tier"], 0) + 1
+    return {
+        "packs": len(rows),
+        "grunts": sum(int(r["grunts"]) for r in rows),
+        "brutes": sum(int(r["members"]) for r in rows),
+        "vassals": sum(1 for r in rows if r["liege"] != "-"),
+        "tiers": tiers,
+        "builtTiers": sum(1 for r in rows if int(r["builtTier"]) > 0),
+        "actions": status_kv.get("actions"),
+        "splits": status_kv.get("splits"),
+        "longestNightMs": status_kv.get("longestNightMs"),
+    }
+
+
+def scenario_base(args):
+    """The same new world (fixed seed and packs) with the strategy on and then off: N nights each, every pack's mind
+    saved after each night, and a side-by-side summary."""
+    d = out_dir("base")
+    results = {}
+    for mode in ("on", "off"):
+        world = f"base-{mode}"
+        start(world=world, seed=args.seed, fresh=True, strategy=mode)
+        try:
+            cmd("gamerule doDaylightCycle false", quiet=True)
+            cmd("gamerule doMobSpawning false", quiet=True)
+            sx, sz = spawn_point()
+            cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+            write(os.path.join(d, f"{mode}-created.txt"), "\n".join(seed_packs(args.packs, random.Random(args.seed), sx, sz, 250, 1200)))
+            write(os.path.join(d, f"{mode}-mind-from-console.txt"), cmd("bloodfeud mind", quiet=True) or "(no answer)")
+            cmd("bloodfeud bridge perf reset", quiet=True)
+
+            def each(n, mode=mode):
+                write(os.path.join(d, f"{mode}-night{n:02d}-minds.txt"), cmd("bloodfeud bridge minds", quiet=True))
+                check_log()
+
+            st = wait_nights(args.nights, on_night=each)
+            packs_text = cmd("bloodfeud bridge packs", quiet=True)
+            write(os.path.join(d, f"{mode}-packs.txt"), packs_text)
+            write(os.path.join(d, f"{mode}-status.txt"), cmd("bloodfeud bridge status", quiet=True))
+            write(os.path.join(d, f"{mode}-perf.txt"), cmd("bloodfeud bridge perf", quiet=True))
+            results[mode] = summary(packs_text, st)
+            check_log()
+        finally:
+            stop()
+    lines = [f"{'':16}{'strategy on':>28}{'strategy off':>28}"]
+    for k in results["on"]:
+        lines.append(f"{k:16}{str(results['on'][k]):>28}{str(results['off'][k]):>28}")
+    write(os.path.join(d, "compare.txt"), "\n".join(lines))
+    print("\n".join(lines))
+    say("saved in " + d)
+
+
+def scenario_terrain(args):
+    """AC-25 in the game: many packs read their ground at once; does any tick wait for it? A window with the reads,
+    then a window with the same night work and the ground already known, for comparison."""
+    d = out_dir("terrain")
+    start(world="terrain", seed=args.seed, fresh=True, strategy="on")
+    report = []
+    try:
+        cmd("gamerule doDaylightCycle false", quiet=True)
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        seed_packs(args.packs, random.Random(args.seed + 1), sx, sz, 200, 1900)
+        time.sleep(5)  # let the world settle after the packs are made
+
+        def window(label, clear):
+            if clear:
+                cmd("bloodfeud bridge terrain clear", quiet=True)
+            cmd("bloodfeud bridge perf reset", quiet=True)
+            wait_nights(1)
+            t0 = time.time()
+            while True:  # every read asked for this night comes back
+                p = kv(cmd("bloodfeud bridge perf", quiet=True).splitlines()[1])
+                if p["pending"] == "0" and p["asked"] == p["done"]:
+                    break
+                if time.time() - t0 > 60:
+                    raise BridgeError("terrain reads didn't finish: " + str(p))
+                time.sleep(0.2)
+            time.sleep(3)  # a few more ticks in the window
+            perf = cmd("bloodfeud bridge perf", quiet=True)
+            write(os.path.join(d, f"{label}.txt"), perf)
+            report.append(f"[{label}]\n{perf}")
+            return [kv(l) for l in perf.splitlines()]
+
+        reads = window("with-reads", clear=True)
+        base = window("ground-known", clear=False)
+        t = reads[1]
+        verdict = []
+        verdict.append(f"reads asked={t['asked']} done={t['done']} failed={t['failed']} on the server thread={t['readsOnServerThread']}")
+        verdict.append(f"server thread spent in BiomeTerrain.yields: total {t['callerTotalMs']} ms, max {t['callerMaxMs']} ms per call")
+        verdict.append(f"the reads themselves took {t['readTotalMs']} ms in all (max {t['readMaxMs']} ms), off the server thread")
+        verdict.append(f"tick with reads: p50 {reads[0]['tickP50Ms']} p99 {reads[0]['tickP99Ms']} max {reads[0]['tickMaxMs']} ms"
+                       f" (night {reads[0]['longestNightMs']} ms); ground known: p50 {base[0]['tickP50Ms']} p99 {base[0]['tickP99Ms']}"
+                       f" max {base[0]['tickMaxMs']} ms (night {base[0]['longestNightMs']} ms)")
+        verdict.append(f"calls into the terrain: {t['calls']}, of which {t['slowCalls']} held the server thread 1 ms or more"
+                       f" ({t['slowCallsInGc']} of them during a garbage collection); most CPU the server thread spent in"
+                       f" one call: {t['callerMaxCpuMs']} ms")
+        # The criterion (DECISIONS.md, D-23): no read on the server thread, and at most one call of 1 ms or more (the
+        # first call of a server's life warms the thread pool up), none of them as long as a tick (50 ms).
+        ok = (int(t["asked"]) > 0 and t["readsOnServerThread"] == "0" and int(t["slowCalls"]) <= 1
+              and float(t["callerMaxMs"]) < 50)
+        verdict.append("AC-25 (game side): " + ("PASS" if ok else "FAIL")
+                       + " — reads never on the server thread; at most one call (the warm-up) of 1 ms or more")
+        report.extend(verdict)
+        write(os.path.join(d, "verdict.txt"), "\n".join(report))
+        print("\n".join(verdict))
+        check_log()
+        if not ok:
+            raise BridgeError("AC-25 failed; see " + d)
+    finally:
+        stop()
+        say("saved in " + d)
+
+
+def scenario_restart(args):
+    """AC-24 for real: a pack's camp is being built; the server stops mid-build and starts again; the build must pick
+    up where it stopped and finish."""
+    d = out_dir("restart")
+    log = []
+
+    def works_of(pid):
+        for line in cmd("bloodfeud bridge works", quiet=True).splitlines():
+            if line.startswith("works id=" + pid):
+                return kv(line)
+        return None
+
+    slow = {"campBlocksPerMinute": "6"}  # a camp then takes minutes, so the stop lands part way through
+    start(world="restart", seed=args.seed, fresh=True, strategy="on", config=slow)
+    try:
+        cmd("gamerule doDaylightCycle false", quiet=True)
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        # Out of everyone's sight a build goes up off screen in a few ticks, with no crew and no saved works; in sight
+        # its crew builds it step by step and its works are saved. A watcher by each home stands in for a player.
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        # Not every spot has ground a settlement can stand on: try several.
+        ids = []
+        for dx, dz in [(450, -350), (650, 150), (-650, -150), (-150, 650), (150, -650), (-500, 500)]:
+            cmd(f"bloodfeud bridge watch {sx + dx} {sz + dz}", quiet=True)
+            made = cmd(f"bloodfeud bridge pack illagers {sx + dx} {sz + dz} 2 8", quiet=True)
+            ids.append(kv(made)["id"])
+            log.append("made: " + made)
+        t0 = time.time()
+        pid, w = None, None
+        while time.time() - t0 < args.timeout and pid is None:  # stop as soon as one is part way through
+            for line in cmd("bloodfeud bridge works", quiet=True).splitlines():
+                k = kv(line)
+                if line.startswith("works id=") and k.get("done") and args.min_done <= int(k["done"]) < int(k["total"]):
+                    pid, w = k["id"], k
+                    break
+            time.sleep(0.5)
+        if pid is None:
+            raise BridgeError(f"no build got part way in {args.timeout} s: " + cmd("bloodfeud bridge works", quiet=True))
+        log.append("before stop: " + str(w))
+        before = int(w["done"])
+    finally:
+        stop()
+    start(world="restart", seed=args.seed, fresh=False, strategy="on")  # back to the usual speed to finish
+    try:
+        w2 = works_of(pid)
+        log.append("after restart: " + str(w2))
+        if not w2 or w2.get("works") == "none":
+            raise BridgeError("the works were lost across the restart: " + str(w2))
+        resumed = int(w2["done"])
+        if resumed < before:
+            raise BridgeError(f"the build went back: {before} before the stop, {resumed} after")
+        sx, sz = spawn_point()
+        cmd("bloodfeud bridge sight watchers", quiet=True)  # as before the stop: the crew finishes it in sight
+        for dx, dz in [(450, -350), (650, 150), (-650, -150), (-150, 650), (150, -650), (-500, 500)]:
+            cmd(f"bloodfeud bridge watch {sx + dx} {sz + dz}", quiet=True)
+        t0 = time.time()
+        looked_away = False
+        while time.time() - t0 < args.timeout:
+            w3 = works_of(pid)
+            if w3 and int(w3["builtTier"]) >= int(w["to"]) and w3.get("works") == "none":
+                log.append(f"finished after {time.time() - t0:.0f} s: " + str(w3))
+                break
+            if w3 and w3.get("done") and int(w3["done"]) >= resumed + 100:
+                log.append(f"moving again after restart: done={w3['done']}")
+                resumed = int(w3["done"])
+            if w3 and w3.get("done") and int(w3["done"]) >= int(w3["total"]) and not looked_away:
+                # Steps the crew had to leave for later go up off screen only once nobody watches (by design), so
+                # the watchers look away once every step in view is done.
+                cmd("bloodfeud bridge sight real", quiet=True)
+                looked_away = True
+                log.append(f"every step done in view ({w3['done']} of {w3['total']}); the watchers look away")
+            time.sleep(2)
+        else:
+            raise BridgeError("the build didn't finish after the restart: " + str(works_of(pid)))
+        check_log()
+        log.append(f"AC-24 (real restart): PASS — {before} steps done before the stop, {int(w2['done'])} after, then finished")
+    finally:
+        write(os.path.join(d, "restart.txt"), "\n".join(log))
+        print("\n".join(log))
+        stop()
+        say("saved in " + d)
+
+
+def scenario_showcase(args):
+    """A world to play in, made by the mod itself: packs of several families round spawn, left to settle, build their
+    camps and spend a few nights scheming. It is then made a single-player world (cheats on, Creative) and zipped,
+    ready to drop in .minecraft/saves. The packs only act within 2000 blocks of a player, so they all live near spawn."""
+    import shutil
+    import zipfile
+    import nbt
+    world = "showcase"
+    start(world=world, seed=args.seed, fresh=True, strategy="on")
+    packs_text = ""
+    try:
+        cmd("gamerule doDaylightCycle false", quiet=True)
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        # Three Rotten packs close together (rivals of one family: one may end up King), and other families round them.
+        layout = [("rotten", 420, 80, 3, 10), ("rotten", 640, -260, 2, 8), ("rotten", 380, -520, 2, 6),
+                  ("bones", -120, -560, 3, 10), ("bones", -520, -380, 2, 6),
+                  ("illagers", 300, 520, 3, 10), ("illagers", -700, 300, 2, 8),
+                  ("spiders", -320, 640, 2, 8), ("witches", -620, -40, 2, 6),
+                  ("rotten", 820, 260, 2, 6), ("bones", 120, -900, 2, 6), ("spiders", 700, 650, 2, 6)]
+        for fam, dx, dz, brutes, grunts in layout:
+            out = cmd(f"bloodfeud bridge pack {fam} {sx + dx} {sz + dz} {brutes} {grunts}", quiet=True)
+            if not out.startswith("pack "):
+                raise BridgeError("couldn't make a pack: " + out)
+        say("packs made; letting them settle and build (this takes a few minutes)")
+        t0 = time.time()
+        nights = 0
+        while time.time() - t0 < args.timeout:
+            time.sleep(20)  # real time for site searches and builds between nights
+            if nights < args.nights:
+                wait_nights(1)
+                nights += 1
+                check_log()
+            works = cmd("bloodfeud bridge works", quiet=True)
+            building = "building=true" in works
+            if nights >= args.nights and not building:
+                break
+        packs_text = cmd("bloodfeud bridge packs", quiet=True)
+        minds = cmd("bloodfeud bridge minds", quiet=True)
+        status_text = cmd("bloodfeud bridge status", quiet=True)
+        say(status_text)
+        # Hand it over as a world to play: day, mobs, the default game mode Creative.
+        cmd("gamerule doDaylightCycle true", quiet=True)
+        cmd("gamerule doMobSpawning true", quiet=True)
+        cmd("defaultgamemode creative", quiet=True)
+        day = int(kv(status_text)["dayTime"])
+        cmd(f"time add {(24000 - day % 24000 + 1000) % 24000 or 24000}", quiet=True)  # next morning, never back
+        cmd("save-all flush", quiet=True)
+        check_log()
+    finally:
+        stop()
+    src = os.path.join(RUN_DIR, world)
+    level = os.path.join(src, "level.dat")
+    root, name = nbt.load(level)
+    data = root["Data"].value
+    data["allowCommands"] = nbt.Tag(nbt.BYTE, 1)
+    data["GameType"] = nbt.Tag(nbt.INT, 1)
+    data["LevelName"] = nbt.Tag(nbt.STRING, args.world_name)
+    nbt.save(level, root, name)
+    os.makedirs(os.path.join(ROOT, "dist"), exist_ok=True)
+    folder = args.world_name.replace("/", "-")
+    zpath = os.path.join(ROOT, "dist", args.zip)
+    rows = [kv(l) for l in packs_text.splitlines() if l.startswith("pack ")]
+    readme = [f"{args.world_name} — um mundo do Blood Feud para Minecraft Java 1.21.1 (semente {args.seed}).",
+              "",
+              f"Copia a pasta \"{folder}\" para .minecraft/saves/ e abre-a no Minecraft 1.21.1 com o Blood Feud",
+              "(Fabric + Fabric API, ou NeoForge). Cheats ligados, modo Criativo.",
+              "",
+              f"Packs à volta do spawn ({sx}, {sz}); os que têm tier construído já têm acampamento:",
+              ""]
+    for r in rows:
+        readme.append(f"  {r['name']:<28} {r['family']:<9} casa {r['home']:<12} tier {r['tier']:<10} "
+                      f"construído {r['builtTier']}  grunts {r['grunts']}  Brutes {r['members']}")
+    readme += ["", "O que pensam ao fim destas noites (/bloodfeud mind mostra o mesmo, junto de cada pack):", "", minds]
+    with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
+        for base, _, files in os.walk(src):
+            for f in files:
+                if f == "session.lock":
+                    continue
+                full = os.path.join(base, f)
+                z.write(full, os.path.join(folder, os.path.relpath(full, src)))
+        z.writestr("LEIA-ME.txt", "\n".join(readme) + "\n")
+    say(f"world: {zpath} ({os.path.getsize(zpath) // 1024} KB)")
+
+
+# ---------------------------------------------------------------- command line
+
+def main(argv):
+    p = argparse.ArgumentParser(prog="bridge", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="what", required=True)
+    s = sub.add_parser("start")
+    s.add_argument("--world", default="bridge")
+    s.add_argument("--seed", type=int, default=20261129)
+    s.add_argument("--fresh", action="store_true", help="delete the world first")
+    s.add_argument("--strategy", choices=["on", "off"])
+    s.add_argument("--timeout", type=int, default=900)
+    sub.add_parser("stop")
+    c = sub.add_parser("cmd")
+    c.add_argument("command")
+    w = sub.add_parser("wait-nights")
+    w.add_argument("n", type=int)
+    r = sub.add_parser("read-log")
+    r.add_argument("--all", action="store_true")
+    r.add_argument("--check", action="store_true", help="fail if a stack trace goes through the mod")
+    r.add_argument("--debug", action="store_true", help="also the mod's DEBUG lines (logs/debug.log)")
+    sub.add_parser("status")
+    sc = sub.add_parser("scenario")
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase"])
+    sc.add_argument("--seed", type=int, default=20261129)
+    sc.add_argument("--packs", type=int, default=None)
+    sc.add_argument("--nights", type=int, default=10)
+    sc.add_argument("--timeout", type=int, default=600)
+    sc.add_argument("--min-done", type=int, default=20)
+    sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
+    sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")
+    a = p.parse_args(argv)
+    try:
+        if a.what == "start":
+            start(a.world, a.seed, a.fresh, a.strategy, a.timeout)
+        elif a.what == "stop":
+            stop()
+        elif a.what == "cmd":
+            cmd(a.command)
+        elif a.what == "wait-nights":
+            print(wait_nights(a.n))
+            check_log()
+        elif a.what == "read-log":
+            read_log(a.all, a.check, a.debug)
+        elif a.what == "status":
+            print(status())
+        elif a.what == "scenario":
+            if a.packs is None:
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12}[a.name]
+            {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
+             "showcase": scenario_showcase}[a.name](a)
+    except BridgeError as e:
+        say("FAILED: " + str(e))
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

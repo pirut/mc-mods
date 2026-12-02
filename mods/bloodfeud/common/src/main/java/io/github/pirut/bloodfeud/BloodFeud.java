@@ -43,7 +43,10 @@ public final class BloodFeud {
         Net.toClient(Screens.SCARS, tag -> io.github.pirut.bloodfeud.client.ScarLayer.receive(tag));
         Net.toServer(Screens.ASK, (player, tag) -> Screens.open(Live.get(player.server), player,
                 tag.getString("open"), tag.getString("focus")));
-        ServerEvents.onRegisterCommands((dispatcher, context, selection) -> FeudCommand.register(dispatcher));
+        ServerEvents.onRegisterCommands((dispatcher, context, selection) -> {
+            FeudCommand.register(dispatcher);
+            io.github.pirut.bloodfeud.game.Bridge.register(dispatcher); // only with -Dbloodfeud.bridge=true
+        });
         LOG.info("{} loaded on {}", MOD_ID, loader.name());
     }
 
