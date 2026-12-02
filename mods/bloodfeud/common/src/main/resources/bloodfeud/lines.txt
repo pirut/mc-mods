@@ -41,6 +41,18 @@ I could have run. I stayed to remember your face.
 You were busy looting. I was busy planning.
 It's not personal. Oh, wait. Yes it is.
 
+[greet.stood_ground]
+You hit me and walked away. You should have stayed to finish it.
+Last time you couldn't put me down. Let's try again.
+I've still got the mark you gave me, {player}.
+I took your best swing. Here's mine.
+You thought I was just another {kin}. I was.
+Still standing. Still angry.
+I didn't fall then. I won't fall now.
+You left me breathing. That was a mistake.
+I remember your swing, {player}. Slow on the backswing.
+We never finished our fight.
+
 [greet.wrecked_camp]
 You killed my builders. We'll build it again, out of your bones.
 Half a camp, {player}. That's what you left us. I'll leave you half a face.
@@ -503,16 +515,17 @@ I'm going to need a name for this.
 So that's what winning feels like.
 Wait until the others hear.
 
-[rose.saw]
-You killed my kin. I won't forget it.
-I saw what you did. I'll find you.
-Run along. I'll come to you.
+[rose.stood]
+You hit hard. Not hard enough.
+Still standing, {player}. Remember that.
+That's all you've got? I'll be back for the rest.
+You had your chance. Now I have a name.
 Not tonight. But soon.
 I know your face now, {player}.
 Keep looking over your shoulder.
-Not now. When you least expect it.
-You'll hear my name soon.
 I'm going to get strong. Then I'm coming for you.
+Every scratch you gave me, I'll give back twice.
+You couldn't finish me. Nobody will.
 
 [flee]
 Get it away from me!

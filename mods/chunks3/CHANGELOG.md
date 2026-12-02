@@ -11,6 +11,13 @@
 
 ## Unreleased
 
+- **Stability pass.** A cube whose read or generation ends in an error is tried again instead of staying pending for
+  good; the periodic save hands regions to the writer instead of waiting on the disk (a flushing save still waits) and
+  `/save-off` holds the cube files still; one region that cannot be written no longer stops the others; a failed far
+  mesh is retried; terrain rebuilds after a resource reload or a change of Graphics, Smooth Lighting or Biome Blend;
+  hooks into other mods sit in their own config that is not required, so another mod's update leaves one hook out
+  instead of stopping the game; the Axiom rewrite takes only calls on level types. `/cubes find` is for operators and
+  the singleplayer owner.
 - **Credits page.** Chunks3's settings screen has a Credits button: the projects the engine learned from (Voxy,
   Distant Horizons, Horizon, SeedGen, Cubic Chunks, Earth Platform), everyone who reported a Chunks3 issue and everyone
   whose Chunks3 pull request was merged. The lists come from `CREDITS.md` and GitHub through `tools/update_credits.py`,

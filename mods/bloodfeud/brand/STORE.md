@@ -8,7 +8,7 @@
 
 ## Mobs that remember you.
 
-**Kill a few zombies while their friends watch, and one of them walks away with a name, a grudge and a level.** Leave it alone and it gathers its own kind into a pack, with a home, a color and a Boss. Packs grow every night, raid each other, and the strongest swallow their rivals and crown a King.
+**Fight a zombie that hits back and lives, and it walks away with a name, a grudge and a level.** Leave it alone and it gathers its own kind into a pack, with a home, a color and a Boss. Packs grow every night, raid each other, and the strongest swallow their rivals and crown a King.
 
 Every world ends up with its own cast of villains, and every one of them got there because of something you did. It runs on **NeoForge and Fabric** for Minecraft 1.21.1, in singleplayer and on servers.
 
@@ -16,7 +16,7 @@ Every world ends up with its own cast of villains, and every one of them got the
 
 <p align="center"><img src="https://raw.githubusercontent.com/pirut/mc-mods/main/mods/bloodfeud/brand/store/header-rivals.png" alt="A rival for every fight" style="image-rendering:pixelated"></p>
 
-**👁️ They rise from your fights.** A mob that watches you kill three of its kind walks away as a named Brute. The mob that kills you becomes your Nemesis on the spot, and it won't let you forget it.
+**👁️ They rise from your fights.** A mob that stands its ground against you and lives walks away as a named Brute. The mob that kills you becomes your Nemesis on the spot, and it won't let you forget it.
 
 **🧪 They have traits you have to find out.** Immunities, tricks, weaknesses and fears: Arrowproof, Venom Blade, Blink, Thief, Headshot, Glass Jaw, fear of fire, wolves, cats or bells. You learn them by running into them.
 
