@@ -554,7 +554,11 @@ final class Miners {
                     budget--;
                     used++;
                     int[] off = RING[site.cursor];
-                    readColumn(level, site, site.origin.getX() + off[0], site.origin.getZ() + off[1]);
+                    int x = site.origin.getX() + off[0], z = site.origin.getZ() + off[1];
+                    // with territory, miners dig on the pack's own ground (TERRITORY.md)
+                    if (!f.territorial() || p.cells.size() < 2 || p.cells.contains(io.github.pirut.bloodfeud.feud.territory.Territory.key(x >> 4, z >> 4))) {
+                        readColumn(level, site, x, z);
+                    }
                     if (++site.cursor >= RING.length) { // read it all: rest, then read again (the ground may have changed)
                         site.cursor = 0;
                         site.restUntil = gt + SEARCH_REST;

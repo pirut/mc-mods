@@ -476,6 +476,7 @@ public final class Feud {
         }
         if (strategist != null) strategicPhase(now, players, places);
         else raids(now, players);
+        if (territorial()) territoryNight(players);
         for (Pack p : new ArrayList<>(packs.values())) {
             if (packs.containsKey(p.id) && awake(p, players)) updateSettlement(p);
         }
@@ -662,6 +663,8 @@ public final class Feud {
     public void moveHome(Pack p, int x, int z) {
         p.homeX = x;
         p.homeZ = z;
+        p.cells.clear(); // a new home: its ground grows again from there
+        settleTries.remove(p.id);
         for (Brute b : members(p)) {
             b.x = p.campX();
             b.z = p.campZ();
@@ -717,7 +720,19 @@ public final class Feud {
 
     /** Whether {@code (x, z)} in {@code dimension} is in the ground a pack patrols. */
     public boolean inTerritory(Pack p, String dimension, double x, double z) {
+        if (territorial() && p.cells.size() > 1) { // its ground as it holds it (TERRITORY.md)
+            return p.dimension.equals(dimension) && p.cells.contains(io.github.pirut.bloodfeud.feud.territory.Territory.key(
+                    homeCell((int) Math.floor(x)), homeCell((int) Math.floor(z))));
+        }
         return p.distanceTo(dimension, x, z) <= patrolRange;
+    }
+
+    /** The pack whose ground holds a place, or null (TERRITORY.md; with territory off, none). */
+    public Pack holder(String dimension, double x, double z) {
+        if (!territorial()) return null;
+        long k = io.github.pirut.bloodfeud.feud.territory.Territory.key(homeCell((int) Math.floor(x)), homeCell((int) Math.floor(z)));
+        for (Pack p : packs.values()) if (p.dimension.equals(dimension) && p.cells.contains(k)) return p;
+        return null;
     }
 
     /**
@@ -968,6 +983,7 @@ public final class Feud {
         }
         Brute wb = brute(winner.boss);
         if (wb != null) wb.levelUp(1);
+        if (territorial()) groundTaken(territory.conquer(claimant(winner, true), claimant(loser, true), (int) Math.round(tuning.terrRaidCells)));
         boolean decisive = margin > 1.3 || loser.grunts == 0;
         if (decisive && winner.family == loser.family && winner.distanceTo(loser) <= KING_RANGE) {
             Msg told = Msg.join(text.toArray(new Msg[0]));
@@ -1132,6 +1148,12 @@ public final class Feud {
     /** Reads the ground round each pack's home. {@link Terrain#UNIFORM} unless the game sets one. */
     public Terrain terrain = Terrain.UNIFORM;
     /**
+     * The land cell by cell for packs' ground (TERRITORY.md); null leaves territory off (packs keep the old radius).
+     * Only used with the strategic layer on.
+     */
+    public io.github.pirut.bloodfeud.feud.territory.Territory.Ground ground;
+    public final io.github.pirut.bloodfeud.feud.territory.Territory territory = new io.github.pirut.bloodfeud.feud.territory.Territory();
+    /**
      * When true, a night only takes the strategic snapshot ({@link #pendingStrategy()}); the game decides away from
      * the server thread and hands the decisions back with {@link #applyStrategy}. False decides within the night.
      */
@@ -1193,6 +1215,7 @@ public final class Feud {
 
     /** What the ground round the pack's home gives a night; average ground until the terrain has been read. */
     public double[] yields(Pack p) {
+        if (territorial() && p.groundYields != null && !p.cells.isEmpty()) return p.groundYields;
         if (p.yields != null && p.yieldsX == p.homeX && p.yieldsZ == p.homeZ) return p.yields;
         double[] y = terrain == null ? null : terrain.yields(p.dimension, p.homeX, p.homeZ);
         if (y == null || y.length != Resource.COUNT) return Terrain.AVERAGE;
@@ -1363,7 +1386,8 @@ public final class Feud {
         int living = members(p).size();
         settleFace(p);
         double[] y = yields(p);
-        double crowd = 1 + crowding.getOrDefault(p.id, 0) * t.crowd;
+        // with territory, the fight for land takes the place of crowding (TERRITORY.md)
+        double crowd = territorial() ? 1 : 1 + crowding.getOrDefault(p.id, 0) * t.crowd;
         double[] income = new double[Resource.COUNT];
         income[food] = t.baseIncome * y[food] / crowd;
         income[water] = t.waterIncome * y[water] / crowd;
@@ -1445,6 +1469,159 @@ public final class Feud {
     }
 
     /** Tonight's strategic phase: what each awake pack decides, then what comes of it. Replaces {@link #raids}. */
+    // ---------------------------------------------------------------- territory (TERRITORY.md)
+
+    /** Whether packs hold ground as cells: the strategic layer is on and the game reads the land. */
+    public boolean territorial() {
+        return strategist != null && ground != null && territoryOn;
+    }
+
+    /** The {@code territory} setting: off keeps packs' ground a radius round home, as before. */
+    public boolean territoryOn = true;
+
+    /** How far a pack's power carries over the land, in crossing cost. */
+    public double power(Pack p) {
+        Tuning t = tuning;
+        int level = p.tier == null ? 1 : Math.max(1, p.tier.level);
+        return t.terrBase + t.terrPerGrunt * p.grunts + t.terrPerBrute * members(p).size() + t.terrPerTier * (level - 1)
+                + t.terrFame * p.fame;
+    }
+
+    /** Where a pack's ground grows from: its camp (or its home before it has one), as a chunk. */
+    public static int homeCell(int block) {
+        return Math.floorDiv(block, 16);
+    }
+
+    io.github.pirut.bloodfeud.feud.territory.Territory.Claimant claimant(Pack p, boolean awake) {
+        double[] lack = new double[Resource.COUNT];
+        for (int r = 0; r < Resource.COUNT; r++) {
+            double want = tuning.want(r);
+            lack[r] = want > 0 ? Math.max(0, Math.min(1, (want - p.stores[r]) / want)) : 0;
+        }
+        return new io.github.pirut.bloodfeud.feud.territory.Territory.Claimant(p.id, p.dimension, homeCell(p.campX()),
+                homeCell(p.campZ()), power(p), lack, awake, p.cells);
+    }
+
+    /** Packs near players grow or give up ground; the rest hold theirs. */
+    private void territoryNight(List<PlayerSpot> players) {
+        List<io.github.pirut.bloodfeud.feud.territory.Territory.Claimant> all = new ArrayList<>();
+        for (Pack p : packs.values()) {
+            if (p.settling && !p.siteSet) continue; // on the move: no ground until it has a home
+            all.add(claimant(p, awake(p, players)));
+        }
+        groundTaken(territory.night(ground, all));
+        for (Pack p : packs.values()) ground(p);
+    }
+
+    /** What a pack's land gives on average, and the yields it makes (TERRITORY.md); null while no cell is known. */
+    void ground(Pack p) {
+        double[] sum = new double[Resource.COUNT];
+        int n = 0;
+        for (long k : p.cells) {
+            io.github.pirut.bloodfeud.feud.territory.Territory.CellInfo info = territory.info(ground, p.dimension, k);
+            if (info == null || info.gives() == null) continue;
+            for (int r = 0; r < Math.min(Resource.COUNT, info.gives().length); r++) sum[r] += info.gives()[r];
+            n++;
+        }
+        if (n == 0) {
+            p.groundGives = p.groundYields = null;
+            return;
+        }
+        Tuning t = tuning;
+        double size = Math.max(t.terrSizeMin, Math.min(t.terrSizeMax, Math.pow(p.cells.size() / t.terrCellsRef, t.terrSizePow)));
+        p.groundGives = new double[Resource.COUNT];
+        p.groundYields = new double[Resource.COUNT];
+        for (int r = 0; r < Resource.COUNT; r++) {
+            p.groundGives[r] = sum[r] / n;
+            p.groundYields[r] = p.groundGives[r] * size;
+        }
+    }
+
+    /** For each pack, the packs whose land touches its own. */
+    Map<UUID, Set<UUID>> borders() {
+        Map<UUID, Set<UUID>> out = new HashMap<>();
+        if (!territorial()) return out;
+        Map<String, Map<Long, UUID>> holders = new HashMap<>();
+        for (Pack p : packs.values()) {
+            Map<Long, UUID> m = holders.computeIfAbsent(p.dimension, d -> new HashMap<>());
+            for (long k : p.cells) m.putIfAbsent(k, p.id);
+        }
+        for (Pack p : packs.values()) {
+            Map<Long, UUID> m = holders.get(p.dimension);
+            Set<UUID> near = new HashSet<>();
+            for (long k : p.cells) {
+                int x = io.github.pirut.bloodfeud.feud.territory.Territory.cx(k), z = io.github.pirut.bloodfeud.feud.territory.Territory.cz(k);
+                for (long nb : new long[]{io.github.pirut.bloodfeud.feud.territory.Territory.key(x + 1, z),
+                        io.github.pirut.bloodfeud.feud.territory.Territory.key(x - 1, z),
+                        io.github.pirut.bloodfeud.feud.territory.Territory.key(x, z + 1),
+                        io.github.pirut.bloodfeud.feud.territory.Territory.key(x, z - 1)}) {
+                    UUID o = m.get(nb);
+                    if (o != null && !o.equals(p.id)) near.add(o);
+                }
+            }
+            out.put(p.id, near);
+        }
+        return out;
+    }
+
+    /** A new pack (or one from before territory) settles into its first ground in one go, by day: up to this many cells. */
+    public static final int SETTLE_IN_CELLS = 40;
+    /** Below this many cells a pack hasn't settled into its ground yet. */
+    public static final int SETTLED_CELLS = 20;
+    /** Packs that tried to settle in, and how often: one hemmed in by water can't, and stops trying after a few. */
+    private final Map<UUID, Integer> settleTries = new HashMap<>();
+
+    /**
+     * By day: packs near players with next to no ground yet take their first share at once, as far as the land read so
+     * far allows (TERRITORY.md), so a pack's ground shows the first day, not a chunk at a time over a week. The rest of
+     * the packs hold theirs; nothing is random. Returns whether anything changed.
+     */
+    public boolean settleIn(List<PlayerSpot> players) {
+        if (!territorial()) return false;
+        List<io.github.pirut.bloodfeud.feud.territory.Territory.Claimant> all = new ArrayList<>();
+        boolean any = false;
+        for (Pack p : packs.values()) {
+            if (p.settling && !p.siteSet) continue;
+            boolean settles = p.cells.size() < SETTLED_CELLS && awake(p, players) && settleTries.getOrDefault(p.id, 0) < 4;
+            if (settles) {
+                settleTries.merge(p.id, 1, Integer::sum);
+                any = true;
+            }
+            all.add(claimant(p, settles));
+        }
+        if (!any) return false;
+        // ground grows a ring at a time: ring after ring, until it has its share or the land stops it
+        boolean changed = false;
+        for (int round = 0; round < 8; round++) {
+            List<io.github.pirut.bloodfeud.feud.territory.Territory.Change> changes = territory.night(ground, all, SETTLE_IN_CELLS);
+            if (changes.isEmpty()) break;
+            changed = true;
+            groundTaken(changes);
+            List<io.github.pirut.bloodfeud.feud.territory.Territory.Claimant> next = new ArrayList<>();
+            for (io.github.pirut.bloodfeud.feud.territory.Territory.Claimant c : all) {
+                next.add(c.awake() && c.cells().size() >= SETTLE_IN_CELLS
+                        ? new io.github.pirut.bloodfeud.feud.territory.Territory.Claimant(c.id(), c.dimension(), c.homeCx(), c.homeCz(), c.power(), c.lack(), false, c.cells())
+                        : c);
+            }
+            all = next;
+        }
+        for (Pack p : packs.values()) ground(p);
+        return changed;
+    }
+
+    /** A pack that lost ground to another bears it a grudge and remembers it (once a night per pair). */
+    private void groundTaken(List<io.github.pirut.bloodfeud.feud.territory.Territory.Change> changes) {
+        Set<String> told = new HashSet<>();
+        for (io.github.pirut.bloodfeud.feud.territory.Territory.Change c : changes) {
+            if (c.loser() == null || c.winner() == null) continue;
+            Pack loser = pack(c.loser()), winner = pack(c.winner());
+            if (loser == null || winner == null || !told.add(c.loser() + ">" + c.winner())) continue;
+            tie(loser, winner.id).apply(Tie.Event.LOST_GROUND);
+            loser.remember(clock, Msg.of("news.ground", nc(winner), nc(loser)));
+        }
+        if (!changes.isEmpty()) dirty();
+    }
+
     private void strategicPhase(long now, List<PlayerSpot> players, Places places) {
         long night = Math.floorDiv(now, DAY);
         List<Pack> awake = new ArrayList<>();
@@ -1458,6 +1635,7 @@ public final class Feud {
         }
         splits(awake, night, now, places);
         List<Strategist.PackView> views = new ArrayList<>(awake.size());
+        Map<UUID, Set<UUID>> borders = borders();
         for (Pack p : awake) {
             if (!packs.containsKey(p.id)) continue;
             Map<UUID, Tie> ties = new HashMap<>();
@@ -1465,7 +1643,8 @@ public final class Feud {
             boolean alarmed = p.plan != null && p.alarmNight >= p.plan.since();
             views.add(new Strategist.PackView(p.id, p.family, p.dimension, p.campX(), p.campZ(), strength(p), p.grunts,
                     members(p).size(), p.provisions(), top(p).id, profile(p).copy(), ties, p.plan,
-                    crowding.getOrDefault(p.id, 0), p.boss, alarmed, p.stores, yields(p), p.fame, bossAlive(p)));
+                    crowding.getOrDefault(p.id, 0), p.boss, alarmed, p.stores, yields(p), p.fame, bossAlive(p),
+                    p.groundGives, borders.get(p.id)));
         }
         PendingStrategy job = new PendingStrategy(new Strategist.Snapshot(night, views, tuning.copy(), maxGrunts()),
                 random.nextLong(), now);

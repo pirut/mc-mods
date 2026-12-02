@@ -51,6 +51,8 @@ turned back (it treats that as a reset).
 | `pack <family> <x> <z> <brutes> <grunts> [tier]` | A pack living at (x, z) |
 | `camp <family> <x> <z> <tier>` | A pack and a command build at (x, z), like `/bloodfeud camp` without a player |
 | `packs`, `minds`, `works` | One line per pack; every pack's mind (what `/bloodfeud mind` shows, plus its last decision's factors); builds |
+| `land` / `land map <cx> <cz> <r>` | Territory (TERRITORY.md): the land reader, each pack's ground and markers; a text map, a letter a chunk |
+| `lang <code>` | What a player reading in that language sees of every pack (names, settlements, chronicles, minds) |
 | `mine` / `mine who` | Miners (WORK.md): each pack's face, stores and loads, what it digs, its miners; then each miner's state |
 | `perf` / `perf reset` | Tick times (the server's record plus the mod's own part), longest night, terrain reads |
 | `terrain clear` | Forget every reading of the ground (to measure reading it again) |
@@ -73,6 +75,10 @@ turned back (it treats that as a reset).
 - **mine** (miners, WORK.md): camps round spawn on real ground, a night to fill their faces, a watcher by each; then
   the tick cost with every pack mining in sight (AC-32, `--window`), a miner killed (AC-30) and a real stop and start
   (AC-31). `--packs` camps (20).
+
+- **territory** (TERRITORY.md): packs live nights on real land; their ground must grow, organic in shape; the tick
+  between nights; markers round the three biggest packs; a real stop and start (AC-37 to AC-39).
+- **lang** (TRANSLATING.md): everything a Portuguese player would read of the packs, with no bare key and no English.
 
 ## Real servers
 

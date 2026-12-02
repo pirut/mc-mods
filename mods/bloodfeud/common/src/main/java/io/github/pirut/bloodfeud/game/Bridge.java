@@ -18,7 +18,9 @@ import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.UUID;
 
@@ -99,6 +101,12 @@ public final class Bridge {
                 .then(Commands.literal("minds").executes(c -> reply(c, minds(live(c)))))
                 .then(Commands.literal("lang").then(Commands.argument("code", StringArgumentType.word()).executes(c ->
                         reply(c, speak(live(c), io.github.pirut.bloodfeud.feud.Lang.of(StringArgumentType.getString(c, "code")))))))
+                .then(Commands.literal("land").executes(c -> reply(c, land(live(c))))
+                        .then(Commands.literal("map").then(Commands.argument("x", IntegerArgumentType.integer())
+                                .then(Commands.argument("z", IntegerArgumentType.integer())
+                                        .then(Commands.argument("radius", IntegerArgumentType.integer(4, 120)).executes(c ->
+                                                reply(c, landMap(live(c), IntegerArgumentType.getInteger(c, "x"),
+                                                        IntegerArgumentType.getInteger(c, "z"), IntegerArgumentType.getInteger(c, "radius")))))))))
                 .then(Commands.literal("form").executes(c -> reply(c, List.of(form(c.getSource().getServer().overworld())))))
                 .then(Commands.literal("mine").executes(c -> reply(c, live(c).miners.report()))
                         .then(Commands.literal("off").executes(c -> {
@@ -127,6 +135,8 @@ public final class Bridge {
                             l.minerSamples.reset();
                             l.builderSamples.reset();
                             l.restSamples.reset();
+                            l.markerSamples.reset();
+                            l.markers.slowest = 0;
                             l.miners.resetStats();
                             l.terrain().stats.reset();
                             return reply(c, List.of("perf=reset"));
@@ -275,7 +285,8 @@ public final class Bridge {
         out.add(String.format(Locale.ROOT, "mod modTickP50Ms=%.3f modTickP95Ms=%.3f modTickP99Ms=%.3f", pct(m, 0.50), pct(m, 0.95), pct(m, 0.99)));
         // the mod's part split up (D-41): miners, builder, the rest; each a percentile of its own, so they don't add up
         StringBuilder parts = new StringBuilder("parts");
-        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"builder", l.builderSamples}, {"rest", l.restSamples}}) {
+        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"markers", l.markerSamples}, {"builder", l.builderSamples},
+                {"rest", l.restSamples}}) {
             double[] v = ((Samples) part[1]).millis();
             parts.append(String.format(Locale.ROOT, " %sP50Ms=%.3f %sP95Ms=%.3f %sP99Ms=%.3f %sMaxMs=%.3f",
                     part[0], v[0], part[0], v[1], part[0], v[2], part[0], v[3]));
@@ -333,6 +344,73 @@ public final class Bridge {
             int n = 0;
             for (Pack.Event e : p.chronicle) if (n++ < 4) out.add("  chronicle " + e.text(lang));
             for (String s : Report.of(f, p, null, lang)) out.add("  mind " + s);
+        }
+        return out;
+    }
+
+    /** TERRITORY.md: the land reader's state, and each pack's ground. */
+    static List<String> land(Live l) {
+        Feud f = l.feud();
+        List<String> out = new ArrayList<>();
+        CellGround g = l.land;
+        int standing = 0, loaded = 0;
+        for (Map.Entry<String, Map<Long, Markers.Marker>> d : l.data().markers.entrySet()) {
+            net.minecraft.server.level.ServerLevel level = l.level(d.getKey());
+            if (level == null) continue;
+            for (Markers.Marker m : d.getValue().values()) {
+                net.minecraft.core.BlockPos at = net.minecraft.core.BlockPos.of(m.pos());
+                if (!level.hasChunk(at.getX() >> 4, at.getZ() >> 4)) continue;
+                loaded++;
+                if (level.getBlockState(at.above(2)).getBlock() instanceof net.minecraft.world.level.block.BannerBlock) standing++;
+            }
+        }
+        out.add(String.format(Locale.ROOT, "land territorial=%s known=%d waiting=%d asked=%d read=%d readMs=%.1f markers=%d up=%d down=%d loaded=%d standing=%d slowestMarkerMs=%.2f slowestMarker=%s",
+                f.territorial(), g.known(), g.waiting(), g.asked.get(), g.read.get(), g.readNanos.get() / 1e6,
+                l.markers.count(), l.markers.up, l.markers.down, loaded, standing, l.markers.slowest / 1e6, l.markers.slowestWhat));
+        for (Pack p : f.packs.values()) {
+            long sum = 0;
+            for (long k : p.cells) sum = sum * 31 + k;
+            out.add(String.format(Locale.ROOT, "pack %s cells=%d sum=%d power=%.1f irregularity=%.2f home=%d,%d",
+                    p.id.toString().substring(0, 8), p.cells.size(), p.cells.stream().mapToLong(Long::longValue).sum(), f.power(p),
+                    io.github.pirut.bloodfeud.feud.territory.Territory.irregularity(p.cells),
+                    Feud.homeCell(p.campX()), Feud.homeCell(p.campZ())));
+        }
+        return out;
+    }
+
+    /**
+     * The packs' ground round a chunk, one character a chunk: a letter for each pack (capital at its home), '~' for
+     * water nobody crosses, '^' for ground dearer than 3 to cross, '.' for open ground, '?' for not read yet.
+     */
+    static List<String> landMap(Live l, int cx0, int cz0, int r) {
+        Feud f = l.feud();
+        Map<Long, Character> who = new HashMap<>();
+        List<Pack> packs = new ArrayList<>(f.packs.values());
+        packs.sort(java.util.Comparator.comparing(p -> p.id));
+        List<String> legend = new ArrayList<>();
+        for (int i = 0; i < packs.size(); i++) {
+            Pack p = packs.get(i);
+            char c = (char) ('a' + i % 26);
+            for (long k : p.cells) who.put(k, c);
+            who.put(io.github.pirut.bloodfeud.feud.territory.Territory.key(Feud.homeCell(p.campX()), Feud.homeCell(p.campZ())),
+                    Character.toUpperCase(c));
+            legend.add(c + "=" + p.title() + " (" + p.cells.size() + ")");
+        }
+        List<String> out = new ArrayList<>();
+        out.add("map " + cx0 + "," + cz0 + " r=" + r + " " + String.join("; ", legend));
+        for (int z = cz0 - r; z <= cz0 + r; z++) {
+            StringBuilder row = new StringBuilder();
+            for (int x = cx0 - r; x <= cx0 + r; x++) {
+                long k = io.github.pirut.bloodfeud.feud.territory.Territory.key(x, z);
+                Character c = who.get(k);
+                if (c != null) {
+                    row.append(c);
+                    continue;
+                }
+                io.github.pirut.bloodfeud.feud.territory.Territory.CellInfo info = f.territory.info(null, "minecraft:overworld", k);
+                row.append(info == null ? '?' : !info.open() ? '~' : info.cost() > 3 ? '^' : '.');
+            }
+            out.add(row.toString());
         }
         return out;
     }

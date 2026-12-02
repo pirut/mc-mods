@@ -926,6 +926,94 @@ def scenario_mine(args):
         say("saved in " + d)
 
 
+def scenario_territory(args):
+    """TERRITORY.md on a real server (T2): packs live nights on real generated land; their ground must grow as chunks
+    read from the land, organic in shape, without loading chunks or holding the server thread."""
+    d = out_dir("territory")
+    start(world="territory", seed=args.seed, fresh=True, strategy="on")
+    log = []
+    try:
+        cmd("gamerule doMobSpawning false", quiet=True)
+        sx, sz = spawn_point()
+        import random
+        seed_packs(args.packs, random.Random(args.seed), sx, sz, 250, 700, grunts=8)
+        cmd(f"bloodfeud bridge watch {sx} {sz}", quiet=True)
+        cmd("gamerule doDaylightCycle false", quiet=True)
+        # by day, before any night: packs settle into their first ground as soon as their land is read
+        time.sleep(40)
+        first = cmd("bloodfeud bridge land", quiet=True)
+        firstCells = sorted(int(kv(l)["cells"]) for l in first.splitlines() if l.startswith("pack "))
+        log.append(f"day 1, before any night: cells {firstCells}")
+        say(f"day 1, before any night: cells {firstCells}")
+        cmd("gamerule doDaylightCycle true", quiet=True)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+
+        def each(n):
+            head = cmd("bloodfeud bridge land", quiet=True).splitlines()[0]
+            log.append(f"night {n}: {head}")
+            say(f"night {n}: {head}")
+        wait_nights(args.nights, on_night=each)
+        night_perf = kv(cmd("bloodfeud bridge perf", quiet=True).splitlines()[0])
+        # the server's own pace between nights (a night comes once every 24000 ticks in play, not every few seconds)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+        time.sleep(30)
+        land = cmd("bloodfeud bridge land", quiet=True)
+        rows = [kv(l) for l in land.splitlines() if l.startswith("pack ")]
+        cmd("gamerule doDaylightCycle false", quiet=True)  # no night from here on: nothing should move but markers
+        # markers: load the ground round the three biggest packs (as a player there would), and let them go up
+        big = sorted(rows, key=lambda r: -int(r["cells"]))[:3]
+        for r in big:
+            hx, hz = (int(v) for v in r["home"].split(","))
+            out = cmd(f"forceload add {(hx - 7) * 16} {(hz - 7) * 16} {(hx + 7) * 16} {(hz + 7) * 16}", quiet=True)  # 15 x 15: the most one command takes is 256
+            log.append("forceload: " + out.strip())
+        time.sleep(40)
+        before = cmd("bloodfeud bridge land", quiet=True)
+        mk_before = kv(before.splitlines()[0])
+        cells_before = {l.split()[1]: (kv(l)["cells"], kv(l)["sum"])
+                        for l in before.splitlines() if l.startswith("pack ")}
+        log.append("markers before the restart: " + before.splitlines()[0])
+        world = cmd(f"bloodfeud bridge land map {sx >> 4} {sz >> 4} 60", quiet=True)
+        perf = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        write(os.path.join(d, "land.txt"), land)
+        write(os.path.join(d, "map.txt"), world)
+        write(os.path.join(d, "perf.txt"), "\n".join(perf))
+        check_log()
+    finally:
+        stop()
+    # AC-38: a real stop and start; every pack's ground and every marker as they were
+    start(world="territory", seed=args.seed, fresh=False, strategy="on")
+    try:
+        time.sleep(20)
+        after = cmd("bloodfeud bridge land", quiet=True)
+        mk_after = kv(after.splitlines()[0])
+        cells_after = {l.split()[1]: (kv(l)["cells"], kv(l)["sum"]) for l in after.splitlines() if l.startswith("pack ")}
+        log.append("markers after the restart: " + after.splitlines()[0])
+        check_log()
+    finally:
+        stop()
+    same_ground = cells_before == cells_after
+    # every marker recorded before the stop is still recorded, and every loaded one stands (more may go up after it)
+    markers_kept = (int(mk_after.get("markers", 0)) >= int(mk_before.get("markers", 1)) and int(mk_after.get("loaded", 0)) > 0
+                    and int(mk_after.get("standing", 0)) == int(mk_after.get("loaded", -1)))
+    log.append(f"AC-38: {'PASS' if same_ground else 'FAIL'} (every pack's ground the same after a real restart: {same_ground})")
+    log.append(f"AC-39: {'PASS' if markers_kept and int(mk_before.get('markers', 0)) > 0 else 'FAIL'} "
+               f"({mk_before.get('markers')} markers up round the three biggest packs, {mk_after.get('standing')} of "
+               f"{mk_after.get('loaded')} loaded ones standing after the restart)")
+    grown = [r for r in rows if int(r["cells"]) >= 20]
+    irr = sorted(float(r["irregularity"]) for r in grown)
+    p = {**kv(perf[0]), **kv(perf[2])} if len(perf) > 2 else {}
+    ok = bool(rows) and len(grown) * 2 >= len(rows) and float(p.get("modTickP95Ms", 99)) < 5
+    verdict = (f"territory: {'PASS' if ok else 'FAIL'} ({len(grown)} of {len(rows)} packs hold 20 chunks or more; "
+               f"cells {sorted(int(r['cells']) for r in rows)}; irregularity {irr}; longest night {night_perf.get('longestNightMs')} ms, "
+               f"mod p95 {p.get('modTickP95Ms')} ms, longest mod tick {p.get('longestModTickMs')} ms)")
+    log.append(verdict)
+    write(os.path.join(d, "verdict.txt"), "\n".join(log))
+    print(world)
+    for line in log[-2:]:
+        say(line)
+    say(verdict + "; saved in " + d)
+
+
 def lang_keys(code):
     """Every key of a language's tables (all parts)."""
     keys = set()
@@ -1102,7 +1190,7 @@ def main(argv):
     pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
     pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine", "lang"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine", "lang", "territory"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
@@ -1131,9 +1219,10 @@ def main(argv):
             prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20, "lang": 12}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20, "lang": 12, "territory": 12}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
-             "showcase": scenario_showcase, "mine": scenario_mine, "lang": scenario_lang}[a.name](a)
+             "showcase": scenario_showcase, "mine": scenario_mine, "lang": scenario_lang,
+             "territory": scenario_territory}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1
