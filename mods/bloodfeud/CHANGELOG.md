@@ -14,6 +14,8 @@
   no longer rises because it watched you kill others of its kind: what happens to one mob never changes another.
   Killing you still makes a Brute on the spot. New Brutes say new things about the fight they lived through.
 - New setting `hitsToRise` (default 3) replaces `killsToRise`.
+- Fixed a Brute line that read "You thought I was just another brothers. I was." It now reads "You thought I was
+  just one of my brothers. I was, until you let me live."
 - **Packs that scheme** (the strategic layer, `strategy=true` by default). Packs near players weigh each night what to
   do by their own character instead of raiding by chance: raid, swear a pact (and maybe break it), kneel to a stronger
   pack of their kind, trade, or keep to themselves, and they hold to a plan for a few nights. They remember other packs

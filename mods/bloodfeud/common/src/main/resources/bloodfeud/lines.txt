@@ -46,7 +46,7 @@ You hit me and walked away. You should have stayed to finish it.
 Last time you couldn't put me down. Let's try again.
 I've still got the mark you gave me, {player}.
 I took your best swing. Here's mine.
-You thought I was just another {kin}. I was.
+You thought I was just one of my {kin}. I was, until you let me live.
 Still standing. Still angry.
 I didn't fall then. I won't fall now.
 You left me breathing. That was a mistake.
