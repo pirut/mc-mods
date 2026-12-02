@@ -7,7 +7,7 @@
   smeared giant pixels, black panels and leaf checkerboards. The texture now repeats twice as often for each doubling
   of its size on screen, down to one block, with or without a shader pack (`chunks3.far.closeTextures`).
 - **Sun-lit far hills and haze.** Without a shader pack, far ground too small on screen to show its blocks' faces is
-  lit by the sun (or, fainter, the moon) across its slope, hazes toward the horizon's color with distance, and its
+  lit by the sun (or, fainter, the moon) across its slope, hazes toward the horizon's color with distance (far water hazes with it), and its
   textures fade to their average color where a repeat shrinks under a pixel, which calms the horizon. Setting
   "Sun-lit far hills and haze" (`chunks3.far.relief`).
 - **Curved horizon from high up, on by default.** From 1,500 blocks above the ground far terrain drops away as on a

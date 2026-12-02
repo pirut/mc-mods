@@ -3649,7 +3649,9 @@ public final class FarRenderer {
         // With zoom cubes (only when vertical view is unrestricted), far water leaves the tiles whose water the patch drew to it,
         // through the same shader, flat when there is no curve; with none, the game's own shader as ever.
         ZoomMask waterMask = patch != null && LevelPasses.active().patchDraws && heights == null ? patch.mask(position, curvature, true) : null;
-        ShaderInstance masked = curved == null && waterMask != null ? FarWaterShader.get() : null;
+        // Without a pack far water hazes with its distance as far ground does (see FarShaders#RELIEF_ON), through the same shader too.
+        boolean hazed = FarShaders.RELIEF_ON && !ShaderBlocks.packInUse();
+        ShaderInstance masked = curved == null && (waterMask != null || hazed) ? FarWaterShader.get() : null;
         if (curved != null) {
             shader = curved;
             shader.safeGetUniform("EarthCurvature").set(curvature);
@@ -3670,6 +3672,7 @@ public final class FarRenderer {
             ViewShader.set(shader, waterView, 0.0F, true);
             clipped = true;
         } else if (farWater != null) {
+            shader.safeGetUniform("EarthHaze").set(hazed ? 2.5F / Math.max(1.0F, edge()) : 0.0F);
             shader.safeGetUniform("VerticalView").set(waterView[0], waterView[1], waterView[2], waterView[3]);
             clipped = heights != null;
         }
