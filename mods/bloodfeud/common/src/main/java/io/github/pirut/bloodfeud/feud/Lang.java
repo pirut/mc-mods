@@ -156,6 +156,7 @@ public final class Lang {
             case "em" -> "n" + a;
             case "por" -> "pel" + a;
             case "a" -> a.startsWith("a") ? "à" + a.substring(1) : "a" + a;
+            case "um" -> (gender == 'f' ? "uma" : "um") + (plural ? "s" : ""); // the indefinite article
             default -> prep + " " + a;
         };
     }

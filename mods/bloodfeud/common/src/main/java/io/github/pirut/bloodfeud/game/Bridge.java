@@ -85,6 +85,8 @@ public final class Bridge {
                             };
                             l.campBuilder().setSight(watched);
                             l.miners.setSight(watched); // the miners go out under the same eyes
+                            l.works.setSight(watched); // and the worksites' crews and workers (WORKSITES.md)
+                            l.workers.setSight(watched);
                             return reply(c, List.of("sight=watchers range=" + SIGHT_RANGE));
                         }))
                         .then(Commands.literal("real").executes(c -> {
@@ -119,6 +121,25 @@ public final class Bridge {
                         }))
                         .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
+                .then(Commands.literal("workers").executes(c -> reply(c, live(c).workers.report())))
+                .then(Commands.literal("sites").executes(c -> reply(c, live(c).works.report()))
+                        .then(Commands.literal("fund").executes(c -> {
+                            // every pack gets what starting a worksite takes, so a scenario needn't wait weeks for it
+                            Live l = live(c);
+                            for (io.github.pirut.bloodfeud.feud.Pack p : l.feud().packs.values()) {
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOD.ordinal()] = Math.max(10, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOD.ordinal()]);
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()] = Math.max(6, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()]);
+                                // short of food, as a pack that hasn't worked its land yet is: it wants food more than anything
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 4;
+                            }
+                            l.changed();
+                            return reply(c, List.of("funded=" + l.feud().packs.size()));
+                        }))
+                        .then(Commands.literal("add").then(Commands.argument("kind", StringArgumentType.word())
+                                .then(Commands.argument("x", IntegerArgumentType.integer()).then(Commands.argument("z", IntegerArgumentType.integer())
+                                        .then(Commands.argument("built", com.mojang.brigadier.arguments.DoubleArgumentType.doubleArg(0, 1)).executes(c ->
+                                                reply(c, addSite(live(c), StringArgumentType.getString(c, "kind"), IntegerArgumentType.getInteger(c, "x"),
+                                                        IntegerArgumentType.getInteger(c, "z"), com.mojang.brigadier.arguments.DoubleArgumentType.getDouble(c, "built"))))))))))
                 .then(Commands.literal("terrain").then(Commands.literal("clear").executes(c -> {
                     live(c).terrain().clear();
                     return reply(c, List.of("terrain=cleared"));
@@ -136,6 +157,7 @@ public final class Bridge {
                             l.builderSamples.reset();
                             l.restSamples.reset();
                             l.markerSamples.reset();
+                            l.worksSamples.reset();
                             l.markers.slowest = 0;
                             l.miners.resetStats();
                             l.terrain().stats.reset();
@@ -285,7 +307,7 @@ public final class Bridge {
         out.add(String.format(Locale.ROOT, "mod modTickP50Ms=%.3f modTickP95Ms=%.3f modTickP99Ms=%.3f", pct(m, 0.50), pct(m, 0.95), pct(m, 0.99)));
         // the mod's part split up (D-41): miners, builder, the rest; each a percentile of its own, so they don't add up
         StringBuilder parts = new StringBuilder("parts");
-        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"markers", l.markerSamples}, {"builder", l.builderSamples},
+        for (Object[] part : new Object[][]{{"miners", l.minerSamples}, {"markers", l.markerSamples}, {"works", l.worksSamples}, {"builder", l.builderSamples},
                 {"rest", l.restSamples}}) {
             double[] v = ((Samples) part[1]).millis();
             parts.append(String.format(Locale.ROOT, " %sP50Ms=%.3f %sP95Ms=%.3f %sP99Ms=%.3f %sMaxMs=%.3f",
@@ -293,6 +315,21 @@ public final class Bridge {
         }
         out.add(parts.toString());
         return out;
+    }
+
+    /** A worksite of a kind on the chunk at block (x, z), for the pack that holds it, built that far (WORKSITES.md). */
+    private static List<String> addSite(Live l, String kindKey, int x, int z, double built) {
+        io.github.pirut.bloodfeud.feud.Worksite.Kind kind = io.github.pirut.bloodfeud.feud.Worksite.Kind.byKey(kindKey);
+        if (kind == null) return List.of("error=unknown kind " + kindKey);
+        io.github.pirut.bloodfeud.feud.Pack p = l.feud().holder("minecraft:overworld", x, z);
+        if (p == null) return List.of("error=nobody holds " + x + "," + z);
+        long cell = io.github.pirut.bloodfeud.feud.territory.Territory.key(x >> 4, z >> 4);
+        io.github.pirut.bloodfeud.feud.Worksite w = new io.github.pirut.bloodfeud.feud.Worksite(l.feud().nextWorksite++, kind, cell);
+        w.built = built;
+        if (w.whole() && kind == io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN) w.herd = io.github.pirut.bloodfeud.feud.Worksite.HERD_START;
+        p.worksites.add(w);
+        l.changed();
+        return List.of("site=" + w.id + " pack=" + p.id + " kind=" + kind.key());
     }
 
     private static double pct(long[] sorted, double q) {

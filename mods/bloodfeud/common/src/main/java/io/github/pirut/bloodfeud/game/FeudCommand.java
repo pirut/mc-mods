@@ -278,6 +278,8 @@ public final class FeudCommand {
             case IT_FLED -> lang.t("cmd.memory.it_fled");
             case STOLE -> lang.t("cmd.memory.stole", d);
             case WRECKED_CAMP -> lang.t("cmd.memory.wrecked_camp");
+            case ROBBED_WORKS -> lang.t("cmd.memory.robbed_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
+            case WRECKED_WORKS -> lang.t("cmd.memory.wrecked_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
         };
     }
 

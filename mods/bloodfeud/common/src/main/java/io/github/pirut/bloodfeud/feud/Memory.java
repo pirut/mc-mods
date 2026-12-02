@@ -27,6 +27,10 @@ public record Memory(Kind kind, long time, String detail) {
         RETURNED,
         /** The player killed the builders of its pack's settlement. */
         WRECKED_CAMP,
+        /** The player robbed one of its pack's worksites (WORKSITES.md); the detail is the worksite's kind. */
+        ROBBED_WORKS,
+        /** The player broke one of its pack's worksites; the detail is the worksite's kind. */
+        WRECKED_WORKS,
         /** It rose to Brute by standing its ground in a fight with the player and living through it. */
         STOOD_GROUND;
 

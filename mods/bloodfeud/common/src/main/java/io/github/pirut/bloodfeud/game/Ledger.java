@@ -472,6 +472,8 @@ public final class Ledger {
             case IT_FLED -> lang.t("ledger.memory.it_fled");
             case STOLE -> lang.t("ledger.memory.stole", d);
             case WRECKED_CAMP -> lang.t("ledger.memory.wrecked_camp");
+            case ROBBED_WORKS -> lang.t("ledger.memory.robbed_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
+            case WRECKED_WORKS -> lang.t("ledger.memory.wrecked_works", new io.github.pirut.bloodfeud.feud.Msg.Term("site." + d));
         };
     }
 

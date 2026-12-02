@@ -28,6 +28,8 @@ final class FeudView {
         double strength;
         /** Its ground, as chunk keys (TERRITORY.md); empty from servers without territory: the map draws a disc then. */
         long[] cells = new long[0];
+        /** Its worksites: x, z, and kind * 2 + (1 if built), three ints each (WORKSITES.md). */
+        int[] sites = new int[0];
         final List<String> members = new ArrayList<>();
         final List<Rival> rivals = new ArrayList<>();
         final List<Event> story = new ArrayList<>();
@@ -97,6 +99,7 @@ final class FeudView {
             p.formed = c.getLong("formed");
             p.strength = c.getDouble("strength");
             p.cells = c.getLongArray("cells");
+            p.sites = c.getIntArray("sites");
             for (Tag m : c.getList("members", Tag.TAG_STRING)) p.members.add(m.getAsString());
             for (Tag r : c.getList("rivals", Tag.TAG_COMPOUND)) {
                 CompoundTag rc = (CompoundTag) r;
