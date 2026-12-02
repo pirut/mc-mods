@@ -99,6 +99,13 @@ public final class Tuning {
      * for each grunt, each Brute, each settlement level above a camp and its fame.
      */
     public double terrBase = 4, terrPerGrunt = 0.35, terrPerBrute = 1, terrPerTier = 2, terrFame = 3;
+    /** How much a neighbour's rich land at the border draws a raid. */
+    public double wGround = 1.6;
+    /**
+     * A pack's yields with territory: what its cells give on average, times (cells / terrCellsRef)^terrSizePow, kept
+     * between terrSizeMin and terrSizeMax (a bigger ground gives more, less than in step).
+     */
+    public double terrCellsRef = 100, terrSizePow = 0.5, terrSizeMin = 0.6, terrSizeMax = 1.6;
     /** Border cells the winner of a raid takes from the loser, when their grounds touch. */
     public double terrRaidCells = 3;
 
