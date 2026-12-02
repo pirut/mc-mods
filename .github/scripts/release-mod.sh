@@ -31,7 +31,8 @@ cf_required=$(prop curseforge_required "$dir/gradle.properties")
 # Pirut Lib and Chunks3 are never nested in other mods' jars, so a mod that needs them (uses_pirut_lib=true,
 # uses_chunks3=true) lists them as required dependencies on both stores, and launchers install them with it. Their
 # store ids come from the library's own gradle.properties (modrinth_project_id, curseforge_slug). If a library isn't
-# on a store yet, that store's upload fails instead of publishing a version that can't start.
+# on CurseForge yet, the CurseForge upload fails instead of publishing a version that can't start; Modrinth is optional
+# and is just skipped.
 mr_missing=""
 cf_missing=""
 for lib in pirutlib chunks3; do
@@ -136,9 +137,10 @@ if [ -z "${MODRINTH_TOKEN:-}" ]; then
   return 0
 fi
 if [ -n "$mr_missing" ]; then
-  echo "::error::$mod needs$mr_missing, which has no modrinth_project_id yet, so $tag was not uploaded to Modrinth (it would install without its dependency)."
-  modrinth_status="Failed (dependency not on Modrinth:$mr_missing)"
-  return 1
+  # Modrinth is optional: skip it (never fail the release) when a library the mod needs isn't there.
+  echo "::notice::$mod needs$mr_missing, which isn't on Modrinth, so $tag was not uploaded to Modrinth."
+  modrinth_status="Skipped (dependency not on Modrinth:$mr_missing)"
+  return 0
 fi
 api=https://api.modrinth.com/v2
 # modrinth_required: comma-separated Modrinth project ids the mod needs on every loader.
