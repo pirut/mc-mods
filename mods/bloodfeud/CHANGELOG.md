@@ -15,7 +15,8 @@
   to what it lacks, pushed back by stronger neighbours. Raids take border ground; a weakened pack shrinks. Its borders
   are marked in the world with posts and banners in its colour (never by your builds), the Ledger's map shows each
   pack's ground, and walking into it tells you whose it is. What a pack's land gives is what it lives on. New setting
-  `territory` (on; off keeps the old radius). See TERRITORY.md.
+  `territory` (on; off keeps the old radius). A new pack, or one from an older world, settles into its first
+  ground the day its land is read (up to 40 chunks), not a chunk a night. See TERRITORY.md.
 - **Blood Feud speaks European Portuguese.** Each player sees it in their own game language (Portuguese for any
   Portuguese, English otherwise), without the mod on the client: Brutes' lines and epithets, news, pack chronicles,
   the Ledger (book and screen), `/bloodfeud` replies, relics, the map, stashes. Place names and pack titles follow
