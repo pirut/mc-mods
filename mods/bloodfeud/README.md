@@ -81,6 +81,16 @@ stone, ore and a food surplus; a new Brute needs ore; rare ore makes the Boss st
 of what its ground gives. A Brute bound to a player it hunts may walk out of an ambitious, bitter pack with some of
 the grunts and found its own.
 
+**Worksites.** On its own ground a settled pack builds what its land is good for, with real blocks: **farms** on open
+fertile land (wheat, carrots in the cold, potatoes by forests, beetroot in dry land, nether wart in the Nether), **pens**
+with real cows, sheep, pigs or chickens, **fisheries** (a jetty out over a river, lake shore or sea) and **lumber camps**
+in forests. They feed it food and **wood**, which settlements and worksites are built with. In front of you its grunts
+work them: farmers harvest ripe crops and plant them again, herders mind the animals, fishers cast off the jetty, and
+lumberjacks fell real trees on its ground and plant a sapling where each stood. Each worksite's barrel holds what it
+made. Take it, harvest its crops, kill or lead away its animals, or break the worksite: the pack loses what it gave,
+mends it when it can, and remembers who did it. A worksite goes with its chunk when another pack takes the ground.
+See [WORKSITES.md](WORKSITES.md).
+
 Every choice is written in the pack's story with its reason, and the Ledger shows each pack's mind: its mood, its plan,
 why it did the last thing it did, its stores, how it stands with its neighbours and with you. `/bloodfeud mind` tells
 you about the nearest pack you know. With `strategy=false` the feud plays exactly as before. Every number the packs

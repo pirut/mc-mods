@@ -3,10 +3,11 @@ package io.github.pirut.bloodfeud.feud.strategy;
 /**
  * What a pack's ground gives it and what it keeps in store. Food feeds grunts and Brutes; water keeps food coming
  * (short of it, a pack gets half its food); stone and ore raise settlements and arm new Brutes; rare ore makes a Boss
- * stronger. Index order is the save format: append, never reorder.
+ * stronger; wood raises settlements and worksites (WORKSITES.md). Index order is the save format: append, never
+ * reorder.
  */
 public enum Resource {
-    FOOD("food"), WATER("water"), STONE("stone"), ORE("ore"), RARE_ORE("rare ore");
+    FOOD("food"), WATER("water"), STONE("stone"), ORE("ore"), RARE_ORE("rare ore"), WOOD("wood");
 
     public static final int COUNT = values().length;
     public final String title;

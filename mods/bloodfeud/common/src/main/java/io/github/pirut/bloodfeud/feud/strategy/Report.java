@@ -38,6 +38,22 @@ public final class Report {
         out.add(lang.t("report.stores", stores(p, lang)));
         Resource digs = f.digFor(p);
         if (digs != null) out.add(lang.t("report.miners", lang.resource(digs), f.digWhy(p, digs, lang)));
+        if (!p.worksites.isEmpty()) {
+            StringBuilder sb = new StringBuilder();
+            for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
+                if (sb.length() > 0) sb.append(", ");
+                String name = lang.t("site.name." + w.kind.key());
+                if (!w.whole()) sb.append(lang.t("report.site.building", name, Math.round(100 * w.built)));
+                else if (w.condition < 1) sb.append(lang.t("report.site.damaged", name, Math.round(100 * w.condition)));
+                else sb.append(name);
+            }
+            out.add(lang.t("report.sites", sb.toString()));
+            for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
+                if (w.whole()) continue;
+                out.add(lang.t("report.site.why", lang.t("site.name." + w.kind.key()), f.workWhy(p, w.kind, lang)));
+                break;
+            }
+        }
         if (reader != null) {
             Tie you = p.playerTies.get(reader);
             if (you != null && !you.faded()) out.add(lang.t("report.toward_you", feeling(you, night, lang)));

@@ -49,6 +49,8 @@ public final class Lines {
                 case STOLE -> sections.add("greet.stole");
                 case SAW_KILLS -> sections.add("greet.saw_kills");
                 case WRECKED_CAMP -> sections.add("greet.wrecked_camp");
+                case ROBBED_WORKS -> sections.add("greet.robbed_works");
+                case WRECKED_WORKS -> sections.add("greet.wrecked_works");
             }
         }
         if (sections.isEmpty()) {

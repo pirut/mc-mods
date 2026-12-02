@@ -182,8 +182,33 @@ final class BiomeTerrain implements Terrain {
         return out;
     }
 
-    /** Food, water, stone, ore, rare ore at one surface spot, 1 being average land. */
+    /** Food, water, stone, ore, rare ore and wood at one surface spot, 1 being average land. */
     static double[] surface(Holder<Biome> b) {
+        double[] y = surfaceNoWood(b);
+        double[] out = java.util.Arrays.copyOf(y, Resource.COUNT);
+        out[Resource.WOOD.ordinal()] = wood(b);
+        return out;
+    }
+
+    /** Wood at one surface spot: forests most, open and bare land little (WORKSITES.md). */
+    static double wood(Holder<Biome> b) {
+        if (is(b, Biomes.CRIMSON_FOREST) || is(b, Biomes.WARPED_FOREST)) return 1.4;
+        if (b.is(BiomeTags.IS_NETHER) || b.is(BiomeTags.IS_END)) return 0.02;
+        if (b.is(BiomeTags.IS_OCEAN) || b.is(BiomeTags.IS_DEEP_OCEAN) || b.is(BiomeTags.IS_BEACH)) return 0.05;
+        if (is(b, Biomes.DARK_FOREST) || is(b, Biomes.OLD_GROWTH_PINE_TAIGA) || is(b, Biomes.OLD_GROWTH_SPRUCE_TAIGA)) return 2.2;
+        if (b.is(BiomeTags.IS_JUNGLE)) return 2.0;
+        if (b.is(BiomeTags.IS_TAIGA) || b.is(BiomeTags.IS_FOREST)) return 1.7;
+        if (is(b, Biomes.MANGROVE_SWAMP)) return 1.5;
+        if (is(b, Biomes.SWAMP)) return 1.0;
+        if (b.is(BiomeTags.IS_SAVANNA)) return 0.7;
+        if (is(b, Biomes.WINDSWEPT_FOREST)) return 1.4;
+        if (b.is(BiomeTags.IS_RIVER)) return 0.5;
+        if (is(b, Biomes.DESERT) || b.is(BiomeTags.IS_BADLANDS) || is(b, Biomes.MUSHROOM_FIELDS)) return 0.05;
+        if (b.is(BiomeTags.IS_MOUNTAIN)) return 0.4;
+        return 0.35; // plains, meadows, snowy flats: the odd tree
+    }
+
+    private static double[] surfaceNoWood(Holder<Biome> b) {
         double food = 0.8, water = b.value().hasPrecipitation() ? 1.0 : 0.25, stone = 0.8, ore = 0.6, rare = 0.6;
         if (b.is(BiomeTags.IS_NETHER)) {
             food = is(b, Biomes.CRIMSON_FOREST) || is(b, Biomes.WARPED_FOREST) ? 0.9 : 0.3;

@@ -16,7 +16,7 @@ class TerrainCacheTest {
     void groundIsReadOncePerHome() {
         Feud f = StrategyTesting.strategic(1);
         AtomicInteger reads = new AtomicInteger();
-        double[] rich = {2, 1, 2, 2, 1};
+        double[] rich = {2, 1, 2, 2, 1, 1};
         f.terrain = (d, x, z) -> {
             reads.incrementAndGet();
             return rich.clone();
@@ -34,11 +34,11 @@ class TerrainCacheTest {
     void notReadyIsAverageAndNotKept() {
         Feud f = StrategyTesting.strategic(1);
         AtomicInteger asks = new AtomicInteger();
-        f.terrain = (d, x, z) -> asks.incrementAndGet() < 3 ? null : new double[]{0.5, 0.5, 0.5, 0.5, 0.5};
+        f.terrain = (d, x, z) -> asks.incrementAndGet() < 3 ? null : new double[]{0.5, 0.5, 0.5, 0.5, 0.5, 0.5};
         Pack p = StrategyTesting.pack(f, Family.NETHER, 0, 0, 1, 5);
         assertArrayEquals(Terrain.AVERAGE, f.yields(p));
         assertArrayEquals(Terrain.AVERAGE, f.yields(p));
-        assertArrayEquals(new double[]{0.5, 0.5, 0.5, 0.5, 0.5}, f.yields(p));
+        assertArrayEquals(new double[]{0.5, 0.5, 0.5, 0.5, 0.5, 0.5}, f.yields(p));
         assertEquals(3, asks.get());
     }
 }

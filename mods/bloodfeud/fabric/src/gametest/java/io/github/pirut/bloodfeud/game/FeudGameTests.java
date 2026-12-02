@@ -15,6 +15,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobSpawnType;
@@ -564,6 +565,305 @@ public final class FeudGameTests implements FabricGameTest {
                     cleanUp.run();
                     h.succeed();
                 }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * WORKSITES.md, AC-44 (and the game side of AC-46): a farm and a pen on a pack's ground are sited, built with real
+     * blocks, show their stock in their barrels, notice what a wreck took and put it back once mended.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 3 * MINUTES, batch = "sites")
+    public void worksitesAreBuiltAndMended(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, -3000);
+        int hx = c.getX() >> 4, hz = c.getZ() >> 4;
+        Runnable cleanUp = () -> {
+            forceAround(level, c, 40, false);
+            Live.get(server).configureStrategy(strategyWas);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        forceAround(level, c, 40, true);
+        Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 8);
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++)
+            pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+        io.github.pirut.bloodfeud.feud.Worksite farm = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 1, hz));
+        io.github.pirut.bloodfeud.feud.Worksite pen = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx - 1, hz));
+        farm.built = 1;
+        pen.built = 1;
+        pack.worksites.add(farm);
+        pack.worksites.add(pen);
+        UUID id = pack.id;
+        long start = level.getGameTime();
+        int[] phase = {0};
+        List<BlockPos> broken = new java.util.ArrayList<>();
+        h.onEachTick(() -> {
+            try {
+                long t = level.getGameTime() - start;
+                Live l = Live.get(server);
+                Pack p = l.feud().pack(id);
+                if (phase[0] == 0) {
+                    boolean done = true;
+                    for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
+                        List<WorkBlueprint.Step> s = l.works.steps(level, p, w);
+                        Works.Placed pl = l.data().worksBuilt.get(w.id);
+                        if (s == null || pl == null || pl.done < s.size()) done = false;
+                    }
+                    if (p.worksites.size() < 2) h.fail("a worksite was given up: " + l.works.report());
+                    if (!done) {
+                        if (t > 1200) h.fail("not built in 60 s: " + l.works.report());
+                        return;
+                    }
+                    int farmland = 0, crops = 0, fences = 0, banners = 0;
+                    for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
+                        for (WorkBlueprint.Step st : l.works.steps(level, p, w)) {
+                            BlockState now = level.getBlockState(st.pos());
+                            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL) continue;
+                            if (!st.matches(now)) h.fail("not as built at " + st.pos() + ": " + now + " for " + st.state() + " " + l.works.report());
+                            if (now.is(Blocks.FARMLAND)) farmland++;
+                            if (st.role() == WorkBlueprint.Role.CROP) crops++;
+                            if (now.is(net.minecraft.tags.BlockTags.FENCES)) fences++;
+                            if (st.role() == WorkBlueprint.Role.BANNER) banners++;
+                        }
+                    }
+                    if (farmland < 40 || crops < 40 || fences < 40 || banners != 2) {
+                        h.fail("farmland " + farmland + ", crops " + crops + ", fences " + fences + ", banners " + banners);
+                    }
+                    farm.stock[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 1.0;
+                    BloodFeud.LOG.info("[gametest] sites: built in {} ticks: {}", t, l.works.report());
+                    phase[0] = 1;
+                } else if (phase[0] == 1) {
+                    // the barrel shows the farm's stock: 8 wheat for 1.0
+                    BlockPos barrel = null;
+                    for (WorkBlueprint.Step st : l.works.steps(level, p, farm)) if (st.role() == WorkBlueprint.Role.BARREL) barrel = st.pos();
+                    if (!(level.getBlockEntity(barrel) instanceof net.minecraft.world.level.block.entity.BarrelBlockEntity be)
+                            || Works.count(be, net.minecraft.world.item.Items.WHEAT) != 8) {
+                        if (t > 2000) h.fail("the barrel doesn't show the stock");
+                        return;
+                    }
+                    // a wreck: half of the pen's fence goes
+                    for (WorkBlueprint.Step st : l.works.steps(level, p, pen)) {
+                        if (st.role() == WorkBlueprint.Role.PART && level.getBlockState(st.pos()).is(net.minecraft.tags.BlockTags.FENCES) && broken.size() < 14) {
+                            level.setBlock(st.pos(), Blocks.AIR.defaultBlockState(), 3);
+                            broken.add(st.pos());
+                        }
+                    }
+                    phase[0] = 2;
+                } else if (phase[0] == 2) {
+                    if (pen.condition > 0.95) {
+                        if (t > 2600) h.fail("the wreck wasn't noticed: condition " + pen.condition);
+                        return;
+                    }
+                    for (BlockPos b : broken) if (!level.getBlockState(b).isAir()) h.fail("put back before it was mended: " + b);
+                    BloodFeud.LOG.info("[gametest] sites: wreck noticed, condition {}", pen.condition);
+                    l.feud().mended(pen, 1.0); // as a night's repair would, all at once
+                    phase[0] = 3;
+                } else {
+                    long back = broken.stream().filter(b -> level.getBlockState(b).is(net.minecraft.tags.BlockTags.FENCES)).count();
+                    if (back < broken.size()) {
+                        if (t > 3400) h.fail("only " + back + " of " + broken.size() + " fences put back");
+                        return;
+                    }
+                    BloodFeud.LOG.info("[gametest] sites: mended, all {} fences back after {} ticks", back, t);
+                    cleanUp.run();
+                    h.succeed();
+                }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * WORKSITES.md, AC-45: in sight, a farmer harvests ripe crops and plants them again (real blocks), a lumberjack fells
+     * a natural tree on the pack's ground and plants a sapling where it stood, both carry home what they took, and a
+     * pen keeps as many animals as its herd. Nothing else round them changes.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 5 * MINUTES, batch = "workers")
+    public void workersWorkTheLand(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-3000, 0, -3000);
+        int hx = c.getX() >> 4, hz = c.getZ() >> 4;
+        Runnable cleanUp = () -> {
+            forceAround(level, c, 48, false);
+            Live l = Live.get(server);
+            l.configureStrategy(strategyWas);
+            l.workers.setSight(CampBuilder::seenByPlayer);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        forceAround(level, c, 48, true);
+        Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 12);
+        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++)
+            pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+        io.github.pirut.bloodfeud.feud.Worksite farm = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 1, hz));
+        io.github.pirut.bloodfeud.feud.Worksite pen = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx - 1, hz));
+        io.github.pirut.bloodfeud.feud.Worksite camp = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.LUMBER, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx, hz + 1));
+        for (io.github.pirut.bloodfeud.feud.Worksite w : List.of(farm, pen, camp)) w.built = 1;
+        pen.herd = 3;
+        pack.worksites.add(farm);
+        pack.worksites.add(pen);
+        UUID id = pack.id;
+        int food = Resource.FOOD.ordinal(), wood = Resource.WOOD.ordinal();
+        long start = level.getGameTime();
+        int[] phase = {0};
+        List<BlockPos> trees = new java.util.ArrayList<>();
+        double[] storesAt = new double[2];
+        h.onEachTick(() -> {
+            try {
+                long t = level.getGameTime() - start;
+                Live l = Live.get(server);
+                Pack p = l.feud().pack(id);
+                if (phase[0] == 0) { // the farm and the pen built (unseen, quickly); trees grown by the lumber camp's chunk
+                    List<WorkBlueprint.Step> fs = l.works.steps(level, p, farm), ps = l.works.steps(level, p, pen);
+                    Works.Placed fp = l.data().worksBuilt.get(farm.id), pp = l.data().worksBuilt.get(pen.id);
+                    if (fs == null || ps == null || fp == null || pp == null || fp.done < fs.size() || pp.done < ps.size()) {
+                        if (t > 1200) h.fail("not built: " + l.works.report());
+                        return;
+                    }
+                    // natural oaks round the lumber camp's chunk, grown as the world grows them
+                    var feature = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.CONFIGURED_FEATURE)
+                            .getHolderOrThrow(net.minecraft.data.worldgen.features.TreeFeatures.OAK);
+                    int cx = hx * 16 + 8, cz = (hz + 1) * 16 + 8;
+                    for (int[] o : new int[][]{{-5, -4}, {5, -4}, {-5, 5}, {5, 5}, {0, 7}}) {
+                        Integer y = SiteFinder.findSurfaceY(level, cx + o[0], cz + o[1]);
+                        if (y == null) continue;
+                        BlockPos at = new BlockPos(cx + o[0], y, cz + o[1]);
+                        if (feature.value().place(level, level.getChunkSource().getGenerator(), level.getRandom(), at)) trees.add(at);
+                    }
+                    if (trees.size() < 3) h.fail("couldn't grow trees: " + trees.size());
+                    p.worksites.add(camp);
+                    // ripe crops, and stock to carry
+                    for (WorkBlueprint.Step st : fs) {
+                        if (st.role() != WorkBlueprint.Role.CROP) continue;
+                        BlockState s = level.getBlockState(st.pos());
+                        if (s.getBlock() instanceof net.minecraft.world.level.block.CropBlock cb) level.setBlock(st.pos(), cb.getStateForAge(cb.getMaxAge()), 2);
+                    }
+                    farm.stock[food] = 0.6;
+                    pen.stock[food] = 0.3;
+                    camp.stock[wood] = 0.8;
+                    storesAt[0] = p.stores[food];
+                    storesAt[1] = p.stores[wood];
+                    l.workers.setSight((sv, lv, o, r) -> true);
+                    phase[0] = 1;
+                } else if (phase[0] == 1) {
+                    Workers ws = l.workers;
+                    boolean doneFarm = ws.harvested >= 3 && farm.stock[food] < 0.6 - 0.3, doneWood = ws.felled >= 1;
+                    long cows = level.getEntitiesOfClass(net.minecraft.world.entity.animal.Animal.class,
+                            new net.minecraft.world.phys.AABB(BlockPos.of(pen.pos)).inflate(10), e -> e.getTags().contains(Workers.herdTag(pen.id))).size();
+                    if (!(doneFarm && doneWood && ws.delivered >= 1 && cows == pen.herd)) {
+                        if (t > 4 * 1200) h.fail("workers didn't work: " + ws.report() + " " + l.works.report() + " cows=" + cows);
+                        return;
+                    }
+                    // a felled tree: no log left of it, a sapling at its foot
+                    int saplings = 0;
+                    for (WorkBlueprint.Step st : l.works.steps(level, p, farm)) {
+                        if (st.role() == WorkBlueprint.Role.CROP && !(level.getBlockState(st.pos()).getBlock() instanceof net.minecraft.world.level.block.CropBlock)) {
+                            h.fail("a crop wasn't planted again at " + st.pos() + ": " + level.getBlockState(st.pos()));
+                        }
+                    }
+                    for (BlockPos tr : ws.felledAt) {
+                        if (level.getBlockState(tr).is(net.minecraft.tags.BlockTags.SAPLINGS)) saplings++;
+                        else if (level.getBlockState(tr).is(net.minecraft.tags.BlockTags.LOGS)) h.fail("a felled tree's log still stands at " + tr);
+                    }
+                    if (saplings < 1) h.fail("no sapling where a tree was felled: " + ws.felledAt);
+                    BloodFeud.LOG.info("[gametest] workers: {} | stores food {} -> {}, wood {} -> {} | {} animals in the pen, after {} ticks",
+                            ws.report().get(0), storesAt[0], p.stores[food], storesAt[1], p.stores[wood], cows, t);
+                    cleanUp.run();
+                    h.succeed();
+                }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * WORKSITES.md, AC-46: a player who harvests a pack's ripe crop robs it (the crop's share of the stock) and one who
+     * breaks its fence wrecks it; the pack, and every Brute of it, knows who did it.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 2 * MINUTES, batch = "rob")
+    public void playersRobAndWreckWorksites(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, 3000);
+        int hx = c.getX() >> 4, hz = c.getZ() >> 4;
+        Runnable cleanUp = () -> {
+            forceAround(level, c, 32, false);
+            Live.get(server).configureStrategy(strategyWas);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        forceAround(level, c, 32, true);
+        Pack pack = live.bridgePack(Family.BONES, c.getX(), c.getZ(), 2, 8);
+        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+            pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+        io.github.pirut.bloodfeud.feud.Worksite farm = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 1, hz));
+        farm.built = 1;
+        pack.worksites.add(farm);
+        UUID id = pack.id;
+        long start = level.getGameTime();
+        h.onEachTick(() -> {
+            try {
+                long t = level.getGameTime() - start;
+                Live l = Live.get(server);
+                Pack p = l.feud().pack(id);
+                List<WorkBlueprint.Step> s = l.works.steps(level, p, farm);
+                Works.Placed pl = l.data().worksBuilt.get(farm.id);
+                if (s == null || pl == null || pl.done < s.size()) {
+                    if (t > 1200) h.fail("not built: " + l.works.report());
+                    return;
+                }
+                ServerPlayer thief = h.makeMockServerPlayerInLevel();
+                int food = Resource.FOOD.ordinal();
+                farm.stock[food] = 1.0;
+                BlockPos crop = null, fence = null;
+                for (WorkBlueprint.Step st : s) {
+                    if (st.role() == WorkBlueprint.Role.CROP && crop == null) crop = st.pos();
+                    if (st.role() == WorkBlueprint.Role.PART && level.getBlockState(st.pos()).is(net.minecraft.tags.BlockTags.FENCES) && fence == null) fence = st.pos();
+                }
+                if (level.getBlockState(crop).getBlock() instanceof net.minecraft.world.level.block.CropBlock cb) level.setBlock(crop, cb.getStateForAge(cb.getMaxAge()), 2);
+                thief.gameMode.destroyBlock(crop);
+                if (Math.abs(farm.stock[food] - (1.0 - Workers.HARVEST)) > 1e-9) h.fail("harvesting a ripe crop took " + (1.0 - farm.stock[food]) + " from the stock");
+                double grudge = p.playerTies.containsKey(thief.getUUID()) ? p.playerTies.get(thief.getUUID()).grudge : 0;
+                if (grudge <= 0) h.fail("the pack doesn't know it was robbed");
+                thief.gameMode.destroyBlock(fence);
+                if (!(farm.condition < 1)) h.fail("breaking the fence didn't wreck the farm: " + farm.condition);
+                if (!(p.playerTies.get(thief.getUUID()).grudge > grudge)) h.fail("the wreck added no grudge");
+                boolean remembered = false;
+                for (io.github.pirut.bloodfeud.feud.Brute b : l.feud().members(p)) {
+                    io.github.pirut.bloodfeud.feud.Relation r = b.relations.get(thief.getUUID());
+                    if (r != null && r.memories.stream().anyMatch(m -> m.kind() == io.github.pirut.bloodfeud.feud.Memory.Kind.WRECKED_WORKS)) remembered = true;
+                }
+                if (!remembered) h.fail("no Brute remembers the wreck");
+                BloodFeud.LOG.info("[gametest] rob: stock {} after a ripe crop, condition {} after a fence, grudge {}",
+                        farm.stock[food], farm.condition, p.playerTies.get(thief.getUUID()).grudge);
+                thief.discard();
+                cleanUp.run();
+                h.succeed();
             } catch (RuntimeException e) {
                 cleanUp.run();
                 throw e;
