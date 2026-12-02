@@ -6,6 +6,64 @@ import java.util.UUID;
 
 /** A group of mobs of one family that formed around a Boss, with a home it stays near. */
 public final class Pack {
+    // ---------------------------------------------------------------- the strategic layer (all optional in saves)
+
+    /** Strategic character; null until first needed (seeded then), so old saves load unchanged. */
+    public io.github.pirut.bloodfeud.feud.strategy.Profile profile;
+    /** The Boss {@link #profile} was last fitted to; a new Boss pulls the character toward its own. */
+    public UUID profileBoss;
+    /** What this pack feels about other packs, by their id. */
+    public final java.util.Map<UUID, io.github.pirut.bloodfeud.feud.strategy.Tie> ties = new java.util.HashMap<>();
+    /** What this pack feels about players, by their id: the same feelings it has about packs. */
+    public final java.util.Map<UUID, io.github.pirut.bloodfeud.feud.strategy.Tie> playerTies = new java.util.HashMap<>();
+    /** What it keeps in store, by {@link io.github.pirut.bloodfeud.feud.strategy.Resource} ({@code stores[FOOD]} is its provisions). */
+    public final double[] stores = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /**
+     * Stone, ore and rare ore its ground gave that nobody has brought home yet, by resource: its miners carry it home
+     * while a player watches; what is left goes into {@link #stores} at the start of the next night (WORK.md).
+     */
+    public final double[] face = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** The chunks it holds (TERRITORY.md), by {@code Territory.key}. Saved; empty until its ground first grows. */
+    public final Set<Long> cells = new HashSet<>();
+    /** What its cells give on average and the yields they make, worked out each night (TERRITORY.md). Not saved. */
+    public double[] groundGives, groundYields;
+    /** Its worksites (WORKSITES.md): farms, pens, fisheries, lumber camps on its own chunks. Saved. */
+    public final java.util.List<Worksite> worksites = new java.util.ArrayList<>();
+    /** Chunks the game found no room on, for each kind of worksite (by {@code Worksite.Kind} ordinal). Saved. */
+    public final java.util.Map<Integer, Set<Long>> noRoom = new java.util.HashMap<>();
+    /** What each of its miners out right now carries, by the miner's id. Saved as part of {@link #face}. */
+    public final java.util.Map<UUID, double[]> loads = new java.util.LinkedHashMap<>();
+    /** What its ground gives a night, or null until the terrain has been read for its home. Not saved. */
+    public double[] yields;
+    /** Where {@link #yields} was read (home x, z), so a move reads it again. */
+    public int yieldsX, yieldsZ;
+    /** Everything that came into and went out of {@link #stores} since the world loaded (for the books). Not saved. */
+    public final double[] inflow = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    public final double[] outflow = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** Food its worksites gave last night (into their stock), counted in {@link #netFood} the next night. Not saved. */
+    public double worksFood;
+    /** Food its ground gave last night less what the pack ate. Not saved: worked out again each night it is awake. */
+    public double netFood;
+    /** What it has set its mind on, or null. */
+    public io.github.pirut.bloodfeud.feud.strategy.Plan plan;
+    /** How far its name carries: raised by victories, conquests and a big settlement, fades with time. */
+    public double fame;
+    /** The last night something critical happened to it (raided, new Boss, settlement fell), or never. */
+    public long alarmNight = Long.MIN_VALUE;
+    /** Why it did the last thing it chose to do, for the Ledger; "" if nothing yet. */
+    public String lastWhy = "";
+    /** The Brute it formed around: every pack starts from one (blueprint INV-1). Null only in saves older than 3. */
+    public UUID founder;
+
+    {
+        stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 6;
+    }
+
+    /** Its food in store. */
+    public double provisions() {
+        return stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()];
+    }
+
     public final UUID id;
     public final Family family;
     public final String dimension;
@@ -137,16 +195,49 @@ public final class Pack {
         return title;
     }
 
+    /** The same in a language. */
+    public String settlementLabel(boolean campsEnabled, Lang lang) {
+        String title = displayTierTitle(campsEnabled, lang);
+        if (title.isEmpty() || !campsEnabled) return title;
+        if (works != null) {
+            String what = lang.tierTitle(SettlementTier.byLevel(works.toTier), false);
+            return lang.t(works.repair ? "label.rebuilding" : "label.building", what, works.percent());
+        }
+        if (settling && !siteSet) return lang.t("label.moving", title);
+        if (!ruined && builtTier < (tier == null ? SettlementTier.CAMP : tier).level) return lang.t("label.not_built", title);
+        return title;
+    }
+
+    public String displayTierTitle(boolean campsEnabled, Lang lang) {
+        SettlementTier t = displayTier(campsEnabled);
+        if (t == SettlementTier.NONE) return "";
+        boolean showRuined = campsEnabled ? ruined : (builtTier > 0 && (builtRuined || ruined));
+        return lang.tierTitle(t, showRuined);
+    }
+
     /** What happened to the pack, oldest first, for the Feud Ledger. */
     public final java.util.Deque<Event> chronicle = new java.util.ArrayDeque<>();
     public static final int CHRONICLE = 16;
 
-    public record Event(long time, String text) {
+    /** A chronicle line: a {@link Msg} saved encoded, or a line of plain English saved before (TRANSLATING.md). */
+    public record Event(long time, String stored) {
+        /** In English, as it always read. */
+        public String text() {
+            return Msg.render(stored, Lang.english());
+        }
+
+        public String text(Lang lang) {
+            return Msg.render(stored, lang);
+        }
     }
 
     public void remember(long time, String text) {
         chronicle.addLast(new Event(time, text));
         while (chronicle.size() > CHRONICLE) chronicle.removeFirst();
+    }
+
+    public void remember(long time, Msg msg) {
+        remember(time, msg.encode());
     }
 
     public Pack(UUID id, Family family, String dimension, String place, int color, int homeX, int homeZ, long formedAt) {

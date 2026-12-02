@@ -26,9 +26,15 @@ final class FeudView {
         boolean ruined;
         long formed;
         double strength;
+        /** Its ground, as chunk keys (TERRITORY.md); empty from servers without territory: the map draws a disc then. */
+        long[] cells = new long[0];
+        /** Its worksites: x, z, and kind * 2 + (1 if built), three ints each (WORKSITES.md). */
+        int[] sites = new int[0];
         final List<String> members = new ArrayList<>();
         final List<Rival> rivals = new ArrayList<>();
         final List<Event> story = new ArrayList<>();
+        /** What it has in mind (strategic layer); empty from servers without it. */
+        final List<String> mind = new ArrayList<>();
     }
 
     static final class BruteV {
@@ -92,12 +98,15 @@ final class FeudView {
             p.youKilled = c.getInt("youKilled");
             p.formed = c.getLong("formed");
             p.strength = c.getDouble("strength");
+            p.cells = c.getLongArray("cells");
+            p.sites = c.getIntArray("sites");
             for (Tag m : c.getList("members", Tag.TAG_STRING)) p.members.add(m.getAsString());
             for (Tag r : c.getList("rivals", Tag.TAG_COMPOUND)) {
                 CompoundTag rc = (CompoundTag) r;
                 p.rivals.add(new Rival(rc.getString("id"), rc.getString("how")));
             }
             p.story.addAll(events(c.getList("story", Tag.TAG_COMPOUND)));
+            for (Tag m : c.getList("mind", Tag.TAG_STRING)) p.mind.add(m.getAsString());
             v.packs.put(p.id, p);
         }
         for (Tag x : t.getList("brutes", Tag.TAG_COMPOUND)) {

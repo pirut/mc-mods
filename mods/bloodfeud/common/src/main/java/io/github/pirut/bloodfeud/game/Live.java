@@ -157,7 +157,43 @@ public final class Live {
     private final Map<String, Long> introduced = new HashMap<>();
     /** Recent critical blade hits on Brutes, for final kills. */
     final Map<UUID, Long> lastCrit = new HashMap<>();
+    /** Reads the ground round pack homes for the strategic layer, off the server thread. */
+    private final BiomeTerrain terrain = new BiomeTerrain(this::level);
+    /** The land cell by cell, for packs' ground (TERRITORY.md). */
+    final CellGround land = new CellGround(this::level);
+    /** Border markers (TERRITORY.md, T3). */
+    final Markers markers = new Markers(this);
+    /** Worksites in the world (WORKSITES.md, W2). */
+    final Works works = new Works(this);
+    /** Workers at the worksites, and the pens' animals (WORKSITES.md, W3). */
+    final Workers workers = new Workers(this);
+    /** The packs' miners (WORK.md). */
+    final Miners miners = new Miners(this);
+    /** The strategic snapshot being decided off the server thread (strategyAsync), or null. */
+    private io.github.pirut.bloodfeud.feud.strategy.StrategyRunner strategyJob;
+    /** Longest the server waits for off-thread decisions when a new night starts before deciding them itself. */
+    private static final long STRATEGY_TIMEOUT_MS = 2000;
     private long lastNightIndex = Long.MIN_VALUE;
+    /**
+     * Test bridge only ({@link Bridge}): places that count as a player standing there when a night is played, so packs
+     * wake on a server nobody has joined. Never filled unless the server runs with -Dbloodfeud.bridge=true.
+     */
+    final List<Feud.PlayerSpot> watchers = new ArrayList<>();
+    /** Nights played since the server started, and the longest one (for the test bridge). */
+    int nightsPlayed;
+    long longestNightNanos;
+    /** Test bridge only: every tick's time since the last perf reset, in nanoseconds (null when not recording). */
+    long[] tickSamples;
+    int tickSampleCount;
+    /** How long the mod's own part of the last tick took, and the longest since the last perf reset. */
+    long lastLiveTickNanos, longestLiveTickNanos;
+    /** Test bridge only: the mod's own part of every tick since the last perf reset. */
+    long[] modTickSamples;
+    int modTickSampleCount;
+    /** Test bridge only: the mod's part of each tick split up: its miners, its builder, and everything else. */
+    final Samples minerSamples = new Samples(), builderSamples = new Samples(), restSamples = new Samples(),
+            markerSamples = new Samples(), worksSamples = new Samples();
+    private long minerNanos, builderNanos, markerNanos, worksNanos;
     private long lastDeathNight = Long.MIN_VALUE;
 
     private Live(MinecraftServer server) {
@@ -165,6 +201,8 @@ public final class Live {
         this.data = FeudData.get(server);
         this.data.feud.campsEnabled = BloodFeud.config().buildCamps;
         configure(this.data.feud);
+        this.data.feud.terrain = terrain;
+        this.data.feud.ground = land;
         campBuilder.setHiring(this::hireBuilder);
     }
 
@@ -174,6 +212,34 @@ public final class Live {
         f.retreatMin = cfg.retreatMinDistance;
         f.retreatMax = cfg.retreatMaxDistance;
         f.patrolRange = cfg.patrolRange;
+        // The strategic layer: on, packs weigh their nights; off, the original feud plays (blueprint INV-3).
+        if (!cfg.strategy) f.strategist = null;
+        else if (f.strategist == null) f.strategist = new io.github.pirut.bloodfeud.feud.strategy.UtilityStrategist();
+        f.tuning = cfg.tuning;
+        f.deferStrategy = cfg.strategy && cfg.strategyAsync;
+        f.territoryOn = cfg.territory;
+    }
+
+    /**
+     * Applies the decisions worked out off the server thread for the last night. With {@code wait} it waits for them
+     * (a new night is starting); without, it only applies them once they are ready. If the job failed, the decisions
+     * are worked out here instead, so a night is never lost.
+     */
+    private void settleStrategy(boolean wait) {
+        if (strategyJob == null) return;
+        if (!wait && !strategyJob.ready()) return;
+        Feud f = data.feud;
+        io.github.pirut.bloodfeud.feud.strategy.StrategyRunner runner = strategyJob;
+        strategyJob = null;
+        if (f.pendingStrategy() != runner.job()) return; // the feud already settled it (a night ran in between)
+        List<io.github.pirut.bloodfeud.feud.strategy.Strategist.Decision> decisions = runner.result(wait ? STRATEGY_TIMEOUT_MS : 0);
+        if (runner.fellBack() != null) {
+            BloodFeud.LOG.warn("Blood Feud: the packs' decisions were worked out on the server thread ({})", runner.fellBack());
+        }
+        f.applyStrategy(runner.job(), decisions, now());
+        announce(f.drainNews());
+        flushDirtyBanners();
+        data.changed();
     }
 
     /** One builder for a pack's settlement: a grunt of its kind, standing near the site. */
@@ -199,6 +265,42 @@ public final class Live {
         return mob;
     }
 
+    /** The pack whose ground each player was on at the last check, and when they were last told whose it is. */
+    private final Map<UUID, UUID> onGround = new HashMap<>();
+    private final Map<String, Long> toldGround = new HashMap<>();
+
+    /** Walking into a pack's ground says whose it is on the action bar (TERRITORY.md), at most once a minute a pack. */
+    private void entering(long gt) {
+        if (!data.feud.territorial()) return;
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            if (p.isSpectator()) continue;
+            Pack h = data.feud.holder(dim(p.level()), p.getX(), p.getZ());
+            UUID was = onGround.put(p.getUUID(), h == null ? null : h.id);
+            if (h == null || h.id.equals(was)) continue;
+            String key = p.getUUID() + "/" + h.id;
+            if (gt - toldGround.getOrDefault(key, Long.MIN_VALUE / 2) < 1200) continue;
+            toldGround.put(key, gt);
+            io.github.pirut.bloodfeud.feud.Lang lang = Langs.of(p);
+            Titles.actionBar(p, Component.literal(lang.t("game.entering", lang.clan(h)))
+                    .withStyle(s -> s.withColor(net.minecraft.world.item.DyeColor.byId(h.color).getTextColor())));
+        }
+    }
+
+    /** A grunt hired to mine: hired as a builder is (no loot, no experience, no burning), near the site. */
+    Mob hireMiner(ServerLevel level, Pack pack, BlockPos near) {
+        return hireBuilder(level, pack, near, Miners.NEAR);
+    }
+
+    /** A grunt that left the world for good: if it ever loads again, it is dropped. */
+    void forgetGrunt(UUID id) {
+        grunts.remove(id);
+        gruntLevel.remove(id);
+    }
+
+    void changed() {
+        data.changed();
+    }
+
     public static Live get(MinecraftServer server) {
         if (instance == null || instance.server != server) instance = new Live(server);
         return instance;
@@ -212,10 +314,93 @@ public final class Live {
     public static void stopped() {
         if (instance != null) {
             for (Active a : instance.active.values()) a.bar.removeAllPlayers();
+            instance.miners.clearAll(instance.server);
+            instance.works.clearAll(instance.server);
+            instance.workers.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
         instance = null;
+    }
+
+    // ---------------------------------------------------------------- test bridge (only with -Dbloodfeud.bridge=true)
+
+    /**
+     * The time the previous server tick took, into {@link #tickSamples}: the server's own record of it plus this mod's
+     * part. The mod runs at the end of the tick (Fabric's END_SERVER_TICK, NeoForge's ServerTickEvent.Post), which on
+     * 1.21.1 comes after the server has recorded the tick's time, so the server's record alone leaves the mod out.
+     */
+    private void recordTick() {
+        long[] times = server.getTickTimesNanos();
+        long last = times[Math.floorMod(server.getTickCount() - 1, times.length)] + lastLiveTickNanos;
+        if (tickSampleCount == tickSamples.length) tickSamples = java.util.Arrays.copyOf(tickSamples, tickSamples.length * 2);
+        tickSamples[tickSampleCount++] = last;
+    }
+
+    BiomeTerrain terrain() {
+        return terrain;
+    }
+
+    CampBuilder campBuilder() {
+        return campBuilder;
+    }
+
+    MinecraftServer serverRef() {
+        return server;
+    }
+
+    /** Turns the strategic layer on or off for this server's life (not saved to the config file). */
+    void configureStrategy(boolean on) {
+        BloodFeud.config().strategy = on;
+        configure(data.feud);
+    }
+
+    boolean strategyPending() {
+        return strategyJob != null || data.feud.pendingStrategy() != null;
+    }
+
+    /** A pack of {@code family} living at (x, z), with a Boss, {@code brutes - 1} more Brutes and {@code grunts}. */
+    Pack bridgePack(Family family, int x, int z, int brutes, int grunts) {
+        Feud f = data.feud;
+        String dimension = dim(server.overworld());
+        Brute boss = f.rise(family.defaultType, family, dimension, x, z, null, null, null, null, now());
+        Pack p = f.form(boss, this::placeName, now(), grunts);
+        for (int i = 1; i < brutes; i++) f.rise(family.defaultType, family, dimension, x, z, null, null, null, p.id, now());
+        p.grunts = grunts;
+        f.drainNews();
+        data.changed();
+        return p;
+    }
+
+    /**
+     * Like {@code /bloodfeud camp}, at a place instead of ahead of a player: a new pack and a settlement build at
+     * (x, z) on the surface, facing south. Null if there is no surface there.
+     */
+    Pack bridgeCamp(Family family, int x, int z, SettlementTier tier) {
+        ServerLevel level = server.overworld();
+        level.getChunk(x >> 4, z >> 4); // load (and if need be generate) the ground first
+        Integer y = SiteFinder.findSurfaceY(level, x, z);
+        if (y == null) return null;
+        Feud f = data.feud;
+        Brute boss = f.rise(family.defaultType, family, dim(level), x, z, null, null, null, null, now());
+        Pack pack = f.form(boss, this::placeName, now(), tier.minGrunts);
+        pack.siteSet = true;
+        pack.siteX = x;
+        pack.siteY = y;
+        pack.siteZ = z;
+        pack.siteFacing = 0;
+        f.upgradeSettlement(pack, tier, now());
+        f.drainNews();
+        data.changed();
+        campBuilder.queueBuild(level, f, pack, 0, tier.level, false, gameTime(), () -> rested.remove(pack.id));
+        return pack;
+    }
+
+    /** Called live when the strategic layer is turned on or off. */
+    public void onStrategyChanged() {
+        settleStrategy(true);
+        configure(data.feud);
+        data.changed();
     }
 
     /** Called live when buildCamps is toggled on or off. */
@@ -292,6 +477,9 @@ public final class Live {
             bruteDied(mob, b, source);
             return;
         }
+        miners.died(mob); // drops what it carried
+        works.died(mob);
+        workers.died(mob, source); // a worker drops its load; a pen's animal is a head of its herd lost
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -302,8 +490,9 @@ public final class Live {
                     && campBuilder.builderDied(p, mob.getUUID(), playerKiller == null ? null : playerKiller.getUUID(), gameTime())) {
                 String what = p.works == null ? "camp" : SettlementTier.byLevel(p.works.toTier).key;
                 data.feud.wreckedBuild(p, playerKiller.getUUID(), playerKiller.getName().getString(), what, now());
-                playerKiller.sendSystemMessage(Component.literal("You killed the last of " + p.title() + "'s builders. Its "
-                        + what + " stands half built, until it sends more.").withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+                io.github.pirut.bloodfeud.feud.Lang lk = Langs.of(playerKiller);
+                playerKiller.sendSystemMessage(Component.literal(lk.t("game.builders_killed", lk.clan(p),
+                        new io.github.pirut.bloodfeud.feud.Msg.Term("tier." + what))).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
             }
             if (p != null) {
                 data.feud.gruntKilled(p, now());
@@ -394,8 +583,8 @@ public final class Live {
             sendAway(mob, b, player.getX(), player.getZ());
             for (ServerPlayer other : server.getPlayerList().getPlayers()) {
                 if (other != player && other.level() == player.level() && other.distanceTo(player) < 256) {
-                    other.sendSystemMessage(Component.literal(b.fullName() + " rose by killing " + player.getName().getString() + ".")
-                            .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
+                    other.sendSystemMessage(Component.literal(Langs.of(other).t("game.rose_by_killing", Langs.of(other).name(b),
+                            player.getName().getString())).withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
                 }
             }
         }
@@ -428,18 +617,22 @@ public final class Live {
         List<ItemStack> stolen = data.stolen.remove(b.id);
         if (stolen != null) for (ItemStack s : stolen) mob.spawnAtLocation(s);
         if (killer != null && Relics.dropsRelic(rankBefore, b)) {
-            ItemStack relic = Relics.make(level, b, rankBefore, packBefore);
+            ItemStack relic = Relics.make(level, b, rankBefore, packBefore, Langs.of(killer));
             mob.spawnAtLocation(relic);
-            killer.sendSystemMessage(Component.literal(b.name + " dropped ").withStyle(ChatFormatting.GRAY)
-                    .append(relic.getHoverName()).append(Component.literal(".").withStyle(ChatFormatting.GRAY)));
+            killer.sendSystemMessage(Langs.with(Langs.of(killer).t("game.dropped", b.name, Langs.MARK), relic.getHoverName())
+                    .withStyle(ChatFormatting.GRAY));
         }
         ExperienceOrb.award(level, mob.position(), 10 + 5 * b.level);
         if (killer != null) {
-            Titles.show(killer, Component.literal(b.name + " falls").withStyle(ChatFormatting.DARK_RED),
-                    Component.literal(forGood ? (finalBlow ? "A clean kill. It won't be back." : "It won't be back this time.")
-                            : "But is it over?").withStyle(ChatFormatting.GRAY), 5, 50, 15);
+            io.github.pirut.bloodfeud.feud.Lang lk = Langs.of(killer);
+            Titles.show(killer, Component.literal(lk.t("game.falls", b.name)).withStyle(ChatFormatting.DARK_RED),
+                    Component.literal(lk.t(forGood ? (finalBlow ? "game.falls.clean" : "game.falls.for_good")
+                            : "game.falls.over")).withStyle(ChatFormatting.GRAY), 5, 50, 15);
             say(killer, b, Lines.falling(this, killer, b, forGood));
-            if (forGood) io.github.pirut.bloodfeud.feud.Talk.book().forget(b.id);
+            if (forGood) {
+                io.github.pirut.bloodfeud.feud.Talk.book().forget(b.id);
+                io.github.pirut.bloodfeud.feud.Talk.book(io.github.pirut.bloodfeud.feud.Lang.of("pt_pt")).forget(b.id);
+            }
         }
         announce(f.drainNews());
         flushDirtyBanners();
@@ -466,10 +659,48 @@ public final class Live {
     // ---------------------------------------------------------------- the tick
 
     public void tick() {
+        long start = System.nanoTime();
+        if (tickSamples != null) recordTick();
+        try {
+            tickBody();
+        } finally {
+            lastLiveTickNanos = System.nanoTime() - start;
+            if (tickSamples != null) {
+                longestLiveTickNanos = Math.max(longestLiveTickNanos, lastLiveTickNanos);
+                if (modTickSamples == null || modTickSampleCount == modTickSamples.length) {
+                    modTickSamples = modTickSamples == null ? new long[4096] : java.util.Arrays.copyOf(modTickSamples, modTickSamples.length * 2);
+                }
+                modTickSamples[modTickSampleCount++] = lastLiveTickNanos;
+                minerSamples.add(minerNanos);
+                builderSamples.add(builderNanos);
+                markerSamples.add(markerNanos);
+                worksSamples.add(worksNanos);
+                restSamples.add(lastLiveTickNanos - minerNanos - builderNanos - markerNanos - worksNanos);
+            }
+        }
+    }
+
+    private void tickBody() {
         long gt = gameTime();
+        if (strategyJob != null) settleStrategy(false);
+        long t0 = System.nanoTime();
         campBuilder.tick(server, data, gt);
+        long t1 = System.nanoTime();
+        miners.tick(server, gt);
+        long t2 = System.nanoTime();
+        markers.tick(server, gt);
+        long t3 = System.nanoTime();
+        markerNanos = t3 - t2;
+        works.tick(server, gt);
+        if (gt % 2 == 0) works.crewTick(server, gt);
+        workers.tick(server, gt);
+        long t4 = System.nanoTime();
+        worksNanos = t4 - t3;
+        t3 = t4;
         boolean scheduled = gt % 40 == 17;
         if (scheduled || campBuilder.isWaitingForCubes()) campBuilder.checkAutoBuilds(server, data, gt, scheduled);
+        minerNanos = t2 - t1;
+        builderNanos = (t1 - t0) + (System.nanoTime() - t3);
         long nightIndex = Math.floorDiv(now() - 13000, Feud.DAY);
         if (lastNightIndex == Long.MIN_VALUE) lastNightIndex = nightIndex;
         else if (nightIndex != lastNightIndex) {
@@ -480,6 +711,9 @@ public final class Live {
             rises(gt);
             for (Active a : new ArrayList<>(active.values())) watch(a, gt);
             gruntCheck();
+            entering(gt);
+            // every 10 s: packs with next to no ground take their first share as soon as their land is read
+            if (gt % 200 == 0 && data.feud.settleIn(spots())) data.changed();
             if (settler.tick(this::level, data.feud, gt)) data.changed();
         }
         boolean anyLeaving = false;
@@ -500,17 +734,31 @@ public final class Live {
         }
     }
 
-    public void runNight() {
-        Feud f = data.feud;
-        long now = now();
-        if (now < f.lastNight) f.lastNight = now; // time was turned back
+    /** Where every player (and test watcher) is: who keeps packs awake. */
+    List<Feud.PlayerSpot> spots() {
         List<Feud.PlayerSpot> spots = new ArrayList<>();
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             if (!p.isSpectator()) spots.add(new Feud.PlayerSpot(p.getUUID(), dim(p.level()), p.getBlockX(), p.getBlockZ()));
         }
+        spots.addAll(watchers);
+        return spots;
+    }
+
+    public void runNight() {
+        settleStrategy(true);
+        Feud f = data.feud;
+        long now = now();
+        if (now < f.lastNight) f.lastNight = now; // time was turned back
+        List<Feud.PlayerSpot> spots = spots();
         f.campsEnabled = BloodFeud.config().buildCamps;
         configure(f);
+        long nightStart = System.nanoTime();
         f.night(now, spots, this::placeName);
+        nightsPlayed++;
+        longestNightNanos = Math.max(longestNightNanos, System.nanoTime() - nightStart);
+        if (f.pendingStrategy() != null && f.strategist != null) {
+            strategyJob = io.github.pirut.bloodfeud.feud.strategy.StrategyRunner.start(f.pendingStrategy(), f.strategist);
+        }
         passOnLoot();
         for (Active a : new ArrayList<>(active.values())) {
             Brute b = f.brute(a.brute);
@@ -594,12 +842,13 @@ public final class Live {
         if (!BloodFeud.config().announceNews) return;
         for (News n : news) {
             if (n.dimension().isEmpty()) continue;
+            if (n.kind() == News.Kind.TRADE) continue; // too common for chat: the Ledger tells it
             for (ServerPlayer p : server.getPlayerList().getPlayers()) {
                 if (!dim(p.level()).equals(n.dimension())) continue;
                 if (Math.hypot(p.getX() - n.x(), p.getZ() - n.z()) > Feud.AWAKE_RANGE) continue;
                 if (!cares(p, n)) continue;
                 p.sendSystemMessage(Component.literal("☠ ").withStyle(ChatFormatting.DARK_RED)
-                        .append(Component.literal(n.text()).withStyle(ChatFormatting.GRAY)));
+                        .append(Component.literal(n.text(Langs.of(p))).withStyle(ChatFormatting.GRAY)));
             }
         }
     }
@@ -750,7 +999,7 @@ public final class Live {
         a.held = Departure.hold(mob);
         for (ServerPlayer p : ((ServerLevel) mob.level()).players()) {
             if (p.isSpectator() || p.distanceTo(mob) > 64) continue;
-            p.sendSystemMessage(Component.literal(b.fullName() + " turns and walks off. It will be back.")
+            p.sendSystemMessage(Component.literal(Langs.of(p).t("game.walks_off", Langs.of(p).name(b)))
                     .withStyle(ChatFormatting.GRAY, ChatFormatting.ITALIC));
         }
         BloodFeud.LOG.debug("Blood Feud: {} rose at {} and walks off", b.fullName(), mob.blockPosition().toShortString());
@@ -909,9 +1158,9 @@ public final class Live {
         }
         pk.met.add(p.getUUID());
         introduce(p, mob, leader, p.getUUID().equals(leader.hunting));
-        p.sendSystemMessage(Component.literal("A patrol of " + pk.title() + " found you"
-                + (out > 0 ? ", " + out + (out == 1 ? " grunt" : " grunts") + " with it" : "") + ".")
-                .withStyle(ChatFormatting.GRAY));
+        io.github.pirut.bloodfeud.feud.Lang lp = Langs.of(p);
+        p.sendSystemMessage(Component.literal(lp.t(out == 0 ? "game.patrol" : out == 1 ? "game.patrol.one" : "game.patrol.many",
+                lp.clan(pk), out)).withStyle(ChatFormatting.GRAY));
         BloodFeud.LOG.info("Blood Feud: a patrol of {} ({} and {} grunts) found {} {} blocks from its home",
                 pk.title(), leader.fullName(), out, p.getName().getString(), Math.round(d));
         data.changed();
@@ -1225,14 +1474,15 @@ public final class Live {
                 if (e instanceof Mob m) introduce(player, m, first, false);
             }
             if (out > 1 || g > 0) {
+                io.github.pirut.bloodfeud.feud.Lang lw = Langs.of(player);
                 StringBuilder with = new StringBuilder();
                 for (Brute b : members) {
                     if (b == boss || !isActive(b)) continue;
                     if (!with.isEmpty()) with.append(", ");
-                    with.append(b.name).append(" (level ").append(b.level).append(")");
+                    with.append(lw.t("game.with_it.member", b.name, b.level));
                 }
-                if (g > 0) with.append(with.isEmpty() ? "" : " and ").append(g).append(g == 1 ? " grunt" : " grunts");
-                player.sendSystemMessage(Component.literal("With it: " + with).withStyle(ChatFormatting.GRAY));
+                if (g > 0) with.append(with.isEmpty() ? "" : " " + lw.t("game.and") + " ").append(lw.t(g == 1 ? "game.grunts.one" : "game.grunts.many", g));
+                player.sendSystemMessage(Component.literal(lw.t("game.with_it", with.toString())).withStyle(ChatFormatting.GRAY));
             }
         }
         data.changed();
@@ -1407,9 +1657,11 @@ public final class Live {
         if (level != null && level.getEntity(a.entity) instanceof Mob mob) dress(mob, b, data.feud.packOf(b), false);
     }
 
+    /** A boss bar is one for every player who sees it: in the language most of them speak (Langs.shared). */
     private Component barName(Brute b, Rank rank) {
-        return Component.literal(b.fullName()).withStyle(rankColor(rank))
-                .append(Component.literal("  " + rank.title + ", level " + b.level).withStyle(ChatFormatting.GRAY));
+        io.github.pirut.bloodfeud.feud.Lang l = Langs.shared(server);
+        return Component.literal(l.name(b)).withStyle(rankColor(rank))
+                .append(Component.literal("  " + l.t("game.bar", l.rank(rank), b.level)).withStyle(ChatFormatting.GRAY));
     }
 
     static ChatFormatting rankColor(Rank rank) {
@@ -1422,7 +1674,7 @@ public final class Live {
 
     private void dress(Mob mob, Brute b, Pack pack, boolean fresh) {
         Rank rank = data.feud.rank(b);
-        mob.setCustomName(Component.literal(b.fullName()).withStyle(rankColor(rank)));
+        mob.setCustomName(Component.literal(Langs.shared(server).name(b)).withStyle(rankColor(rank)));
         mob.setCustomNameVisible(true);
         if (!wearsGear(mob)) {
             // Spiders and witches can't show gear (a witch needs its hands for potions): a tougher hide instead.
@@ -1457,8 +1709,9 @@ public final class Live {
             boolean ranged = hand.is(Items.BOW) || hand.is(Items.CROSSBOW) || hand.is(Items.TRIDENT);
             if (!ranged) hand = new ItemStack(weapon(b.level));
             else hand = hand.copy();
-            hand.set(DataComponents.CUSTOM_NAME, Component.literal(b.name + "'s " + hand.getHoverName().getString())
-                    .withStyle(ChatFormatting.GOLD));
+            hand.set(DataComponents.CUSTOM_NAME, Langs.shared(server).portuguese()
+                    ? Component.translatable(hand.getDescriptionId()).append(" de " + b.name).withStyle(ChatFormatting.GOLD)
+                    : Component.literal(b.name + "'s " + hand.getHoverName().getString()).withStyle(ChatFormatting.GOLD));
             mob.setItemSlot(EquipmentSlot.MAINHAND, hand);
         }
         mob.setDropChance(EquipmentSlot.MAINHAND, 0); // dressed gear is not loot; strong ones drop a relic instead
@@ -1580,7 +1833,8 @@ public final class Live {
         long gt = gameTime();
         Relation rel = b.relation(p.getUUID());
         Rank rank = data.feud.rank(b);
-        String line = Lines.greet(this, p, b, rel.memories.isEmpty() ? null : rel, rank, hunted);
+        Component line = Lines.greet(this, p, b, rel.memories.isEmpty() ? null : rel, rank, hunted);
+        io.github.pirut.bloodfeud.feud.Lang lang = Langs.of(p);
         rel.met = true;
         Pack pack = data.feud.packOf(b);
         if (pack != null) pack.met.add(p.getUUID());
@@ -1590,48 +1844,54 @@ public final class Live {
         }
         introduced.put(key, gt);
         Ledger.firstMeeting(this, p);
-        MutableComponent sub = Component.literal("Level " + b.level + " " + rank.title).withStyle(ChatFormatting.GRAY);
-        if (rel.nemesis) sub = Component.literal("Your Nemesis • ").withStyle(ChatFormatting.DARK_RED).append(sub);
-        Titles.show(p, Component.literal(b.fullName()).withStyle(rankColor(rank), ChatFormatting.BOLD), sub);
+        MutableComponent sub = Component.literal(lang.t("game.level_rank", b.level, lang.rank(rank))).withStyle(ChatFormatting.GRAY);
+        if (rel.nemesis) sub = Component.literal(lang.t("game.nemesis") + " • ").withStyle(ChatFormatting.DARK_RED).append(sub);
+        Titles.show(p, Component.literal(lang.name(b)).withStyle(rankColor(rank), ChatFormatting.BOLD), sub);
         if (pack != null) {
-            p.sendSystemMessage(Component.literal(b.fullName() + ", " + data.feud.standing(b) + ".").withStyle(rankColor(rank)));
+            p.sendSystemMessage(Component.literal(lang.name(b) + ", " + data.feud.standing(b, lang) + ".").withStyle(rankColor(rank)));
         }
         say(p, b, line);
-        p.sendSystemMessage(knownLine(b, rel));
+        p.sendSystemMessage(knownLine(b, rel, lang));
         data.changed();
     }
 
     static Component knownLine(Brute b, Relation rel) {
+        return knownLine(b, rel, io.github.pirut.bloodfeud.feud.Lang.english());
+    }
+
+    /** "Known: Fireproof. 2 more you don't know. Scars: burned." in a language. */
+    static Component knownLine(Brute b, Relation rel, io.github.pirut.bloodfeud.feud.Lang lang) {
         List<String> known = new ArrayList<>();
         int unknown = 0;
         for (Trait t : b.traits) {
-            if (rel != null && rel.known.contains(t)) known.add(t.title);
+            if (rel != null && rel.known.contains(t)) known.add(lang.trait(t));
             else unknown++;
         }
-        StringBuilder s = new StringBuilder(known.isEmpty() ? "You know nothing about it yet" : "Known: " + String.join(", ", known));
-        if (unknown > 0) s.append(known.isEmpty() ? " (" : ". ").append(unknown).append(known.isEmpty() ? " secrets)." : " more you don't know.");
-        else s.append(".");
+        StringBuilder s = new StringBuilder();
+        if (known.isEmpty()) s.append(lang.t(unknown > 0 ? "game.known.none.secrets" : "game.known.none", unknown));
+        else s.append(lang.t(unknown > 0 ? "game.known.more" : "game.known", String.join(", ", known), unknown));
         if (!b.scars.isEmpty()) {
-            s.append(" Scars: ");
-            for (int i = 0; i < b.scars.size(); i++) s.append(i == 0 ? "" : ", ").append(b.scars.get(i).key());
-            s.append(".");
+            StringBuilder scars = new StringBuilder();
+            for (int i = 0; i < b.scars.size(); i++) scars.append(i == 0 ? "" : ", ").append(lang.t("scar.name." + b.scars.get(i).key()));
+            s.append(' ').append(lang.t("game.known.scars", scars.toString()));
         }
         return Component.literal(s.toString()).withStyle(ChatFormatting.DARK_GRAY);
     }
 
-    void say(ServerPlayer p, Brute b, String line) {
+    void say(ServerPlayer p, Brute b, Component line) {
         Rank rank = data.feud.rank(b);
         p.sendSystemMessage(Component.literal("<" + b.name + "> ").withStyle(rankColor(rank))
-                .append(Component.literal(line).withStyle(ChatFormatting.WHITE)));
+                .append(line.copy().withStyle(ChatFormatting.WHITE)));
     }
 
     /** A player found out one of a Brute's traits, by running into it. */
     void discover(ServerPlayer p, Brute b, Trait t) {
         Relation r = b.relation(p.getUUID());
         if (!r.known.add(t)) return;
-        Titles.actionBar(p, Component.literal(b.name + ": " + t.title).withStyle(t.kind == Trait.Kind.WEAKNESS
+        io.github.pirut.bloodfeud.feud.Lang ld = Langs.of(p);
+        Titles.actionBar(p, Component.literal(b.name + ": " + ld.trait(t)).withStyle(t.kind == Trait.Kind.WEAKNESS
                 || t.kind == Trait.Kind.FEAR ? ChatFormatting.GREEN : ChatFormatting.RED));
-        p.sendSystemMessage(Component.literal("You learned something about " + b.name + ": " + t.title + ". " + t.description)
+        p.sendSystemMessage(Component.literal(ld.t("game.learned", b.name, ld.trait(t), ld.traitText(t)))
                 .withStyle(ChatFormatting.GRAY));
         data.changed();
     }
@@ -1699,8 +1959,12 @@ public final class Live {
             names.add(name);
             data.feud.stole(b.id, p.getUUID(), name.toLowerCase(Locale.ROOT), now());
         }
-        p.sendSystemMessage(Component.literal(b.name + " took your " + String.join(", ", names)
-                + ". Kill it to get them back.").withStyle(ChatFormatting.RED));
+        MutableComponent list = Component.empty();
+        for (int i = 0; i < taken.size(); i++) {
+            if (i > 0) list.append(", ");
+            list.append(taken.get(i).getHoverName()); // the player's game names each one in their language
+        }
+        p.sendSystemMessage(Langs.with(Langs.of(p).t("game.took_gear", b.name, Langs.MARK), list).withStyle(ChatFormatting.RED));
         data.changed();
     }
 
@@ -1757,7 +2021,7 @@ public final class Live {
         data.stolen.computeIfAbsent(b.id, k -> new ArrayList<>()).add(item);
         String name = item.getHoverName().getString().toLowerCase(Locale.ROOT);
         data.feud.stole(b.id, p.getUUID(), name, now());
-        say(p, b, Lines.stole(this, p, b, name));
+        say(p, b, Lines.stole(this, p, b, item));
         data.changed();
     }
 

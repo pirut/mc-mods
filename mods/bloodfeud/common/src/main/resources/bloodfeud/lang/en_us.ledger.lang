@@ -1,0 +1,146 @@
+# The Feud Ledger book's words in English (TRANSLATING.md). key=text; {0}, {1}... are blanks.
+# Leading and trailing spaces are trimmed: the book's code adds the space after a label.
+
+ledger.book=Feud Ledger
+ledger.found=You found a Feud Ledger. It fills in as you learn about the packs.
+ledger.date=Day {0}, {1}
+ledger.packs.one={0} pack you know
+ledger.packs.many={0} packs you know
+ledger.kings.one={0} King among them
+ledger.kings.many={0} Kings among them
+ledger.after.none=No one is after you
+ledger.after.one={0} Brute is after you
+ledger.after.many={0} Brutes are after you
+ledger.map=[Sketch a map]
+ledger.map.hover=A map with every pack home you know marked
+ledger.empty=Nothing yet. Packs form where you fight: kill a few mobs while their friends watch.
+ledger.contents=Contents
+ledger.nemeses=Who's after you
+ledger.nemesis.line=Lv {0}. Killed you {1}. {2}.
+ledger.elsewhere=in another dimension
+ledger.lone=Lone Brutes
+ledger.lone.text=No pack yet. Two of a kind that meet start one.
+ledger.lone.line=Lv {0}, {1}
+
+# ---------------------------------------------------------------- a pack's page
+ledger.home=Home: {0}, {1} ({2}, {3})
+ledger.formed=Formed day {0}
+ledger.kneels=Kneels to
+ledger.kneels.pack=Kneels to {0|cap}
+ledger.rules.one=Rules {0} other pack as King
+ledger.rules.many=Rules {0} other packs as King
+ledger.boss=BOSS
+ledger.king=KING
+ledger.no_one=No one
+ledger.lv=Lv {0}
+ledger.dead_for_now=, dead for now
+ledger.boss_nemesis=. YOUR NEMESIS
+ledger.unmet=??? not met yet
+ledger.brutes=BRUTES
+ledger.wants_boss=, wants to be Boss
+ledger.your_nemesis=, your Nemesis
+ledger.none=None
+ledger.unknown={0} you haven't met
+ledger.grunts=GRUNTS
+ledger.grunts.line={0}, in {1} caps
+ledger.rivals=RIVALS
+ledger.rival.swallow=: could swallow it
+ledger.rival.swallowed=: could be swallowed by it
+ledger.rival.stronger=: stronger
+ledger.rival.weaker=: weaker
+ledger.rivals.unknown={0} more you don't know
+ledger.mind=ITS MIND
+ledger.grudge=YOUR GRUDGE
+ledger.grudge.none=No blood between you yet.
+ledger.grudge.line=You killed its Brutes {0}. They killed you {1}.
+ledger.story=ITS STORY
+ledger.day=Day {0}:
+ledger.times.one=once
+ledger.times.two=twice
+ledger.times.many={0} times
+
+# the grunts' cap colours
+ledger.dye.white=white
+ledger.dye.orange=orange
+ledger.dye.magenta=magenta
+ledger.dye.light_blue=light blue
+ledger.dye.yellow=yellow
+ledger.dye.lime=lime
+ledger.dye.pink=pink
+ledger.dye.gray=gray
+ledger.dye.light_gray=light gray
+ledger.dye.cyan=cyan
+ledger.dye.purple=purple
+ledger.dye.blue=blue
+ledger.dye.brown=brown
+ledger.dye.green=green
+ledger.dye.red=red
+ledger.dye.black=black
+
+# where a pack's home or a Brute is
+ledger.where.here=right here
+ledger.where={0} blocks {1}
+ledger.dir.south=south
+ledger.dir.southwest=southwest
+ledger.dir.west=west
+ledger.dir.northwest=northwest
+ledger.dir.north=north
+ledger.dir.northeast=northeast
+ledger.dir.east=east
+ledger.dir.southeast=southeast
+
+# the settlement
+ledger.tier.ruined=Ruined {0}
+ledger.tier.building={0}, being built ({1}%)
+ledger.tier.rebuilding={0}, being rebuilt ({1}%)
+ledger.tier.moving={0} (on the move to a new home)
+ledger.tier.unbuilt={0} (not built yet)
+
+# ---------------------------------------------------------------- a Brute's page
+ledger.level=Level {0} {1}
+ledger.of=of
+ledger.of.f=of
+ledger.alive=Alive
+ledger.dead_for_good=Dead for good
+ledger.dead=Dead, for now
+ledger.back=, back {0}
+ledger.nemesis=YOUR NEMESIS
+ledger.scars=SCARS
+ledger.scar.burned=Burned
+ledger.scar.broken=A broken leg
+ledger.scar.blasted=Half blown apart
+ledger.scar.pierced=Full of arrow holes
+ledger.scar.drowned=Drowned once
+ledger.scar.cut=A face full of stitches
+ledger.scar.mauled=Chewed by wolves
+ledger.strengths=STRENGTHS
+ledger.weaknesses=WEAKNESSES
+ledger.fears=FEARS
+ledger.trait.hidden=??? fight it to find out
+ledger.carries=CARRIES
+ledger.carries.item=Your {0}
+ledger.remembers=WHAT IT REMEMBERS
+ledger.open=Click to open its page
+
+# what a Brute remembers ({0} in .how is how someone died)
+ledger.memory.killed_player=It killed you.
+ledger.memory.killed_player.how=It killed you ({0}).
+ledger.memory.rose=It rose by killing you.
+ledger.memory.saw_kills=It watched you kill its kin, and rose.
+ledger.memory.was_killed=You killed it.
+ledger.memory.was_killed.how=You killed it ({0}).
+ledger.memory.returned=It came back from the dead.
+ledger.memory.player_fled=You ran from it.
+ledger.memory.it_fled=It ran from you.
+ledger.memory.stole=It took your {0}.
+ledger.memory.wrecked_camp=You killed the builders of its pack's camp.
+ledger.memory.robbed_works=You robbed its pack's {0}.
+ledger.memory.wrecked_works=You wrecked its pack's {0}.
+ledger.cause.melee=melee
+ledger.cause.arrow=arrow
+ledger.cause.fire=fire
+ledger.cause.fall=fall
+ledger.cause.explosion=explosion
+ledger.cause.drowning=drowning
+ledger.cause.beast=beast
+ledger.cause.other=other

@@ -51,6 +51,11 @@ public final class Relics {
     }
 
     public static ItemStack make(ServerLevel level, Brute b, Rank rank, Pack pack) {
+        return make(level, b, rank, pack, io.github.pirut.bloodfeud.feud.Lang.english());
+    }
+
+    /** A relic, named and described in the language of the player it is made for. */
+    public static ItemStack make(ServerLevel level, Brute b, Rank rank, Pack pack, io.github.pirut.bloodfeud.feud.Lang lang) {
         boolean ranged = b.family == Family.BONES || b.entityType.equals("minecraft:pillager");
         boolean crossbow = b.entityType.equals("minecraft:pillager");
         boolean king = rank == Rank.KING;
@@ -103,19 +108,20 @@ public final class Relics {
                             AttributeModifier.Operation.ADD_VALUE), EquipmentSlotGroup.MAINHAND);
             s.set(DataComponents.ATTRIBUTE_MODIFIERS, mods);
         }
-        String kind = fang ? "Fang" : hex ? "Hexblade" : ranged ? (crossbow ? "Crossbow" : "Bow") : item == Items.NETHERITE_AXE || item == Items.DIAMOND_AXE ? "Cleaver" : "Blade";
-        String title = b.name + "'s " + (king ? "Crown " : "") + kind;
+        String kind = fang ? "fang" : hex ? "hexblade" : ranged ? (crossbow ? "crossbow" : "bow") : item == Items.NETHERITE_AXE || item == Items.DIAMOND_AXE ? "cleaver" : "blade";
+        String title = lang.t(king ? "relic.crown" : "relic.name", b.name, lang.t("relic." + kind));
         s.set(DataComponents.CUSTOM_NAME, Component.literal(title).withStyle(king ? ChatFormatting.LIGHT_PURPLE : ChatFormatting.GOLD));
         s.set(DataComponents.RARITY, Rarity.EPIC);
         List<Component> lore = new ArrayList<>();
-        lore.add(Component.literal("Taken from " + b.fullName() + ",").withStyle(ChatFormatting.GRAY));
-        lore.add(Component.literal("level " + b.level + " " + rank.title + (pack != null ? " of " + pack.title() : "") + ".")
-                .withStyle(ChatFormatting.GRAY));
-        if (fang) lore.add(Component.literal("Its bite still poisons.").withStyle(ChatFormatting.DARK_GREEN));
-        if (hex) lore.add(Component.literal("Curses what it cuts: weakness and slowness.").withStyle(ChatFormatting.DARK_GREEN));
+        lore.add(Component.literal(lang.t("relic.taken", lang.name(b))).withStyle(ChatFormatting.GRAY));
+        lore.add(Component.literal(pack != null ? lang.t("relic.level.of", b.level, lang.rank(rank), lang.clan(pack))
+                : lang.t("relic.level", b.level, lang.rank(rank))).withStyle(ChatFormatting.GRAY));
+        if (fang) lore.add(Component.literal(lang.t("relic.fang.text")).withStyle(ChatFormatting.DARK_GREEN));
+        if (hex) lore.add(Component.literal(lang.t("relic.hexblade.text")).withStyle(ChatFormatting.DARK_GREEN));
         for (Trait t : b.traits) {
             if (t.kind == Trait.Kind.STRENGTH || t.kind == Trait.Kind.IMMUNITY) {
-                lore.add(Component.literal("Remembers: " + t.title + (t == Trait.VENOM_BLADE ? " (poisons)" : t == Trait.BONEBREAKER ? " (slows)" : ""))
+                lore.add(Component.literal(lang.t(t == Trait.VENOM_BLADE ? "relic.remembers.poisons" : t == Trait.BONEBREAKER
+                        ? "relic.remembers.slows" : "relic.remembers", lang.trait(t)))
                         .withStyle(ChatFormatting.DARK_PURPLE));
             }
         }

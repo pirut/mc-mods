@@ -11,6 +11,11 @@ import io.github.pirut.bloodfeud.feud.Relation;
 import io.github.pirut.bloodfeud.feud.Scar;
 import io.github.pirut.bloodfeud.feud.SettlementTier;
 import io.github.pirut.bloodfeud.feud.Trait;
+import io.github.pirut.bloodfeud.feud.strategy.Plan;
+import io.github.pirut.bloodfeud.feud.strategy.Profile;
+import io.github.pirut.bloodfeud.feud.strategy.Resource;
+import io.github.pirut.bloodfeud.feud.strategy.Strategist;
+import io.github.pirut.bloodfeud.feud.strategy.Tie;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -30,13 +35,21 @@ import java.util.UUID;
 
 /** Every Brute and pack, saved with the world (data/bloodfeud.dat in the overworld's folder). */
 public final class FeudData extends SavedData {
-    private static final String NAME = "bloodfeud";
-    /** 2: settlements on the Earth are only recorded once their blocks were really written. */
-    private static final int VERSION = 2;
+    static final String NAME = "bloodfeud";
+    /**
+     * 2: settlements on the Earth are only recorded once their blocks were really written. 3: packs keep their strategic
+     * state (character, feelings about packs and players, stores, plan, fame, founder) under "strategy"; packs saved
+     * before have none and get it fresh the first time the strategic layer needs it.
+     */
+    private static final int VERSION = 3;
 
     public final Feud feud = new Feud(new Random());
     /** Items Brutes have taken from players, dropped when the Brute dies. */
     public final Map<UUID, List<ItemStack>> stolen = new HashMap<>();
+    /** Border markers standing in the world, by dimension and chunk (TERRITORY.md, T3). */
+    final Map<String, Map<Long, Markers.Marker>> markers = new HashMap<>();
+    /** What the game put down for each worksite, by its id (WORKSITES.md, W2). */
+    final Map<Long, Works.Placed> worksBuilt = new HashMap<>();
     /** Players who have been handed a Feud Ledger, so they get one only once. */
     public final java.util.Set<UUID> ledgerGiven = new java.util.HashSet<>();
 
@@ -54,12 +67,15 @@ public final class FeudData extends SavedData {
     public CompoundTag save(CompoundTag tag, HolderLookup.Provider registries) {
         tag.putInt("version", VERSION);
         tag.putLong("lastNight", feud.lastNight);
+        tag.putLong("nextWorksite", feud.nextWorksite);
         ListTag brutes = new ListTag();
         for (Brute b : feud.brutes.values()) brutes.add(saveBrute(b, registries));
         tag.put("brutes", brutes);
         ListTag packs = new ListTag();
         for (Pack p : feud.packs.values()) packs.add(savePack(p));
         tag.put("packs", packs);
+        if (!markers.isEmpty()) tag.put("markers", Markers.save(markers));
+        if (!worksBuilt.isEmpty()) tag.put("worksBuilt", Works.save(worksBuilt));
         ListTag abandoned = new ListTag();
         for (Feud.AbandonedSite s : feud.abandonedSites) {
             CompoundTag st = new CompoundTag();
@@ -234,7 +250,7 @@ public final class FeudData extends SavedData {
         return w;
     }
 
-    private static CompoundTag savePack(Pack p) {
+    static CompoundTag savePack(Pack p) {
         CompoundTag t = new CompoundTag();
         t.putUUID("id", p.id);
         t.putString("family", p.family.key());
@@ -286,17 +302,210 @@ public final class FeudData extends SavedData {
         for (Pack.Event e : p.chronicle) {
             CompoundTag c = new CompoundTag();
             c.putLong("t", e.time());
-            c.putString("s", e.text());
+            c.putString("s", e.stored());
             chronicle.add(c);
         }
         t.put("chronicle", chronicle);
+        if (p.founder != null) t.putUUID("founder", p.founder);
+        t.put("strategy", saveStrategy(p));
         return t;
     }
 
-    private static FeudData load(CompoundTag tag, HolderLookup.Provider registries) {
+    // ---------------------------------------------------------------- the strategic layer (version 3)
+
+    private static CompoundTag saveStrategy(Pack p) {
+        CompoundTag t = new CompoundTag();
+        if (p.profile != null) {
+            CompoundTag pr = new CompoundTag();
+            pr.putDouble("aggression", p.profile.aggression);
+            pr.putDouble("caution", p.profile.caution);
+            pr.putDouble("greed", p.profile.greed);
+            pr.putDouble("honor", p.profile.honor);
+            pr.putDouble("ambition", p.profile.ambition);
+            t.put("profile", pr);
+        }
+        if (p.profileBoss != null) t.putUUID("profileBoss", p.profileBoss);
+        CompoundTag stores = new CompoundTag();
+        for (Resource r : Resource.values()) stores.putDouble(r.key(), p.stores[r.ordinal()]);
+        t.put("stores", stores);
+        // no miner outlives a restart, so what they carry is saved back at the face
+        CompoundTag face = new CompoundTag();
+        for (Resource r : Resource.values()) {
+            double v = p.face[r.ordinal()];
+            for (double[] load : p.loads.values()) v += load[r.ordinal()];
+            if (v > 0) face.putDouble(r.key(), v);
+        }
+        if (!face.isEmpty()) t.put("face", face);
+        if (!p.cells.isEmpty()) { // its ground (TERRITORY.md), in a stable order
+            long[] cells = p.cells.stream().mapToLong(Long::longValue).sorted().toArray();
+            t.putLongArray("cells", cells);
+        }
+        if (!p.worksites.isEmpty()) t.put("worksites", saveWorksites(p));
+        if (!p.noRoom.isEmpty()) {
+            CompoundTag nr = new CompoundTag();
+            for (Map.Entry<Integer, java.util.Set<Long>> e : p.noRoom.entrySet()) {
+                io.github.pirut.bloodfeud.feud.Worksite.Kind k = io.github.pirut.bloodfeud.feud.Worksite.Kind.values()[e.getKey()];
+                nr.putLongArray(k.key(), e.getValue().stream().mapToLong(Long::longValue).sorted().toArray());
+            }
+            t.put("noRoom", nr);
+        }
+        t.put("ties", saveTies(p.ties));
+        t.put("playerTies", saveTies(p.playerTies));
+        if (p.plan != null) {
+            CompoundTag pl = new CompoundTag();
+            pl.putString("action", p.plan.action().name());
+            if (p.plan.target() != null) pl.putUUID("target", p.plan.target());
+            pl.putLong("since", p.plan.since());
+            pl.putLong("until", p.plan.until());
+            t.put("plan", pl);
+        }
+        t.putDouble("fame", p.fame);
+        t.putLong("alarmNight", p.alarmNight);
+        if (!p.lastWhy.isEmpty()) t.putString("lastWhy", p.lastWhy);
+        return t;
+    }
+
+    /** A pack's worksites (WORKSITES.md); what workers carry is already back at the face (see "face"). */
+    private static ListTag saveWorksites(Pack p) {
+        ListTag l = new ListTag();
+        for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
+            CompoundTag c = new CompoundTag();
+            c.putLong("id", w.id);
+            c.putString("kind", w.kind.key());
+            c.putLong("cell", w.cell);
+            c.putDouble("built", w.built);
+            c.putDouble("condition", w.condition);
+            c.putInt("herd", w.herd);
+            if (w.pos != io.github.pirut.bloodfeud.feud.Worksite.NOWHERE) {
+                c.putLong("pos", w.pos);
+                c.putInt("facing", w.facing);
+            }
+            if (!w.variant.isEmpty()) c.putString("variant", w.variant);
+            CompoundTag stock = new CompoundTag();
+            for (Resource r : Resource.values()) if (w.stock[r.ordinal()] > 0) stock.putDouble(r.key(), w.stock[r.ordinal()]);
+            if (!stock.isEmpty()) c.put("stock", stock);
+            l.add(c);
+        }
+        return l;
+    }
+
+    static void loadWorksites(ListTag list, Pack p) {
+        for (Tag raw : list) {
+            CompoundTag c = (CompoundTag) raw;
+            io.github.pirut.bloodfeud.feud.Worksite.Kind k = io.github.pirut.bloodfeud.feud.Worksite.Kind.byKey(c.getString("kind"));
+            if (k == null) continue;
+            io.github.pirut.bloodfeud.feud.Worksite w = new io.github.pirut.bloodfeud.feud.Worksite(c.getLong("id"), k, c.getLong("cell"));
+            w.built = Math.max(0, Math.min(1, finite(c.getDouble("built"))));
+            w.condition = c.contains("condition") ? Math.max(0, Math.min(1, finite(c.getDouble("condition")))) : 1;
+            w.herd = Math.max(0, Math.min(io.github.pirut.bloodfeud.feud.Worksite.HERD, c.getInt("herd")));
+            if (c.contains("pos")) {
+                w.pos = c.getLong("pos");
+                w.facing = c.getInt("facing") & 3;
+            }
+            w.variant = c.getString("variant");
+            CompoundTag st = c.getCompound("stock");
+            for (Resource r : Resource.values()) if (st.contains(r.key())) w.stock[r.ordinal()] = Math.max(0, finite(st.getDouble(r.key())));
+            p.worksites.add(w);
+        }
+    }
+
+    private static ListTag saveTies(Map<UUID, Tie> ties) {
+        ListTag l = new ListTag();
+        for (Map.Entry<UUID, Tie> e : ties.entrySet()) {
+            Tie tie = e.getValue();
+            CompoundTag c = new CompoundTag();
+            c.putUUID("id", e.getKey());
+            c.putDouble("grudge", tie.grudge);
+            c.putDouble("trust", tie.trust);
+            c.putDouble("fear", tie.fear);
+            c.putLong("pactUntil", tie.pactUntil);
+            c.putLong("lastNight", tie.lastNight);
+            c.putLong("betrayedNight", tie.betrayedNight);
+            l.add(c);
+        }
+        return l;
+    }
+
+    /** Every field is optional: a pack saved before version 3 (or by hand) loads with the defaults it was born with. */
+    static void loadStrategy(CompoundTag pack, Pack p) {
+        if (pack.hasUUID("founder")) p.founder = pack.getUUID("founder");
+        if (!pack.contains("strategy", Tag.TAG_COMPOUND)) return;
+        CompoundTag t = pack.getCompound("strategy");
+        if (t.contains("profile", Tag.TAG_COMPOUND)) {
+            CompoundTag pr = t.getCompound("profile");
+            Profile prof = new Profile();
+            prof.aggression = pr.getDouble("aggression");
+            prof.caution = pr.getDouble("caution");
+            prof.greed = pr.getDouble("greed");
+            prof.honor = pr.getDouble("honor");
+            prof.ambition = pr.getDouble("ambition");
+            prof.clamp();
+            p.profile = prof;
+        }
+        if (t.hasUUID("profileBoss")) p.profileBoss = t.getUUID("profileBoss");
+        if (t.contains("stores", Tag.TAG_COMPOUND)) {
+            CompoundTag st = t.getCompound("stores");
+            for (Resource r : Resource.values()) {
+                if (st.contains(r.key())) p.stores[r.ordinal()] = Math.max(0, finite(st.getDouble(r.key())));
+            }
+        }
+        if (t.contains("face", Tag.TAG_COMPOUND)) {
+            CompoundTag f = t.getCompound("face");
+            for (Resource r : Resource.values()) {
+                if (f.contains(r.key())) p.face[r.ordinal()] = Math.max(0, finite(f.getDouble(r.key())));
+            }
+        }
+        for (long k : t.getLongArray("cells")) p.cells.add(k);
+        loadWorksites(t.getList("worksites", Tag.TAG_COMPOUND), p);
+        CompoundTag nr = t.getCompound("noRoom");
+        for (io.github.pirut.bloodfeud.feud.Worksite.Kind k : io.github.pirut.bloodfeud.feud.Worksite.Kind.values()) {
+            long[] cells = nr.getLongArray(k.key());
+            if (cells.length == 0) continue;
+            java.util.Set<Long> s = p.noRoom.computeIfAbsent(k.ordinal(), kk -> new java.util.HashSet<>());
+            for (long cell : cells) s.add(cell);
+        }
+        loadTies(t.getList("ties", Tag.TAG_COMPOUND), p.ties);
+        loadTies(t.getList("playerTies", Tag.TAG_COMPOUND), p.playerTies);
+        if (t.contains("plan", Tag.TAG_COMPOUND)) {
+            CompoundTag pl = t.getCompound("plan");
+            try {
+                Strategist.Action a = Strategist.Action.valueOf(pl.getString("action"));
+                p.plan = new Plan(a, pl.hasUUID("target") ? pl.getUUID("target") : null, pl.getLong("since"), pl.getLong("until"));
+            } catch (IllegalArgumentException ignored) {
+                // an action this version doesn't know: the pack just makes a new plan
+            }
+        }
+        p.fame = Math.max(0, finite(t.getDouble("fame")));
+        if (t.contains("alarmNight")) p.alarmNight = t.getLong("alarmNight");
+        p.lastWhy = t.getString("lastWhy");
+    }
+
+    private static void loadTies(ListTag list, Map<UUID, Tie> into) {
+        for (Tag raw : list) {
+            CompoundTag c = (CompoundTag) raw;
+            if (!c.hasUUID("id")) continue;
+            Tie tie = new Tie();
+            tie.grudge = finite(c.getDouble("grudge"));
+            tie.trust = finite(c.getDouble("trust"));
+            tie.fear = finite(c.getDouble("fear"));
+            tie.pactUntil = c.contains("pactUntil") ? c.getLong("pactUntil") : Long.MIN_VALUE;
+            tie.lastNight = c.contains("lastNight") ? c.getLong("lastNight") : Long.MIN_VALUE;
+            tie.betrayedNight = c.contains("betrayedNight") ? c.getLong("betrayedNight") : Long.MIN_VALUE;
+            tie.clamp();
+            into.put(c.getUUID("id"), tie);
+        }
+    }
+
+    private static double finite(double v) {
+        return Double.isFinite(v) ? v : 0;
+    }
+
+    static FeudData load(CompoundTag tag, HolderLookup.Provider registries) {
         FeudData d = new FeudData();
         Feud f = d.feud;
         f.lastNight = tag.getLong("lastNight");
+        Markers.load(tag.getList("markers", Tag.TAG_COMPOUND), d.markers);
+        Works.load(tag.getList("worksBuilt", Tag.TAG_COMPOUND), d.worksBuilt);
         for (Tag u : tag.getList("ledgerGiven", Tag.TAG_STRING)) d.ledgerGiven.add(UUID.fromString(u.getAsString()));
         for (Tag raw : tag.getList("brutes", Tag.TAG_COMPOUND)) {
             try {
@@ -406,6 +615,8 @@ public final class FeudData extends SavedData {
                 for (Tag c : t.getList("chronicle", Tag.TAG_COMPOUND)) {
                     p.remember(((CompoundTag) c).getLong("t"), ((CompoundTag) c).getString("s"));
                 }
+                loadStrategy(t, p);
+                if (p.founder == null) p.founder = p.boss; // saves before version 3: the Boss it has is the best record
                 f.packs.put(p.id, p);
             } catch (RuntimeException e) {
                 BloodFeud.LOG.warn("Skipped a pack that couldn't be read: {}", e.toString());
@@ -438,6 +649,11 @@ public final class FeudData extends SavedData {
                 BloodFeud.LOG.warn("Skipped an abandoned site that couldn't be read: {}", e.toString());
             }
         }
+        long next = Math.max(1, tag.getLong("nextWorksite"));
+        for (io.github.pirut.bloodfeud.feud.Pack p : f.packs.values()) {
+            for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) next = Math.max(next, w.id + 1);
+        }
+        f.nextWorksite = next;
         return d;
     }
 

@@ -54,6 +54,49 @@ show gear, so they get a tougher hide instead of armor and caps.
   family swallows it, and its Boss becomes a **King**. Kill a King and its packs split apart again.
 - Go near a pack's home and it comes out to meet you: the Boss, a couple of its Brutes and some grunts.
 
+## Packs that scheme
+
+With the strategic layer on (the default, `strategy=true`), packs stop raiding by chance. Every night each pack near a
+player weighs what it could do, by its own character, and picks one:
+
+- **Raid** a rival it thinks it can beat, or that wronged it, or that it is hungry enough to rob, or that is famous
+  enough to make a name on. It sizes others up with an error that grows with distance and with how little it has dealt
+  with them, so it gets it wrong sometimes.
+- **Swear a pact** with a neighbour it can't beat or has come to trust; the other side has to say yes. Breaking one is
+  remembered for a long time, and no one trades with a pack that betrayed them.
+- **Kneel** to a much stronger pack of its own family rather than be swallowed.
+- **Trade** what it has to spare for what it lacks, when both sides come out ahead.
+- Or keep to itself. Once it has set its mind on something it sticks to it for a few nights, unless it is raided, its
+  Boss changes or its settlement falls.
+
+Each pack has a **character** (bold, wary, greedy, honourable, ambitious) that comes from where it came from (its
+family, its Boss's traits and what the Boss went through with players) and shifts slowly with what happens to it. It
+**remembers** every other pack and every player: grudge, trust and fear, fading a little each night. Kill its Brutes,
+wreck its camp or cut its kind down in front of it and it holds that against you.
+
+Its **ground** matters. A pack lives off the land round its home: food, water, stone, ore and rare ore, read from the
+biomes there (caves deep below count: the deep dark and dripstone caves hold rare ore), without loading a chunk.
+Grunts and Brutes eat; short of food, grunts drift away. Raising a camp to an outpost, a stronghold or a town takes
+stone, ore and a food surplus; a new Brute needs ore; rare ore makes the Boss stronger. A vassal pays its King a share
+of what its ground gives. A Brute bound to a player it hunts may walk out of an ambitious, bitter pack with some of
+the grunts and found its own.
+
+**Worksites.** On its own ground a settled pack builds what its land is good for, with real blocks: **farms** on open
+fertile land (wheat, carrots in the cold, potatoes by forests, beetroot in dry land, nether wart in the Nether), **pens**
+with real cows, sheep, pigs or chickens, **fisheries** (a jetty out over a river, lake shore or sea) and **lumber camps**
+in forests. They feed it food and **wood**, which settlements and worksites are built with. In front of you its grunts
+work them: farmers harvest ripe crops and plant them again, herders mind the animals, fishers cast off the jetty, and
+lumberjacks fell real trees on its ground and plant a sapling where each stood. Each worksite's barrel holds what it
+made. Take it, harvest its crops, kill or lead away its animals, or break the worksite: the pack loses what it gave,
+mends it when it can, and remembers who did it. A worksite goes with its chunk when another pack takes the ground.
+See [WORKSITES.md](WORKSITES.md).
+
+Every choice is written in the pack's story with its reason, and the Ledger shows each pack's mind: its mood, its plan,
+why it did the last thing it did, its stores, how it stands with its neighbours and with you. `/bloodfeud mind` tells
+you about the nearest pack you know. With `strategy=false` the feud plays exactly as before. Every number the packs
+decide by is a `tuning.*` setting; `strategyAsync=true` works the decisions out away from the server thread (worth it
+past about 500 packs near players). The design and the decisions behind it are in [DECISIONS.md](DECISIONS.md).
+
 ## Growing camps to towns
 
 As a pack grows stronger, it claims ground at its home and builds out in four tiers:
@@ -180,7 +223,9 @@ the Feuds don't show the Earth's terrain, only where packs and Brutes are.
   rewrites itself each time you open it.
 - `/bloodfeud mapitem`: a Map of the Feuds item, with each pack home you know marked by a banner in its color and a
   red X on each Brute hunting you.
-- Operators: `/bloodfeud rise <family>`, `/bloodfeud camp <family> [camp|outpost|stronghold|town] [ruined]`,
+- `/bloodfeud mind`: what the nearest pack you know has in mind, and why.
+- Operators: `/bloodfeud strategy [on|off]` (the strategic layer, with what it has decided so far),
+  `/bloodfeud rise <family>`, `/bloodfeud camp <family> [camp|outpost|stronghold|town] [ruined]`,
   `/bloodfeud camp upgrade`, `/bloodfeud camp ruin`, `/bloodfeud camps [on|off]`, `/bloodfeud scar <scar> <name>`, `/bloodfeud night`,
   `/bloodfeud all`, `/bloodfeud forget everything`.
 
@@ -191,3 +236,15 @@ the map all use vanilla. Players who install it too get the Ledger and Map scree
 
 NeoForge and Fabric, Minecraft 1.21.1. Blood Feud is inspired by the nemesis-style rivals of other games; its names,
 lines and rules are its own.
+
+## Building it yourself
+
+`tools/build-bloodfeud` pulls the branch you are on, builds Blood Feud and the Pirut Lib it needs, and puts the jars
+in `dist/bloodfeud/<version>-<commit>/` with their SHA-256 sums. On Guix it runs itself in `guix shell` with JDK 21.
+`--loader fabric|neoforge` builds one loader, `--test` runs the unit tests first, `--no-pull` builds what is checked
+out, and `--mods <folder>` (with `--loader`) also puts the jars in a game instance's mods folder, in place of older
+`bloodfeud-*` and `pirutlib-*` jars there:
+
+```bash
+tools/build-bloodfeud --loader fabric --mods ~/ATLauncher/instances/<instance>/mods
+```

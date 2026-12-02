@@ -2,5 +2,55 @@ plugins {
     id 'mcmods.fabric'
 }
 
+loom {
+    mixin {
+        // Fabric Loader 0.16's Mixin needs the refmap (as Chunks3 and Earth Platform)
+        useLegacyMixinAp = true
+        defaultRefmapName = 'bloodfeud.refmap.json'
+    }
+}
+
 // The Earth Platform tests start Minecraft's registries, which log into the working folder.
 tasks.named('test', Test) { workingDir = temporaryDir }
+
+// The test bridge (tools/bridge): a dedicated server in its own folder, with the /bloodfeud bridge commands on.
+// `./gradlew :bloodfeud:fabric:runBridge` (the bridge script runs it; it writes eula.txt there and nowhere else).
+loom {
+    runs {
+        bridge {
+            server()
+            name 'Bridge Server'
+            runDir 'run-bridge'
+            vmArg '-Dbloodfeud.bridge=true'
+        }
+    }
+}
+
+// In-game tests (Fabric GameTest): a separate source set and test mod, never in the released jar.
+// `./gradlew :bloodfeud:fabric:runGametest` runs them on a headless server and exits; the report is in
+// build/gametest/junit.xml.
+sourceSets {
+    gametest {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+
+loom {
+    runs {
+        gametest {
+            server()
+            name 'Game Test'
+            runDir 'build/gametest'
+            source sourceSets.gametest
+            vmArg '-Dfabric-api.gametest'
+            vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.file('gametest/junit.xml').get().asFile}"
+            vmArg '-Dbloodfeud.bridge=true'
+        }
+    }
+}
+
+// Every run starts from a new world: what a run saved (its Blood Feud state, its camps) must not leak into the next.
+tasks.matching { it.name == 'runGametest' }.configureEach {
+    doFirst { delete layout.buildDirectory.dir('gametest/world') }
+}
