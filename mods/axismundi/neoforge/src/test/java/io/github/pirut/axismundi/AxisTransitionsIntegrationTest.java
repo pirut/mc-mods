@@ -924,6 +924,22 @@ class AxisTransitionsIntegrationTest {
         assertNotNull(inEnd, "findClosestBiome3d inside End band must find end_highlands");
         assertTrue(inEnd.getFirst().getY() >= AxisBands.END_MIN_Y && inEnd.getFirst().getY() <= AxisBands.END_MAX_Y,
                 "In-band End biome locate Y out of range: " + inEnd.getFirst());
+
+        // From the Overworld layer (where a player, the server console and RCON usually stand), /locate biome still
+        // finds the other layers' biomes, inside their own bands. A generic 3D spiral only reaches ±256 blocks of the
+        // origin, so it never found the End's biomes and only reached Nether biomes in the lower transition.
+        Pair<BlockPos, Holder<Biome>> endFromOverworld = onServerGet(server, () ->
+                axis.findClosestBiome3d(b -> b.is(Biomes.END_HIGHLANDS), new BlockPos(0, 64, 0), 6400, 32, 64));
+        assertNotNull(endFromOverworld, "findClosestBiome3d from the Overworld layer must find end_highlands");
+        assertTrue(endFromOverworld.getFirst().getY() >= AxisBands.END_MIN_Y && endFromOverworld.getFirst().getY() <= AxisBands.END_MAX_Y,
+                "End biome located from the Overworld must be in the End band, got " + endFromOverworld.getFirst());
+
+        Pair<BlockPos, Holder<Biome>> netherFromOverworld = onServerGet(server, () ->
+                axis.findClosestBiome3d(b -> b.is(Biomes.NETHER_WASTES), new BlockPos(0, 64, 0), 6400, 32, 64));
+        assertNotNull(netherFromOverworld, "findClosestBiome3d from the Overworld layer must find nether_wastes");
+        assertTrue(netherFromOverworld.getFirst().getY() >= AxisBands.NETHER_MIN_Y
+                        && netherFromOverworld.getFirst().getY() <= AxisBands.NETHER_MAX_Y,
+                "Nether biome located from the Overworld must be in the Nether band, got " + netherFromOverworld.getFirst());
     }
 
     // ---------------------------------------------------------------------------------------------

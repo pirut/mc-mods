@@ -119,7 +119,6 @@
     "CubicPoiStorageMixin",
     "CubicPoiQueryMixin",
     "CubicMapStructureMixin",
-    "CubicBiomeLocateMixin",
     "CubicStructureManagerMixin",
     "CubicLocateMixin",
     "compat.PMWeatherServerConfigMixin",
