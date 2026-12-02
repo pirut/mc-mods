@@ -11,6 +11,10 @@
 
 ## Unreleased
 
+- **Credits page.** Chunks3's settings screen has a Credits button: the projects the engine learned from (Voxy,
+  Distant Horizons, Horizon, SeedGen, Cubic Chunks, Earth Platform), everyone who reported a Chunks3 issue and everyone
+  whose Chunks3 pull request was merged. The lists come from `CREDITS.md` and GitHub through `tools/update_credits.py`,
+  which each Chunks3 release runs before it builds.
 - **Far trees from the seed.** A generator whose far columns come from noise can lay trees over them without generating
   chunks (`FarFeatures`, `FarOverlay`). Each biome's own tree features give the leaves, logs, heights, crowns and trees
   per chunk, worked out once on the server thread (`FarFeatures.Profiles`). Near far terrain (2-block voxels) shows
