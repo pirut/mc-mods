@@ -51,7 +51,17 @@ jobs:
           release=jar
           driver=playtestClasses
           if [[ "$loader" == fabric ]]; then release=remapJar; driver=retailTestClasses; fi
-          ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":axismundi:$loader:$release" ":axismundi:$loader:$driver"
+          # Sixteen jobs start at once and Maven Central or Mojang's asset host sometimes answers 429 or drops a
+          # download. Fetch the client assets here too (the play-test step would otherwise download them), and
+          # retry the whole step after a spread-out pause instead of failing the job on a network hiccup.
+          for attempt in 1 2 3; do
+            ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":axismundi:$loader:$release" \
+              ":axismundi:$loader:$driver" ":axismundi:$loader:downloadAssets" && exit 0
+            [[ $attempt == 3 ]] && exit 1
+            pause=$(( 30 * attempt + RANDOM % 60 ))
+            echo "::warning::build or download failed (attempt $attempt); retrying in $pause s"
+            sleep "$pause"
+          done
       - name: Release jars carry no harness
         run: |
           shopt -s nullglob
@@ -134,6 +144,17 @@ jobs:
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
       - run: sudo apt-get update && sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 flite1-dev python3-pil
+      - name: Fetch dependencies and client assets
+        run: |
+          # Same retry as the client jobs: a 429 or dropped download should not fail the traversal check.
+          for attempt in 1 2 3; do
+            ./gradlew --configure-on-demand --console=plain -PplaytestImmersive :axismundi:fabric:remapJar \
+              :axismundi:fabric:retailTestClasses :axismundi:fabric:downloadAssets && exit 0
+            [[ $attempt == 3 ]] && exit 1
+            pause=$(( 30 * attempt + RANDOM % 60 ))
+            echo "::warning::build or download failed (attempt $attempt); retrying in $pause s"
+            sleep "$pause"
+          done
       - name: Create a linked shaft, install Immersive Portals 6.0.6 and traverse the saved pair
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'

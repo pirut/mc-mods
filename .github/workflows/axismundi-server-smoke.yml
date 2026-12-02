@@ -1,0 +1,86 @@
+name: Axis Mundi dedicated server
+
+# Boots a real dedicated server (NeoForge and Fabric) with the release jars on an Axis Mundi world, drives it over
+# RCON (locate in every layer, force-load and edit a column in each layer, save), stops it, and boots it again.
+# See mods/axismundi/servertest/server_smoke.py.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mods/axismundi/**'
+      - 'mods/chunks3/**'
+      - '.github/workflows/axismundi-server-smoke.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        loader: [neoforge, fabric]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the release jars
+        run: |
+          loader='${{ matrix.loader }}'
+          release=jar
+          [[ "$loader" == fabric ]] && release=remapJar
+          for attempt in 1 2 3; do
+            ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":axismundi:$loader:$release" && exit 0
+            [[ $attempt == 3 ]] && exit 1
+            pause=$(( 30 * attempt + RANDOM % 60 ))
+            echo "::warning::build failed (attempt $attempt); retrying in $pause s"
+            sleep "$pause"
+          done
+      - name: Install the dedicated server
+        run: |
+          loader='${{ matrix.loader }}'
+          mc=$(sed -n 's/^minecraft_version=//p' gradle.properties)
+          server="$RUNNER_TEMP/server"
+          mkdir -p "$server/mods"
+          cp mods/chunks3/$loader/build/libs/chunks3-*.jar mods/axismundi/$loader/build/libs/axismundi-*.jar "$server/mods/"
+          if [[ "$loader" == neoforge ]]; then
+            neo=$(sed -n 's/^neo_version=//p' gradle.properties)
+            curl -fsSL --retry 3 "https://maven.neoforged.net/releases/net/neoforged/neoforge/$neo/neoforge-$neo-installer.jar" -o "$RUNNER_TEMP/installer.jar"
+            (cd "$server" && java -jar "$RUNNER_TEMP/installer.jar" --install-server . > "$RUNNER_TEMP/install.log")
+            echo 'bash run.sh nogui' > "$RUNNER_TEMP/launch"
+          else
+            fabric_loader=$(sed -n 's/^loader_version=//p' gradle.properties)
+            api=$(sed -n 's/^fabric_api_version=//p' gradle.properties)
+            installer=$(curl -fsSL --retry 3 https://meta.fabricmc.net/v2/versions/installer | python3 -c 'import json,sys; print(next(v["version"] for v in json.load(sys.stdin) if v["stable"]))')
+            curl -fsSL --retry 3 "https://meta.fabricmc.net/v2/versions/loader/$mc/$fabric_loader/$installer/server/jar" -o "$server/server.jar"
+            curl -fsSL --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/$api/fabric-api-$api.jar" -o "$server/mods/fabric-api.jar"
+            echo 'java -Xmx4G -jar server.jar nogui' > "$RUNNER_TEMP/launch"
+          fi
+          ls -la "$server/mods"
+      - name: Boot, drive, stop and boot again
+        run: |
+          read -r -a launch < "$RUNNER_TEMP/launch"
+          python3 mods/axismundi/servertest/server_smoke.py "$RUNNER_TEMP/server" "$RUNNER_TEMP/server-smoke" -- "${launch[@]}"
+      - name: Upload logs and report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: axismundi-server-smoke-${{ matrix.loader }}
+          path: |
+            ${{ runner.temp }}/server-smoke/
+            ${{ runner.temp }}/server/logs/
+            ${{ runner.temp }}/server/crash-reports/
+          retention-days: 14
+          if-no-files-found: warn

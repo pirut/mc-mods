@@ -30,9 +30,11 @@ final class PackFixture {
             for (int dx = -1; dx <= 0; dx++) for (int dy = 0; dy <= 2; dy++) {
                 level.setBlock(pos.offset(dx, dy - 400, 2), (dy == 1 ? Blocks.DIAMOND_BLOCK : Blocks.SEA_LANTERN).defaultBlockState(), 3);
             }
-            for (int dz = -4; dz <= 2; dz++) {
-                level.setBlock(pos.offset(0,-1,dz), Blocks.STONE.defaultBlockState(), 3);
-                for (int dy = 0; dy <= 2; dy++) level.setBlock(pos.offset(0,dy,dz), Blocks.AIR.defaultBlockState(), 3);
+            // The player walks at X + 0.75, so its box (0.6 wide) reaches 0.05 into column X + 1. Clear both
+            // columns: a border tree's leaves in X + 1 used to stop the walk short of the aperture.
+            for (int dx = 0; dx <= 1; dx++) for (int dz = -4; dz <= 2; dz++) {
+                level.setBlock(pos.offset(dx,-1,dz), Blocks.STONE.defaultBlockState(), 3);
+                for (int dy = 0; dy <= 2; dy++) level.setBlock(pos.offset(dx,dy,dz), Blocks.AIR.defaultBlockState(), 3);
             }
             for (int dx = 0; dx <= 1; dx++) for (int dy = 0; dy <= 2; dy++) {
                 level.setBlock(pos.offset(dx, dy, -4), (dy == 1 ? Blocks.EMERALD_BLOCK : Blocks.SEA_LANTERN).defaultBlockState(), 3);

@@ -64,8 +64,9 @@ def scan_logs(paths):
     """Record mod errors and exceptions. Every ERROR in a graphics run is also a failure."""
     hits = []
     pattern = re.compile(r"axismundi|chunks3|mixin|iris|sodium|shader", re.IGNORECASE)
-    # Known runner noise that names no mod: the narrator's missing text-to-speech library.
-    noise = re.compile(r"flite|Narrator|libflite", re.IGNORECASE)
+    # Known runner noise: the narrator's missing text-to-speech library, and Iris's online update check
+    # (a GitHub download that sometimes answers 500 on runners; it changes nothing in the game).
+    noise = re.compile(r"flite|Narrator|libflite|Iris Update Check|Iris-Update-Index", re.IGNORECASE)
     for path in paths:
         if not path.is_file():
             continue
