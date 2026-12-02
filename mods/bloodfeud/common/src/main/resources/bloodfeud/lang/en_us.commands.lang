@@ -68,6 +68,7 @@ cmd.memory.killed_player=It killed you.
 cmd.memory.killed_player.how=It killed you ({0}).
 cmd.memory.rose=It rose by killing you.
 cmd.memory.saw_kills=It watched you kill its kin, and rose.
+cmd.memory.stood_ground=It stood its ground against you, lived, and rose.
 cmd.memory.was_killed=You killed it.
 cmd.memory.was_killed.how=You killed it ({0}).
 cmd.memory.returned=It came back from the dead.

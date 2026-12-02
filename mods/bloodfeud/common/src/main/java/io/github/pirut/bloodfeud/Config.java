@@ -8,8 +8,8 @@ import java.util.Properties;
 
 /** config/bloodfeud.properties. Read at start and updated when toggled in game. */
 public final class Config {
-    /** Kills of its kind a mob has to see (and live through) to become a Brute. */
-    public int killsToRise = 3;
+    /** Hits a mob has to land on a player itself (after taking one from them, and living through it) to become a Brute. */
+    public int hitsToRise = 3;
     /** Seconds after a mob rises because of a player before another can rise because of the same player. */
     public int riseCooldownSeconds = 90;
     /** Seconds between one player's encounters with Brutes, at least. */
@@ -24,6 +24,8 @@ public final class Config {
     public int maxPacks = 64;
     /** Tell players what the packs near them did each night. */
     public boolean announceNews = true;
+    /** Show a Brute's name across the screen when it finds you or falls. Off says the same in chat. */
+    public boolean showTitles = true;
     /**
      * The language Blood Feud talks to players in: auto (each player's own game language: Portuguese for any
      * Portuguese, English otherwise), en_us or pt_pt for everyone.
@@ -71,7 +73,7 @@ public final class Config {
         Config c = new Config();
         c.file = file;
         Properties p = PropertiesFile.read(file, (f, e) -> BloodFeud.LOG.warn("Couldn't read {}: {}", f, e.toString()));
-        c.killsToRise = Math.max(1, PropertiesFile.integer(p, "killsToRise", c.killsToRise));
+        c.hitsToRise = Math.max(1, Math.min(50, PropertiesFile.integer(p, "hitsToRise", c.hitsToRise)));
         c.riseCooldownSeconds = Math.max(0, PropertiesFile.integer(p, "riseCooldownSeconds", c.riseCooldownSeconds));
         c.encounterCooldownSeconds = PropertiesFile.integer(p, "encounterCooldownSeconds", c.encounterCooldownSeconds);
         c.encounterChancePercent = PropertiesFile.integer(p, "encounterChancePercent", c.encounterChancePercent);
@@ -79,6 +81,7 @@ public final class Config {
         c.maxActiveBrutes = PropertiesFile.integer(p, "maxActiveBrutes", c.maxActiveBrutes);
         c.maxPacks = Math.max(1, PropertiesFile.integer(p, "maxPacks", c.maxPacks));
         c.announceNews = PropertiesFile.bool(p, "announceNews", c.announceNews);
+        c.showTitles = PropertiesFile.bool(p, "showTitles", c.showTitles);
         String lang = p.getProperty("language", c.language).trim().toLowerCase(java.util.Locale.ROOT);
         c.language = lang.equals("en_us") || lang.equals("pt_pt") ? lang : "auto";
         c.giveLedger = PropertiesFile.bool(p, "giveLedger", c.giveLedger);
@@ -115,8 +118,9 @@ public final class Config {
         String text = """
                 # Blood Feud settings. Delete a line to get its default back.
 
-                # Kills of its kind a mob has to see (and live through) to become a Brute.
-                killsToRise=%d
+                # A mob that lands this many hits on you, takes a hit from you, and is still standing 10 seconds later
+                # rises as a Brute (1 to 50). Only its own fight counts. (Replaces killsToRise.)
+                hitsToRise=%d
                 # Seconds after a mob rises because of you before another can (keeps busy nights from flooding the world).
                 riseCooldownSeconds=%d
                 # Seconds between one player's encounters with Brutes, at least.
@@ -131,6 +135,9 @@ public final class Config {
                 maxPacks=%d
                 # Tell players what the packs near them did each night.
                 announceNews=%b
+                # Show a Brute's name across the middle of the screen when it finds you or falls.
+                # false keeps the screen clear and says the same in chat.
+                showTitles=%b
                 # The language Blood Feud speaks: auto (each player's game language; Portuguese for any Portuguese,
                 # English for the rest), en_us or pt_pt for everyone.
                 language=%s
@@ -168,8 +175,8 @@ public final class Config {
                 territory=%b
 
                 # Strategic layer tuning (advanced). Every number the packs decide by; see the Blood Feud README.
-                """.formatted(killsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
-                maxActiveBrutes, maxPacks, announceNews, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
+                """.formatted(hitsToRise, riseCooldownSeconds, encounterCooldownSeconds, encounterChancePercent, spawnSafeRadius,
+                maxActiveBrutes, maxPacks, announceNews, showTitles, language, giveLedger, takeGear, buildCamps, campBlocksPerMinute,
                 retreatMinDistance, retreatMaxDistance, patrolRange, patrolChancePercent, risenLeaveSeconds, risenRestSeconds,
                 strategy, strategyAsync, territory);
         StringBuilder tuned = new StringBuilder(text);

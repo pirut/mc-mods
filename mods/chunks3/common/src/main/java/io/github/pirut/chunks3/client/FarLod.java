@@ -6,7 +6,9 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.pirut.chunks3.platform.Loader;
 import java.nio.FloatBuffer;
 import java.util.Arrays;
+import com.google.common.collect.ImmutableSet;
 import java.util.List;
+import java.util.Set;
 import java.util.function.ToIntFunction;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
@@ -108,6 +110,26 @@ public final class FarLod {
         defined = ENABLED && !Loader.INSTANCE.isModLoaded("distanthorizons");
         dh = defined && FarDhPack.wanted();
         return !defined ? null : dh ? "DISTANT_HORIZONS" : "VOXY";
+    }
+
+    /**
+     * Minimum Iris render target count ({@code colortex0..31}) needed by Voxy-capable packs such as
+     * Complementary r5.10, which requests {@code colortex18} and {@code colortex19} when {@code VOXY}
+     * is defined. Matches Iris 1.10.5+.
+     */
+    static final int MIN_IRIS_RENDER_TARGETS = 32;
+
+    /**
+     * Expands Iris's baseline render-target set to at least {@link #MIN_IRIS_RENDER_TARGETS}
+     * contiguous indices ({@code 0..31}). Preserves any larger set if a newer Iris or another mod
+     * already expanded it.
+     */
+    @Nullable public static Set<Integer> expandRenderTargets(@Nullable Set<Integer> baseline) {
+        if (baseline == null || baseline.size() >= MIN_IRIS_RENDER_TARGETS) return baseline;
+        ImmutableSet.Builder<Integer> expanded = ImmutableSet.builder();
+        expanded.addAll(baseline);
+        for (int i = 0; i < MIN_IRIS_RENDER_TARGETS; i++) expanded.add(i);
+        return expanded.build();
     }
 
     static boolean voxyDefined() { return defined; }
@@ -744,14 +766,23 @@ public final class FarLod {
     private static boolean programs() {
         if (merge != null) return true;
         if (failed) return false;
+        // All five or none: with the first kept and a later one failed, the test above passed on the next frame
+        // and the passes used the programs that were never made, ending the game as soon as a shader pack was on.
+        Program[] linked = new Program[5];
         try {
-            merge = Program.link(FarLodShaders.FULL_SCREEN, FarLodShaders.MERGE, "far water depth");
-            surface = Program.link(FarLodShaders.DEEPEN_VERTEX, FarLodShaders.SURFACE, "far water surface depth");
-            smooth = Program.link(FarLodShaders.FULL_SCREEN, FarLodShaders.SMOOTH, "far terrain depth smoothing");
-            deepen = Program.link(FarLodShaders.DEEPEN_VERTEX, FarLodShaders.DEEPEN, "far water depth floor");
-            sun = Program.link(FarLodShaders.FULL_SCREEN, FarLodShaders.SUN, "far terrain sun shadows");
+            linked[0] = Program.link(FarLodShaders.FULL_SCREEN, FarLodShaders.MERGE, "far water depth");
+            linked[1] = Program.link(FarLodShaders.DEEPEN_VERTEX, FarLodShaders.SURFACE, "far water surface depth");
+            linked[2] = Program.link(FarLodShaders.FULL_SCREEN, FarLodShaders.SMOOTH, "far terrain depth smoothing");
+            linked[3] = Program.link(FarLodShaders.DEEPEN_VERTEX, FarLodShaders.DEEPEN, "far water depth floor");
+            linked[4] = Program.link(FarLodShaders.FULL_SCREEN, FarLodShaders.SUN, "far terrain sun shadows");
+            surface = linked[1];
+            smooth = linked[2];
+            deepen = linked[3];
+            sun = linked[4];
+            merge = linked[0];
             return true;
         } catch (IllegalStateException failure) {
+            for (Program each : linked) if (each != null) each.close();
             failed = true;
             Cubic.LOGGER.error("Far water can't be hidden behind far terrain under shaders; far water may show through far hills", failure);
             return false;

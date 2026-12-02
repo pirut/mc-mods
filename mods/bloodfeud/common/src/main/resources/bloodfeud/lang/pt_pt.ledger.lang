@@ -136,6 +136,7 @@ ledger.memory.killed_player=Matou-te.
 ledger.memory.killed_player.how=Matou-te ({0}).
 ledger.memory.rose=Ascendeu ao matar-te.
 ledger.memory.saw_kills=Viu-te matar os seus e ascendeu.
+ledger.memory.stood_ground=Aguentou-se contra ti, sobreviveu e ergueu-se.
 ledger.memory.was_killed=Mataste-o.
 ledger.memory.was_killed.f=Mataste-a.
 ledger.memory.was_killed.how=Mataste-o ({0}).

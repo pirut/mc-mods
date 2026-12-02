@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Brutes rise from their own fights now** ([#73](https://github.com/pirut/mc-mods/issues/73)). A mob that lands
+  three hits on you, takes a hit from you, and is still standing 10 seconds later walks off as a named Brute. A mob
+  no longer rises because it watched you kill others of its kind: what happens to one mob never changes another.
+  Killing you still makes a Brute on the spot. New Brutes say new things about the fight they lived through.
+- New setting `hitsToRise` (default 3) replaces `killsToRise`.
 - **Packs that scheme** (the strategic layer, `strategy=true` by default). Packs near players weigh each night what to
   do by their own character instead of raiding by chance: raid, swear a pact (and maybe break it), kneel to a stronger
   pack of their kind, trade, or keep to themselves, and they hold to a plan for a few nights. They remember other packs
@@ -33,6 +38,8 @@
   (the cracks, swings and sounds only: they never take or change a block) and carry it home. Kill a miner on its way
   and it drops what it carried (cobblestone, raw iron, the odd diamond), and the pack has lost it. What nobody carries
   home reaches the pack's stores the next night anyway. `/bloodfeud mind` says what its miners dig and why.
+- New setting `showTitles` (on by default). `showTitles=false` in `config/bloodfeud.properties` stops a Brute's name
+  showing across the middle of the screen when it finds you or falls; the same words come as one chat line instead.
 - Every choice goes in the pack's story with its reason; the Ledger (book and screen) shows each pack's mind.
 - **Fix: a Brute that sank no longer splits in two.** A zombie Brute left under water turned into a drowned that kept
   its title, while the Brute itself came back as a zombie; skeletons did the same in powder snow (turning into strays),

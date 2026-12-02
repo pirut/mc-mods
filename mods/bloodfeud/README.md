@@ -2,8 +2,8 @@
 
 # Blood Feud
 
-Mobs that remember you. Kill a few zombies while their friends watch and one of them walks away with a name, a
-grudge and a level. Leave it alone and it gathers others of its kind into a pack, with a home, a color and a Boss.
+Mobs that remember you. Fight a zombie that hits back and lives, and it walks away with a name, a grudge and a
+level. Leave it alone and it gathers others of its kind into a pack, with a home, a color and a Boss.
 Packs grow every night, fight the packs next to them, and the strongest swallow their own kind and crown a King.
 
 Everything grows out of your fights. Nothing is planned ahead: every part of a big world grows its own packs and
@@ -11,8 +11,9 @@ rivalries around the places where players fight.
 
 ## How a nobody becomes somebody
 
-- **It saw you kill its friends.** A mob that watches you kill three of its kind (within 16 blocks) and lives
-  through the fight walks off as a named **Brute**: "You killed my brothers. I'm still here."
+- **It stood its ground.** A mob that lands three hits on you, takes a hit from you, and is still standing 10 seconds
+  later walks off as a named **Brute**: "You hit hard. Not hard enough." Only its own fight counts: killing other
+  mobs near it changes nothing about it.
 - **It killed you.** The mob that kills you becomes a Brute on the spot, and you are its **Nemesis**. A Brute that
   kills you again gets stronger.
 - **It got away.** A Brute you run from gets stronger for driving you off.
@@ -143,7 +144,8 @@ Ruins, the crumbling of abandoned settlements, and banner changes still happen o
 Settings in `config/bloodfeud.properties`: `campBlocksPerMinute` (each builder's pace, default 60),
 `retreatMinDistance` and `retreatMaxDistance` (how far a new pack withdraws from the fight, default 150 and 400),
 `patrolRange` (default 500), `patrolChancePercent` (default 20), `risenLeaveSeconds` (default 20) and
-`risenRestSeconds` (how long a risen Brute stays away, default 300). Turn automatic
+`risenRestSeconds` (how long a risen Brute stays away, default 300). `showTitles=false` keeps a Brute's name off the
+middle of the screen when it finds you or falls, and says the same in chat. Turn automatic
 pack settlements off or back on anytime with `buildCamps=false` or `/bloodfeud camps off` and `/bloodfeud camps on`.
 
 ## Relics
