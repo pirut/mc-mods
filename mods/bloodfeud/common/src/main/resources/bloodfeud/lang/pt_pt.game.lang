@@ -1,0 +1,83 @@
+# O Blood Feud no jogo: chat, títulos, barras dos Chefes, falas dos Brutos (TRANSLATING.md).
+
+# como os Brutos chamam aos seus nas falas ({kin}: "os meus irmãos", {kin_de}: "dos meus irmãos")
+term.kin.rotten=mpa meus irmãos
+term.kin.bones=mpa meus parentes
+term.kin.illagers=mpa meus parentes
+term.kin.nether=mpa meus parentes
+term.kin.spiders=fpa minhas crias
+term.kin.witches=fpa minhas irmãs
+# como o deixaste ({scar}); masculino|feminino (o feminino é para as bruxas)
+scar.left.burned=queimado|queimada
+scar.left.broken=com uma perna partida
+scar.left.blasted=meio desfeito|meio desfeita
+scar.left.pierced=cheio de buracos|cheia de buracos
+scar.left.drowned=encharcado|encharcada
+scar.left.cut=com a cara cheia de pontos
+scar.left.mauled=todo mastigado|toda mastigada
+scar.name.burned=queimadura
+scar.name.broken=perna partida
+scar.name.blasted=explosão
+scar.name.pierced=perfurações
+scar.name.drowned=afogamento
+scar.name.cut=cortes
+scar.name.mauled=mordidelas
+line.fallback.stole=Agora é meu.
+
+game.builders_killed=Mataste o último construtor {0|de}. {1|cap} fica a meio até mandarem mais.
+game.rose_by_killing={0} ergueu-se ao matar {1}.
+game.dropped={0} deixou cair {1}.
+game.falls={0} tomba
+game.falls.clean=Uma morte limpa. Não vai voltar.
+game.falls.for_good=Desta vez não volta.
+game.falls.over=Mas terá acabado?
+game.walks_off={0} vira costas e afasta-se. Vai voltar.
+game.patrol=Uma patrulha {0|de} encontrou-te.
+game.patrol.one=Uma patrulha {0|de} encontrou-te, com {1} capanga.
+game.patrol.many=Uma patrulha {0|de} encontrou-te, com {1} capangas.
+game.with_it=Com ele: {0}
+game.with_it.member={0} (nível {1})
+game.and=e
+game.grunts.one={0} capanga
+game.grunts.many={0} capangas
+game.bar={0}, nível {1}
+game.level_rank={1} de nível {0}
+game.nemesis=O teu Némesis
+game.known=Sabes: {0}.
+game.known.more=Sabes: {0}. Há mais {1} que não sabes.
+game.known.none=Ainda não sabes nada sobre ele.
+game.known.none.secrets=Ainda não sabes nada sobre ele ({0} segredos).
+game.known.scars=Cicatrizes: {0}.
+game.learned=Descobriste algo sobre {0}: {1}. {2}
+game.took_gear={0} levou-te {1}. Mata-o para os recuperares.
+
+# o Mapa das Vendetas e os baús das povoações dos clãs
+map.title=Mapa das Vendetas
+map.none=Ainda não conheces nenhum clã por aqui.
+map.more=Mais {0} demasiado longe para este mapa.
+map.king={0}, o Rei
+map.nemesis={0}, o teu Némesis
+map.hunting={0}, que te anda a caçar
+stash.town=Tesouro do Rei
+stash.stronghold=Esconderijo da Fortaleza
+stash.outpost=Esconderijo do Chefe
+stash.camp=Esconderijo do Acampamento
+
+# relíquias: o que os Brutos fortes deixam cair
+relic.name={1} de {0}
+relic.crown={1} da Coroa de {0}
+relic.fang=Presa
+relic.hexblade=Lâmina Maldita
+relic.crossbow=Besta
+relic.bow=Arco
+relic.cleaver=Cutelo
+relic.blade=Lâmina
+relic.taken=Tirada a {0},
+relic.level={1} de nível {0}.
+relic.level.of={1} de nível {0} {2|de}.
+relic.fang.text=A sua mordida ainda envenena.
+relic.hexblade.text=Amaldiçoa o que corta: fraqueza e lentidão.
+relic.remembers=Lembra-se: {0}
+relic.remembers.poisons=Lembra-se: {0} (envenena)
+relic.remembers.slows=Lembra-se: {0} (abranda)
+game.entering=Terra {0|de}

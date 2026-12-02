@@ -1,0 +1,911 @@
+# O que os Brutos dizem. Tudo escrito para o Blood Feud.
+#
+# Cada [secção] é um conjunto de falas. Um Bruto escolhe uma fala que não tenha dito a ninguém nos últimos tempos;
+# quanto mais falas um conjunto tiver, mais tempo se mantém fresco. Uma fala é saltada quando alguma das suas palavras
+# não pode ser preenchida nesse momento.
+#
+#   {player}  o nome do jogador          {name}    o nome do Bruto        {king}   o nome do Rei a quem se ajoelha
+#   {times}   quantas vezes, por extenso e no feminino ("duas", "três"), para usar com "vezes"
+#   {days}    há quanto tempo não vê o jogador ("três dias"); usar como "há {days}"
+#   {kin}     a sua própria espécie, com artigo e possessivo ("os meus irmãos", "as minhas crias")
+#             {kin_de} "dos meus irmãos", {kin_a} "aos meus irmãos"
+#   {pack}    o seu clã, com artigo ("o Clã do Pântano Musgoso")
+#             {pack_de} "do Clã...", {pack_a} "ao Clã...", {pack_em} "no Clã...", {pack_por} "pelo Clã..."
+#   {home}    onde o clã vive, com artigo ("o Pântano Musgoso", "a Ravina Sombria")
+#             {home_de} "do Pântano...", {home_em} "no Pântano...", {home_a} "ao Pântano..."
+#   {item}    a coisa que roubou ao jogador, sem artigo
+#   {weapon}  o que o jogador tem na mão, sem artigo
+#   {scar}    o que o jogador fez ao seu corpo, já concordado ("queimado", "com uma perna partida")
+#
+# Os conjuntos por família (greet.rotten, ...) e por posto (greet.king, ...) misturam-se com os da memória, por isso
+# a mesma memória soa diferente na boca de um Chefe afogado e na de um saqueador qualquer.
+
+# ---------------------------------------------------------------- saudações, pelo que se lembra
+
+[greet.saw_kills]
+Ceifaste {kin} como trigo. Contei cada golpe.
+Estive a ver-te. Aprendi. Agora é a minha vez.
+Mataste {kin}. Eu ainda cá estou.
+Estive no escuro o tempo todo, {player}. A ver.
+Nunca olhas para trás. Reparei.
+Mataste sem perguntar nomes. Eu sei-os todos de cor.
+Vi-te a atacar. Recuperas devagar. Eu não vou demorar.
+Deixaste-me de pé. Foi um erro.
+Levaste-me três. Vou tirar-te três. A começar pelos corações.
+Andei a treinar em galinhas. A seguir és tu.
+Passaste mesmo ao meu lado. Estava perto o suficiente para te morder.
+Disseram-me que eras um perigo. Mentiram. Vi-te falhar duas vezes.
+Lutas como quem nunca foi caçado. Vamos tratar disso.
+Para {kin} não houve hipótese. Para mim, há.
+Ainda te lembras {kin_de}? Eu lembro-me.
+Escondi-me debaixo de uma saliência a ver-te. Aprendi o teu ritmo.
+Para ti, matar é uma tarefa. Para mim, era a família.
+Alguém tinha de ver. Eu vi.
+Segui o teu rasto de carne podre e flechas.
+Caíram e nem olhaste. Eu olhei.
+Eu dei-lhes sepultura. Tu não lhes deste nada.
+Aprendi uma coisa a ver-te: quando ganhas, descuidas-te.
+Podia ter fugido. Fiquei para decorar a tua cara.
+Enquanto saqueavas, eu planeava.
+Não é pessoal. Ah, espera. É, sim.
+
+[greet.wrecked_camp]
+Mataste os meus construtores. Vamos reconstruir. Com os teus ossos.
+Meio acampamento, {player}. Foi o que nos deixaste. Vou deixar-te meia cara.
+Eles carregavam madeira. Tu trouxeste uma espada. Cobarde.
+Cada estaca que derrubaste, vou cravá-la em ti.
+As muralhas estavam quase de pé. Agora olha para elas.
+Nós construímos, tu queimas. No fim, vamos ver quem fica.
+Levaste-nos os construtores, {player}. Ficaste em dívida para com {pack}.
+Vou acabar aquele acampamento. Vais ser a primeira coisa pendurada no portão.
+Os construtores não se defendem. Eu defendo-me.
+Achavas que deixávamos de construir? Só precisamos de mãos novas. As tuas, talvez.
+
+[greet.robbed_works]
+Tinhas a nossa colheita nos bolsos, {player}. Quero-a de volta, com juros.
+Comeste bem dos nossos campos. Aproveita. É a última refeição que roubas.
+Um ladrão nos nossos currais. Cheirei-te do acampamento.
+Volta a mexer nos nossos barris e mexo eu em ti.
+Nós trabalhamos a terra. Tu roubas o que ela dá. Adivinha qual de nós a terra vai enterrar.
+
+[greet.wrecked_works]
+Deitaste abaixo o que construímos na nossa terra. Atrevido. Estúpido, mas atrevido.
+Cada estaca que derrubaste, voltamos a pô-la. A ti, não.
+Cultivávamos comida ali, {player}. Agora cultivamos rancor.
+Partiste o nosso trabalho. Vou partir alguma coisa tua.
+A terra era nossa, o trabalho era nosso, e em breve a tua pele também.
+
+[greet.killed_you]
+Voltaste para levar outra tareia?
+Lembras-te de mim? Fui eu que te pus debaixo da terra.
+A tua cama fica longe daqui. É assim que eu gosto.
+As tuas coisas esperaram por ti? Espero que não.
+Da última vez largaste tudo. Fiquei com o melhor.
+Olha quem renasceu.
+Estás com melhor cara do que da última vez. Da última vez tinhas cara de cadáver.
+Ainda te dói? Devia doer.
+Contei a toda a gente sobre ti, {player}. Riram-se todos.
+Podia passar o dia nisto. E tu?
+Ah, {player}. A minha maneira preferida de passar a noite.
+Voltaste. Coragem ou burrice? Já vamos ver.
+Há {days}, dei cabo de ti. Vamos ver se aprendeste alguma coisa.
+Ainda tenho as tuas coisas, já agora. Algumas.
+Disse aos outros que voltavas. Devem-me uma esmeralda.
+Morreste de boca aberta. Foi muito engraçado.
+Essa armadura não te valeu de nada da última vez. Trouxeste melhor?
+Sabes como isto acaba. Sabemos os dois.
+Durmo muito bem desde que te matei.
+Cheiras a quem acabou de renascer.
+Da última vez, aguentaste um minuto. Tenta bater isso.
+Outra vez no sítio onde morreste.
+Guardei-te o lugar. Ainda está quente. Ali, na terra.
+
+[greet.killed_you_often]
+Com esta são {times}. Eu levo a conta.
+Outra vez? Tu nunca aprendes, e eu nunca me canso.
+Já são {times} vezes, {player}. Começo a cobrar-te?
+Já fiz um carreiro até à tua cama.
+Matei-te {times} vezes. Cada vez é mais fácil.
+Já cantam uma canção sobre ti {pack_em}. É muito curta.
+A tua campa está a ficar cheia, {player}.
+Isto é um vício? Para mim é.
+Continuas a alimentar-me. Eu continuo a ficar mais forte. Pensa nisso.
+És o meu melhor cliente, {player}.
+Já perdi a conta. Mentira. São {times}.
+Vou precisar de um cemitério maior.
+Nunca pensaste que o problema és tu? O problema és tu.
+Já não és um adversário. És um passatempo.
+Os capangas apostam quanto tempo aguentas. Ganham sempre.
+
+[greet.fled]
+Fugiste da última vez. As pernas já estão cansadas?
+Hoje não foges. Trouxe amigos.
+Fugiste tão depressa que deixaste a dignidade para trás.
+Da última vez viraste-me as costas. Lembro-me bem da vista.
+A fugir outra vez? Vai. Eu sigo as pegadas.
+Persegui-te durante um quilómetro, {player}. Não tenho pressa. Nunca tenho pressa.
+A sorte dos cobardes acaba. A tua acabou hoje.
+Fugiste há {days}. Desde então, nunca parei de andar.
+Ouvi-te a arfar o caminho todo.
+Essas botas são boas para fugir. Para mais nada.
+Tínhamos uma luta para acabar. Deixaste-a a meio.
+Foges sempre pelo mesmo lado. Da próxima vez, estou lá à espera.
+Agora sei para onde foges. Esquerda. Sempre para a esquerda.
+Vira-te, {player}. Ah, pois, já estás de costas.
+
+[greet.stole]
+Ainda tenho isto: {item}. Queres de volta? Vem buscar.
+Bela peça, {item}. Agora pertence-me.
+Andas à procura disto? {item}. Está aqui. Chega-te mais perto.
+Todas as noites durmo em cima disto: {item}. É muito confortável.
+Aquilo que era teu, {item}, tem um novo dono. E gosta mais de mim.
+Mostrei ao clã inteiro o que te tirei: {item}. Morreram de inveja.
+Achado não é roubado, {player}. Continuo a achar. Continuo a guardar.
+Ficámos muito íntimos, eu e isto: {item}.
+Hei de devolver-te isto: {item}. Aos bocadinhos.
+Tenho andado a usar isto: {item}. Mal, mas uso.
+Quanto vale isto para ti? {item}? A tua vida?
+Perguntam-me onde arranjei isto: {item}. Eu falo-lhes de ti.
+
+[greet.it_fled]
+Da última vez fui-me embora. Não penses que foi por tua causa.
+Tinha onde estar. Agora estou aqui.
+Da última vez foi só o aquecimento.
+Fui a casa, preparei-me, voltei. É essa a diferença entre nós.
+Não digas a ninguém que fugi. Se disseres, eu vou saber.
+Fui buscar ajuda. Aqui está a ajuda.
+Retirada tática. Vai ver ao dicionário.
+Precisava de um momento. Já tive o meu momento.
+
+[greet.hunted]
+Achavas que conseguias ir para longe o suficiente? Eu também ando.
+Por cada passo teu, dei dois.
+Foste-te embora. Eu segui-te. Agora é assim que funciona.
+Sítio novo, o mesmo {player}.
+Podes construir uma casa onde quiseres. Eu bato a todas as portas.
+Segui as tuas tochas. Deixas muitas tochas.
+Há {days} que ando na estrada. Doem-me os pés. A ti vai doer mais.
+O mundo inteiro não chega, {player}.
+Cheirei a tua fogueira a três colinas de distância.
+Atravessaste rios. Eu fui a nado.
+Tu dormiste, {player}. Eu não.
+Perguntei a cada zombie daqui até lá. Todos sabiam o teu nome.
+Bela casa. Pena é o vizinho. Agora sou eu.
+Não se foge de um rancor.
+Achavas que o fim do mapa me ia parar?
+Sigo-te até ao Nether, se for preciso. Dizem que é quentinho.
+Deixas rasto. Folhas partidas, sementes caídas, tochas. Leio tudo.
+
+# ---------------------------------------------------------------- voltou dos mortos
+
+[returned.fire]
+Queimaste-me. Olha para mim agora. Olha!
+Ainda sinto o cheiro do fumo. E tu?
+O fogo não me deita abaixo. Só me enfurece.
+Todas as noites sonho com aquele fogo. Esta noite, estás lá dentro.
+Acendeste-me como uma tocha. Vou retribuir.
+A minha pele estala quando ando. Ouve.
+Apaguei-me num rio. Demorou.
+Balde de água? Devias ter trazido um para mim também.
+
+[returned.arrow]
+Ainda tenho a tua flecha cá dentro. Vim devolvê-la.
+Uma flecha? Foi só isso que tinhas?
+Arranquei as flechas todas. Guardei-as. Queres contá-las?
+Disparas de longe porque tens medo de te aproximar. Aproxima-te.
+Tenho um buraco mesmo aqui. Foste tu que o fizeste.
+As flechas ardem. A vingança arde mais.
+Ando a comer com uma flecha atravessada na bochecha. Fico a dever-te essa.
+
+[returned.fall]
+Atiraste-me de um penhasco. Voltei a subir.
+Aprendi a aterrar. E tu?
+É uma longa queda. Tive tempo de pensar em ti o caminho todo.
+A gravidade tentou. A gravidade falhou.
+Bati em cada pedra pelo caminho. Lembro-me de todas.
+Empurraste. Eu caí. Levantei-me. Agora és tu.
+Agora as pernas dobram-se ao contrário. Mesmo assim, corro mais do que tu.
+
+[returned.drowning]
+Deixaste-me no fundo da água. Saí a andar.
+Nem a água me quis.
+Passei uma semana lá em baixo com as lulas. Disseram-me onde moras.
+Tenho algas em sítios onde algas não deviam estar. A culpa é tua.
+Os peixes comeram-me as orelhas. Ouço-te na mesma.
+Estou a suster a respiração desde que me deixaste lá em baixo.
+Voltei com a barriga cheia de água e a cabeça cheia de ti.
+
+[returned.explosion]
+Fizeste-me em bocados. A maior parte voltou.
+Faltam-me umas peças. Vais pagar por cada uma.
+Ainda me zumbem os ouvidos. Fala mais alto, {player}.
+Gastaste pólvora que nunca mais acabava comigo. Que honra.
+Bum. É o que ouço sempre que te vejo.
+Encontrei o meu braço. Demorei dois dias.
+TNT? A sério? Pensava que tínhamos qualquer coisa.
+
+[returned.beast]
+O teu cão mastigou-me. Onde está ele agora?
+Traz os teus bichos. Desta vez estou à espera deles.
+O teu lobo gosta do meu sabor. Vou garantir que nunca mais dá outra dentada.
+O teu lobo tem a minha orelha. Gostava de a ter de volta.
+Agora odeio cães. Graças a ti.
+
+[returned.any]
+Deitaste-me abaixo. Não pegou.
+Lembras-te de mim? Mataste-me. Fizeste mal o trabalho.
+Morrer? Eu? Nem pensar.
+Deixaste-me {scar}. Ando assim por tua causa.
+Voltei {scar}. Olha o que fizeste.
+A terra cuspiu-me. Sabia que eu tinha trabalho a fazer.
+Devias ter acabado o serviço. Não acabaste.
+Contei o tempo, {player}. Há {days} que estou no escuro.
+Matar-me uma vez só serviu para me lembrar de ti.
+Já estive do outro lado. É uma seca. Vais ver.
+Agora sou pior. Muito pior. A culpa é tua.
+A morte ensinou-me coisas, {player}.
+Acordei com raiva. Continuo com raiva.
+Até a morte tem lista de espera. Passei à frente.
+Devias ter cavado mais fundo.
+Lá em baixo não me quiseram. Disseram que eu tinha assuntos cá em cima.
+Sabes o que é pior do que eu? Eu, duas vezes.
+Passei todas as noites a pensar na desforra.
+
+# ---------------------------------------------------------------- por posto, sem memória para lembrar
+
+[greet.king]
+Todos os clãs daqui se ajoelham perante mim. Também te vais ajoelhar.
+Os Reis não fogem. Os Reis não morrem. Pergunta ao último que tentou.
+Cada colina daqui até ao mar é minha. Estás a pisar uma delas.
+Já engoli clãs maiores do que a tua aldeia inteira.
+Curva-te ou vais para debaixo da terra. Não há terceira opção.
+Estás no meu reino, {player}.
+Uma dúzia de clãs responde perante mim. Tu também.
+Não nasci Rei. Cheguei ao trono à dentada.
+A tua aldeia já me paga tributo. Só ainda não sabe.
+Já fui ninguém. Depois comi os que eram alguém.
+O meu trono fica {home_em}. Estás a pisar-me o tapete.
+Os meus clãs cobrem o mapa como musgo.
+Centenas ajoelham-se perante mim. Mais um não faz diferença.
+Até os Chefes têm medo de mim. Tu devias ter mais.
+
+[greet.boss]
+Isto é nosso. Daqui não sais.
+Estás na nossa terra. Apanhem-no!
+O clã tem fome esta noite.
+Bem-vindo {home_a}. Ninguém sai {home_de}.
+Há muito que {pack} está à tua espera.
+Encontraste {pack}. Essa foi a parte fácil.
+Eu lidero {pack}. Já vais perceber porquê.
+Olhem todos! O jantar entrou pelo próprio pé.
+{king} quer a tua cabeça. Eu quero-a primeiro.
+{king} vai saber disto. Prefiro levar-te como prova.
+Clã! Temos visita!
+Aqui, {home} pertence-nos. E a ti, o que te pertence?
+Vieste {home_a} sem ninguém? Que coragem. Que estupidez, mas que coragem.
+Ninguém chega a Chefe {pack_de} com simpatia.
+Ninguém atravessa {home} sem pagar.
+Não te mexas. O clã gosta de presas que não se mexem.
+Os capangas viram-te primeiro. Eu vi-te a seguir. Não vais ver o que vem depois.
+Aqui {pack_em} não há prisioneiros. Só botas de quem passou.
+Abri caminho à força até ao topo {pack_de}. Tu és só mais um degrau.
+
+[greet.brute]
+Carne fresca!
+Ah, já ouvi falar de ti.
+Vamos lá ver o que vales.
+Pareces mole. Gosto disso.
+Dá-me isso. Com {weapon} na mão, quem fica bem sou eu.
+Isso é {weapon}? Já vi palitos mais perigosos.
+Ei! Tu! Sim, tu.
+Ainda ninguém sabe o meu nome. Depois desta noite, vão saber.
+Estava à espera de alguém como tu.
+Finalmente. Algo que valha a luta.
+Tu. Eu. Agora.
+Hoje é o meu dia de sorte.
+O Chefe disse para não arranjar brigas. Não ouvi.
+Cheira-me a jogador.
+Uuh, que botas tão boas.
+Depois disto vão cantar sobre mim.
+Tenta não morrer depressa. Quero uma boa história.
+Aquilo é diamante? Já é meu?
+Espera aí. Vou bater-te.
+Quem é que te deixou sair à noite?
+
+# ---------------------------------------------------------------- por família, misturadas nas saudações
+
+[greet.rotten]
+Cérebros. Estou a brincar. Mais ou menos.
+Sinto-te o cheiro do outro lado da colina.
+Não durmo. Não como. Só caminho na tua direção.
+O sol não me trava para sempre.
+Tudo apodrece, {player}. Tu também, um dia. Talvez hoje.
+Já fomos aldeões. Alguns ainda se lembram dos sinos.
+Não ligues ao cheiro. Daqui a pouco cheiras assim.
+Hunnngh. Quer dizer olá.
+O braço caiu-me ontem. Arranjei outro.
+Não paramos. Nunca paramos.
+Chega-te mais perto. Não mordo. Mentira.
+Há uma hora que me arrasto até ti.
+Tenho saudades do sol. De arder, não.
+
+[greet.bones]
+Ouço-te o coração. Faz tanto barulho.
+De mim só sobrou a pontaria.
+Tenho todo o tempo do mundo. Os ossos não se cansam.
+Não te mexas. Facilita a vida aos dois.
+Também já tive pele como a tua. Não serviu de nada.
+Ossos a chocalhar, {player}. Ouves?
+O frio não me incomoda. Nada me incomoda.
+Também tens um esqueleto aí dentro. Quero vê-lo.
+Sou só cotovelos e rancores.
+Não preciso de olhos para te ver.
+O teu coração denuncia-te sempre.
+Clac, clac. Sou eu a rir-me.
+Vou palitar os dentes com as tuas flechas.
+
+[greet.illagers]
+A tua aldeia deve-nos. Viemos cobrar.
+Cada estandarte que vês é uma promessa. Aquele é nosso.
+Tens ar de quem rende bom dinheiro.
+Queimamos aldeias por menos do que fizeste.
+A incursão está a chegar. Eu só vim mais cedo.
+Bela armadura. Vamos ficar com ela.
+Não perdoamos, {player}. Fazemos listas.
+Um viajante! Passa para cá as esmeraldas.
+Já queimámos fortes melhores do que o teu.
+O totem é nosso. Tudo é nosso.
+Não te mexas, estou a decidir que bocado de ti vou vender.
+Sabemos onde dorme cada aldeia.
+Há incursão esta noite. Contamos contigo.
+
+[greet.nether]
+Trouxeste ouro? Não? Resposta errada.
+Este sítio arde mais do que tu.
+O fogo fez-me. E a ti, o que te fez?
+Cá em baixo, os fracos derretem.
+Estás muito longe de casa. A lava está muito perto de ti.
+Brilha. Brilha, brilha. Dá cá.
+O calor endureceu-nos. Tu és mole.
+Cheiras a relva. Que nojo.
+Ouro ou sangue. Qualquer um serve.
+Os ghasts choram por menos do que te vou fazer.
+Atravessaste um portal para isto? Mau negócio.
+Tudo aqui te quer matar. Eu só quero mais do que os outros.
+
+[greet.spiders]
+Oito olhos, {player}. Todos postos em ti.
+Passaste pela minha teia. Senti cada passo.
+Sobe uma parede. Vá. Espero-te lá em cima.
+O Ninho tem fome, e sou eu quem caça primeiro.
+A tua cama é tão confortável. Tenho vivido debaixo dela.
+Clic, clic. É o som da teia a fechar-se sobre ti.
+De dia ou de noite, vejo-te na perfeição.
+Eu teço enquanto dormes.
+As minhas crias já sabem o teu cheiro.
+
+[greet.witches]
+Bebe isto. Faz-te bem. Não faz.
+Há uma semana que o meu caldeirão ferve à tua espera.
+Um pouco de veneno, um pouco de lentidão. Um pouco de ti.
+O Sabá leu-te a sina, {player}. É curta.
+Não toques nas poções. São para ti, de qualquer maneira.
+Hi hi hi. Ai, desculpa. Olá.
+Tenho um frasco para cada um dos teus corações.
+A lua disse-me que virias.
+Sou velha, sou paciente e estou cheia de fome.
+Estou cansada de esperar. Prova isto.
+
+# ---------------------------------------------------------------- numa luta
+
+[killed_player]
+Fica no chão.
+Dá cumprimentos à tua cama.
+É assim a vida.
+Próximo!
+Corre para casa, {player}. Eu fico aqui.
+Deixa cá {weapon}. Já não te faz falta.
+Apanha as tuas coisas antes que eu as apanhe.
+Mais uma para as histórias do clã.
+Fácil.
+Vai chorar para a cama.
+Levanta-te. Ah, espera.
+Vou pendurar as tuas botas na parede.
+Era isso o teu melhor? A sério?
+Mais um nome para a coleção.
+Vemo-nos na cama, {player}.
+Belo saque. Fico com tudo.
+Lá vais tu abaixo.
+O clã come bem esta noite.
+Espero que tenhas dormido numa cama.
+É o que acontece {home_em}.
+Amanhã à mesma hora?
+
+[killed_player.often]
+Já vão {times}. Continua a vir.
+Outra vez. Sempre outra vez.
+Já são {times} vezes! Alguém que aponte isto.
+Isto já quase me aborrece. Quase.
+Já podia acertar o relógio por ti.
+A esta altura já só me vens trazer presentes.
+Morreste {times} vezes. Estás a facilitar-me a vida.
+Já pensaste em dedicar-te à agricultura?
+És a melhor coisa que me aconteceu, {player}.
+Continua a voltar. Estou cada vez mais forte.
+
+[hurt]
+Isso doeu. Vais pagar por isso.
+Golpe de sorte!
+É tudo o que consegues com {weapon} na mão?
+Já levei com chuva mais forte.
+Sangue por sangue, {player}.
+Vais ter de fazer melhor do que isso.
+Clã! Comigo!
+Hoje não morro. Ouviste?
+Ah, agora irritaste-me.
+Ah! Mal senti isso.
+Ai! Pronto, agora é a sério.
+Vais arrepender-te disso.
+Essa vai para a lista.
+Já levei piores. Não muito piores.
+Capangas! Venham cá!
+Pronto. Acabou a brincadeira.
+Encontraste um ponto fraco. Tenho mais.
+Isso vai deixar marca. Em ti, mais logo.
+
+[winning]
+Estás a sangrar, {player}.
+Olha para ti. A tremer.
+Os teus corações estão quase a acabar. Consigo contá-los.
+Afinal não eras assim tão forte.
+Foge enquanto podes.
+Come qualquer coisa. Vais precisar. Ah, espera, não há tempo.
+Mais um golpe. Só um.
+Vá. Come o teu pão. Eu espero.
+Estás nos últimos corações, {player}.
+Devias ter ficado na cama.
+Ouço-te o coração a abrandar.
+A tua cama fica longe? Espero que sim.
+Esta é a parte de que gosto.
+
+[falling]
+Isto não acabou...
+Eu volto. Vais ver.
+Vais desejar ter acabado comigo.
+Lembra-te do meu nome...
+Vou... voltar... pior...
+A terra não me segura...
+Para a próxima... já conheço os teus truques...
+Hei de encontrar-te, {player}...
+Vou lembrar-me disto...
+Não acabaste comigo, {player}...
+Espera por mim...
+Não... é o fim...
+Abre-me uma cova... eu saio dela...
+Para a próxima... trago o clã...
+
+[falling.final]
+Não... assim não...
+Digam ao clã... que eu...
+Hum. Então é assim.
+Pronto. Acabou-se.
+Eras... melhor...
+Lembra-te de mim, {player}. Alguém tem de se lembrar.
+Finalmente. Silêncio.
+{king} vai vingar-me...
+Cuida {home_de}... por mim...
+Que silêncio... finalmente...
+Então... és tu...
+Ao menos... foste tu...
+Não deixes que esqueçam...
+Digam aos meus capangas... para fugirem...
+Devia ter ficado em casa...
+
+[rose.killed_you]
+Olha só. Agora sou alguém.
+Vou lembrar-me de ti. Sempre.
+Nunca tinha matado nada tão grande.
+Agora vão saber o meu nome.
+Soube-me bem. Temos de repetir.
+Primeiro tu. Depois todos os teus.
+Guardo-te o lugar quentinho, {player}.
+Um jogador! Matei um jogador!
+Vou precisar de um nome à altura disto.
+Então é este o sabor de ganhar.
+Esperem até os outros saberem.
+
+[rose.saw]
+Mataste {kin}. Não vou esquecer.
+Vi o que fizeste. Vou encontrar-te.
+Vai andando. Eu vou ter contigo.
+Esta noite não. Mas em breve.
+Já conheço a tua cara, {player}.
+Vai olhando por cima do ombro.
+Agora não. Quando menos esperares.
+Em breve vais ouvir o meu nome.
+Vou ganhar força. Depois venho buscar-te.
+
+[flee]
+Tira isso de ao pé de mim!
+Não, não, não!
+Isso não! Tudo menos isso!
+Onde é que arranjaste isso?!
+Pronto! Pronto! Ganhaste esta ronda!
+Não tenho medo! Só vou... ali!
+Apaga isso! Apaga isso!
+Volto quando isso desaparecer!
+Batoteiro!
+Isto não conta!
+Não é justo! Não é justo!
+Retirada! Retirada!
+
+[drive_off]
+Foge, então! Foge e não pares!
+Isso mesmo. Vai-te.
+Cobarde! Hei de encontrar-te outra vez.
+Vai. Eu sei onde dormes.
+Já te vais?
+O clã vai saber disto, {player}.
+Volta para a tua casinha. Mais logo vou bater à porta.
+Foge! Tem mais graça quando foges.
+Até à próxima, {player}.
+É a segunda vez que foges. Estou a contar.
+Para a próxima trago amigos.
+Vais fugir para {home}? Enganaste-te no caminho.
+Vai para casa. Dorme. Sonha comigo.
+
+[stole]
+Uuh, {item}. Passou a pertencer-me.
+Que simpatia, {item} de presente!
+Achado não é roubado.
+Oh, {item}! Para mim? Não era preciso.
+Isso é {item}? Fica comigo.
+Ha! Com {item} fico mais elegante do que tu.
+Clã! Olhem o que eu arranjei! {item}!
+Isto vai para a minha coleção: {item}.
+Hmm. {item}.
+Dás-me {item}, se faz favor? Tarde demais, já está comigo.
+Deixaste cair {item}. Mentira, roubei-te.
+
+# ---------------------------------------------------------------- partes de nomes (uma por linha)
+
+[epithets.general]
+o Come-Cascalho|a Come-Cascalho
+Mata-Tochas
+o Parte-Camas|a Parte-Camas
+Dente-de-Pedra
+o Insepulto|a Insepulta
+Pança-de-Musgo
+o Cava-Covas|a Cava-Covas
+Mão-Podre
+o Apaga-Lanternas|a Apaga-Lanternas
+Beija-Creepers
+o Senhor das Grutas|a Senhora das Grutas
+Boca-de-Lama
+o Salta-Cercas|a Salta-Cercas
+Arromba-Portas
+o Calado|a Calada
+o Barulhento|a Barulhenta
+Sono-de-Terra
+o Esfomeado|a Esfomeada
+Rouba-Minério
+o Arreganhado|a Arreganhada
+Duas-Botas
+o Pisa-Trigo|a Pisa-Trigo
+Cabeça-de-Balde
+a Última Luz
+Queixo-de-Ferro
+o Paciente|a Paciente
+Olho-de-Sílex
+o Azedo|a Azeda
+Peito-Oco
+o Colecionador|a Colecionadora
+o Rouba-Baús|a Rouba-Baús
+Odeia-Sinos
+o Turno da Noite
+Boca-de-Carvão
+o Derruba-Escadas|a Derruba-Escadas
+Tripa-de-Cascalho
+o Come-Searas|a Come-Searas
+Dedo-de-Lava
+a Fornalha
+Anda-nos-Carris
+o Insone|a Insone
+a Abóbora
+Barba-de-Teia
+o Ressonador|a Ressonadora
+Queixo-de-Vidro
+o Amuado|a Amuada
+Farinha-de-Osso
+o Atrasado|a Atrasada
+o Madrugador|a Madrugadora
+Cabeça-de-Laje
+o Intruso|a Intrusa
+Rouba-Selas
+Sobe-Degraus
+o Esquecido|a Esquecida
+Queima-Mapas
+o Escavador|a Escavadora
+Inveja-de-Élitros
+o Molhado|a Molhada
+Três-Dedos
+o Torto|a Torta
+Rouba-Bolos
+o Sombrio|a Sombria
+Fardo-de-Palha
+o Calhau
+o Rancoroso|a Rancorosa
+o Grandalhão|a Grandalhona
+o Baixote|a Baixota
+Morde-Picaretas
+o Inquieto|a Inquieta
+Espreita-Portais
+o Desassossegado|a Desassossegada
+Parte-Placas
+Bafo-de-Fornalha
+
+[epithets.melee]
+Bate-Ossos
+o Picanço
+Mão-Pesada
+o Estripador|a Estripadora
+Racha-Crânios
+o Arruaceiro|a Arruaceira
+Soqueira
+o Rufia|a Rufia
+
+[epithets.arrow]
+Tiro-Longo
+o Flecheiro|a Flecheira
+Duas-Setas
+Corda-de-Arco
+Olho-Morto
+a Aljava
+
+[epithets.fall]
+o Empurrador|a Empurradora
+Empurra-Falésias
+a Beira
+o Encontrão
+
+[epithets.drowning]
+o Afogador|a Afogadora
+Mão-Funda
+a Ressaca
+Agueiro
+
+[epithets.fire]
+o Acendedor|a Acendedora
+Mão-de-Brasa
+Desfaz-Lares
+o Fósforo
+
+[epithets.explosion]
+Mão-de-Estoiro
+o Rebentador|a Rebentadora
+Faz-Crateras
+Acende-Rastilhos
+
+[epithets.beast]
+o Dono do Canil|a Dona do Canil
+o Pastor de Lobos|a Pastora de Lobos
+o Domador|a Domadora
+
+[epithets.minecraft:drowned]
+das Profundezas
+Barba-de-Alga
+o Empapado|a Empapada
+Mão-de-Tridente
+a Craca
+
+[epithets.minecraft:husk]
+Pele-de-Areia
+o Seco|a Seca
+Anda-Dunas
+o Sedento|a Sedenta
+Costas-de-Cacto
+
+[epithets.minecraft:stray]
+Chocalho-de-Geada
+o Pálido|a Pálida
+Ossos-de-Neve
+Sincelo
+o Tiritante|a Tiritante
+
+[epithets.minecraft:wither_skeleton]
+Ossos-de-Carvão
+o Negro|a Negra
+Sorriso-de-Fuligem
+o Tição
+Cria-da-Fortaleza
+
+[epithets.minecraft:piglin_brute]
+Punho-de-Ouro
+o Dentuço|a Dentuça
+Filho-do-Bastião|Filha-do-Bastião
+Focinho
+o Açambarcador|a Açambarcadora
+
+[epithets.minecraft:pillager]
+Chama-Virotes
+o Saqueador|a Saqueadora
+Porta-Estandarte
+o Posto Avançado
+Queima-Aldeias
+
+[epithets.minecraft:vindicator]
+Doido-do-Machado|Doida-do-Machado
+o Nascido na Mansão|a Nascida na Mansão
+Racha-Portas
+o Retalhador|a Retalhadora
+Sobrolho-Carregado
+
+[epithets.minecraft:bogged]
+Podre-do-Pântano
+o Cogumeloso|a Cogumelosa
+Ossos-de-Charco
+o Húmido|a Húmida
+Nenúfar
+
+[epithets.minecraft:zombie_villager]
+o Ex-Agricultor|a Ex-Agricultora
+Sem-Trocas
+o Desempregado|a Desempregada
+o Bibliotecário|a Bibliotecária
+Hmmm
+
+[epithets.minecraft:skeleton]
+Chocalha-Costelas
+o Branqueado|a Branqueada
+Ossos-Secos
+o Oco|a Oca
+Fémur
+
+[epithets.minecraft:zombie]
+o Cambaleante|a Cambaleante
+Bucho-Podre
+Dentes-Verdes
+o Gemedor|a Gemedora
+Queixo-Caído
+
+[epithets.minecraft:spider]
+Oito-Patas
+o Tecelão|a Tecedeira
+Fia-Teias
+Trepa-Muros
+o Emboscado|a Emboscada
+
+[epithets.minecraft:cave_spider]
+o Pequeno Terror
+Poço-de-Mina
+Peçonhinha
+o Mordedor|a Mordedora
+Rainha-das-Teias
+
+[epithets.minecraft:witch]
+o Mixordeiro|a Mixordeira
+Guarda-Caldeirão
+Nariz-de-Verruga
+o Atira-Frascos|a Atira-Frascos
+Pai-dos-Feitiços|Mãe-dos-Feitiços
+a Mistela Azeda
+
+# Epítetos que um Bruto pode ganhar quando volta dos mortos, conforme a cicatriz com que voltou.
+[epithets.scar.burned]
+o Carbonizado|a Carbonizada
+Pele-de-Cinza
+o Fumegante|a Fumegante
+Cara-de-Borralho
+o Requeimado|a Requeimada
+Mão-de-Fuligem
+o Chamuscado|a Chamuscada
+Crosta-Negra
+
+[epithets.scar.broken]
+Perna-Partida
+o Coxo|a Coxa
+Passo-Torto
+o Arrasta-Pés|a Arrasta-Pés
+Canela-de-Tala
+o Manco|a Manca
+Joelho-Dobrado
+Três-Pernas
+
+[epithets.scar.blasted]
+Meio-Rebentado|Meio-Rebentada
+o Zumbido
+Tripa-de-Estilhaços
+o Remendado|a Remendada
+Surdo-do-Estoiro|Surda-do-Estoiro
+Meia-Orelha
+o Abalado|a Abalada
+Cara-de-Cratera
+
+[epithets.scar.pierced]
+Alfineteira
+o Espetado|a Espetada
+Costas-de-Seta
+o Emplumado|a Emplumada
+Ouriço
+Porta-Hastes
+o Eriçado|a Eriçada
+Couro-de-Farpas
+
+[epithets.scar.drowned]
+o Reafogado|a Reafogada
+Encharcado|Encharcada
+o Gotejante|a Gotejante
+Pulmão-de-Lodo
+o Inchado|a Inchada
+Bafo-de-Salmoura
+o Ensopado|a Ensopada
+Parido-na-Poça|Parida-na-Poça
+
+[epithets.scar.cut]
+Cara-Cosida
+o Costurado|a Costurada
+Queixo-de-Costura
+Bochecha-de-Cicatriz
+o Golpeado|a Golpeada
+Beiço-de-Linha
+o Entalhado|a Entalhada
+Sobrolho-Rachado
+
+[epithets.scar.mauled]
+Mastigado-por-Lobos|Mastigada-por-Lobos
+o Roído|a Roída
+Marcas-de-Dentes
+o Rasgado|a Rasgada
+Isco-de-Canil
+Mordido-de-Presas|Mordida-de-Presas
+o Esfarrapado|a Esfarrapada
+Orelha-Mordida
+
+# Metades de epítetos inventados ("Dente-de-Cascalho"), usadas quando os escritos já estão todos tomados.
+[epithets.first]
+Cascalho
+Lama
+Osso
+Ferrugem
+Musgo
+Cinza
+Cova
+Raiz
+Pedregulho
+Sílex
+Fuligem
+Charco
+Tutano
+Larva
+Vala
+Espinho
+Corvo
+Escória
+Líquen
+Sebo
+Borralho
+Cartilagem
+Salmoura
+Pavio
+
+[epithets.second]
+Dente
+Mão
+Olho
+Pança
+Queixo
+Tripa
+Nó
+Costas
+Crânio
+Pé
+Coração
+Nariz
+Sorriso
+Sobrolho
+Espinha
+Garra
+Língua
+Couro
+Cotovelo
+Punho

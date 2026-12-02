@@ -1,0 +1,140 @@
+# As respostas do /bloodfeud em português europeu (TRANSLATING.md). chave=texto; {0}, {1}... são os espaços a preencher.
+# As palavras que se escrevem no comando ficam em inglês. Glossário: ver pt_pt.lang.
+
+# ---------------------------------------------------------------- livro, mapa, operadores
+cmd.ledger.given=Aqui tens o teu Livro das Vendetas.
+cmd.ledger.current=O teu Livro das Vendetas está em dia.
+cmd.map.given=Esboças um Mapa das Vendetas.
+cmd.night=Passou-se uma noite.
+cmd.forget=Todos os Brutos e clãs desapareceram.
+
+# ---------------------------------------------------------------- contagens
+cmd.times.one={0} vez
+cmd.times.many={0} vezes
+cmd.brutes.one={0} Bruto
+cmd.brutes.many={0} Brutos
+cmd.grunts.one={0} capanga
+cmd.grunts.many={0} capangas
+
+# ---------------------------------------------------------------- onde
+cmd.where.here=mesmo aqui
+cmd.where.away=a {0} blocos a {1}
+cmd.where.elsewhere=noutra dimensão
+cmd.dir.south=sul
+cmd.dir.southwest=sudoeste
+cmd.dir.west=oeste
+cmd.dir.northwest=noroeste
+cmd.dir.north=norte
+cmd.dir.northeast=nordeste
+cmd.dir.east=este
+cmd.dir.southeast=sudeste
+
+# ---------------------------------------------------------------- /bloodfeud packs
+cmd.packs.header=☠ Clãs à tua volta
+cmd.packs.none=Ainda nenhum. Os clãs formam-se onde lutas: mata alguns monstros enquanto os amigos deles assistem.
+cmd.packs.none_met=Ainda não conheceste nenhum dos clãs por aqui.
+cmd.packs.leader.none=ninguém
+cmd.packs.leader={0}, nível {1}
+cmd.packs.leader.dead={0} (morreu, por agora)
+# {0} Chefe/Rei, {1} quem manda, {2} Brutos, {3} capangas, {4} a quem se ajoelha / quem domina, ou nada
+cmd.packs.members={0}: {1}. {2}, {3}{4}.
+cmd.packs.kneels=. Ajoelha-se perante {0}
+cmd.packs.rules.one=. Domina {0} outro clã
+cmd.packs.rules.many=. Domina {0} outros clãs
+cmd.packs.home={0|cap}, com casa em {1} {2}
+cmd.packs.unmet.one=...e {0} clã por perto que ainda não conheceste.
+cmd.packs.unmet.many=...e {0} clãs por perto que ainda não conheceste.
+cmd.packs.lone.one={0} Bruto que conheces anda sozinho por perto. O /bloodfeud nemesis mostra os que andam atrás de ti.
+cmd.packs.lone.many={0} Brutos que conheces andam sozinhos por perto. O /bloodfeud nemesis mostra os que andam atrás de ti.
+
+# ---------------------------------------------------------------- /bloodfeud nemesis
+cmd.nemesis.header=☠ Quem anda atrás de ti
+cmd.nemesis.none=Ninguém, por agora.
+# a seguir ao nome do Bruto: {0} nível, {1} posição, {2} vezes, {3} onde
+cmd.nemesis.line=, nível {0}, {1}. Matou-te {2}. Último avistamento: {3}.
+
+# ---------------------------------------------------------------- /bloodfeud brute <nome>
+cmd.page.unknown=Não conheces ninguém chamado {0}.
+# {0} nível, {1} posição, {2} família, {3} tipo de monstro, {4} vivo ou morto (e se voltou)
+cmd.page.line=Nível {0}, {1}. {2|cap}, {3}. {4}.
+cmd.page.alive=Com vida
+cmd.page.dead_for_good=Morreu de vez
+cmd.page.dead=Morreu, por agora
+cmd.page.came_back=, voltou {0}
+cmd.page.nemesis=A tua Némesis. {0}
+cmd.page.kills=Matou-te {0}; morreu às tuas mãos {1}.
+
+# o que um Bruto se lembra de ti
+cmd.memory.killed_player=Matou-te.
+cmd.memory.killed_player.how=Matou-te ({0}).
+cmd.memory.rose=Ergueu-se ao matar-te.
+cmd.memory.saw_kills=Viu-te matar os seus e ergueu-se.
+cmd.memory.was_killed=Morreu às tuas mãos.
+cmd.memory.was_killed.how=Morreu às tuas mãos ({0}).
+cmd.memory.returned=Voltou dos mortos.
+cmd.memory.player_fled=Fugiste-lhe.
+cmd.memory.it_fled=Fugiu de ti.
+cmd.memory.stole=Roubou-te: {0}.
+cmd.memory.wrecked_camp=Mataste os construtores do acampamento do seu clã.
+cmd.memory.robbed_works=Assaltaste {0} do seu clã.
+cmd.memory.wrecked_works=Destruíste {0} do seu clã.
+cmd.cause.melee=corpo a corpo
+cmd.cause.arrow=flecha
+cmd.cause.fire=fogo
+cmd.cause.fall=queda
+cmd.cause.explosion=explosão
+cmd.cause.drowning=afogamento
+cmd.cause.beast=fera
+cmd.cause.other=outra causa
+
+# ---------------------------------------------------------------- operadores: rise, scar
+cmd.families=Famílias: {0}.
+cmd.rise={0} ergueu-se.
+cmd.scars=Cicatrizes: {0}.
+cmd.scar.no_brute=Não há nenhum Bruto com esse nome.
+cmd.scar.done={0} tem agora a cicatriz «{1}».
+
+# ---------------------------------------------------------------- operadores: camp
+cmd.tiers=Níveis: camp, outpost, stronghold, town.
+cmd.tier.ruined={0} em Ruínas
+cmd.camp.ready={0|cap} ({1}) está pronto em {2} {3} {4}.
+cmd.camp.no_ground=Não há terreno seco e firme à tua frente para construir {0}.
+cmd.camp.building=A construir {0} ({1}, {2}) em {3} {4} {5}...
+cmd.camp.upgraded={0|cap} ergue-se agora como {1}.
+cmd.camp.upgrading=A construir {0} como {1} em {2} {3} {4}...
+cmd.camp.skipped.zones=Construções/terreno protegidos por perto — zonas saltadas: {0}.
+cmd.camp.skipped.columns=Construções/terreno protegidos por perto — saltadas {0} colunas de muralha/rua.
+cmd.camp.skipped.both=Construções/terreno protegidos por perto — zonas saltadas: {0}; e {1} colunas de muralha/rua.
+cmd.camp.ruined={1|cap} {0|de} jaz agora em ruínas.
+cmd.camp.ruining=A arruinar {0} ({1}) em {2} {3} {4}...
+cmd.camps.off_note=Nota: os acampamentos automáticos dos clãs estão desligados (/bloodfeud camps on para os voltar a ligar).
+cmd.camps.enabled=LIGADOS
+cmd.camps.disabled=DESLIGADOS
+cmd.camps.status=Os acampamentos e vilas automáticos dos clãs estão {0} (buildCamps={1}). Usa /bloodfeud camps {2} para mudar.
+cmd.camps.now=Os acampamentos e vilas automáticos dos clãs estão agora {0} (guardado em config/bloodfeud.properties).
+cmd.camps.now.cancelled=Os acampamentos e vilas automáticos dos clãs estão agora {0} (guardado em config/bloodfeud.properties). As construções automáticas em curso foram canceladas.
+
+# um povoado como o jogador o encontra (o mesmo que Pack.settlementLabel)
+cmd.settlement.building={0}, em construção ({1}%)
+cmd.settlement.rebuilding={0}, em reconstrução ({1}%)
+cmd.settlement.moving={0} (a mudar-se para um novo lar)
+cmd.settlement.unbuilt={0} (ainda por construir)
+
+# ---------------------------------------------------------------- /bloodfeud mind, strategy
+cmd.mind.off=Os clãs não estão a tramar nada: a camada estratégica está desligada (strategy=false).
+cmd.mind.none=Não conheces nenhum clã perto o suficiente para o ler.
+cmd.strategy.on=LIGADA
+cmd.strategy.off=DESLIGADA
+# {0} LIGADA/DESLIGADA, {1} decisões, {2} descartadas, {3} cisões, {4} a palavra a escrever
+cmd.strategy.status=A camada estratégica está {0}. Decisões até agora: {1}, descartadas por desatualizadas: {2}, cisões: {3}. Usa /bloodfeud strategy {4} para mudar.
+cmd.strategy.status.async=A camada estratégica está {0} (decide fora da thread principal). Decisões até agora: {1}, descartadas por desatualizadas: {2}, cisões: {3}. Usa /bloodfeud strategy {4} para mudar.
+cmd.strategy.now=A camada estratégica está agora {0} (guardado em config/bloodfeud.properties).
+
+# ---------------------------------------------------------------- operadores: /bloodfeud all
+cmd.all.header={0} clãs, {1} Brutos ({2} vivos).
+# {0} clã, {1} chave da família, {2} povoado, {3} dimensão, {4} {5} x z, {6} chefe, {7} Brutos, {8} capangas, {9} vassalo
+cmd.all.pack={0|cap} [{1}]{2} {3} {4} {5}: {6}, {7} Brutos, {8} capangas{9}
+cmd.all.tier=[{0}]
+cmd.all.tier.built=[{0}, construído]
+cmd.all.boss={0} N{1}
+cmd.all.vassal=, vassalo

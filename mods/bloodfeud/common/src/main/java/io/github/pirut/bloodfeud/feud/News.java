@@ -12,7 +12,17 @@ import java.util.UUID;
  * @param x        roughly where (x)
  * @param z        roughly where (z)
  * @param brutes   the Brutes it is about
+ * @param msg      the same, as a message every language can tell (null for a line from before)
  */
-public record News(Kind kind, String text, String dimension, int x, int z, List<UUID> brutes) {
-    public enum Kind { ROSE, FORMED, JOINED, GREW, SETTLED, CHALLENGE, RAID, SWALLOWED, CROWNED, SPLIT, RETURNED, HUNTING, FADED }
+public record News(Kind kind, String text, String dimension, int x, int z, List<UUID> brutes, Msg msg) {
+    public News(Kind kind, String text, String dimension, int x, int z, List<UUID> brutes) {
+        this(kind, text, dimension, x, z, brutes, null);
+    }
+
+    /** What happened, in a player's language ({@link #text} is the English). */
+    public String text(Lang lang) {
+        return msg == null ? text : msg.render(lang);
+    }
+
+    public enum Kind { ROSE, FORMED, JOINED, GREW, SETTLED, CHALLENGE, RAID, SWALLOWED, CROWNED, SPLIT, RETURNED, HUNTING, FADED, PACT, TRADE }
 }

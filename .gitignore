@@ -2,6 +2,7 @@
 build/
 run/
 run-server/
+run-bridge/
 run-floatcheck/
 run-playtest/
 runs/
@@ -11,4 +12,7 @@ out/
 .vscode/
 .DS_Store
 logs/
+tools/bridge/out/
+dist/
+run-prod/
 __pycache__/
