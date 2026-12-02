@@ -329,6 +329,10 @@ public final class FeudData extends SavedData {
             if (v > 0) face.putDouble(r.key(), v);
         }
         if (!face.isEmpty()) t.put("face", face);
+        if (!p.cells.isEmpty()) { // its ground (TERRITORY.md), in a stable order
+            long[] cells = p.cells.stream().mapToLong(Long::longValue).sorted().toArray();
+            t.putLongArray("cells", cells);
+        }
         t.put("ties", saveTies(p.ties));
         t.put("playerTies", saveTies(p.playerTies));
         if (p.plan != null) {
@@ -391,6 +395,7 @@ public final class FeudData extends SavedData {
                 if (f.contains(r.key())) p.face[r.ordinal()] = Math.max(0, finite(f.getDouble(r.key())));
             }
         }
+        for (long k : t.getLongArray("cells")) p.cells.add(k);
         loadTies(t.getList("ties", Tag.TAG_COMPOUND), p.ties);
         loadTies(t.getList("playerTies", Tag.TAG_COMPOUND), p.playerTies);
         if (t.contains("plan", Tag.TAG_COMPOUND)) {

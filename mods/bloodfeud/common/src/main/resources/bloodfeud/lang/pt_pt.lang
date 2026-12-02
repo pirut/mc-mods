@@ -296,3 +296,4 @@ label.building={0}, em construção ({1}%)
 label.rebuilding={0}, em reconstrução ({1}%)
 label.moving={0} (a caminho de uma nova casa)
 label.not_built={0} (ainda por construir)
+news.ground={0|cap} tomou terra {1|a}.

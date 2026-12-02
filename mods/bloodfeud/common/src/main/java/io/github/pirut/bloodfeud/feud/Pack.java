@@ -23,6 +23,8 @@ public final class Pack {
      * while a player watches; what is left goes into {@link #stores} at the start of the next night (WORK.md).
      */
     public final double[] face = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** The chunks it holds (TERRITORY.md), by {@code Territory.key}. Saved; empty until its ground first grows. */
+    public final Set<Long> cells = new HashSet<>();
     /** What each of its miners out right now carries, by the miner's id. Saved as part of {@link #face}. */
     public final java.util.Map<UUID, double[]> loads = new java.util.LinkedHashMap<>();
     /** What its ground gives a night, or null until the terrain has been read for its home. Not saved. */

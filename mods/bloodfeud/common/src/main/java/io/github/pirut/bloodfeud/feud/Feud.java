@@ -476,6 +476,7 @@ public final class Feud {
         }
         if (strategist != null) strategicPhase(now, players, places);
         else raids(now, players);
+        if (territorial()) territoryNight(players);
         for (Pack p : new ArrayList<>(packs.values())) {
             if (packs.containsKey(p.id) && awake(p, players)) updateSettlement(p);
         }
@@ -662,6 +663,7 @@ public final class Feud {
     public void moveHome(Pack p, int x, int z) {
         p.homeX = x;
         p.homeZ = z;
+        p.cells.clear(); // a new home: its ground grows again from there
         for (Brute b : members(p)) {
             b.x = p.campX();
             b.z = p.campZ();
@@ -968,6 +970,7 @@ public final class Feud {
         }
         Brute wb = brute(winner.boss);
         if (wb != null) wb.levelUp(1);
+        if (territorial()) groundTaken(territory.conquer(claimant(winner, true), claimant(loser, true), (int) Math.round(tuning.terrRaidCells)));
         boolean decisive = margin > 1.3 || loser.grunts == 0;
         if (decisive && winner.family == loser.family && winner.distanceTo(loser) <= KING_RANGE) {
             Msg told = Msg.join(text.toArray(new Msg[0]));
@@ -1131,6 +1134,12 @@ public final class Feud {
 
     /** Reads the ground round each pack's home. {@link Terrain#UNIFORM} unless the game sets one. */
     public Terrain terrain = Terrain.UNIFORM;
+    /**
+     * The land cell by cell for packs' ground (TERRITORY.md); null leaves territory off (packs keep the old radius).
+     * Only used with the strategic layer on.
+     */
+    public io.github.pirut.bloodfeud.feud.territory.Territory.Ground ground;
+    public final io.github.pirut.bloodfeud.feud.territory.Territory territory = new io.github.pirut.bloodfeud.feud.territory.Territory();
     /**
      * When true, a night only takes the strategic snapshot ({@link #pendingStrategy()}); the game decides away from
      * the server thread and hands the decisions back with {@link #applyStrategy}. False decides within the night.
@@ -1445,6 +1454,59 @@ public final class Feud {
     }
 
     /** Tonight's strategic phase: what each awake pack decides, then what comes of it. Replaces {@link #raids}. */
+    // ---------------------------------------------------------------- territory (TERRITORY.md)
+
+    /** Whether packs hold ground as cells: the strategic layer is on and the game reads the land. */
+    public boolean territorial() {
+        return strategist != null && ground != null;
+    }
+
+    /** How far a pack's power carries over the land, in crossing cost. */
+    public double power(Pack p) {
+        Tuning t = tuning;
+        int level = p.tier == null ? 1 : Math.max(1, p.tier.level);
+        return t.terrBase + t.terrPerGrunt * p.grunts + t.terrPerBrute * members(p).size() + t.terrPerTier * (level - 1)
+                + t.terrFame * p.fame;
+    }
+
+    /** Where a pack's ground grows from: its camp (or its home before it has one), as a chunk. */
+    public static int homeCell(int block) {
+        return Math.floorDiv(block, 16);
+    }
+
+    io.github.pirut.bloodfeud.feud.territory.Territory.Claimant claimant(Pack p, boolean awake) {
+        double[] lack = new double[Resource.COUNT];
+        for (int r = 0; r < Resource.COUNT; r++) {
+            double want = tuning.want(r);
+            lack[r] = want > 0 ? Math.max(0, Math.min(1, (want - p.stores[r]) / want)) : 0;
+        }
+        return new io.github.pirut.bloodfeud.feud.territory.Territory.Claimant(p.id, p.dimension, homeCell(p.campX()),
+                homeCell(p.campZ()), power(p), lack, awake, p.cells);
+    }
+
+    /** Packs near players grow or give up ground; the rest hold theirs. */
+    private void territoryNight(List<PlayerSpot> players) {
+        List<io.github.pirut.bloodfeud.feud.territory.Territory.Claimant> all = new ArrayList<>();
+        for (Pack p : packs.values()) {
+            if (p.settling && !p.siteSet) continue; // on the move: no ground until it has a home
+            all.add(claimant(p, awake(p, players)));
+        }
+        groundTaken(territory.night(ground, all));
+    }
+
+    /** A pack that lost ground to another bears it a grudge and remembers it (once a night per pair). */
+    private void groundTaken(List<io.github.pirut.bloodfeud.feud.territory.Territory.Change> changes) {
+        Set<String> told = new HashSet<>();
+        for (io.github.pirut.bloodfeud.feud.territory.Territory.Change c : changes) {
+            if (c.loser() == null || c.winner() == null) continue;
+            Pack loser = pack(c.loser()), winner = pack(c.winner());
+            if (loser == null || winner == null || !told.add(c.loser() + ">" + c.winner())) continue;
+            tie(loser, winner.id).apply(Tie.Event.LOST_GROUND);
+            loser.remember(clock, Msg.of("news.ground", nc(winner), nc(loser)));
+        }
+        if (!changes.isEmpty()) dirty();
+    }
+
     private void strategicPhase(long now, List<PlayerSpot> players, Places places) {
         long night = Math.floorDiv(now, DAY);
         List<Pack> awake = new ArrayList<>();
