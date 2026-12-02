@@ -107,6 +107,11 @@ public final class FeudCommand {
                         .then(Commands.literal("on").executes(c -> campsToggle(c.getSource(), true)))
                         .then(Commands.literal("off").executes(c -> campsToggle(c.getSource(), false))))
                 .then(Commands.literal("all").requires(s -> s.hasPermission(2)).executes(c -> all(c.getSource())))
+                .then(Commands.literal("mind").executes(c -> mind(c.getSource())))
+                .then(Commands.literal("strategy").requires(s -> s.hasPermission(2))
+                        .executes(c -> strategyStatus(c.getSource()))
+                        .then(Commands.literal("on").executes(c -> strategyToggle(c.getSource(), true)))
+                        .then(Commands.literal("off").executes(c -> strategyToggle(c.getSource(), false))))
                 .then(Commands.literal("forget").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("everything").executes(c -> {
                             Live.get(c.getSource().getServer()).forgetAll();
@@ -386,6 +391,55 @@ public final class FeudCommand {
         SettlementTier t = pack.builtTier > 0 ? SettlementTier.byLevel(pack.builtTier)
                 : (pack.tier == null ? SettlementTier.CAMP : pack.tier);
         return t.key;
+    }
+
+    /** The nearest pack you know: what it is thinking, and why (the strategic layer's explanation). */
+    private static int mind(CommandSourceStack source) throws CommandSyntaxException {
+        ServerPlayer p = source.getPlayerOrException();
+        Feud f = Live.get(source.getServer()).feud();
+        if (f.strategist == null) {
+            source.sendFailure(Component.literal("The packs aren't scheming: the strategic layer is off (strategy=false)."));
+            return 0;
+        }
+        String dim = Live.dim(p.level());
+        Pack best = null;
+        for (Pack pk : f.packs.values()) {
+            if (pk.distanceTo(dim, p.getX(), p.getZ()) > LIST_RANGE) continue;
+            if (!pk.met.contains(p.getUUID()) && !source.hasPermission(2)) continue;
+            if (best == null || pk.distanceTo(dim, p.getX(), p.getZ()) < best.distanceTo(dim, p.getX(), p.getZ())) best = pk;
+        }
+        if (best == null) {
+            source.sendFailure(Component.literal("You know no pack near enough to read."));
+            return 0;
+        }
+        int color = DyeColor.byId(best.color).getTextColor();
+        p.sendSystemMessage(Component.literal("☠ " + cap(best.title())).withStyle(s -> s.withColor(color).withBold(true)));
+        for (String line : io.github.pirut.bloodfeud.feud.strategy.Report.of(f, best, p.getUUID())) {
+            p.sendSystemMessage(Component.literal("   " + line).withStyle(ChatFormatting.GRAY));
+        }
+        if (source.hasPermission(2)) {
+            for (io.github.pirut.bloodfeud.feud.strategy.Strategist.Decision d : f.lastDecisions) {
+                if (d.pack().equals(best.id)) p.sendSystemMessage(Component.literal("   [" + d.action() + "] " + d.factors()).withStyle(ChatFormatting.DARK_GRAY));
+            }
+        }
+        return 1;
+    }
+
+    private static int strategyStatus(CommandSourceStack source) {
+        Feud f = Live.get(source.getServer()).feud();
+        boolean on = BloodFeud.config().strategy;
+        source.sendSuccess(() -> Component.literal("The strategic layer is " + (on ? "ON" : "OFF")
+                + (on && BloodFeud.config().strategyAsync ? " (decided off-thread)" : "") + ". Decisions so far: "
+                + f.strategyStats + ", dropped as stale: " + f.staleDecisions + ", splits: " + f.splits.size()
+                + ". Use /bloodfeud strategy " + (on ? "off" : "on") + " to toggle."), false);
+        return on ? 1 : 0;
+    }
+
+    private static int strategyToggle(CommandSourceStack source, boolean enabled) {
+        BloodFeud.setStrategy(enabled);
+        source.sendSuccess(() -> Component.literal("The strategic layer is now " + (enabled ? "ON" : "OFF")
+                + " (saved to config/bloodfeud.properties)."), true);
+        return 1;
     }
 
     private static int campsStatus(CommandSourceStack source) {

@@ -29,6 +29,8 @@ final class FeudView {
         final List<String> members = new ArrayList<>();
         final List<Rival> rivals = new ArrayList<>();
         final List<Event> story = new ArrayList<>();
+        /** What it has in mind (strategic layer); empty from servers without it. */
+        final List<String> mind = new ArrayList<>();
     }
 
     static final class BruteV {
@@ -98,6 +100,7 @@ final class FeudView {
                 p.rivals.add(new Rival(rc.getString("id"), rc.getString("how")));
             }
             p.story.addAll(events(c.getList("story", Tag.TAG_COMPOUND)));
+            for (Tag m : c.getList("mind", Tag.TAG_STRING)) p.mind.add(m.getAsString());
             v.packs.put(p.id, p);
         }
         for (Tag x : t.getList("brutes", Tag.TAG_COMPOUND)) {

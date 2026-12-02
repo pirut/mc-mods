@@ -6,6 +6,47 @@ import java.util.UUID;
 
 /** A group of mobs of one family that formed around a Boss, with a home it stays near. */
 public final class Pack {
+    // ---------------------------------------------------------------- the strategic layer (all optional in saves)
+
+    /** Strategic character; null until first needed (seeded then), so old saves load unchanged. */
+    public io.github.pirut.bloodfeud.feud.strategy.Profile profile;
+    /** The Boss {@link #profile} was last fitted to; a new Boss pulls the character toward its own. */
+    public UUID profileBoss;
+    /** What this pack feels about other packs, by their id. */
+    public final java.util.Map<UUID, io.github.pirut.bloodfeud.feud.strategy.Tie> ties = new java.util.HashMap<>();
+    /** What this pack feels about players, by their id: the same feelings it has about packs. */
+    public final java.util.Map<UUID, io.github.pirut.bloodfeud.feud.strategy.Tie> playerTies = new java.util.HashMap<>();
+    /** What it keeps in store, by {@link io.github.pirut.bloodfeud.feud.strategy.Resource} ({@code stores[FOOD]} is its provisions). */
+    public final double[] stores = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** What its ground gives a night, or null until the terrain has been read for its home. Not saved. */
+    public double[] yields;
+    /** Where {@link #yields} was read (home x, z), so a move reads it again. */
+    public int yieldsX, yieldsZ;
+    /** Everything that came into and went out of {@link #stores} since the world loaded (for the books). Not saved. */
+    public final double[] inflow = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    public final double[] outflow = new double[io.github.pirut.bloodfeud.feud.strategy.Resource.COUNT];
+    /** Food its ground gave last night less what the pack ate. Not saved: worked out again each night it is awake. */
+    public double netFood;
+    /** What it has set its mind on, or null. */
+    public io.github.pirut.bloodfeud.feud.strategy.Plan plan;
+    /** How far its name carries: raised by victories, conquests and a big settlement, fades with time. */
+    public double fame;
+    /** The last night something critical happened to it (raided, new Boss, settlement fell), or never. */
+    public long alarmNight = Long.MIN_VALUE;
+    /** Why it did the last thing it chose to do, for the Ledger; "" if nothing yet. */
+    public String lastWhy = "";
+    /** The Brute it formed around: every pack starts from one (blueprint INV-1). Null only in saves older than 3. */
+    public UUID founder;
+
+    {
+        stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 6;
+    }
+
+    /** Its food in store. */
+    public double provisions() {
+        return stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()];
+    }
+
     public final UUID id;
     public final Family family;
     public final String dimension;

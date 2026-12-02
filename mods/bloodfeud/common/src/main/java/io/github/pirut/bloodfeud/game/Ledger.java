@@ -260,6 +260,14 @@ public final class Ledger {
             if (unmetRivals > 0) b.line(text(unmetRivals + " more you don't know", FADED));
         }
 
+        // What it has in mind (the strategic layer): its mood, plan and why, stores, and feelings
+        List<String> mind = io.github.pirut.bloodfeud.feud.strategy.Report.of(f, pk, me);
+        if (!mind.isEmpty()) {
+            b.gap();
+            b.line(text("ITS MIND", BLOOD).withStyle(ChatFormatting.BOLD));
+            for (String line : mind) b.para(text(line, INK));
+        }
+
         // The grudge between this pack and the player
         int theyKilled = 0, youKilled = 0;
         for (Brute m : f.brutes.values()) {

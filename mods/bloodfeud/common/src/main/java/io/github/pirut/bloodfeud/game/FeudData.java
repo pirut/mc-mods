@@ -11,6 +11,11 @@ import io.github.pirut.bloodfeud.feud.Relation;
 import io.github.pirut.bloodfeud.feud.Scar;
 import io.github.pirut.bloodfeud.feud.SettlementTier;
 import io.github.pirut.bloodfeud.feud.Trait;
+import io.github.pirut.bloodfeud.feud.strategy.Plan;
+import io.github.pirut.bloodfeud.feud.strategy.Profile;
+import io.github.pirut.bloodfeud.feud.strategy.Resource;
+import io.github.pirut.bloodfeud.feud.strategy.Strategist;
+import io.github.pirut.bloodfeud.feud.strategy.Tie;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -31,8 +36,12 @@ import java.util.UUID;
 /** Every Brute and pack, saved with the world (data/bloodfeud.dat in the overworld's folder). */
 public final class FeudData extends SavedData {
     private static final String NAME = "bloodfeud";
-    /** 2: settlements on the Earth are only recorded once their blocks were really written. */
-    private static final int VERSION = 2;
+    /**
+     * 2: settlements on the Earth are only recorded once their blocks were really written. 3: packs keep their strategic
+     * state (character, feelings about packs and players, stores, plan, fame, founder) under "strategy"; packs saved
+     * before have none and get it fresh the first time the strategic layer needs it.
+     */
+    private static final int VERSION = 3;
 
     public final Feud feud = new Feud(new Random());
     /** Items Brutes have taken from players, dropped when the Brute dies. */
@@ -234,7 +243,7 @@ public final class FeudData extends SavedData {
         return w;
     }
 
-    private static CompoundTag savePack(Pack p) {
+    static CompoundTag savePack(Pack p) {
         CompoundTag t = new CompoundTag();
         t.putUUID("id", p.id);
         t.putString("family", p.family.key());
@@ -290,10 +299,121 @@ public final class FeudData extends SavedData {
             chronicle.add(c);
         }
         t.put("chronicle", chronicle);
+        if (p.founder != null) t.putUUID("founder", p.founder);
+        t.put("strategy", saveStrategy(p));
         return t;
     }
 
-    private static FeudData load(CompoundTag tag, HolderLookup.Provider registries) {
+    // ---------------------------------------------------------------- the strategic layer (version 3)
+
+    private static CompoundTag saveStrategy(Pack p) {
+        CompoundTag t = new CompoundTag();
+        if (p.profile != null) {
+            CompoundTag pr = new CompoundTag();
+            pr.putDouble("aggression", p.profile.aggression);
+            pr.putDouble("caution", p.profile.caution);
+            pr.putDouble("greed", p.profile.greed);
+            pr.putDouble("honor", p.profile.honor);
+            pr.putDouble("ambition", p.profile.ambition);
+            t.put("profile", pr);
+        }
+        if (p.profileBoss != null) t.putUUID("profileBoss", p.profileBoss);
+        CompoundTag stores = new CompoundTag();
+        for (Resource r : Resource.values()) stores.putDouble(r.key(), p.stores[r.ordinal()]);
+        t.put("stores", stores);
+        t.put("ties", saveTies(p.ties));
+        t.put("playerTies", saveTies(p.playerTies));
+        if (p.plan != null) {
+            CompoundTag pl = new CompoundTag();
+            pl.putString("action", p.plan.action().name());
+            if (p.plan.target() != null) pl.putUUID("target", p.plan.target());
+            pl.putLong("since", p.plan.since());
+            pl.putLong("until", p.plan.until());
+            t.put("plan", pl);
+        }
+        t.putDouble("fame", p.fame);
+        t.putLong("alarmNight", p.alarmNight);
+        if (!p.lastWhy.isEmpty()) t.putString("lastWhy", p.lastWhy);
+        return t;
+    }
+
+    private static ListTag saveTies(Map<UUID, Tie> ties) {
+        ListTag l = new ListTag();
+        for (Map.Entry<UUID, Tie> e : ties.entrySet()) {
+            Tie tie = e.getValue();
+            CompoundTag c = new CompoundTag();
+            c.putUUID("id", e.getKey());
+            c.putDouble("grudge", tie.grudge);
+            c.putDouble("trust", tie.trust);
+            c.putDouble("fear", tie.fear);
+            c.putLong("pactUntil", tie.pactUntil);
+            c.putLong("lastNight", tie.lastNight);
+            c.putLong("betrayedNight", tie.betrayedNight);
+            l.add(c);
+        }
+        return l;
+    }
+
+    /** Every field is optional: a pack saved before version 3 (or by hand) loads with the defaults it was born with. */
+    static void loadStrategy(CompoundTag pack, Pack p) {
+        if (pack.hasUUID("founder")) p.founder = pack.getUUID("founder");
+        if (!pack.contains("strategy", Tag.TAG_COMPOUND)) return;
+        CompoundTag t = pack.getCompound("strategy");
+        if (t.contains("profile", Tag.TAG_COMPOUND)) {
+            CompoundTag pr = t.getCompound("profile");
+            Profile prof = new Profile();
+            prof.aggression = pr.getDouble("aggression");
+            prof.caution = pr.getDouble("caution");
+            prof.greed = pr.getDouble("greed");
+            prof.honor = pr.getDouble("honor");
+            prof.ambition = pr.getDouble("ambition");
+            prof.clamp();
+            p.profile = prof;
+        }
+        if (t.hasUUID("profileBoss")) p.profileBoss = t.getUUID("profileBoss");
+        if (t.contains("stores", Tag.TAG_COMPOUND)) {
+            CompoundTag st = t.getCompound("stores");
+            for (Resource r : Resource.values()) {
+                if (st.contains(r.key())) p.stores[r.ordinal()] = Math.max(0, finite(st.getDouble(r.key())));
+            }
+        }
+        loadTies(t.getList("ties", Tag.TAG_COMPOUND), p.ties);
+        loadTies(t.getList("playerTies", Tag.TAG_COMPOUND), p.playerTies);
+        if (t.contains("plan", Tag.TAG_COMPOUND)) {
+            CompoundTag pl = t.getCompound("plan");
+            try {
+                Strategist.Action a = Strategist.Action.valueOf(pl.getString("action"));
+                p.plan = new Plan(a, pl.hasUUID("target") ? pl.getUUID("target") : null, pl.getLong("since"), pl.getLong("until"));
+            } catch (IllegalArgumentException ignored) {
+                // an action this version doesn't know: the pack just makes a new plan
+            }
+        }
+        p.fame = Math.max(0, finite(t.getDouble("fame")));
+        if (t.contains("alarmNight")) p.alarmNight = t.getLong("alarmNight");
+        p.lastWhy = t.getString("lastWhy");
+    }
+
+    private static void loadTies(ListTag list, Map<UUID, Tie> into) {
+        for (Tag raw : list) {
+            CompoundTag c = (CompoundTag) raw;
+            if (!c.hasUUID("id")) continue;
+            Tie tie = new Tie();
+            tie.grudge = finite(c.getDouble("grudge"));
+            tie.trust = finite(c.getDouble("trust"));
+            tie.fear = finite(c.getDouble("fear"));
+            tie.pactUntil = c.contains("pactUntil") ? c.getLong("pactUntil") : Long.MIN_VALUE;
+            tie.lastNight = c.contains("lastNight") ? c.getLong("lastNight") : Long.MIN_VALUE;
+            tie.betrayedNight = c.contains("betrayedNight") ? c.getLong("betrayedNight") : Long.MIN_VALUE;
+            tie.clamp();
+            into.put(c.getUUID("id"), tie);
+        }
+    }
+
+    private static double finite(double v) {
+        return Double.isFinite(v) ? v : 0;
+    }
+
+    static FeudData load(CompoundTag tag, HolderLookup.Provider registries) {
         FeudData d = new FeudData();
         Feud f = d.feud;
         f.lastNight = tag.getLong("lastNight");
@@ -406,6 +526,8 @@ public final class FeudData extends SavedData {
                 for (Tag c : t.getList("chronicle", Tag.TAG_COMPOUND)) {
                     p.remember(((CompoundTag) c).getLong("t"), ((CompoundTag) c).getString("s"));
                 }
+                loadStrategy(t, p);
+                if (p.founder == null) p.founder = p.boss; // saves before version 3: the Boss it has is the best record
                 f.packs.put(p.id, p);
             } catch (RuntimeException e) {
                 BloodFeud.LOG.warn("Skipped a pack that couldn't be read: {}", e.toString());
