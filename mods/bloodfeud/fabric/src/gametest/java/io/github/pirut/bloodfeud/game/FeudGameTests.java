@@ -1026,4 +1026,66 @@ public final class FeudGameTests implements FabricGameTest {
                 + " lastDamage=" + (m.getLastDamageSource() == null ? "-" : m.getLastDamageSource().getMsgId())
                 + " baby=" + m.isBaby() + " vehicle=" + m.getVehicle() + " at " + m.blockPosition().toShortString() + "]";
     }
+
+    /**
+     * Sieges: a pack's zombie that can't get at what it is after breaks through a plank wall, block by block, and
+     * walks through; the planks drop. Behind the same wall in obsidian it breaks nothing. The cell is shut in with
+     * obsidian so there is no way round, and what it is after is a villager that can't be hurt, standing in for a
+     * player (the game-test server has none): {@link Sieges#work} is driven here as the mod's tick drives it.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 60 * 20, batch = "siege")
+    public void siegersBreakThroughWood(GameTestHelper h) {
+        siege(h, Blocks.OAK_PLANKS.defaultBlockState(), true);
+    }
+
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 40 * 20, batch = "siege")
+    public void siegersOfACampCantBreakObsidian(GameTestHelper h) {
+        siege(h, Blocks.OBSIDIAN.defaultBlockState(), false);
+    }
+
+    private static void siege(GameTestHelper h, BlockState wall, boolean getsThrough) {
+        ServerLevel level = h.getLevel();
+        Live live = Live.get(level.getServer());
+        // A 7 x 3 x 5 room (inside x 1..5 is cut in two by the wall at x 3), floor at y 1, shut in with obsidian.
+        for (int x = 0; x <= 6; x++) {
+            for (int z = 0; z <= 6; z++) {
+                for (int y = 1; y <= 5; y++) {
+                    boolean shell = x == 0 || x == 6 || z == 0 || z == 6 || y == 1 || y == 5;
+                    h.setBlock(new BlockPos(x, y, z), shell ? Blocks.OBSIDIAN.defaultBlockState()
+                            : x == 3 ? wall : Blocks.AIR.defaultBlockState());
+                }
+            }
+        }
+        Zombie zombie = h.spawn(EntityType.ZOMBIE, new BlockPos(1, 2, 3));
+        zombie.setBaby(false);
+        zombie.setPersistenceRequired();
+        var villager = h.spawn(EntityType.VILLAGER, new BlockPos(5, 2, 3));
+        villager.setNoAi(true);
+        villager.setInvulnerable(true);
+        int wallX = h.absolutePos(new BlockPos(3, 2, 3)).getX();
+        boolean east = h.absolutePos(new BlockPos(5, 2, 3)).getX() > wallX;
+        long start = level.getGameTime();
+        boolean[] cracked = {false};
+        h.onEachTick(() -> {
+            long t = level.getGameTime() - start;
+            if (!zombie.isAlive()) h.fail("the zombie died");
+            zombie.setTarget(villager);
+            if (t % Sieges.PERIOD == 0) live.sieges.work(level, zombie, villager, 1, level.getGameTime());
+            cracked[0] |= live.sieges.breaking(zombie.getUUID()) != null;
+            int left = 0;
+            for (int z = 1; z <= 5; z++) for (int y = 2; y <= 4; y++) if (h.getBlockState(new BlockPos(3, y, z)).is(wall.getBlock())) left++;
+            if (!getsThrough) {
+                if (left != 15 || cracked[0]) h.fail("a camp's zombie got at obsidian: " + left + " of 15 left");
+                if (t >= 30 * 20) h.succeed();
+                return;
+            }
+            boolean through = east ? zombie.getX() > wallX + 1 : zombie.getX() < wallX;
+            if (!through) return;
+            if (left > 13) h.fail("the zombie is past the wall with " + left + " of 15 planks standing");
+            List<ItemEntity> drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(zombie.blockPosition()).inflate(8),
+                    e -> e.getItem().is(wall.getBlock().asItem()));
+            if (drops.isEmpty()) h.fail("the broken planks did not drop");
+            h.succeed();
+        });
+    }
 }
