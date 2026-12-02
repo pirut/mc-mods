@@ -43,6 +43,8 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.portal.DimensionTransition;
 import net.minecraft.world.phys.Vec3;
@@ -675,11 +677,14 @@ class AxisFirstSpawnReviewFixesTest {
                     BlockPos bBase = new BlockPos(bxLeaf, bGround, bzLeaf);
                     AxisReadiness.ensureLoadedSync(axis, bBase, 1);
                     // Build a closed leaf canopy around (bxLeaf, bGround+1, bzLeaf) so standOn would clear leaves if invoked.
+                    // Persistent, as player-placed leaves are: with no log nearby, plain leaves decay on random ticks,
+                    // and a decayed probe read as a cleared one.
+                    BlockState leaves = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
                     for (int dx = -4; dx <= 4; dx++) {
                         for (int dz = -4; dz <= 4; dz++) {
                             axis.setBlock(new BlockPos(bxLeaf + dx, bGround, bzLeaf + dz), Blocks.STONE.defaultBlockState(), 3);
-                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround + 1, bzLeaf + dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
-                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround + 2, bzLeaf + dz), Blocks.OAK_LEAVES.defaultBlockState(), 3);
+                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround + 1, bzLeaf + dz), leaves, 3);
+                            axis.setBlock(new BlockPos(bxLeaf + dx, bGround + 2, bzLeaf + dz), leaves, 3);
                         }
                     }
                     leafProbePos[0] = new BlockPos(bxLeaf, bGround + 1, bzLeaf);

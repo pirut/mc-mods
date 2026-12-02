@@ -38,6 +38,8 @@
   (the cracks, swings and sounds only: they never take or change a block) and carry it home. Kill a miner on its way
   and it drops what it carried (cobblestone, raw iron, the odd diamond), and the pack has lost it. What nobody carries
   home reaches the pack's stores the next night anyway. `/bloodfeud mind` says what its miners dig and why.
+- New setting `showTitles` (on by default). `showTitles=false` in `config/bloodfeud.properties` stops a Brute's name
+  showing across the middle of the screen when it finds you or falls; the same words come as one chat line instead.
 - Every choice goes in the pack's story with its reason; the Ledger (book and screen) shows each pack's mind.
 - **Fix: a Brute that sank no longer splits in two.** A zombie Brute left under water turned into a drowned that kept
   its title, while the Brute itself came back as a zombie; skeletons did the same in powder snow (turning into strays),

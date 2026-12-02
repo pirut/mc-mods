@@ -18,6 +18,12 @@
   hooks into other mods sit in their own config that is not required, so another mod's update leaves one hook out
   instead of stopping the game; the Axiom rewrite takes only calls on level types. `/cubes find` is for operators and
   the singleplayer owner.
+- **More shader packs work.** Complementary Reimagined and Unbound r5.10 load (Iris 1.8's 16 render targets raised to 32,
+  from Earth Platform #337). Far terrain near by under a Distant Horizons pack, and far terrain after a pack's Voxy code
+  fails to build, use the pack's own terrain program instead of plain colors, which packs read as purple or green
+  terrain (Earth Platform #348, #308). Hidden-range culling after the depth pre-pass sizes its depth pyramid itself:
+  Mesa answered textureSize wrongly for small levels, and BSL and Complementary showed sky-colored holes in far hills.
+  The Photon adapter (Macs, software GL) handles Photon 1.4 and 1.2a.
 - **Credits page.** Chunks3's settings screen has a Credits button: the projects the engine learned from (Voxy,
   Distant Horizons, Horizon, SeedGen, Cubic Chunks, Earth Platform), everyone who reported a Chunks3 issue and everyone
   whose Chunks3 pull request was merged. The lists come from `CREDITS.md` and GitHub through `tools/update_credits.py`,
