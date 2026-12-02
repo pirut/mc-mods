@@ -72,6 +72,10 @@ if [ ${#jars[@]} -eq 0 ]; then
   append_summary
   exit 1
 fi
+if [ "$mod" = cc-agent ]; then
+  [ "${#jars[@]}" -eq 2 ] || { echo "::error::Both CC: Agent loaders are required"; exit 1; }
+  python3 .github/scripts/check-store-archive.py "$dist"/*.jar
+fi
 ( cd "$dist" && sha256sum *.jar > SHA256SUMS.txt )
 
 notes="$RUNNER_TEMP/release-notes-$mod.md"

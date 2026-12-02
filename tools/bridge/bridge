@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# Blood Feud test bridge. On Guix (or anywhere `guix` is installed) it runs inside `guix shell` with the tools from
+# manifest.scm (JDK 21, Python); elsewhere it uses the python3 on PATH. Set BRIDGE_NO_GUIX=1 to skip guix.
+here=$(cd "$(dirname "$0")" && pwd)
+if [ -z "$BRIDGE_NO_GUIX" ] && [ -z "$GUIX_ENVIRONMENT" ] && command -v guix >/dev/null 2>&1; then
+    exec guix shell -m "$here/manifest.scm" -- python3 "$here/bridge.py" "$@"
+fi
+exec python3 "$here/bridge.py" "$@"
