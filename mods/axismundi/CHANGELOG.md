@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.5
+
+- **Flashback replays open.** Opening a Flashback replay of an Axis Mundi world sat on "Loading terrain..." forever:
+  the loading screen waits for the server to say the player has landed, and a replay's server never does. In a replay
+  (Flashback's or Replay Mod's) the screen no longer waits for it. Needs Chunks3 0.1.0-beta.9 for the world to show.
+
 ## 0.1.0-beta.4
 
 - **Chunks3 is listed as a required download** on Modrinth and CurseForge, so launchers install it with Axis Mundi.

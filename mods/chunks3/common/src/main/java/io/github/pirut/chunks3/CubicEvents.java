@@ -30,6 +30,11 @@ public final class CubicEvents {
 
     public static void load(LevelAccessor levelAccessor) {
         if (!(levelAccessor instanceof ServerLevel level) || !Cubic.isCubic(level.dimension()) || CubicLevel.of(level) != null) return;
+        // A replay's levels are rebuilt by its recorded cube packets: nothing is made or sent there.
+        if (io.github.pirut.chunks3.compat.FlashbackCompat.replayServer(level.getServer())) {
+            Cubic.LOGGER.info("Cubic world: {} plays back from a replay; its cubes come from the recording", level.dimension().location());
+            return;
+        }
         var folder = DimensionType.getStorageFolder(level.dimension(), level.getServer().getWorldPath(LevelResource.ROOT));
         CubeGenerator generator = Cubic.open(level, folder);
         // Caches and far workers make room when memory runs short (see MemoryPressure); started once, by the first cubic level.
