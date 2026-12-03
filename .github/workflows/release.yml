@@ -13,9 +13,10 @@ name: Release
 #   builds and releases that mod, or retries a store upload for an existing GitHub release.
 
 on:
-  pull_request_target:
-    types: [closed]
+  # A merged PR arrives as the push of its merge commit to main: GitHub blocks pull_request_target on public
+  # repositories by default, so the run never started on "PR closed". The PR is looked up from the commit.
   push:
+    branches: [main]
     tags: ['*-v*']
   workflow_dispatch:
     inputs:
@@ -50,13 +51,40 @@ concurrency:
 
 jobs:
   release:
-    if: github.event_name != 'pull_request_target' || (github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'pull_request_target' && 'main' || github.ref }}
+          ref: ${{ github.ref }}
           fetch-depth: 0
+
+      # On a push to main: the merged PR whose merge commit this is, with its labels, title and body. A push
+      # that is no PR's merge (the release's own version bump is pushed with the workflow token and starts no
+      # run; a direct push has no PR) leaves the number empty, and nothing is released.
+      - name: Find the merged pull request
+        id: pr
+        if: github.event_name == 'push' && github.ref_type == 'branch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          pr_json="$(gh api "repos/$REPO/commits/$SHA/pulls" | jq -c --arg sha "$SHA" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | .[0] // empty')"
+          if [ -z "$pr_json" ]; then
+            echo "Commit $SHA is no merged pull request's merge commit; nothing to release."
+            exit 0
+          fi
+          number="$(jq -r '.number' <<<"$pr_json")"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+          {
+            echo "PR_NUMBER=$number"
+            echo "PR_LABELS_JSON=$(jq -c '.labels' <<<"$pr_json")"
+            delim="pr_$(openssl rand -hex 16)"
+            echo "PR_TITLE<<$delim"; jq -r '.title // ""' <<<"$pr_json"; echo "$delim"
+            echo "PR_BODY<<$delim"; jq -r '.body // ""' <<<"$pr_json"; echo "$delim"
+          } >> "$GITHUB_ENV"
+          echo "Merged pull request #$number"
 
       - name: Pick the mods to release
         id: pick
@@ -64,14 +92,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           INPUT_MOD: ${{ inputs.mod }}
           INPUT_BUMP: ${{ inputs.bump }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_LABELS_JSON: ${{ toJson(github.event.pull_request.labels) }}
         run: |
           set -euo pipefail
           mods=()
           bump_mode="none"
 
-          if [ "$GITHUB_EVENT_NAME" = "pull_request_target" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ]; then
+            if [ -z "${PR_NUMBER:-}" ]; then
+              echo "mods=" >> "$GITHUB_OUTPUT"
+              echo "bump_mode=none" >> "$GITHUB_OUTPUT"
+              echo "No merged pull request for this push; skipping release."
+              exit 0
+            fi
             release_labels=()
             while IFS= read -r lbl; do
               [ -n "$lbl" ] && release_labels+=("$lbl")
@@ -141,14 +173,11 @@ jobs:
 
       - name: Prepare versions and changelogs
         id: prepare
-        if: steps.pick.outputs.mods != '' && (github.event_name == 'pull_request_target' || (github.event_name == 'workflow_dispatch' && steps.pick.outputs.bump_mode != 'none'))
+        if: steps.pick.outputs.mods != '' && (steps.pr.outputs.number != '' || (github.event_name == 'workflow_dispatch' && steps.pick.outputs.bump_mode != 'none'))
         env:
           GH_TOKEN: ${{ github.token }}
           MODS: ${{ steps.pick.outputs.mods }}
           BUMP_MODE: ${{ steps.pick.outputs.bump_mode }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           set -euo pipefail
           mod_list=()
@@ -200,7 +229,7 @@ jobs:
 
       - name: Commit and push version bump
         id: commit
-        if: steps.pick.outputs.mods != '' && (github.event_name == 'pull_request_target' || github.event_name == 'workflow_dispatch')
+        if: steps.pick.outputs.mods != '' && (steps.pr.outputs.number != '' || github.event_name == 'workflow_dispatch')
         env:
           MODS: ${{ steps.pick.outputs.mods }}
           COMMIT_MSG: ${{ steps.prepare.outputs.commit_msg }}
@@ -276,7 +305,6 @@ jobs:
         if: always() && steps.pick.outputs.mods != ''
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           MODS: ${{ steps.pick.outputs.mods }}
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           BUILD_OUTCOME: ${{ steps.build.outcome }}
@@ -319,6 +347,6 @@ jobs:
 
           cat "$summary_file" >> "$GITHUB_STEP_SUMMARY"
 
-          if [ "$GITHUB_EVENT_NAME" = "pull_request_target" ] && [ -n "${PR_NUMBER:-}" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [ "$GITHUB_REF_TYPE" = "branch" ] && [ -n "${PR_NUMBER:-}" ]; then
             gh pr comment "$PR_NUMBER" --body-file "$summary_file"
           fi

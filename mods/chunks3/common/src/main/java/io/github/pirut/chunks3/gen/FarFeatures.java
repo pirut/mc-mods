@@ -35,8 +35,9 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifierType;
  * the count and rarity placement modifiers the expected number per chunk, so modded biomes and trees work as vanilla's
  * do. Where trees stand is laid out from the seed per chunk, the way Distant Horizons SeedGen describes faking trees
  * realistically rather than placing vanilla's own: close in (2-block voxels) every tree is a crown of leaves on its
- * trunk; further out each voxel column is canopy, in groves, with the chance its share of the ground is under crowns,
- * at the height those trees reach. No tree is guessed into cubes players have edited (see {@link FarColumn#edited}).
+ * trunk; in wider voxels up to 16 blocks the same trees are drawn voxel column by voxel column (see {@link #trees}),
+ * so a forest keeps its separate crowns and clearings as it recedes; past that each voxel column is canopy, in groves,
+ * with the chance its share of the ground is under crowns, at the height those trees reach. No tree is guessed into cubes players have edited (see {@link FarColumn#edited}).
  */
 public final class FarFeatures {
     private FarFeatures() {}
@@ -116,6 +117,9 @@ public final class FarFeatures {
             }
             return new Profiles(java.util.Collections.unmodifiableMap(made));
         }
+
+        /** Profiles already worked out, biome by biome. */
+        static Profiles of(Map<Biome, Profile> byBiome) { return new Profiles(new IdentityHashMap<>(byBiome)); }
 
         /** A biome's trees: none for a biome it was not made with. Any thread. */
         public Profile get(@Nullable Holder<Biome> biome) {
@@ -267,7 +271,8 @@ public final class FarFeatures {
     }
 
     /**
-     * Canopy for levels past {@link #CROWN_LEVELS}, voxel column by voxel column: one is under crowns with the chance
+     * Trees for levels past {@link #CROWN_LEVELS}: the seed's own trees up to {@link #TREE_LEVELS} (see {@link #trees}),
+     * and past those canopy, voxel column by voxel column: one is under crowns with the chance
      * its biome's cover gives (see {@link Profile#canopyChance}), so a forest closes over and plains stay open;
      * its top then rises to the height those trees reach. Where the column's drop allows, the ground voxel itself turns
      * to leaves and the drop lifts it by the trees' height; otherwise a voxel of leaves stands on the ground voxel,
@@ -275,6 +280,7 @@ public final class FarFeatures {
      * on are left alone. Returns how many voxel columns turned to canopy.
      */
     public static int canopy(FarColumn column, int level, int columnX, int columnZ, Profiles profiles, long seed, Ground ground, Biomes biomes, FarBuilds.Sections sections, int ceiling) {
+        if (level <= TREE_LEVELS) return trees(column, level, columnX, columnZ, profiles, seed, biomes, sections, ceiling);
         int voxel = 1 << level, baseX = columnX * Far.width(level), baseZ = columnZ * Far.width(level), made = 0;
         for (int at = 0; at < 256; at++) {
             int vx = at & 15, vz = at >> 4;
@@ -289,6 +295,66 @@ public final class FarFeatures {
             Tree tree = profile.pick(unit(hash * 0x9E3779B97F4A7C15L + 1));
             if (column.editedIn(baseX + vx * voxel, baseZ + vz * voxel, voxel)) continue;
             if (raise(column, vx, vz, voxel, (int) Math.round(tree.meanHeight()) + 1, tree.leaves, sections, ceiling)) { made++; CANOPY.incrementAndGet(); }
+        }
+        if (made > 0) for (LevelChunkSection section : column.sections) if (section != null) section.recalcBlockCounts();
+        return made;
+    }
+
+    /**
+     * The widest voxels the seed's own trees are still drawn for (16 blocks). Wider ones cannot tell one crown from the
+     * next and show canopy by the biome's cover instead.
+     */
+    public static final int TREE_LEVELS = 4;
+
+    /**
+     * The same trees {@link #plant} stands at the finest level, drawn into wider voxels, so a forest stays a forest of
+     * separate crowns as it recedes and no tree moves as the levels change. Every tree of every chunk over the column is
+     * laid out by the same rule from the seed; each voxel column then counts the share of its ground under their crowns
+     * and the height the tallest of them reaches. A voxel column mostly under crowns turns to leaves at that height, one
+     * partly under them does so with that chance (weighted up a little with the level, since from afar crowns hide the
+     * gaps behind them), and one under none stays ground: clearings, single trees on plains and uneven tree tops all
+     * come from the trees themselves. Returns how many voxel columns turned to leaves.
+     */
+    static int trees(FarColumn column, int level, int columnX, int columnZ, Profiles profiles, long seed, Biomes biomes, FarBuilds.Sections sections, int ceiling) {
+        int voxel = 1 << level, width = Far.width(level), baseX = columnX * width, baseZ = columnZ * width, made = 0;
+        int[] cover = new int[256], reach = new int[256];
+        BlockState[] leaves = new BlockState[256];
+        int minChunkX = (baseX >> 4) - 1, maxChunkX = (baseX + width - 1 >> 4) + 1;
+        int minChunkZ = (baseZ >> 4) - 1, maxChunkZ = (baseZ + width - 1 >> 4) + 1;
+        RandomSource random = RandomSource.create(0);
+        boolean any = false;
+        for (int cz = minChunkZ; cz <= maxChunkZ; cz++) for (int cx = minChunkX; cx <= maxChunkX; cx++) {
+            Profile profile = profiles.get(biomes.at((cx << 4) + 8, (cz << 4) + 8));
+            if (!profile.any()) continue;
+            // The same draws in the same order as plant(), so these are the trees the finest level shows.
+            random.setSeed(chunkSeed(seed, cx, cz));
+            double expected = Math.min(MOST_PER_CHUNK, profile.perChunk);
+            int count = (int) expected + (random.nextDouble() < expected - (int) expected ? 1 : 0);
+            for (int i = 0; i < count; i++) {
+                int x = (cx << 4) + random.nextInt(16) - baseX, z = (cz << 4) + random.nextInt(16) - baseZ;
+                Tree tree = profile.pick(random.nextDouble());
+                int height = tree.height(random) + 1, r = tree.radius, within = r * r + r;
+                if (x + r < 0 || x - r >= width || z + r < 0 || z - r >= width) continue;
+                for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++) {
+                    if (dx * dx + dz * dz > within) continue;
+                    int bx = x + dx, bz = z + dz;
+                    if (bx < 0 || bx >= width || bz < 0 || bz >= width) continue;
+                    int at = bx >> level | bz >> level << 4;
+                    cover[at]++;
+                    if (height > reach[at]) { reach[at] = height; leaves[at] = tree.leaves; }
+                    any = true;
+                }
+            }
+        }
+        if (!any) return 0;
+        double weight = 1 + 0.25 * (level - 1);
+        for (int at = 0; at < 256; at++) {
+            if (cover[at] == 0) continue;
+            int vx = at & 15, vz = at >> 4;
+            double chance = cover[at] * weight / (voxel * voxel);
+            if (chance < 1 && unit(mix(seed, baseX + vx * voxel, baseZ + vz * voxel, 64 + level)) >= chance) continue;
+            if (column.editedIn(baseX + vx * voxel, baseZ + vz * voxel, voxel)) continue;
+            if (raise(column, vx, vz, voxel, reach[at], leaves[at], sections, ceiling)) { made++; CANOPY.incrementAndGet(); }
         }
         if (made > 0) for (LevelChunkSection section : column.sections) if (section != null) section.recalcBlockCounts();
         return made;
@@ -318,13 +384,21 @@ public final class FarFeatures {
             column.drops[at] = drop(drop - height);
             return true;
         }
-        // One more voxel: its top must reach the canopy, (top + 2) * voxel - drop' = (top + 1) * voxel - drop + height.
-        double raised = voxel + drop - height;
-        if (raised < 0) raised = 0;
-        int above = top + 1, aboveIndex = (above >> 4) - column.bottom;
-        if (aboveIndex >= Far.MAX_SECTIONS || above >= (ceiling == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.floorDiv(ceiling, voxel))) return false;
-        if (aboveIndex < column.sections.size() && column.sections.get(aboveIndex) != null && !column.sections.get(aboveIndex).getBlockState(vx, above & 15, vz).isAir()) return false;
-        sections.section(column, aboveIndex).setBlockState(vx, above & 15, vz, state, false);
+        // More voxels on top, as many as the height needs: the highest one's top must reach the canopy,
+        // (top + 1 + more) * voxel - drop' = (top + 1) * voxel - drop + height.
+        double lacking = height - drop;
+        int more = Math.clamp((int) Math.ceil(lacking / voxel), 1, 16);
+        double raised = Math.max(0, more * voxel - lacking);
+        int limit = ceiling == Integer.MAX_VALUE ? Integer.MAX_VALUE : Math.floorDiv(ceiling, voxel);
+        for (int k = 1; k <= more; k++) {
+            int above = top + k, aboveIndex = (above >> 4) - column.bottom;
+            if (aboveIndex >= Far.MAX_SECTIONS || above >= limit) return false;
+            if (aboveIndex < column.sections.size() && column.sections.get(aboveIndex) != null && !column.sections.get(aboveIndex).getBlockState(vx, above & 15, vz).isAir()) return false;
+        }
+        for (int k = 1; k <= more; k++) {
+            int above = top + k;
+            sections.section(column, (above >> 4) - column.bottom).setBlockState(vx, above & 15, vz, state, false);
+        }
         column.drops[at] = drop(raised);
         return true;
     }

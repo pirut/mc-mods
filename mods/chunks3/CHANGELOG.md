@@ -2,6 +2,11 @@
 
 ## 0.1.0-beta.9
 
+- **Far forests stay forests.** For worlds whose far trees are worked out from the seed (Axis Mundi), only the
+  closest far ring drew separate trees; past it a forest was one flat sheet of leaves at a single height, which read as
+  bare green ground, and trees seemed to come and go on the way in. The same seeded trees are now drawn out to
+  16-block far voxels: separate crowns, clearings and uneven tree tops, in the same places at every distance. Trees
+  taller than one far voxel reach their full height.
 - **Flashback replays play back.** Opening a Flashback replay of a cubic world (Axis Mundi's, for one) hung: the
   replay's own server tried to generate the world's cubes, which it cannot, thousands of times a second. A replay
   server now makes and sends no cubes; the recorded cube packets rebuild the world. Flashback's snapshots (taken when
