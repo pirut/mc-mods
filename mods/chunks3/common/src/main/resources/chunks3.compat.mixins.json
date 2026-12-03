@@ -87,7 +87,8 @@
     "WakesCubicHeightMixin",
     "SableRenderOffsetMixin",
     "SodiumSectionDirtyMixin",
-    "PMWeatherVolumeShaderMixin"
+    "PMWeatherVolumeShaderMixin",
+    "FlashbackSnapshotMixin"
   ],
   "injectors": {
     "defaultRequire": 0
