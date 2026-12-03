@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-beta.8
+
+- **Far terrain looks right while it loads.** A coarse far voxel's texture spans half the voxel, so far away each
+  voxel reads as one block. Seen close, where coarse levels stand in until the finer ones arrive, that drew walls of
+  smeared giant pixels, black panels and leaf checkerboards. The texture now repeats twice as often for each doubling
+  of its size on screen, down to one block, with or without a shader pack (`chunks3.far.closeTextures`).
+- **Sun-lit far hills and haze.** Without a shader pack, far ground too small on screen to show its blocks' faces is
+  lit by the sun (or, fainter, the moon) across its slope, hazes toward the horizon's color with distance (far water hazes with it), and its
+  textures fade to their average color where a repeat shrinks under a pixel, which calms the horizon. Setting
+  "Sun-lit far hills and haze" (`chunks3.far.relief`).
+- **Curved horizon from high up, on by default.** From 1,500 blocks above the ground far terrain drops away as on a
+  planet (`chunks3.far.curvature`, now a setting; never under a shader pack). The haze from high up
+  (`chunks3.far.atmosphere`) is a setting too and stays off by default: it washed the planet view out.
+- **Sharper by default.** Far terrain sharpness defaults to Balanced instead of Fast. A saved choice is kept.
+
 ## 0.1.0-beta.7
 
 - **One biome search, not two.** A generator's own biome search (`/locate biome`) now runs before the generic spiral

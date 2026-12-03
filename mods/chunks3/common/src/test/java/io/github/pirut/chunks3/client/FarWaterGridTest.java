@@ -61,7 +61,7 @@ class FarWaterGridTest {
         assertEquals(4, vertices[0], "one face for the whole sea without the curve, as under a shader pack");
         assertEquals(16 * 4, vertices[1], "sixteen faces under the curve");
         assertFalse(EarthView.cutsWater(true), "never under a shader pack");
-        assertFalse(EarthView.cutsWater(false), "nor with far.curvature off, as in tests");
+        assertTrue(EarthView.cutsWater(false), "without one it is, with far.curvature on as by default");
     }
 
     private static FarMesher.Side sea() {
