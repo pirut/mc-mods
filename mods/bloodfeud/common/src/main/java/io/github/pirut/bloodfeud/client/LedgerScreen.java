@@ -728,6 +728,11 @@ final class LedgerScreen extends Screen {
                 g.fill(wx - 2, wz - 2, wx + 3, wz + 3, 0xC0201810);
                 g.fill(wx - 1, wz - 1, wx + 2, wz + 2, col);
             }
+            if (p.caravan.length == 2) { // its caravan: a dot in its colour with a dark ring
+                int cx2 = sx(p.caravan[0], cx), cz2 = sy(p.caravan[1], cy);
+                g.fill(cx2 - 3, cz2 - 2, cx2 + 4, cz2 + 3, 0xD0201810);
+                g.fill(cx2 - 2, cz2 - 1, cx2 + 3, cz2 + 2, 0xFF000000 | (DyeColor.byId(p.color).getTextureDiffuseColor() & 0xFFFFFF));
+            }
         }
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;

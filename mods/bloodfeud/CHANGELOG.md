@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Trade by caravan.** Packs trade at a price set by need and haggling, and every deal travels: mules with the goods
+  in their chests and an escort of the buyer's grunts walk the cheapest way over the land and back. Rob a mule's
+  chest, or kill the escort and keep the mules. The Ledger's map shows caravans on the road. See TRADE.md.
 - **Crafts, leather and wool.** Packs raise a granary, a tannery and loom, a forge and watchtowers near their
   settlement, and their grunts come out in the pack's kit: dyed leather, chainmail and iron, iron weapons. Pens give
   leather and wool. Halls can be robbed and wrecked like worksites; worksites and halls now keep clear of the ground

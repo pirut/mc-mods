@@ -38,6 +38,14 @@ public final class Report {
         out.add(lang.t("report.stores", stores(p, lang)));
         Resource digs = f.digFor(p);
         if (digs != null) out.add(lang.t("report.miners", lang.resource(digs), f.digWhy(p, digs, lang)));
+        io.github.pirut.bloodfeud.feud.Caravan cv = f.caravanOf(p);
+        if (cv != null) {
+            Pack seller = f.pack(cv.seller);
+            out.add(lang.t("report.caravan", Math.max(1, Math.round(cv.takeAmount)), lang.resource(Resource.values()[cv.take]),
+                    Math.max(1, Math.round(cv.giveAmount)), lang.resource(Resource.values()[cv.give]),
+                    seller == null ? "?" : io.github.pirut.bloodfeud.feud.Msg.Clan.of(seller), Math.round(100 * Math.min(1, cv.progress / Math.max(1, cv.length))),
+                    lang.t(cv.back ? "report.caravan.back" : "report.caravan.out")));
+        }
         if (!p.worksites.isEmpty()) {
             StringBuilder sb = new StringBuilder();
             for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {

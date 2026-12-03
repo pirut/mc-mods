@@ -22,6 +22,7 @@ import net.minecraft.world.entity.MobSpawnType;
 import net.minecraft.world.entity.monster.Drowned;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
@@ -952,6 +953,132 @@ public final class FeudGameTests implements FabricGameTest {
                     BloodFeud.LOG.info("[gametest] crafts: {} keepers at work; a grunt in {} with {}", keepers, chest, hand);
                     l.forgetGrunt(g.getUUID());
                     g.discard();
+                    cleanUp.run();
+                    h.succeed();
+                }
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * TRADE.md, AC-58: a caravan in sight is real: mules with its load in their chests, led by an escort that walks the
+     * route; taking from a chest with a player by is robbery; killing the escort breaks it and leaves the mules and
+     * their load.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 4 * MINUTES, batch = "caravans")
+    public void caravansWalkAndCanBeRobbed(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, 0);
+        Runnable cleanUp = () -> {
+            forceAround(level, c.offset(80, 0, 0), 120, false);
+            Live l = Live.get(server);
+            l.configureStrategy(strategyWas);
+            l.caravans.setSight(CampBuilder::seenByPlayer);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        forceAround(level, c.offset(80, 0, 0), 120, true);
+        Pack a = live.bridgePack(Family.ILLAGERS, c.getX(), c.getZ(), 2, 12);
+        Pack b = live.bridgePack(Family.BONES, c.getX() + 160, c.getZ(), 2, 8);
+        for (Pack p : new Pack[]{a, b}) {
+            java.util.Arrays.fill(p.stores, 0);
+            int hx = p.homeX >> 4, hz = p.homeZ >> 4;
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) p.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+        }
+        a.stores[Resource.WOOD.ordinal()] = 10;
+        b.stores[Resource.ORE.ordinal()] = 6;
+        live.caravans.setSight((sv, lv, o, r) -> true);
+        live.feud().sendCaravan(a, b, Resource.WOOD.ordinal(), Resource.ORE.ordinal());
+        io.github.pirut.bloodfeud.feud.Caravan cv = live.feud().caravanOf(a);
+        if (cv == null) {
+            cleanUp.run();
+            h.fail("no caravan set out");
+        }
+        long start = level.getGameTime();
+        int[] phase = {0};
+        double[] progressAt = {0};
+        ServerPlayer[] thief = {null};
+        h.onEachTick(() -> {
+            try {
+                long t = level.getGameTime() - start;
+                Live l = Live.get(server);
+                List<String> rep = l.caravans.report();
+                java.util.List<net.minecraft.world.entity.animal.horse.AbstractChestedHorse> mules = level.getEntitiesOfClass(
+                        net.minecraft.world.entity.animal.horse.AbstractChestedHorse.class, new net.minecraft.world.phys.AABB(c).inflate(260),
+                        e -> e.getTags().contains(Caravans.TAG));
+                if (phase[0] == 0) {
+                    if (mules.isEmpty() || !rep.stream().anyMatch(r -> r.contains("shown=true"))) {
+                        if (t > 400) h.fail("the caravan didn't come into the world: " + rep);
+                        return;
+                    }
+                    int logs = 0;
+                    for (var m : mules) for (int i = 0; i < Caravans.SLOTS; i++) {
+                        ItemStack st = m.getSlot(500 + i).get();
+                        if (st.is(Items.OAK_LOG)) logs += st.getCount();
+                    }
+                    int want = (int) Math.round(cv.load[Resource.WOOD.ordinal()] * Caravans.perUnit(Resource.WOOD.ordinal()));
+                    if (logs != want) h.fail("the chests hold " + logs + " logs for a load of " + want);
+                    progressAt[0] = cv.progress;
+                    BloodFeud.LOG.info("[gametest] caravans: shown with {} logs in {} mules: {}", logs, mules.size(), rep);
+                    phase[0] = 1;
+                } else if (phase[0] == 1) {
+                    if (cv.progress < progressAt[0] + 24) {
+                        if (t > 2400) h.fail("the caravan didn't walk: progress " + cv.progress + " " + rep);
+                        return;
+                    }
+                    // a player by a mule takes from its chest
+                    if (mules.isEmpty()) h.fail("the mules are gone: " + rep + " all mules: "
+                            + level.getEntitiesOfClass(net.minecraft.world.entity.animal.horse.AbstractChestedHorse.class,
+                            new net.minecraft.world.phys.AABB(c).inflate(400), e -> true).size());
+                    var m = mules.stream().filter(x -> {
+                        for (int i = 0; i < Caravans.SLOTS; i++) if (!x.getSlot(500 + i).get().isEmpty()) return true;
+                        return false;
+                    }).findFirst().orElse(mules.get(0));
+                    thief[0] = h.makeMockServerPlayerInLevel();
+                    thief[0].moveTo(m.getX() + 1, m.getY(), m.getZ());
+                    int took = 0;
+                    for (int i = 0; i < Caravans.SLOTS && took == 0; i++) {
+                        ItemStack st = m.getSlot(500 + i).get();
+                        if (!st.isEmpty()) {
+                            took = Math.min(4, st.getCount());
+                            st.shrink(took);
+                        }
+                    }
+                    progressAt[0] = cv.carried();
+                    BloodFeud.LOG.info("[gametest] caravans: walked to {} of {}; a player took {} items", cv.progress, cv.length, took);
+                    phase[0] = 2;
+                } else if (phase[0] == 2) {
+                    if (!(cv.carried() < progressAt[0] - 1e-9)) {
+                        if (t > 3200) h.fail("the robbery wasn't noticed: " + cv.carried() + " " + rep);
+                        return;
+                    }
+                    if (!(l.feud().playerTie(a, thief[0].getUUID()).grudge > 0)) h.fail("the buyer doesn't hold it against the thief");
+                    // the escort is cut down
+                    for (Mob e : level.getEntitiesOfClass(Mob.class, new net.minecraft.world.phys.AABB(c).inflate(260),
+                            e -> e.getTags().contains(Caravans.TAG) && !(e instanceof net.minecraft.world.entity.animal.horse.AbstractChestedHorse))) {
+                        e.hurt(level.damageSources().playerAttack(thief[0]), 1000);
+                    }
+                    phase[0] = 3;
+                } else {
+                    if (l.feud().caravanOf(a) != null) {
+                        if (t > 3600) h.fail("the caravan wasn't broken: " + rep);
+                        return;
+                    }
+                    var left = level.getEntitiesOfClass(net.minecraft.world.entity.animal.horse.AbstractChestedHorse.class,
+                            new net.minecraft.world.phys.AABB(c).inflate(260), e -> e.hasChest() && e.isTamed());
+                    int items = 0;
+                    for (var m : left) for (int i = 0; i < Caravans.SLOTS; i++) items += m.getSlot(500 + i).get().getCount();
+                    if (left.isEmpty() || items == 0) h.fail("no mule left with its load: " + left.size() + " mules, " + items + " items");
+                    BloodFeud.LOG.info("[gametest] caravans: broken; {} mules left with {} items; {}", left.size(), items, l.caravans.report().get(0));
+                    for (var m : left) m.discard();
+                    thief[0].discard();
                     cleanUp.run();
                     h.succeed();
                 }

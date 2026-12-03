@@ -67,6 +67,11 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-53 | GameTest `hallsStandAndGruntsWearTheirKit` e cenário `sites --tier outpost` | passa: 29 oficinas de pé em terreno real, iguais depois de um reinício real; guardas a trabalhar (D-50) |
 | AC-54 | GameTest `hallsStandAndGruntsWearTheirKit` | passa: um capanga de um clã equipado sai com armadura de couro e arma de ferro |
 | AC-55 | `WorksCalibrationTest` | passa: 42 clãs, 7,8 capangas, nível 1,40 contra 35, 5,8 e 1,58 sem obras; 1,8 oficinas e 2 capangas armados por clã (D-50) |
+| AC-56 | `CaravanTest` | passa: a taxa fica entre o que cada lado aceita, o mais ganancioso leva a melhor parte, nunca se paga mais do que se tem, sem acordo quando nenhum preço serve |
+| AC-57 | `CaravanTest`, `SaveCompatTest` | passa: os recursos conservam-se na ida, na entrega e na volta; roubo e caravana desfeita tiram só o que se perdeu; uma caravana de cada vez; a rota contorna o rio pelo vau |
+| AC-58 | GameTest `caravansWalkAndCanBeRobbed` e cenário `trade` | passa: mulas com a carga nos baús, escolta a andar, roubo, escolta morta deixa as mulas; caravanas reais na estrada, uma de volta a casa, iguais depois de um reinício (D-52) |
+| AC-59 | cenário `trade` | passa: p95 do mod 0,88 ms com caravanas na estrada (D-52) |
+| AC-60 | `WorksCalibrationTest` | passa: 41 clãs, 8,1 capangas (no limite de 1,4 vezes), nível 1,40, 88 trocas (D-52) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -880,6 +885,43 @@ incursões), porque toca nos cercos do dono e nas Vendetas, que esperam a respos
 (culturas ainda verdes, nenhuma serração nem pescaria de pé); as entregas (20) e os animais (27) mostram trabalho. Um
 tick dos trabalhadores chegou a 17,7 ms uma vez, fora da janela medida; fica para ver.
 
+## Comércio (TRADE.md)
+
+### D-51 Caravanas, preços pela falta, e depois rotas e estradas
+
+(a) O comércio era uma troca instantânea e invisível de 3 por 3 (D-8). Com oito recursos repartidos pela terra, obras e
+ofícios, o utilizador quer explorá-lo a sério. (b) Escolhas do utilizador: seguir a recomendação, **caravanas e preços
+primeiro**, depois **rotas, estradas e portagens**, depois **o jogador como comerciante** (que espera a resposta do
+dono às Vendetas, pirut/mc-mods#112); caravanas de **mulas carregadas com escolta** (matar a escolta deixa as mulas e a
+carga); preços em **troca direta com taxa**, sem moeda; estradas com **blocos reais** só em chão natural. O desenho e os
+critérios (AC-56 a AC-60) estão no TRADE.md. (c) O estratega continua a decidir quem troca o quê com quem; as condições
+(a taxa) acertam-se no motor, ao executar, entre o que cada lado aceitaria, mais perto do lado mais ganancioso: o
+contrato do estratega não muda e os testes de equivalência continuam a valer. A caravana é estado do motor, como a
+frente dos mineiros: anda fora de vista ao passo de quem caminha, e o jogo só a mostra (e a move) quando há quem veja.
+Fecha o A15 (intercetar caravanas). (d) Rejeitado: moeda (esmeraldas), por ser um recurso novo sem uso próprio e mais
+uma reafinação; caravanas que só existem à vista (um clã que ninguém vê teria comércio instantâneo, outro não).
+
+### D-52 Caravanas e preços, feitos e medidos (R1)
+
+(a) O D-51 fixou o desenho; esta entrada diz o que a construção mostrou. (b) e (c):
+- **Preços colados ao máximo.** Com um clã cheio de madeira e outro sem nenhuma, o intervalo entre o que cada lado
+  aceita é enorme (de 0,03 a 70 por 1), e o meio desse intervalo batia sempre no limite de 5 por 1: num servidor real,
+  todas as trocas saíram a 5 por 1, nos dois sentidos. Agora o acordo é a média geométrica dos dois extremos (inclinada
+  para o mais ganancioso): no mesmo cenário saíram 1,55, 0,84 e 0,44.
+- **Mulas sem baú e mulas sufocadas.** Pôr o baú numa mula não lhe muda o inventário (o jogo fá-lo noutro método, que
+  não é público); a mula passa a ser criada com o baú já nos dados, como o jogo a carrega. E a caravana aparecia no
+  centro do acampamento do comprador, que o construtor ia erguendo por cima: as mulas vão para um sítio seguro perto do
+  ponto da rota.
+- **Ritmo.** À vista, a escolta andava a uns 0,6 blocos por segundo (parava em cada ponto da rota); agora segue logo
+  para o seguinte e anda mais depressa, e fora de vista a caravana anda a 90 blocos por minuto.
+- **Cenário `trade`** (servidor real, 5 acampamentos a 260 a 450 blocos uns dos outros, metade com madeira e metade com
+  minério, 4 noites com 3 minutos de dia): 4 caravanas, todas vistas na estrada com mulas e escolta, uma de volta a casa
+  com a troca feita, as outras a caminho e iguais depois de parar e arrancar. **p95 do mod 0,88 ms**; o pior tick das
+  caravanas, 9,6 ms, é o de uma caravana a entrar no mundo (três capangas e duas mulas de uma vez).
+- **Laboratório:** 41 clãs, 8,1 capangas, nível 1,40, 88 trocas. Os capangas ficam no limite da margem (1,4 vezes os
+  5,8 sem obras): as caravanas atrasam as trocas, e um clã que espera pela madeira gasta menos e cria mais capangas.
+(d) Por fazer: rotas, estradas e portagens (R2); o jogador como comerciante (R3, depois da resposta do dono às Vendetas).
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -898,7 +940,7 @@ tick dos trabalhadores chegou a 17,7 ms uma vez, fora da janela medida; fica par
 | A12 | Resolvido | O custo de guerra (`raidCost`) mantém-se |
 | A13 | Resolvido | Economia abstrata substituída por recursos tipados (D-5) |
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
-| A15 | Em parte | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: não feito |
+| A15 | Resolvido | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: as trocas viajam em caravanas de mulas com escolta que se podem roubar ou desfazer (D-51, D-52) |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
 | A17 | Resolvido | O Clojure (EPL-1.0) foi trocado pelo Kawa (MIT), compatível com LGPL/GPL (D-35) |
 | A18 | Para depois | Ver ao vivo os packs e os seus líderes a fazer incursões (hoje só se sabe delas pelas notícias): o utilizador viu a de um rival sem ver os mobs. Fica para depois das Vendetas e da sala de guerra, que lhe dão a forma |

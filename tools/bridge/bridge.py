@@ -1146,6 +1146,85 @@ def scenario_sites(args):
     say("saved in " + d)
 
 
+def scenario_trade(args):
+    """TRADE.md on a real server: camps near each other, half rich in wood and half in ore, live nights with day
+    between them; their trades go out as caravans that players' watchers can see on the road (AC-58), and what it
+    costs (AC-59)."""
+    d = out_dir("trade")
+    log = []
+    sites = []
+    no_watchdog = {"max-tick-time": "-1"}
+    start(world="trade", seed=args.seed, fresh=True, strategy="on", props=no_watchdog)
+    try:
+        for rule in ("doMobSpawning false", "doDaylightCycle false", "doFireTick false"):
+            cmd("gamerule " + rule, quiet=True)
+        cmd("time set 1000", quiet=True)
+        sx, sz = spawn_point()
+        import math
+        spots = [(sx + int(math.cos(2 * math.pi * i / 10) * (260 + 90 * ring)), sz + int(math.sin(2 * math.pi * i / 10) * (260 + 90 * ring)))
+                 for ring in range(3) for i in range(10)]
+        for x, z in spots:
+            if len(sites) >= args.packs:
+                break
+            cmd(f"forceload add {x - 40} {z - 40} {x + 40} {z + 40}", quiet=True)
+            out = cmd(f"bloodfeud bridge camp illagers {x} {z} {args.tier}", quiet=True)
+            if "error=" in out or "id=" not in out:
+                cmd(f"forceload remove {x - 40} {z - 40} {x + 40} {z + 40}", quiet=True)
+                continue
+            sites.append((kv(out)["id"][:8], x, z))
+        log.append(f"camps: {len(sites)}")
+        cmd("bloodfeud bridge sight watchers", quiet=True)
+        for _, x, z in sites:
+            cmd(f"bloodfeud bridge watch {x} {z}", quiet=True)
+        # watchers along the road too: between every camp and the next, so caravans are seen walking
+        for i in range(len(sites)):
+            (_, x1, z1), (_, x2, z2) = sites[i], sites[(i + 1) % len(sites)]
+            cmd(f"bloodfeud bridge watch {(x1 + x2) // 2} {(z1 + z2) // 2}", quiet=True)
+        time.sleep(60)
+        cmd("bloodfeud bridge perf reset", quiet=True)
+
+        def each(n):
+            cmd("bloodfeud bridge caravans fund", quiet=True)
+            cmd("time set 1000", quiet=True)
+            time.sleep(args.day)
+            head = cmd("bloodfeud bridge caravans", quiet=True).splitlines()[0]
+            log.append(f"night {n}: {head}")
+            say(f"night {n}: {head}")
+        cmd("bloodfeud bridge caravans fund", quiet=True)
+        wait_nights(args.nights, on_night=each)
+        perf_lines = cmd("bloodfeud bridge perf", quiet=True).splitlines()
+        perf = {**kv(perf_lines[0]), **kv(perf_lines[2])}
+        rep = cmd("bloodfeud bridge caravans", quiet=True)
+        write(os.path.join(d, "caravans.txt"), rep)
+        head = kv(rep.splitlines()[0])
+        log.append("perf: " + " ".join(f"{k}={perf.get(k)}" for k in ("tickP50Ms", "tickP95Ms", "tickMaxMs", "modTickP50Ms", "modTickP95Ms", "longestModTickMs")))
+        before = {l.split()[1]: kv(l)["progress"] for l in rep.splitlines() if l.startswith("caravan ")}
+        check_log()
+    finally:
+        stop()
+    start(world="trade", seed=args.seed, fresh=False, strategy="on", props=no_watchdog)
+    try:
+        time.sleep(15)
+        after_rep = cmd("bloodfeud bridge caravans", quiet=True)
+        after = {l.split()[1] for l in after_rep.splitlines() if l.startswith("caravan ")}
+        kept = set(before) <= after
+        log.append(f"after a real restart: {len(after)} caravans on the road (before the stop: {len(before)}); all kept: {kept}")
+        check_log()
+    finally:
+        stop()
+    ok = int(head.get("sent", 0)) > 0 and int(head.get("spawned", 0)) > 0 and int(head.get("home", 0)) > 0
+    verdicts = [
+        f"AC-58: {'PASS' if ok and kept else 'FAIL'} (caravans sent {head.get('sent')}, home {head.get('home')}, seen on the road "
+        f"{head.get('spawned')} times; kept across a real restart: {kept})",
+        f"AC-59: {'PASS' if float(perf.get('modTickP95Ms', 99)) < 5 else 'FAIL'} (mod p95 {perf.get('modTickP95Ms')} ms, longest mod tick "
+        f"{perf.get('longestModTickMs')} ms; caravans max {head.get('maxMs')} ms)",
+    ]
+    log += verdicts
+    write(os.path.join(d, "verdict.txt"), "\n".join(log))
+    print("\n".join(log))
+    say("saved in " + d)
+
+
 def lang_keys(code):
     """Every key of a language's tables (all parts)."""
     keys = set()
@@ -1322,7 +1401,7 @@ def main(argv):
     pc = sub.add_parser("prod-check", help="C0.1 on real Fabric/NeoForge servers with the built jar")
     pc.add_argument("loader", choices=["fabric", "neoforge"])
     sc = sub.add_parser("scenario")
-    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine", "lang", "territory", "sites"])
+    sc.add_argument("name", choices=["base", "terrain", "restart", "showcase", "mine", "lang", "territory", "sites", "trade"])
     sc.add_argument("--seed", type=int, default=20261129)
     sc.add_argument("--packs", type=int, default=None)
     sc.add_argument("--nights", type=int, default=10)
@@ -1353,10 +1432,10 @@ def main(argv):
             prod_check(a.loader)
         elif a.what == "scenario":
             if a.packs is None:
-                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20, "lang": 12, "territory": 12, "sites": 10}[a.name]
+                a.packs = {"base": 12, "terrain": 60, "restart": 1, "showcase": 12, "mine": 20, "lang": 12, "territory": 12, "sites": 10, "trade": 10}[a.name]
             {"base": scenario_base, "terrain": scenario_terrain, "restart": scenario_restart,
              "showcase": scenario_showcase, "mine": scenario_mine, "lang": scenario_lang,
-             "territory": scenario_territory, "sites": scenario_sites}[a.name](a)
+             "territory": scenario_territory, "sites": scenario_sites, "trade": scenario_trade}[a.name](a)
     except BridgeError as e:
         say("FAILED: " + str(e))
         return 1

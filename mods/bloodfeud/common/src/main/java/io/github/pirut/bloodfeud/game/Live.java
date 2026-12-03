@@ -167,6 +167,8 @@ public final class Live {
     final Works works = new Works(this);
     /** Workers at the worksites, and the pens' animals (WORKSITES.md, W3). */
     final Workers workers = new Workers(this);
+    /** Caravans on the road (TRADE.md). */
+    final Caravans caravans = new Caravans(this);
     /** Mobs breaking in to their player ({@code sieges=true}). */
     final Sieges sieges = new Sieges();
     private boolean siegesWereOn;
@@ -320,6 +322,7 @@ public final class Live {
             instance.miners.clearAll(instance.server);
             instance.works.clearAll(instance.server);
             instance.workers.clearAll(instance.server);
+            instance.caravans.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
@@ -459,6 +462,7 @@ public final class Live {
     /** An entity is being added to a level. Returns false if it is a stale copy of a Brute or grunt to drop. */
     public boolean onEntityLoad(Entity e) {
         Set<String> tags = e.getTags();
+        if (tags.contains(Caravans.TAG) && !tags.contains(TAG_GRUNT) && !caravans.tracked(e.getUUID())) return false; // a mule left from before a stop
         if (tags.contains(TAG_BRUTE)) return bruteOfEntity.containsKey(e.getUUID());
         if (tags.contains(TAG_GRUNT)) {
             if (!grunts.containsKey(e.getUUID())) return false; // its outing is over (or it was before a restart)
@@ -483,6 +487,7 @@ public final class Live {
         miners.died(mob); // drops what it carried
         works.died(mob);
         workers.died(mob, source); // a worker drops its load; a pen's animal is a head of its herd lost
+        caravans.died(mob, source); // an escort or a mule: robbed, or the caravan broken
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -687,6 +692,7 @@ public final class Live {
         works.tick(server, gt);
         if (gt % 2 == 0) works.crewTick(server, gt);
         workers.tick(server, gt);
+        caravans.tick(server, gt);
         long t4 = System.nanoTime();
         worksNanos = t4 - t3;
         t3 = t4;

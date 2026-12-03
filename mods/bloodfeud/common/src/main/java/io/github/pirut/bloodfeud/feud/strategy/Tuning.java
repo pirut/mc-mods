@@ -147,6 +147,15 @@ public final class Tuning {
     /** How much stronger a pack defending at home is for each tower (at most four). */
     public double towerDefence = 0.1;
 
+    // ---------------------------------------------------------------- trade (TRADE.md)
+
+    /** How fast a caravan walks, in blocks a minute of game time (a mob with a mule in tow, at a steady walk). */
+    public double caravanSpeed = 90;
+    /** The most chunks a route search looks at before going straight across. */
+    public double routeSearch = 6000;
+    /** What a unit beyond what a pack wants is still worth to it, against the first unit it lacks (prices). */
+    public double surplusWorth = 0.1;
+
     public static Tuning defaults() {
         return new Tuning();
     }

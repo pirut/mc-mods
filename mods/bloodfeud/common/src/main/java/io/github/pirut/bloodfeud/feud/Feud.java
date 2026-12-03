@@ -458,6 +458,7 @@ public final class Feud {
     private void playNight(long now, List<PlayerSpot> players, Places places) {
         clock = now;
         lastNight = now;
+        if (!caravans.isEmpty()) caravans(now); // what walked in the day arrives before the night's dealings
         if (pending != null) { // last night's decisions never came back: decide them here before going on
             if (strategist != null) applyStrategy(pending, pending.decide(strategist), now);
             else pending = null;
@@ -665,6 +666,7 @@ public final class Feud {
         p.homeZ = z;
         p.cells.clear(); // a new home: its ground grows again from there
         p.worksites.clear(); // and what it built on the old ground is left to the world
+        caravans.values().removeIf(c -> c.buyer.equals(p.id)); // its caravan doesn't know the way to the new home
         settleTries.remove(p.id);
         for (Brute b : members(p)) {
             b.x = p.campX();
@@ -2296,6 +2298,10 @@ public final class Feud {
     /** A lot of what {@code a} gives for a lot of what it takes; called off if either can't spare it any more. */
     private void trade(Pack a, Pack b, Strategist.Decision d, long night) {
         int give = d.give(), take = d.take();
+        if (working() && give >= 0 && take >= 0 && give != take) { // TRADE.md: at a price, by caravan
+            sendCaravan(a, b, give, take);
+            return;
+        }
         double lot = tuning.tradeLot;
         if (give < 0 || take < 0 || give == take || a.stores[give] < lot || b.stores[take] < lot) return;
         credit(b, give, debit(a, give, lot));
@@ -2308,6 +2314,178 @@ public final class Feud {
         b.remember(clock, Msg.of("news.traded", nc(b), res(take), res(give), nc(a)));
         Msg told = Msg.of("news.traded", nc(a), res(give), res(take), nc(b));
         news.add(new News(News.Kind.TRADE, told.english(), a.dimension, a.campX(), a.campZ(), List.of(), told));
+    }
+
+    // ---------------------------------------------------------------- caravans and prices (TRADE.md)
+
+    /** Trades on their way, by id. Saved. */
+    public final Map<Long, Caravan> caravans = new LinkedHashMap<>();
+    public long nextCaravan = 1;
+    /** Caravans sent and come home since the world loaded (for the bridge). Not saved. */
+    public int caravansSent, caravansHome;
+
+    /** What one more unit of {@code r} is worth to a pack with these stores (diminishing, a little past what it wants). */
+    double unitWorth(double[] stores, int r) {
+        double want = Math.max(1e-6, tuning.want(r)), have = Math.max(0, stores[r]);
+        if (have >= want) return tuning.surplusWorth * 0.5 / want;
+        return 0.5 / Math.sqrt(Math.max(0.25, have) * want);
+    }
+
+    /**
+     * The terms of a deal, {units of give paid, units of take bought}, or null when no price suits both: the rate (units
+     * of give a unit of take costs) lies between the most the buyer would pay and the least the seller would take
+     * (their geometric mean, leaning to the greedier side's end); the buyer takes a lot, as far as its stores and the seller's go.
+     */
+    public double[] terms(Pack buyer, Pack seller, int give, int take) {
+        double most = unitWorth(buyer.stores, take) / unitWorth(buyer.stores, give);
+        double least = unitWorth(seller.stores, take) / unitWorth(seller.stores, give);
+        if (most < least) return null;
+        double share = Math.max(0.1, Math.min(0.9, 0.5 + 0.5 * (profile(seller).greed - profile(buyer).greed)));
+        // between the two, by ratio: when one side needs it badly and the other hardly at all, the midpoint of the gap
+        // would sit at the buyer's end every time; the geometric one meets them halfway (D-52)
+        double rate = Math.max(0.2, Math.min(5, Math.pow(least, 1 - share) * Math.pow(most, share)));
+        double takeAmount = Math.min(tuning.tradeLot, seller.stores[take]);
+        double giveAmount = takeAmount * rate;
+        if (giveAmount > buyer.stores[give]) {
+            giveAmount = buyer.stores[give];
+            takeAmount = giveAmount / rate;
+        }
+        if (takeAmount < 0.5) return null;
+        return new double[]{giveAmount, takeAmount};
+    }
+
+    /** The caravan a pack has out, or null. */
+    public Caravan caravanOf(Pack p) {
+        for (Caravan c : caravans.values()) if (c.buyer.equals(p.id)) return c;
+        return null;
+    }
+
+    /** A pack buys {@code take} with {@code give}: at the price they settle, its caravan sets out. */
+    public void sendCaravan(Pack a, Pack b, int give, int take) {
+        if (caravanOf(a) != null || !a.dimension.equals(b.dimension)) return;
+        double[] terms = terms(a, b, give, take);
+        if (terms == null) return;
+        long from = io.github.pirut.bloodfeud.feud.territory.Territory.key(homeCell(a.campX()), homeCell(a.campZ()));
+        long to = io.github.pirut.bloodfeud.feud.territory.Territory.key(homeCell(b.campX()), homeCell(b.campZ()));
+        long[] route = territory.route(ground, a.dimension, from, to, (int) tuning.routeSearch);
+        Caravan c = new Caravan(nextCaravan++, a.id, b.id, a.dimension, give, terms[0], take, terms[1], route,
+                io.github.pirut.bloodfeud.feud.territory.Territory.routeLength(route), clock);
+        c.load[give] = debit(a, give, terms[0]);
+        a.outflow[give] -= c.load[give]; // not gone: on the road
+        caravans.put(c.id, c);
+        caravansSent++;
+        dirty();
+        a.remember(clock, Msg.of("news.caravan.out", nc(a), num(terms[1]), res(take), num(terms[0]), res(give), nc(b)));
+    }
+
+    /** Units for a message: whole, at least one. */
+    private static Long num(double v) {
+        return Math.max(1, Math.round(v));
+    }
+
+    /** Everything of {@code r} a pack has, its caravan's load included (TRADE.md). */
+    public double heldAll(Pack p, Resource r) {
+        double v = held(p, r);
+        for (Caravan c : caravans.values()) if (c.buyer.equals(p.id)) v += c.load[r.ordinal()];
+        return v;
+    }
+
+    /** Caravans walk on out of sight, at a walking pace in game time, and arrive. The game moves those in sight itself. */
+    public void caravans(long now) {
+        clock = Math.max(clock, now);
+        for (java.util.Iterator<Caravan> it = caravans.values().iterator(); it.hasNext(); ) {
+            Caravan c = it.next();
+            Pack a = pack(c.buyer);
+            if (a == null) { // the buyer is gone: so is what it sent
+                it.remove();
+                dirty();
+                continue;
+            }
+            if (c.shown) c.movedAt = Math.max(c.movedAt, now); // the game walks it
+            else if (now > c.movedAt) {
+                c.progress += tuning.caravanSpeed * (now - c.movedAt) / 1200.0;
+                c.movedAt = now;
+            }
+            if (c.progress >= c.length && arrive(c, a)) it.remove();
+        }
+    }
+
+    /** The game moved a caravan it shows: how far along this leg it got. */
+    public void caravanAt(Caravan c, double progress, long now) {
+        c.progress = Math.max(c.progress, Math.min(c.length, progress));
+        c.movedAt = Math.max(c.movedAt, now);
+    }
+
+    /** A caravan at the end of a leg. True when it is home and done. */
+    private boolean arrive(Caravan c, Pack a) {
+        dirty();
+        if (!c.back) {
+            Pack b = pack(c.seller);
+            if (b != null) {
+                double paid = c.load[c.give];
+                c.load[c.give] = 0;
+                credit(b, c.give, paid);
+                double rate = c.giveAmount / Math.max(1e-9, c.takeAmount);
+                double goods = Math.min(paid / Math.max(1e-9, rate), b.stores[c.take]); // the price kept, as far as it has them
+                c.load[c.take] += debit(b, c.take, goods);
+                b.outflow[c.take] -= c.load[c.take];
+                tie(b, a.id).apply(Tie.Event.TRADED);
+                b.remember(clock, Msg.of("news.traded", nc(b), res(c.take), res(c.give), nc(a)));
+            }
+            c.back = true;
+            c.progress = 0;
+            return false;
+        }
+        for (int r = 0; r < Resource.COUNT; r++) {
+            double v = c.load[r];
+            c.load[r] = 0;
+            a.inflow[r] -= v; // it was a's all along: back in store, not new
+            credit(a, r, v);
+            a.inflow[r] += v;
+        }
+        caravansHome++;
+        Pack b = pack(c.seller);
+        if (b != null) {
+            Tie t = tie(a, b.id);
+            t.apply(Tie.Event.TRADED);
+            Msg told = Msg.of("news.traded", nc(a), res(c.give), res(c.take), nc(b));
+            a.remember(clock, told);
+            news.add(new News(News.Kind.TRADE, told.english(), a.dimension, a.campX(), a.campZ(), List.of(), told));
+        }
+        return true;
+    }
+
+    /** A player took {@code share} (0 to 1) of what a caravan carries. Returns what was lost, by resource. */
+    public double[] caravanRobbed(Caravan c, UUID player, String playerName, double share, long now) {
+        clock = now;
+        double[] lost = new double[Resource.COUNT];
+        Pack a = pack(c.buyer);
+        share = Math.max(0, Math.min(1, share));
+        for (int r = 0; r < Resource.COUNT; r++) {
+            lost[r] = c.load[r] * share;
+            c.load[r] -= lost[r];
+            if (a != null) a.outflow[r] += lost[r];
+        }
+        if (a != null && player != null) {
+            felt(a, player, Tie.Event.ROBBED);
+            a.met.add(player);
+            tellAt(a, News.Kind.RAID, Msg.of("news.caravan.robbed", playerName == null ? "?" : playerName, nc(a)));
+        }
+        dirty();
+        return lost;
+    }
+
+    /** A caravan's escort is dead: all it carried is lost to the buyer, and the trade with it. */
+    public double[] caravanBroken(Caravan c, UUID player, String playerName, long now) {
+        double[] lost = caravanRobbed(c, null, null, 1, now);
+        caravans.remove(c.id);
+        Pack a = pack(c.buyer);
+        if (a != null && player != null) {
+            felt(a, player, Tie.Event.WRECKED_WORKS);
+            a.met.add(player);
+            tellAt(a, News.Kind.RAID, Msg.of("news.caravan.broken", playerName == null ? "?" : playerName, nc(a)));
+        }
+        return lost;
     }
 
     private void strategicRaid(Pack a, Pack b, long now, long night) {
