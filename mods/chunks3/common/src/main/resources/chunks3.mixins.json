@@ -45,6 +45,7 @@
     "CubicForcedChunksMixin",
     "CubicTicketWeatherMixin",
     "DistanceManagerAccess",
+    "CubicPlayerTicketMixin",
     "TicketAccess",
     "CubicPistonMixin",
     "CubicFallingBlockMixin",

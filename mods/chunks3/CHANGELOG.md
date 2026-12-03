@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.9
+
+- **Chunks load again when you come straight back.** Respawning far away and returning at once (a teleport back to
+  where you died, say) could leave the chunks round you unloaded for minutes while the cubes were there: blocks
+  answered "That position is not loaded" and nothing ticked. Vanilla's player chunk tickets judged the return against
+  a copy of the chunk's state that the busy worker pool had not brought up to date yet, so no ticket was asked for and
+  the old one was then removed. It is now judged against what the server thread last did.
+
 ## 0.1.0-beta.8
 
 - **Far terrain looks right while it loads.** A coarse far voxel's texture spans half the voxel, so far away each
