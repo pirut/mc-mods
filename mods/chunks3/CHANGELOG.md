@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.9
+
+- **Flashback replays play back.** Opening a Flashback replay of a cubic world (Axis Mundi's, for one) hung: the
+  replay's own server tried to generate the world's cubes, which it cannot, thousands of times a second. A replay
+  server now makes and sends no cubes; the recorded cube packets rebuild the world. Flashback's snapshots (taken when
+  a recording starts and every few minutes, and played when you jump through a replay) now hold every cube, sky top
+  and far terrain column the client has, so a replay shows the whole world from any point. Replays recorded before
+  this version have no cubes in their snapshots: they play from the start, and jumps of under five minutes keep
+  what came before. With Flashback installed, far columns keep the packet they came in for those snapshots
+  (`-Dchunks3.far.replaySnapshots=false` turns that off).
+
 ## 0.1.0-beta.8
 
 - **Far terrain looks right while it loads.** A coarse far voxel's texture spans half the voxel, so far away each
