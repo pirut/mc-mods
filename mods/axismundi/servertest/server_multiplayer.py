@@ -121,6 +121,8 @@ class Session:
         self.bots = {}
         self.rcon = None
         self.marks = 0
+        # Where each player was last teleported, for settled() to repeat a teleport the server lost (see there).
+        self.sent = {}
 
     def start(self):
         seconds = self.server.wait_started()
@@ -149,14 +151,45 @@ class Session:
         self.report.check(f"{self.label}: {name} was never kicked", not bot.kicks(), str(bot.kicks())[:200])
 
     def tp(self, name, x, y, z):
+        self.sent[name] = (x, y, z)
         return self.cmd(f"{IN_AXIS} tp {name} {x} {y} {z}")
 
+    def server_pos(self, name):
+        """Where the server has the player, or None."""
+        answer = self.cmd(f"data get entity {name} Pos")
+        try:
+            x, y, z = (float(v.strip().rstrip("d")) for v in answer[answer.index("[") + 1:answer.index("]")].split(","))
+        except ValueError:
+            return None
+        return {"x": x, "y": y, "z": z}
+
     def settled(self, name, what, test, seconds=120):
-        """Waits until the player's position passes test and the cube at its feet has reached its client."""
+        """Waits until the player's position passes test on its client and on the server, and the cube at its feet has
+        reached its client.
+
+        The headless client sends its position every tick, so one sent just before a teleport reaches the server
+        after it. Vanilla turns such a move away ("moved too quickly") but on a server many seconds behind it can
+        take one, and the player is then back where it was while its client stands where it was sent. A teleport the
+        server lost that way is sent again (a player's own client would do the same: it ends up where the server
+        has it)."""
         bot = self.bots[name]
+        disagree = []
 
         def ok(s):
-            return s["pos"] is not None and test(s) and bot.has_feet_cube(s)
+            if s["pos"] is None or not test(s) or not bot.has_feet_cube(s):
+                return False
+            pos = self.server_pos(name)
+            if pos is not None and test(dict(s, pos=pos)):
+                return True
+            disagree.append(time.monotonic())
+            target = self.sent.get(name)
+            if (target and disagree[-1] - disagree[0] > 10
+                    and test(dict(s, pos={"x": target[0], "y": target[1], "z": target[2]}))):
+                print(f"{self.label}: {name} is at {pos} on the server, not where its client is: teleporting again",
+                      flush=True)
+                self.tp(name, *target)
+                disagree.clear()
+            return False
         try:
             s = bot.wait(ok, seconds, what)
             self.report.check(f"{self.label}: {name} {what}", True, where(s))
@@ -209,7 +242,18 @@ def near(x, y, z, dist):
     return lambda s: (s["pos"]["x"] - x) ** 2 + (s["pos"]["y"] - y) ** 2 + (s["pos"]["z"] - z) ** 2 <= dist * dist
 
 
+def build(s, command, what):
+    """Runs a fill or setblock until the server takes it, and reports it. A block set is lost when its spot is not
+    loaded: vanilla's /fill and /setblock then answer 'That position is not loaded' (on a busy server the column's
+    chunk can trail the player's cubes by many seconds), and a later step would test the world as generated."""
+    answer = until(lambda: s.cmd(f"{IN_AXIS} {command}"),
+                   lambda a: any(done in a.lower() for done in ("filled", "changed the block", "could not set")), 90)
+    s.report.check(f"{s.label}: {what}", any(done in answer.lower() for done in ("filled", "changed the block", "could not set")),
+                   answer.strip()[:120])
+
+
 def die(s, name, deaths, what, where_test):
+    s.sent.pop(name, None)
     s.cmd(f"kill {name}")
     try:
         s.bots[name].wait(lambda st: st["deaths"] >= deaths, 30, "death")
@@ -249,10 +293,10 @@ def first_boot(s):
         s.tp(name, px + 1.5, py + 1, pz + 2.5)
     s.settled("AxisA", "stands by the portal site", near(px + 1.5, py + 1, pz + 2.5, 2), 60)
     s.settled("AxisB", "stands by the portal site", near(px + 1.5, py + 1, pz + 2.5, 2), 60)
-    s.cmd(f"{IN_AXIS} fill {px - 3} {py - 1} {pz - 3} {px + 4} {py + 5} {pz + 3} minecraft:air")
-    s.cmd(f"{IN_AXIS} fill {px - 3} {py - 1} {pz - 3} {px + 4} {py - 1} {pz + 3} minecraft:stone")
-    s.cmd(f"{IN_AXIS} fill {px - 1} {py} {pz} {px + 2} {py + 4} {pz} minecraft:obsidian")
-    s.cmd(f"{IN_AXIS} fill {px} {py + 1} {pz} {px + 1} {py + 3} {pz} minecraft:air")
+    build(s, f"fill {px - 3} {py - 1} {pz - 3} {px + 4} {py + 5} {pz + 3} minecraft:air", "the portal site is cleared")
+    build(s, f"fill {px - 3} {py - 1} {pz - 3} {px + 4} {py - 1} {pz + 3} minecraft:stone", "the portal site gets a floor")
+    build(s, f"fill {px - 1} {py} {pz} {px + 2} {py + 4} {pz} minecraft:obsidian", "the portal frame is built")
+    build(s, f"fill {px} {py + 1} {pz} {px + 1} {py + 3} {pz} minecraft:air", "the portal frame is hollowed")
     s.cmd(f"{IN_AXIS} setblock {px} {py + 1} {pz} minecraft:fire")
     lit = until(lambda: s.cmd(f"execute in axismundi:world if block {px} {py + 1} {pz} minecraft:nether_portal"),
                 lambda a: "passed" in a.lower(), 20)
@@ -276,8 +320,8 @@ def first_boot(s):
 
     # An End portal in the Overworld band leads to the End platform at (100, 689, 0).
     ex, ey, ez = px + 10, py, pz
-    s.cmd(f"{IN_AXIS} fill {ex - 1} {ey - 1} {ez - 1} {ex + 1} {ey - 1} {ez + 1} minecraft:stone")
-    s.cmd(f"{IN_AXIS} setblock {ex} {ey} {ez} minecraft:end_portal")
+    build(s, f"fill {ex - 1} {ey - 1} {ez - 1} {ex + 1} {ey - 1} {ez + 1} minecraft:stone", "the End portal gets a floor")
+    build(s, f"setblock {ex} {ey} {ez} minecraft:end_portal", "the End portal is placed")
     # Off the frame A came back through, and past the portal cooldown (vanilla renews it while one stands in a portal).
     s.tp("AxisA", ex + 0.5, ey, ez + 3.5)
     time.sleep(16)
@@ -293,6 +337,7 @@ def first_boot(s):
 
     # B dies in the Nether and respawns at the world spawn in the Overworld band (no bed set).
     b = s.bots["AxisB"]
+    s.sent.pop("AxisB", None)
     s.cmd("kill AxisB")
     try:
         b.wait(lambda st: st["deaths"] >= 1, 30, "death")
@@ -302,24 +347,24 @@ def first_boot(s):
 
     # B sets a bed at the portal site in the Overworld band, dies in the Nether, and wakes at the bed.
     bx, by, bz = px - 2, py, pz + 2
-    placed = until(lambda: s.cmd(f"{IN_AXIS} setblock {bx} {by} {bz} minecraft:red_bed[facing=south,part=foot]"),
-                   lambda a: "changed the block" in a.lower(), 30)
-    report.check(f"{s.label}: the bed is placed", "changed the block" in placed.lower(), placed.strip()[:120])
-    s.cmd(f"{IN_AXIS} setblock {bx} {by} {bz + 1} minecraft:red_bed[facing=south,part=head]")
+    build(s, f"setblock {bx} {by} {bz} minecraft:red_bed[facing=south,part=foot]", "the bed is placed")
+    build(s, f"setblock {bx} {by} {bz + 1} minecraft:red_bed[facing=south,part=head]", "the bed's head is placed")
     s.cmd(f"{IN_AXIS} spawnpoint AxisB {bx} {by} {bz}")
     s.tp("AxisB", -300.5, -330, 200.5)
     if s.settled("AxisB", "gets its Nether cubes again", in_band("nether")):
         die(s, "AxisB", 2, "respawns at its bed in the Overworld band after dying in the Nether", near(bx + 0.5, by + 0.6, bz + 1, 3))
 
     # B charges a respawn anchor in the Nether band, dies in the End, and wakes at the anchor.
-    ax, ay, az = -298, -330, 200
+    # Far from where B just died: going back near there right after a respawn can leave the chunks unloaded for
+    # minutes (a separate bug, tracked on its own), and then nothing can be built there.
+    ax, ay, az = -298, -330, 700
     s.tp("AxisB", ax + 0.5, ay, az - 2.5)
     if s.settled("AxisB", "is back in the Nether", in_band("nether")):
-        s.cmd(f"{IN_AXIS} fill {ax - 4} {ay} {az - 4} {ax + 4} {ay + 3} {az + 4} minecraft:air")
-        s.cmd(f"{IN_AXIS} fill {ax - 4} {ay - 1} {az - 4} {ax + 4} {ay - 1} {az + 4} minecraft:netherrack")
-        placed = until(lambda: s.cmd(f"{IN_AXIS} setblock {ax} {ay} {az} minecraft:respawn_anchor[charges=4]"),
-                       lambda a: "changed the block" in a.lower(), 30)
-        report.check(f"{s.label}: the anchor is placed", "changed the block" in placed.lower(), placed.strip()[:120])
+        # Room to stand by the anchor: the Nether here can be basalt deltas, and an anchor with nowhere to stand up is
+        # no respawn point (as in vanilla).
+        build(s, f"fill {ax - 4} {ay} {az - 4} {ax + 4} {ay + 3} {az + 4} minecraft:air", "the anchor site is cleared")
+        build(s, f"fill {ax - 4} {ay - 1} {az - 4} {ax + 4} {ay - 1} {az + 4} minecraft:netherrack", "the anchor site gets a floor")
+        build(s, f"setblock {ax} {ay} {az} minecraft:respawn_anchor[charges=4]", "the anchor is placed")
         s.cmd(f"{IN_AXIS} spawnpoint AxisB {ax} {ay} {az}")
         s.tp("AxisB", 0.5, 720, 0.5)
         if s.settled("AxisB", "is in the End", in_band("end")):
