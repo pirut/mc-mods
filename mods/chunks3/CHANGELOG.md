@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0-beta.9
+
+- **Far forests stay forests.** For worlds whose far trees are worked out from the seed (Axis Mundi), only the
+  closest far ring drew separate trees; past it a forest was one flat sheet of leaves at a single height, which read as
+  bare green ground, and trees seemed to come and go on the way in. The same seeded trees are now drawn out to
+  16-block far voxels: separate crowns, clearings and uneven tree tops, in the same places at every distance. Trees
+  taller than one far voxel reach their full height.
+
 ## 0.1.0-beta.8
 
 - **Far terrain looks right while it loads.** A coarse far voxel's texture spans half the voxel, so far away each

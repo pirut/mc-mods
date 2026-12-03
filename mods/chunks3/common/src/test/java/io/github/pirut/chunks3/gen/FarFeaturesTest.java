@@ -149,6 +149,39 @@ class FarFeaturesTest {
         assertEquals(13 * Far.DROP_UNIT, Short.toUnsignedInt(open.drops[0]));
     }
 
+    @Test void aTallTreeGetsAsManyVoxelsAsItNeeds() {
+        // Level 2: 4-block voxels. Ground voxels 0..1 (top edge 8), trees of 9: canopy top 17, three more voxels lowered 3.
+        FarColumn column = grass(2, 0);
+        assertTrue(FarFeatures.raise(column, 0, 0, 4, 9, LEAVES, SECTIONS, Integer.MAX_VALUE));
+        for (int y = 2; y <= 4; y++) assertEquals(LEAVES, column.sections.get(0).getBlockState(0, y, 0), "leaves at voxel " + y);
+        assertEquals(Blocks.AIR.defaultBlockState(), column.sections.get(0).getBlockState(0, 5, 0));
+        assertEquals(3 * Far.DROP_UNIT, Short.toUnsignedInt(column.drops[0]));
+    }
+
+    @Test void widerVoxelsShowTheSeedsOwnTreesWithGapsAndUnevenTops() {
+        emptySection();
+        FarFeatures.Tree oak = new FarFeatures.Tree(LEAVES, LOG, 4, 7, 2, 3, 1);
+        // Four oaks a chunk: about a quarter of the ground under crowns.
+        FarFeatures.Profiles woods = FarFeatures.Profiles.of(java.util.Map.of(plains.value(), new FarFeatures.Profile(List.of(oak), 4)));
+        for (int level = 2; level <= FarFeatures.TREE_LEVELS; level++) {
+            FarColumn column = grass(2, 0);
+            int made = FarFeatures.canopy(column, level, 0, 0, woods, 11L, (x, z) -> 7, (x, z) -> plains, SECTIONS, Integer.MAX_VALUE);
+            assertTrue(made > 8 && made < 230, "trees with ground between them at level " + level + ": " + made);
+            java.util.Set<Short> tops = new java.util.HashSet<>();
+            int leaves = 0;
+            for (int at = 0; at < 256; at++) if (column.drops[at] != 0 || column.sections.get(0).getBlockState(at & 15, 2, at >> 4) == LEAVES) { leaves++; tops.add(column.drops[at]); }
+            assertTrue(leaves > 8, "leaves stand at level " + level);
+            assertTrue(tops.size() > 1, "tree tops differ at level " + level);
+            // The same trees every time.
+            FarColumn again = grass(2, 0);
+            assertEquals(made, FarFeatures.canopy(again, level, 0, 0, woods, 11L, (x, z) -> 7, (x, z) -> plains, SECTIONS, Integer.MAX_VALUE));
+            assertTrue(java.util.Arrays.equals(column.drops, again.drops));
+        }
+        // No trees in the biome: bare ground.
+        FarColumn bare = grass(2, 0);
+        assertEquals(0, FarFeatures.canopy(bare, 2, 0, 0, FarFeatures.Profiles.NONE, 11L, (x, z) -> 7, (x, z) -> plains, SECTIONS, Integer.MAX_VALUE));
+    }
+
     @Test void canopyGathersInGroves() {
         // Neighbouring 8-block voxels mostly agree, and over a wide area about half falls under a 0.5 chance.
         int agree = 0, under = 0, n = 0;
