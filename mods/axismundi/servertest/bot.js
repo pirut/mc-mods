@@ -49,6 +49,10 @@ bot._client.on('custom_payload', p => {
   }
 })
 
+// A respawn starts a fresh stream of cubes (the Chunks3 client drops every cube it has, see CubicClient.respawn), and
+// the server sends no unloads for the old ones: drop them too, or a check could pass on cubes from before the death.
+bot._client.on('respawn', () => cubes.clear())
+
 // Physics is off, so mineflayer sends nothing on its own: send the position every tick (onGround, as a client
 // standing still would), which also lets the server run its per-move checks such as portals.
 setInterval(() => {

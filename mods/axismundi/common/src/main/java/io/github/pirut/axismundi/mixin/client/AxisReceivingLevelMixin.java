@@ -20,7 +20,7 @@ abstract class AxisReceivingLevelMixin {
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void axismundi$waitForLanding(CallbackInfo ci) {
         Minecraft client = Minecraft.getInstance();
-        if (!AxisWorlds.isAxisWorld(client.level) || AxisFirstDisplay.ready(client.getConnection())) return;
+        if (!AxisWorlds.isAxisWorld(client.level) || AxisFirstDisplay.ready(client.getConnection()) || AxisFirstDisplay.replay(client)) return;
         if (ArrivalWait.overdue(createdAt, System.currentTimeMillis()) && client.getConnection() != null) {
             client.getConnection().getConnection().disconnect(Component.translatable("axismundi.spawn.timeout"));
         }
