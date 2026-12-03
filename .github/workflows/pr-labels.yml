@@ -1,7 +1,10 @@
 name: PR Labels & Release Preview
 
+# On pull_request, not pull_request_target: GitHub blocks pull_request_target on public repositories by default,
+# and the runs never started. A fork's PR gets a read-only token here, so this job only runs for branches of
+# this repository; a fork's PR is labelled by hand.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
@@ -15,6 +18,7 @@ concurrency:
 
 jobs:
   pr-labels:
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
