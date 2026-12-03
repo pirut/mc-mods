@@ -5,12 +5,12 @@ import io.github.pirut.chunks3.far.FarCurve;
 /**
  * The Earth's curve, for the eye only: high above the ground, far terrain and its water are drawn
  * dropping away from the camera as they would on a globe of the Earth's mean radius. The world
- * itself stays flat, and so do its collisions and saves. Off unless
- * {@code -Dchunks3.far.curvature=true}, and never under a shader pack, whose own water and
+ * itself stays flat, and so do its collisions and saves. On unless
+ * {@code -Dchunks3.far.curvature=false}, and never under a shader pack, whose own water and
  * positions would no longer meet far terrain's.
  */
 final class EarthView {
-    static final boolean ENABLED = Boolean.getBoolean("chunks3.far.curvature");
+    static final boolean ENABLED = !"false".equals(System.getProperty("chunks3.far.curvature"));
     /** The Earth's mean radius, in meters (see {@link FarCurve}, where the curve's math lives for both sides). */
     static final double RADIUS = FarCurve.RADIUS;
     /** How far around the camera, in blocks, the ground stays flat; the drop starts from nothing at its edge. */

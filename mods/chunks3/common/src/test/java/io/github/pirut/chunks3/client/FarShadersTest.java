@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3.client;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -42,7 +43,11 @@ class FarShadersTest {
         String source = FarShaders.packVertex("#version 330 core\n", "vec2 earth_taaOffset() { return vec2(0.0); }\n");
         assertTrue(source.startsWith("#version 330 core\n#define EARTH_JITTER\n"), source);
         assertTrue(source.indexOf("earth_taaOffset() {") < source.indexOf("void main()"));
-        assertEquals("#version 330 core\n" + FarShaders.VERTEX, FarShaders.packVertex("#version 330 core\n", null));
+        String plain = FarShaders.packVertex("#version 330 core\n", null);
+        assertTrue(plain.startsWith("#version 330 core\n") && !plain.contains("#define EARTH_JITTER"), plain);
+        // A pack's far terrain never curves, though without a pack it does by default.
+        assertFalse(plain.contains("#define EARTH_CURVATURE"), plain);
+        assertTrue(FarShaders.VERTEX.contains("#define EARTH_CURVATURE"));
     }
 
     /** Photon v1.3b's voxy_opaque.glsl normal, which comes from Voxy's own example. */

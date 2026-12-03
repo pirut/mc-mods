@@ -118,7 +118,7 @@ public final class Chunks3Config {
 
     /** The far terrain's reach (see {@link Far#detail()}): 4 is about 37 km, 11 (the default) about 94 km, 48 about 397 km. */
     public static final IntValue FAR_DETAIL = new IntValue("farDetail", Far.DEFAULT_DETAIL, 4, Far.MAX_DETAIL);
-    public static final EnumValue<Sharpness> FAR_SHARPNESS = new EnumValue<>("farSharpness", Sharpness.FAST, Sharpness.class);
+    public static final EnumValue<Sharpness> FAR_SHARPNESS = new EnumValue<>("farSharpness", Sharpness.BALANCED, Sharpness.class);
     public static final EnumValue<FarSmooth> FAR_SMOOTH = new EnumValue<>("farSmooth", FarSmooth.CUBIC_WORLDS, FarSmooth.class);
     /** A frame rate to hold, or 0 for off: sharpness steps down while the game runs slower (see {@code FarGovernor}). */
     public static final IntValue FAR_TARGET_FPS = new IntValue("farTargetFps", 0, 0, 240);
@@ -317,7 +317,7 @@ public final class Chunks3Config {
                 + " (the default) about " + distanceKm(Far.DEFAULT_DETAIL) + " km, " + Far.NORMAL_DETAIL + " about " + distanceKm(Far.NORMAL_DETAIL)
                 + " km, past that the extreme range. Applies at once.");
         lines.add(FAR_DETAIL.key + "=" + FAR_DETAIL.get());
-        lines.add("# How close coarser far levels take over: fast, balanced, sharp, sharpest, extreme or ultra. Default fast. Applies at once.");
+        lines.add("# How close coarser far levels take over: fast, balanced, sharp, sharpest, extreme or ultra. Default balanced. Applies at once.");
         lines.add(FAR_SHARPNESS.key + "=" + FAR_SHARPNESS.get().name().toLowerCase(Locale.ROOT));
         lines.add("# Smooth far ground from 32-block voxels out: cubic_worlds (the default: Cubic worlds alone), on or off. Applies as a world opens.");
         lines.add(FAR_SMOOTH.key + "=" + FAR_SMOOTH.get().name().toLowerCase(Locale.ROOT));

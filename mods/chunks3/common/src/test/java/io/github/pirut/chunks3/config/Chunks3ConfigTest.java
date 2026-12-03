@@ -16,7 +16,7 @@ class Chunks3ConfigTest {
         Chunks3Config.load(dir);
         assertTrue(Files.isRegularFile(dir.resolve("chunks3-client.properties")));
         assertEquals(Far.DEFAULT_DETAIL, Chunks3Config.FAR_DETAIL.get());
-        assertEquals(Chunks3Config.Sharpness.FAST, Chunks3Config.FAR_SHARPNESS.get());
+        assertEquals(Chunks3Config.Sharpness.BALANCED, Chunks3Config.FAR_SHARPNESS.get());
         assertEquals(Far.MAX_LEVEL, Chunks3Config.FAR_TEXTURED_LEVELS.get());
         assertEquals(Chunks3Config.FarSmooth.CUBIC_WORLDS, Chunks3Config.FAR_SMOOTH.get());
         for (EngineToggles.Toggle toggle : EngineToggles.ALL) {

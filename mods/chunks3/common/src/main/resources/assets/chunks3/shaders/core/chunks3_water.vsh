@@ -21,6 +21,8 @@ out float vertexDistance;
 out vec4 vertexColor;
 out vec2 texCoord0;
 out float height;
+// The vertex from the camera before the curve, for the far haze by the pixel (a wide face's own distance is not its corners').
+out vec3 earthFrom;
 #ifdef EARTH_PATCH_MASK
 // Where the vertex is drawn from the camera, for the zoom patch's mask (chunks3_water.fsh).
 out vec3 earthPosition;
@@ -29,6 +31,7 @@ out vec3 earthPosition;
 void main() {
     vec3 pos = Position + ChunkOffset;
     height = pos.y;
+    earthFrom = pos;
     gl_ClipDistance[0] = pos.y - VerticalView.x;
     gl_ClipDistance[1] = VerticalView.w - pos.y;
     float curveRadius = max(0.0, length(pos.xz) - EarthFlat);

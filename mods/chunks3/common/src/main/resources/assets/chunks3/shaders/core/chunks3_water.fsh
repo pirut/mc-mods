@@ -6,11 +6,14 @@ uniform float FogStart;
 uniform float FogEnd;
 uniform vec4 FogColor;
 uniform vec4 VerticalView;
+// The far haze's density per block, as far ground's (see FarShaders' earth_Haze); 0 for none.
+uniform float EarthHaze;
 
 in float vertexDistance;
 in vec4 vertexColor;
 in vec2 texCoord0;
 in float height;
+in vec3 earthFrom;
 #ifdef EARTH_PATCH_MASK
 in vec3 earthPosition;
 
@@ -37,6 +40,12 @@ void main() {
 #endif
     vec4 color = texture(Sampler0, texCoord0) * vertexColor * ColorModulator;
     float fog = vertexDistance <= FogStart ? 0.0 : vertexDistance < FogEnd ? smoothstep(FogStart, FogEnd, vertexDistance) : 1.0;
+    if (EarthHaze > 0.0) {
+        // The haze lies in the low air: a line of sight down from high above crosses less of it.
+        float rise = max(-height, 0.0) / 1000.0;
+        float hazed = length(earthFrom) * (rise > 0.01 ? (1.0 - exp(-rise)) / rise : 1.0);
+        fog = max(fog, 0.3 * (1.0 - exp(-hazed / 5000.0)) + 0.5 * (1.0 - exp(-hazed * EarthHaze)));
+    }
     color.rgb = mix(color.rgb, FogColor.rgb, fog * FogColor.a);
     float below = clamp((height - VerticalView.x) / max(VerticalView.y - VerticalView.x, 0.001), 0.0, 1.0);
     float above = clamp((VerticalView.w - height) / max(VerticalView.w - VerticalView.z, 0.001), 0.0, 1.0);
