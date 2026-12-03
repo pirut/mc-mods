@@ -15,6 +15,11 @@
   this version have no cubes in their snapshots: they play from the start, and jumps of under five minutes keep
   what came before. With Flashback installed, far columns keep the packet they came in for those snapshots
   (`-Dchunks3.far.replaySnapshots=false` turns that off).
+- **Chunks load again when you come straight back.** Respawning far away and returning at once (a teleport back to
+  where you died, say) could leave the chunks round you unloaded for minutes while the cubes were there: blocks
+  answered "That position is not loaded" and nothing ticked. Vanilla's player chunk tickets judged the return against
+  a copy of the chunk's state that the busy worker pool had not brought up to date yet, so no ticket was asked for and
+  the old one was then removed. It is now judged against what the server thread last did.
 
 ## 0.1.0-beta.8
 
