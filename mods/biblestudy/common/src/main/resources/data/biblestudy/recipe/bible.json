@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "misc",
+  "ingredients": [
+    {"item": "minecraft:book"},
+    {"item": "minecraft:gold_ingot"}
+  ],
+  "result": {
+    "id": "biblestudy:bible",
+    "count": 1
+  }
+}
