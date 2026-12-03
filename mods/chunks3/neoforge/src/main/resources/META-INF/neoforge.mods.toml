@@ -14,6 +14,7 @@ modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
 displayURL="https://github.com/pirut/mc-mods/tree/main/mods/chunks3"
+logoFile="assets/chunks3/icon.png"
 authors="JR Bussard"
 credits='''The cubic engine of Earth Platform. Its distant terrain renderer is built on ideas from Voxy by Cortex (MCRcortex) and Distant Horizons by James Seibel and contributors: the voxel level pyramid, detail by on-screen size, compact GPU faces and Voxy's shader-pack interface from Voxy; exact far heights and server-built far terrain from Distant Horizons. It contains no code from either.'''
 description='''
