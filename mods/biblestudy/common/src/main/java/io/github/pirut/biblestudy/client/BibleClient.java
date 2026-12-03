@@ -39,12 +39,12 @@ public final class BibleClient {
         Minecraft.getInstance().setScreen(new HomeScreen());
     }
 
-    static Library library() {
+    public static Library library() {
         ensure();
         return library;
     }
 
-    static UserData user() {
+    public static UserData user() {
         ensure();
         return user;
     }
@@ -54,7 +54,7 @@ public final class BibleClient {
     }
 
     /** The chosen translation if it's in memory; otherwise starts loading it and returns null. */
-    static Bible bible() {
+    public static Bible bible() {
         ensure();
         String id = user.translation();
         if (id == null) return null;
@@ -74,7 +74,7 @@ public final class BibleClient {
         return id == null ? null : library.catalog().get(id);
     }
 
-    static void useTranslation(String id) {
+    public static void useTranslation(String id) {
         user().setTranslation(id);
         loading = null;
         bible();

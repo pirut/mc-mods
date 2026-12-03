@@ -19,7 +19,12 @@ final class SavedScreen extends BibleScreen {
     private Tab tab = Tab.BOOKMARKS;
 
     SavedScreen(Screen parent) {
+        this(parent, 0);
+    }
+
+    SavedScreen(Screen parent, int tab) {
         super(Component.translatable("biblestudy.saved"), parent);
+        this.tab = Tab.values()[Math.max(0, Math.min(2, tab))];
     }
 
     @Override

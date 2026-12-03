@@ -2,7 +2,36 @@ plugins {
     id 'mcmods.neoforge'
 }
 
-dependencies {
-    // NeoForge-only dependencies go here, for example:
-    // implementation "cc.tweaked:cc-tweaked-${minecraft_version}-forge:${cc_version}"
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots (.github/workflows/biblestudy-screenshots.yml). The driver is its own mod (biblestudyshots) in
+// its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only by the shotsClient
+// run, and idle unless BIBLESTUDY_SHOTS_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    shotsImplementation.extendsFrom implementation
+    shotsCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.shots)
+    mods {
+        biblestudyshots { sourceSet sourceSets.shots }
+    }
+    runs {
+        client { loadedMods = [mods."${mod_id}"] }
+        server { loadedMods = [mods."${mod_id}"] }
+        shotsClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.biblestudyshots]
+            gameDirectory = project.file('run-shots')
+            jvmArguments.addAll('-Xmx3G')
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
 }

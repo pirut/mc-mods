@@ -26,11 +26,15 @@ final class PlanScreen extends BibleScreen {
     }
 
     static void openDay(Screen parent, Plans.Plan plan, int day) {
+        net.minecraft.client.Minecraft.getInstance().setScreen(dayScreen(parent, plan, day));
+    }
+
+    static Screen dayScreen(Screen parent, Plans.Plan plan, int day) {
         UserData user = BibleClient.user();
         String label = Component.translatable("biblestudy.plans.day", day + 1).getString();
         Assignment a = new Assignment(plan.name() + " · " + label, plan.days().get(day),
                 () -> user.planDayDone(plan.id(), day), () -> user.setPlanDay(plan.id(), day, true));
-        net.minecraft.client.Minecraft.getInstance().setScreen(new ReaderScreen(parent, null, a, 0));
+        return new ReaderScreen(parent, null, a, 0);
     }
 
     @Override

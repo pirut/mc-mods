@@ -52,6 +52,10 @@ final class ReaderScreen extends BibleScreen {
         list.scrollTo(0);
     }
 
+    void select(int verse) {
+        selected = verse;
+    }
+
     Screen parentScreen() {
         return parent;
     }

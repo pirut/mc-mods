@@ -19,7 +19,12 @@ final class SearchScreen extends BibleScreen {
     private EditBox box;
 
     SearchScreen(Screen parent) {
+        this(parent, "");
+    }
+
+    SearchScreen(Screen parent, String query) {
         super(Component.translatable("biblestudy.search"), parent);
+        this.query = query;
     }
 
     @Override
@@ -36,6 +41,7 @@ final class SearchScreen extends BibleScreen {
         addRenderableWidget(Button.builder(Component.translatable("biblestudy.search.go"), b -> run()).bounds(px + pw - 8 - 60, top, 60, 20).build());
         setInitialFocus(box);
         list.bounds(px + 6, top + 26, pw - 10, py + ph - 6 - top - 26);
+        if (hits == null && !query.isBlank()) run();
         fill();
     }
 
@@ -74,6 +80,11 @@ final class SearchScreen extends BibleScreen {
         double keep = list.scroll();
         list.set(rows);
         list.scrollTo(keep);
+    }
+
+    @Override
+    public void tick() {
+        if (hits == null && !query.isBlank() && BibleClient.bible() != null) run();
     }
 
     @Override
