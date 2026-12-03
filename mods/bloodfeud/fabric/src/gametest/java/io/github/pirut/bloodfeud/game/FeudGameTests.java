@@ -587,18 +587,18 @@ public final class FeudGameTests implements FabricGameTest {
         BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, -3000);
         int hx = c.getX() >> 4, hz = c.getZ() >> 4;
         Runnable cleanUp = () -> {
-            forceAround(level, c, 40, false);
+            forceAround(level, c, 72, false);
             Live.get(server).configureStrategy(strategyWas);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
         };
-        forceAround(level, c, 40, true);
+        forceAround(level, c, 72, true);
         Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 8);
-        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++)
+        for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++)
             pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
         io.github.pirut.bloodfeud.feud.Worksite farm = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
-                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 1, hz));
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 3, hz));
         io.github.pirut.bloodfeud.feud.Worksite pen = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
-                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx - 1, hz));
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx - 3, hz));
         farm.built = 1;
         pen.built = 1;
         pack.worksites.add(farm);
@@ -701,22 +701,22 @@ public final class FeudGameTests implements FabricGameTest {
         BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-3000, 0, -3000);
         int hx = c.getX() >> 4, hz = c.getZ() >> 4;
         Runnable cleanUp = () -> {
-            forceAround(level, c, 48, false);
+            forceAround(level, c, 72, false);
             Live l = Live.get(server);
             l.configureStrategy(strategyWas);
             l.workers.setSight(CampBuilder::seenByPlayer);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
         };
-        forceAround(level, c, 48, true);
+        forceAround(level, c, 72, true);
         Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 12);
-        for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++)
+        for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++)
             pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
         io.github.pirut.bloodfeud.feud.Worksite farm = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
-                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 1, hz));
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 3, hz));
         io.github.pirut.bloodfeud.feud.Worksite pen = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
-                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx - 1, hz));
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.PEN, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx - 3, hz));
         io.github.pirut.bloodfeud.feud.Worksite camp = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
-                io.github.pirut.bloodfeud.feud.Worksite.Kind.LUMBER, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx, hz + 1));
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.LUMBER, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 2, hz + 2));
         for (io.github.pirut.bloodfeud.feud.Worksite w : List.of(farm, pen, camp)) w.built = 1;
         pen.herd = 3;
         pack.worksites.add(farm);
@@ -742,7 +742,7 @@ public final class FeudGameTests implements FabricGameTest {
                     // natural oaks round the lumber camp's chunk, grown as the world grows them
                     var feature = level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.CONFIGURED_FEATURE)
                             .getHolderOrThrow(net.minecraft.data.worldgen.features.TreeFeatures.OAK);
-                    int cx = hx * 16 + 8, cz = (hz + 1) * 16 + 8;
+                    int cx = (hx + 2) * 16 + 8, cz = (hz + 2) * 16 + 8;
                     for (int[] o : new int[][]{{-5, -4}, {5, -4}, {-5, 5}, {5, 5}, {0, 7}}) {
                         Integer y = SiteFinder.findSurfaceY(level, cx + o[0], cz + o[1]);
                         if (y == null) continue;
@@ -812,16 +812,16 @@ public final class FeudGameTests implements FabricGameTest {
         BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(3000, 0, 3000);
         int hx = c.getX() >> 4, hz = c.getZ() >> 4;
         Runnable cleanUp = () -> {
-            forceAround(level, c, 32, false);
+            forceAround(level, c, 72, false);
             Live.get(server).configureStrategy(strategyWas);
             level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
         };
-        forceAround(level, c, 32, true);
+        forceAround(level, c, 72, true);
         Pack pack = live.bridgePack(Family.BONES, c.getX(), c.getZ(), 2, 8);
-        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++)
+        for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++)
             pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
         io.github.pirut.bloodfeud.feud.Worksite farm = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++,
-                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 1, hz));
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.FARM, io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + 3, hz));
         farm.built = 1;
         pack.worksites.add(farm);
         UUID id = pack.id;
@@ -864,6 +864,97 @@ public final class FeudGameTests implements FabricGameTest {
                 thief.discard();
                 cleanUp.run();
                 h.succeed();
+            } catch (RuntimeException e) {
+                cleanUp.run();
+                throw e;
+            }
+        });
+    }
+
+    /**
+     * CRAFTS.md, AC-53 and AC-54: a granary, a tannery, a forge and a watchtower stand built near a settlement, their
+     * keepers go to work in sight, and a pack's grunts come out in its kit.
+     */
+    @GameTest(template = EMPTY_STRUCTURE, timeoutTicks = 3 * MINUTES, batch = "crafts")
+    public void hallsStandAndGruntsWearTheirKit(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        Live live = Live.get(server);
+        boolean strategyWas = BloodFeud.config().strategy, daylightWas = level.getGameRules().getBoolean(GameRules.RULE_DAYLIGHT);
+        live.configureStrategy(true);
+        level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(false, server);
+        BlockPos c = h.absolutePos(new BlockPos(4, 0, 4)).offset(-3000, 0, 3000);
+        int hx = c.getX() >> 4, hz = c.getZ() >> 4;
+        Runnable cleanUp = () -> {
+            forceAround(level, c, 72, false);
+            Live l = Live.get(server);
+            l.configureStrategy(strategyWas);
+            l.workers.setSight(CampBuilder::seenByPlayer);
+            level.getGameRules().getRule(GameRules.RULE_DAYLIGHT).set(daylightWas, server);
+        };
+        forceAround(level, c, 72, true);
+        Pack pack = live.bridgePack(Family.ROTTEN, c.getX(), c.getZ(), 2, 12);
+        for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++)
+            pack.cells.add(io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + dx, hz + dz));
+        io.github.pirut.bloodfeud.feud.Worksite.Kind[] kinds = {io.github.pirut.bloodfeud.feud.Worksite.Kind.GRANARY,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.TANNERY, io.github.pirut.bloodfeud.feud.Worksite.Kind.FORGE,
+                io.github.pirut.bloodfeud.feud.Worksite.Kind.TOWER};
+        int[][] at = {{3, 0}, {-3, 0}, {0, 3}, {0, -3}};
+        List<io.github.pirut.bloodfeud.feud.Worksite> halls = new java.util.ArrayList<>();
+        for (int i = 0; i < kinds.length; i++) {
+            io.github.pirut.bloodfeud.feud.Worksite w = new io.github.pirut.bloodfeud.feud.Worksite(live.feud().nextWorksite++, kinds[i],
+                    io.github.pirut.bloodfeud.feud.territory.Territory.key(hx + at[i][0], hz + at[i][1]));
+            w.built = 1;
+            pack.worksites.add(w);
+            halls.add(w);
+        }
+        UUID id = pack.id;
+        long start = level.getGameTime();
+        int[] phase = {0};
+        h.onEachTick(() -> {
+            try {
+                long t = level.getGameTime() - start;
+                Live l = Live.get(server);
+                Pack p = l.feud().pack(id);
+                if (phase[0] == 0) {
+                    for (io.github.pirut.bloodfeud.feud.Worksite w : halls) {
+                        if (!l.works.standing(level, p, w)) {
+                            if (t > 1600) h.fail(w.kind + " not built: " + l.works.report());
+                            return;
+                        }
+                    }
+                    for (io.github.pirut.bloodfeud.feud.Worksite w : halls) {
+                        for (WorkBlueprint.Step st : l.works.steps(level, p, w)) {
+                            if (st.role() == WorkBlueprint.Role.CLEAR || st.role() == WorkBlueprint.Role.FILL) continue;
+                            if (!st.matches(level.getBlockState(st.pos()))) h.fail(w.kind + " not as built at " + st.pos() + ": " + level.getBlockState(st.pos()));
+                        }
+                    }
+                    if (!io.github.pirut.bloodfeud.feud.Feud.hall(p, io.github.pirut.bloodfeud.feud.Worksite.Kind.FORGE)) h.fail("the forge doesn't count");
+                    l.workers.setSight((sv, lv, o, r) -> true);
+                    BloodFeud.LOG.info("[gametest] crafts: four halls built in {} ticks", t);
+                    phase[0] = 1;
+                } else if (phase[0] == 1) {
+                    long keepers = l.workers.report().stream().filter(s -> s.startsWith("worker ")).count();
+                    if (keepers < 3) {
+                        if (t > 3000) h.fail("only " + keepers + " keepers at work: " + l.workers.report());
+                        return;
+                    }
+                    // the pack's kit: every grunt armoured, none in plate, every one armed
+                    p.armoured = p.grunts;
+                    p.plated = 0;
+                    p.armed = p.grunts;
+                    Mob g = l.hireMiner(level, p, c);
+                    if (g == null) h.fail("no grunt could be spawned");
+                    net.minecraft.world.item.ItemStack chest = g.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+                    net.minecraft.world.item.ItemStack hand = g.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND);
+                    if (!chest.is(Items.LEATHER_CHESTPLATE)) h.fail("a kitted grunt came out without its armour: " + chest);
+                    if (!(hand.is(Items.IRON_SWORD) || hand.is(Items.IRON_AXE))) h.fail("a kitted grunt came out unarmed: " + hand);
+                    BloodFeud.LOG.info("[gametest] crafts: {} keepers at work; a grunt in {} with {}", keepers, chest, hand);
+                    l.forgetGrunt(g.getUUID());
+                    g.discard();
+                    cleanUp.run();
+                    h.succeed();
+                }
             } catch (RuntimeException e) {
                 cleanUp.run();
                 throw e;

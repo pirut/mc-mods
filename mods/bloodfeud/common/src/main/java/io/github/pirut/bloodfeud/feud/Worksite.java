@@ -10,7 +10,9 @@ import io.github.pirut.bloodfeud.feud.strategy.Resource;
 public final class Worksite {
     /** The kinds of worksite. Order is the save format and the order ties go by: append, never reorder. */
     public enum Kind {
-        FARM(Resource.FOOD), PEN(Resource.FOOD), FISHERY(Resource.FOOD), LUMBER(Resource.WOOD);
+        FARM(Resource.FOOD), PEN(Resource.FOOD), FISHERY(Resource.FOOD), LUMBER(Resource.WOOD),
+        /** Craft halls (CRAFTS.md): built near the settlement, they work on what the pack has, not on the land. */
+        GRANARY(Resource.FOOD), TANNERY(Resource.LEATHER), FORGE(Resource.ORE), TOWER(Resource.STONE);
 
         public static final int COUNT = values().length;
         /** What it gives first. */
@@ -22,6 +24,11 @@ public final class Worksite {
 
         public String key() {
             return name().toLowerCase(java.util.Locale.ROOT);
+        }
+
+        /** A craft hall rather than a worksite that works the land. */
+        public boolean hall() {
+            return ordinal() >= GRANARY.ordinal();
         }
 
         public static Kind byKey(String key) {
