@@ -30,7 +30,7 @@ final class HomeScreen extends BibleScreen {
         if (t == null) {
             int bw = Math.min(200, pw - 20);
             addRenderableWidget(Button.builder(Component.translatable("biblestudy.home.choose"), b -> minecraft.setScreen(new TranslationsScreen(this)))
-                    .bounds(px + (pw - bw) / 2, py + ph / 2 + 10, bw, 20).build());
+                    .bounds(px + (pw - bw) / 2, py + ph / 2 + 30, bw, 20).build());
             return;
         }
         votdTop = contentTop() + 4;
@@ -107,7 +107,21 @@ final class HomeScreen extends BibleScreen {
         int streak = user.streak(BibleClient.today());
         String s = streak > 0 ? Component.translatable(streak == 1 ? "biblestudy.home.streak1" : "biblestudy.home.streak", streak).getString()
                 : Component.translatable("biblestudy.home.nostreak").getString();
-        drawCentered(g, s, votdBottom + 8, Theme.MUTED);
+        int y2 = votdBottom + 8;
+        y2 += drawCentered(g, s, y2, Theme.MUTED) + 8;
+
+        // The plan you follow, and what you've kept.
+        Plans.Plan plan = user.activePlan() == null ? null : Plans.get(user.activePlan());
+        if (plan != null) {
+            int done = user.planDaysDone(plan.id());
+            g.drawString(font, plan.name(), px + 14, y2, Theme.INK, false);
+            String prog = Component.translatable("biblestudy.plans.progress", done, plan.length()).getString();
+            g.drawString(font, prog, px + pw - 14 - font.width(prog), y2, Theme.MUTED, false);
+            PlansScreen.progressBar(g, px + 14, y2 + 11, pw - 28, (double) done / plan.length());
+            y2 += 22;
+        }
+        String kept = Component.translatable("biblestudy.home.kept", user.bookmarks().size(), user.highlights().size(), user.notes().size()).getString();
+        drawCentered(g, kept, y2, Theme.MUTED);
     }
 
     private int drawCentered(GuiGraphics g, String text, int y, int color) {

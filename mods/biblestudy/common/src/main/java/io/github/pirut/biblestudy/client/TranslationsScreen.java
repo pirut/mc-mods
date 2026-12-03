@@ -21,7 +21,8 @@ final class TranslationsScreen extends BibleScreen {
     protected void init() {
         page(340);
         back();
-        list.bounds(px + 6, contentTop() + 14, pw - 10, py + ph - 6 - contentTop() - 14);
+        int hint = wrap(Component.translatable("biblestudy.translations.hint").getString(), pw - 16).size() * 10 + 4;
+        list.bounds(px + 6, contentTop() + hint, pw - 10, py + ph - 6 - contentTop() - hint);
         Library lib = BibleClient.library();
         Catalog catalog = lib.catalog();
         List<RowList.Row> rows = new ArrayList<>();
@@ -38,7 +39,7 @@ final class TranslationsScreen extends BibleScreen {
     @Override
     protected void renderPage(GuiGraphics g, int mouseX, int mouseY) {
         String s = Component.translatable("biblestudy.translations.hint").getString();
-        g.drawString(font, font.plainSubstrByWidth(s, pw - 16), px + 8, contentTop() + 1, Theme.MUTED, false);
+        drawWrapped(g, s, px + 8, contentTop() + 1, pw - 16, Theme.MUTED, 3);
     }
 
     private final class TranslationRow implements RowList.Row {
@@ -67,8 +68,8 @@ final class TranslationsScreen extends BibleScreen {
                 default -> Theme.MUTED;
             };
             int sw = font.width(state);
-            g.drawString(font, t.abbr(), x + 4, y + 2, current ? Theme.GREEN : Theme.INK, false);
-            int nameX = x + 4 + Math.max(36, font.width(t.abbr()) + 6);
+            g.drawString(font, font.plainSubstrByWidth(t.abbr(), 40), x + 4, y + 2, current ? Theme.GREEN : Theme.INK, false);
+            int nameX = x + 48;
             g.drawString(font, font.plainSubstrByWidth(t.name(), x + w - sw - 10 - nameX), nameX, y + 2, Theme.INK, false);
             String sub = st.state() == Library.State.FAILED && st.error() != null ? st.error() : t.license();
             g.drawString(font, font.plainSubstrByWidth(sub, x + w - sw - 10 - nameX), nameX, y + 12, Theme.MUTED, false);

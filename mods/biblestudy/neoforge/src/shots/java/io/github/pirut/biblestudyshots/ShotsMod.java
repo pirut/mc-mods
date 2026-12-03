@@ -251,7 +251,11 @@ public final class ShotsMod {
             server.overworld().setDayTime(6000);
             server.overworld().setWeatherParameters(100000, 0, false, false);
             ServerPlayer p = server.getPlayerList().getPlayers().get(0);
-            p.setXRot(10);
+            p.teleportTo(p.getX(), p.getY() + 20, p.getZ());
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            p.setXRot(15);
+            p.setYRot(p.getYRot() + 90);
             p.getInventory().clearContent();
             p.getInventory().setItem(0, new ItemStack(BibleStudyNeoForge.BIBLE.get()));
             p.getInventory().setItem(1, new ItemStack(Items.BOOK, 12));
@@ -263,9 +267,29 @@ public final class ShotsMod {
             p.inventoryMenu.broadcastChanges();
         }).get(30, TimeUnit.SECONDS));
         Thread.sleep(2000);
-        run(() -> mc().player.getInventory().selected = 0);
+        run(() -> {
+            mc().player.getInventory().selected = 0;
+            mc().getToasts().clear();
+        });
+        Thread.sleep(500);
         shot("19-holding-bible");
-        run(() -> mc().setScreen(new InventoryScreen(mc().player)));
+        // Survival, so the inventory has its crafting grid.
+        call(() -> mc().getSingleplayerServer().submit(() -> {
+            ServerPlayer p = mc().getSingleplayerServer().getPlayerList().getPlayers().get(0);
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            p.getAbilities().mayfly = true;
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            p.inventoryMenu.getSlot(1).set(new ItemStack(Items.BOOK));
+            p.inventoryMenu.getSlot(2).set(new ItemStack(Items.GOLD_INGOT));
+            p.inventoryMenu.slotsChanged(p.inventoryMenu.getCraftSlots());
+            p.inventoryMenu.broadcastChanges();
+        }).get(30, TimeUnit.SECONDS));
+        Thread.sleep(1500);
+        run(() -> {
+            mc().getToasts().clear();
+            mc().setScreen(new InventoryScreen(mc().player));
+        });
         Thread.sleep(1500);
         shot("20-crafting");
         run(() -> mc().setScreen(null));

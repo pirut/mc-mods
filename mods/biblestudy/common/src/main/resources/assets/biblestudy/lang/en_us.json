@@ -14,6 +14,7 @@
   "biblestudy.home.streak": "Reading streak: %s days",
   "biblestudy.home.streak1": "Reading streak: 1 day. Come back tomorrow!",
   "biblestudy.home.nostreak": "Read a chapter today to start a streak.",
+  "biblestudy.home.kept": "%s bookmarks · %s highlights · %s notes",
   "biblestudy.books": "Books",
   "biblestudy.books.old": "Old Testament",
   "biblestudy.books.new": "New Testament",

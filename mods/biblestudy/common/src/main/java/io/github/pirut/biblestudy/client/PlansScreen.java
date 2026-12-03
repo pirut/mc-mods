@@ -22,7 +22,7 @@ final class PlansScreen extends BibleScreen {
         List<RowList.Row> rows = new ArrayList<>();
         for (Plans.Plan p : Plans.ALL) rows.add(new RowList.Row() {
             public int height() {
-                return 36;
+                return 46;
             }
 
             public void render(GuiGraphics g, int x, int y, int w, int mx, int my, boolean hovered) {
@@ -30,10 +30,10 @@ final class PlansScreen extends BibleScreen {
                 int done = user.planDaysDone(p.id());
                 boolean active = p.id().equals(user.activePlan());
                 g.drawString(font, p.name(), x + 4, y + 3, active ? Theme.GREEN : Theme.INK, false);
-                g.drawString(font, font.plainSubstrByWidth(p.description(), w - 8), x + 4, y + 14, Theme.MUTED, false);
+                drawWrapped(g, p.description(), x + 4, y + 14, w - 8, Theme.MUTED, 2);
                 String prog = Component.translatable("biblestudy.plans.progress", done, p.length()).getString();
                 g.drawString(font, prog, x + w - 4 - font.width(prog), y + 3, Theme.MUTED, false);
-                progressBar(g, x + 4, y + 27, w - 8, (double) done / p.length());
+                progressBar(g, x + 4, y + 37, w - 8, (double) done / p.length());
             }
 
             public boolean click(int x, int y, int w, double mx, double my, int button) {

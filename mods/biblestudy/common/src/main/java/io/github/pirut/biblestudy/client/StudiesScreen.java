@@ -21,17 +21,17 @@ final class StudiesScreen extends BibleScreen {
         List<RowList.Row> rows = new ArrayList<>();
         for (Studies.Study s : Studies.ALL) rows.add(new RowList.Row() {
             public int height() {
-                return 36;
+                return 46;
             }
 
             public void render(GuiGraphics g, int x, int y, int w, int mx, int my, boolean hovered) {
                 int done = BibleClient.user().studySessionsDone(s.id());
                 int n = s.sessions().size();
                 g.drawString(font, s.name(), x + 4, y + 3, done == n ? Theme.GREEN : Theme.INK, false);
-                g.drawString(font, font.plainSubstrByWidth(s.description(), w - 8), x + 4, y + 14, Theme.MUTED, false);
+                drawWrapped(g, s.description(), x + 4, y + 14, w - 8, Theme.MUTED, 2);
                 String prog = Component.translatable("biblestudy.studies.progress", done, n).getString();
                 g.drawString(font, prog, x + w - 4 - font.width(prog), y + 3, Theme.MUTED, false);
-                PlansScreen.progressBar(g, x + 4, y + 27, w - 8, (double) done / n);
+                PlansScreen.progressBar(g, x + 4, y + 37, w - 8, (double) done / n);
             }
 
             public boolean click(int x, int y, int w, double mx, double my, int button) {
