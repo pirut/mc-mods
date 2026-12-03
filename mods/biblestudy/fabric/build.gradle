@@ -2,7 +2,5 @@ plugins {
     id 'mcmods.fabric'
 }
 
-dependencies {
-    // Fabric-only dependencies go here, for example:
-    // modImplementation "cc.tweaked:cc-tweaked-${minecraft_version}-fabric:${cc_version}"
-}
+// The core tests (common/src/test) use Gson; ship-time it comes with the game.
+dependencies { testImplementation 'com.google.code.gson:gson:2.11.0' }

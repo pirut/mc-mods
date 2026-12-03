@@ -70,3 +70,12 @@ jobs:
           path: ${{ runner.temp }}/biblestudy-shots/
           retention-days: 30
           if-no-files-found: warn
+      - name: Print the screenshots into the log (base64), for tools that can read logs but not artifacts
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in "${{ runner.temp }}"/biblestudy-shots/screenshots/*.png; do
+            echo "BEGIN-SHOT $(basename "$f")"
+            base64 -w 0 "$f"; echo
+            echo "END-SHOT"
+          done

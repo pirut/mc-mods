@@ -2,6 +2,9 @@ plugins {
     id 'mcmods.neoforge'
 }
 
+// The core tests (common/src/test) use Gson, which the game ships but the plain test classpath lacks.
+dependencies { testImplementation 'com.google.code.gson:gson:2.11.0' }
+
 // ---------------------------------------------------------------------------------------------------------------
 // CI-only screenshots (.github/workflows/biblestudy-screenshots.yml). The driver is its own mod (biblestudyshots) in
 // its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only by the shotsClient
