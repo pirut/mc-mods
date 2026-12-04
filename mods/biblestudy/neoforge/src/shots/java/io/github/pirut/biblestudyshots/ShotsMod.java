@@ -214,6 +214,18 @@ public final class ShotsMod {
         });
         show(BibleScreens.home(), "04-home");
         show(BibleScreens.reader(null, Ref.chapter("John", 3), false), "05-reader");
+        // The book opening and a page mid-turn, with the animations slowed down to catch them.
+        System.setProperty("biblestudy.slowAnimations", "true");
+        run(() -> mc().setScreen(BibleScreens.reader(null, Ref.chapter("John", 1), false)));
+        Thread.sleep(2000);
+        shot("05a-reader-opening");
+        Thread.sleep(5000);
+        run(() -> mc().screen.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT, 0, 0));
+        Thread.sleep(1600);
+        shot("05b-reader-page-turn");
+        System.clearProperty("biblestudy.slowAnimations");
+        Thread.sleep(5000);
+        shot("05c-reader-next-spread");
         show(BibleScreens.reader(null, new Ref("John", 3, 16), true), "06-reader-verse-actions");
         show(BibleScreens.books(null), "07-books");
         show(BibleScreens.search(null, "love one another"), "08-search");
