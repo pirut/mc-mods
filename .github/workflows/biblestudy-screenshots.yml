@@ -35,7 +35,7 @@ jobs:
       - name: Install Xvfb and Mesa
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 ffmpeg
       - name: Build
         run: ./gradlew --console=plain :biblestudy:neoforge:jar :biblestudy:neoforge:shotsClasses
       - name: Release jar carries no driver
@@ -56,8 +56,21 @@ jobs:
             soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
             > mods/biblestudy/neoforge/run-shots/options.txt
           export BIBLESTUDY_SHOTS_OUT="$out"
-          timeout 30m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
-            :biblestudy:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+          # Records the virtual display between the driver's video-start and video-end marker files.
+          cat > "$out/record.sh" <<'REC'
+          out="$1"
+          while [ ! -f "$out/video-start" ] && [ ! -f "$out/done" ]; do sleep 0.5; done
+          [ -f "$out/video-start" ] || exit 0
+          ffmpeg -nostdin -loglevel error -y -f x11grab -video_size 1280x720 -framerate 20 -i "$DISPLAY" \
+            -c:v libx264 -preset veryfast -crf 32 -pix_fmt yuv420p "$out/biblestudy.mp4" &
+          pid=$!
+          while [ ! -f "$out/video-end" ] && [ ! -f "$out/done" ]; do sleep 0.5; done
+          kill -INT "$pid"; wait "$pid" || true
+          REC
+          timeout 30m xvfb-run -a -s "-screen 0 1280x720x24" bash -c \
+            'bash "$1/record.sh" "$1" & ./gradlew --no-daemon --console=plain :biblestudy:neoforge:runShotsClient; wait' _ "$out" \
+            > "$out/client.log" 2>&1 || true
+          ls -la "$out"
           tail -n 80 "$out/client.log"
           grep '\[shots\]' "$out/client.log" || true
           cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
@@ -79,3 +92,9 @@ jobs:
             base64 -w 0 "$f"; echo
             echo "END-SHOT"
           done
+          f="${{ runner.temp }}/biblestudy-shots/biblestudy.mp4"
+          if [ -f "$f" ]; then
+            echo "BEGIN-SHOT biblestudy.mp4"
+            base64 -w 0 "$f"; echo
+            echo "END-SHOT"
+          fi

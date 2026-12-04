@@ -330,7 +330,47 @@ public final class ShotsMod {
         show(BibleScreens.reader(null, Ref.chapter("Psalms", 23), false), "22-in-world-reader");
         run(() -> mc().setScreen(null));
         Thread.sleep(500);
+        video();
         File f = out.toFile();
         LOG.info("[shots] all screenshots in {}", f);
+    }
+
+    /**
+     * A short film of the Bible in use, recorded by the workflow (ffmpeg on the virtual display) between the
+     * video-start and video-end marker files: open it from the hand, read on through a few pages, highlight a
+     * verse, then look at a study book.
+     */
+    private void video() throws Exception {
+        Files.writeString(out.resolve("video-start"), "go");
+        Thread.sleep(2500);
+        run(() -> mc().gameMode.useItem(mc().player, net.minecraft.world.InteractionHand.MAIN_HAND));
+        Thread.sleep(3500);
+        run(() -> press(mc().screen, "biblestudy.home.continue"));
+        Thread.sleep(3000);
+        for (int i = 0; i < 3; i++) {
+            run(() -> mc().screen.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT, 0, 0));
+            Thread.sleep(1800);
+        }
+        run(() -> mc().screen.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_LEFT, 0, 0));
+        Thread.sleep(1800);
+        // Click a verse on the left page, highlight it, and close the verse's actions.
+        run(() -> mc().screen.mouseClicked(160, 44 + 6 * 10 + 4, 0));
+        Thread.sleep(1800);
+        run(() -> press(mc().screen, "biblestudy.color.yellow"));
+        Thread.sleep(1500);
+        run(() -> press(mc().screen, "gui.done"));
+        Thread.sleep(1500);
+        run(() -> mc().screen.onClose());
+        Thread.sleep(1500);
+        run(() -> press(mc().screen, "biblestudy.studies"));
+        Thread.sleep(2000);
+        run(() -> mc().setScreen(BibleScreens.devotional(mc().screen, "spurgeon-morning-evening", LocalDate.now(), false)));
+        Thread.sleep(3000);
+        run(() -> mc().setScreen(call(() -> BibleScreens.topic(mc().screen, "torrey", "Prayer"))));
+        Thread.sleep(3000);
+        run(() -> mc().setScreen(null));
+        Thread.sleep(1500);
+        Files.writeString(out.resolve("video-end"), "done");
+        Thread.sleep(1000);
     }
 }
