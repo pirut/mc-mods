@@ -102,15 +102,53 @@ class CoreTest {
     }
 
     @Test
-    void studiesAndVersesPointAtRealBooks() {
-        for (Studies.Study s : Studies.ALL) {
-            assertEquals(5, s.sessions().size());
-            for (Studies.Session ss : s.sessions())
-                for (Passage p : ss.passages()) {
-                    assertTrue(Books.inCanon(p.book()), p.key());
-                    assertTrue(p.chapter() <= Books.chapters(p.book()), p.key());
-                }
-        }
+    void topicalReferencesParse() throws Exception {
+        List<Topical.Link> links = Topical.parseGroup("Joh 10:7, 9; 14:6");
+        assertEquals(3, links.size());
+        assertEquals(new Ref("John", 10, 7), links.get(0).ref());
+        assertEquals(new Ref("John", 14, 6), links.get(2).ref());
+        Topical.Link range = Topical.parseGroup("Heb 7:9-11").get(0);
+        assertEquals(11, range.toVerse());
+        assertEquals(new Ref("Jude", 1, 3), Topical.parseGroup("Jude 3").get(0).ref());
+        String src = """
+                {"topicId":"torrey:access-to-god","sourceTopic":"Access to God","rawText":"Is by Christ \\u2014 Joh 10:7, 9; Ro 5:2.","refGroups":["Joh 10:7, 9","Ro 5:2"],"seeAlso":["Prayer"]}
+                {"topicId":"torrey:prayer","sourceTopic":"Prayer","rawText":"Commanded \\u2014 Mt 7:7.","refGroups":["Mt 7:7"],"seeAlso":[]}
+                """;
+        Topical t = Topical.readSource(new StringReader(src));
+        assertEquals(2, t.topics().size());
+        Topical.Topic access = t.get("torrey:access-to-god");
+        assertEquals("Is by Christ", access.entries().get(0).text());
+        assertEquals(3, access.entries().get(0).refs().size());
+        assertSame(t.get("torrey:prayer"), t.named("prayer"));
+        assertEquals(1, t.find("acc god").size());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        t.write(out);
+        Topical back = Topical.read(new ByteArrayInputStream(out.toByteArray()));
+        assertEquals(access, back.get("torrey:access-to-god"));
+    }
+
+    @Test
+    void devotionalParses() throws Exception {
+        String src = """
+                {"1": {"1": {"morning": {"keyverse": "\\"They did eat.\\" \\u2014\\u2009Joshua 5:12",
+                  "body": "January 1st\\u2009\\u2014\\u2009Morning Reading\\r\\n    \\"They did eat.\\" \\u2014 Joshua 5:12\\r\\n    \\n\\n    First paragraph.\\n\\n    Second paragraph."},
+                 "evening": {"keyverse": "\\"We will rejoice.\\" \\u2014\\u2009Song of Solomon 1:4",
+                  "body": "January 1st\\u2009\\u2014\\u2009Evening Reading\\r\\n    \\"We will rejoice.\\"\\r\\n    \\n\\n    Evening words."}}}}
+                """;
+        Devotional d = Devotional.readSource(new StringReader(src));
+        Devotional.Day day = d.day(LocalDate.of(2027, 1, 1));
+        assertNotNull(day);
+        assertEquals(new Ref("Joshua", 5, 12), day.morning().ref());
+        assertEquals(2, day.morning().paragraphs().size());
+        assertEquals("First paragraph.", day.morning().paragraphs().get(0));
+        assertEquals(new Ref("Song of Solomon", 1, 4), day.evening().ref());
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        d.write(out);
+        assertEquals(day, Devotional.read(new ByteArrayInputStream(out.toByteArray())).day(LocalDate.of(2027, 1, 1)));
+    }
+
+    @Test
+    void verseOfTheDayPointsAtRealBooks() {
         for (String v : VerseOfTheDay.VERSES) {
             Ref r = Ref.parse(v);
             assertNotNull(r, v);

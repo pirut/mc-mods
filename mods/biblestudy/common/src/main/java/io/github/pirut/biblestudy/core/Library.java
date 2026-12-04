@@ -4,15 +4,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -27,7 +22,7 @@ public final class Library {
     public enum State { NOT_INSTALLED, DOWNLOADING, INSTALLED, FAILED }
 
     public record Status(State state, double progress, String error) {
-        static final Status NONE = new Status(State.NOT_INSTALLED, 0, null);
+        public static final Status NONE = new Status(State.NOT_INSTALLED, 0, null);
     }
 
     private final Path dir;
@@ -38,8 +33,6 @@ public final class Library {
         t.setDaemon(true);
         return t;
     });
-    private final HttpClient http = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(Duration.ofSeconds(20)).build();
     private volatile Bible loaded;
 
     public Library(Path dir, Catalog catalog) {
@@ -87,26 +80,8 @@ public final class Library {
         Files.createDirectories(dir);
         Path raw = Files.createTempFile(dir, t.id(), ".json.part");
         try {
-            HttpRequest req = HttpRequest.newBuilder(URI.create(t.url())).timeout(Duration.ofMinutes(5))
-                    .header("User-Agent", "BibleStudy-Minecraft-mod").GET().build();
-            HttpResponse<InputStream> res = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (res.statusCode() != 200) {
-                res.body().close();
-                throw new IOException("the server answered " + res.statusCode());
-            }
-            long total = res.headers().firstValueAsLong("Content-Length").orElse(-1);
-            try (InputStream in = res.body(); OutputStream out = Files.newOutputStream(raw)) {
-                byte[] buf = new byte[64 * 1024];
-                long got = 0;
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    got += n;
-                    // The files are about 8 MB; without a length, guess so the bar still moves.
-                    double p = total > 0 ? (double) got / total : Math.min(0.95, got / 9_000_000.0);
-                    downloads.put(t.id(), new Status(State.DOWNLOADING, p * 0.9, null));
-                }
-            }
+            // The files are about 8 MB.
+            Http.download(t.url(), raw, 9_000_000, p -> downloads.put(t.id(), new Status(State.DOWNLOADING, p * 0.9, null)));
             Bible bible;
             try (InputStreamReader r = new InputStreamReader(Files.newInputStream(raw), StandardCharsets.UTF_8)) {
                 bible = BibleFiles.readSourceJson(t.id(), r);

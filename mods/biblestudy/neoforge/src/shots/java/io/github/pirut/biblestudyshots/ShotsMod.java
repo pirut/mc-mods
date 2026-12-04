@@ -2,7 +2,9 @@ package io.github.pirut.biblestudyshots;
 
 import io.github.pirut.biblestudy.client.BibleClient;
 import io.github.pirut.biblestudy.client.BibleScreens;
+import io.github.pirut.biblestudy.core.Devotional;
 import io.github.pirut.biblestudy.core.Library;
+import io.github.pirut.biblestudy.core.StudyPacks;
 import io.github.pirut.biblestudy.core.Ref;
 import io.github.pirut.biblestudy.core.UserData;
 import io.github.pirut.biblestudy.neoforge.BibleStudyNeoForge;
@@ -168,6 +170,8 @@ public final class ShotsMod {
         Library lib = call(BibleClient::library);
         show(BibleScreens.home(), "01-welcome");
         for (String id : new String[] {"BSB", "KJVPCE", "SpaRV", "ChiUn"}) lib.download(id);
+        StudyPacks packs = call(BibleClient::packs);
+        for (StudyPacks.Pack p : StudyPacks.ALL) packs.download(p.id());
         run(() -> mc().setScreen(BibleScreens.translations(null)));
         waitFor("a download to start", 60_000, () -> lib.status("BSB").state() != Library.State.NOT_INSTALLED);
         Thread.sleep(1500);
@@ -175,6 +179,9 @@ public final class ShotsMod {
         for (String id : new String[] {"BSB", "KJVPCE", "SpaRV", "ChiUn"})
             waitFor(id + " to download", 300_000, () -> lib.status(id).state() == Library.State.INSTALLED || lib.status(id).state() == Library.State.FAILED);
         for (String id : new String[] {"BSB", "KJVPCE", "SpaRV", "ChiUn"}) LOG.info("[shots] {}: {}", id, lib.status(id));
+        for (StudyPacks.Pack p : StudyPacks.ALL)
+            waitFor(p.id() + " to download", 300_000, () -> packs.status(p.id()).state() == Library.State.INSTALLED || packs.status(p.id()).state() == Library.State.FAILED);
+        for (StudyPacks.Pack p : StudyPacks.ALL) LOG.info("[shots] {}: {}", p.id(), packs.status(p.id()));
         run(() -> BibleClient.useTranslation("BSB"));
         waitFor("BSB to load", 60_000, () -> BibleClient.bible() != null);
         show(BibleScreens.translations(null), "03-translations");
@@ -196,9 +203,14 @@ public final class ShotsMod {
             u.setNote(new Ref("Psalms", 23, 1), "Memorise this psalm this week.");
             u.setActivePlan("john21");
             for (int d = 0; d < 6; d++) u.setPlanDay("john21", d, true);
-            u.setStudyDone("who-is-jesus", 0, true);
-            u.setStudyDone("who-is-jesus", 1, true);
-            u.setAnswer("who-is-jesus", 0, "He was with God and was God, and everything was made through him.");
+            for (int d = 5; d >= 1; d--) {
+                u.setStudied("spurgeon-morning-evening", Devotional.key(today.minusDays(d)) + " morning", true);
+                u.setStudied("spurgeon-morning-evening", Devotional.key(today.minusDays(d)) + " evening", true);
+            }
+            u.setStudied("torrey", "torrey:access-to-god", true);
+            u.setStudied("torrey", "torrey:faith", true);
+            u.setStudied("torrey", "torrey:grace", true);
+            u.setStudyNote("torrey", "torrey:prayer", "Pray without ceasing, and in Jesus' name.");
         });
         show(BibleScreens.home(), "04-home");
         show(BibleScreens.reader(null, Ref.chapter("John", 3), false), "05-reader");
@@ -209,7 +221,11 @@ public final class ShotsMod {
         show(BibleScreens.plan(null, "john21"), "10-plan-days");
         show(BibleScreens.planDay(null, "john21", 6), "11-plan-reading");
         show(BibleScreens.studies(null), "12-studies");
-        show(BibleScreens.study(null, "who-is-jesus"), "13-study");
+        show(BibleScreens.devotional(null, "spurgeon-morning-evening", LocalDate.now(), false), "13-devotional-morning");
+        show(BibleScreens.devotional(null, "spurgeon-morning-evening", LocalDate.now(), true), "13b-devotional-evening");
+        show(BibleScreens.topics(null, "torrey"), "13c-torrey-topics");
+        show(call(() -> BibleScreens.topic(null, "torrey", "Prayer")), "13d-torrey-prayer");
+        show(call(() -> BibleScreens.topic(null, "nave", "David")), "13e-nave-david");
         show(BibleScreens.saved(null, 2), "14-notes");
         show(BibleScreens.saved(null, 1), "15-highlights");
         run(() -> BibleClient.useTranslation("SpaRV"));

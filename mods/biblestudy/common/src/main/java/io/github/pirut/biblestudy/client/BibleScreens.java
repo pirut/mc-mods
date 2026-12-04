@@ -2,7 +2,8 @@ package io.github.pirut.biblestudy.client;
 
 import io.github.pirut.biblestudy.core.Plans;
 import io.github.pirut.biblestudy.core.Ref;
-import io.github.pirut.biblestudy.core.Studies;
+import io.github.pirut.biblestudy.core.StudyPacks;
+import java.time.LocalDate;
 import net.minecraft.client.gui.screens.Screen;
 
 /** The Bible's screens, for other mods (and the CI screenshot run) that want to open one directly. */
@@ -43,8 +44,21 @@ public final class BibleScreens {
         return new StudiesScreen(parent);
     }
 
-    public static Screen study(Screen parent, String id) {
-        return new StudyScreen(parent, Studies.get(id));
+    /** A devotional study book's reading for a day; the book must be downloaded. */
+    public static Screen devotional(Screen parent, String pack, LocalDate date, boolean evening) {
+        return new DevotionalScreen(parent, StudyPacks.get(pack), date, evening);
+    }
+
+    /** A topical study book's list of topics, with a box to filter them. */
+    public static Screen topics(Screen parent, String pack) {
+        return new TopicsScreen(parent, StudyPacks.get(pack));
+    }
+
+    /** One topic of a downloaded topical study book, by its name, or null if there's no such topic. */
+    public static Screen topic(Screen parent, String pack, String name) {
+        var t = BibleClient.packs().topical(pack);
+        var topic = t == null ? null : t.named(name);
+        return topic == null ? null : new TopicScreen(parent, StudyPacks.get(pack), topic);
     }
 
     public static Screen search(Screen parent, String query) {

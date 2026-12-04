@@ -41,8 +41,10 @@ public final class UserData {
         Map<String, String> notes = new LinkedHashMap<>();
         String activePlan;
         Map<String, TreeSet<Integer>> plans = new LinkedHashMap<>();
-        Map<String, TreeSet<Integer>> studies = new LinkedHashMap<>();
-        Map<String, String> answers = new LinkedHashMap<>();
+        /** Study book id to what's been read in it: devotional readings ("12-04 morning") or topic ids. */
+        Map<String, TreeSet<String>> studied = new LinkedHashMap<>();
+        /** "book#item" to the player's own notes on a reading or topic. */
+        Map<String, String> studyNotes = new LinkedHashMap<>();
         String lastReadDay;
         int streak;
         int bestStreak;
@@ -80,8 +82,8 @@ public final class UserData {
         data.highlights.values().removeIf(java.util.Objects::isNull);
         if (data.notes == null) data.notes = new LinkedHashMap<>();
         if (data.plans == null) data.plans = new LinkedHashMap<>();
-        if (data.studies == null) data.studies = new LinkedHashMap<>();
-        if (data.answers == null) data.answers = new LinkedHashMap<>();
+        if (data.studied == null) data.studied = new LinkedHashMap<>();
+        if (data.studyNotes == null) data.studyNotes = new LinkedHashMap<>();
     }
 
     public synchronized void save() {
@@ -232,33 +234,33 @@ public final class UserData {
         save();
     }
 
-    // Studies
+    // Study books
 
-    public boolean studyDone(String study, int session) {
-        TreeSet<Integer> s = data.studies.get(study);
-        return s != null && s.contains(session);
+    public boolean studied(String book, String item) {
+        TreeSet<String> s = data.studied.get(book);
+        return s != null && s.contains(item);
     }
 
-    public void setStudyDone(String study, int session, boolean done) {
-        TreeSet<Integer> s = data.studies.computeIfAbsent(study, k -> new TreeSet<>());
-        if (done) s.add(session);
-        else s.remove(session);
+    public void setStudied(String book, String item, boolean done) {
+        TreeSet<String> s = data.studied.computeIfAbsent(book, k -> new TreeSet<>());
+        if (done) s.add(item);
+        else s.remove(item);
         save();
     }
 
-    public int studySessionsDone(String study) {
-        TreeSet<Integer> s = data.studies.get(study);
+    public int studiedCount(String book) {
+        TreeSet<String> s = data.studied.get(book);
         return s == null ? 0 : s.size();
     }
 
-    public String answer(String study, int session) {
-        return data.answers.getOrDefault(study + "#" + session, "");
+    public String studyNote(String book, String item) {
+        return data.studyNotes.getOrDefault(book + "#" + item, "");
     }
 
-    public void setAnswer(String study, int session, String text) {
-        String key = study + "#" + session;
-        if (text == null || text.isBlank()) data.answers.remove(key);
-        else data.answers.put(key, text.strip());
+    public void setStudyNote(String book, String item, String text) {
+        String key = book + "#" + item;
+        if (text == null || text.isBlank()) data.studyNotes.remove(key);
+        else data.studyNotes.put(key, text.strip());
         save();
     }
 }

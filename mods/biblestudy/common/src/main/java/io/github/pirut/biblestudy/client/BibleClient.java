@@ -4,6 +4,7 @@ import io.github.pirut.biblestudy.BibleStudy;
 import io.github.pirut.biblestudy.core.Bible;
 import io.github.pirut.biblestudy.core.Catalog;
 import io.github.pirut.biblestudy.core.Library;
+import io.github.pirut.biblestudy.core.StudyPacks;
 import io.github.pirut.biblestudy.core.UserData;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -17,6 +18,7 @@ import net.minecraft.client.Minecraft;
 public final class BibleClient {
     private static Library library;
     private static UserData user;
+    private static StudyPacks packs;
     private static CompletableFuture<Bible> loading;
     private static String loadingId;
 
@@ -30,6 +32,7 @@ public final class BibleClient {
         Path dir = Minecraft.getInstance().gameDirectory.toPath().resolve(BibleStudy.MOD_ID);
         library = new Library(dir.resolve("translations"), Catalog.builtIn());
         user = UserData.load(dir.resolve("my-bible.json"));
+        packs = new StudyPacks(dir.resolve("studies"));
         if (user.translation() != null && !library.installed(user.translation())) user.setTranslation(library.anyInstalled());
         else if (user.translation() == null && library.anyInstalled() != null) user.setTranslation(library.anyInstalled());
     }
@@ -42,6 +45,12 @@ public final class BibleClient {
     public static Library library() {
         ensure();
         return library;
+    }
+
+    /** The study books by real authors that can be downloaded. */
+    public static StudyPacks packs() {
+        ensure();
+        return packs;
     }
 
     public static UserData user() {

@@ -32,10 +32,18 @@ downloaded translation to delete it. Downloads need an internet connection to `r
 - **Reading plans**: The Gospel of John (21 days), Mark (16), Proverbs in a month, Psalms in 30 days, the four
   Gospels in 40 days, the New Testament in 90 days and the Bible in a year. Pick one as your plan and today's
   reading shows on the front page; the reader walks you through the day and ticks it off.
-- **Bible studies**: Who Is Jesus?, Learning to Pray, Faith and Doubt, Grace and Forgiveness, Peace in Hard Times
-  and The Way of Love. Each has five sessions with a passage, a question, and a journal for your answer.
+- **Bible studies**: classic study books by real Bible teachers, all public domain and downloaded in game like the
+  translations (kept in `.minecraft/biblestudy/studies`):
+  - *Morning and Evening* by Charles H. Spurgeon (1865): a reading for every morning and evening of the year.
+  - *The New Topical Text Book* by R. A. Torrey (1897): 618 topics laid out as points with the verses for each.
+  - *Nave's Topical Bible* by Orville J. Nave (1896): 5,320 topics, people and places with every verse on each.
 
-Your bookmarks, highlights, notes and progress are kept on your own computer in `.minecraft/biblestudy/my-bible.json`,
+  Every verse reference opens in the reader. Tick off readings and topics as you go and keep a note on each.
+  The texts come from [CollierTR/morning-and-evening-json](https://github.com/CollierTR/morning-and-evening-json)
+  and [j86schroeder/topical-bible-search](https://github.com/j86schroeder/topical-bible-search), pinned to fixed
+  commits.
+
+Your bookmarks, highlights, notes, study notes and progress are kept on your own computer in `.minecraft/biblestudy/my-bible.json`,
 so they follow you into every world and server. Nothing is sent anywhere.
 
 ## Servers
