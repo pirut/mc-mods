@@ -61,7 +61,7 @@ jobs:
           out="$1"
           while [ ! -f "$out/video-start" ] && [ ! -f "$out/done" ]; do sleep 0.5; done
           [ -f "$out/video-start" ] || exit 0
-          ffmpeg -nostdin -loglevel error -y -f x11grab -video_size 1280x720 -framerate 20 -i "$DISPLAY" \
+          ffmpeg -nostdin -loglevel error -y -f x11grab -draw_mouse 0 -video_size 1280x720 -framerate 20 -i "$DISPLAY" \
             -c:v libx264 -preset veryfast -crf 32 -pix_fmt yuv420p "$out/biblestudy.mp4" &
           pid=$!
           while [ ! -f "$out/video-end" ] && [ ! -f "$out/done" ]; do sleep 0.5; done
