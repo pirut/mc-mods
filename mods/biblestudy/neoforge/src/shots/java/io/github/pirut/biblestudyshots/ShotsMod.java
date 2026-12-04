@@ -217,9 +217,9 @@ public final class ShotsMod {
         // The book opening and a page mid-turn, with the animations slowed down to catch them.
         System.setProperty("biblestudy.slowAnimations", "true");
         run(() -> mc().setScreen(BibleScreens.reader(null, Ref.chapter("John", 1), false)));
-        Thread.sleep(2000);
+        Thread.sleep(600);
         shot("05a-reader-opening");
-        Thread.sleep(5000);
+        Thread.sleep(6000);
         run(() -> mc().screen.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_RIGHT, 0, 0));
         Thread.sleep(1600);
         shot("05b-reader-page-turn");
