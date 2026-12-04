@@ -29,7 +29,7 @@ final class ReaderScreen extends BibleScreen {
     /** Slowed right down for the screenshot run, so a page can be caught mid-turn. */
     private static final String SLOW = "biblestudy.slowAnimations";
     private long turnNanos = 380_000_000L;
-    private final long openNanos = Boolean.getBoolean(SLOW) ? 6_000_000_000L : 520_000_000L;
+    private final long openNanos = Boolean.getBoolean(SLOW) ? 6_000_000_000L : 900_000_000L;
     private static final int LINE = 10;
 
     private Ref chapter;
@@ -300,15 +300,18 @@ final class ReaderScreen extends BibleScreen {
 
     @Override
     protected void drawPanel(GuiGraphics g) {
-        // Shadow, then the leather cover a little larger than the pages.
-        g.fill(bx - 6, by - 2, bx + bw + 12, by + bh + 12, 0x60000000);
-        g.fill(bx - 9, by - 7, bx + bw + 9, by + bh + 8, Theme.LEATHER);
-        g.renderOutline(bx - 9, by - 7, bw + 18, bh + 15, Theme.LEATHER_DARK);
+        // Shadow, then the leather cover a little larger than the pages. Until the book is open, only the back
+        // cover and the pages on it lie to the right of the spine.
+        boolean left = !leftHidden();
+        int x0 = left ? bx - 9 : gutter - 3;
+        g.fill(x0 + 3, by - 2, bx + bw + 12, by + bh + 12, 0x60000000);
+        g.fill(x0, by - 7, bx + bw + 9, by + bh + 8, Theme.LEATHER);
+        g.renderOutline(x0, by - 7, bx + bw + 9 - x0, bh + 15, Theme.LEATHER_DARK);
         g.fill(gutter - 3, by - 7, gutter + 3, by + bh + 8, Theme.LEATHER_DARK);
         // The block of pages under each top page, thicker towards the outer edges.
         for (int i = 4; i >= 1; i--) {
             int c = i % 2 == 0 ? Theme.PAGE_EDGE : Theme.PAPER_DARK;
-            g.fill(bx - i, by + i / 2, gutter, by + bh + i, c);
+            if (left) g.fill(bx - i, by + i / 2, gutter, by + bh + i, c);
             g.fill(gutter, by + i / 2, bx + bw + i, by + bh + i, c);
         }
     }
@@ -321,7 +324,7 @@ final class ReaderScreen extends BibleScreen {
     @Override
     protected void renderPage(GuiGraphics g, int mouseX, int mouseY) {
         if (shown == null || layout == null) {
-            blankPage(g, false);
+            if (!leftHidden()) blankPage(g, false);
             blankPage(g, true);
             String s = Component.translatable(BibleClient.bibleFailed() ? "biblestudy.load_failed" : "biblestudy.loading").getString();
             drawWrapped(g, s, gutter + 14, by + bh / 2 - 10, pageW - 28, Theme.MUTED, 4);
@@ -353,7 +356,7 @@ final class ReaderScreen extends BibleScreen {
             }
         } else {
             turnFrom = null;
-            page(g, layout, spread * 2, false, mouseX, mouseY);
+            if (!leftHidden()) page(g, layout, spread * 2, false, mouseX, mouseY);
             page(g, layout, spread * 2 + 1, true, mouseX, mouseY);
         }
         drawOpening(g);
@@ -365,30 +368,87 @@ final class ReaderScreen extends BibleScreen {
 
     /** The cover swinging open over the right-hand page the first moment the book is opened. */
     private void drawOpening(GuiGraphics g) {
-        long dt = System.nanoTime() - openStart;
-        if (dt >= openNanos) return;
-        float t = dt / (float) openNanos;
-        float e = t * t * (3 - 2 * t);
+        float p = openProgress();
+        if (p >= 1) return;
         g.pose().pushPose();
         g.pose().translate(0, 0, 200);
-        if (e < 0.5f) {
-            float s = 1 - 2 * e;
-            flip(g, true, s);
-            g.fill(gutter, by - 7, bx + bw + 9, by + bh + 8, Theme.LEATHER);
-            g.renderOutline(gutter, by - 7, bw / 2 + 9, bh + 15, Theme.LEATHER_DARK);
-            // The gold cross on the front of the cover.
-            int cx = gutter + pageW / 2, cy = by + bh / 2 - 8;
-            g.fill(cx - 3, cy - 26, cx + 3, cy + 30, Theme.GILT);
-            g.fill(cx - 17, cy - 12, cx + 17, cy - 6, Theme.GILT);
-            g.fill(gutter, by - 7, bx + bw + 9, by + bh + 8, (int) ((1 - s) * 0x70) << 24);
+        if (p < SWING_END) {
+            // Held shut for a moment, then the front cover swings over the spine to the left.
+            float q = Mth.clamp((p - SWING_START) / (SWING_END - SWING_START), 0, 1);
+            q = q * q * (3 - 2 * q);
+            cover(g, q * Math.PI);
         } else {
-            float s = 2 * e - 1;
-            flip(g, false, s);
-            g.fill(bx - 9, by - 7, gutter, by + bh + 8, Theme.LEATHER_INSIDE);
-            g.fill(bx - 9, by - 7, gutter, by + bh + 8, (int) ((1 - s) * 0x70) << 24);
+            // The cover has landed; the first page fades up over the inside of it.
+            int alpha = (int) (255 * (1 - (p - SWING_END) / (1 - SWING_END)));
+            g.fill(bx - 9, by - 7, gutter, by + bh + 8, alpha << 24 | (Theme.LEATHER_INSIDE & 0xFFFFFF));
         }
         g.pose().popPose();
-        g.pose().popPose();
+    }
+
+    private static final float SWING_START = 0.12f, SWING_END = 0.85f;
+
+    private float openProgress() {
+        return Mth.clamp((System.nanoTime() - openStart) / (float) openNanos, 0, 1);
+    }
+
+    /** While the book is still shut or the cover is in the air, nothing lies to the left of the spine. */
+    private boolean leftHidden() {
+        return openProgress() < SWING_END;
+    }
+
+    /**
+     * The front cover hinged at the spine and turned {@code theta} radians from shut (0) to lying open on the left
+     * (pi). Drawn a pixel column at a time so the edge further from the spine, lifted nearer the eye, looks taller:
+     * a cheap perspective. The outside, with its gilt frame and cross, faces up until it passes upright.
+     */
+    private void cover(GuiGraphics g, double theta) {
+        int w = pageW + 9, h = bh + 15;
+        float cy = by - 7 + h / 2f;
+        double cos = Math.cos(theta), sin = Math.sin(theta);
+        int n = Math.max(1, (int) Math.round(w * Math.abs(cos)));
+        boolean outside = cos >= 0;
+        int dir = outside ? 1 : -1;
+        // Lit flat when lying down, darker as it stands on edge.
+        float light = 0.55f + 0.45f * (float) Math.abs(cos);
+        int leather = shade(outside ? Theme.LEATHER : Theme.LEATHER_INSIDE, light);
+        int rim = shade(Theme.LEATHER_DARK, light);
+        int gold = shade(Theme.GILT, light);
+        float crossU = (pageW / 2f) / w, armU = 17f / w, barU = 3f / w;
+        for (int i = 0; i < n; i++) {
+            float u = (i + 0.5f) / n;
+            float tall = h * (1 + 0.22f * (float) sin * u);
+            int top = Math.round(cy - tall / 2), bottom = Math.round(cy + tall / 2);
+            int x = gutter + dir * i - (dir < 0 ? 1 : 0);
+            boolean edge = u > 1 - 2f / w || i == 0;
+            g.fill(x, top, x + 1, bottom, edge ? rim : leather);
+            if (!outside || edge) continue;
+            // The gilt frame two pixels in, and the cross a little above the middle.
+            if (Math.abs(u - 5f / w) < 0.5f / n + 0.5f / w || Math.abs(u - (1 - 5f / w)) < 0.5f / n + 0.5f / w) {
+                band(g, x, top, tall, 5f / h, 1 - 5f / h, gold);
+            } else if (u > 5f / w && u < 1 - 5f / w) {
+                band(g, x, top, tall, 5f / h, 6f / h, gold);
+                band(g, x, top, tall, 1 - 6f / h, 1 - 5f / h, gold);
+            }
+            if (Math.abs(u - crossU) <= barU) band(g, x, top, tall, 0.28f, 0.64f, gold);
+            if (Math.abs(u - crossU) <= armU) band(g, x, top, tall, 0.38f, 0.42f, gold);
+        }
+        // A soft shadow the lifted cover throws on the page under it.
+        if (outside && sin > 0.05) {
+            int sw = (int) (w * 0.35 * sin);
+            for (int i = 0; i < sw; i++) {
+                int a = (int) (0x50 * sin * (1 - i / (float) sw));
+                g.fill(gutter + n + i, by, gutter + n + i + 1, by + bh, a << 24);
+            }
+        }
+    }
+
+    private static void band(GuiGraphics g, int x, int top, float tall, float v0, float v1, int color) {
+        g.fill(x, Math.round(top + v0 * tall), x + 1, Math.max(Math.round(top + v1 * tall), Math.round(top + v0 * tall) + 1), color);
+    }
+
+    private static int shade(int argb, float f) {
+        int r = (int) (((argb >> 16) & 0xFF) * f), gr = (int) (((argb >> 8) & 0xFF) * f), b = (int) ((argb & 0xFF) * f);
+        return 0xFF000000 | r << 16 | gr << 8 | b;
     }
 
     /** Pushes a squash towards the spine: a page seen edge-on as it turns. Pop it twice (here and the caller). */
