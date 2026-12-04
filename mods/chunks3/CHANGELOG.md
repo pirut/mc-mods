@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.10
+
+- **A zone of its own terrain in a Cubic world, for mods.** `Cubic.worldTypeZone(minX, generators)` gives a Cubic
+  world's overworld a far-off zone (block X `minX` and beyond) made by a mod's own generator, while the rest stays
+  the Cubic world type's. The zone's generator is handed the main one, so it can build from the main world's
+  terrain. `gen.ZonedGenerator` is the generator that splits a world this way. Microcosm keeps its micro-world there.
+
 ## 0.1.0-beta.9
 
 - **Far forests stay forests.** For worlds whose far trees are worked out from the seed (Axis Mundi), only the
