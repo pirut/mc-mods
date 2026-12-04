@@ -1,0 +1,17 @@
+# CI-only screenshot driver. Never released: it lives in the shots source set, which no jar packages.
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "biblestudyshots"
+version = "0.0.0"
+displayName = "Bible Study CI screenshots"
+description = '''Takes the Bible Study screenshots on a GitHub Actions runner. Does nothing elsewhere.'''
+
+[[dependencies.biblestudyshots]]
+modId = "biblestudy"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"

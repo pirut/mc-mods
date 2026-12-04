@@ -1,0 +1,6 @@
+plugins {
+    id 'mcmods.fabric'
+}
+
+// The core tests (common/src/test) use Gson; ship-time it comes with the game.
+dependencies { testImplementation 'com.google.code.gson:gson:2.11.0' }

@@ -1,0 +1,81 @@
+name: Bible Study screenshots
+
+# Opens a real NeoForge client on a GitHub-hosted runner (Xvfb + Mesa llvmpipe), walks through Bible Study with the
+# CI-only biblestudyshots driver (mods/biblestudy/neoforge/src/shots), and uploads a screenshot of each screen for
+# the mod's pages. Runs when a pull request touching the mod has the screenshots:biblestudy label, or by hand.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'screenshots:biblestudy') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'screenshots:biblestudy'))
+    concurrency:
+      group: biblestudy-screenshots-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Build
+        run: ./gradlew --console=plain :biblestudy:neoforge:jar :biblestudy:neoforge:shotsClasses
+      - name: Release jar carries no driver
+        run: |
+          for jar in mods/biblestudy/neoforge/build/libs/*.jar; do
+            if unzip -l "$jar" | grep -q biblestudyshots; then echo "::error::$jar contains the screenshot driver"; exit 1; fi
+          done
+      - name: Take the screenshots
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          out="${{ runner.temp }}/biblestudy-shots"
+          mkdir -p "$out" mods/biblestudy/neoforge/run-shots
+          printf '%s\n' renderDistance:6 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false \
+            tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
+            soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
+            > mods/biblestudy/neoforge/run-shots/options.txt
+          export BIBLESTUDY_SHOTS_OUT="$out"
+          timeout 30m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
+            :biblestudy:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+          tail -n 80 "$out/client.log"
+          grep '\[shots\]' "$out/client.log" || true
+          cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
+          grep -q '^ok' "$out/done" || exit 1
+      - name: Upload screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: biblestudy-screenshots
+          path: ${{ runner.temp }}/biblestudy-shots/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Print the screenshots into the log (base64), for tools that can read logs but not artifacts
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in "${{ runner.temp }}"/biblestudy-shots/screenshots/*.png; do
+            echo "BEGIN-SHOT $(basename "$f")"
+            base64 -w 0 "$f"; echo
+            echo "END-SHOT"
+          done

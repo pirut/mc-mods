@@ -1,0 +1,791 @@
+{
+ "source": "https://github.com/scrollmapper/bible_databases",
+ "commit": "59b18c5af5845728c275d5b7178ad0d024172b1f",
+ "url": "https://raw.githubusercontent.com/scrollmapper/bible_databases/{commit}/formats/json/{id}.json",
+ "translations": [
+  {
+   "id": "BSB",
+   "abbr": "BSB",
+   "name": "Berean Standard Bible",
+   "language": "English",
+   "lang": "en",
+   "license": "CC0"
+  },
+  {
+   "id": "KJVPCE",
+   "abbr": "KJV",
+   "name": "King James Version (Pure Cambridge Edition, 1769)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "YLT",
+   "abbr": "YLT",
+   "name": "Young's Literal Translation (1898)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ASV",
+   "abbr": "ASV",
+   "name": "American Standard Version (1901)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "NHEB",
+   "abbr": "NHEB",
+   "name": "New Heart English Bible",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "DRC",
+   "abbr": "DRC",
+   "name": "Douay-Rheims Bible, Challoner Revision",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Webster",
+   "abbr": "Webster",
+   "name": "Webster Bible",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Darby",
+   "abbr": "Darby",
+   "name": "Darby Bible (1889)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "BBE",
+   "abbr": "BBE",
+   "name": "1949/1964 Bible in Basic English",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Geneva1599",
+   "abbr": "GNV",
+   "name": "Geneva Bible (1599)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Noyes",
+   "abbr": "Noyes",
+   "name": "1869 Noyes Translation",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ACV",
+   "abbr": "ACV",
+   "name": "A Conservative Version",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "CPDV",
+   "abbr": "CPDV",
+   "name": "Catholic Public Domain Version",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Anderson",
+   "abbr": "Anderson",
+   "name": "Henry Tompkins Anderson’s 1864 New Testament",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "JPS",
+   "abbr": "JPS",
+   "name": "Jewish Publication Society Old Testament",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "NHEBJE",
+   "abbr": "NHEBJE",
+   "name": "New Heart English Bible: Jehovah Edition",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "NHEBME",
+   "abbr": "NHEBME",
+   "name": "New Heart English Bible: Messianic Edition",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "OEBcth",
+   "abbr": "OEBcth",
+   "name": "Open English Bible (Commonwealth Spelling)",
+   "language": "English",
+   "lang": "en",
+   "license": "CC0"
+  },
+  {
+   "id": "OEB",
+   "abbr": "OEB",
+   "name": "Open English Bible (US Spelling)",
+   "language": "English",
+   "lang": "en",
+   "license": "CC0"
+  },
+  {
+   "id": "RNKJV",
+   "abbr": "RNKJV",
+   "name": "Restored Name King James Version",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "RWebster",
+   "abbr": "RWebster",
+   "name": "Revised Webster Version (1833)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Rotherham",
+   "abbr": "Rotherham",
+   "name": "The Emphasised Bible by J. B. Rotherham",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Haweis",
+   "abbr": "Haweis",
+   "name": "Thomas Haweis 1795 New Testament",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Twenty",
+   "abbr": "Twenty",
+   "name": "Twentieth Century New Testament",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "UKJV",
+   "abbr": "UKJV",
+   "name": "Updated King James Version",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Tyndale",
+   "abbr": "Tyndale",
+   "name": "William Tyndale Bible (1525/1530)",
+   "language": "English",
+   "lang": "en",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Alb",
+   "abbr": "Alb",
+   "name": "Albanian Bible",
+   "language": "Albanian",
+   "lang": "sq",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ArmEastern",
+   "abbr": "ArmEastern",
+   "name": "Eastern Armenian Bible",
+   "language": "Armenian",
+   "lang": "hy",
+   "license": "Public Domain"
+  },
+  {
+   "id": "BeaMRK",
+   "abbr": "BeaMRK",
+   "name": "The Gospel of Mark in Beaver (Danezaa)",
+   "language": "Beaver",
+   "lang": "bea",
+   "license": "Public Domain"
+  },
+  {
+   "id": "CebPinadayag",
+   "abbr": "CebPinadayag",
+   "name": "Cebuano Pinadayag",
+   "language": "Cebuano",
+   "lang": "ceb",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Che1860",
+   "abbr": "Che1860",
+   "name": "Cherokee New Testament (1860) with Sequoyah transliterated forms",
+   "language": "Cherokee",
+   "lang": "chr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ChiUn",
+   "abbr": "ChiUn",
+   "name": "和合本 (繁體字)",
+   "language": "Chinese (Traditional)",
+   "lang": "zh-hant",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ChiSB",
+   "abbr": "ChiSB",
+   "name": "思高本 (Sīgāo Běn), 聖經：思高聖經學會譯釋",
+   "language": "Chinese (Traditional)",
+   "lang": "zh-hant",
+   "license": "Public Domain"
+  },
+  {
+   "id": "CSlElizabeth",
+   "abbr": "CSlElizabeth",
+   "name": "1757 Church Slavonic Elizabeth Bible",
+   "language": "Church Slavonic",
+   "lang": "cu",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ChiUnL",
+   "abbr": "ChiUnL",
+   "name": "聖經 (文理和合)",
+   "language": "Classical Chinese",
+   "lang": "lzh",
+   "license": "Public Domain"
+  },
+  {
+   "id": "CroSaric",
+   "abbr": "CroSaric",
+   "name": "Hrvatska Biblija Ivana Šarića",
+   "language": "Croatian",
+   "lang": "hr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "CzeBKR",
+   "abbr": "CzeBKR",
+   "name": "Czech Bible Kralicka",
+   "language": "Czech",
+   "lang": "cs",
+   "license": "Public Domain"
+  },
+  {
+   "id": "DaOT1871NT1907",
+   "abbr": "DaOT1871NT1907",
+   "name": "Danish OT1871 + NT1907 with original orthography",
+   "language": "Danish",
+   "lang": "da",
+   "license": "Public Domain"
+  },
+  {
+   "id": "DutSVVA",
+   "abbr": "DutSVVA",
+   "name": "De ganse Heilige Schrift bevattende al de kanonieke boeken van het Oude en Nieuwe Testament, met de apocriefe (deuterocanonieke) boeken",
+   "language": "Dutch",
+   "lang": "nl",
+   "license": "Public Domain"
+  },
+  {
+   "id": "DutSVV",
+   "abbr": "DutSVV",
+   "name": "Dutch Statenvertaling Bijbel",
+   "language": "Dutch",
+   "lang": "nl",
+   "license": "Public Domain"
+  },
+  {
+   "id": "NlCanisius1939",
+   "abbr": "NlCanisius1939",
+   "name": "Petrus Canisius Translation",
+   "language": "Dutch",
+   "lang": "nl",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Esperanto",
+   "abbr": "Esperanto",
+   "name": "Esperanto Londona Biblio",
+   "language": "Esperanto",
+   "lang": "eo",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FinBiblia",
+   "abbr": "FinBiblia",
+   "name": "Finnish Biblia (1776)",
+   "language": "Finnish",
+   "lang": "fi",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FinPR",
+   "abbr": "FinPR",
+   "name": "Finnish Pyhä Raamattu (1933/1938)",
+   "language": "Finnish",
+   "lang": "fi",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreBDM1744",
+   "abbr": "FreBDM1744",
+   "name": "Bible David Martin (1744)",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreJND",
+   "abbr": "FreJND",
+   "name": "Bible J.N. Darby in French with Strong's numbers",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FrePGR",
+   "abbr": "FrePGR",
+   "name": "Bible Perret-Gentil et Rilliet",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreCrampon",
+   "abbr": "FreCrampon",
+   "name": "La Bible Augustin Crampon 1923",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreOltramare1874",
+   "abbr": "FreOltramare1874",
+   "name": "Le Nouveau Testament Version Oltramare 1874",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreSynodale1921",
+   "abbr": "FreSynodale1921",
+   "name": "Le Nouveau Testament Version Synodale 1921 et le livre des Psaumes",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreGeneve1669",
+   "abbr": "FreGeneve1669",
+   "name": "Le Nouveau Testament de la Bible de Genève de 1669",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreStapfer1889",
+   "abbr": "FreStapfer1889",
+   "name": "Le Nouveau Testament traduction de Stapfer - 1889",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "FreLXXGiguet",
+   "abbr": "FreLXXGiguet",
+   "name": "Traduction de la LXX par Pierre GIGUET et autres traducteurs, 1872.",
+   "language": "French",
+   "lang": "fr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerGruenewald",
+   "abbr": "GerGruenewald",
+   "name": "1924 Grünewaldbibel",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerBoLut",
+   "abbr": "GerBoLut",
+   "name": "Deutsch Bolsingerߴs Luther 1545 Bibel (moderne Rechtschreibung)",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerTextbibel",
+   "abbr": "GerTextbibel",
+   "name": "Deutsch Textbibel (1906)",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerZurcher",
+   "abbr": "GerZurcher",
+   "name": "Deutsche Zürcher Bibel von 1931.",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerAlbrecht",
+   "abbr": "GerAlbrecht",
+   "name": "German Albrecht Neues Testament und Psalmen",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerElb1905",
+   "abbr": "GerElb1905",
+   "name": "German Darby Unrevidierte Elberfelder (1905)",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerElb1871",
+   "abbr": "GerElb1871",
+   "name": "German Elberfelder (1871) (sogenannt)",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerTafel",
+   "abbr": "GerTafel",
+   "name": "German Tafelbibel (1911)",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GerMenge",
+   "abbr": "GerMenge",
+   "name": "Menge-Bibel (1939)",
+   "language": "German",
+   "lang": "de",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Wulfila",
+   "abbr": "Wulfila",
+   "name": "Bishop Wulfila Gothic Bible",
+   "language": "Gothic",
+   "lang": "got",
+   "license": "Public Domain"
+  },
+  {
+   "id": "GreVamvas",
+   "abbr": "GreVamvas",
+   "name": "Neophytos Vamvas's translation of the Holy Bible into modern Greek (1850)",
+   "language": "Greek",
+   "lang": "el",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Haitian",
+   "abbr": "Haitian",
+   "name": "Haitian Creole Bible",
+   "language": "Haitian Creole",
+   "lang": "ht",
+   "license": "Public Domain"
+  },
+  {
+   "id": "HunKar",
+   "abbr": "HunKar",
+   "name": "Revideált Károli Biblia 1908",
+   "language": "Hungarian",
+   "lang": "hu",
+   "license": "Public Domain"
+  },
+  {
+   "id": "JapDenmo",
+   "abbr": "JapDenmo",
+   "name": "Japanese Denmo 電網聖書",
+   "language": "Japanese",
+   "lang": "ja",
+   "license": "Public Domain"
+  },
+  {
+   "id": "JapKougo",
+   "abbr": "JapKougo",
+   "name": "Japanese Kougo-yaku 口語訳「聖書」(1954/1955年版)",
+   "language": "Japanese",
+   "lang": "ja",
+   "license": "Public Domain"
+  },
+  {
+   "id": "JapBungo",
+   "abbr": "JapBungo",
+   "name": "明治元訳「舊約聖書」(1953年版) 大正改訳「新約聖書",
+   "language": "Japanese",
+   "lang": "ja",
+   "license": "Public Domain"
+  },
+  {
+   "id": "KLV",
+   "abbr": "KLV",
+   "name": "Klingon Language Version of the World English Bible",
+   "language": "Klingon",
+   "lang": "tlh",
+   "license": "Public Domain"
+  },
+  {
+   "id": "KorRV",
+   "abbr": "KorRV",
+   "name": "개역성경",
+   "language": "Korean",
+   "lang": "ko",
+   "license": "Public Domain"
+  },
+  {
+   "id": "VulgClementine",
+   "abbr": "VulgClementine",
+   "name": "Clementine Vulgate",
+   "language": "Latin",
+   "lang": "la",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Vulgate",
+   "abbr": "Vulgate",
+   "name": "Latin Vulgate",
+   "language": "Latin",
+   "lang": "la",
+   "license": "Public Domain"
+  },
+  {
+   "id": "VulgConte",
+   "abbr": "VulgConte",
+   "name": "Vulgata Clementina, Conte editore",
+   "language": "Latin",
+   "lang": "la",
+   "license": "Public Domain"
+  },
+  {
+   "id": "VulgHetzenauer",
+   "abbr": "VulgHetzenauer",
+   "name": "Vulgata Clementina, Hetzenauer editore",
+   "language": "Latin",
+   "lang": "la",
+   "license": "Public Domain"
+  },
+  {
+   "id": "VulgSistine",
+   "abbr": "VulgSistine",
+   "name": "Vulgata Sistina",
+   "language": "Latin",
+   "lang": "la",
+   "license": "Public Domain"
+  },
+  {
+   "id": "LvGluck8",
+   "abbr": "LvGluck8",
+   "name": "Latvian Glück 8th edition",
+   "language": "Latvian",
+   "lang": "lv",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Mg1865",
+   "abbr": "Mg1865",
+   "name": "Baiboly Malagasy (1865)",
+   "language": "Malagasy",
+   "lang": "mg",
+   "license": "Public Domain"
+  },
+  {
+   "id": "ManxGaelic",
+   "abbr": "ManxGaelic",
+   "name": "Manx Gaelic Scripture Portions",
+   "language": "Manx",
+   "lang": "gv",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Norsk",
+   "abbr": "Norsk",
+   "name": "Bibelen på Norsk (1930)",
+   "language": "Norwegian",
+   "lang": "nb",
+   "license": "Public Domain"
+  },
+  {
+   "id": "NorSMB",
+   "abbr": "NorSMB",
+   "name": "Studentmållagsbibelen frå 1921",
+   "language": "Norwegian (Nynorsk)",
+   "lang": "nn",
+   "license": "Public Domain"
+  },
+  {
+   "id": "PohnOld",
+   "abbr": "PohnOld",
+   "name": "Old Public Domain Pohnpeian Bible",
+   "language": "Pohnpeian",
+   "lang": "pon",
+   "license": "Public Domain"
+  },
+  {
+   "id": "PolGdanska",
+   "abbr": "PolGdanska",
+   "name": "Polish Biblia Gdanska (1881)",
+   "language": "Polish",
+   "lang": "pl",
+   "license": "Public Domain"
+  },
+  {
+   "id": "RusMakarij",
+   "abbr": "RusMakarij",
+   "name": "The Pentateuch of Moses in Russian",
+   "language": "Russian",
+   "lang": "ru",
+   "license": "Public Domain"
+  },
+  {
+   "id": "RusSynodal",
+   "abbr": "RusSynodal",
+   "name": "Синодального Перевода Библии",
+   "language": "Russian",
+   "lang": "ru",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SrKDEkavski",
+   "abbr": "SrKDEkavski",
+   "name": "Serbian Bible Daničić-Karadžić Ekavski",
+   "language": "Serbian",
+   "lang": "sr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SrKDIjekav",
+   "abbr": "SrKDIjekav",
+   "name": "Serbian Bible Daničić-Karadžić Ijekavski",
+   "language": "Serbian",
+   "lang": "sr",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SloStritar",
+   "abbr": "SloStritar",
+   "name": "Novi testament in Psalmi Davidovi Josipa Stritarja (1882)",
+   "language": "Slovenian",
+   "lang": "sl",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SpaPlatense",
+   "abbr": "SpaPlatense",
+   "name": "Biblia Platense (Straubinger)",
+   "language": "Spanish",
+   "lang": "es",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SpaRV1865",
+   "abbr": "SpaRV1865",
+   "name": "La Santa Biblia Reina-Valera (1865) con arreglos ortográficos",
+   "language": "Spanish",
+   "lang": "es",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SpaRV",
+   "abbr": "SpaRV",
+   "name": "La Santa Biblia Reina-Valera (1909)",
+   "language": "Spanish",
+   "lang": "es",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SweKarlXII",
+   "abbr": "SweKarlXII",
+   "name": "Svenska Karl XII:s Bibel (1703)",
+   "language": "Swedish",
+   "lang": "sv",
+   "license": "Public Domain"
+  },
+  {
+   "id": "SweKarlXII1873",
+   "abbr": "SweKarlXII1873",
+   "name": "Svenska Karl XII:s Bibel (1873)",
+   "language": "Swedish",
+   "lang": "sv",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Swe1917",
+   "abbr": "Swe1917",
+   "name": "Swedish Bible (1917)",
+   "language": "Swedish",
+   "lang": "sv",
+   "license": "Public Domain"
+  },
+  {
+   "id": "TagAngBiblia",
+   "abbr": "TagAngBiblia",
+   "name": "Philippine Bible Society (1905)",
+   "language": "Tagalog",
+   "lang": "tl",
+   "license": "Public Domain"
+  },
+  {
+   "id": "UkrOgienko",
+   "abbr": "UkrOgienko",
+   "name": "Українська Біблія. Переклад Івана Огієнка.",
+   "language": "Ukrainian",
+   "lang": "uk",
+   "license": "Public Domain"
+  },
+  {
+   "id": "Viet",
+   "abbr": "Viet",
+   "name": "Kinh Thánh Tiếng Việt (1934)",
+   "language": "Vietnamese",
+   "lang": "vi",
+   "license": "Public Domain"
+  },
+  {
+   "id": "vlsJoNT",
+   "abbr": "vlsJoNT",
+   "name": "Het Nieuwe Testament by Nicolaas De Jonge",
+   "language": "West Flemish",
+   "lang": "vls",
+   "license": "Public Domain"
+  }
+ ]
+}
