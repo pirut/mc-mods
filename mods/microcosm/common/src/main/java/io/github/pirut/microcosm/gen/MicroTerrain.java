@@ -1,0 +1,271 @@
+package io.github.pirut.microcosm.gen;
+
+import io.github.pirut.microcosm.MicroSpace;
+import io.github.pirut.microcosm.gen.Cells.Cell;
+import io.github.pirut.microcosm.gen.Cells.Kind;
+import javax.annotation.Nullable;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * The micro-world as one function: the block at any micro position, worked out from the normal block whose region it
+ * lies in and that block's neighbours. Cubes and far terrain both sample it, so they always agree.
+ *
+ * <p>A normal block with a {@link Profile} and open air above has shaped ground on its top: hills cut into its top
+ * {@link Profile#DEEPEST} blocks, a top block, filler and rock, with trees and plants standing on it and reaching
+ * into the air block above. Where two such blocks meet at the same height their hills and ground blend across the
+ * seam; where they meet at different heights the higher one's side is a cliff. Any thread.
+ */
+public final class MicroTerrain {
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState(), WATER = Blocks.WATER.defaultBlockState();
+    /** How high a fluid stands in a region with no fluid above it, of 128. */
+    public static final int FLUID_TOP = 112;
+    /** Trees stand one to a plot of this many blocks across, reach this far sideways and stand this tall at most. */
+    static final int PLOT = 12, TREE_REACH = 3, TREE_HEIGHT = 15;
+    /** How thick the shell of a hollow region (a leaf block's) is. */
+    private static final int SHELL = 3;
+    private static final long HILLS = 0x48494C4CL, FINE = 0x46494E45L, SEAM = 0x5345414DL, TREES = 0x54524545L, PLANTS = 0x504C4E54L,
+            VEINS = 0x5645494EL;
+    private static final int MEMO = 32;
+
+    private final Cells cells;
+    private final long seed;
+
+    /** The open ground of one micro column in one normal layer: its height and which profile's ground it is. */
+    private static final class Ground {
+        int x, z, layer, epoch = -1;
+        /** Absolute micro Y of the ground's top block. */
+        int y;
+        Profile surface;
+    }
+    private final ThreadLocal<Ground[]> memo = ThreadLocal.withInitial(() -> {
+        Ground[] grounds = new Ground[MEMO];
+        for (int i = 0; i < MEMO; i++) grounds[i] = new Ground();
+        return grounds;
+    });
+
+    public MicroTerrain(Cells cells, long seed) {
+        this.cells = cells;
+        this.seed = seed;
+    }
+
+    public Cells cells() { return cells; }
+
+    /** The block at a micro position. {@code plants} leaves out the small plants, which far terrain cannot show. */
+    public BlockState at(int x, int y, int z, boolean plants) {
+        int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
+        if (!MicroSpace.covers(nx, nz)) return AIR;
+        Cell cell = cells.at(nx, ny, nz);
+        int lx = MicroSpace.local(x), ly = MicroSpace.local(y), lz = MicroSpace.local(z);
+        switch (cell.kind()) {
+            case AIR:
+                return standing(x, y, z, plants);
+            case FLUID:
+                return cell.surface() && ly >= FLUID_TOP ? AIR : cell.bulk();
+            case SHAPED:
+                if (!cell.inside(lx, ly, lz)) return cell.waterlogged() ? WATER : AIR;
+                return cell.glowTop() && ly >= cell.shapeTop() - 16 ? Blocks.GLOWSTONE.defaultBlockState() : cell.bulk();
+            default:
+                break;
+        }
+        if (cell.hollow() && lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && ly < MicroSpace.SCALE - SHELL
+                && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) return AIR;
+        Profile profile = cell.profile();
+        if (profile == null) {
+            return cell.sparse() != null && Noise.hash(seed ^ VEINS, x, y, z) % Cells.SPARSE_ONE_IN == 0 ? cell.sparse() : cell.bulk();
+        }
+        int top = MicroSpace.microY(ny) + MicroSpace.SCALE - 1;
+        Profile surface = profile;
+        if (cell.openTop()) {
+            Ground ground = ground(x, z, nx, ny, nz, profile);
+            if (y > ground.y) return standing(x, y, z, plants);
+            top = ground.y;
+            surface = ground.surface;
+        } else if (cell.covered()) {
+            return rock(profile, x, y, z);
+        }
+        int depth = top - y;
+        if (depth == 0) return surface.top();
+        if (depth <= surface.fillDepth()) return surface.filler();
+        return rock(profile, x, y, z);
+    }
+
+    private BlockState rock(Profile profile, int x, int y, int z) {
+        BlockState vein = Profile.pick(profile.veins(), (int) (Noise.hash(seed ^ VEINS, x >> 2, y >> 2, z >> 2) % 1000));
+        return vein != null ? vein : profile.core();
+    }
+
+    /** The profile of a normal block whose top is open, shaped ground; null for any other block. */
+    private @Nullable Profile open(int nx, int ny, int nz) {
+        Cell cell = cells.at(nx, ny, nz);
+        return cell.kind() == Kind.SOLID && cell.openTop() ? cell.profile() : null;
+    }
+
+    /**
+     * The shaped ground of a micro column on a normal block whose top is open. The hills' depth and size blend
+     * toward each neighbouring block that also has open ground at this height, so the ground runs on across the seam;
+     * and the seam itself wanders, so one block's grass reaches a little into the next block's sand.
+     */
+    private Ground ground(int x, int z, int nx, int ny, int nz, Profile own) {
+        Ground[] grounds = memo.get();
+        Ground ground = grounds[(int) ((Noise.hash(ny, x, z)) & (MEMO - 1))];
+        int epoch = cells.epoch();
+        if (ground.epoch == epoch && ground.x == x && ground.z == z && ground.layer == ny) return ground;
+        double fx = (MicroSpace.local(x) + 0.5) / MicroSpace.SCALE - 0.5, fz = (MicroSpace.local(z) + 0.5) / MicroSpace.SCALE - 0.5;
+        int sx = fx < 0 ? -1 : 1, sz = fz < 0 ? -1 : 1;
+        Profile besideX = open(nx + sx, ny, nz), besideZ = open(nx, ny, nz + sz), corner = open(nx + sx, ny, nz + sz);
+        if (besideX == null) besideX = own;
+        if (besideZ == null) besideZ = own;
+        if (corner == null) corner = own;
+        double wx = Math.abs(fx), wz = Math.abs(fz);
+        double depth = blend(own.depth(), besideX.depth(), besideZ.depth(), corner.depth(), wx, wz);
+        double relief = blend(own.relief(), besideX.relief(), besideZ.relief(), corner.relief(), wx, wz);
+        double hills = Noise.smooth(seed ^ HILLS, x / 42.0, z / 42.0) * 0.7 + Noise.smooth(seed ^ FINE, x / 11.0, z / 11.0) * 0.3;
+        int under = (int) Math.round(Math.clamp(depth + relief * hills, 0, Profile.DEEPEST));
+        // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise.
+        double nudgeX = fx + (Noise.smooth(seed ^ SEAM, x / 9.0, z / 9.0) - 0.5) * 0.14;
+        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 1, x / 9.0, z / 9.0) - 0.5) * 0.14;
+        boolean overX = Math.abs(nudgeX) > 0.5, overZ = Math.abs(nudgeZ) > 0.5;
+        ground.surface = overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
+        ground.y = MicroSpace.microY(ny) + MicroSpace.SCALE - 1 - under;
+        ground.x = x;
+        ground.z = z;
+        ground.layer = ny;
+        ground.epoch = epoch;
+        return ground;
+    }
+
+    private static double blend(double own, double besideX, double besideZ, double corner, double wx, double wz) {
+        return (own * (1 - wx) + besideX * wx) * (1 - wz) + (besideZ * (1 - wx) + corner * wx) * wz;
+    }
+
+    /** The open ground a thing at height {@code y} of a micro column could stand on: in its own layer or the one below. Null for none. */
+    private @Nullable Ground groundUnder(int x, int z, int y) {
+        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z), ny = MicroSpace.normalY(y);
+        if (!MicroSpace.covers(nx, nz)) return null;
+        for (int layer = ny; layer >= ny - 1 && layer >= MicroSpace.NORMAL_MIN_Y; layer--) {
+            Cell cell = cells.at(nx, layer, nz);
+            if (cell.kind() == Kind.SOLID && cell.openTop()) {
+                Ground ground = ground(x, z, nx, layer, nz, cell.profile());
+                return ground.y < y ? ground : null;
+            }
+            if (cell.kind() != Kind.AIR) return null;
+        }
+        return null;
+    }
+
+    /** What stands in the air at a micro position: part of a tree on open ground nearby, a plant on the ground right under it, or nothing. */
+    private BlockState standing(int x, int y, int z, boolean plants) {
+        int plotX = Math.floorDiv(x, PLOT), plotZ = Math.floorDiv(z, PLOT);
+        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+            long roll = Noise.hash(seed ^ TREES, plotX + i, plotZ + j);
+            int treeX = (plotX + i) * PLOT + 3 + (int) (roll % 6), treeZ = (plotZ + j) * PLOT + 3 + (int) ((roll >> 8) % 6);
+            int dx = x - treeX, dz = z - treeZ;
+            if (Math.abs(dx) > TREE_REACH || Math.abs(dz) > TREE_REACH) continue;
+            Ground ground = groundUnder(treeX, treeZ, y);
+            if (ground == null || y - ground.y > TREE_HEIGHT) continue;
+            int groundY = ground.y;
+            Profile.Tree tree = Profile.pick(ground.surface.trees(), (int) ((roll >> 16) % 1000));
+            if (tree == null) continue;
+            BlockState part = part(tree, dx, y - groundY, dz, (int) (roll >> 28));
+            if (part != null) return part;
+        }
+        if (!plants) return AIR;
+        Ground ground = groundUnder(x, z, y);
+        if (ground == null || y != ground.y + 1) return AIR;
+        BlockState plant = Profile.pick(ground.surface.plants(), (int) (Noise.hash(seed ^ PLANTS, x, z) % 1000));
+        return plant != null ? plant : AIR;
+    }
+
+    private static final BlockState OAK_LOG = Blocks.OAK_LOG.defaultBlockState(), BIRCH_LOG = Blocks.BIRCH_LOG.defaultBlockState(),
+            SPRUCE_LOG = Blocks.SPRUCE_LOG.defaultBlockState(), JUNGLE_LOG = Blocks.JUNGLE_LOG.defaultBlockState(),
+            OAK_LEAVES = Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true),
+            BIRCH_LEAVES = Blocks.BIRCH_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true),
+            SPRUCE_LEAVES = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true),
+            JUNGLE_LEAVES = Blocks.JUNGLE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true),
+            CACTUS = Blocks.CACTUS.defaultBlockState(), PACKED_ICE = Blocks.PACKED_ICE.defaultBlockState(),
+            COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState(), MOSSY_COBBLESTONE = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
+
+    /**
+     * The block of a tree (or other standing thing) at a place measured from the ground block it stands on:
+     * {@code dy} is 1 for the first block above the ground. {@code roll} picks its size. Null where it has no block.
+     */
+    static @Nullable BlockState part(Profile.Tree tree, int dx, int dy, int dz, int roll) {
+        if (dy < 1) return null;
+        int ax = Math.abs(dx), az = Math.abs(dz);
+        boolean trunk = dx == 0 && dz == 0;
+        switch (tree) {
+            case OAK: case BIRCH: {
+                int height = 4 + roll % 3;
+                if (trunk && dy <= height) return tree == Profile.Tree.OAK ? OAK_LOG : BIRCH_LOG;
+                if (dy < height - 2 || dy > height + 1) return null;
+                int reach = dy >= height ? 1 : 2;
+                if (ax > reach || az > reach) return null;
+                boolean cornerCut = ax == reach && az == reach && (dy == height + 1 || ((roll >> 4) + dx * 7 + dz * 13 + dy & 1) == 0);
+                return cornerCut ? null : tree == Profile.Tree.OAK ? OAK_LEAVES : BIRCH_LEAVES;
+            }
+            case SPRUCE: {
+                int height = 6 + roll % 3;
+                if (trunk && dy <= height) return SPRUCE_LOG;
+                if (trunk && dy == height + 1) return SPRUCE_LEAVES;
+                if (dy < 3 || dy > height) return null;
+                int reach = (height - dy) % 2 == 0 ? 1 : 2;
+                if (ax > reach || az > reach || reach == 2 && ax == 2 && az == 2) return null;
+                return SPRUCE_LEAVES;
+            }
+            case JUNGLE: {
+                int height = 8 + roll % 4;
+                if (trunk && dy <= height) return JUNGLE_LOG;
+                if (dy < height - 2 || dy > height + 1) return null;
+                int reach = dy > height ? 1 : dy == height ? 2 : 3;
+                if (ax > reach || az > reach || reach == 3 && ax == 3 && az == 3) return null;
+                return JUNGLE_LEAVES;
+            }
+            case CACTUS:
+                return trunk && dy <= 2 + roll % 3 ? CACTUS : null;
+            case ICE_SPIKE: {
+                int height = 6 + roll % 7;
+                if (dy > height) return null;
+                double reach = 2.2 * (1 - dy / (height + 1.0));
+                return dx * dx + dz * dz <= reach * reach ? PACKED_ICE : null;
+            }
+            case BOULDER: {
+                int reach = 1 + roll % 2;
+                if (dx * dx + (dy - 1) * (dy - 1) + dz * dz > reach * reach + 1) return null;
+                return roll % 3 == 0 ? MOSSY_COBBLESTONE : COBBLESTONE;
+            }
+            default:
+                return null;
+        }
+    }
+
+    /**
+     * What a whole cube of 16 blocks is, when it is one block throughout, or null when it has to be worked out block
+     * by block: {@code x}, {@code y}, {@code z} are the cube's lowest corner.
+     */
+    public @Nullable BlockState uniform(int x, int y, int z) {
+        int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
+        if (!MicroSpace.covers(nx, nz)) return AIR;
+        Cell cell = cells.at(nx, ny, nz);
+        int ly = MicroSpace.local(y);
+        switch (cell.kind()) {
+            case AIR: {
+                // Things stand on the open ground of the block below (and its neighbours'), or beside this one.
+                if (ly < TREE_HEIGHT + 1) {
+                    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if (open(nx + i, ny - 1, nz + j) != null) return null;
+                }
+                if (ly + 16 > MicroSpace.SCALE - Profile.DEEPEST) {
+                    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) if ((i != 0 || j != 0) && open(nx + i, ny, nz + j) != null) return null;
+                }
+                return AIR;
+            }
+            case FLUID:
+                return cell.surface() && ly >= FLUID_TOP ? AIR : cell.bulk();
+            case SOLID:
+                return cell.profile() == null && !cell.hollow() && cell.sparse() == null ? cell.bulk() : null;
+            default:
+                return null;
+        }
+    }
+}

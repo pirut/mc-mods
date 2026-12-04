@@ -1,0 +1,63 @@
+package io.github.pirut.microcosm;
+
+/**
+ * Where the micro-world lies and how places in it map to the normal world. The micro-world is the normal world
+ * scaled up {@link #SCALE} times, kept in a far zone of the same cubic world: one normal block is a region of
+ * {@code SCALE} blocks each way. Plain arithmetic, no Minecraft classes.
+ *
+ * <p>Normal block X maps to micro X {@code ORIGIN_X + x * SCALE}, Z to {@code z * SCALE}, and Y to
+ * {@code (y - 64) * SCALE}, so the 256 normal heights from {@link #NORMAL_MIN_Y} to {@link #NORMAL_MAX_Y} fill a cubic
+ * world's 32,768 blocks of height exactly.
+ */
+public final class MicroSpace {
+    /** Micro blocks to one normal block, and its power of two. */
+    public static final int SCALE = 128, SHIFT = 7;
+    /** Micro X of normal X 0: a power of two, so far terrain columns of every level line up in both worlds. */
+    public static final int ORIGIN_X = 1 << 24;
+    /** Normal blocks from X 0 and Z 0, each way, that have a micro-world. */
+    public static final int REACH = 100_000;
+    /** Block X where the micro-world's zone starts: a multiple of 4,096, as the engine asks. */
+    public static final int ZONE_MIN_X = ORIGIN_X - REACH * SCALE;
+    /** The normal heights that have a micro-world. */
+    public static final int NORMAL_MIN_Y = -64, NORMAL_MAX_Y = 191;
+    /** The normal height whose block starts at micro Y 0. */
+    private static final int Y_ZERO = 64;
+
+    private MicroSpace() {}
+
+    /** Whether block X lies in the micro-world's zone. */
+    public static boolean inZone(double x) { return x >= ZONE_MIN_X; }
+
+    /** Whether a normal column has a micro-world. */
+    public static boolean covers(int normalX, int normalZ) {
+        return normalX >= -REACH && normalX < REACH && normalZ >= -REACH && normalZ < REACH;
+    }
+
+    /** Whether a normal block has a micro-world. */
+    public static boolean covers(int normalX, int normalY, int normalZ) {
+        return covers(normalX, normalZ) && normalY >= NORMAL_MIN_Y && normalY <= NORMAL_MAX_Y;
+    }
+
+    /** The normal block a micro block lies in. */
+    public static int normalX(int microX) { return (microX - ORIGIN_X) >> SHIFT; }
+    public static int normalY(int microY) { return (microY >> SHIFT) + Y_ZERO; }
+    public static int normalZ(int microZ) { return microZ >> SHIFT; }
+
+    /** The lowest micro coordinate of a normal block's region. */
+    public static int microX(int normalX) { return ORIGIN_X + (normalX << SHIFT); }
+    public static int microY(int normalY) { return (normalY - Y_ZERO) << SHIFT; }
+    public static int microZ(int normalZ) { return normalZ << SHIFT; }
+
+    /** A micro block's place inside its normal block's region, 0 to {@code SCALE - 1}. */
+    public static int local(int micro) { return micro & (SCALE - 1); }
+
+    /** An exact point of the normal world as a point of the micro-world. */
+    public static double toMicroX(double normalX) { return ORIGIN_X + normalX * SCALE; }
+    public static double toMicroY(double normalY) { return (normalY - Y_ZERO) * SCALE; }
+    public static double toMicroZ(double normalZ) { return normalZ * SCALE; }
+
+    /** An exact point of the micro-world as a point of the normal world. */
+    public static double toNormalX(double microX) { return (microX - ORIGIN_X) / SCALE; }
+    public static double toNormalY(double microY) { return microY / SCALE + Y_ZERO; }
+    public static double toNormalZ(double microZ) { return microZ / SCALE; }
+}

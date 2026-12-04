@@ -1,0 +1,27 @@
+package io.github.pirut.microcosm.fabric;
+
+import io.github.pirut.microcosm.GliderItem;
+import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.ShrinkRayItem;
+import io.github.pirut.microcosm.Shrinking;
+import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.CreativeModeTabs;
+import net.minecraft.world.item.Item;
+
+public final class MicrocosmFabric implements ModInitializer {
+    @Override
+    public void onInitialize() {
+        Item shrinkRay = Registry.register(BuiltInRegistries.ITEM, Microcosm.id("shrink_ray"), new ShrinkRayItem(new Item.Properties()));
+        Item glider = Registry.register(BuiltInRegistries.ITEM, Microcosm.id("dandelion_glider"), new GliderItem(new Item.Properties()));
+        ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
+            entries.accept(shrinkRay);
+            entries.accept(glider);
+        });
+        ServerTickEvents.END_SERVER_TICK.register(Shrinking::tick);
+        Microcosm.init("fabric");
+    }
+}

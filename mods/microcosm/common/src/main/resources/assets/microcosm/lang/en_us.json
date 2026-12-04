@@ -1,0 +1,9 @@
+{
+  "item.microcosm.shrink_ray": "Shrink Ray",
+  "item.microcosm.shrink_ray.hint": "Use to shrink into the world on the blocks. Use again to grow back.",
+  "item.microcosm.dandelion_glider": "Dandelion Glider",
+  "item.microcosm.dandelion_glider.hint": "Hold it while falling to drift down slowly.",
+  "microcosm.ray.needs_cubic": "The Shrink Ray only works in the overworld of a Cubic world.",
+  "microcosm.ray.out_of_reach": "There is no micro-world this far out, or this high or deep.",
+  "microcosm.ray.busy": "Stand on your own feet to use the Shrink Ray."
+}

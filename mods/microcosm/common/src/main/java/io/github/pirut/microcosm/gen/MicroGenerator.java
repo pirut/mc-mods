@@ -1,0 +1,264 @@
+package io.github.pirut.microcosm.gen;
+
+import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.far.Far;
+import io.github.pirut.chunks3.gen.CubeGenerator;
+import io.github.pirut.chunks3.gen.FarColumn;
+import io.github.pirut.microcosm.MicroSpace;
+import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.gen.Cells.Cell;
+import io.github.pirut.microcosm.gen.Cells.Kind;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.IdMap;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.chunk.PalettedContainer;
+
+/**
+ * Makes the micro-world: the zone of a Cubic world's overworld where every block of the normal world is a region of
+ * {@link MicroSpace#SCALE} blocks each way (see {@link MicroTerrain}). Near terrain is sampled block by block; the far
+ * terrain past a normal block or so is the main generator's own far terrain of the normal world, moved into place, so
+ * the normal world stands round a shrunken player as a giant landscape out to the horizon.
+ */
+public final class MicroGenerator implements CubeGenerator {
+    public static final String ID = "microcosm-v1";
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    /** The far level whose voxels are one normal block: from here up the main generator's far terrain is used. */
+    private static final int NORMAL_LEVEL = MicroSpace.SHIFT;
+
+    private final CubeGenerator main;
+    private final Edits edits;
+    private final Source source;
+    private final Cells cells;
+    private final MicroTerrain terrain;
+    private final IdMap<Holder<Biome>> biomeIds;
+    private final Registry<Biome> biomes;
+    private final Holder<Biome> plains;
+    @Nullable private volatile ServerLevel level;
+
+    public MicroGenerator(long seed, Registry<Biome> biomes, CubeGenerator main, Edits edits) {
+        this.main = main;
+        this.edits = edits;
+        this.source = new Source(main, edits);
+        this.cells = new Cells(source);
+        this.terrain = new MicroTerrain(cells, seed ^ 0x4D4943524FL);
+        this.biomes = biomes;
+        this.biomeIds = biomes.asHolderIdMap();
+        this.plains = biomes.getHolderOrThrow(Biomes.PLAINS);
+    }
+
+    /** Opens the micro-world of a Cubic world's overworld, as {@code Cubic.worldTypeZone} asks. */
+    public static CubeGenerator open(ServerLevel level, Path folder, CubeGenerator main) {
+        return new MicroGenerator(level.getSeed(), level.registryAccess().registryOrThrow(Registries.BIOME), main, Edits.load(folder));
+    }
+
+    public MicroTerrain terrain() { return terrain; }
+    public Edits edits() { return edits; }
+    /** The level this generator makes cubes for, once it is attached. */
+    public @Nullable ServerLevel level() { return level; }
+
+    /** A block of the normal world changed: the micro-world is made from the new block from now on. */
+    public void normalBlockChanged(BlockPos pos, BlockState state) {
+        if (!MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) return;
+        edits.put(pos.getX(), pos.getY(), pos.getZ(), state);
+        cells.changed(pos.getX(), pos.getY(), pos.getZ());
+    }
+
+    @Override public String id() { return ID; }
+    @Override public void attach(ServerLevel level) {
+        this.level = level;
+        Microcosm.attached(this);
+    }
+    @Override public void detach() {
+        edits.save();
+        Microcosm.detached(this);
+        level = null;
+    }
+    @Override public void serverStopping() { edits.save(); }
+
+    // Cubes ----------------------------------------------------------------------------------
+
+    private LevelChunkSection section(BlockState fill, Holder<Biome> biome) {
+        LevelChunkSection section = new LevelChunkSection(
+                new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, fill, PalettedContainer.Strategy.SECTION_STATES),
+                new PalettedContainer<>(biomeIds, biome, PalettedContainer.Strategy.SECTION_BIOMES));
+        section.recalcBlockCounts();
+        return section;
+    }
+
+    @Override public LevelChunkSection generate(int cubeX, int cubeY, int cubeZ) {
+        int x0 = cubeX << 4, y0 = cubeY << 4, z0 = cubeZ << 4;
+        Holder<Biome> biome = biomeAt(x0, y0, z0);
+        BlockState uniform = terrain.uniform(x0, y0, z0);
+        if (uniform != null) return section(uniform, biome);
+        LevelChunkSection section = section(AIR, biome);
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 0; y < 16; y++) {
+            BlockState state = terrain.at(x0 + x, y0 + y, z0 + z, true);
+            if (!state.isAir()) section.setBlockState(x, y, z, state, false);
+        }
+        return section;
+    }
+
+    private Holder<Biome> biomeAt(int x, int y, int z) {
+        int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
+        Cell cell = cells.at(nx, ny, nz);
+        // The air over a block belongs to the world on that block.
+        if (cell.kind() == Kind.AIR) cell = cells.at(nx, ny - 1, nz);
+        Profile profile = cell.profile();
+        return profile == null ? plains : biomes.getHolderOrThrow(profile.biome());
+    }
+
+    @Override public @Nullable Holder<Biome> biome(int x, int y, int z) { return biomeAt(x, y, z); }
+
+    // Heights --------------------------------------------------------------------------------
+
+    private static int clampNormal(int y) { return Math.clamp(y, MicroSpace.NORMAL_MIN_Y, MicroSpace.NORMAL_MAX_Y); }
+    private static int regionTop(int normalY) { return MicroSpace.microY(clampNormal(normalY)) + MicroSpace.SCALE - 1; }
+
+    /** The lowest the ground of a micro column can lie: its normal block's top, less the deepest hills can cut. */
+    @Override public int surfaceY(int x, int z) {
+        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
+        if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
+        return regionTop(source.ground(nx, nz)) - Profile.DEEPEST;
+    }
+    @Override public int lowestGround(int cubeX, int cubeZ) { return surfaceY(cubeX << 4, cubeZ << 4); }
+    @Override public int lowestSurface(int cubeX, int cubeZ) { return surfaceY(cubeX << 4, cubeZ << 4); }
+    @Override public int highestSurface(int cubeX, int cubeZ) { return skyTopY(cubeX << 4, cubeZ << 4); }
+
+    @Override public int waterY(int x, int z) {
+        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
+        if (!MicroSpace.covers(nx, nz)) return Integer.MIN_VALUE;
+        int water = main.waterY(nx, nz);
+        if (water == Integer.MIN_VALUE || water < MicroSpace.NORMAL_MIN_Y || water > MicroSpace.NORMAL_MAX_Y) return Integer.MIN_VALUE;
+        return MicroSpace.microY(water) + MicroTerrain.FLUID_TOP - 1;
+    }
+
+    /** The top of the highest normal block of the column that is not air. */
+    @Override public int skyTopY(int x, int z) {
+        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
+        if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
+        return regionTop(source.top(nx, nz));
+    }
+
+    @Override public int seaLevel() { return MicroSpace.microY(main.seaLevel()) + MicroTerrain.FLUID_TOP - 1; }
+    @Override public int highestGenerated() { return CubeWorld.MAX_Y; }
+    @Override public boolean zoomSnapshotsOffThread() { return true; }
+    @Override public boolean farBlocks() { return true; }
+
+    @Override public String describe(BlockPos feet) {
+        int nx = MicroSpace.normalX(feet.getX()), ny = MicroSpace.normalY(feet.getY()), nz = MicroSpace.normalZ(feet.getZ());
+        return "In the micro-world, on the block at " + nx + ", " + ny + ", " + nz + " of the normal world";
+    }
+
+    // Far terrain ----------------------------------------------------------------------------
+
+    @Override public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
+        out.packet = null;
+        out.sections.clear();
+        java.util.Arrays.fill(out.drops, (short) 0);
+        if (level >= NORMAL_LEVEL && (level > NORMAL_LEVEL || main.farBlocks())) normalColumn(level, columnX, columnZ, out);
+        else sampledColumn(level, columnX, columnZ, out);
+    }
+
+    /**
+     * A far column whose voxels are whole normal blocks (or more): the main generator's far column of the same piece
+     * of the normal world, lifted into the micro-world's heights. At one block a voxel, what players changed is laid
+     * over it.
+     */
+    private void normalColumn(int level, int columnX, int columnZ, FarColumn out) {
+        int normalLevel = level - NORMAL_LEVEL, width = 16 << normalLevel;
+        // The micro-world's origin is 2^17 normal blocks along X, a whole number of columns at every level.
+        int normalColumnX = columnX - ((MicroSpace.ORIGIN_X >> MicroSpace.SHIFT) >> (normalLevel + 4));
+        int x0 = normalColumnX * width, z0 = columnZ * width;
+        // Nothing here unless filled below: no ground at any height.
+        out.bottom = CubeWorld.MIN_Y >> (level + 4);
+        if (!MicroSpace.covers(x0, z0) || !MicroSpace.covers(x0 + width - 1, z0 + width - 1)) return;
+        FarColumn normal = new FarColumn();
+        main.farColumn(normalLevel, normalColumnX, columnZ, normal);
+        List<LevelChunkSection> sections = new ArrayList<>(normal.sections);
+        int bottom = normal.bottom;
+        if (normalLevel == 0) bottom = overlay(normalColumnX, columnZ, bottom, sections);
+        // Normal Y 64 is micro Y 0: so many sections of this level down.
+        int shift = 64 >> (normalLevel + 4);
+        int lowest = CubeWorld.MIN_Y >> (level + 4), highest = CubeWorld.MAX_Y >> (level + 4);
+        int first = Math.max(0, lowest - (bottom - shift));
+        int last = Math.min(sections.size(), highest - (bottom - shift) + 1);
+        if (first >= last) return;
+        out.bottom = bottom - shift + first;
+        out.sections.addAll(sections.subList(first, last));
+    }
+
+    /** Lays the changed blocks of a 16 by 16 column of normal blocks over its far sections; returns the new bottom. */
+    private int overlay(int chunkX, int chunkZ, int bottom, List<LevelChunkSection> sections) {
+        int[] base = {bottom};
+        edits.forEachIn(chunkX, chunkZ, (x, y, z, state) -> {
+            int index = (y >> 4) - base[0];
+            if (index < 0 || index >= Far.MAX_SECTIONS) return;
+            while (sections.size() <= index) sections.add(null);
+            LevelChunkSection section = sections.get(index);
+            if (section == null) {
+                if (state.isAir()) return;
+                section = section(AIR, plains);
+                sections.set(index, section);
+            }
+            section.setBlockState(x & 15, y & 15, z & 15, state.isAir() ? AIR : farState(state), false);
+        });
+        return base[0];
+    }
+
+    /** A block as far terrain shows it: whole cubes only. */
+    private static BlockState farState(BlockState state) {
+        Cell cell = Cells.classify(state, AIR);
+        return cell.kind() == Kind.AIR ? AIR : cell.kind() == Kind.SOLID && cell.profile() != null ? state : cell.bulk();
+    }
+
+    /** A far column whose voxels are smaller than a normal block: sampled from the micro-world itself, without its small plants. */
+    private void sampledColumn(int level, int columnX, int columnZ, FarColumn out) {
+        int voxel = 1 << level, width = 16 * voxel, x0 = columnX * width, z0 = columnZ * width, half = voxel >> 1;
+        int nx0 = MicroSpace.normalX(x0), nx1 = MicroSpace.normalX(x0 + width - 1), nz0 = MicroSpace.normalZ(z0), nz1 = MicroSpace.normalZ(z0 + width - 1);
+        // Nothing here unless filled below: no ground at any height.
+        out.bottom = CubeWorld.MIN_Y >> (level + 4);
+        if (!MicroSpace.covers(nx0, nz0) || !MicroSpace.covers(nx1, nz1)) return;
+        // From the lowest ground in and beside the column (a cliff's foot shows its face) to the highest thing in it.
+        int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
+        for (int nz = nz0 - 1; nz <= nz1 + 1; nz++) for (int nx = nx0 - 1; nx <= nx1 + 1; nx++) {
+            if (!MicroSpace.covers(nx, nz)) continue;
+            low = Math.min(low, source.ground(nx, nz));
+            if (nx >= nx0 && nx <= nx1 && nz >= nz0 && nz <= nz1) high = Math.max(high, source.top(nx, nz));
+        }
+        int minY = MicroSpace.microY(clampNormal(low)) + MicroSpace.SCALE - 1 - Profile.DEEPEST - voxel;
+        int maxY = Math.min(regionTop(high) + MicroTerrain.TREE_HEIGHT + 1, CubeWorld.MAX_Y);
+        minY = Math.max(minY, CubeWorld.MIN_Y);
+        int bottom = minY >> (level + 4), highest = maxY >> (level + 4);
+        // Columns taller than the section budget keep their top, where the view is.
+        bottom = Math.max(bottom, highest - Far.MAX_SECTIONS + 1);
+        out.bottom = bottom;
+        Holder<Biome> biome = biomeAt(x0 + width / 2, MicroSpace.microY(clampNormal(high)), z0 + width / 2);
+        for (int index = 0; index <= highest - bottom; index++) {
+            int y0 = (bottom + index) * width;
+            LevelChunkSection section = null;
+            for (int cz = 0; cz < 16; cz++) for (int cx = 0; cx < 16; cx++) for (int vy = 0; vy < 16; vy++) {
+                BlockState state = terrain.at(x0 + cx * voxel + half, y0 + vy * voxel + half, z0 + cz * voxel + half, level == Far.FINEST_LEVEL);
+                if (state.isAir()) continue;
+                if (section == null) section = section(AIR, biome);
+                section.setBlockState(cx, vy, cz, state, false);
+            }
+            out.sections.add(section);
+        }
+        // Air at the top is the same as nothing there.
+        while (!out.sections.isEmpty() && out.sections.get(out.sections.size() - 1) == null) out.sections.remove(out.sections.size() - 1);
+    }
+}
