@@ -95,7 +95,7 @@ public final class Cubic {
     /** How an adopted dimension's cubes are made: vanilla's overworld, with the ground going on down to a deep bedrock floor. */
     public static final CubicDimension.Generators WORLD_TYPE = (level, folder) -> {
         CubeGenerator main = new OverworldGenerator(level.getSeed(), level.registryAccess());
-        WorldTypeZone zone = worldTypeZone;
+        WorldTypeZone zone = Cubic.worldTypeZone;
         // Only the overworld carries the zone: another adopted dimension is the plain world type.
         if (zone == null || !Level.OVERWORLD.equals(level.dimension())) return main;
         return new io.github.pirut.chunks3.gen.ZonedGenerator(main, zone.generators().open(level, folder, main), zone.minX());
