@@ -366,7 +366,7 @@ public final class ShotsMod {
         Thread.sleep(2000);
         run(() -> mc().setScreen(BibleScreens.devotional(mc().screen, "spurgeon-morning-evening", LocalDate.now(), false)));
         Thread.sleep(3000);
-        run(() -> mc().setScreen(call(() -> BibleScreens.topic(mc().screen, "torrey", "Prayer"))));
+        run(() -> mc().setScreen(BibleScreens.topic(mc().screen, "torrey", "Prayer")));
         Thread.sleep(3000);
         run(() -> mc().setScreen(null));
         Thread.sleep(1500);
