@@ -155,7 +155,8 @@ public final class Topical {
             int at = t.indexOf(groups.get(0));
             if (at >= 0) t = t.substring(0, at);
         }
-        t = t.trim().replaceAll("[,;:.\\s]+$", "");
+        // Nave marks sub-points with a leading dot (".A shepherd").
+        t = t.trim().replaceAll("[,;:.\\s]+$", "").replaceAll("^[.\\s]+", "");
         return t;
     }
 

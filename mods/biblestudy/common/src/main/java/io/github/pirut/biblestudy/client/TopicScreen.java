@@ -111,7 +111,9 @@ final class TopicScreen extends BibleScreen {
         }
 
         public void render(GuiGraphics g, int x, int y, int w, int mx, int my, boolean hovered) {
-            for (int i = 0; i < lines.size(); i++) g.drawString(font, lines.get(i), x + 4, y + 3 + i * 10, Theme.INK, false);
+            // A point with no verses of its own heads the points under it.
+            int color = links.isEmpty() ? Theme.RED : Theme.INK;
+            for (int i = 0; i < lines.size(); i++) g.drawString(font, lines.get(i), x + 4, y + 3 + i * 10, color, false);
             int top = linksTop(y);
             for (int i = 0; i < links.size(); i++) {
                 Link l = links.get(i);
