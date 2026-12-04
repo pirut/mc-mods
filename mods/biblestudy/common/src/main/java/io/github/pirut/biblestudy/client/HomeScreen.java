@@ -6,7 +6,14 @@ import io.github.pirut.biblestudy.core.Plans;
 import io.github.pirut.biblestudy.core.Ref;
 import io.github.pirut.biblestudy.core.UserData;
 import io.github.pirut.biblestudy.core.VerseOfTheDay;
+import com.mojang.math.Axis;
+import io.github.pirut.biblestudy.BibleStudy;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 
@@ -14,6 +21,7 @@ import net.minecraft.network.chat.Component;
 final class HomeScreen extends BibleScreen {
     private int votdTop, votdBottom;
     private boolean waiting;
+    private int buttonsTop;
 
     HomeScreen() {
         super(Component.translatable("biblestudy.title"), null);
@@ -37,12 +45,14 @@ final class HomeScreen extends BibleScreen {
         votdBottom = votdTop + 70;
         int bw = (pw - 30) / 2;
         int y = py + ph - 4 - 24 * 3;
+        buttonsTop = y;
         Ref last = user.lastRead();
         Plans.Plan plan = user.activePlan() == null ? null : Plans.get(user.activePlan());
         if (plan != null) {
             int day = PlanScreen.nextDay(plan);
             if (day >= 0) {
                 y -= 24;
+                buttonsTop = y;
                 addRenderableWidget(Button.builder(Component.translatable("biblestudy.home.today", day + 1, plan.summary(day)),
                         b -> PlanScreen.openDay(this, plan, day)).bounds(px + 10, y, pw - 20, 20).build());
                 y += 24;
@@ -121,7 +131,25 @@ final class HomeScreen extends BibleScreen {
             y2 += 22;
         }
         String kept = Component.translatable("biblestudy.home.kept", user.bookmarks().size(), user.highlights().size(), user.notes().size()).getString();
-        drawCentered(g, kept, y2, Theme.MUTED);
+        y2 += drawCentered(g, kept, y2, Theme.MUTED);
+        // The Bible itself, turning gently, in whatever room is left above the buttons.
+        int room = buttonsTop - 6 - y2;
+        if (room >= 28) bible3d(g, px + pw / 2, y2 + room / 2, Math.min(room - 4, 72));
+    }
+
+    /** Draws the 3D Bible item {@code size} pixels high, rocking a little from side to side. */
+    private void bible3d(GuiGraphics g, int cx, int cy, int size) {
+        Item item = BuiltInRegistries.ITEM.get(ResourceLocation.fromNamespaceAndPath(BibleStudy.MOD_ID, "bible"));
+        if (item == Items.AIR) return;
+        float angle = (float) Math.sin((System.currentTimeMillis() % 6283L) / 1000.0) * 30f;
+        g.pose().pushPose();
+        g.pose().translate(cx, cy, 100);
+        g.pose().scale(size / 16f, size / 16f, size / 16f);
+        g.pose().mulPose(Axis.YP.rotationDegrees(angle));
+        // renderItem centres the item at (8, 8) and lifts it by 150; undo both so it turns about its own middle.
+        g.pose().translate(-8, -8, -150);
+        g.renderItem(new ItemStack(item), 0, 0);
+        g.pose().popPose();
     }
 
     private int drawCentered(GuiGraphics g, String text, int y, int color) {
