@@ -493,7 +493,8 @@ public final class ShotsMod {
                 double nx = io.github.pirut.microcosm.MicroSpace.toNormalX(p.getX()), nz = io.github.pirut.microcosm.MicroSpace.toNormalZ(p.getZ());
                 for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(8))) {
                     cow.setNoAi(false);
-                    cow.getNavigation().moveTo(nx - 2, start.getY(), nz - 2, 1.3);
+                    boolean going = cow.getNavigation().moveTo(nx, start.getY(), nz, 1.3);
+                    LOG.info("[shots] cow at {} sent to {} {} {}: {}", cow.position(), nx, start.getY(), nz, going);
                 }
             });
             look(-45, -35);
@@ -504,6 +505,11 @@ public final class ShotsMod {
                 flung = mc().player.distanceToSqr(before[0], before[1], before[2]) > 36;
             }
             LOG.info("[shots] flung clear of the cow's foot: {}", flung);
+            server((level, p) -> {
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(12)))
+                    LOG.info("[shots] cow ended at {}, player's normal spot {} {} {}", cow.position(), io.github.pirut.microcosm.MicroSpace.toNormalX(before[0]),
+                            io.github.pirut.microcosm.MicroSpace.toNormalY(before[1]), io.github.pirut.microcosm.MicroSpace.toNormalZ(before[2]));
+            });
             Thread.sleep(1500);
             look(-45, -35);
             shot("55-after-the-cow");
