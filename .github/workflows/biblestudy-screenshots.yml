@@ -49,6 +49,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
           BIBLESTUDY_FILM: '1'
+          BIBLESTUDY_FILM_MODE: chapel
         run: |
           out="${{ runner.temp }}/biblestudy-shots"
           mkdir -p "$out" mods/biblestudy/neoforge/run-shots
@@ -97,6 +98,21 @@ jobs:
             base64 -w 8000 "${f%.png}.jpg"
             echo "END-FILE"
           done
+          idx=$(grep -rl --include='*.json' 'minecraft/sounds/random/click.ogg' "$HOME" 2>/dev/null | head -n 1 || true)
+          echo "asset index: $idx"
+          if [ -n "$idx" ]; then
+            objs="$(dirname "$(dirname "$idx")")/objects"
+            mkdir -p sfx
+            for n in item/book/open_flip1 item/book/open_flip2 item/book/open_flip3 item/book/close_put1 random/click random/pop random/orb random/levelup block/chiseled_bookshelf/insert1 block/chiseled_bookshelf/pickup1 ui/toast/in ui/stonecutter/cut1 block/amethyst/shimmer block/amethyst/resonate1 block/bell/bell_use01 random/anvil_use; do
+              h=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['objects'].get('minecraft/sounds/'+sys.argv[2]+'.ogg',{}).get('hash',''))" "$idx" "$n")
+              [ -n "$h" ] && [ -f "$objs/${h:0:2}/$h" ] && cp "$objs/${h:0:2}/$h" "sfx/$(echo "$n" | tr / _).ogg" || echo "no sound $n"
+            done
+            for f in sfx/*.ogg; do
+              echo "BEGIN-FILE $(basename "$f") $(sha256sum < "$f" | cut -c1-64)"
+              base64 -w 8000 "$f"
+              echo "END-FILE"
+            done
+          fi
           for f in *.mp4; do
             echo "BEGIN-FILE $f $(sha256sum < "$f" | cut -c1-64)"
             base64 -w 8000 "$f"

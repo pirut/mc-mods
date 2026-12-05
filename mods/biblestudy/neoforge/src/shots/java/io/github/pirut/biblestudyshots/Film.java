@@ -267,9 +267,179 @@ final class Film {
         return true;
     }
 
-    void film() throws Exception {
+    private static boolean chapelMode() {
+        return "chapel".equals(System.getenv("BIBLESTUDY_FILM_MODE"));
+    }
+
+    private static void put(net.minecraft.server.level.ServerLevel l, net.minecraft.core.BlockPos o, int x, int y, int z, net.minecraft.world.level.block.state.BlockState s) {
+        l.setBlock(o.offset(x, y, z), s, 2);
+    }
+
+    /** A small chapel in the sky: the altar and its window to the west (x = 0), the door end at x = 14. */
+    private static void buildChapel(net.minecraft.server.level.ServerLevel l, net.minecraft.core.BlockPos o) {
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        var planks = net.minecraft.world.level.block.Blocks.SPRUCE_PLANKS.defaultBlockState();
+        var brick = net.minecraft.world.level.block.Blocks.STONE_BRICKS.defaultBlockState();
+        var wall = net.minecraft.world.level.block.Blocks.WHITE_TERRACOTTA.defaultBlockState();
+        var log = net.minecraft.world.level.block.Blocks.SPRUCE_LOG.defaultBlockState();
+        var stairs = net.minecraft.world.level.block.Blocks.SPRUCE_STAIRS.defaultBlockState();
+        var HF = net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
+        for (int x = -1; x <= 15; x++) for (int y = 0; y <= 13; y++) for (int z = -6; z <= 6; z++) put(l, o, x, y, z, air);
+        for (int x = 0; x <= 14; x++) for (int z = -5; z <= 5; z++) put(l, o, x, 0, z, planks);
+        for (int x = 0; x <= 14; x++) {
+            for (int y = 1; y <= 6; y++) {
+                var s = x % 4 == 2 || x == 0 || x == 14 ? log : y == 1 ? brick : wall;
+                put(l, o, x, y, -5, s);
+                put(l, o, x, y, 5, s);
+            }
+        }
+        for (int z = -4; z <= 4; z++) {
+            for (int y = 1; y <= 6; y++) {
+                put(l, o, 0, y, z, y == 1 ? brick : wall);
+                put(l, o, 14, y, z, y == 1 ? brick : wall);
+            }
+        }
+        for (int y = 7; y <= 11; y++) for (int z = -(11 - y); z <= 11 - y; z++) {
+            put(l, o, 0, y, z, wall);
+            put(l, o, 14, y, z, wall);
+        }
+        for (int x = 0; x <= 14; x++) {
+            for (int k = 0; k <= 4; k++) {
+                put(l, o, x, 7 + k, -(5 - k), stairs.setValue(HF, net.minecraft.core.Direction.SOUTH));
+                put(l, o, x, 7 + k, 5 - k, stairs.setValue(HF, net.minecraft.core.Direction.NORTH));
+            }
+            put(l, o, x, 12, 0, planks);
+        }
+        // Side windows.
+        var glass = new net.minecraft.world.level.block.state.BlockState[] {
+            net.minecraft.world.level.block.Blocks.ORANGE_STAINED_GLASS.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.YELLOW_STAINED_GLASS.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.LIGHT_BLUE_STAINED_GLASS.defaultBlockState()};
+        int[] wx = {4, 8, 12};
+        for (int i = 0; i < 3; i++) for (int y = 3; y <= 5; y++) {
+            put(l, o, wx[i], y, -5, glass[(i + y) % 3]);
+            put(l, o, wx[i], y, 5, glass[(i + y + 1) % 3]);
+        }
+        // The altar window: a golden cross in blue glass.
+        for (int y = 3; y <= 8; y++) for (int z = -2; z <= 2; z++) {
+            boolean cross = z == 0 || (y == 6 && Math.abs(z) <= 1);
+            put(l, o, 0, y, z, cross ? glass[1] : (Math.abs(z) == 2 ? net.minecraft.world.level.block.Blocks.WHITE_STAINED_GLASS.defaultBlockState() : glass[2]));
+        }
+        // Dais, altar, candles, lectern.
+        var slab = net.minecraft.world.level.block.Blocks.SMOOTH_QUARTZ_SLAB.defaultBlockState();
+        for (int x = 1; x <= 3; x++) for (int z = -3; z <= 3; z++) put(l, o, x, 1, z, slab);
+        var quartz = net.minecraft.world.level.block.Blocks.QUARTZ_BLOCK.defaultBlockState();
+        var candle = net.minecraft.world.level.block.Blocks.WHITE_CANDLE.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.LIT, true);
+        var CANDLES = net.minecraft.world.level.block.state.properties.BlockStateProperties.CANDLES;
+        for (int z = -1; z <= 1; z++) put(l, o, 1, 1, z, quartz);
+        put(l, o, 1, 2, -1, candle.setValue(CANDLES, 3));
+        put(l, o, 1, 2, 1, candle.setValue(CANDLES, 3));
+        for (int z : new int[] {-3, 3}) {
+            put(l, o, 2, 1, z, net.minecraft.world.level.block.Blocks.CHISELED_QUARTZ_BLOCK.defaultBlockState());
+            put(l, o, 2, 2, z, candle.setValue(CANDLES, 4));
+        }
+        put(l, o, 3, 1, 0, net.minecraft.world.level.block.Blocks.LECTERN.defaultBlockState().setValue(HF, net.minecraft.core.Direction.EAST)
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HAS_BOOK, true));
+        // Aisle, pews, lanterns.
+        var carpet = net.minecraft.world.level.block.Blocks.RED_CARPET.defaultBlockState();
+        for (int x = 4; x <= 13; x++) put(l, o, x, 1, 0, carpet);
+        for (int x = 6; x <= 12; x += 2) for (int z = 2; z <= 4; z++) {
+            put(l, o, x, 1, z, stairs.setValue(HF, net.minecraft.core.Direction.EAST));
+            put(l, o, x, 1, -z, stairs.setValue(HF, net.minecraft.core.Direction.EAST));
+        }
+        var chain = net.minecraft.world.level.block.Blocks.CHAIN.defaultBlockState();
+        var lantern = net.minecraft.world.level.block.Blocks.LANTERN.defaultBlockState()
+                .setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HANGING, true);
+        for (int x = 3; x <= 11; x += 4) for (int z : new int[] {-3, 3}) {
+            put(l, o, x, 8, z, chain);
+            put(l, o, x, 7, z, chain);
+            put(l, o, x, 6, z, lantern);
+        }
+    }
+
+    private static void standAt(double x, double y, double z) {
+        LocalPlayer p = mc().player;
+        if (p == null) return;
+        p.setPos(x, y, z);
+        p.xo = p.xOld = x;
+        p.yo = p.yOld = y;
+        p.zo = p.zOld = z;
+        p.setDeltaMovement(0, 0, 0);
+    }
+
+    private void chapel(float yaw0) throws Exception {
+        net.minecraft.core.BlockPos o = ShotsMod.call(() -> mc().getSingleplayerServer().submit(() -> {
+            var server = mc().getSingleplayerServer();
+            ServerPlayer p = server.getPlayerList().getPlayers().get(0);
+            net.minecraft.core.BlockPos at = p.blockPosition().above(60);
+            buildChapel(server.overworld(), at);
+            server.overworld().setDayTime(11700);
+            p.teleportTo(at.getX() + 12.5, at.getY() + 1, at.getZ() + 0.5);
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            return at;
+        }).get(60, TimeUnit.SECONDS));
+        double ox = o.getX(), oy = o.getY() + 1, oz = o.getZ() + 0.5;
+        ShotsMod.LOG.info("[shots] chapel at {}", o);
+        vsleep(4000);
+        ShotsMod.run(() -> slot(8));
+        look(90, -4);
+        still("survey-chapel-west");
+        look(90, -40);
+        still("survey-chapel-up");
+        look(-90, 0);
+        ShotsMod.run(() -> standAt(ox + 4.5, oy, oz));
+        vsleep(600);
+        still("survey-chapel-east");
+        ShotsMod.run(() -> standAt(ox + 12.5, oy, oz));
+        look(60, 0);
+        vsleep(600);
+        still("survey-chapel-side");
+        for (long t : new long[] {11300, 12000, 12300}) {
+            look(90, -4);
+            time(t);
+            still("survey-chapel-west-" + t);
+        }
+        time(11700);
+        // A slow walk up the aisle.
+        look(90, -4);
+        vsleep(600);
+        rec("c-dolly", 7.0, "18", t -> {
+            standAt(ox + 12.5 - 0.55 * t, oy, oz);
+            lookNow(90, -4);
+        });
+        time(12000);
+        rec("c-dolly-late", 7.0, "18", t -> {
+            standAt(ox + 12.5 - 0.55 * t, oy, oz);
+            lookNow(90, -4);
+        });
+        time(11700);
+        // The Bible in hand, in the wide window (the kept part looks about 35 degrees right of the camera).
+        resize(3414, 1920);
+        vf = "vflip,crop=1080:1920:2334:0";
+        ShotsMod.run(() -> {
+            standAt(ox + 11.5, oy, oz);
+            slot(0);
+        });
+        look(55, -3);
+        vsleep(1000);
+        rec("c-hand", 7.0, "18", t -> {
+            standAt(ox + 11.5 - 0.3 * t, oy, oz);
+            lookNow((float) (53 + 0.6 * t), -3);
+        });
+        ShotsMod.run(() -> slot(8));
+        vsleep(600);
+        rec("c-hand-raise", 5.0, "18", t -> {
+            standAt(ox + 11.5 - 0.3 * t, oy, oz);
+            lookNow((float) (53 + 0.6 * t), -3);
+        }, at(0.8, () -> slot(0)));
+        vf = "vflip";
+        resize(1080, 1920);
+    }
+
+    private void prepare(Library lib) throws Exception {
         String[] ids = {"BSB", "KJVPCE", "SpaRV", "ChiUn", "GerBoLut", "FreBDM1744", "KorRV", "RusSynodal", "JapKougo"};
-        Library lib = ShotsMod.call(BibleClient::library);
         for (String id : ids) lib.download(id);
         StudyPacks packs = ShotsMod.call(BibleClient::packs);
         for (StudyPacks.Pack p : StudyPacks.ALL) packs.download(p.id());
@@ -302,6 +472,11 @@ final class Film {
             u.setStudied("torrey", "torrey:faith", true);
             u.setStudied("torrey", "torrey:grace", true);
         });
+    }
+
+    void film() throws Exception {
+        Library lib = ShotsMod.call(BibleClient::library);
+        if (!chapelMode()) prepare(lib);
 
         // A world to film in.
         ShotsMod.run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
@@ -356,6 +531,11 @@ final class Film {
         vsleep(1000);
 
         float yawB = yaw0 + 90;
+        if (chapelMode()) {
+            chapel(yaw0);
+            ShotsMod.LOG.info("[shots] film done");
+            return;
+        }
         // In the world, in a wide window whose right-hand 1080 columns are kept: a tall window alone leaves the hand
         // out of view. What is kept looks about 35 degrees to the right of the camera.
         resize(3414, 1920);
