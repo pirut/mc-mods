@@ -85,6 +85,34 @@ public final class Giants {
         if (WATCHING.size() > players.size()) WATCHING.removeIf(id -> server.getPlayerList().getPlayer(id) == null);
     }
 
+    /** Per small player: the tick they were last brushed aside, so one footfall is one shove. */
+    private static final Map<UUID, Integer> BRUSHED = new HashMap<>();
+
+    /**
+     * A giant that walks over a small player does not notice them, but they notice it: they are flung clear of its
+     * foot, unhurt. {@code x}, {@code y}, {@code z} are where the player is in the normal world.
+     */
+    private static void brush(ServerPlayer player, Entity giant, double x, double y, double z) {
+        double dx = giant.getX() - giant.xo, dz = giant.getZ() - giant.zo;
+        if (dx * dx + dz * dz < 0.0004) return;
+        AABB box = giant.getBoundingBox();
+        if (x < box.minX - 0.04 || x > box.maxX + 0.04 || z < box.minZ - 0.04 || z > box.maxZ + 0.04 || y < box.minY - 0.3 || y > box.minY + 0.3) return;
+        if (player.getAbilities().flying || player.isSpectator() || Shrinking.onTrip(player)) return;
+        Integer last = BRUSHED.get(player.getUUID());
+        if (last != null && player.tickCount - last >= 0 && player.tickCount - last < 15) return;
+        BRUSHED.put(player.getUUID(), player.tickCount);
+        // Away from the middle of the giant, or along its way if they are right under it.
+        double ax = x - giant.getX(), az = z - giant.getZ(), far = Math.sqrt(ax * ax + az * az);
+        if (far < 0.02) {
+            far = Math.sqrt(dx * dx + dz * dz);
+            ax = dx;
+            az = dz;
+        }
+        player.setDeltaMovement(ax / far * 2.4, 1.0, az / far * 2.4);
+        player.hurtMarked = true;
+        player.fallDistance = 0;
+    }
+
     static void tick(MinecraftServer server) {
         ServerLevel level = server.overworld();
         CubeWorld cubes = Microcosm.generator(level) == null ? null : CubicLevel.of(level);
@@ -95,6 +123,7 @@ public final class Giants {
                 boolean small = world != null && player != null && player.level() == level && MicroSpace.inZone(player.getX());
                 if (!small) {
                     if (world != null) world.release(new Hold(id));
+                    BRUSHED.remove(id);
                     if (player != null) sender.accept(player, new GiantsPayload(false, List.of()));
                 }
                 return !small;
@@ -142,6 +171,7 @@ public final class Giants {
                     moving = Math.min(1, living.walkAnimation.speed());
                     head = living.getYHeadRot();
                 }
+                if (entity instanceof LivingEntity) brush(player, entity, x, y, z);
                 giants.add(new Giant(id, entity.getType(), entity.getX(), entity.getY(), entity.getZ(), entity.getYRot(), entity.getXRot(), head,
                         moving, entity.getPose().ordinal(), data, isPlayer ? entity.getUUID() : null, isPlayer ? entity.getScoreboardName() : ""));
             }

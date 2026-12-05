@@ -34,8 +34,11 @@ size, and falls hurt far less down there: you are tiny.
 
 While you are small, the players, mobs and dropped items of the normal world round your block are still there,
 128 times your size and moving: a cow is a hill that walks, a friend's boot comes down like a building. The normal
-world round your block is kept loaded and running while you are down there. For now they are only seen: they cannot
-step on you, and hostile mobs with no full-size player near them despawn as usual.
+world round your block is kept loaded and running while you are down there. They do not notice you, but you notice them: one
+that walks over you flings you clear of its foot, unhurt. Hostile mobs with no full-size player near them despawn as usual.
+
+You hear and feel them too. Each step a giant takes is a deep thud, louder the nearer it is, and the ground shakes
+under you. Dust hangs in the air around you, each mote the size of your fist.
 
 ## Seen from full size
 

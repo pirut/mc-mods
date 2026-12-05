@@ -484,6 +484,34 @@ public final class ShotsMod {
             shot("47-giant-villager-and-diamond");
             look(-135, -20);
             shot("48-giant-sheep");
+            // The cow walks over the spot the player stands on: they are flung clear of its foot.
+            double[] before = new double[3];
+            server((level, p) -> {
+                before[0] = p.getX();
+                before[1] = p.getY();
+                before[2] = p.getZ();
+                double nx = io.github.pirut.microcosm.MicroSpace.toNormalX(p.getX()), nz = io.github.pirut.microcosm.MicroSpace.toNormalZ(p.getZ());
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(8))) {
+                    cow.setNoAi(false);
+                    cow.getNavigation().moveTo(nx - 2, start.getY(), nz - 2, 1.3);
+                }
+            });
+            look(-45, -35);
+            boolean flung = false;
+            for (int i = 0; i < 60 && !flung; i++) {
+                Thread.sleep(250);
+                if (i == 6) shot("54-the-cow-comes");
+                flung = mc().player.distanceToSqr(before[0], before[1], before[2]) > 36;
+            }
+            LOG.info("[shots] flung clear of the cow's foot: {}", flung);
+            Thread.sleep(1500);
+            look(-45, -35);
+            shot("55-after-the-cow");
+            server((level, p) -> {
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(12))) cow.setNoAi(true);
+                p.teleportTo(level, before[0], before[1], before[2], p.getYRot(), p.getXRot());
+            });
+            Thread.sleep(1500);
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
