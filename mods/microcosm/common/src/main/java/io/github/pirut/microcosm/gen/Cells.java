@@ -34,7 +34,9 @@ public final class Cells {
         /** A whole cube of rock; with a {@link Profile} and open air above, shaped ground on its top. */
         SOLID,
         /** The block's own shape (a slab, stairs, a fence, a torch), scaled up. */
-        SHAPED
+        SHAPED,
+        /** A plant players walk through, grown giant (see {@link GiantPlants}): {@code bulk} is the plant itself. */
+        PLANT
     }
 
     /**
@@ -149,7 +151,8 @@ public final class Cells {
                 return new Cell(Kind.SHAPED, Blocks.STRIPPED_OAK_WOOD.defaultBlockState(), null, false, false, false, null, false, boxes, false, true);
             }
             // Plants and other things you walk through: water plants leave their water, the rest leave nothing.
-            return wet ? fluid(state, above) : EMPTY;
+            if (wet) return fluid(state, above);
+            return GiantPlants.known(state) ? new Cell(Kind.PLANT, state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
         }
         if (Block.isShapeFullBlock(shape)) {
             Profile profile = Profile.of(state);

@@ -5,8 +5,10 @@ import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.ShrinkRayItem;
 import io.github.pirut.microcosm.Shrinking;
 import net.minecraft.world.item.CreativeModeTabs;
+import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.loading.FMLEnvironment;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.BuildCreativeModeTabContentsEvent;
 import net.neoforged.neoforge.event.tick.ServerTickEvent;
@@ -28,6 +30,7 @@ public final class MicrocosmNeoForge {
             }
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Shrinking.tick(event.getServer()));
+        if (FMLEnvironment.dist == Dist.CLIENT) MicrocosmNeoForgeClient.init();
         Microcosm.init("neoforge");
     }
 }

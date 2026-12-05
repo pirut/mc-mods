@@ -64,6 +64,10 @@ public final class MicroTerrain {
         switch (cell.kind()) {
             case AIR:
                 return standing(x, y, z, plants);
+            case PLANT: {
+                BlockState giant = GiantPlants.at(cell.bulk(), seed, nx, ny, nz, lx, ly, lz);
+                return giant != null ? giant : standing(x, y, z, plants);
+            }
             case FLUID:
                 return cell.surface() && ly >= FLUID_TOP ? AIR : cell.bulk();
             case SHAPED:
@@ -82,7 +86,15 @@ public final class MicroTerrain {
         Profile surface = profile;
         if (cell.openTop()) {
             Ground ground = ground(x, z, nx, ny, nz, profile);
-            if (y > ground.y) return standing(x, y, z, plants);
+            if (y > ground.y) {
+                // A giant plant on this block is rooted in its ground, under the plant's own region.
+                Cell over = ly >= MicroSpace.SCALE - GiantPlants.ROOT ? cells.at(nx, ny + 1, nz) : null;
+                if (over != null && over.kind() == Kind.PLANT) {
+                    BlockState giant = GiantPlants.at(over.bulk(), seed, nx, ny + 1, nz, lx, ly - MicroSpace.SCALE, lz);
+                    if (giant != null) return giant;
+                }
+                return standing(x, y, z, plants);
+            }
             top = ground.y;
             surface = ground.surface;
         } else if (cell.covered()) {
@@ -124,7 +136,8 @@ public final class MicroTerrain {
         double wx = Math.abs(fx), wz = Math.abs(fz);
         double depth = blend(own.depth(), besideX.depth(), besideZ.depth(), corner.depth(), wx, wz);
         double relief = blend(own.relief(), besideX.relief(), besideZ.relief(), corner.relief(), wx, wz);
-        double hills = Noise.smooth(seed ^ HILLS, x / 42.0, z / 42.0) * 0.7 + Noise.smooth(seed ^ FINE, x / 11.0, z / 11.0) * 0.3;
+        // Long, easy slopes with a little unevenness on them: ground to walk over, not to climb.
+        double hills = Noise.smooth(seed ^ HILLS, x / 60.0, z / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, x / 17.0, z / 17.0) * 0.14;
         int under = (int) Math.round(Math.clamp(depth + relief * hills, 0, Profile.DEEPEST));
         // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise.
         double nudgeX = fx + (Noise.smooth(seed ^ SEAM, x / 9.0, z / 9.0) - 0.5) * 0.14;
@@ -153,7 +166,7 @@ public final class MicroTerrain {
                 Ground ground = ground(x, z, nx, layer, nz, cell.profile());
                 return ground.y < y ? ground : null;
             }
-            if (cell.kind() != Kind.AIR) return null;
+            if (cell.kind() != Kind.AIR && cell.kind() != Kind.PLANT) return null;
         }
         return null;
     }

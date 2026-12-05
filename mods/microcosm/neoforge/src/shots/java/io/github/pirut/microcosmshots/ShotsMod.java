@@ -287,6 +287,14 @@ public final class ShotsMod {
                     level.setBlock(pos.set(feet.getX() + dx, feet.getY() - 1, feet.getZ() + dz), PATCH[dz + REACH][dx + REACH].defaultBlockState(), 3);
                 }
             }
+            // Plants on the grass round the middle block: they are giants from below.
+            Block[] plants = {Blocks.SHORT_GRASS, Blocks.POPPY, Blocks.DANDELION, Blocks.FERN, Blocks.OXEYE_DAISY, Blocks.RED_MUSHROOM, Blocks.OAK_SAPLING, Blocks.CORNFLOWER};
+            int[][] spots = {{1, 0}, {0, -1}, {1, -1}, {1, 1}, {0, -2}, {2, -1}, {1, -2}, {2, 0}};
+            for (int i = 0; i < spots.length; i++) {
+                BlockPos spot = feet.offset(spots[i][0], 0, spots[i][1]);
+                if (level.getBlockState(spot.below()).isSolidRender(level, spot.below())) level.setBlock(spot, plants[i].defaultBlockState(), 3);
+                LOG.info("[shots] planted {} on {}: {}", plants[i], level.getBlockState(spot.below()).getBlock(), level.getBlockState(spot).getBlock());
+            }
             p.getInventory().clearContent();
             p.getInventory().setItem(0, new ItemStack(MicrocosmNeoForge.SHRINK_RAY.get()));
             p.getInventory().setItem(1, new ItemStack(MicrocosmNeoForge.GLIDER.get()));
@@ -316,6 +324,8 @@ public final class ShotsMod {
             shot("04-shrinking");
             waitFor("a fifth", 20_000, () -> scale() < 0.2);
             shot("05-shrinking-smaller");
+            waitFor("the glow", 20_000, () -> scale() < 0.085);
+            shot("05b-the-glow");
             waitFor("the hand-off", 60_000, () -> scale() > 1.5 || mc().player.getX() > 1_000_000);
             LOG.info("[shots] handed off {}", where());
             Thread.sleep(600);

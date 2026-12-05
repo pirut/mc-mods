@@ -116,7 +116,7 @@ public final class MicroGenerator implements CubeGenerator {
         int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
         Cell cell = cells.at(nx, ny, nz);
         // The air over a block belongs to the world on that block.
-        if (cell.kind() == Kind.AIR) cell = cells.at(nx, ny - 1, nz);
+        if (cell.kind() == Kind.AIR || cell.kind() == Kind.PLANT) cell = cells.at(nx, ny - 1, nz);
         Profile profile = cell.profile();
         return profile == null ? plains : biomes.getHolderOrThrow(profile.biome());
     }
@@ -222,7 +222,7 @@ public final class MicroGenerator implements CubeGenerator {
     /** A block as far terrain shows it: whole cubes only. */
     private static BlockState farState(BlockState state) {
         Cell cell = Cells.classify(state, AIR);
-        return cell.kind() == Kind.AIR ? AIR : cell.kind() == Kind.SOLID && cell.profile() != null ? cell.profile().top() : cell.bulk();
+        return cell.kind() == Kind.AIR || cell.kind() == Kind.PLANT ? AIR : cell.kind() == Kind.SOLID && cell.profile() != null ? cell.profile().top() : cell.bulk();
     }
 
     /** A far column whose voxels are smaller than a normal block: sampled from the micro-world itself, without its small plants. */

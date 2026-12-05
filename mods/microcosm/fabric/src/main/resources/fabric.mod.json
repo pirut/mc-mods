@@ -13,7 +13,8 @@
   "license": "${mod_license}",
   "environment": "*",
   "entrypoints": {
-    "main": ["io.github.pirut.microcosm.fabric.MicrocosmFabric"]
+    "main": ["io.github.pirut.microcosm.fabric.MicrocosmFabric"],
+    "client": ["io.github.pirut.microcosm.fabric.MicrocosmFabricClient"]
   },
   "mixins": ["microcosm.mixins.json"],
   "depends": {
