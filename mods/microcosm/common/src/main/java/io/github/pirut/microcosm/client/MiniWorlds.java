@@ -208,7 +208,7 @@ public final class MiniWorlds {
     /** How coarse the ground of a block is made, by how far it is from the player's: every small block of the nearest, fewer further off. */
     private static int step(int dx, int dy, int dz) {
         int far = Math.max(Math.max(Math.abs(dx), Math.abs(dz)), Math.abs(dy) - 1);
-        return far <= 1 ? 1 : far == 2 ? 2 : far == 3 ? 4 : COARSE;
+        return far == 0 ? 1 : far == 1 ? 2 : far == 2 ? 4 : COARSE;
     }
 
     private static int key(int x, int y, int z) { return x | z << 7 | (y + 64) << 14; }

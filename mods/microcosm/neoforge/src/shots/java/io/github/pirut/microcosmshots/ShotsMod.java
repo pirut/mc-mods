@@ -277,18 +277,23 @@ public final class ShotsMod {
 
         // 1. Shrink where you stand, looking at the animals: they and the grass tower up, and the small world comes up underfoot.
         film.start("1-shrink", t -> lookNow((float) (-110 + 40 * ease(t / 3)), 12));
-        film.sleep(3200);
+        film.sleep(1500);
+        long began = System.nanoTime();
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        waitFor("small", patient, () -> scale() <= 0.0079);
+        try {
+            waitFor("small", 480_000, () -> scale() <= 0.0079);
+        } finally {
+            LOG.info("[shots] film: shrinking took {} s of real time for {} s of film; size now {}", (System.nanoTime() - began) / 1_000_000_000L, film.elapsed(), scale());
+        }
         double arrived = film.elapsed();
         film.each = t -> lookNow((float) (-70 + 25 * ease((t - arrived) / 4)), (float) (12 - 22 * ease((t - arrived) / 4)));
-        film.sleep(4500);
+        film.sleep(3000);
         film.stop();
         LOG.info("[shots] film: small {} on ground {}", where(), call(() -> mc().player.onGround()));
 
         // 2. Look all the way round from the ground.
         film.start("2-around", t -> lookNow((float) (-45 + 36 * t), (float) (-6 - 10 * Math.sin(t * 0.7))));
-        film.sleep(10_000);
+        film.sleep(6000);
         film.stop();
 
         // 3. Walk off across the small world, jumping what is in the way.
@@ -297,7 +302,7 @@ public final class ShotsMod {
             mc().options.keyUp.setDown(true);
             mc().options.keyJump.setDown(true);
         });
-        film.sleep(9000);
+        film.sleep(6000);
         run(() -> {
             mc().options.keyUp.setDown(false);
             mc().options.keyJump.setDown(false);
@@ -310,7 +315,7 @@ public final class ShotsMod {
         film.start("4-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        waitFor("full size", patient, () -> scale() >= 0.999);
+        waitFor("full size", 480_000, () -> scale() >= 0.999);
         film.sleep(2500);
         film.stop();
         LOG.info("[shots] film done {}", where());
