@@ -29,7 +29,7 @@ public final class TripFade {
     private TripFade() {}
 
     /** The longest the kept frame is held waiting for the far end, how long the ground is given to be drawn, and the melt. */
-    private static final long PATIENCE = 2500, SETTLE = 250, MELT = 700;
+    private static final long PATIENCE = 2500, SETTLE = 150, MELT = 350;
     /** How fast the view closes in during a shrink: sixteen times in four seconds. */
     private static final double RATE = Math.log(16) / 4.0;
 
@@ -75,7 +75,7 @@ public final class TripFade {
             return;
         }
         fresh = false;
-        if (!ready && (now - swapped > PATIENCE || arrived(mc, player))) {
+        if (!ready && (now - swapped > PATIENCE || arrived(mc, player) && (micro || MiniWorlds.settled()))) {
             ready = true;
             readyAt = now + SETTLE;
         }

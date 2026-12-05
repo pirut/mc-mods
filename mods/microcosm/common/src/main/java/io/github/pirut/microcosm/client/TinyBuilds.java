@@ -77,7 +77,7 @@ public final class TinyBuilds {
             Model model = entry.getValue();
             int light = LevelRenderer.getLightColor(mc.level, new BlockPos(x, y, z));
             pose.pushPose();
-            pose.translate(x - eye.x, y - eye.y, z - eye.z);
+            pose.translate(x - eye.x, y + MiniWorlds.rise() - eye.y, z - eye.z);
             pose.scale(size, size, size);
             try {
                 for (int i = 0; i < model.places.length && left > 0; i++) {

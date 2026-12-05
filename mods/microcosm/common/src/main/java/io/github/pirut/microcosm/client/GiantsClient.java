@@ -241,7 +241,7 @@ public final class GiantsClient {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
                 double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
-                double x = tiny ? MicroSpace.toNormalX(gx) : MicroSpace.toMicroX(gx), y = tiny ? MicroSpace.toNormalY(gy) : MicroSpace.toMicroY(gy),
+                double x = tiny ? MicroSpace.toNormalX(gx) : MicroSpace.toMicroX(gx), y = tiny ? MicroSpace.toNormalY(gy) + MiniWorlds.rise() : MicroSpace.toMicroY(gy),
                         z = tiny ? MicroSpace.toNormalZ(gz) : MicroSpace.toMicroZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
                 // A speck is lit by where it stands; a giant by the open sky.

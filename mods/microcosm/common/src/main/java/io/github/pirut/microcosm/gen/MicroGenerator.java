@@ -81,10 +81,7 @@ public final class MicroGenerator implements CubeGenerator {
      * sunk: what stands on the ground of the micro-world stands on the top of its block.
      */
     public int shownY(int x, int y, int z) {
-        for (int layer = 0; layer < 3; layer++) {
-            int ground = terrain.groundY(x, z, y - layer * MicroSpace.SCALE);
-            if (ground != Integer.MIN_VALUE) return y + ((ground | (MicroSpace.SCALE - 1)) - ground);
-        }
+        // Where it is: the normal world shows the micro ground itself now, sunk in its block as it is.
         return y;
     }
     public Edits edits() { return edits; }

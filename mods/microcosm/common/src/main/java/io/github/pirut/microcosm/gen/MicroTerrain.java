@@ -68,10 +68,32 @@ public final class MicroTerrain {
         }
     }
 
+    /** Takes the open ground of one normal block, column by column. */
+    public interface Columns {
+        /**
+         * @param sunk  how far the ground's top block is under the top of the normal block: 0 for level with it
+         * @param plant the small plant on it, or null
+         */
+        void column(int localX, int localZ, int sunk, Profile surface, @Nullable BlockState plant);
+    }
+
+    /** The shaped ground on a normal block's open top, every column of it; false, and nothing, for a block with none. */
+    public boolean surface(int nx, int ny, int nz, Columns out) {
+        Cell cell = cells.at(nx, ny, nz);
+        if (cell.kind() != Kind.SOLID || !cell.openTop() || cell.profile() == null) return false;
+        int x0 = MicroSpace.microX(nx), z0 = MicroSpace.microZ(nz), top = MicroSpace.microY(ny) + MicroSpace.SCALE - 1;
+        for (int lz = 0; lz < MicroSpace.SCALE; lz++) for (int lx = 0; lx < MicroSpace.SCALE; lx++) {
+            Ground ground = ground(x0 + lx, z0 + lz, nx, ny, nz, cell.profile());
+            BlockState plant = Profile.pick(ground.surface.plants(), (int) (Noise.hash(seed ^ PLANTS, x0 + lx, z0 + lz) % 1000));
+            out.column(lx, lz, top - ground.y, ground.surface, plant);
+        }
+        return true;
+    }
+
     /** Takes the blocks of the trees on one normal block. */
     public interface TreeBlocks {
-        /** @param up blocks above the ground the tree stands on: 0 for the first */
-        void block(int localX, int up, int localZ, BlockState state);
+        /** @param y blocks above the top of the normal block: 0 for the first above it, less for those sunk in it with the ground */
+        void block(int localX, int y, int localZ, BlockState state);
     }
 
     /**
@@ -90,15 +112,17 @@ public final class MicroTerrain {
                 int tnx = MicroSpace.normalX(treeX), tnz = MicroSpace.normalZ(treeZ);
                 Cell under = cells.at(tnx, ny, tnz);
                 if (under.kind() != Kind.SOLID || !under.openTop() || under.profile() == null) continue;
-                Profile.Tree tree = Profile.pick(ground(treeX, treeZ, tnx, ny, tnz, under.profile()).surface.trees(), (int) ((roll >> 16) % 1000));
+                Ground ground = ground(treeX, treeZ, tnx, ny, tnz, under.profile());
+                Profile.Tree tree = Profile.pick(ground.surface.trees(), (int) ((roll >> 16) % 1000));
                 if (tree == null) continue;
+                int sunk = MicroSpace.microY(ny) + last - ground.y;
                 int size = (int) (roll >> 28);
                 for (int dx = -TREE_REACH; dx <= TREE_REACH; dx++) for (int dz = -TREE_REACH; dz <= TREE_REACH; dz++) {
                     int lx = treeX + dx - x0, lz = treeZ + dz - z0;
                     if (lx < 0 || lx > last || lz < 0 || lz > last) continue;
                     for (int dy = 1; dy <= TREE_HEIGHT; dy++) {
                         BlockState part = part(tree, dx, dy, dz, size);
-                        if (part != null) out.block(lx, dy - 1, lz, part);
+                        if (part != null) out.block(lx, dy - 1 - sunk, lz, part);
                     }
                 }
             }
