@@ -399,7 +399,7 @@ public final class ShotsMod {
                 p.onUpdateAbilities();
                 p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
                 // From two blocks back, so the glide comes down in the middle of the patch.
-                p.teleportTo(level, home[0] - 280, home[1] + 140, home[2] - 280, -45, 18);
+                p.teleportTo(level, home[0] - 280, home[1] + 60, home[2] - 280, -45, 18);
             });
             run(() -> mc().player.getInventory().selected = 1);
             camera(CameraType.THIRD_PERSON_BACK);
@@ -408,7 +408,7 @@ public final class ShotsMod {
             shot("13-gliding");
             Thread.sleep(3000);
             shot("13b-gliding-on");
-            waitFor("landing", 180_000, () -> mc().player.onGround());
+            waitFor("landing", 60_000, () -> mc().player.onGround());
             LOG.info("[shots] landed {} health {} after gliding {} blocks", where(), mc().player.getHealth(),
                     Math.round(Math.hypot(mc().player.getX() - home[0] + 280, mc().player.getZ() - home[2] + 280)));
             Thread.sleep(800);

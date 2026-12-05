@@ -146,11 +146,16 @@ public final class MicroGenerator implements CubeGenerator {
         return MicroSpace.microY(water) + MicroTerrain.FLUID_TOP - 1;
     }
 
-    /** The top of the highest normal block of the column that is not air. */
+    /**
+     * The top of the highest normal block of the column that is not air. A small plant does not count: its giant is a
+     * few thin stems in open air, like the trees of the small world, and the sky reaches the ground between them.
+     */
     @Override public int skyTopY(int x, int z) {
         int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
-        return regionTop(source.top(nx, nz));
+        int top = source.top(nx, nz);
+        while (top > MicroSpace.NORMAL_MIN_Y && cells.at(nx, top, nz).kind() == Kind.PLANT) top--;
+        return regionTop(top);
     }
 
     @Override public int seaLevel() { return MicroSpace.microY(main.seaLevel()) + MicroTerrain.FLUID_TOP - 1; }
