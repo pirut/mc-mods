@@ -28,6 +28,8 @@ public final class CubeCodec {
     public static final int VERSION = 1;
     /** Saved as generated, never changed by play; far terrain skips these, as they match the generator. */
     public static final String UNTOUCHED = "untouched";
+    /** On a cube saved untouched: the generator's {@code revision} it was made under, where that is not 0. */
+    public static final String REVISION = "revision";
     /** A fresh surface cube still owed its first animals. */
     public static final String UNPOPULATED = "unpopulated";
     /** Entities a fresh cube starts with (chest minecarts), not yet placed in the level. */

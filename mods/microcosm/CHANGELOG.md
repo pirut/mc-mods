@@ -1,0 +1,22 @@
+# Changelog
+
+## 0.1.0-alpha.1
+
+- First version: the Shrink Ray shrinks you in two visible stages into the small world on the blocks around you, and
+  grows you back to the matching spot.
+- One continuous small world, 128 small blocks to a normal block, in a far part of the same Cubic world: no loading
+  screen and no other dimension.
+- About thirty kinds of block are each their own biome (meadow, taiga, mushroom fields, glacier, canyons, crimson and
+  warped forests, a soul sand valley, End highlands and more) with their own trees and plants. Water and lava become
+  seas, stairs, slabs and other shaped blocks keep their shape, and any other whole block is gentle ground of itself.
+- Small plants of the normal world (grass, flowers, mushrooms, saplings) are giants in the small one.
+- A soft glow covers the moment the worlds swap, and nothing hurts you while you change size.
+- The normal world stands around you at giant size, drawn by the Chunks3 far renderer.
+- Dandelion Glider: hold it while falling to glide between blocks like elytra. Much softer falls while small.
+- The small world follows the normal one: place or break a block and its region is remade, unless someone built there.
+- Giants: the normal world's players, mobs and dropped items are seen from the small world, 128 times your size.
+- Being small has a feel: dust hangs in the air, a giant's step is a thud you hear and feel in the ground, and
+  dropped things turn slowly overhead.
+- A giant that walks over you flings you clear of its foot, unhurt.
+- Seen from full size: small players are specks with a glint, and what they build is a tiny model on its block.
+- New worlds are Cubic while the mod is installed.

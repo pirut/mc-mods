@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": [
+    " CA",
+    "CRC",
+    "IC "
+  ],
+  "key": {
+    "A": {"item": "minecraft:amethyst_shard"},
+    "C": {"item": "minecraft:copper_ingot"},
+    "R": {"item": "minecraft:redstone_block"},
+    "I": {"item": "minecraft:iron_ingot"}
+  },
+  "result": {"id": "microcosm:shrink_ray", "count": 1}
+}

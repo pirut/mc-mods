@@ -1,0 +1,24 @@
+package io.github.pirut.microcosm.fabric;
+
+import io.github.pirut.microcosm.client.GiantsClient;
+import io.github.pirut.microcosm.client.TinyBuilds;
+import io.github.pirut.microcosm.client.TripGlow;
+import io.github.pirut.microcosm.net.TinyBuildPayload;
+import io.github.pirut.microcosm.net.GiantsPayload;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+
+/** The client's side of Microcosm on Fabric. */
+public final class MicrocosmFabricClient implements ClientModInitializer {
+    @Override public void onInitializeClient() {
+        HudRenderCallback.EVENT.register((graphics, delta) -> TripGlow.render(graphics));
+        ClientPlayNetworking.registerGlobalReceiver(GiantsPayload.TYPE, (payload, context) -> context.client().execute(() -> GiantsClient.handle(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(TinyBuildPayload.TYPE, (payload, context) -> context.client().execute(() -> TinyBuilds.handle(payload)));
+        ClientTickEvents.END_CLIENT_TICK.register(client -> GiantsClient.tick());
+        WorldRenderEvents.AFTER_ENTITIES.register(context -> GiantsClient.render(context.positionMatrix(), context.camera(),
+                context.tickCounter().getGameTimeDeltaPartialTick(false)));
+    }
+}

@@ -1,0 +1,54 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+evaluationDependsOn(':chunks3:neoforge')
+def chunks3Project = project(':chunks3:neoforge')
+
+dependencies {
+    implementation chunks3Project
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}
+
+neoForge {
+    mods {
+        chunks3 { sourceSet chunks3Project.sourceSets.main }
+    }
+    runs {
+        client {
+            loadedMods = [mods."${mod_id}", mods.chunks3]
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots (.github/workflows/microcosm-screenshots.yml). The driver is its own mod (microcosmshots) in
+// its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only by the shotsClient
+// run, and idle unless MICROCOSM_SHOTS_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    shotsImplementation.extendsFrom implementation
+    shotsCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.shots)
+    mods {
+        microcosmshots { sourceSet sourceSets.shots }
+    }
+    runs {
+        shotsClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.chunks3, mods.microcosmshots]
+            gameDirectory = project.file('run-shots')
+            jvmArguments.addAll('-Xmx6G')
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
+}

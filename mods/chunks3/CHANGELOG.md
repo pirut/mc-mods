@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.0-beta.10
+
+- **A zone of its own terrain in a Cubic world, for mods.** `Cubic.worldTypeZone(minX, generators)` gives a Cubic
+  world's overworld a far-off zone (block X `minX` and beyond) made by a mod's own generator, while the rest stays
+  the Cubic world type's. The zone's generator is handed the main one, so it can build from the main world's
+  terrain. `gen.ZonedGenerator` is the generator that splits a world this way. Microcosm keeps its micro-world there.
+- **Terrain that follows what it is made from, for mods.** A generator can give each cube a `revision`. A cube saved
+  untouched under one revision is generated again when it is next loaded under another, and
+  `ServerCubeWorld.remakeStale` remakes loaded ones in place. Cubes players changed are never remade. Microcosm uses
+  it so the small world follows blocks placed and broken in the normal one.
+- **Far cliffs and overhangs are lit.** A far face that looks out over the column beside it is in open sky, and is
+  now lit by it however far below its own column's top it is; sky light also reaches a few steps sideways under an
+  overhang, as it does near by. Faces more than 15 blocks down a cliff, and the stems of tall thin things, used to
+  draw black.
+
 ## 0.1.0-beta.9
 
 - **Far forests stay forests.** For worlds whose far trees are worked out from the seed (Axis Mundi), only the
