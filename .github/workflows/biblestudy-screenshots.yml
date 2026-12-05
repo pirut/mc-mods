@@ -68,7 +68,7 @@ jobs:
           while [ ! -f "$out/video-end" ] && [ ! -f "$out/done" ]; do sleep 0.5; done
           kill -INT "$pid"; wait "$pid" || true
           REC
-          timeout 95m xvfb-run -a -s "-screen 0 1080x1920x24" bash -c \
+          timeout 95m xvfb-run -a -s "-screen 0 3414x1920x24" bash -c \
             'bash "$1/record.sh" "$1" & ./gradlew --no-daemon --console=plain :biblestudy:neoforge:runShotsClient; wait' _ "$out" \
             > "$out/client.log" 2>&1 || true
           ls -la "$out"

@@ -59,6 +59,7 @@ final class Film {
     private static final class Clip {
         String name;
         String crf;
+        String vf = "vflip";
         int total;
         int frame;
         int next;
@@ -83,7 +84,29 @@ final class Film {
         return Minecraft.getInstance();
     }
 
+    private java.lang.reflect.Field mouseX, mouseY;
+    private boolean mouseFailed;
+
+    /** Keeps the pointer in the corner, so nothing on a page is drawn hovered. */
+    private void parkMouse() {
+        if (mouseFailed || !virtual) return;
+        try {
+            if (mouseX == null) {
+                mouseX = net.minecraft.client.MouseHandler.class.getDeclaredField("xpos");
+                mouseY = net.minecraft.client.MouseHandler.class.getDeclaredField("ypos");
+                mouseX.setAccessible(true);
+                mouseY.setAccessible(true);
+            }
+            mouseX.setDouble(mc().mouseHandler, 0);
+            mouseY.setDouble(mc().mouseHandler, 0);
+        } catch (Throwable t) {
+            mouseFailed = true;
+            ShotsMod.LOG.warn("[shots] cannot park the mouse", t);
+        }
+    }
+
     private void pre() {
+        parkMouse();
         Clip c = clip;
         if (c == null) return;
         try {
@@ -122,7 +145,7 @@ final class Film {
         int w = rt.width, h = rt.height, n = w * h * 4;
         if (c.proc == null) {
             ProcessBuilder pb = new ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb0",
-                    "-video_size", w + "x" + h, "-framerate", String.valueOf(FPS), "-i", "pipe:0", "-vf", "vflip", "-c:v", "libx264",
+                    "-video_size", w + "x" + h, "-framerate", String.valueOf(FPS), "-i", "pipe:0", "-vf", c.vf, "-c:v", "libx264",
                     "-preset", "medium", "-crf", c.crf, "-pix_fmt", "yuv420p", out.resolve(c.name + ".mp4").toString());
             pb.redirectErrorStream(true);
             pb.redirectOutput(out.resolve("ffmpeg-" + c.name + ".log").toFile());
@@ -146,8 +169,11 @@ final class Film {
         return new At(t, r);
     }
 
+    private String vf = "vflip";
+
     private void rec(String name, double secs, String crf, DoubleConsumer each, At... acts) throws Exception {
         Clip c = new Clip();
+        c.vf = vf;
         c.name = name;
         c.crf = crf;
         c.total = (int) Math.round(secs * FPS);
@@ -322,45 +348,31 @@ final class Film {
         resize(1080, 1920);
         vsleep(1000);
 
-        // Stills all round, to choose where to point the camera.
-        for (int k = 0; k < 8; k++) {
-            look(k * 45, 8);
-            still("survey-noon-" + k * 45);
-        }
-        ShotsMod.run(() -> slot(0));
         float yawB = yaw0 + 90;
-        look(yawB, 15);
-        still("survey-noon-hand");
-        ShotsMod.run(() -> slot(8));
-        look(-90, 2);
-        for (long t : new long[] {23200, 23600, 0, 500}) {
-            time(t);
-            still("survey-east-" + t);
-        }
-        look(90, 2);
-        for (long t : new long[] {11800, 12300, 12700}) {
-            time(t);
-            still("survey-west-" + t);
-        }
-
-        // In the world: the Bible comes up into the hand while the camera drifts.
+        // In the world, in a wide window whose right-hand 1080 columns are kept: a tall window alone leaves the hand
+        // out of view. What is kept looks about 35 degrees to the right of the camera.
+        resize(3414, 1920);
+        vf = "vflip,crop=1080:1920:2334:0";
         time(23600);
-        look(-95, 2);
+        look(-128, 3);
         vsleep(1000);
-        rec("w-sunrise", 4.5, "20", t -> lookNow((float) (-95 + 2.2 * t), 2), at(1.0, () -> slot(0)));
-        ShotsMod.run(() -> slot(8));
-        time(6000);
-        look(yawB - 4, 15);
-        vsleep(1000);
-        rec("w-noon", 4.5, "20", t -> lookNow((float) (yawB - 4 + 1.8 * t), 15), at(1.0, () -> slot(0)));
-        ShotsMod.run(() -> slot(8));
+        rec("h-sunrise", 6.0, "19", t -> lookNow((float) (-128 + 1.6 * t), 3), at(1.0, () -> slot(0)));
         time(12300);
-        look(85, 2);
+        look(52, 3);
         vsleep(1000);
-        rec("w-sunset", 4.5, "20", t -> lookNow((float) (85 + 2.2 * t), 2), at(1.0, () -> slot(0)));
-
-        // Crafting it: a book, then a gold ingot.
+        rec("h-sunset", 7.0, "19", t -> lookNow((float) (52 + 1.4 * t), 3));
+        ShotsMod.run(() -> slot(8));
+        vsleep(600);
+        rec("h-sunset-raise", 5.0, "19", t -> lookNow((float) (52 + 1.6 * t), 3), at(1.0, () -> slot(0)));
+        ShotsMod.run(() -> slot(8));
         time(6000);
+        look(278, 8);
+        vsleep(1000);
+        rec("h-noon", 5.0, "19", t -> lookNow((float) (278 + 1.6 * t), 8), at(1.0, () -> slot(0)));
+        vf = "vflip";
+        resize(1080, 1920);
+
+        // Crafting it: a book, then a gold ingot, with the inventory as large as the window allows.
         look(yawB, 15);
         ShotsMod.call(() -> mc().getSingleplayerServer().submit(() -> {
             ServerPlayer p = mc().getSingleplayerServer().getPlayerList().getPlayers().get(0);
@@ -370,11 +382,19 @@ final class Film {
             p.getAbilities().flying = true;
             p.onUpdateAbilities();
         }).get(30, TimeUnit.SECONDS));
+        ShotsMod.run(() -> {
+            mc().options.guiScale().set(6);
+            mc().resizeDisplay();
+        });
         vsleep(1500);
         screen(new InventoryScreen(ShotsMod.call(() -> mc().player)));
         vsleep(800);
-        rec("w-craft", 4.5, "18", null, at(0.8, () -> craft(1, Items.BOOK)), at(1.7, () -> craft(2, Items.GOLD_INGOT)));
+        rec("w-craft", 5.0, "16", null, at(0.8, () -> craft(1, Items.BOOK)), at(1.6, () -> craft(2, Items.GOLD_INGOT)));
         screen(null);
+        ShotsMod.run(() -> {
+            mc().options.guiScale().set(3);
+            mc().resizeDisplay();
+        });
         ShotsMod.call(() -> mc().getSingleplayerServer().submit(() -> {
             ServerPlayer p = mc().getSingleplayerServer().getPlayerList().getPlayers().get(0);
             p.setGameMode(GameType.CREATIVE);
@@ -404,9 +424,6 @@ final class Film {
         screen(BibleScreens.reader(null, new Ref("John", 3, 16), true));
         vsleep(1600);
         gui("g-john-actions", 2.5);
-        screen(BibleScreens.translations(null));
-        vsleep(600);
-        gui("g-translations", 6.0, at(0.0, () -> {}));
         screen(BibleScreens.translations(null));
         vsleep(600);
         rec("g-translations-scroll", 6.0, "13", t -> {
