@@ -281,7 +281,21 @@ public final class ShotsMod {
         long began = System.nanoTime();
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         try {
-            waitFor("small", 480_000, () -> scale() <= 0.0079);
+            waitFor("small", 150_000, () -> scale() <= 0.0079);
+        } catch (IllegalStateException slow) {
+            // Too slow to be right: say what the game is busy with.
+            for (int sample = 0; sample < 6; sample++) {
+                for (var entry : Thread.getAllStackTraces().entrySet()) {
+                    String name = entry.getKey().getName();
+                    if (!name.equals("Render thread") && !name.equals("Server thread")) continue;
+                    StringBuilder at = new StringBuilder();
+                    StackTraceElement[] stack = entry.getValue();
+                    for (int i = 0; i < Math.min(18, stack.length); i++) at.append(" < ").append(stack[i].getClassName().replaceAll(".*\\.", "")).append('.').append(stack[i].getMethodName()).append(':').append(stack[i].getLineNumber());
+                    LOG.info("[shots] busy {} {}:{}", sample, name, at);
+                }
+                Thread.sleep(700);
+            }
+            throw slow;
         } finally {
             LOG.info("[shots] film: shrinking took {} s of real time for {} s of film; size now {}", (System.nanoTime() - began) / 1_000_000_000L, film.elapsed(), scale());
         }
