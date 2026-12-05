@@ -6,9 +6,11 @@
   grows you back to the matching spot.
 - One continuous small world, 128 small blocks to a normal block, in a far part of the same Cubic world: no loading
   screen and no other dimension.
-- Grass, moss, sand, red sand, snow and stone blocks are each their own biome (meadow, jungle, desert, badlands,
-  tundra, mountains) with trees and plants; water and lava become seas; stairs, slabs and other shaped blocks keep
-  their shape; other blocks are giant cubes of themselves.
+- About thirty kinds of block are each their own biome (meadow, taiga, mushroom fields, glacier, canyons, crimson and
+  warped forests, a soul sand valley, End highlands and more) with their own trees and plants. Water and lava become
+  seas, stairs, slabs and other shaped blocks keep their shape, and any other whole block is gentle ground of itself.
+- Small plants of the normal world (grass, flowers, mushrooms, saplings) are giants in the small one.
+- A soft glow covers the moment the worlds swap, and nothing hurts you while you change size.
 - The normal world stands around you at giant size, drawn by the Chunks3 far renderer.
-- Dandelion Glider for drifting between blocks, and much softer falls while small.
+- Dandelion Glider: hold it while falling to glide between blocks like elytra. Much softer falls while small.
 - New worlds are Cubic while the mod is installed.

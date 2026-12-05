@@ -231,7 +231,7 @@ final class FarColumnMesh {
                 if (biome == null) biome = FarMesher.biome(job,x,vy,z);
                 int height = direction == Direction.UP ? top : bottom;
                 BlockState shown = direction == Direction.UP && vy == groundRows[cell] ? cover(cell, state) : state;
-                if (!liquid) opaqueFlat.add(direction, x, vy, z, height, look(shown, biome, direction, depthSky, cell));
+                if (!liquid) opaqueFlat.add(direction, x, vy, z, height, look(shown, biome, direction, openSky(x, ny, z, depthSky), cell));
                 else if (!texturedWater) waterFlat.add(direction, x, vy, z, height, waterLook(state, biome, direction));
                 else waterFace(water(), state, biome, direction, x, z, height, 0);
                 continue;
@@ -256,7 +256,7 @@ final class FarColumnMesh {
                 BlockState neighbour = at(job, nx, row, nz);
                 // A face that looks out over the column beside it stands in open sky, however far it is below its
                 // own column's top: a cliff's face is lit to its foot, as it is near by.
-                int sky = depthSky < 15 && row > (wall < 0 ? tops[nz * 16 + nx] : sideTops[wall][wall < 2 ? x : z]) ? 15 : depthSky;
+                int sky = openSky(nx, row, nz, depthSky);
                 if (nbExtTop > nbOrigTop && from < nbExtTop && to > nbOrigTop && neighbour.isAir()) {
                     assert from >= nbOrigTop;
                     int hiddenTo = Math.min(to, nbExtTop);
@@ -269,6 +269,39 @@ final class FarColumnMesh {
                 }
             }
         }
+    }
+
+    /** How far sky light is followed sideways from open sky into the space under an overhang. */
+    private static final int SKY_REACH = 4;
+
+    /** The top row of a column here or one step outside this column; {@link Integer#MAX_VALUE} where it is not known. */
+    private int topOf(int cx, int cz) {
+        if (cx < -1 || cx > 16 || cz < -1 || cz > 16 || (cx < 0 || cx > 15) && (cz < 0 || cz > 15)) return Integer.MAX_VALUE;
+        int wall = side(cx, cz);
+        return wall < 0 ? tops[cz * 16 + cx] : sideTops[wall][wall < 2 ? cx : cz];
+    }
+
+    /**
+     * The sky light of the open space at a row of a column: full above the column's top, and a level less for each
+     * step sideways from open sky, as it spreads near by. So the stem of a tall thin thing and the underside of an
+     * overhang are lit, while a cave stays as dark as its depth makes it.
+     */
+    private int openSky(int cx, int row, int cz, int depthSky) {
+        if (depthSky >= 15) return 15;
+        int top = topOf(cx, cz);
+        if (top != Integer.MAX_VALUE && row > top) return 15;
+        int best = depthSky;
+        for (Direction direction : DIRECTIONS) {
+            if (direction.getAxis() == Direction.Axis.Y) continue;
+            for (int step = 1; step <= SKY_REACH && 15 - step > best; step++) {
+                int px = cx + direction.getStepX() * step, pz = cz + direction.getStepZ() * step;
+                top = topOf(px, pz);
+                if (top == Integer.MAX_VALUE) break;
+                if (row > top) { best = 15 - step; break; }
+                if (!at(job, px, row, pz).isAir()) break;
+            }
+        }
+        return best;
     }
 
     @Nullable private Holder<Biome> emitSideSlice(BlockState state, @Nullable Holder<Biome> biome, Direction direction,

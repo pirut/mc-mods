@@ -8,8 +8,8 @@ world you came from stands around you at giant size.
 No loading screen and no other dimension. The small world is the normal world at 128 times the size, built from real
 blocks in a far part of the same world, so everything Minecraft can do works there.
 
-**Early alpha.** This is the first playable step. It compiles and its maths is tested, but it has had no time in
-game yet. Keep it out of worlds you care about.
+**Early alpha.** The whole trip (shrink, look around, glide, grow back) is run in a real client on every change,
+but nobody has played it for long yet. Keep it out of worlds you care about.
 
 ## Needs
 
@@ -24,24 +24,30 @@ game yet. Keep it out of worlds you care about.
 | Item | Recipe | What it does |
 |---|---|---|
 | Shrink Ray | amethyst shard, copper ingots, redstone block, iron ingots | Use it to shrink where you stand. Use it again in the small world to grow back to the matching spot. |
-| Dandelion Glider | dandelion, string, feather, sticks | Hold it while falling in the small world to drift down slowly. |
+| Dandelion Glider | dandelion, string, feather, sticks | Hold it while falling in the small world to glide, the way elytra do. Look where you want to go. Bumping into things does not hurt. |
 
-Shrinking takes about eight seconds. You shrink to a sixteenth of your size where you stand, the world swaps under
-you, and you finish shrinking in the small world. Falls hurt far less down there: you are tiny.
+Shrinking takes about eight seconds. You shrink to a sixteenth of your size where you stand, a soft glow covers the
+moment the world swaps under you, and you finish shrinking in the small world. Nothing hurts you while you change
+size, and falls hurt far less down there: you are tiny.
 
 ## What a block becomes
 
 | Normal block | Small world |
 |---|---|
 | Grass block | Meadow with flowers and trees |
-| Moss block | Jungle with ferns and azalea |
-| Sand | Desert with cactus and dead bushes |
-| Red sand | Badlands |
-| Snow block | Tundra |
-| Stone | Bare mountains |
+| Dirt, coarse dirt, rooted dirt | Ploughed field, savanna, root country |
+| Podzol, moss block, mycelium | Taiga, jungle, mushroom fields |
+| Sand, red sand, sandstone, red sandstone, terracotta | Desert, badlands, canyons and mesas |
+| Snow block, ice | Tundra, a glacier with ice spikes |
+| Stone, deepslate, gravel, clay, mud | Mountains, dark peaks, gravel hills, river clay, mangrove swamp |
+| Granite, basalt, obsidian and other rocks | Bare hills of that rock, with boulders or pillars |
+| Logs | Bark country with moss and giant mushrooms |
+| Netherrack, nylium, soul sand | Nether wastes, crimson and warped forests, a soul sand valley with bones |
+| End stone, sculk | End highlands with obsidian pillars, the deep dark |
+| Short grass, flowers, mushrooms, saplings and other small plants | Giants of themselves, towering over the ground they grow from |
 | Water, lava | A sea of it, filling the block |
 | Stairs, slabs, fences and other shaped blocks | The same shape, 128 times bigger |
-| Any other solid block | A giant cube of itself, for now |
+| Any other whole block (planks, wool, bricks...) | Gentle bare ground made of that block |
 
 Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike rock down there. Normal blocks from Y -64 to 191 are covered; anything higher is left out for now.
 

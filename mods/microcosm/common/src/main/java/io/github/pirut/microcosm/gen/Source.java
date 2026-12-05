@@ -83,6 +83,9 @@ public final class Source {
         // Trees and other things the generator stands on the ground.
         int reach = Math.min(top + 24, MicroSpace.NORMAL_MAX_Y);
         for (int y = reach; y > top; y--) if (!block(x, y, z).isAir()) return y;
+        // Where players dug the ground away, the top is as far down as they dug: the sky reaches to there.
+        int lowest = edits.lowest(x, z);
+        if (lowest != Integer.MAX_VALUE) while (top > MicroSpace.NORMAL_MIN_Y && top >= lowest && block(x, top, z).isAir()) top--;
         return top;
     }
 }

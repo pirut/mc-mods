@@ -181,12 +181,23 @@ public final class Shrinking {
     /** Arriving in the normal world: up out of the block, when the spot is inside one (the micro ground is cut into its top). */
     private static double rise(ServerLevel level, double x, double y, double z) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        for (int tries = 0; tries < 4; tries++) {
+        double start = y;
+        for (int tries = 0; tries < RISE; tries++) {
             pos.set(Math.floor(x), Math.floor(y), Math.floor(z));
-            if (!level.isLoaded(pos) || !solid(level, pos)) return y;
+            if (!level.isLoaded(pos)) return y;
+            // Room to stand at full size: the block at the feet and the one over it.
+            if (!solid(level, pos) && !solid(level, pos.move(0, 1, 0))) return y;
             y = Math.floor(y) + 1;
         }
-        return y;
+        return start;
+    }
+
+    /** How far up the way out of a block is looked for on the way back to the normal world. */
+    private static final int RISE = 24;
+
+    /** Whether a player is on a trip: walls and the ground do not hurt them while they change size. */
+    public static boolean onTrip(net.minecraft.world.entity.Entity entity) {
+        return entity.getTags().contains(TAG);
     }
 
     private static void finish(ServerPlayer player) {
