@@ -290,6 +290,8 @@ final class FarColumnMesh {
         if (depthSky >= 15) return 15;
         int top = topOf(cx, cz);
         if (top != Integer.MAX_VALUE && row > top) return 15;
+        // Under water the depth of the water is what dims the light.
+        if (!at(job, cx, row, cz).isAir()) return depthSky;
         int best = depthSky;
         for (Direction direction : DIRECTIONS) {
             if (direction.getAxis() == Direction.Axis.Y) continue;
