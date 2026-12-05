@@ -456,7 +456,7 @@ public final class ShotsMod {
                 var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
                 sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 1.5, 45, 0);
                 level.addFreshEntity(sheep);
-                var diamond = new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 1.5, start.getY(), start.getZ() + 2.5,
+                var diamond = new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 3.5, start.getY(), start.getZ() + 1.5,
                         new ItemStack(net.minecraft.world.item.Items.DIAMOND), 0, 0, 0);
                 level.addFreshEntity(diamond);
                 p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 70, 30);
@@ -492,6 +492,8 @@ public final class ShotsMod {
             });
             Thread.sleep(15_000);
             shot("45-changes-from-above");
+            look(-90, 10);
+            shot("49-giants-from-above");
         });
         // 9. Build a tower while small, grow back, and look down at it from full size.
         stage("builds show at full size", () -> {
@@ -538,7 +540,11 @@ public final class ShotsMod {
             run(() -> mc().options.fov().set(30));
             Thread.sleep(1000);
             shot("52-the-tower-up-close");
-            server((level, p) -> p.teleportTo(level, start.getX() - 0.6, start.getY(), start.getZ() - 0.6, -45, 45));
+            server((level, p) -> {
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                p.teleportTo(level, start.getX() - 0.9, start.getY() - 0.9, start.getZ() - 0.9, -45, 18);
+            });
             Thread.sleep(1500);
             shot("53-the-tower-from-beside");
             run(() -> mc().options.fov().set(70));

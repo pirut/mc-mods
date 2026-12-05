@@ -25,6 +25,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
@@ -46,6 +47,8 @@ public final class GiantsClient {
         double x, y, z, oldX, oldY, oldZ, toX, toY, toZ;
         float yRot, oldYRot, toYRot, xRot, oldXRot, toXRot, head, oldHead, toHead;
         int steps;
+        /** How far it has walked since its last footfall, in normal blocks. */
+        double stride;
         Ghost(Entity entity) { this.entity = entity; }
     }
 
@@ -53,6 +56,8 @@ public final class GiantsClient {
     /** Kinds of thing that could not be drawn this way: tried once, then left out. */
     private static final Set<EntityType<?>> BROKEN = new HashSet<>();
     private static ClientLevel world;
+    /** Whether dropped things are ticked so that they turn: given up on the first failure. */
+    private static boolean turning = true;
     /** Whether the stand-ins are the micro-world's players seen from the normal world, drawn 128 times smaller, rather than giants. */
     private static boolean tiny;
 
@@ -151,6 +156,7 @@ public final class GiantsClient {
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         TinyBuilds.tick();
+        Ambience.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
         if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) {
@@ -175,6 +181,15 @@ public final class GiantsClient {
                 ghost.head += Mth.wrapDegrees(ghost.toHead - ghost.head) * share;
             }
             ghost.entity.tickCount++;
+            if (turning && ghost.entity instanceof ItemEntity item) {
+                // A dropped thing turns and bobs by its own count of ticks, which only its own tick moves on.
+                try {
+                    item.setDeltaMovement(Vec3.ZERO);
+                    item.tick();
+                } catch (RuntimeException failure) {
+                    turning = false;
+                }
+            }
             place(ghost);
             // A speck is a centimetre tall: a glint now and then says someone is there.
             if (tiny && ghost.entity.tickCount % 30 == 0) {
@@ -183,7 +198,14 @@ public final class GiantsClient {
             }
             if (ghost.entity instanceof LivingEntity living) {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
-                living.walkAnimation.update(Math.min((float) Math.sqrt(dx * dx + dz * dz) * 4.0F, 1.0F), 0.4F);
+                double walked = Math.sqrt(dx * dx + dz * dz);
+                living.walkAnimation.update(Math.min((float) walked * 4.0F, 1.0F), 0.4F);
+                // A footfall each block or so walked: heard and felt from below.
+                ghost.stride += walked;
+                if (!tiny && ghost.stride >= 0.9) {
+                    ghost.stride = 0;
+                    Ambience.step(MicroSpace.toMicroX(ghost.x), MicroSpace.toMicroY(ghost.y), MicroSpace.toMicroZ(ghost.z));
+                }
             }
         }
     }
