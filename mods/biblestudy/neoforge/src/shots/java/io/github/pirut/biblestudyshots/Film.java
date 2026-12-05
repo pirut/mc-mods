@@ -271,6 +271,178 @@ final class Film {
         return "verse".equals(System.getenv("BIBLESTUDY_FILM_MODE"));
     }
 
+    private static boolean worldMode() {
+        return "world".equals(System.getenv("BIBLESTUDY_FILM_MODE"));
+    }
+
+    private static void camera(net.minecraft.client.CameraType type) {
+        mc().options.setCameraType(type);
+    }
+
+    /** Runs on the server thread and waits. */
+    private static void server(java.util.function.Consumer<ServerPlayer> r) throws Exception {
+        ShotsMod.call(() -> mc().getSingleplayerServer().submit(() -> r.accept(mc().getSingleplayerServer().getPlayerList().getPlayers().get(0))).get(60, TimeUnit.SECONDS));
+    }
+
+    private interface Shot {
+        void run() throws Exception;
+    }
+
+    private static void attempt(String name, Shot s) {
+        try {
+            s.run();
+        } catch (Throwable t) {
+            ShotsMod.LOG.warn("[shots] shot {} failed", name, t);
+            mc().execute(() -> mc().options.keyUp.setDown(false));
+        }
+    }
+
+    /** A walk filmed from in front or behind: the forward key is held, so the legs really walk. */
+    private void walk(String name, double secs, float yaw, float pitch, net.minecraft.client.CameraType type) throws Exception {
+        ShotsMod.run(() -> camera(type));
+        look(yaw, pitch);
+        vsleep(800);
+        rec(name, secs, "18", t -> {
+            lookNow(yaw, pitch);
+            mc().options.keyUp.setDown(true);
+        });
+        ShotsMod.run(() -> mc().options.keyUp.setDown(false));
+        vsleep(400);
+    }
+
+    /** The player stands and the camera swings slowly round in front of them. */
+    private void orbit(String name, double secs, float yaw, float pitch, float degPerSec) throws Exception {
+        ShotsMod.run(() -> camera(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+        look(yaw, pitch);
+        vsleep(800);
+        rec(name, secs, "18", t -> lookNow((float) (yaw + degPerSec * t), pitch));
+    }
+
+    /** A mine tunnel, 24 long, running east to west from o. */
+    private static void buildTunnel(net.minecraft.server.level.ServerLevel l, net.minecraft.core.BlockPos o) {
+        var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+        net.minecraft.world.level.block.state.BlockState[] rock = {
+            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), net.minecraft.world.level.block.Blocks.ANDESITE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.COBBLESTONE.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.COAL_ORE.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.IRON_ORE.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.GRAVEL.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.GOLD_ORE.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.DIAMOND_ORE.defaultBlockState(), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(),
+            net.minecraft.world.level.block.Blocks.STONE.defaultBlockState()};
+        var HF = net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING;
+        var torch = net.minecraft.world.level.block.Blocks.WALL_TORCH.defaultBlockState();
+        for (int x = -1; x <= 24; x++) for (int y = 0; y <= 4; y++) for (int z = -2; z <= 2; z++) {
+            boolean inside = x >= 0 && x <= 23 && y >= 1 && y <= 3 && Math.abs(z) <= 1;
+            int h = Math.floorMod(x * 31 + y * 17 + z * 7 + x * y * 3 + z * z * 5, rock.length * 3);
+            put(l, o, x, y, z, inside ? air : y == 0 ? rock[h % 6] : rock[h % rock.length]);
+        }
+        for (int x = 2; x <= 22; x += 5) {
+            put(l, o, x, 2, -1, torch.setValue(HF, net.minecraft.core.Direction.SOUTH));
+            put(l, o, x + 2, 2, 1, torch.setValue(HF, net.minecraft.core.Direction.NORTH));
+        }
+    }
+
+    private void world() throws Exception {
+        ShotsMod.run(() -> {
+            mc().options.autoJump().set(true);
+            mc().options.fovEffectScale().set(0.0);
+            mc().options.renderDistance().set(10);
+        });
+        // The chapel and a mine tunnel are built in the sky; the ground below is the open world.
+        int[] g = new int[3];
+        net.minecraft.core.BlockPos[] sets = new net.minecraft.core.BlockPos[2];
+        server(p -> {
+            var l = p.serverLevel();
+            int x = p.blockPosition().getX(), z = p.blockPosition().getZ();
+            g[0] = x;
+            g[2] = z;
+            g[1] = l.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+            sets[0] = new net.minecraft.core.BlockPos(x, g[1] + 70, z);
+            sets[1] = new net.minecraft.core.BlockPos(x + 40, g[1] + 70, z);
+            buildChapel(l, sets[0]);
+            buildTunnel(l, sets[1]);
+            p.addEffect(new net.minecraft.world.effect.MobEffectInstance(net.minecraft.world.effect.MobEffects.MOVEMENT_SLOWDOWN, 20 * 3600, 3, false, false, false));
+        });
+        ShotsMod.LOG.info("[shots] ground {} {} {}", g[0], g[1], g[2]);
+        ShotsMod.run(() -> slot(0));
+
+        // Outdoors at sunrise, the sun behind the walker.
+        attempt("outdoors", () -> {
+            server(p -> {
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+                p.teleportTo(g[0] + 0.5, g[1] + 0.1, g[2] + 0.5);
+            });
+            time(23650);
+            vsleep(2500);
+            ShotsMod.run(() -> camera(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+            look(90, 4);
+            still("survey-out-front");
+            orbit("t-sunrise-orbit", 6.0, 70, 4, 6);
+            walk("t-sunrise-walk", 6.0, 90, 4, net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            server(p -> p.teleportTo(g[0] + 0.5, g[1] + 0.1, g[2] + 0.5));
+            time(6000);
+            vsleep(1500);
+            walk("t-noon-walk-back", 6.0, 0, 8, net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+        });
+
+        // By a campfire at night.
+        attempt("campfire", () -> {
+            server(p -> {
+                var l = p.serverLevel();
+                int x = g[0] + 6, z = g[2] + 6;
+                int y = l.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, x, z);
+                var o = new net.minecraft.core.BlockPos(x, y, z);
+                var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+                for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) for (int dy = 0; dy <= 5; dy++) put(l, o, dx, dy, dz, air);
+                for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) put(l, o, dx, -1, dz, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
+                put(l, o, 0, 0, 0, net.minecraft.world.level.block.Blocks.CAMPFIRE.defaultBlockState());
+                var log = net.minecraft.world.level.block.Blocks.SPRUCE_LOG.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS, net.minecraft.core.Direction.Axis.Z);
+                put(l, o, -2, 0, -1, log);
+                put(l, o, -2, 0, 0, log);
+                put(l, o, -2, 0, 1, log);
+                put(l, o, 2, 0, 2, net.minecraft.world.level.block.Blocks.LANTERN.defaultBlockState());
+                p.teleportTo(x + 0.5, y + 0.1, z + 2.5);
+            });
+            time(18500);
+            vsleep(2500);
+            ShotsMod.run(() -> camera(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+            look(150, 6);
+            still("survey-campfire");
+            orbit("t-campfire-orbit", 6.0, 140, 6, 7);
+        });
+
+        // Down the mine.
+        attempt("mine", () -> {
+            server(p -> p.teleportTo(sets[1].getX() + 20.5, sets[1].getY() + 1.1, sets[1].getZ() + 0.5));
+            vsleep(2500);
+            ShotsMod.run(() -> camera(net.minecraft.client.CameraType.THIRD_PERSON_FRONT));
+            look(90, 2);
+            still("survey-mine");
+            walk("t-mine-walk", 6.0, 90, 2, net.minecraft.client.CameraType.THIRD_PERSON_FRONT);
+            server(p -> p.teleportTo(sets[1].getX() + 20.5, sets[1].getY() + 1.1, sets[1].getZ() + 0.5));
+            vsleep(800);
+            walk("t-mine-walk-back", 6.0, 90, 6, net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+        });
+
+        // Up the chapel aisle, toward the window.
+        attempt("chapel", () -> {
+            server(p -> p.teleportTo(sets[0].getX() + 12.5, sets[0].getY() + 1.1, sets[0].getZ() + 0.5));
+            time(11700);
+            vsleep(2500);
+            ShotsMod.run(() -> camera(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
+            look(90, 2);
+            still("survey-chapel-back");
+            walk("t-chapel-walk-back", 5.5, 90, 2, net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            server(p -> p.teleportTo(sets[0].getX() + 9.5, sets[0].getY() + 1.1, sets[0].getZ() + 0.5));
+            vsleep(800);
+            orbit("t-chapel-orbit", 6.0, -110, 4, 7);
+        });
+        ShotsMod.run(() -> camera(net.minecraft.client.CameraType.FIRST_PERSON));
+    }
+
     private static boolean chapelMode() {
         return "chapel".equals(System.getenv("BIBLESTUDY_FILM_MODE"));
     }
@@ -484,7 +656,7 @@ final class Film {
             lib.download("BSB");
             ShotsMod.waitFor("BSB to download", 300_000, () -> lib.status("BSB").state() == Library.State.INSTALLED || lib.status("BSB").state() == Library.State.FAILED);
             translation(lib, "BSB");
-        } else if (!chapelMode()) prepare(lib);
+        } else if (!chapelMode() && !worldMode()) prepare(lib);
 
         // A world to film in.
         ShotsMod.run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
@@ -541,6 +713,11 @@ final class Film {
         float yawB = yaw0 + 90;
         if (chapelMode()) {
             chapel(yaw0);
+            ShotsMod.LOG.info("[shots] film done");
+            return;
+        }
+        if (worldMode()) {
+            world();
             ShotsMod.LOG.info("[shots] film done");
             return;
         }
