@@ -4,6 +4,7 @@ import io.github.pirut.chunks3.CubeLease;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import io.github.pirut.microcosm.gen.MicroGenerator;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
@@ -100,6 +101,10 @@ public final class Shrinking {
 
     /** Run once a server tick: moves every trip on, and keeps the micro-world's gentler falls and the glider working. */
     public static void tick(MinecraftServer server) {
+        ServerLevel overworld = server.overworld();
+        MicroGenerator generator = Microcosm.generator(overworld);
+        ServerCubeWorld small = generator == null ? null : world(overworld);
+        if (small != null) generator.tick(small);
         for (Iterator<Map.Entry<UUID, Trip>> it = TRIPS.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<UUID, Trip> entry = it.next();
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());

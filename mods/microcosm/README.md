@@ -53,8 +53,8 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 
 ## Not in this version
 
-- A block changed in the normal world shows in the small world only where the small world was not loaded at the
-  time.
+- A block placed or broken in the normal world reshapes the small world within a few seconds, except in parts of
+  the small world that someone has built in or dug: those are kept as they were left.
 - Building in the small world does not change the normal world.
 - Giant mobs and players seen from below, the preview of the small world on top of a block, and being thrown out
   when your block is broken are later steps.

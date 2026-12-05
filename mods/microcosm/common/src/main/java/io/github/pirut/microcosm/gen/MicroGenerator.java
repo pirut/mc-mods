@@ -1,6 +1,8 @@
 package io.github.pirut.microcosm.gen;
 
+import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
@@ -75,6 +77,46 @@ public final class MicroGenerator implements CubeGenerator {
         if (!MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) return;
         edits.put(pos.getX(), pos.getY(), pos.getZ(), state);
         cells.changed(pos.getX(), pos.getY(), pos.getZ());
+        // Every region whose terrain reads this block (see revision): remade where it is loaded, a few a tick.
+        for (int dy = BELOW; dy >= -ABOVE; dy--) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            int y = pos.getY() + dy;
+            if (y >= MicroSpace.NORMAL_MIN_Y && y <= MicroSpace.NORMAL_MAX_Y) stale.add(BlockPos.asLong(pos.getX() + dx, y, pos.getZ() + dz));
+        }
+    }
+
+    /** How far below and above its own normal block a region's terrain reads: the ground it stands on, what grows down into it. */
+    private static final int BELOW = 2, ABOVE = 3;
+    /** Regions (as normal block positions) whose loaded cubes may be out of date. Server thread. */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet stale = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+    /** Regions looked at in a tick: most have no cube loaded and cost next to nothing. */
+    private static final int REGIONS_A_TICK = 8;
+
+    /** Run once a server tick: remakes the loaded cubes of a few regions whose normal blocks changed. */
+    public void tick(ServerCubeWorld world) {
+        int cubes = MicroSpace.SCALE >> 4;
+        long[] keys = new long[cubes * cubes * cubes];
+        for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty(); done++) {
+            long region = stale.removeFirstLong();
+            int cx = MicroSpace.microX(BlockPos.getX(region)) >> 4, cy = MicroSpace.microY(BlockPos.getY(region)) >> 4, cz = MicroSpace.microZ(BlockPos.getZ(region)) >> 4;
+            int i = 0;
+            for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
+            // A region that had cubes to remake is enough work for one tick.
+            if (world.remakeStale(keys) > 0) break;
+        }
+    }
+
+    /**
+     * What a cube is made from: the normal blocks its region's terrain reads, which are its own block, the ones round
+     * it (the ground runs on across their edges) and a few above and below. When one changes, the cube is made again.
+     */
+    @Override public int revision(int cubeX, int cubeY, int cubeZ) {
+        int nx = MicroSpace.normalX(cubeX << 4), ny = MicroSpace.normalY(cubeY << 4), nz = MicroSpace.normalZ(cubeZ << 4);
+        if (!MicroSpace.covers(nx, nz)) return 0;
+        int hash = 1;
+        for (int dy = -BELOW; dy <= ABOVE; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            hash = hash * 31 + Block.getId(source.block(nx + dx, ny + dy, nz + dz));
+        }
+        return hash == 0 ? 1 : hash;
     }
 
     @Override public String id() { return ID; }

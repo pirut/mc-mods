@@ -83,6 +83,7 @@ public final class ZonedGenerator implements CubeGenerator {
         try { main.detach(); } finally { zone.detach(); }
     }
     @Override public void loaded(int cubeX, int cubeY, int cubeZ) { atCube(cubeX).loaded(cubeX, cubeY, cubeZ); }
+    @Override public int revision(int cubeX, int cubeY, int cubeZ) { return atCube(cubeX).revision(cubeX, cubeY, cubeZ); }
     @Override public int surfaceY(int x, int z) { return atBlock(x).surfaceY(x, z); }
     @Override public int surfaceYIfKnown(int x, int z) { return atBlock(x).surfaceYIfKnown(x, z); }
     @Override public int lowestGround(int cubeX, int cubeZ) { return atCube(cubeX).lowestGround(cubeX, cubeZ); }

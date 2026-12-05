@@ -235,6 +235,9 @@ public final class ShotsMod {
         shot(name);
     }
 
+    /** Where the player stood in the normal world when the patch was laid. */
+    private volatile BlockPos start;
+
     /** Where the player first stood in the small world: the middle of the patch's middle block. */
     private double[] home;
 
@@ -302,6 +305,7 @@ public final class ShotsMod {
             p.getAbilities().flying = false;
             p.onUpdateAbilities();
             p.teleportTo(level, feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, -45, 20);
+            start = feet;
             LOG.info("[shots] patch laid round {}", feet);
         });
         Thread.sleep(3000);
@@ -429,6 +433,43 @@ public final class ShotsMod {
             waitFor("full size in the normal world", 60_000, () -> scale() >= 0.999);
             Thread.sleep(2000);
             shot("16-back-to-normal");
+        });
+        // 8. Change the normal world next to where the small world was already seen, and go back down: it has followed.
+        stage("the small world follows", () -> {
+            BlockPos start = this.start;
+            server((level, p) -> {
+                p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                p.getInventory().selected = 0;
+                level.setBlock(start.offset(-1, 0, 0), Blocks.BROWN_MUSHROOM.defaultBlockState(), 18);
+                level.setBlock(start.offset(-1, 0, 1), Blocks.PUMPKIN.defaultBlockState(), 18);
+                level.setBlock(start.offset(-1, -1, -1), Blocks.AIR.defaultBlockState(), 18);
+                level.setBlock(start.offset(0, 0, 1), Blocks.OAK_STAIRS.defaultBlockState(), 18);
+                p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 70, 30);
+            });
+            run(() -> mc().player.getInventory().selected = 0);
+            camera(CameraType.FIRST_PERSON);
+            Thread.sleep(3000);
+            shot("40-changed-the-normal-world");
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            waitFor("the hand-off", 60_000, () -> mc().player.getX() > 1_000_000);
+            waitFor("full size in the small world", 60_000, () -> scale() <= 1.001);
+            Thread.sleep(8000);
+            look(90, -10);
+            shot("41-new-giant-mushroom");
+            look(45, -15);
+            shot("42-new-pumpkin");
+            look(135, 10);
+            shot("43-new-pit");
+            look(0, -10);
+            shot("44-new-stairs");
+            server((level, p) -> {
+                p.getAbilities().mayfly = true;
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                p.teleportTo(level, p.getX() + 40, p.getY() + 150, p.getZ(), 90, 45);
+            });
+            Thread.sleep(15_000);
+            shot("45-changes-from-above");
         });
         LOG.info("[shots] finished with {} failed stages", failures);
     }

@@ -13,4 +13,5 @@
 - A soft glow covers the moment the worlds swap, and nothing hurts you while you change size.
 - The normal world stands around you at giant size, drawn by the Chunks3 far renderer.
 - Dandelion Glider: hold it while falling to glide between blocks like elytra. Much softer falls while small.
+- The small world follows the normal one: place or break a block and its region is remade, unless someone built there.
 - New worlds are Cubic while the mod is installed.

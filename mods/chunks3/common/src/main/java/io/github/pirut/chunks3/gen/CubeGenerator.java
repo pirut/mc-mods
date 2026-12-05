@@ -95,6 +95,13 @@ public interface CubeGenerator {
     default void attach(ServerLevel level) {}
     /** The world closes: drop work queued for it. */
     default void detach() {}
+    /**
+     * The revision of what a cube is made from, for generators whose terrain can change after it was first made (it
+     * is built from something players can change, say). A cube saved untouched under one revision is generated again
+     * when it is next loaded under another, and {@link io.github.pirut.chunks3.ServerCubeWorld#remakeStale} does the
+     * same for loaded ones. Cubes changed by play are never remade. Any thread. 0, always, by default.
+     */
+    default int revision(int cubeX, int cubeY, int cubeZ) { return 0; }
     /** A cube was read from the save rather than generated. */
     default void loaded(int cubeX, int cubeY, int cubeZ) {}
     /** Generated ground height (top solid block) for a column. */
