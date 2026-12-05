@@ -138,10 +138,9 @@ public final class MicroTerrain {
         switch (cell.kind()) {
             case AIR:
                 return standing(x, y, z, plants);
-            case PLANT: {
-                BlockState giant = GiantPlants.at(cell.bulk(), seed, nx, ny, nz, lx, ly, lz);
-                return giant != null ? giant : standing(x, y, z, plants);
-            }
+            case PLANT:
+                // A plant of the normal world is no block here: the client draws it as it is, 128 times the size.
+                return standing(x, y, z, plants);
             case FLUID:
                 return cell.surface() && ly >= FLUID_TOP ? AIR : cell.bulk();
             case SHAPED:
@@ -162,15 +161,7 @@ public final class MicroTerrain {
         Profile surface = profile;
         if (cell.openTop()) {
             Ground ground = ground(x, z, nx, ny, nz, profile);
-            if (y > ground.y) {
-                // A giant plant on this block is rooted in its ground, under the plant's own region.
-                Cell over = ly >= MicroSpace.SCALE - GiantPlants.ROOT ? cells.at(nx, ny + 1, nz) : null;
-                if (over != null && over.kind() == Kind.PLANT) {
-                    BlockState giant = GiantPlants.at(over.bulk(), seed, nx, ny + 1, nz, lx, ly - MicroSpace.SCALE, lz);
-                    if (giant != null) return giant;
-                }
-                return standing(x, y, z, plants);
-            }
+            if (y > ground.y) return standing(x, y, z, plants);
             top = ground.y;
             surface = ground.surface;
         } else if (cell.covered()) {

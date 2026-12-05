@@ -65,7 +65,7 @@ a tower 50 blocks tall is a thing the size of a flower. Only blocks placed by pl
 | Logs | Bark country with moss and giant mushrooms |
 | Netherrack, nylium, soul sand | Nether wastes, crimson and warped forests, a soul sand valley with bones |
 | End stone, sculk | End highlands with obsidian pillars, the deep dark |
-| Short grass, flowers, mushrooms, saplings and other small plants | Giants of themselves, towering over the ground they grow from |
+| Short grass, flowers, mushrooms, saplings and other small plants | Themselves, exactly as they look at full size, 128 times bigger (you walk through them) |
 | Water, lava | A sea of it, filling the block |
 | Stairs, slabs, fences and other shaped blocks | The same shape, 128 times bigger |
 | Any other whole block (planks, wool, bricks...) | Gentle bare ground made of that block |

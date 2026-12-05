@@ -27,6 +27,11 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  */
 public final class Cells {
     /** How a normal block's region is filled. */
+    /** Whether a block that players walk through is a plant: seen from the small world as itself, 128 times the size. */
+    public static boolean plant(BlockState state) {
+        return state.getBlock() instanceof net.minecraft.world.level.block.BushBlock || state.getBlock() instanceof net.minecraft.world.level.block.SugarCaneBlock;
+    }
+
     public enum Kind {
         /** Nothing, except what stands on open ground under or beside it. */
         AIR,
@@ -36,7 +41,7 @@ public final class Cells {
         SOLID,
         /** The block's own shape (a slab, stairs, a fence, a torch), scaled up. */
         SHAPED,
-        /** A plant players walk through, grown giant (see {@link GiantPlants}): {@code bulk} is the plant itself. */
+        /** A plant players walk through: no block of the small world, but drawn there as it is, giant. {@code bulk} is the plant itself. */
         PLANT
     }
 
@@ -169,7 +174,7 @@ public final class Cells {
             }
             // Plants and other things you walk through: water plants leave their water, the rest leave nothing.
             if (wet) return fluid(state, above);
-            return GiantPlants.known(state) ? new Cell(Kind.PLANT, state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
+            return plant(state) ? new Cell(Kind.PLANT, state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
         }
         if (wholeCube(shape)) {
             Profile profile = Profile.of(state);

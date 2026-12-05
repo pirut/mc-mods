@@ -209,8 +209,8 @@ public final class MicroGenerator implements CubeGenerator {
     }
 
     /**
-     * The top of the highest normal block of the column that is not air. A small plant does not count: its giant is a
-     * few thin stems in open air, like the trees of the small world, and the sky reaches the ground between them.
+     * The top of the highest normal block of the column that is not air. A small plant does not count: it is no
+     * block of the small world, and the sky reaches the ground under it.
      */
     @Override public int skyTopY(int x, int z) {
         int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);

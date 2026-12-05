@@ -157,6 +157,7 @@ public final class GiantsClient {
         Minecraft mc = Minecraft.getInstance();
         TinyBuilds.tick();
         MiniWorlds.tick();
+        Backdrop.tick();
         Ambience.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
@@ -211,6 +212,9 @@ public final class GiantsClient {
         }
     }
 
+    /** Seen from the small world, the normal one lies as far under its true place as the small ground is cut into the blocks. */
+    private static final int SUNK = io.github.pirut.microcosm.gen.Profile.DEEPEST;
+
     /**
      * Draws the giants. Call once a frame while the world is drawn, after its own entities.
      *
@@ -226,6 +230,7 @@ public final class GiantsClient {
         EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         if (!MicroSpace.inZone(mc.player.getX())) MiniWorlds.render(pose, eye);
+        else Backdrop.close(pose, eye);
         if (!MicroSpace.inZone(mc.player.getX()) && TinyBuilds.count() > 0) {
             TinyBuilds.render(pose, eye, buffers);
             buffers.endBatch();
@@ -241,7 +246,7 @@ public final class GiantsClient {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
                 double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
-                double x = tiny ? MicroSpace.toNormalX(gx) : MicroSpace.toMicroX(gx), y = tiny ? MicroSpace.toNormalY(gy) + MiniWorlds.rise() : MicroSpace.toMicroY(gy),
+                double x = tiny ? MicroSpace.toNormalX(gx) : MicroSpace.toMicroX(gx), y = tiny ? MicroSpace.toNormalY(gy) + MiniWorlds.rise() : MicroSpace.toMicroY(gy) - SUNK,
                         z = tiny ? MicroSpace.toNormalZ(gz) : MicroSpace.toMicroZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
                 // A speck is lit by where it stands; a giant by the open sky.

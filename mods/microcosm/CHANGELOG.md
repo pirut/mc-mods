@@ -9,7 +9,10 @@
 - About thirty kinds of block are each their own biome (meadow, taiga, mushroom fields, glacier, canyons, crimson and
   warped forests, a soul sand valley, End highlands and more) with their own trees and plants. Water and lava become
   seas, stairs, slabs and other shaped blocks keep their shape, and any other whole block is gentle ground of itself.
-- Small plants of the normal world (grass, flowers, mushrooms, saplings) are giants in the small one.
+- Small plants of the normal world (grass, flowers, mushrooms, saplings) tower over you in the small one, looking
+  exactly as they do at full size.
+- While you shrink, the ground, flowers and trees of the small world rise out of the blocks round you, and the blocks,
+  water and plants of the normal world stay in view after the swap just as they were before it.
 - The moment the worlds swap is one unbroken view: the last frame of one melts into the other, with no flash. Nothing
   hurts you while you change size.
 - The normal world stands around you at giant size, drawn by the Chunks3 far renderer.
