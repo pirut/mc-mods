@@ -486,6 +486,11 @@ public final class ShotsMod {
             shot("48-giant-sheep");
             // The cow walks over the spot the player stands on: they are flung clear of its foot.
             double[] before = new double[3];
+            // A cow that has stood still without a mind is not on the ground yet, and cannot find a way until it is.
+            server((level, p) -> {
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(8))) cow.setNoAi(false);
+            });
+            Thread.sleep(1500);
             server((level, p) -> {
                 before[0] = p.getX();
                 before[1] = p.getY();
