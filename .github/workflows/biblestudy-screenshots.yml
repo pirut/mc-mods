@@ -49,7 +49,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
           BIBLESTUDY_FILM: '1'
-          BIBLESTUDY_FILM_MODE: chapel
+          BIBLESTUDY_FILM_MODE: verse
         run: |
           out="${{ runner.temp }}/biblestudy-shots"
           mkdir -p "$out" mods/biblestudy/neoforge/run-shots

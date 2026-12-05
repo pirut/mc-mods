@@ -267,6 +267,10 @@ final class Film {
         return true;
     }
 
+    private static boolean verseMode() {
+        return "verse".equals(System.getenv("BIBLESTUDY_FILM_MODE"));
+    }
+
     private static boolean chapelMode() {
         return "chapel".equals(System.getenv("BIBLESTUDY_FILM_MODE"));
     }
@@ -476,7 +480,11 @@ final class Film {
 
     void film() throws Exception {
         Library lib = ShotsMod.call(BibleClient::library);
-        if (!chapelMode()) prepare(lib);
+        if (verseMode()) {
+            lib.download("BSB");
+            ShotsMod.waitFor("BSB to download", 300_000, () -> lib.status("BSB").state() == Library.State.INSTALLED || lib.status("BSB").state() == Library.State.FAILED);
+            translation(lib, "BSB");
+        } else if (!chapelMode()) prepare(lib);
 
         // A world to film in.
         ShotsMod.run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
@@ -533,6 +541,24 @@ final class Film {
         float yawB = yaw0 + 90;
         if (chapelMode()) {
             chapel(yaw0);
+            ShotsMod.LOG.info("[shots] film done");
+            return;
+        }
+        if (verseMode()) {
+            // One verse: Proverbs 27:17 highlighted and bookmarked, and found by search.
+            ShotsMod.run(() -> mc().options.renderDistance().set(2));
+            look(yawB, -75);
+            resize(1080, 1500);
+            Ref verse = new Ref("Proverbs", 27, 17);
+            screen(BibleScreens.reader(null, verse, false));
+            vsleep(1600);
+            gui("g-verse", 6.0,
+                    at(1.0, () -> BibleClient.user().setHighlight(verse, UserData.Color.YELLOW)),
+                    at(2.6, () -> BibleClient.user().toggleBookmark(verse)));
+            screen(BibleScreens.search(null, "iron sharpens iron"));
+            vsleep(1500);
+            gui("g-search-verse", 3.0);
+            screen(null);
             ShotsMod.LOG.info("[shots] film done");
             return;
         }
