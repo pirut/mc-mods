@@ -93,16 +93,16 @@ public final class MiniWorlds {
         return Math.clamp(ground - mc.player.getY(), 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
     }
 
-    static {
-        io.github.pirut.microcosm.InPlace.clientTerrain = level -> known && !broken && level == world ? terrain : null;
-    }
-
     private static final Long2ObjectOpenHashMap<Mini> MINIS = new Long2ObjectOpenHashMap<>();
     private static boolean known, broken;
     private static long seed;
     private static ClientLevel world;
     private static Cells cells;
     private static MicroTerrain terrain;
+
+    static {
+        io.github.pirut.microcosm.InPlace.clientTerrain = level -> known && !broken && level == world ? terrain : null;
+    }
 
     /** The terrain's seed from the server. Client thread. */
     public static void handle(long terrainSeed) {
@@ -285,11 +285,11 @@ public final class MiniWorlds {
                     int bx = x + BESIDE[side][0] * step, bz = z + BESIDE[side][1] * step;
                     if (bx < 0 || bx >= n || bz < 0 || bz >= n) continue;
                     int drop = Math.min(sunk[bz * n + bx] - deep, step == 1 ? 6 : Profile.DEEPEST);
-                    for (int step = 0; step < drop; step++) {
-                        BlockState state = step == 0 ? top : surface.filler();
-                        BakedModel stepModel = step == 0 ? model : mc.getBlockRenderer().getBlockModel(state);
+                    for (int down = 0; down < drop; down++) {
+                        BlockState state = down == 0 ? top : surface.filler();
+                        BakedModel stepModel = down == 0 ? model : mc.getBlockRenderer().getBlockModel(state);
                         pose.pushPose();
-                        pose.translate(0, -step, 0);
+                        pose.translate(0, -down, 0);
                         random.setSeed(42);
                         for (BakedQuad quad : stepModel.getQuads(state, BESIDE_FACE[side], random)) quad(level, block, state, quad, pose, builder, light);
                         pose.popPose();
