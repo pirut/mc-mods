@@ -4,6 +4,7 @@
   "package": "io.github.pirut.microcosm.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "LivingEntityMixin",
     "ServerLevelMixin"
   ],
   "client": [

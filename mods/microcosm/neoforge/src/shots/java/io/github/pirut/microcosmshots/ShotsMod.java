@@ -215,14 +215,28 @@ public final class ShotsMod {
         }
     }
 
-    /** The patch of blocks the tour shrinks onto: one of each block with a biome, round a grass block, with a pond. */
+    /** The patch of blocks the tour shrinks onto: a grass block in the middle, and round it one of each kind of ground. */
     private static final Block[][] PATCH = {
-            {Blocks.STONE, Blocks.STONE, Blocks.SNOW_BLOCK, Blocks.SNOW_BLOCK, Blocks.SNOW_BLOCK},
-            {Blocks.STONE, Blocks.MOSS_BLOCK, Blocks.GRASS_BLOCK, Blocks.GRASS_BLOCK, Blocks.SNOW_BLOCK},
-            {Blocks.MOSS_BLOCK, Blocks.GRASS_BLOCK, Blocks.GRASS_BLOCK, Blocks.GRASS_BLOCK, Blocks.SAND},
-            {Blocks.WATER, Blocks.GRASS_BLOCK, Blocks.GRASS_BLOCK, Blocks.SAND, Blocks.SAND},
-            {Blocks.WATER, Blocks.WATER, Blocks.RED_SAND, Blocks.RED_SAND, Blocks.SAND},
+            {Blocks.STONE, Blocks.GRAVEL, Blocks.DEEPSLATE, Blocks.SNOW_BLOCK, Blocks.PACKED_ICE, Blocks.SNOW_BLOCK, Blocks.PODZOL},
+            {Blocks.GRANITE, Blocks.STONE, Blocks.MOSS_BLOCK, Blocks.GRASS_BLOCK, Blocks.PODZOL, Blocks.PODZOL, Blocks.OAK_LOG},
+            {Blocks.NETHERRACK, Blocks.CRIMSON_NYLIUM, Blocks.MOSS_BLOCK, Blocks.GRASS_BLOCK, Blocks.GRASS_BLOCK, Blocks.MYCELIUM, Blocks.MYCELIUM},
+            {Blocks.SOUL_SAND, Blocks.WARPED_NYLIUM, Blocks.WATER, Blocks.GRASS_BLOCK, Blocks.GRASS_BLOCK, Blocks.DIRT, Blocks.COARSE_DIRT},
+            {Blocks.BASALT, Blocks.WATER, Blocks.WATER, Blocks.SAND, Blocks.GRASS_BLOCK, Blocks.MUD, Blocks.CLAY},
+            {Blocks.END_STONE, Blocks.SCULK, Blocks.SAND, Blocks.SAND, Blocks.RED_SAND, Blocks.ORANGE_TERRACOTTA, Blocks.OAK_PLANKS},
+            {Blocks.OBSIDIAN, Blocks.END_STONE, Blocks.SANDSTONE, Blocks.SAND, Blocks.RED_SANDSTONE, Blocks.RED_SAND, Blocks.WHITE_WOOL},
     };
+    private static final int REACH = PATCH.length / 2;
+
+    /** Flies to the air over a block of the patch (counted from the middle one) and takes a screenshot looking across it. */
+    private void visit(String name, int dx, int dz, float yaw) throws Exception {
+        double[] home = this.home;
+        server((level, p) -> p.teleportTo(level, home[0] + dx * 128.0, home[1] + 34, home[2] + dz * 128.0, yaw, 22));
+        Thread.sleep(9000);
+        shot(name);
+    }
+
+    /** Where the player first stood in the small world: the middle of the patch's middle block. */
+    private double[] home;
 
     private void script() throws Exception {
         // 1. A new world. The mod should have made it a Cubic one without being asked.
@@ -266,11 +280,11 @@ public final class ShotsMod {
             level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
             BlockPos feet = p.blockPosition();
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-            for (int dx = -2; dx <= 2; dx++) {
-                for (int dz = -2; dz <= 2; dz++) {
+            for (int dx = -REACH; dx <= REACH; dx++) {
+                for (int dz = -REACH; dz <= REACH; dz++) {
                     for (int dy = 0; dy <= 12; dy++) level.setBlock(pos.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz), Blocks.AIR.defaultBlockState(), 3);
                     level.setBlock(pos.set(feet.getX() + dx, feet.getY() - 2, feet.getZ() + dz), Blocks.STONE.defaultBlockState(), 3);
-                    level.setBlock(pos.set(feet.getX() + dx, feet.getY() - 1, feet.getZ() + dz), PATCH[dz + 2][dx + 2].defaultBlockState(), 3);
+                    level.setBlock(pos.set(feet.getX() + dx, feet.getY() - 1, feet.getZ() + dz), PATCH[dz + REACH][dx + REACH].defaultBlockState(), 3);
                 }
             }
             p.getInventory().clearContent();
@@ -324,48 +338,73 @@ public final class ShotsMod {
             shot("09-looking-up");
         });
         stage("from above", () -> {
+            home = call(() -> new double[]{mc().player.getX(), mc().player.getY(), mc().player.getZ()});
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
                 p.teleportTo(level, p.getX(), p.getY() + 50, p.getZ(), -45, 25);
             });
-            Thread.sleep(15_000);
+            Thread.sleep(12_000);
             float[] yaws = {-45, 45, 135, -135};
             for (int i = 0; i < yaws.length; i++) {
                 look(yaws[i], 25);
                 shot("10-above-" + (i + 1));
             }
-            server((level, p) -> p.teleportTo(level, p.getX(), p.getY() + 150, p.getZ(), -45, 35));
-            Thread.sleep(20_000);
+            server((level, p) -> p.teleportTo(level, p.getX(), p.getY() + 250, p.getZ(), -45, 40));
+            Thread.sleep(25_000);
             for (int i = 0; i < yaws.length; i++) {
-                look(yaws[i], 35);
+                look(yaws[i], 40);
                 shot("11-high-" + (i + 1));
             }
             look(-45, 89);
             shot("12-straight-down");
         });
 
-        // 5. Glide down with the Dandelion Glider.
+        // 5. The other blocks of the patch, each its own country.
+        stage("other blocks", () -> {
+            visit("20-taiga", 1, -2, -90);
+            visit("21-mushrooms", 2, -1, -90);
+            visit("22-ice", 1, -3, 0);
+            visit("23-crimson", -2, -1, 90);
+            visit("24-warped", -2, 0, 90);
+            visit("25-nether", -3, -1, 90);
+            visit("26-souls", -3, 0, 90);
+            visit("27-end", -2, 3, 135);
+            visit("28-desert", 0, 2, 0);
+            visit("29-badlands", 1, 2, -45);
+            visit("30-log", 3, -2, -90);
+            visit("31-mud", 2, 1, -90);
+            visit("32-sculk", -2, 2, 90);
+            visit("33-wool-and-planks", 3, 3, -45);
+        });
+
+        // 6. Glide from high over the middle block with the Dandelion Glider.
         stage("glider", () -> {
+            double[] home = this.home;
             server((level, p) -> {
                 p.getInventory().selected = 1;
                 p.getAbilities().flying = false;
                 p.getAbilities().mayfly = false;
                 p.onUpdateAbilities();
                 p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-                p.teleportTo(level, p.getX(), p.getY() - 120, p.getZ(), -45, 20);
+                p.teleportTo(level, home[0], home[1] + 140, home[2], -45, 18);
             });
             run(() -> mc().player.getInventory().selected = 1);
             camera(CameraType.THIRD_PERSON_BACK);
+            waitFor("the glide to start", 20_000, () -> mc().player.isFallFlying());
             Thread.sleep(2500);
             shot("13-gliding");
-            waitFor("landing", 120_000, () -> mc().player.onGround());
-            LOG.info("[shots] landed {} health {}", where(), mc().player.getHealth());
+            Thread.sleep(3000);
+            shot("13b-gliding-on");
+            waitFor("landing", 180_000, () -> mc().player.onGround());
+            LOG.info("[shots] landed {} health {} after gliding {} blocks", where(), mc().player.getHealth(),
+                    Math.round(Math.hypot(mc().player.getX() - home[0], mc().player.getZ() - home[2])));
+            Thread.sleep(800);
             shot("14-landed");
         });
 
-        // 6. Grow back.
+        // 7. Grow back.
         stage("grow", () -> {
             server((level, p) -> p.getInventory().selected = 0);
             run(() -> mc().player.getInventory().selected = 0);

@@ -3,7 +3,10 @@ package io.github.pirut.microcosm.gen;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.gen.Cells.Cell;
 import io.github.pirut.microcosm.gen.Cells.Kind;
+import java.util.EnumMap;
+import java.util.Map;
 import javax.annotation.Nullable;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -185,7 +188,23 @@ public final class MicroTerrain {
             SPRUCE_LEAVES = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true),
             JUNGLE_LEAVES = Blocks.JUNGLE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true),
             CACTUS = Blocks.CACTUS.defaultBlockState(), PACKED_ICE = Blocks.PACKED_ICE.defaultBlockState(),
-            COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState(), MOSSY_COBBLESTONE = Blocks.MOSSY_COBBLESTONE.defaultBlockState();
+            COBBLESTONE = Blocks.COBBLESTONE.defaultBlockState(), MOSSY_COBBLESTONE = Blocks.MOSSY_COBBLESTONE.defaultBlockState(),
+            STEM = Blocks.MUSHROOM_STEM.defaultBlockState(), RED_CAP = Blocks.RED_MUSHROOM_BLOCK.defaultBlockState(),
+            BROWN_CAP = Blocks.BROWN_MUSHROOM_BLOCK.defaultBlockState(), SHROOMLIGHT = Blocks.SHROOMLIGHT.defaultBlockState(),
+            BASALT = Blocks.BASALT.defaultBlockState(), OBSIDIAN = Blocks.OBSIDIAN.defaultBlockState(),
+            BONE_BLOCK = Blocks.BONE_BLOCK.defaultBlockState(), DRIPSTONE_BLOCK = Blocks.DRIPSTONE_BLOCK.defaultBlockState();
+
+    private static BlockState leaves(Block block) { return block.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true); }
+
+    /** The trunk and the crown of each tree that has the broad-leaved shape. */
+    private static final Map<Profile.Tree, BlockState> LOGS = new EnumMap<>(Map.of(
+            Profile.Tree.OAK, OAK_LOG, Profile.Tree.BIRCH, BIRCH_LOG, Profile.Tree.ACACIA, Blocks.ACACIA_LOG.defaultBlockState(),
+            Profile.Tree.DARK_OAK, Blocks.DARK_OAK_LOG.defaultBlockState(), Profile.Tree.MANGROVE, Blocks.MANGROVE_LOG.defaultBlockState(),
+            Profile.Tree.CRIMSON_FUNGUS, Blocks.CRIMSON_STEM.defaultBlockState(), Profile.Tree.WARPED_FUNGUS, Blocks.WARPED_STEM.defaultBlockState()));
+    private static final Map<Profile.Tree, BlockState> LEAVES = new EnumMap<>(Map.of(
+            Profile.Tree.OAK, OAK_LEAVES, Profile.Tree.BIRCH, BIRCH_LEAVES, Profile.Tree.ACACIA, leaves(Blocks.ACACIA_LEAVES),
+            Profile.Tree.DARK_OAK, leaves(Blocks.DARK_OAK_LEAVES), Profile.Tree.MANGROVE, leaves(Blocks.MANGROVE_LEAVES),
+            Profile.Tree.CRIMSON_FUNGUS, Blocks.NETHER_WART_BLOCK.defaultBlockState(), Profile.Tree.WARPED_FUNGUS, Blocks.WARPED_WART_BLOCK.defaultBlockState()));
 
     /**
      * The block of a tree (or other standing thing) at a place measured from the ground block it stands on:
@@ -196,14 +215,52 @@ public final class MicroTerrain {
         int ax = Math.abs(dx), az = Math.abs(dz);
         boolean trunk = dx == 0 && dz == 0;
         switch (tree) {
-            case OAK: case BIRCH: {
-                int height = 4 + roll % 3;
-                if (trunk && dy <= height) return tree == Profile.Tree.OAK ? OAK_LOG : BIRCH_LOG;
+            case OAK: case BIRCH: case ACACIA: case DARK_OAK: case MANGROVE: case CRIMSON_FUNGUS: case WARPED_FUNGUS: {
+                BlockState log = LOGS.get(tree), leaves = LEAVES.get(tree);
+                int height = (tree == Profile.Tree.CRIMSON_FUNGUS || tree == Profile.Tree.WARPED_FUNGUS ? 5 : 4) + roll % 3;
+                if (trunk && dy <= height) return log;
                 if (dy < height - 2 || dy > height + 1) return null;
                 int reach = dy >= height ? 1 : 2;
                 if (ax > reach || az > reach) return null;
                 boolean cornerCut = ax == reach && az == reach && (dy == height + 1 || ((roll >> 4) + dx * 7 + dz * 13 + dy & 1) == 0);
-                return cornerCut ? null : tree == Profile.Tree.OAK ? OAK_LEAVES : BIRCH_LEAVES;
+                if (cornerCut) return null;
+                // A fungus glows here and there.
+                if (leaves.getBlock() != log.getBlock() && !leaves.hasProperty(LeavesBlock.PERSISTENT) && ((roll >> 6) + dx * 5 + dz * 3 + dy) % 9 == 0) return SHROOMLIGHT;
+                return leaves;
+            }
+            case DEAD_TREE:
+                return trunk && dy <= 2 + roll % 3 ? OAK_LOG : null;
+            case RED_MUSHROOM: {
+                int height = 4 + roll % 3;
+                if (trunk && dy <= height) return STEM;
+                if (dy == height + 1) return ax <= 1 && az <= 1 ? RED_CAP : null;
+                if (dy < height - 1 || dy > height) return null;
+                return Math.max(ax, az) == 2 && ax + az < 4 ? RED_CAP : null;
+            }
+            case BROWN_MUSHROOM: {
+                int height = 5 + roll % 3;
+                if (trunk && dy <= height) return STEM;
+                return dy == height + 1 && ax <= 3 && az <= 3 && ax + az < 6 ? BROWN_CAP : null;
+            }
+            case BASALT_PILLAR: {
+                int height = 5 + roll % 9;
+                return dy <= height && dx * dx + dz * dz <= 2 - (dy > height - 2 ? 1 : 0) ? BASALT : null;
+            }
+            case OBSIDIAN_PILLAR: {
+                int height = 8 + roll % 7;
+                return dy <= height && dx * dx + dz * dz <= 5 ? OBSIDIAN : null;
+            }
+            case BONE: {
+                // A rib: up, then curling over.
+                int height = 4 + roll % 4;
+                if (trunk && dy <= height) return BONE_BLOCK;
+                return dy == height && dz == 0 && dx >= 1 && dx <= 2 || dy == height - 1 && dz == 0 && dx == 3 ? BONE_BLOCK : null;
+            }
+            case DRIPSTONE: {
+                int height = 5 + roll % 8;
+                if (dy > height) return null;
+                double reach = 1.9 * (1 - dy / (height + 1.0));
+                return dx * dx + dz * dz <= reach * reach ? DRIPSTONE_BLOCK : null;
             }
             case SPRUCE: {
                 int height = 6 + roll % 3;
@@ -263,7 +320,10 @@ public final class MicroTerrain {
             case FLUID:
                 return cell.surface() && ly >= FLUID_TOP ? AIR : cell.bulk();
             case SOLID:
-                return cell.profile() == null && !cell.hollow() && cell.sparse() == null ? cell.bulk() : null;
+                if (cell.hollow() || cell.sparse() != null) return null;
+                if (cell.profile() == null) return cell.bulk();
+                // Buried ground with nothing mixed into it is one block throughout.
+                return cell.covered() && cell.profile().veins().length == 0 ? cell.profile().core() : null;
             default:
                 return null;
         }

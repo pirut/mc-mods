@@ -156,6 +156,8 @@ public final class Cells {
             boolean hollow = state.getBlock() instanceof LeavesBlock;
             BlockState bulk = hollow ? leaves(state) : profile != null ? profile.core() : Bulk.of(state);
             BlockState sparse = profile == null && !hollow ? Bulk.sparse(state) : null;
+            // A block with no world of its own still gets gentle ground, made of whatever its region is made of.
+            if (profile == null && !hollow && sparse == null) profile = Profile.plain(bulk);
             boolean aboveOpen = open(above);
             boolean covered = !aboveOpen && above.getFluidState().isEmpty() && Block.isShapeFullBlock(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
             return new Cell(Kind.SOLID, bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);

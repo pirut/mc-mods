@@ -222,7 +222,7 @@ public final class MicroGenerator implements CubeGenerator {
     /** A block as far terrain shows it: whole cubes only. */
     private static BlockState farState(BlockState state) {
         Cell cell = Cells.classify(state, AIR);
-        return cell.kind() == Kind.AIR ? AIR : cell.kind() == Kind.SOLID && cell.profile() != null ? state : cell.bulk();
+        return cell.kind() == Kind.AIR ? AIR : cell.kind() == Kind.SOLID && cell.profile() != null ? cell.profile().top() : cell.bulk();
     }
 
     /** A far column whose voxels are smaller than a normal block: sampled from the micro-world itself, without its small plants. */
