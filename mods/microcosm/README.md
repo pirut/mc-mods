@@ -26,8 +26,8 @@ but nobody has played it for long yet. Keep it out of worlds you care about.
 | Shrink Ray | amethyst shard, copper ingots, redstone block, iron ingots | Use it to shrink where you stand. Use it again in the small world to grow back to the matching spot. |
 | Dandelion Glider | dandelion, string, feather, sticks | Hold it while falling in the small world to glide, the way elytra do. Look where you want to go. Bumping into things does not hurt. |
 
-Shrinking takes about eight seconds. You shrink to a sixteenth of your size where you stand, a soft glow covers the
-moment the world swaps under you, and you finish shrinking in the small world. Nothing hurts you while you change
+Shrinking takes about eight seconds. You shrink to a sixteenth of your size where you stand, the view of one world melts into the
+same view of the other with no flash, and you finish shrinking in the small world. Nothing hurts you while you change
 size, and falls hurt far less down there: you are tiny.
 
 ## The giants

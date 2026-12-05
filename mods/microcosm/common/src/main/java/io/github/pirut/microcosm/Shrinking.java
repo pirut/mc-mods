@@ -266,6 +266,9 @@ public final class Shrinking {
         double scale = player.getScale();
         if (player.tickCount % 4 != 0 || scale < 0.35 || scale > 2.5) return;
         double height = player.getBbHeight(), width = player.getBbWidth();
-        level.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + height / 2, player.getZ(), 2, width / 2, height / 3, width / 2, 0.01 * height);
+        // For those watching: in the traveller's own eyes they would be white blots across the view.
+        for (ServerPlayer watcher : level.players()) {
+            if (watcher != player) level.sendParticles(watcher, ParticleTypes.END_ROD, false, player.getX(), player.getY() + height / 2, player.getZ(), 2, width / 2, height / 3, width / 2, 0.01 * height);
+        }
     }
 }

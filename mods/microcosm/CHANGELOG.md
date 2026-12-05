@@ -10,7 +10,8 @@
   warped forests, a soul sand valley, End highlands and more) with their own trees and plants. Water and lava become
   seas, stairs, slabs and other shaped blocks keep their shape, and any other whole block is gentle ground of itself.
 - Small plants of the normal world (grass, flowers, mushrooms, saplings) are giants in the small one.
-- A soft glow covers the moment the worlds swap, and nothing hurts you while you change size.
+- The moment the worlds swap is one unbroken view: the last frame of one melts into the other, with no flash. Nothing
+  hurts you while you change size.
 - The normal world stands around you at giant size, drawn by the Chunks3 far renderer.
 - Dandelion Glider: hold it while falling to glide between blocks like elytra. Much softer falls while small.
 - The small world follows the normal one: place or break a block and its region is remade, unless someone built there.
