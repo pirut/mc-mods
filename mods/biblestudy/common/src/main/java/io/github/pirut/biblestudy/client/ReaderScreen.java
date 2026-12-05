@@ -52,7 +52,7 @@ final class ReaderScreen extends BibleScreen {
     private int turnFromSpread;
     private int turnDir;
     private long turnStart;
-    private long openStart = System.nanoTime();
+    private long openStart = net.minecraft.Util.getNanos();
 
     ReaderScreen(Screen parent, Ref where) {
         this(parent, where, null, 0);
@@ -262,7 +262,7 @@ final class ReaderScreen extends BibleScreen {
     }
 
     private boolean turning() {
-        return turnFrom != null && System.nanoTime() - turnStart < turnNanos;
+        return turnFrom != null && net.minecraft.Util.getNanos() - turnStart < turnNanos;
     }
 
     /** Turns a page forwards or back, on into the next or previous chapter at either end. */
@@ -283,7 +283,7 @@ final class ReaderScreen extends BibleScreen {
         turnFrom = from;
         turnFromSpread = fromSpread;
         turnDir = dir;
-        turnStart = System.nanoTime();
+        turnStart = net.minecraft.Util.getNanos();
         turnNanos = Boolean.getBoolean(SLOW) ? 6_000_000_000L : 380_000_000L;
         minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.BOOK_PAGE_TURN, 1.0F));
         selected = 0;
@@ -332,7 +332,7 @@ final class ReaderScreen extends BibleScreen {
             return;
         }
         if (turning()) {
-            float t = (System.nanoTime() - turnStart) / (float) turnNanos;
+            float t = (net.minecraft.Util.getNanos() - turnStart) / (float) turnNanos;
             float e = t * t * (3 - 2 * t);
             if (turnDir > 0) {
                 // The old right page lifts and swings over to the left, showing the new left page on its back.
@@ -388,7 +388,7 @@ final class ReaderScreen extends BibleScreen {
     private static final float SWING_START = 0.12f, SWING_END = 0.85f;
 
     private float openProgress() {
-        return Mth.clamp((System.nanoTime() - openStart) / (float) openNanos, 0, 1);
+        return Mth.clamp((net.minecraft.Util.getNanos() - openStart) / (float) openNanos, 0, 1);
     }
 
     /** While the book is still shut or the cover is in the air, nothing lies to the left of the spine. */

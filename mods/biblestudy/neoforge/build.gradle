@@ -34,7 +34,7 @@ neoForge {
             loadedMods = [mods."${mod_id}", mods.biblestudyshots]
             gameDirectory = project.file('run-shots')
             jvmArguments.addAll('-Xmx3G')
-            programArguments.addAll('--width', '1280', '--height', '720')
+            programArguments.addAll('--width', System.getenv('BIBLESTUDY_FILM') ? '1080' : '1280', '--height', System.getenv('BIBLESTUDY_FILM') ? '1920' : '720')
         }
     }
 }
