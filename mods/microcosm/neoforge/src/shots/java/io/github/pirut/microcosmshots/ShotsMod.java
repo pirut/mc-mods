@@ -296,16 +296,7 @@ public final class ShotsMod {
 
         // 3. Shrink. The first stage is in the normal world, the second in the small one.
         stage("shrink", () -> {
-            server((level, p) -> LOG.info("[shots] before the ray: generator {} cubes {} covers {} held {} cooldown {} dimension {}",
-                    io.github.pirut.microcosm.Microcosm.generator(level), io.github.pirut.chunks3.CubicLevel.of(level),
-                    io.github.pirut.microcosm.MicroSpace.covers(p.getBlockX(), p.getBlockY(), p.getBlockZ()), p.getMainHandItem(),
-                    p.getCooldowns().isOnCooldown(p.getMainHandItem().getItem()), level.dimension().location()));
-            Object result = call(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            LOG.info("[shots] used the ray: {}", result);
-            Thread.sleep(1000);
-            server((level, p) -> LOG.info("[shots] after the ray: scale {} tags {} cooldown {}", p.getScale(), p.getTags(),
-                    p.getCooldowns().isOnCooldown(p.getMainHandItem().getItem())));
-            shot("03b-after-using-the-ray");
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
             waitFor("shrinking to start", 20_000, () -> scale() < 0.9);
             waitFor("half size", 20_000, () -> scale() < 0.5);
             shot("04-shrinking");

@@ -89,7 +89,7 @@ public final class Shrinking {
 
     private static boolean refuse(ServerPlayer player, String key) {
         player.displayClientMessage(Component.translatable(key), true);
-        Microcosm.LOGGER.info("The Shrink Ray did nothing for {}: {}", player.getScoreboardName(), key);
+        Microcosm.LOGGER.debug("The Shrink Ray did nothing for {}: {}", player.getScoreboardName(), key);
         return false;
     }
 
@@ -238,9 +238,11 @@ public final class Shrinking {
         player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 10, 0, true, false, false));
     }
 
+    /** A few sparks round a player on a trip. Sparks stay one size, so there are none while the player is far from full size. */
     private static void sparkle(ServerLevel level, ServerPlayer player) {
-        if (player.tickCount % 2 != 0) return;
+        double scale = player.getScale();
+        if (player.tickCount % 4 != 0 || scale < 0.35 || scale > 2.5) return;
         double height = player.getBbHeight(), width = player.getBbWidth();
-        level.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + height / 2, player.getZ(), 3, width / 2, height / 3, width / 2, 0.01 * height);
+        level.sendParticles(ParticleTypes.END_ROD, player.getX(), player.getY() + height / 2, player.getZ(), 2, width / 2, height / 3, width / 2, 0.01 * height);
     }
 }
