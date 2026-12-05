@@ -53,7 +53,7 @@ public final class MiniWorlds {
     private static final Direction[] SIDES = Direction.values();
 
     /** One block's tiny world: its mesh (none where nothing stands) and what it was made from. */
-    private record Mini(@Nullable VertexBuffer mesh, @Nullable VertexBuffer ground, boolean detailed, int stamp) {
+    private record Mini(@Nullable VertexBuffer mesh, @Nullable VertexBuffer ground, int step, int stamp) {
         void close() {
             if (mesh != null) mesh.close();
             if (ground != null) ground.close();
@@ -64,6 +64,10 @@ public final class MiniWorlds {
     private static final int NEAR = 2;
     /** How deep the small world's ground lies in the block under the player's feet; -1 where there is none. */
     private static int sunkUnderfoot = -1;
+    /** The height of the top of the block under the player's feet. */
+    private static double topUnderfoot;
+    /** How coarse the ground of blocks further off is made: one square for this many small blocks each way. */
+    private static final int COARSE = 8;
 
     /**
      * How far the small worlds have come up out of their blocks, in blocks. Their ground lies sunk in the block's top,
@@ -75,15 +79,22 @@ public final class MiniWorlds {
     /** 0 at full size, 1 at the size of the hand-off. */
     private static float weight() {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || MicroSpace.inZone(mc.player.getX())) return 0;
-        double shrunk = Math.log(1 / Math.max(mc.player.getScale(), 1.0e-3)) / Math.log(16);
-        return (float) Math.clamp(shrunk * 1.1, 0, 1);
+        if (mc.player == null) return 0;
+        // All the way up a little before the smallest size, so that the ground is where it stays when the shrinking ends.
+        return (float) Math.clamp(Math.log(1 / Math.max(mc.player.getScale(), 1.0e-3)) / Math.log(100), 0, 1);
     }
 
     /** How far the eye is carried up by the ground rising under the player's feet, in blocks. */
     public static double cameraLift() {
-        if (!known || broken || sunkUnderfoot < 0) return 0;
-        return Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
+        Minecraft mc = Minecraft.getInstance();
+        if (!known || broken || sunkUnderfoot < 0 || mc.player == null) return 0;
+        // Up to where the ground under the feet has risen, until the player is stood on it for good.
+        double ground = topUnderfoot + Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
+        return Math.clamp(ground - mc.player.getY(), 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
+    }
+
+    static {
+        io.github.pirut.microcosm.InPlace.clientTerrain = level -> known && !broken && level == world ? terrain : null;
     }
 
     private static final Long2ObjectOpenHashMap<Mini> MINIS = new Long2ObjectOpenHashMap<>();
@@ -123,15 +134,11 @@ public final class MiniWorlds {
             cells = new Cells((x, y, z) -> level.getBlockState(new BlockPos(x, y, z)));
             terrain = new MicroTerrain(cells, seed);
         }
-        if (MicroSpace.inZone(mc.player.getX())) {
-            if (!MINIS.isEmpty()) clear();
-            sunkUnderfoot = -1;
-            return;
-        }
         BlockPos feet = mc.player.blockPosition();
         try {
             // The ground of the block the player stands on, under the very spot.
-            BlockPos on = BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.01, mc.player.getZ());
+            BlockPos on = BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.25, mc.player.getZ());
+            topUnderfoot = on.getY() + 1;
             int mx = (int) Math.floor(MicroSpace.toMicroX(mc.player.getX())), mz = (int) Math.floor(MicroSpace.toMicroZ(mc.player.getZ()));
             int top = MicroSpace.microY(on.getY()) + MicroSpace.SCALE - 1, ground = terrain.groundY(mx, mz, top + 2);
             sunkUnderfoot = ground == Integer.MIN_VALUE || ground > top ? -1 : Math.min(top - ground, Profile.DEEPEST);
@@ -142,7 +149,7 @@ public final class MiniWorlds {
         // The ground is only for a player on the way down or up: it is a great deal to make, and unseen at full size.
         boolean small = weight() > 0;
         try {
-            for (int made = 0; made < (small ? 2 : A_TICK); made++) {
+            for (int made = 0; made < (small ? 3 : A_TICK); made++) {
                 long best = 0;
                 int bestFar = Integer.MAX_VALUE, bestStamp = 0;
                 for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
@@ -151,8 +158,9 @@ public final class MiniWorlds {
                     if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
                     int stamp = stamp(level, pos, state);
                     Mini mini = MINIS.get(pos.asLong());
-                    boolean near = small && Math.abs(dx) <= NEAR && Math.abs(dz) <= NEAR && Math.abs(dy) <= NEAR;
-                    if (mini != null && mini.stamp == stamp && (mini.detailed || !near)) continue;
+                    int step = !small ? 0 : Math.abs(dx) <= NEAR && Math.abs(dz) <= NEAR && Math.abs(dy) <= NEAR ? 1 : COARSE;
+                    // Finer ground than is called for is kept: it is made already.
+                    if (mini != null && mini.stamp == stamp && (step == 0 || mini.step != 0 && mini.step <= step)) continue;
                     int far = dx * dx + dy * dy + dz * dz;
                     if (far < bestFar) {
                         bestFar = far;
@@ -166,8 +174,8 @@ public final class MiniWorlds {
                 // Whatever was worked out about this block before may be of an older block.
                 cells.changed(BlockPos.getX(best), BlockPos.getY(best), BlockPos.getZ(best));
                 BlockPos block = BlockPos.of(best);
-                boolean near = small && Math.abs(block.getX() - feet.getX()) <= NEAR && Math.abs(block.getZ() - feet.getZ()) <= NEAR && Math.abs(block.getY() - feet.getY()) <= NEAR;
-                MINIS.put(best, new Mini(make(level, block), near ? ground(level, block) : null, near, bestStamp));
+                int step = !small ? 0 : Math.abs(block.getX() - feet.getX()) <= NEAR && Math.abs(block.getZ() - feet.getZ()) <= NEAR && Math.abs(block.getY() - feet.getY()) <= NEAR ? 1 : COARSE;
+                MINIS.put(best, new Mini(make(level, block), step == 0 ? null : ground(level, block, step), step, bestStamp));
             }
             if (mc.player.tickCount % 40 == 0) {
                 var each = MINIS.long2ObjectEntrySet().iterator();
@@ -245,7 +253,7 @@ public final class MiniWorlds {
     private static final Direction[] BESIDE_FACE = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
 
     /** The ground of one block's tiny world: the top of every column, the steps between them, and the small plants on them. */
-    private static @Nullable VertexBuffer ground(ClientLevel level, BlockPos block) {
+    private static @Nullable VertexBuffer ground(ClientLevel level, BlockPos block, int step) {
         int n = MicroSpace.SCALE;
         int[] sunk = new int[n * n];
         Profile[] surfaces = new Profile[n * n];
@@ -261,20 +269,22 @@ public final class MiniWorlds {
         PoseStack pose = new PoseStack();
         try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 21)) {
             BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
-            for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
+            for (int z = 0; z < n; z += step) for (int x = 0; x < n; x += step) {
                 int i = z * n + x, deep = sunk[i];
                 Profile surface = surfaces[i];
                 BlockState top = surface.top();
                 BakedModel model = mc.getBlockRenderer().getBlockModel(top);
                 pose.pushPose();
                 pose.translate(x, -deep - 1, z);
+                // Coarse ground: one column stands for a square of them.
+                pose.scale(step, 1, step);
                 random.setSeed(42);
                 for (BakedQuad quad : model.getQuads(top, Direction.UP, random)) quad(level, block, top, quad, pose, builder, light);
                 // The steps down to lower columns beside this one: the top block's side, then the filler under it.
                 for (int side = 0; side < 4; side++) {
-                    int bx = x + BESIDE[side][0], bz = z + BESIDE[side][1];
+                    int bx = x + BESIDE[side][0] * step, bz = z + BESIDE[side][1] * step;
                     if (bx < 0 || bx >= n || bz < 0 || bz >= n) continue;
-                    int drop = Math.min(sunk[bz * n + bx] - deep, 6);
+                    int drop = Math.min(sunk[bz * n + bx] - deep, step == 1 ? 6 : Profile.DEEPEST);
                     for (int step = 0; step < drop; step++) {
                         BlockState state = step == 0 ? top : surface.filler();
                         BakedModel stepModel = step == 0 ? model : mc.getBlockRenderer().getBlockModel(state);
@@ -286,7 +296,7 @@ public final class MiniWorlds {
                     }
                 }
                 BlockState plant = plants[i];
-                if (plant != null && plant.getRenderShape() == RenderShape.MODEL) {
+                if (step == 1 && plant != null && plant.getRenderShape() == RenderShape.MODEL) {
                     BakedModel plantModel = mc.getBlockRenderer().getBlockModel(plant);
                     pose.translate(0, 1, 0);
                     random.setSeed(42);
@@ -380,7 +390,7 @@ public final class MiniWorlds {
         BlockPos on = BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.01, mc.player.getZ());
         if (mc.level.getBlockState(on).isAir() || !MicroSpace.covers(on.getX(), on.getY(), on.getZ())) return true;
         Mini mini = MINIS.get(on.asLong());
-        return mini != null && mini.detailed;
+        return mini != null && mini.step == 1;
     }
 
     /** How many blocks have a tiny world with something standing in it, for tests. */

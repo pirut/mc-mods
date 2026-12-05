@@ -275,87 +275,44 @@ public final class ShotsMod {
         run(() -> mc().options.fov().set(70));
         film.sleep(300);
 
-        // 1. Shrink, looking at the animals: they and the grass grow into giants.
+        // 1. Shrink where you stand, looking at the animals: they and the grass tower up, and the small world comes up underfoot.
         film.start("1-shrink", t -> lookNow((float) (-110 + 40 * ease(t / 3)), 12));
         film.sleep(3200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        waitFor("full size in the small world", patient, () -> scale() <= 1.001 && mc().player.getX() > 1_000_000);
+        waitFor("small", patient, () -> scale() <= 0.0079);
         double arrived = film.elapsed();
-        film.each = t -> lookNow((float) (-70 + 25 * ease((t - arrived) / 4)), (float) (12 - 30 * ease((t - arrived) / 4)));
+        film.each = t -> lookNow((float) (-70 + 25 * ease((t - arrived) / 4)), (float) (12 - 22 * ease((t - arrived) / 4)));
         film.sleep(4500);
         film.stop();
-        home = call(() -> new double[]{mc().player.getX(), mc().player.getY(), mc().player.getZ()});
-        LOG.info("[shots] film: arrived {}", where());
+        LOG.info("[shots] film: small {} on ground {}", where(), call(() -> mc().player.onGround()));
 
         // 2. Look all the way round from the ground.
         film.start("2-around", t -> lookNow((float) (-45 + 36 * t), (float) (-6 - 10 * Math.sin(t * 0.7))));
         film.sleep(10_000);
         film.stop();
 
-        // 3. Up into the air, and the animals of the normal world stand over the land.
-        server((level, p) -> {
-            p.getAbilities().mayfly = true;
-            p.getAbilities().flying = true;
-            p.onUpdateAbilities();
-            p.teleportTo(level, p.getX() + 40, p.getY() + 150, p.getZ(), -120, 10);
+        // 3. Walk off across the small world, jumping what is in the way.
+        film.start("3-walk", t -> lookNow((float) (-45 + 8 * Math.sin(t * 0.5)), 6));
+        run(() -> {
+            mc().options.keyUp.setDown(true);
+            mc().options.keyJump.setDown(true);
         });
-        Thread.sleep(15_000);
-        film.sleep(2000);
-        film.start("3-giants", t -> lookNow((float) (-125 + 9 * t), (float) (12 - 0.6 * t)));
-        film.sleep(8000);
-        film.stop();
-
-        // 4. Glide down with the Dandelion Glider.
-        double[] home = this.home;
-        server((level, p) -> {
-            p.getInventory().selected = 1;
-            p.getAbilities().flying = false;
-            p.getAbilities().mayfly = false;
-            p.onUpdateAbilities();
-            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-            p.teleportTo(level, home[0] - 280, home[1] + 60, home[2] - 280, -45, 18);
+        film.sleep(9000);
+        run(() -> {
+            mc().options.keyUp.setDown(false);
+            mc().options.keyJump.setDown(false);
         });
-        run(() -> mc().player.getInventory().selected = 1);
-        camera(CameraType.THIRD_PERSON_BACK);
-        waitFor("the glide to start", patient, () -> mc().player.isFallFlying());
-        film.start("4-glide", null);
-        waitFor("landing", patient, () -> mc().player.onGround() || film.elapsed() > 11);
-        film.sleep(800);
+        film.sleep(600);
         film.stop();
-        waitFor("landing", patient, () -> mc().player.onGround());
+        LOG.info("[shots] film: walked to {} on ground {}", where(), call(() -> mc().player.onGround()));
 
-        // 5. Back where the trip began: build a tower, look at it, and grow back to find it at your feet.
-        camera(CameraType.FIRST_PERSON);
-        server((level, p) -> {
-            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            p.getInventory().selected = 0;
-            p.teleportTo(level, home[0], home[1], home[2], -45, -5);
-        });
-        run(() -> mc().player.getInventory().selected = 0);
-        Thread.sleep(8000);
-        film.sleep(1500);
-        film.start("5-tower", t -> lookNow(-45, (float) (-5 - 22 * ease((t - 1) / 2.5))));
-        film.sleep(1000);
-        server((level, p) -> tower(level, p.blockPosition()));
-        film.sleep(4500);
-        film.stop();
-        film.sleep(6000);
-
-        film.start("6-grow", t -> lookNow(-45, (float) (-27 + 47 * ease(t / 2))));
+        // 4. Grow back, on the same spot.
+        film.start("4-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        waitFor("full size in the normal world", patient, () -> mc().player.getX() < 1_000_000 && scale() >= 0.999);
-        double back = film.elapsed();
-        film.each = t -> {
-            double k = ease((t - back - 0.8) / 2.5);
-            lookNow(-45, (float) (20 + 58 * k));
-            mc().options.fov().set((int) Math.round(70 - 40 * k));
-        };
-        film.sleep(7000);
+        waitFor("full size", patient, () -> scale() >= 0.999);
+        film.sleep(2500);
         film.stop();
-        run(() -> mc().options.fov().set(70));
         LOG.info("[shots] film done {}", where());
     }
 

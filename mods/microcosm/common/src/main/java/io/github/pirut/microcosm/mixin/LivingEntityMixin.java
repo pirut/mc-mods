@@ -23,6 +23,25 @@ abstract class LivingEntityMixin {
         if ((Object) this instanceof Player player && player.isFallFlying() && GliderItem.canGlide(player)) info.cancel();
     }
 
+    /** A small player walks as fast as a small thing does. (Not by the speed attribute: the game widens and narrows the view by that.) */
+    @Inject(method = "getSpeed", at = @At("RETURN"), cancellable = true)
+    private void microcosm$smallPace(CallbackInfoReturnable<Float> info) {
+        if (!((Object) this instanceof Player player)) return;
+        float scale = player.getScale();
+        if (scale < 0.999F) info.setReturnValue(info.getReturnValueF() * scale);
+    }
+
+    /** A sprinting jump throws a small player as far forward as a small jump goes, not a full-size one. */
+    @Inject(method = "jumpFromGround", at = @At("TAIL"))
+    private void microcosm$smallLeap(CallbackInfo info) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        float scale = self.getScale();
+        if (scale > 0.999F || !self.isSprinting()) return;
+        float turn = self.getYRot() * (float) (Math.PI / 180.0);
+        double back = 0.2 * (1 - scale);
+        self.setDeltaMovement(self.getDeltaMovement().add(net.minecraft.util.Mth.sin(turn) * back, 0, -net.minecraft.util.Mth.cos(turn) * back));
+    }
+
     /**
      * A player changing size is not hurt by the walls they grow into or the ground they are set down on, and one
      * holding the glider in the micro-world is not hurt by flying into things: it is a dandelion seed.

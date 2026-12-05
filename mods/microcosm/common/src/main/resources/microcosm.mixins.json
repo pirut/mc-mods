@@ -5,14 +5,16 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "BlockItemMixin",
+    "EntityMixin",
     "LivingEntityMixin",
+    "PlayerMixin",
+    "RangedAttributeAccess",
     "ServerPlayerGameModeMixin",
     "ServerLevelMixin"
   ],
   "client": [
     "client.CameraMixin",
-    "client.GuiMixin",
-    "client.LevelRendererMixin",
+    "client.GameRendererMixin",
     "client.WorldCreationUiStateMixin"
   ],
   "injectors": {

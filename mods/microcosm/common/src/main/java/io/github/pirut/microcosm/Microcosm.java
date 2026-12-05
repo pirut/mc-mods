@@ -36,6 +36,7 @@ public final class Microcosm {
 
     public static void init(String loader) {
         if (STARTED.compareAndSet(false, true)) Cubic.worldTypeZone(MicroSpace.ZONE_MIN_X, MicroGenerator::open);
+        ((io.github.pirut.microcosm.mixin.RangedAttributeAccess) net.minecraft.world.entity.ai.attributes.Attributes.SCALE.value()).microcosm$setMinValue(InPlace.SMALL / 2);
         LOGGER.info("Microcosm loaded on {}", loader);
     }
 
