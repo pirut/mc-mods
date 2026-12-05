@@ -60,6 +60,7 @@ final class Film {
         String name;
         String crf;
         String vf = "vflip";
+        String pix = "yuv420p";
         int total;
         int frame;
         int next;
@@ -75,6 +76,9 @@ final class Film {
         this.out = out;
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, e -> pre());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> post());
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ScreenEvent.BackgroundRendered.class, e -> {
+            if (key) e.getGuiGraphics().fill(0, 0, e.getScreen().width, e.getScreen().height, 0xFFFF00FF);
+        });
         NeoForge.EVENT_BUS.addListener(RenderGuiLayerEvent.Pre.class, e -> {
             if (hideHud) e.setCanceled(true);
         });
@@ -146,7 +150,7 @@ final class Film {
         if (c.proc == null) {
             ProcessBuilder pb = new ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb0",
                     "-video_size", w + "x" + h, "-framerate", String.valueOf(FPS), "-i", "pipe:0", "-vf", c.vf, "-c:v", "libx264",
-                    "-preset", "medium", "-crf", c.crf, "-pix_fmt", "yuv420p", out.resolve(c.name + ".mp4").toString());
+                    "-preset", "medium", "-crf", c.crf, "-pix_fmt", c.pix, out.resolve(c.name + ".mp4").toString());
             pb.redirectErrorStream(true);
             pb.redirectOutput(out.resolve("ffmpeg-" + c.name + ".log").toFile());
             c.proc = pb.start();
@@ -170,10 +174,13 @@ final class Film {
     }
 
     private String vf = "vflip";
+    /** Screens are drawn over plain magenta instead of the blurred world, to be cut out and laid over other footage. */
+    private volatile boolean key;
 
     private void rec(String name, double secs, String crf, DoubleConsumer each, At... acts) throws Exception {
         Clip c = new Clip();
         c.vf = vf;
+        c.pix = key ? "yuv444p" : "yuv420p";
         c.name = name;
         c.crf = crf;
         c.total = (int) Math.round(secs * FPS);
@@ -187,7 +194,7 @@ final class Film {
     }
 
     private void gui(String name, double secs, At... acts) throws Exception {
-        rec(name, secs, "13", null, acts);
+        rec(name, secs, "10", null, acts);
     }
 
     private void vsleep(long ms) throws InterruptedException {
@@ -382,6 +389,7 @@ final class Film {
             p.getAbilities().flying = true;
             p.onUpdateAbilities();
         }).get(30, TimeUnit.SECONDS));
+        key = true;
         ShotsMod.run(() -> {
             mc().options.guiScale().set(6);
             mc().resizeDisplay();
@@ -389,7 +397,7 @@ final class Film {
         vsleep(1500);
         screen(new InventoryScreen(ShotsMod.call(() -> mc().player)));
         vsleep(800);
-        rec("w-craft", 5.0, "16", null, at(0.8, () -> craft(1, Items.BOOK)), at(1.6, () -> craft(2, Items.GOLD_INGOT)));
+        rec("w-craft", 5.0, "10", null, at(0.8, () -> craft(1, Items.BOOK)), at(1.6, () -> craft(2, Items.GOLD_INGOT)));
         screen(null);
         ShotsMod.run(() -> {
             mc().options.guiScale().set(3);
@@ -426,7 +434,7 @@ final class Film {
         gui("g-john-actions", 2.5);
         screen(BibleScreens.translations(null));
         vsleep(600);
-        rec("g-translations-scroll", 6.0, "13", t -> {
+        rec("g-translations-scroll", 6.0, "10", t -> {
             if (t > 0.4 && mc().screen != null) mc().screen.mouseScrolled(180, 250, 0, -0.14);
         });
         screen(BibleScreens.books(null));
