@@ -1,6 +1,10 @@
 package io.github.pirut.microcosm.neoforge;
 
+import io.github.pirut.microcosm.Giants;
 import io.github.pirut.microcosm.GliderItem;
+import io.github.pirut.microcosm.net.GiantsPayload;
+import net.neoforged.neoforge.network.PacketDistributor;
+import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.ShrinkRayItem;
 import io.github.pirut.microcosm.Shrinking;
@@ -30,6 +34,12 @@ public final class MicrocosmNeoForge {
             }
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Shrinking.tick(event.getServer()));
+        // Optional: a player without the mod could not use the ray anyway.
+        modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional()
+                .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload))));
+        Giants.sender = (player, payload) -> {
+            if (player.connection.hasChannel(GiantsPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);
+        };
         if (FMLEnvironment.dist == Dist.CLIENT) MicrocosmNeoForgeClient.init();
         Microcosm.init("neoforge");
     }

@@ -444,6 +444,21 @@ public final class ShotsMod {
                 level.setBlock(start.offset(-1, 0, 1), Blocks.PUMPKIN.defaultBlockState(), 18);
                 level.setBlock(start.offset(-1, -1, -1), Blocks.AIR.defaultBlockState(), 18);
                 level.setBlock(start.offset(0, 0, 1), Blocks.OAK_STAIRS.defaultBlockState(), 18);
+                // Company in the normal world: they are giants from below.
+                var cow = net.minecraft.world.entity.EntityType.COW.create(level);
+                cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 2.5, 135, 0);
+                cow.setNoAi(true);
+                level.addFreshEntity(cow);
+                var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
+                villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() + 0.5, 90, 0);
+                villager.setNoAi(true);
+                level.addFreshEntity(villager);
+                var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
+                sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 1.5, 45, 0);
+                level.addFreshEntity(sheep);
+                var diamond = new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 1.5, start.getY(), start.getZ() + 0.5,
+                        new ItemStack(net.minecraft.world.item.Items.DIAMOND), 0, 0, 0);
+                level.addFreshEntity(diamond);
                 p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 70, 30);
             });
             run(() -> mc().player.getInventory().selected = 0);
@@ -462,6 +477,13 @@ public final class ShotsMod {
             shot("43-new-pit");
             look(0, -10);
             shot("44-new-stairs");
+            LOG.info("[shots] giants in sight: {}", io.github.pirut.microcosm.client.GiantsClient.count());
+            look(-45, -20);
+            shot("46-giant-cow");
+            look(-90, -10);
+            shot("47-giant-villager-and-diamond");
+            look(-135, -20);
+            shot("48-giant-sheep");
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;

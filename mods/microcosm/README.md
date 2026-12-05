@@ -30,6 +30,13 @@ Shrinking takes about eight seconds. You shrink to a sixteenth of your size wher
 moment the world swaps under you, and you finish shrinking in the small world. Nothing hurts you while you change
 size, and falls hurt far less down there: you are tiny.
 
+## The giants
+
+While you are small, the players, mobs and dropped items of the normal world round your block are still there,
+128 times your size and moving: a cow is a hill that walks, a friend's boot comes down like a building. The normal
+world round your block is kept loaded and running while you are down there. For now they are only seen: they cannot
+step on you, and hostile mobs with no full-size player near them despawn as usual.
+
 ## What a block becomes
 
 | Normal block | Small world |
@@ -56,6 +63,6 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 - A block placed or broken in the normal world reshapes the small world within a few seconds, except in parts of
   the small world that someone has built in or dug: those are kept as they were left.
 - Building in the small world does not change the normal world.
-- Giant mobs and players seen from below, the preview of the small world on top of a block, and being thrown out
-  when your block is broken are later steps.
+- Small players are not shown to full-size ones yet. The preview of the small world on top of a block, and being
+  thrown out when your block is broken, are later steps.
 - Dedicated servers do not force the Cubic world type by themselves yet.

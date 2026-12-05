@@ -105,6 +105,7 @@ public final class Shrinking {
         MicroGenerator generator = Microcosm.generator(overworld);
         ServerCubeWorld small = generator == null ? null : world(overworld);
         if (small != null) generator.tick(small);
+        Giants.tick(server);
         for (Iterator<Map.Entry<UUID, Trip>> it = TRIPS.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<UUID, Trip> entry = it.next();
             ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
