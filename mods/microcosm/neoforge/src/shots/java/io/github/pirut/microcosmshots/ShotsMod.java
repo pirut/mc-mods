@@ -47,6 +47,8 @@ public final class ShotsMod {
     private volatile CompletableFuture<Void> pendingDone;
     private int frames;
     private int failures;
+    /** Set when this run films a video of play instead of taking the screenshots. */
+    private Film film;
 
     public ShotsMod(IEventBus modBus) {
         String dir = System.getenv("MICROCOSM_SHOTS_OUT");
@@ -54,6 +56,8 @@ public final class ShotsMod {
         if (out == null) return;
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
+        String filming = System.getenv("MICROCOSM_FILM");
+        if (filming != null && !filming.isEmpty()) film = new Film(out);
     }
 
     private void tick() {
@@ -215,6 +219,158 @@ public final class ShotsMod {
         }
     }
 
+    private static void lookNow(float yaw, float pitch) {
+        var p = mc().player;
+        if (p == null) return;
+        p.setYRot(yaw);
+        p.yRotO = yaw;
+        p.setXRot(pitch);
+        p.xRotO = pitch;
+        p.yHeadRot = yaw;
+        p.yHeadRotO = yaw;
+        p.yBodyRot = yaw;
+        p.yBodyRotO = yaw;
+        p.yBob = p.yBobO = yaw;
+        p.xBob = p.xBobO = pitch;
+    }
+
+    private static double ease(double t) {
+        t = Math.clamp(t, 0, 1);
+        return t * t * (3 - 2 * t);
+    }
+
+    /** A short film of play: shrink beside some animals, look round, see them as giants, glide, build, grow back. */
+    private void film() throws Exception {
+        BlockPos start = this.start;
+        long patient = 1_200_000;
+        server((level, p) -> {
+            var cow = net.minecraft.world.entity.EntityType.COW.create(level);
+            cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 2.5, 135, 0);
+            level.addFreshEntity(cow);
+            var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
+            villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() + 0.5, 90, 0);
+            villager.setNoAi(true);
+            level.addFreshEntity(villager);
+            var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
+            sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 1.5, 45, 0);
+            level.addFreshEntity(sheep);
+            level.addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 3.5, start.getY(), start.getZ() + 1.5,
+                    new ItemStack(net.minecraft.world.item.Items.DIAMOND), 0, 0, 0));
+            p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, -90, 12);
+        });
+        camera(CameraType.FIRST_PERSON);
+        Thread.sleep(4000);
+        run(() -> {
+            mc().getToasts().clear();
+            film.stepClock();
+        });
+        film.sleep(1000);
+
+        // 1. Shrink, looking at the animals: they and the grass grow into giants.
+        film.start("1-shrink", t -> lookNow((float) (-110 + 40 * ease(t / 3)), 12));
+        film.sleep(3200);
+        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        waitFor("full size in the small world", patient, () -> scale() <= 1.001 && mc().player.getX() > 1_000_000);
+        double arrived = film.elapsed();
+        film.each = t -> lookNow((float) (-70 + 25 * ease((t - arrived) / 4)), (float) (12 - 30 * ease((t - arrived) / 4)));
+        film.sleep(4500);
+        film.stop();
+        home = call(() -> new double[]{mc().player.getX(), mc().player.getY(), mc().player.getZ()});
+        LOG.info("[shots] film: arrived {}", where());
+
+        // 2. Look all the way round from the ground.
+        film.start("2-around", t -> lookNow((float) (-45 + 36 * t), (float) (-6 - 10 * Math.sin(t * 0.7))));
+        film.sleep(10_000);
+        film.stop();
+
+        // 3. Up into the air, and the animals of the normal world stand over the land.
+        server((level, p) -> {
+            p.getAbilities().mayfly = true;
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            p.teleportTo(level, p.getX() + 40, p.getY() + 150, p.getZ(), -120, 10);
+        });
+        Thread.sleep(15_000);
+        film.sleep(2000);
+        film.start("3-giants", t -> lookNow((float) (-125 + 9 * t), (float) (12 - 0.6 * t)));
+        film.sleep(8000);
+        film.stop();
+
+        // 4. Glide down with the Dandelion Glider.
+        double[] home = this.home;
+        server((level, p) -> {
+            p.getInventory().selected = 1;
+            p.getAbilities().flying = false;
+            p.getAbilities().mayfly = false;
+            p.onUpdateAbilities();
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            p.teleportTo(level, home[0] - 280, home[1] + 60, home[2] - 280, -45, 18);
+        });
+        run(() -> mc().player.getInventory().selected = 1);
+        camera(CameraType.THIRD_PERSON_BACK);
+        waitFor("the glide to start", patient, () -> mc().player.isFallFlying());
+        film.start("4-glide", null);
+        waitFor("landing", patient, () -> mc().player.onGround() || film.elapsed() > 11);
+        film.sleep(800);
+        film.stop();
+        waitFor("landing", patient, () -> mc().player.onGround());
+
+        // 5. Back where the trip began: build a tower, look at it, and grow back to find it at your feet.
+        camera(CameraType.FIRST_PERSON);
+        server((level, p) -> {
+            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.getInventory().selected = 0;
+            p.teleportTo(level, home[0], home[1], home[2], -45, -5);
+        });
+        run(() -> mc().player.getInventory().selected = 0);
+        Thread.sleep(8000);
+        film.sleep(1500);
+        film.start("5-tower", t -> lookNow(-45, (float) (-5 - 22 * ease((t - 1) / 2.5))));
+        film.sleep(1000);
+        server((level, p) -> tower(level, p.blockPosition()));
+        film.sleep(4500);
+        film.stop();
+        film.sleep(6000);
+
+        film.start("6-grow", t -> lookNow(-45, (float) (-27 + 47 * ease(t / 2))));
+        film.sleep(2200);
+        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        waitFor("full size in the normal world", patient, () -> mc().player.getX() < 1_000_000 && scale() >= 0.999);
+        double back = film.elapsed();
+        film.each = t -> {
+            double k = ease((t - back - 0.8) / 2.5);
+            lookNow(-45, (float) (20 + 58 * k));
+            mc().options.fov().set((int) Math.round(70 - 40 * k));
+        };
+        film.sleep(7000);
+        film.stop();
+        run(() -> mc().options.fov().set(70));
+        LOG.info("[shots] film done {}", where());
+    }
+
+    /** A stone tower with a red roof and a gold-tipped spire, a dozen blocks from these feet, built as a small player would. */
+    private static void tower(ServerLevel level, BlockPos feet) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int y = -6; y <= 52; y++) for (int dx = 0; dx < 22; dx++) for (int dz = 0; dz < 22; dz++) {
+            boolean wall = dx == 0 || dz == 0 || dx == 21 || dz == 21;
+            boolean roof = y == 52 || y == 40 && dx > 0 && dz > 0;
+            boolean window = y % 12 > 6 && (dx % 6 == 3 || dz % 6 == 3);
+            if (!(wall || roof) || window && !roof) continue;
+            Block block = y == 52 ? Blocks.RED_WOOL : y > 44 && (dx + dz) % 2 == 0 ? Blocks.AIR : y % 12 == 0 ? Blocks.POLISHED_ANDESITE : Blocks.STONE_BRICKS;
+            if (block == Blocks.AIR) continue;
+            pos.set(feet.getX() + 12 + dx, feet.getY() + y, feet.getZ() + 12 + dz);
+            level.setBlock(pos, block.defaultBlockState(), 2);
+            io.github.pirut.microcosm.TinyWorld.built(level, pos);
+        }
+        for (int y = 53; y < 70; y++) {
+            pos.set(feet.getX() + 23, feet.getY() + y, feet.getZ() + 23);
+            level.setBlock(pos, (y == 69 ? Blocks.GOLD_BLOCK : Blocks.OAK_FENCE).defaultBlockState(), 2);
+            io.github.pirut.microcosm.TinyWorld.built(level, pos);
+        }
+    }
+
     /** The patch of blocks the tour shrinks onto: a grass block in the middle, and round it one of each kind of ground. */
     private static final Block[][] PATCH = {
             {Blocks.STONE, Blocks.GRAVEL, Blocks.DEEPSLATE, Blocks.SNOW_BLOCK, Blocks.PACKED_ICE, Blocks.SNOW_BLOCK, Blocks.PODZOL},
@@ -313,6 +469,10 @@ public final class ShotsMod {
             mc().player.getInventory().selected = 0;
             mc().getToasts().clear();
         });
+        if (film != null) {
+            film();
+            return;
+        }
         stage("before", () -> {
             shot("02-holding-the-ray");
             camera(CameraType.THIRD_PERSON_BACK);

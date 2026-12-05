@@ -34,7 +34,7 @@ jobs:
       - name: Install Xvfb and Mesa
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 ffmpeg
       - name: Build
         run: ./gradlew --console=plain :microcosm:neoforge:jar :microcosm:neoforge:shotsClasses
       - name: Release jar carries no driver
@@ -47,6 +47,8 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
+          # With the film:microcosm label the run films a short video of play instead of taking the screenshots.
+          MICROCOSM_FILM: ${{ contains(github.event.pull_request.labels.*.name, 'film:microcosm') && '1' || '' }}
         run: |
           out="${{ runner.temp }}/microcosm-shots"
           mkdir -p "$out" mods/microcosm/neoforge/run-shots
@@ -78,3 +80,14 @@ jobs:
             base64 -w 0 "$f"; echo
             echo "END-SHOT"
           done
+          cd "${{ runner.temp }}/microcosm-shots"
+          clips=(?-*.mp4)
+          if [ ${#clips[@]} -gt 0 ]; then
+            cat ffmpeg-*.log || true
+            for f in "${clips[@]}"; do echo "file '$f'"; done > clips.txt
+            ffmpeg -loglevel error -y -f concat -safe 0 -i clips.txt -c:v libx264 -preset slow -crf 25 -pix_fmt yuv420p -movflags +faststart microcosm-play.mp4
+            ls -la
+            echo "BEGIN-FILE microcosm-play.mp4 $(sha256sum < microcosm-play.mp4 | cut -c1-64)"
+            base64 -w 8000 microcosm-play.mp4
+            echo "END-FILE"
+          fi
