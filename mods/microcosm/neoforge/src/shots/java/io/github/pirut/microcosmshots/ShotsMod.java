@@ -324,11 +324,11 @@ public final class ShotsMod {
         stage("shrink", () -> {
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
             waitFor("shrinking to start", 20_000, () -> scale() < 0.9);
-            waitFor("half size", 20_000, () -> scale() < 0.5);
+            waitFor("half size", 20_000, () -> scale() < 0.5 || mc().player.getX() > 1_000_000);
             shot("04-shrinking");
-            waitFor("a fifth", 20_000, () -> scale() < 0.2);
+            waitFor("a fifth", 20_000, () -> scale() < 0.2 || mc().player.getX() > 1_000_000);
             shot("05-shrinking-smaller");
-            waitFor("the glow", 20_000, () -> scale() < 0.085);
+            waitFor("the glow", 20_000, () -> scale() < 0.085 || mc().player.getX() > 1_000_000);
             shot("05b-the-glow");
             waitFor("the hand-off", 60_000, () -> scale() > 1.5 || mc().player.getX() > 1_000_000);
             LOG.info("[shots] handed off {}", where());
