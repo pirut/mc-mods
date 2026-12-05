@@ -89,6 +89,7 @@ public final class Shrinking {
 
     private static boolean refuse(ServerPlayer player, String key) {
         player.displayClientMessage(Component.translatable(key), true);
+        Microcosm.LOGGER.info("The Shrink Ray did nothing for {}: {}", player.getScoreboardName(), key);
         return false;
     }
 

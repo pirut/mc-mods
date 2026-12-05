@@ -57,8 +57,7 @@ jobs:
           export MICROCOSM_SHOTS_OUT="$out"
           timeout 45m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
             :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
-          tail -n 80 "$out/client.log"
-          grep -n -i "microcosm\|chunks3.*\(warn\|error\)\|Exception\|Caused by" "$out/client.log" | head -n 200 || true
+          grep -v 'Native library' "$out/client.log" | cut -c1-600 | tail -n 700
           grep '\[shots\]' "$out/client.log" || true
           cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
           grep -q '^ok' "$out/done" || exit 1
