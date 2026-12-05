@@ -456,7 +456,7 @@ public final class ShotsMod {
                 var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
                 sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 1.5, 45, 0);
                 level.addFreshEntity(sheep);
-                var diamond = new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 1.5, start.getY(), start.getZ() + 0.5,
+                var diamond = new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 1.5, start.getY(), start.getZ() + 2.5,
                         new ItemStack(net.minecraft.world.item.Items.DIAMOND), 0, 0, 0);
                 level.addFreshEntity(diamond);
                 p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 70, 30);
