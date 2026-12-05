@@ -493,6 +493,56 @@ public final class ShotsMod {
             Thread.sleep(15_000);
             shot("45-changes-from-above");
         });
+        // 9. Build a tower while small, grow back, and look down at it from full size.
+        stage("builds show at full size", () -> {
+            server((level, p) -> {
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+                p.teleportTo(level, p.getX() - 40, p.getY() - 150, p.getZ(), -45, 0);
+            });
+            Thread.sleep(6000);
+            server((level, p) -> {
+                BlockPos feet = p.blockPosition();
+                BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+                int placed = 0;
+                for (int y = -6; y <= 52; y++) for (int dx = 0; dx < 22; dx++) for (int dz = 0; dz < 22; dz++) {
+                    boolean wall = dx == 0 || dz == 0 || dx == 21 || dz == 21;
+                    boolean roof = y == 52 || y == 40 && dx > 0 && dz > 0;
+                    boolean window = y % 12 > 6 && (dx % 6 == 3 || dz % 6 == 3);
+                    if (!(wall || roof) || window && !roof) continue;
+                    Block block = y == 52 ? Blocks.RED_WOOL : y > 44 && (dx + dz) % 2 == 0 ? Blocks.AIR : y % 12 == 0 ? Blocks.POLISHED_ANDESITE : Blocks.STONE_BRICKS;
+                    if (block == Blocks.AIR) continue;
+                    pos.set(feet.getX() + 12 + dx, feet.getY() + y, feet.getZ() + 12 + dz);
+                    level.setBlock(pos, block.defaultBlockState(), 2);
+                    io.github.pirut.microcosm.TinyWorld.built(level, pos);
+                    placed++;
+                }
+                for (int y = 53; y < 70; y++) {
+                    pos.set(feet.getX() + 23, feet.getY() + y, feet.getZ() + 23);
+                    level.setBlock(pos, (y == 69 ? Blocks.GOLD_BLOCK : Blocks.OAK_FENCE).defaultBlockState(), 2);
+                    io.github.pirut.microcosm.TinyWorld.built(level, pos);
+                }
+                LOG.info("[shots] built a tower of {} blocks by {}", placed, feet);
+            });
+            Thread.sleep(4000);
+            look(-45, -25);
+            shot("50-tower-built-while-small");
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            waitFor("the hand-off back", 60_000, () -> mc().player.getX() < 1_000_000);
+            waitFor("full size in the normal world", 60_000, () -> scale() >= 0.999);
+            BlockPos start = this.start;
+            server((level, p) -> p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, -45, 78));
+            Thread.sleep(4000);
+            LOG.info("[shots] tiny builds in sight: {}", io.github.pirut.microcosm.client.TinyBuilds.count());
+            shot("51-the-tower-at-full-size");
+            run(() -> mc().options.fov().set(30));
+            Thread.sleep(1000);
+            shot("52-the-tower-up-close");
+            server((level, p) -> p.teleportTo(level, start.getX() - 0.6, start.getY(), start.getZ() - 0.6, -45, 45));
+            Thread.sleep(1500);
+            shot("53-the-tower-from-beside");
+            run(() -> mc().options.fov().set(70));
+        });
         LOG.info("[shots] finished with {} failed stages", failures);
     }
 }

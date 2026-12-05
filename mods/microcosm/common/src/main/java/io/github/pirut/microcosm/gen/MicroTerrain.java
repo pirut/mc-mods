@@ -158,6 +158,12 @@ public final class MicroTerrain {
         return (own * (1 - wx) + besideX * wx) * (1 - wz) + (besideZ * (1 - wx) + corner * wx) * wz;
     }
 
+    /** The height of the top block of the ground under a micro block (see {@link #groundUnder}), or {@link Integer#MIN_VALUE} for none. */
+    public int groundY(int x, int z, int y) {
+        Ground ground = groundUnder(x, z, y);
+        return ground == null ? Integer.MIN_VALUE : ground.y;
+    }
+
     /** The open ground a thing at height {@code y} of a micro column could stand on: in its own layer or the one below. Null for none. */
     private @Nullable Ground groundUnder(int x, int z, int y) {
         int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z), ny = MicroSpace.normalY(y);

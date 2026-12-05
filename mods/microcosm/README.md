@@ -37,6 +37,13 @@ While you are small, the players, mobs and dropped items of the normal world rou
 world round your block is kept loaded and running while you are down there. For now they are only seen: they cannot
 step on you, and hostile mobs with no full-size player near them despawn as usual.
 
+## Seen from full size
+
+It goes both ways. A small player is a speck on their block to everyone at full size, with a glint now and then so
+they can be found. And what you build while small stays in the normal world as a tiny model standing on its block:
+a tower 50 blocks tall is a thing the size of a flower. Only blocks placed by players are shown this way (up to
+8,192 for each block space), and holes dug into the small ground are not.
+
 ## What a block becomes
 
 | Normal block | Small world |
@@ -62,7 +69,7 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 
 - A block placed or broken in the normal world reshapes the small world within a few seconds, except in parts of
   the small world that someone has built in or dug: those are kept as they were left.
-- Building in the small world does not change the normal world.
-- Small players are not shown to full-size ones yet. The preview of the small world on top of a block, and being
-  thrown out when your block is broken, are later steps.
+- Building in the small world shows in the normal world as a tiny model, but does not change its blocks.
+- The small world's own terrain is not shown on top of blocks at full size, and you are not thrown out when your
+  block is broken: later steps.
 - Dedicated servers do not force the Cubic world type by themselves yet.

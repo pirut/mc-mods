@@ -15,4 +15,5 @@
 - Dandelion Glider: hold it while falling to glide between blocks like elytra. Much softer falls while small.
 - The small world follows the normal one: place or break a block and its region is remade, unless someone built there.
 - Giants: the normal world's players, mobs and dropped items are seen from the small world, 128 times your size.
+- Seen from full size: small players are specks with a glint, and what they build is a tiny model on its block.
 - New worlds are Cubic while the mod is installed.

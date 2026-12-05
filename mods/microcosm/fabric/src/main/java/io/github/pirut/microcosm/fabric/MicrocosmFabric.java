@@ -8,6 +8,8 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.ShrinkRayItem;
 import io.github.pirut.microcosm.Shrinking;
+import io.github.pirut.microcosm.TinyWorld;
+import io.github.pirut.microcosm.net.TinyBuildPayload;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
@@ -27,6 +29,10 @@ public final class MicrocosmFabric implements ModInitializer {
         });
         ServerTickEvents.END_SERVER_TICK.register(Shrinking::tick);
         PayloadTypeRegistry.playS2C().register(GiantsPayload.TYPE, GiantsPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC);
+        TinyWorld.sender = (player, payload) -> {
+            if (ServerPlayNetworking.canSend(player, TinyBuildPayload.TYPE)) ServerPlayNetworking.send(player, payload);
+        };
         Giants.sender = (player, payload) -> {
             if (ServerPlayNetworking.canSend(player, GiantsPayload.TYPE)) ServerPlayNetworking.send(player, payload);
         };

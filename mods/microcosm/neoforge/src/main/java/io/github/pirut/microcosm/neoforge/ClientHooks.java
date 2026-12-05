@@ -8,4 +8,6 @@ final class ClientHooks {
     private ClientHooks() {}
 
     static void giants(GiantsPayload payload) { GiantsClient.handle(payload); }
+
+    static void tinyBuild(io.github.pirut.microcosm.net.TinyBuildPayload payload) { io.github.pirut.microcosm.client.TinyBuilds.handle(payload); }
 }

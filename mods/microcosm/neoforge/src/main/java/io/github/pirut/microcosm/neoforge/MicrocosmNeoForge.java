@@ -8,6 +8,8 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.ShrinkRayItem;
 import io.github.pirut.microcosm.Shrinking;
+import io.github.pirut.microcosm.TinyWorld;
+import io.github.pirut.microcosm.net.TinyBuildPayload;
 import net.minecraft.world.item.CreativeModeTabs;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
@@ -36,7 +38,11 @@ public final class MicrocosmNeoForge {
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Shrinking.tick(event.getServer()));
         // Optional: a player without the mod could not use the ray anyway.
         modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional()
-                .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload))));
+                .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload)))
+                .playToClient(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.tinyBuild(payload))));
+        TinyWorld.sender = (player, payload) -> {
+            if (player.connection.hasChannel(TinyBuildPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);
+        };
         Giants.sender = (player, payload) -> {
             if (player.connection.hasChannel(GiantsPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);
         };

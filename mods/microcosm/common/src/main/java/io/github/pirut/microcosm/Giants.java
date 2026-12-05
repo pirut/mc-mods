@@ -69,7 +69,11 @@ public final class Giants {
             for (ServerPlayer other : small) {
                 double x = MicroSpace.toNormalX(other.getX()), y = MicroSpace.toNormalY(other.getY()), z = MicroSpace.toNormalZ(other.getZ());
                 if (player.distanceToSqr(x, y, z) > SPECK_REACH * SPECK_REACH) continue;
-                specks.add(new Giant(other.getId(), other.getType(), other.getX(), other.getY(), other.getZ(), other.getYRot(), other.getXRot(),
+                // Shown as high as builds are: standing on the block's top, not sunk in it with the micro ground.
+                io.github.pirut.microcosm.gen.MicroGenerator generator = Microcosm.generator(level);
+                int feet = net.minecraft.util.Mth.floor(other.getY());
+                double shown = generator == null ? other.getY() : other.getY() + generator.shownY(other.getBlockX(), feet, other.getBlockZ()) - feet;
+                specks.add(new Giant(other.getId(), other.getType(), other.getX(), shown, other.getZ(), other.getYRot(), other.getXRot(),
                         other.getYHeadRot(), 0, other.getPose().ordinal(), null, other.getUUID(), other.getScoreboardName()));
             }
             // An empty list is sent once, to take the last speck away.

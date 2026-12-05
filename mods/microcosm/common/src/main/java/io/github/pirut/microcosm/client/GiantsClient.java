@@ -150,6 +150,7 @@ public final class GiantsClient {
     /** Run once a client tick. */
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
+        TinyBuilds.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
         if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) {
@@ -194,13 +195,18 @@ public final class GiantsClient {
      */
     public static void render(Matrix4f view, Camera camera, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
-        if (GHOSTS.isEmpty() || mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) return;
+        if (mc.level == null || mc.player == null) return;
         PoseStack pose = new PoseStack();
         // Depending on the loader the camera's rotation is already in the model-view matrix, or still to be applied.
         if (RenderSystem.getModelViewMatrix().equals(new Matrix4f(), 1e-5F)) pose.mulPose(view);
         Vec3 eye = camera.getPosition();
         EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        if (!MicroSpace.inZone(mc.player.getX()) && TinyBuilds.count() > 0) {
+            TinyBuilds.render(pose, eye, buffers);
+            buffers.endBatch();
+        }
+        if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX()) == tiny) return;
         // Daylight: a giant stands in the open sky of the micro-world, far above what is loaded round the player.
         int light = LightTexture.pack(0, 15);
         dispatcher.setRenderShadow(false);

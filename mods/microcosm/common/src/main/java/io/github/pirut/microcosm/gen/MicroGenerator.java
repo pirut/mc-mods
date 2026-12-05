@@ -6,6 +6,7 @@ import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
+import io.github.pirut.microcosm.Builds;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.gen.Cells.Cell;
@@ -43,6 +44,7 @@ public final class MicroGenerator implements CubeGenerator {
 
     private final CubeGenerator main;
     private final Edits edits;
+    private Builds builds = Builds.none();
     private final Source source;
     private final Cells cells;
     private final MicroTerrain terrain;
@@ -64,10 +66,27 @@ public final class MicroGenerator implements CubeGenerator {
 
     /** Opens the micro-world of a Cubic world's overworld, as {@code Cubic.worldTypeZone} asks. */
     public static CubeGenerator open(ServerLevel level, Path folder, CubeGenerator main) {
-        return new MicroGenerator(level.getSeed(), level.registryAccess().registryOrThrow(Registries.BIOME), main, Edits.load(folder));
+        MicroGenerator generator = new MicroGenerator(level.getSeed(), level.registryAccess().registryOrThrow(Registries.BIOME), main, Edits.load(folder));
+        generator.builds = Builds.load(folder);
+        return generator;
     }
 
     public MicroTerrain terrain() { return terrain; }
+    /** What players built in the micro-world, for the normal world to show. */
+    public Builds builds() { return builds; }
+
+    /**
+     * The height a micro block is shown at in the normal world. The micro ground lies a little under its block's top,
+     * inside the block as the normal world draws it, so everything is shown lifted by as much as the ground under it is
+     * sunk: what stands on the ground of the micro-world stands on the top of its block.
+     */
+    public int shownY(int x, int y, int z) {
+        for (int layer = 0; layer < 3; layer++) {
+            int ground = terrain.groundY(x, z, y - layer * MicroSpace.SCALE);
+            if (ground != Integer.MIN_VALUE) return y + ((ground | (MicroSpace.SCALE - 1)) - ground);
+        }
+        return y;
+    }
     public Edits edits() { return edits; }
     /** The level this generator makes cubes for, once it is attached. */
     public @Nullable ServerLevel level() { return level; }
@@ -126,10 +145,14 @@ public final class MicroGenerator implements CubeGenerator {
     }
     @Override public void detach() {
         edits.save();
+        builds.save();
         Microcosm.detached(this);
         level = null;
     }
-    @Override public void serverStopping() { edits.save(); }
+    @Override public void serverStopping() {
+        edits.save();
+        builds.save();
+    }
 
     // Cubes ----------------------------------------------------------------------------------
 

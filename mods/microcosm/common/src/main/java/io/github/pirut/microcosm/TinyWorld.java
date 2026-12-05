@@ -1,0 +1,83 @@
+package io.github.pirut.microcosm;
+
+import io.github.pirut.microcosm.gen.MicroGenerator;
+import io.github.pirut.microcosm.net.TinyBuildPayload;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * The micro-world seen from the normal one: what small players build is kept (see {@link Builds}) and sent to the
+ * full-size players near it, who see a tiny model standing on the block. Server thread.
+ */
+public final class TinyWorld {
+    private TinyWorld() {}
+
+    /** How far, in normal blocks, a full-size player is sent builds from: past that they could not make them out. */
+    private static final double REACH = 12;
+    /** Ticks between looks for something new to send a player, and the most block spaces sent in one look. */
+    private static final int EVERY = 10, AT_ONCE = 4;
+
+    /** How a build reaches a player's game: set by the loader. */
+    public static BiConsumer<ServerPlayer, TinyBuildPayload> sender = (player, payload) -> {};
+
+    /** Per full-size player: the version of each block space they were last sent. */
+    private static final Map<UUID, Long2IntOpenHashMap> SENT = new HashMap<>();
+
+    /** A player placed or broke a block: where it is in the micro-world, it is noted for the normal world to show. */
+    public static void built(ServerLevel level, BlockPos pos) {
+        MicroGenerator generator = Microcosm.generator(level);
+        if (generator == null || !MicroSpace.inZone(pos.getX())) return;
+        int nx = MicroSpace.normalX(pos.getX()), nz = MicroSpace.normalZ(pos.getZ());
+        if (!MicroSpace.covers(nx, nz)) return;
+        int y = generator.shownY(pos.getX(), pos.getY(), pos.getZ());
+        BlockState state = level.getBlockState(pos);
+        generator.builds().set(Builds.at(nx, MicroSpace.normalY(y), nz), Builds.local(MicroSpace.local(pos.getX()), MicroSpace.local(y), MicroSpace.local(pos.getZ())),
+                state.isAir() ? null : state);
+    }
+
+    static void tick(MinecraftServer server, ServerLevel level, MicroGenerator generator) {
+        if (!SENT.isEmpty() && server.getTickCount() % 200 == 0) SENT.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+        Builds builds = generator.builds();
+        if (server.getTickCount() % 6000 == 0) builds.save();
+        if (builds.spaces().isEmpty()) return;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if ((player.tickCount + player.getId()) % EVERY != 0 || player.level() != level || MicroSpace.inZone(player.getX())) continue;
+            Long2IntOpenHashMap sent = SENT.computeIfAbsent(player.getUUID(), id -> {
+                Long2IntOpenHashMap map = new Long2IntOpenHashMap();
+                map.defaultReturnValue(-1);
+                return map;
+            });
+            int left = AT_ONCE;
+            for (var entry : builds.spaces().long2ObjectEntrySet()) {
+                long pos = entry.getLongKey();
+                double dx = BlockPos.getX(pos) + 0.5 - player.getX(), dy = BlockPos.getY(pos) + 0.5 - player.getY(), dz = BlockPos.getZ(pos) + 0.5 - player.getZ();
+                if (dx * dx + dy * dy + dz * dz > REACH * REACH) {
+                    // Out of sight: their game lets it go, and it is sent afresh when they come back.
+                    sent.remove(pos);
+                    continue;
+                }
+                Builds.Space space = entry.getValue();
+                if (sent.get(pos) == space.version) continue;
+                sent.put(pos, space.version);
+                int[] places = new int[space.blocks.size()], states = new int[places.length];
+                int i = 0;
+                for (Int2ObjectMap.Entry<BlockState> block : space.blocks.int2ObjectEntrySet()) {
+                    places[i] = block.getIntKey();
+                    states[i++] = Block.getId(block.getValue());
+                }
+                sender.accept(player, new TinyBuildPayload(pos, places, states));
+                if (--left == 0) break;
+            }
+        }
+    }
+}
