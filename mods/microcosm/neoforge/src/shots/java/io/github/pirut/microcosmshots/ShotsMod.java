@@ -498,7 +498,10 @@ public final class ShotsMod {
                 double nx = io.github.pirut.microcosm.MicroSpace.toNormalX(p.getX()), nz = io.github.pirut.microcosm.MicroSpace.toNormalZ(p.getZ());
                 for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(8))) {
                     cow.setNoAi(false);
-                    boolean going = cow.getNavigation().moveTo(nx, start.getY(), nz, 1.3);
+                    // Straight to the very spot: a found way stops at the middle of a block, which may be short of it.
+                    cow.goalSelector.removeAllGoals(goal -> true);
+                    cow.getMoveControl().setWantedPosition(nx, start.getY(), nz, 1.3);
+                    boolean going = true;
                     LOG.info("[shots] cow at {} sent to {} {} {}: {}", cow.position(), nx, start.getY(), nz, going);
                 }
             });
