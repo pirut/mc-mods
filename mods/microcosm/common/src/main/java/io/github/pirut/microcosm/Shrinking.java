@@ -116,6 +116,7 @@ public final class Shrinking {
                 it.remove();
             }
         }
+        if (LAST_Y.size() > server.getPlayerCount()) LAST_Y.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             // A trip cut short: back to full size, wherever it stopped.
             if (player.getTags().contains(TAG) && !TRIPS.containsKey(player.getUUID())) finish(player);
@@ -225,9 +226,13 @@ public final class Shrinking {
         modifier(player, Attributes.FALL_DAMAGE_MULTIPLIER, SOFT_FALL, -0.5, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, on);
     }
 
+    /** Each player's height a tick ago: the server is not told a player's speed, so falling is read off the height. */
+    private static final Map<UUID, Double> LAST_Y = new HashMap<>();
+
     /** A falling player holding the Dandelion Glider drifts down. */
     private static void glide(ServerPlayer player) {
-        if (player.onGround() || player.isFallFlying() || player.getDeltaMovement().y >= 0) return;
+        Double before = LAST_Y.put(player.getUUID(), player.getY());
+        if (before == null || player.getY() >= before - 0.003 || player.onGround() || player.isFallFlying()) return;
         if (!(player.getMainHandItem().getItem() instanceof GliderItem) && !(player.getOffhandItem().getItem() instanceof GliderItem)) return;
         player.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, 10, 0, true, false, false));
     }

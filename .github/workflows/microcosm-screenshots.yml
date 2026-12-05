@@ -1,0 +1,81 @@
+name: Microcosm screenshots
+
+# Opens a real NeoForge client on a GitHub-hosted runner (Xvfb + Mesa llvmpipe), plays Microcosm (shrink, look around, glide, grow back) with the
+# CI-only microcosmshots driver (mods/microcosm/neoforge/src/shots), and uploads the screenshots. Runs when a pull request touching the mod has the screenshots:microcosm label, or by hand.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'screenshots:microcosm') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'screenshots:microcosm'))
+    concurrency:
+      group: microcosm-screenshots-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Build
+        run: ./gradlew --console=plain :microcosm:neoforge:jar :microcosm:neoforge:shotsClasses
+      - name: Release jar carries no driver
+        run: |
+          for jar in mods/microcosm/neoforge/build/libs/*.jar; do
+            if unzip -l "$jar" | grep -q microcosmshots; then echo "::error::$jar contains the screenshot driver"; exit 1; fi
+          done
+      - name: Take the screenshots
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          out="${{ runner.temp }}/microcosm-shots"
+          mkdir -p "$out" mods/microcosm/neoforge/run-shots
+          printf '%s\n' renderDistance:8 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false \
+            tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
+            soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
+            > mods/microcosm/neoforge/run-shots/options.txt
+          export MICROCOSM_SHOTS_OUT="$out"
+          timeout 45m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
+            :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+          tail -n 80 "$out/client.log"
+          grep -n -i "microcosm\|chunks3.*\(warn\|error\)\|Exception\|Caused by" "$out/client.log" | head -n 200 || true
+          grep '\[shots\]' "$out/client.log" || true
+          cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
+          grep -q '^ok' "$out/done" || exit 1
+      - name: Upload screenshots and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: microcosm-screenshots
+          path: ${{ runner.temp }}/microcosm-shots/
+          retention-days: 30
+          if-no-files-found: warn
+      - name: Print the screenshots into the log (base64), for tools that can read logs but not artifacts
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in "${{ runner.temp }}"/microcosm-shots/screenshots/*.png; do
+            echo "BEGIN-SHOT $(basename "$f")"
+            base64 -w 0 "$f"; echo
+            echo "END-SHOT"
+          done

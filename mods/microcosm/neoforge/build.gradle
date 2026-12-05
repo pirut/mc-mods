@@ -20,3 +20,35 @@ neoForge {
         }
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots (.github/workflows/microcosm-screenshots.yml). The driver is its own mod (microcosmshots) in
+// its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only by the shotsClient
+// run, and idle unless MICROCOSM_SHOTS_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    shotsImplementation.extendsFrom implementation
+    shotsCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.shots)
+    mods {
+        microcosmshots { sourceSet sourceSets.shots }
+    }
+    runs {
+        shotsClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.chunks3, mods.microcosmshots]
+            gameDirectory = project.file('run-shots')
+            jvmArguments.addAll('-Xmx6G')
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
+}
