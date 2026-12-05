@@ -32,19 +32,15 @@ jobs:
           k = Kokoro("kokoro.onnx", "voices.bin")
           print("voices", k.get_voices())
           lines = {
-              "01-hook": "You can now read the entire Bible, in Minecraft!",
-              "01-hook-b": "You can read the whole Bible in Minecraft now!",
-              "02-craft": "Just craft it: a book, and one gold ingot.",
-              "03-pages": "Real pages that turn. All sixty-six books.",
-              "04-highlight": "Highlight verses, bookmark them, and add your own notes.",
-              "05-translations": "Ninety-eight translations, in forty-one languages. All free!",
-              "06-menus": "Daily devotions, reading plans, and search.",
-              "07-anywhere": "Read it anywhere you play.",
-              "08-end": "Bible Study. Free, on Curse Forge!",
+              "02-craft-b": "Craft it with a book and one gold ingot.",
+              "02-craft-c": "All you need is a book and a gold ingot.",
+              "03-pages-b": "Real pages that turn, and all sixty-six books.",
+              "05-translations-b": "Ninety-eight translations in forty-one languages, all free!",
+              "08-end-b": "Bible Study. Free on Curse Forge!",
           }
-          for voice in ["am_michael", "af_heart", "am_puck", "af_bella"]:
+          for voice in ["am_michael", "af_heart"]:
               for name, text in lines.items():
-                  for speed in (1.0, 1.15):
+                  for speed in (1.0, 1.08):
                       audio, sr = k.create(text, voice=voice, speed=speed, lang="en-us")
                       sf.write(f"out/{voice}-{name}-{int(speed*100)}.wav", audio, sr)
           PY
