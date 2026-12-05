@@ -652,11 +652,11 @@ final class Film {
 
     void film() throws Exception {
         Library lib = ShotsMod.call(BibleClient::library);
-        if (verseMode()) {
+        if (verseMode() || worldMode()) {
             lib.download("BSB");
             ShotsMod.waitFor("BSB to download", 300_000, () -> lib.status("BSB").state() == Library.State.INSTALLED || lib.status("BSB").state() == Library.State.FAILED);
             translation(lib, "BSB");
-        } else if (!chapelMode() && !worldMode()) prepare(lib);
+        } else if (!chapelMode()) prepare(lib);
 
         // A world to film in.
         ShotsMod.run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
@@ -716,12 +716,9 @@ final class Film {
             ShotsMod.LOG.info("[shots] film done");
             return;
         }
-        if (worldMode()) {
-            world();
-            ShotsMod.LOG.info("[shots] film done");
-            return;
-        }
-        if (verseMode()) {
+        if (worldMode()) world();
+        if (verseMode() || worldMode()) {
+            key = true;
             // One verse: Proverbs 27:17 highlighted and bookmarked, and found by search.
             ShotsMod.run(() -> mc().options.renderDistance().set(2));
             look(yawB, -75);
@@ -736,6 +733,7 @@ final class Film {
             vsleep(1500);
             gui("g-search-verse", 3.0);
             screen(null);
+            key = false;
             ShotsMod.LOG.info("[shots] film done");
             return;
         }
