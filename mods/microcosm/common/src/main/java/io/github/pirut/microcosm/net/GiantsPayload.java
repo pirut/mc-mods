@@ -14,9 +14,10 @@ import net.minecraft.world.entity.EntityType;
 
 /**
  * The normal world's players, mobs and things round a player who is in the micro-world, sent a few times a second:
- * the player's game draws them as giants. Everything on the list is drawn; what is left off is gone.
+ * the player's game draws them as giants. Everything on the list is drawn; what is left off is gone. The same list
+ * goes the other way with {@code tiny} set: the micro-world's players near a full-size player, drawn as specks.
  */
-public record GiantsPayload(List<Giant> giants) implements CustomPacketPayload {
+public record GiantsPayload(boolean tiny, List<Giant> giants) implements CustomPacketPayload {
     public static final Type<GiantsPayload> TYPE = new Type<>(Microcosm.id("giants"));
     /** The most giants one player is sent. */
     public static final int MOST = 96;
@@ -33,6 +34,7 @@ public record GiantsPayload(List<Giant> giants) implements CustomPacketPayload {
 
     public static final StreamCodec<FriendlyByteBuf, GiantsPayload> CODEC = StreamCodec.of(
             (buf, payload) -> {
+                buf.writeBoolean(payload.tiny);
                 int count = Math.min(payload.giants.size(), MOST);
                 buf.writeVarInt(count);
                 for (int i = 0; i < count; i++) {
@@ -57,6 +59,7 @@ public record GiantsPayload(List<Giant> giants) implements CustomPacketPayload {
                 }
             },
             buf -> {
+                boolean tiny = buf.readBoolean();
                 int count = buf.readVarInt();
                 if (count < 0 || count > MOST) throw new IllegalArgumentException("too many giants: " + count);
                 List<Giant> giants = new ArrayList<>(count);
@@ -75,7 +78,7 @@ public record GiantsPayload(List<Giant> giants) implements CustomPacketPayload {
                     }
                     giants.add(new Giant(id, type, x, y, z, yRot, xRot, headYRot, moving, pose, data, playerId, playerName));
                 }
-                return new GiantsPayload(giants);
+                return new GiantsPayload(tiny, giants);
             });
 
     @Override public Type<GiantsPayload> type() { return TYPE; }

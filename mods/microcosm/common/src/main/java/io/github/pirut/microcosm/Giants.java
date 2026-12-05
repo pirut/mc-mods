@@ -52,6 +52,35 @@ public final class Giants {
     /** Per small player: the things whose looks they have been sent. */
     private static final Map<UUID, IntOpenHashSet> KNOWN = new HashMap<>();
 
+    /** How far, in normal blocks, a full-size player is told of small ones: they are specks well before that. */
+    private static final double SPECK_REACH = 24;
+    /** Full-size players who were last sent a list with someone on it, so they are sent the empty one that ends it. */
+    private static final java.util.Set<UUID> WATCHING = new java.util.HashSet<>();
+
+    /** The other way: tells each full-size player of the small players near them, to be drawn 128 times smaller. */
+    private static void specks(MinecraftServer server, ServerLevel level) {
+        List<ServerPlayer> players = server.getPlayerList().getPlayers();
+        List<ServerPlayer> small = new ArrayList<>();
+        for (ServerPlayer player : players) if (player.level() == level && MicroSpace.inZone(player.getX()) && !player.isSpectator()) small.add(player);
+        if (small.isEmpty() && WATCHING.isEmpty()) return;
+        for (ServerPlayer player : players) {
+            if (player.tickCount % EVERY != 0 || player.level() != level || MicroSpace.inZone(player.getX())) continue;
+            List<Giant> specks = new ArrayList<>();
+            for (ServerPlayer other : small) {
+                double x = MicroSpace.toNormalX(other.getX()), y = MicroSpace.toNormalY(other.getY()), z = MicroSpace.toNormalZ(other.getZ());
+                if (player.distanceToSqr(x, y, z) > SPECK_REACH * SPECK_REACH) continue;
+                specks.add(new Giant(other.getId(), other.getType(), other.getX(), other.getY(), other.getZ(), other.getYRot(), other.getXRot(),
+                        other.getYHeadRot(), 0, other.getPose().ordinal(), null, other.getUUID(), other.getScoreboardName()));
+            }
+            // An empty list is sent once, to take the last speck away.
+            if (specks.isEmpty()) {
+                if (!WATCHING.remove(player.getUUID())) continue;
+            } else WATCHING.add(player.getUUID());
+            sender.accept(player, new GiantsPayload(true, specks));
+        }
+        if (WATCHING.size() > players.size()) WATCHING.removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+    }
+
     static void tick(MinecraftServer server) {
         ServerLevel level = server.overworld();
         CubeWorld cubes = Microcosm.generator(level) == null ? null : CubicLevel.of(level);
@@ -62,12 +91,13 @@ public final class Giants {
                 boolean small = world != null && player != null && player.level() == level && MicroSpace.inZone(player.getX());
                 if (!small) {
                     if (world != null) world.release(new Hold(id));
-                    if (player != null) sender.accept(player, new GiantsPayload(List.of()));
+                    if (player != null) sender.accept(player, new GiantsPayload(false, List.of()));
                 }
                 return !small;
             });
         }
         if (world == null) return;
+        specks(server, level);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.level() != level || !MicroSpace.inZone(player.getX()) || !Level.OVERWORLD.equals(level.dimension())) continue;
             double x = MicroSpace.toNormalX(player.getX()), y = MicroSpace.toNormalY(player.getY()), z = MicroSpace.toNormalZ(player.getZ());
@@ -114,7 +144,7 @@ public final class Giants {
             boolean nothing = giants.isEmpty() && known.isEmpty() && player.tickCount % 40 != 0;
             known.clear();
             known.addAll(still);
-            if (!nothing) sender.accept(player, new GiantsPayload(giants));
+            if (!nothing) sender.accept(player, new GiantsPayload(false, giants));
         }
     }
 }

@@ -15,7 +15,9 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.core.BlockPos;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.util.Mth;
@@ -51,15 +53,18 @@ public final class GiantsClient {
     /** Kinds of thing that could not be drawn this way: tried once, then left out. */
     private static final Set<EntityType<?>> BROKEN = new HashSet<>();
     private static ClientLevel world;
+    /** Whether the stand-ins are the micro-world's players seen from the normal world, drawn 128 times smaller, rather than giants. */
+    private static boolean tiny;
 
     /** A list from the server. Client thread. */
     public static void handle(GiantsPayload payload) {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) return;
-        if (level != world) {
+        if (level != world || payload.tiny() != tiny) {
             GHOSTS.clear();
             world = level;
+            tiny = payload.tiny();
         }
         IntOpenHashSet listed = new IntOpenHashSet();
         for (Giant giant : payload.giants()) {
@@ -146,7 +151,8 @@ public final class GiantsClient {
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         if (GHOSTS.isEmpty()) return;
-        if (mc.level == null || mc.level != world || mc.player == null || !MicroSpace.inZone(mc.player.getX())) {
+        // Giants are seen from the micro-world, specks from the normal one.
+        if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) {
             GHOSTS.clear();
             return;
         }
@@ -169,6 +175,11 @@ public final class GiantsClient {
             }
             ghost.entity.tickCount++;
             place(ghost);
+            // A speck is a centimetre tall: a glint now and then says someone is there.
+            if (tiny && ghost.entity.tickCount % 30 == 0) {
+                mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.END_ROD, MicroSpace.toNormalX(ghost.x),
+                        MicroSpace.toNormalY(ghost.y) + 0.05, MicroSpace.toNormalZ(ghost.z), 0, 0.004, 0);
+            }
             if (ghost.entity instanceof LivingEntity living) {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
                 living.walkAnimation.update(Math.min((float) Math.sqrt(dx * dx + dz * dz) * 4.0F, 1.0F), 0.4F);
@@ -183,7 +194,7 @@ public final class GiantsClient {
      */
     public static void render(Matrix4f view, Camera camera, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
-        if (GHOSTS.isEmpty() || mc.level == null || mc.level != world || mc.player == null || !MicroSpace.inZone(mc.player.getX())) return;
+        if (GHOSTS.isEmpty() || mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) return;
         PoseStack pose = new PoseStack();
         // Depending on the loader the camera's rotation is already in the model-view matrix, or still to be applied.
         if (RenderSystem.getModelViewMatrix().equals(new Matrix4f(), 1e-5F)) pose.mulPose(view);
@@ -199,14 +210,17 @@ public final class GiantsClient {
             for (var entry : GHOSTS.int2ObjectEntrySet()) {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
-                double x = MicroSpace.toMicroX(Mth.lerp(partialTick, ghost.oldX, ghost.x)) - eye.x;
-                double y = MicroSpace.toMicroY(Mth.lerp(partialTick, ghost.oldY, ghost.y)) - eye.y;
-                double z = MicroSpace.toMicroZ(Mth.lerp(partialTick, ghost.oldZ, ghost.z)) - eye.z;
+                double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
+                double x = tiny ? MicroSpace.toNormalX(gx) : MicroSpace.toMicroX(gx), y = tiny ? MicroSpace.toNormalY(gy) : MicroSpace.toMicroY(gy),
+                        z = tiny ? MicroSpace.toNormalZ(gz) : MicroSpace.toMicroZ(gz);
+                float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
+                // A speck is lit by where it stands; a giant by the open sky.
+                int lit = tiny ? LevelRenderer.getLightColor(mc.level, BlockPos.containing(x, y + 0.01, z)) : light;
                 pose.pushPose();
-                pose.translate(x, y, z);
-                pose.scale(MicroSpace.SCALE, MicroSpace.SCALE, MicroSpace.SCALE);
+                pose.translate(x - eye.x, y - eye.y, z - eye.z);
+                pose.scale(size, size, size);
                 try {
-                    dispatcher.render(ghost.entity, 0, 0, 0, Mth.rotLerp(partialTick, ghost.oldYRot, ghost.yRot), partialTick, pose, buffers, light);
+                    dispatcher.render(ghost.entity, 0, 0, 0, Mth.rotLerp(partialTick, ghost.oldYRot, ghost.yRot), partialTick, pose, buffers, lit);
                 } catch (RuntimeException failure) {
                     BROKEN.add(ghost.entity.getType());
                     Microcosm.LOGGER.warn("Giant {} could not be drawn; leaving them out", ghost.entity.getType(), failure);
@@ -215,8 +229,10 @@ public final class GiantsClient {
                 }
                 pose.popPose();
             }
-            RenderSystem.setShaderFogStart(1.0e7F);
-            RenderSystem.setShaderFogEnd(2.0e7F);
+            if (!tiny) {
+                RenderSystem.setShaderFogStart(1.0e7F);
+                RenderSystem.setShaderFogEnd(2.0e7F);
+            }
             buffers.endBatch();
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
