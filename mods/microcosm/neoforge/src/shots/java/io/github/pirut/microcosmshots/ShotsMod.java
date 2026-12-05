@@ -402,6 +402,12 @@ public final class ShotsMod {
             });
             run(() -> mc().player.getInventory().selected = 1);
             camera(CameraType.THIRD_PERSON_BACK);
+            for (int i = 0; i < 4; i++) {
+                Thread.sleep(350);
+                server((level, p) -> LOG.info("[shots] glide check: y {} ground {} gliding {} can {} held {} flying {} water {} pose {} client gliding {}",
+                        p.getY(), p.onGround(), p.isFallFlying(), io.github.pirut.microcosm.GliderItem.canGlide(p), p.getMainHandItem(),
+                        p.getAbilities().flying, p.isInWater(), p.getPose(), mc().player.isFallFlying()));
+            }
             waitFor("the glide to start", 20_000, () -> mc().player.isFallFlying());
             Thread.sleep(2500);
             shot("13-gliding");
