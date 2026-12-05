@@ -213,7 +213,7 @@ final class FarColumnMesh {
         int cell = z * 16 + x, drop = job.drops()[cell];
         boolean liquid = seeThrough(state);
         // Under water, sky light fades a level per block of water above, as it does near by.
-        int sky = liquid ? 15 : Mth.clamp(15 - (int) (surface[cell] - ((vy + 1) * voxel - drop) / (float) UNIT), 0, 15);
+        int depthSky = liquid ? 15 : Mth.clamp(15 - (int) (surface[cell] - ((vy + 1) * voxel - drop) / (float) UNIT), 0, 15);
         int bottom = vy * voxel - drop, top = bottom + Math.round(voxel * Far.fill(state));
         if (!liquid && vy == groundRows[cell] && extendedTops != null) {
             int ext = extendedTops[(z + 1) * 18 + x + 1];
@@ -231,7 +231,7 @@ final class FarColumnMesh {
                 if (biome == null) biome = FarMesher.biome(job,x,vy,z);
                 int height = direction == Direction.UP ? top : bottom;
                 BlockState shown = direction == Direction.UP && vy == groundRows[cell] ? cover(cell, state) : state;
-                if (!liquid) opaqueFlat.add(direction, x, vy, z, height, look(shown, biome, direction, sky, cell));
+                if (!liquid) opaqueFlat.add(direction, x, vy, z, height, look(shown, biome, direction, depthSky, cell));
                 else if (!texturedWater) waterFlat.add(direction, x, vy, z, height, waterLook(state, biome, direction));
                 else waterFace(water(), state, biome, direction, x, z, height, 0);
                 continue;
@@ -254,6 +254,9 @@ final class FarColumnMesh {
                 int to = Math.min(top, (row + 1) * voxel - neighbourDrop);
                 if (to <= from) continue;
                 BlockState neighbour = at(job, nx, row, nz);
+                // A face that looks out over the column beside it stands in open sky, however far it is below its
+                // own column's top: a cliff's face is lit to its foot, as it is near by.
+                int sky = depthSky < 15 && row > (wall < 0 ? tops[nz * 16 + nx] : sideTops[wall][wall < 2 ? x : z]) ? 15 : depthSky;
                 if (nbExtTop > nbOrigTop && from < nbExtTop && to > nbOrigTop && neighbour.isAir()) {
                     assert from >= nbOrigTop;
                     int hiddenTo = Math.min(to, nbExtTop);

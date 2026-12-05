@@ -115,7 +115,7 @@ public final class Shrinking {
                 it.remove();
             }
         }
-        if (FALLS.size() > server.getPlayerCount()) FALLS.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
+        if (PEAKS.size() > server.getPlayerCount()) PEAKS.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             // A trip cut short: back to full size, wherever it stopped.
             if (player.getTags().contains(TAG) && !TRIPS.containsKey(player.getUUID())) finish(player);
@@ -225,16 +225,21 @@ public final class Shrinking {
         modifier(player, Attributes.FALL_DAMAGE_MULTIPLIER, SOFT_FALL, -0.5, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, on);
     }
 
-    /** Each player's height a tick ago and for how many ticks it has been dropping: the server is not told a player's speed. */
-    private static final Map<UUID, double[]> FALLS = new HashMap<>();
+    /** The highest each player has been since they last stood on something: the server is not told a player's speed. */
+    private static final Map<UUID, Double> PEAKS = new HashMap<>();
+    /** How far a player drops before the glider opens: more than a jump comes down. */
+    private static final double GLIDE_AFTER = 1.6;
 
     /** A player falling in the micro-world with the Dandelion Glider in hand starts to glide, the way elytra do. */
     private static void glide(ServerPlayer player) {
-        double[] fall = FALLS.computeIfAbsent(player.getUUID(), id -> new double[]{player.getY(), 0});
-        boolean dropping = player.getY() < fall[0] - 0.05 && !player.onGround();
-        fall[0] = player.getY();
-        fall[1] = dropping ? fall[1] + 1 : 0;
-        if (fall[1] < 4 || player.isFallFlying() || !GliderItem.canGlide(player)) return;
+        double y = player.getY();
+        Double peak = PEAKS.get(player.getUUID());
+        if (peak == null || y > peak || player.onGround() || player.isFallFlying() || !GliderItem.canGlide(player)) {
+            PEAKS.put(player.getUUID(), y);
+            return;
+        }
+        if (peak - y < GLIDE_AFTER) return;
+        PEAKS.put(player.getUUID(), y);
         player.startFallFlying();
     }
 

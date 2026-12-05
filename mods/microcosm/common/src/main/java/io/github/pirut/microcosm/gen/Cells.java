@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -140,6 +141,14 @@ public final class Cells {
         return above.isAir() || above.getFluidState().isEmpty() && above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
     }
 
+    /** A whole cube, or as good as one: soul sand, mud and farmland stop a little short of the top. */
+    static boolean wholeCube(VoxelShape shape) {
+        if (Block.isShapeFullBlock(shape)) return true;
+        if (shape.isEmpty() || shape.toAabbs().size() != 1) return false;
+        return shape.min(Direction.Axis.X) <= 0.001 && shape.max(Direction.Axis.X) >= 0.999 && shape.min(Direction.Axis.Z) <= 0.001
+                && shape.max(Direction.Axis.Z) >= 0.999 && shape.min(Direction.Axis.Y) <= 0.001 && shape.max(Direction.Axis.Y) >= 0.85;
+    }
+
     private static Cell classifyUnsafe(BlockState state, BlockState above) {
         if (state.isAir()) return EMPTY;
         boolean wet = !state.getFluidState().isEmpty();
@@ -154,7 +163,7 @@ public final class Cells {
             if (wet) return fluid(state, above);
             return GiantPlants.known(state) ? new Cell(Kind.PLANT, state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
         }
-        if (Block.isShapeFullBlock(shape)) {
+        if (wholeCube(shape)) {
             Profile profile = Profile.of(state);
             boolean hollow = state.getBlock() instanceof LeavesBlock;
             BlockState bulk = hollow ? leaves(state) : profile != null ? profile.core() : Bulk.of(state);
@@ -162,7 +171,7 @@ public final class Cells {
             // A block with no world of its own still gets gentle ground, made of whatever its region is made of.
             if (profile == null && !hollow && sparse == null) profile = Profile.plain(bulk);
             boolean aboveOpen = open(above);
-            boolean covered = !aboveOpen && above.getFluidState().isEmpty() && Block.isShapeFullBlock(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+            boolean covered = !aboveOpen && above.getFluidState().isEmpty() && wholeCube(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
             return new Cell(Kind.SOLID, bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);
         }
         BlockState bulk = state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
@@ -219,7 +228,7 @@ public final class Cells {
         private static String path(BlockState state) { return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath(); }
 
         private static boolean plain(BlockState state) {
-            return !state.hasBlockEntity() && Block.isShapeFullBlock(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
+            return !state.hasBlockEntity() && wholeCube(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
                     && !(state.getBlock() instanceof LeavesBlock);
         }
 

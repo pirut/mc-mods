@@ -6,6 +6,9 @@
   world's overworld a far-off zone (block X `minX` and beyond) made by a mod's own generator, while the rest stays
   the Cubic world type's. The zone's generator is handed the main one, so it can build from the main world's
   terrain. `gen.ZonedGenerator` is the generator that splits a world this way. Microcosm keeps its micro-world there.
+- **Far cliffs are lit to their foot.** A far face that looks out over the column beside it is in open sky, and is
+  now lit by it however far below its own column's top it is. Faces more than 15 blocks down a cliff used to draw
+  black.
 
 ## 0.1.0-beta.9
 

@@ -29,7 +29,7 @@ public final class MicroTerrain {
     /** How thick the shell of a hollow region (a leaf block's) is. */
     private static final int SHELL = 3;
     private static final long HILLS = 0x48494C4CL, FINE = 0x46494E45L, SEAM = 0x5345414DL, TREES = 0x54524545L, PLANTS = 0x504C4E54L,
-            VEINS = 0x5645494EL;
+            VEINS = 0x5645494EL, SHAFTS = 0x53484654L;
     private static final int MEMO = 32;
 
     private final Cells cells;
@@ -78,6 +78,8 @@ public final class MicroTerrain {
         }
         if (cell.hollow() && lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && ly < MicroSpace.SCALE - SHELL
                 && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) return AIR;
+        // A crown is not a lid: shafts of open air run down through its shell, and daylight with them.
+        if (cell.hollow() && Noise.hash(seed ^ SHAFTS, x >> 1, z >> 1) % 3 == 0) return AIR;
         Profile profile = cell.profile();
         if (profile == null) {
             return cell.sparse() != null && Noise.hash(seed ^ VEINS, x, y, z) % Cells.SPARSE_ONE_IN == 0 ? cell.sparse() : cell.bulk();
