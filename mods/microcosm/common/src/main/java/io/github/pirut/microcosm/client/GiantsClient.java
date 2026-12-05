@@ -156,6 +156,7 @@ public final class GiantsClient {
     public static void tick() {
         Minecraft mc = Minecraft.getInstance();
         TinyBuilds.tick();
+        MiniWorlds.tick();
         Ambience.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
@@ -224,6 +225,7 @@ public final class GiantsClient {
         Vec3 eye = camera.getPosition();
         EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        if (!MicroSpace.inZone(mc.player.getX())) MiniWorlds.render(pose, eye);
         if (!MicroSpace.inZone(mc.player.getX()) && TinyBuilds.count() > 0) {
             TinyBuilds.render(pose, eye, buffers);
             buffers.endBatch();

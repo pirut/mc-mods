@@ -19,5 +19,7 @@
 - Being small has a feel: dust hangs in the air, a giant's step is a thud you hear and feel in the ground, and
   dropped things turn slowly overhead.
 - A giant that walks over you flings you clear of its foot, unhurt.
+- The small worlds are in the normal world to see: the trees of each block's small world stand on it, tiny, before
+  you shrink and while you do.
 - Seen from full size: small players are specks with a glint, and what they build is a tiny model on its block.
 - New worlds are Cubic while the mod is installed.

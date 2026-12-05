@@ -58,7 +58,7 @@ public final class MicroGenerator implements CubeGenerator {
         this.edits = edits;
         this.source = new Source(main, edits);
         this.cells = new Cells(source);
-        this.terrain = new MicroTerrain(cells, seed ^ 0x4D4943524FL);
+        this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed));
         this.biomes = biomes;
         this.biomeIds = biomes.asHolderIdMap();
         this.plains = biomes.getHolderOrThrow(Biomes.PLAINS);

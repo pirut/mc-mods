@@ -77,7 +77,7 @@ public final class Cells {
     static final int SPARSE_ONE_IN = 4096;
     private static final int KEPT = 1 << 19, MEMO = 64;
 
-    private final Source source;
+    private final Normal source;
     private final ConcurrentHashMap<Long, Cell> cells = new ConcurrentHashMap<>();
     /** Goes up whenever a block of the normal world changes, so each thread drops what it remembered. */
     private volatile int epoch;
@@ -90,7 +90,15 @@ public final class Cells {
     }
     private final ThreadLocal<Memo> memo = ThreadLocal.withInitial(Memo::new);
 
-    public Cells(Source source) { this.source = source; }
+    /** The normal world as cells are read from it: the generator's own view on a server, the loaded world on a client. */
+    public interface Normal {
+        BlockState block(int x, int y, int z);
+
+        /** A block of this column changed: forget what was worked out about it. */
+        default void changed(int x, int z) {}
+    }
+
+    public Cells(Normal source) { this.source = source; }
 
     public int epoch() { return epoch; }
 

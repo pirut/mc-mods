@@ -39,7 +39,14 @@ public final class MicrocosmNeoForge {
         // Optional: a player without the mod could not use the ray anyway.
         modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional()
                 .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload)))
-                .playToClient(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.tinyBuild(payload))));
+                .playToClient(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.tinyBuild(payload)))
+                .playToClient(io.github.pirut.microcosm.net.SeedPayload.TYPE, io.github.pirut.microcosm.net.SeedPayload.CODEC,
+                        (payload, context) -> context.enqueueWork(() -> ClientHooks.seed(payload))));
+        TinyWorld.seedSender = (player, payload) -> {
+            if (!player.connection.hasChannel(io.github.pirut.microcosm.net.SeedPayload.TYPE)) return false;
+            PacketDistributor.sendToPlayer(player, payload);
+            return true;
+        };
         TinyWorld.sender = (player, payload) -> {
             if (player.connection.hasChannel(TinyBuildPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);
         };

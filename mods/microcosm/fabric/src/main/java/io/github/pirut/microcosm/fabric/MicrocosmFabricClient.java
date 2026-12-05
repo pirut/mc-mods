@@ -15,6 +15,8 @@ public final class MicrocosmFabricClient implements ClientModInitializer {
     @Override public void onInitializeClient() {
         ClientPlayNetworking.registerGlobalReceiver(GiantsPayload.TYPE, (payload, context) -> context.client().execute(() -> GiantsClient.handle(payload)));
         ClientPlayNetworking.registerGlobalReceiver(TinyBuildPayload.TYPE, (payload, context) -> context.client().execute(() -> TinyBuilds.handle(payload)));
+        ClientPlayNetworking.registerGlobalReceiver(io.github.pirut.microcosm.net.SeedPayload.TYPE,
+                (payload, context) -> context.client().execute(() -> io.github.pirut.microcosm.client.MiniWorlds.handle(payload.seed())));
         ClientTickEvents.END_CLIENT_TICK.register(client -> GiantsClient.tick());
         WorldRenderEvents.AFTER_ENTITIES.register(context -> GiantsClient.render(context.positionMatrix(), context.camera(),
                 context.tickCounter().getGameTimeDeltaPartialTick(false)));

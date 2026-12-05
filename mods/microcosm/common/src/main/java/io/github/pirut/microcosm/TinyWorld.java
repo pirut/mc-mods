@@ -45,7 +45,15 @@ public final class TinyWorld {
                 state.isAir() ? null : state);
     }
 
+    /** How the terrain's seed reaches a player's game, and whether it could be sent yet: set by the loader. */
+    public static java.util.function.BiPredicate<ServerPlayer, io.github.pirut.microcosm.net.SeedPayload> seedSender = (player, payload) -> false;
+    /** The players told the terrain's seed since they joined. */
+    private static final Map<ServerPlayer, Boolean> GREETED = new java.util.WeakHashMap<>();
+
     static void tick(MinecraftServer server, ServerLevel level, MicroGenerator generator) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!GREETED.containsKey(player) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed()))) GREETED.put(player, Boolean.TRUE);
+        }
         if (!SENT.isEmpty() && server.getTickCount() % 200 == 0) SENT.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         Builds builds = generator.builds();
         if (server.getTickCount() % 6000 == 0) builds.save();

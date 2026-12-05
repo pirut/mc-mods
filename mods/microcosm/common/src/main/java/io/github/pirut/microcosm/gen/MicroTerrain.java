@@ -55,6 +55,56 @@ public final class MicroTerrain {
 
     public Cells cells() { return cells; }
 
+    /** The seed the terrain is made from, for a client to make the same terrain: it does not give the world's seed away. */
+    public long seed() { return seed; }
+
+    /** The terrain's seed for a world's seed: one way, so that sending it to clients tells them nothing of the world's. */
+    public static long seedOf(long worldSeed) {
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(("microcosm:" + worldSeed).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.nio.ByteBuffer.wrap(hash).getLong();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** Takes the blocks of the trees on one normal block. */
+    public interface TreeBlocks {
+        /** @param up blocks above the ground the tree stands on: 0 for the first */
+        void block(int localX, int up, int localZ, BlockState state);
+    }
+
+    /**
+     * The trees and other standing things on a normal block's open top, block by block: where each is in the block's
+     * region, and how far above the ground under its tree. It is how the normal world shows them, standing on the
+     * block's flat top. Nothing for a block with no open ground.
+     */
+    public void trees(int nx, int ny, int nz, TreeBlocks out) {
+        Cell cell = cells.at(nx, ny, nz);
+        if (cell.kind() != Kind.SOLID || !cell.openTop() || cell.profile() == null) return;
+        int x0 = MicroSpace.microX(nx), z0 = MicroSpace.microZ(nz), last = MicroSpace.SCALE - 1;
+        for (int plotX = Math.floorDiv(x0 - TREE_REACH, PLOT); plotX <= Math.floorDiv(x0 + last + TREE_REACH, PLOT); plotX++) {
+            for (int plotZ = Math.floorDiv(z0 - TREE_REACH, PLOT); plotZ <= Math.floorDiv(z0 + last + TREE_REACH, PLOT); plotZ++) {
+                long roll = Noise.hash(seed ^ TREES, plotX, plotZ);
+                int treeX = plotX * PLOT + 3 + (int) (roll % 6), treeZ = plotZ * PLOT + 3 + (int) ((roll >> 8) % 6);
+                int tnx = MicroSpace.normalX(treeX), tnz = MicroSpace.normalZ(treeZ);
+                Cell under = cells.at(tnx, ny, tnz);
+                if (under.kind() != Kind.SOLID || !under.openTop() || under.profile() == null) continue;
+                Profile.Tree tree = Profile.pick(ground(treeX, treeZ, tnx, ny, tnz, under.profile()).surface.trees(), (int) ((roll >> 16) % 1000));
+                if (tree == null) continue;
+                int size = (int) (roll >> 28);
+                for (int dx = -TREE_REACH; dx <= TREE_REACH; dx++) for (int dz = -TREE_REACH; dz <= TREE_REACH; dz++) {
+                    int lx = treeX + dx - x0, lz = treeZ + dz - z0;
+                    if (lx < 0 || lx > last || lz < 0 || lz > last) continue;
+                    for (int dy = 1; dy <= TREE_HEIGHT; dy++) {
+                        BlockState part = part(tree, dx, dy, dz, size);
+                        if (part != null) out.block(lx, dy - 1, lz, part);
+                    }
+                }
+            }
+        }
+    }
+
     /** The block at a micro position. {@code plants} leaves out the small plants, which far terrain cannot show. */
     public BlockState at(int x, int y, int z, boolean plants) {
         int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);

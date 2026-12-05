@@ -266,6 +266,15 @@ public final class ShotsMod {
         });
         film.sleep(1000);
 
+        // 0. The tiny worlds on the blocks, seen at full size.
+        LOG.info("[shots] film: blocks with a tiny world in sight: {}", io.github.pirut.microcosm.client.MiniWorlds.count());
+        run(() -> mc().options.fov().set(30));
+        film.start("0-tiny", t -> lookNow((float) (-135 + 50 * ease(t / 4.5)), (float) (62 - 22 * ease(t / 4.5))));
+        film.sleep(4500);
+        film.stop();
+        run(() -> mc().options.fov().set(70));
+        film.sleep(300);
+
         // 1. Shrink, looking at the animals: they and the grass grow into giants.
         film.start("1-shrink", t -> lookNow((float) (-110 + 40 * ease(t / 3)), 12));
         film.sleep(3200);
@@ -474,6 +483,10 @@ public final class ShotsMod {
             return;
         }
         stage("before", () -> {
+            LOG.info("[shots] blocks with a tiny world in sight: {}", io.github.pirut.microcosm.client.MiniWorlds.count());
+            look(-45, 55);
+            shot("02a-tiny-worlds-on-the-blocks");
+            look(-45, 20);
             shot("02-holding-the-ray");
             camera(CameraType.THIRD_PERSON_BACK);
             Thread.sleep(500);

@@ -42,6 +42,10 @@ under you. Dust hangs in the air around you, each mote the size of your fist.
 
 ## Seen from full size
 
+The small worlds are there to be seen before you ever shrink: on the blocks around you stand the trees of each
+block's small world, 128 times smaller, exactly where they are for someone down there. They grow round you as you
+shrink, and they are the trees you arrive among.
+
 It goes both ways. A small player is a speck on their block to everyone at full size, with a glint now and then so
 they can be found. And what you build while small stays in the normal world as a tiny model standing on its block:
 a tower 50 blocks tall is a thing the size of a flower. Only blocks placed by players are shown this way (up to

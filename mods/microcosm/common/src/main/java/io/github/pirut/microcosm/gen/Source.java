@@ -13,7 +13,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
  * {@linkplain Edits changes} players made since laid over. Reads nothing from the live world, so workers can ask for
  * any block at any time. Any thread.
  */
-public final class Source {
+public final class Source implements Cells.Normal {
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     /** Generated cubes kept: about a player's surroundings several times over. */
     private static final int KEPT = 4096;
@@ -34,7 +34,7 @@ public final class Source {
     public CubeGenerator main() { return main; }
 
     /** The block at a normal position; air outside the heights that have a micro-world. */
-    public BlockState block(int x, int y, int z) {
+    @Override public BlockState block(int x, int y, int z) {
         if (y < MicroSpace.NORMAL_MIN_Y || y > MicroSpace.NORMAL_MAX_Y) return AIR;
         BlockState edited = edits.get(x, y, z);
         if (edited != null) return edited;
@@ -64,7 +64,7 @@ public final class Source {
     private static Long column(int x, int z) { return ((long) x << 32) | (z & 0xFFFFFFFFL); }
 
     /** A block of the normal world changed: forget what was worked out about its column. */
-    public void changed(int x, int z) { tops.remove(column(x, z)); }
+    @Override public void changed(int x, int z) { tops.remove(column(x, z)); }
 
     /** The highest block of a normal column that is not air: its ground or water, what grows on it, and what players built. */
     public int top(int x, int z) {
