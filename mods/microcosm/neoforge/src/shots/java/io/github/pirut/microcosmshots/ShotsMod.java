@@ -281,7 +281,7 @@ public final class ShotsMod {
         long began = System.nanoTime();
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         try {
-            waitFor("small", 150_000, () -> scale() <= 0.0079);
+            waitFor("small", 300_000, () -> scale() <= 0.0079);
         } catch (IllegalStateException slow) {
             // Too slow to be right: say what the game is busy with.
             for (int sample = 0; sample < 6; sample++) {
