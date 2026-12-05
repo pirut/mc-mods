@@ -77,12 +77,12 @@ public final class MicroTerrain {
         void column(int localX, int localZ, int sunk, Profile surface, @Nullable BlockState plant);
     }
 
-    /** The shaped ground on a normal block's open top, every column of it; false, and nothing, for a block with none. */
-    public boolean surface(int nx, int ny, int nz, Columns out) {
+    /** The shaped ground on a normal block's open top, every {@code step}th column of it each way; false, and nothing, for a block with none. */
+    public boolean surface(int nx, int ny, int nz, int step, Columns out) {
         Cell cell = cells.at(nx, ny, nz);
         if (cell.kind() != Kind.SOLID || !cell.openTop() || cell.profile() == null) return false;
         int x0 = MicroSpace.microX(nx), z0 = MicroSpace.microZ(nz), top = MicroSpace.microY(ny) + MicroSpace.SCALE - 1;
-        for (int lz = 0; lz < MicroSpace.SCALE; lz++) for (int lx = 0; lx < MicroSpace.SCALE; lx++) {
+        for (int lz = 0; lz < MicroSpace.SCALE; lz += step) for (int lx = 0; lx < MicroSpace.SCALE; lx += step) {
             Ground ground = ground(x0 + lx, z0 + lz, nx, ny, nz, cell.profile());
             BlockState plant = Profile.pick(ground.surface.plants(), (int) (Noise.hash(seed ^ PLANTS, x0 + lx, z0 + lz) % 1000));
             out.column(lx, lz, top - ground.y, ground.surface, plant);

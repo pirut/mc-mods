@@ -158,7 +158,7 @@ public final class MiniWorlds {
                     if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
                     int stamp = stamp(level, pos, state);
                     Mini mini = MINIS.get(pos.asLong());
-                    int step = !small ? 0 : Math.abs(dx) <= NEAR && Math.abs(dz) <= NEAR && Math.abs(dy) <= NEAR ? 1 : COARSE;
+                    int step = small ? step(dx, dy, dz) : 0;
                     // Finer ground than is called for is kept: it is made already.
                     if (mini != null && mini.stamp == stamp && (step == 0 || mini.step != 0 && mini.step <= step)) continue;
                     int far = dx * dx + dy * dy + dz * dz;
@@ -174,7 +174,7 @@ public final class MiniWorlds {
                 // Whatever was worked out about this block before may be of an older block.
                 cells.changed(BlockPos.getX(best), BlockPos.getY(best), BlockPos.getZ(best));
                 BlockPos block = BlockPos.of(best);
-                int step = !small ? 0 : Math.abs(block.getX() - feet.getX()) <= NEAR && Math.abs(block.getZ() - feet.getZ()) <= NEAR && Math.abs(block.getY() - feet.getY()) <= NEAR ? 1 : COARSE;
+                int step = small ? step(block.getX() - feet.getX(), block.getY() - feet.getY(), block.getZ() - feet.getZ()) : 0;
                 MINIS.put(best, new Mini(make(level, block), step == 0 ? null : ground(level, block, step), step, bestStamp));
             }
             if (mc.player.tickCount % 40 == 0) {
@@ -205,6 +205,12 @@ public final class MiniWorlds {
     }
 
     /** Trees reach down into the block with the ground they stand on, so heights are kept from 64 under its top. */
+    /** How coarse the ground of a block is made, by how far it is from the player's: every small block of the nearest, fewer further off. */
+    private static int step(int dx, int dy, int dz) {
+        int far = Math.max(Math.max(Math.abs(dx), Math.abs(dz)), Math.abs(dy) - 1);
+        return far <= 1 ? 1 : far == 2 ? 2 : far == 3 ? 4 : COARSE;
+    }
+
     private static int key(int x, int y, int z) { return x | z << 7 | (y + 64) << 14; }
 
     private static @Nullable VertexBuffer make(ClientLevel level, BlockPos block) {
@@ -258,7 +264,7 @@ public final class MiniWorlds {
         int[] sunk = new int[n * n];
         Profile[] surfaces = new Profile[n * n];
         BlockState[] plants = new BlockState[n * n];
-        if (!terrain.surface(block.getX(), block.getY(), block.getZ(), (x, z, deep, surface, plant) -> {
+        if (!terrain.surface(block.getX(), block.getY(), block.getZ(), step, (x, z, deep, surface, plant) -> {
             sunk[z * n + x] = deep;
             surfaces[z * n + x] = surface;
             plants[z * n + x] = plant;
