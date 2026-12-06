@@ -56,6 +56,18 @@ public final class TinyBuilds {
 
     static int version(long space) { return VERSIONS.get(space); }
 
+    /** How many times a block space was sent whole: its cubes are worked out afresh then, where single changes are put into them. */
+    static int wholes(long space) { return WHOLES.get(space); }
+
+    private static final Long2IntOpenHashMap WHOLES = new Long2IntOpenHashMap();
+
+    /** Takes every block placed or dug in a block space. */
+    static void each(long space, java.util.function.BiConsumer<Integer, BlockState> out) {
+        Model model = MODELS.get(space);
+        if (model == null) return;
+        for (Int2ObjectMap.Entry<BlockState> block : model.blocks.int2ObjectEntrySet()) out.accept(block.getIntKey(), block.getValue());
+    }
+
     /** Shows a change the player has just made, before the server has answered. */
     static void predict(ClientLevel level, long space, int local, @Nullable BlockState state) {
         if (level != world) {
@@ -64,6 +76,7 @@ public final class TinyBuilds {
         }
         change(space, local, state);
         VERSIONS.addTo(space, 1);
+        SmallCubes.changed(space, local);
     }
 
     private static void change(long space, int local, @Nullable BlockState state) {
@@ -88,9 +101,11 @@ public final class TinyBuilds {
         if (!payload.whole()) {
             for (int i = 0; i < payload.places().length; i++) {
                 change(payload.pos(), payload.places()[i], payload.states()[i] < 0 ? null : Block.stateById(payload.states()[i]));
+                SmallCubes.changed(payload.pos(), payload.places()[i]);
             }
             return;
         }
+        WHOLES.addTo(payload.pos(), 1);
         if (payload.places().length == 0) {
             MODELS.remove(payload.pos());
             return;
@@ -123,6 +138,8 @@ public final class TinyBuilds {
             long pos = entry.getLongKey();
             int x = BlockPos.getX(pos), y = BlockPos.getY(pos), z = BlockPos.getZ(pos);
             if (eye.distanceToSqr(x + 0.5, y + 0.5, z + 0.5) > DRAWN * DRAWN) continue;
+            // Drawn as true cubes of blocks, close to a small player.
+            if (SmallCubes.covers(pos)) continue;
             Model model = entry.getValue();
             int light = LevelRenderer.getLightColor(mc.level, new BlockPos(x, y, z));
             pose.pushPose();

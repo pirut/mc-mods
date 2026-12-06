@@ -305,6 +305,8 @@ public final class ShotsMod {
         film.stop();
         LOG.info("[shots] film: small {} on ground {}", where(), call(() -> mc().player.onGround()));
 
+        LOG.info("[shots] film: small cubes on arrival (spaces shown, meshes, spaces coming, cubes waiting): {}",
+                java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
         // 2. Look all the way round from the ground.
         film.start("2-around", t -> lookNow((float) (-45 + 36 * t), (float) (-6 - 10 * Math.sin(t * 0.7))));
         film.sleep(6000);
@@ -352,6 +354,7 @@ public final class ShotsMod {
         film.sleep(1500);
         film.stop();
         LOG.info("[shots] film: block spaces with something placed or dug: {}", io.github.pirut.microcosm.client.TinyBuilds.count());
+        LOG.info("[shots] film: small cubes after building: {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
         server((level, p) -> p.getInventory().selected = 0);
         run(() -> mc().player.getInventory().selected = 0);
         film.sleep(300);

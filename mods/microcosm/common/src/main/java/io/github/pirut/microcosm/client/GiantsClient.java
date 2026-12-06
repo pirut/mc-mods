@@ -157,6 +157,7 @@ public final class GiantsClient {
         Minecraft mc = Minecraft.getInstance();
         TinyBuilds.tick();
         MiniWorlds.tick();
+        SmallCubes.tick();
         TinyReach.tick();
         Ambience.tick();
         if (GHOSTS.isEmpty()) return;
@@ -229,6 +230,7 @@ public final class GiantsClient {
         Vec3 eye = camera.getPosition();
         EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        SmallCubes.render(pose, eye);
         MiniWorlds.render(pose, eye);
         boolean drew = false;
         if (!MicroSpace.inZone(mc.player.getX()) && TinyBuilds.count() > 0) {

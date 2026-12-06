@@ -77,7 +77,7 @@ public final class InPlace {
     }
 
     /** Whether there is a small world at a small block at all: only in the open, not inside a block of the normal world. */
-    private static boolean open(MicroTerrain terrain, int ix, int iy, int iz) {
+    public static boolean open(MicroTerrain terrain, int ix, int iy, int iz) {
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
         if (!MicroSpace.covers(bx, by, bz) || !MicroSpace.covers(bx, by - 1, bz)) return false;
         Cells.Kind kind = terrain.cells().at(bx, by, bz).kind();
