@@ -230,6 +230,25 @@ public final class MiniWorlds {
         return far == 0 ? 1 : far == 1 ? 2 : far == 2 ? 4 : COARSE;
     }
 
+    /**
+     * For films: how many small blocks of tree stand above the top of a block, and the middle of them in the world, as
+     * {count, x, y, z}; null where nothing is known of the small worlds here.
+     */
+    public static double @Nullable [] treesOn(BlockPos block) {
+        if (!known || broken || terrain == null) return null;
+        double[] sum = new double[4];
+        terrain.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, state) -> {
+            if (up < 0) return;
+            sum[0]++;
+            sum[1] += x + 0.5;
+            sum[2] += up + 0.5;
+            sum[3] += z + 0.5;
+        });
+        if (sum[0] == 0) return new double[] {0, block.getX() + 0.5, block.getY() + 1, block.getZ() + 0.5};
+        int n = MicroSpace.SCALE;
+        return new double[] {sum[0], block.getX() + sum[1] / sum[0] / n, block.getY() + 1 + sum[2] / sum[0] / n, block.getZ() + sum[3] / sum[0] / n};
+    }
+
     private static int key(int x, int y, int z) { return x | z << 7 | (y + 64) << 14; }
 
     private static @Nullable VertexBuffer make(ClientLevel level, BlockPos block) {

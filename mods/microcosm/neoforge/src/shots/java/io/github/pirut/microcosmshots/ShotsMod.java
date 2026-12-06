@@ -49,6 +49,9 @@ public final class ShotsMod {
     private int failures;
     /** Set while the HUD is left out of the picture (the hand stays). */
     private static volatile boolean noHud;
+    /** For the teaser's close look: the field of view in degrees, and the hand left out; NaN when the game's own. */
+    private static volatile double fov = Double.NaN;
+    private static volatile boolean noHand;
 
     /** Set when this run films a video of play instead of taking the screenshots. */
     private Film film;
@@ -63,7 +66,12 @@ public final class ShotsMod {
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class, e -> { if (noHud) e.setCanceled(true); });
         // In a window this narrow the hand would sit off the right edge: it is brought in where it can be seen.
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderHandEvent.class, e -> {
-            if (noHud && e.getHand() == InteractionHand.MAIN_HAND) e.getPoseStack().translate(-0.34, 0.06, 0);
+            if (noHand) e.setCanceled(true);
+            else if (noHud && e.getHand() == InteractionHand.MAIN_HAND) e.getPoseStack().translate(-0.34, 0.06, 0);
+        });
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.ViewportEvent.ComputeFov.class, e -> {
+            double to = fov;
+            if (!Double.isNaN(to) && e.usedConfiguredFov()) e.setFOV(to);
         });
         String filming = System.getenv("MICROCOSM_FILM");
         if (filming != null && !filming.isEmpty()) film = new Film(out);
@@ -327,6 +335,55 @@ public final class ShotsMod {
             film.stepClock();
         });
         film.sleep(1000);
+
+        // A. The close look: at full size, the eye closes in on one block's top until the trees on it are seen.
+        BlockPos[] target = new BlockPos[1];
+        double[] most = {-1, 0, 0, 0};
+        for (int dx = -6; dx <= 6; dx++) for (int dz = -6; dz <= 6; dz++) {
+            if (Math.abs(dx) < 3 && Math.abs(dz) < 3) continue;
+            for (int dy = -3; dy <= 2; dy++) {
+                BlockPos at = start.offset(dx, dy, dz);
+                double[] trees = call(() -> io.github.pirut.microcosm.client.MiniWorlds.treesOn(at));
+                if (trees != null && trees[0] > most[0] && call(() -> mc().level.getBlockState(at.above(2)).isAir())) {
+                    System.arraycopy(trees, 0, most, 0, 4);
+                    target[0] = at;
+                }
+            }
+        }
+        LOG.info("[shots] teaser: close look at {} trees {}", target[0], java.util.Arrays.toString(most));
+        if (target[0] != null) {
+            BlockPos on = target[0];
+            // Stood three blocks off, with the plants on the block and in the way cleared.
+            server((level, p) -> {
+                level.setBlock(on.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                BlockPos stand = on.offset(-3, 0, 0);
+                for (int up = 1; up <= 3; up++) {
+                    for (int dx = 1; dx <= 3; dx++) level.setBlock(on.offset(-dx, up, 0), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                }
+                if (level.getBlockState(stand).isAir()) level.setBlock(stand, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                p.teleportTo(level, stand.getX() + 0.5, stand.getY() + 1, stand.getZ() + 0.5, -90, 30);
+            });
+            film.sleep(8000);
+            double tx = most[1], ty = most[2], tz = most[3];
+            run(() -> noHand = true);
+            film.start("a-look", t -> {
+                var eye = mc().player.getEyePosition();
+                double dx = tx - eye.x, dy = ty - eye.y, dz = tz - eye.z;
+                float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz)), pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
+                // Closing in slowly at first, then all the way: a field of view a few degrees across at the end.
+                double k = ease(Math.clamp((t - 1.0) / 6.5, 0, 1));
+                fov = 70 * Math.pow(3.0 / 70, k);
+                lookNow(yaw + (float) (0.25 * Math.sin(t * 0.7) * (1 - k * 0.8)), pitch + (float) (0.2 * Math.sin(t * 0.5)));
+            });
+            film.sleep(10_000);
+            film.stop();
+            run(() -> {
+                fov = Double.NaN;
+                noHand = false;
+            });
+            server((level, p) -> p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0));
+            film.sleep(3000);
+        }
 
         // B. Shrink, seen from the front: the animals behind tower up as the player gets small.
         camera(CameraType.THIRD_PERSON_FRONT);
