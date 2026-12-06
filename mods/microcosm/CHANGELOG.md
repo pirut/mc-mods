@@ -12,5 +12,7 @@
 - Small players walk, jump, fall, step and reach in proportion, and full-size mobs do not shove them.
 - Digging and building while small: the small block you look at is outlined, a click breaks it, and using a block
   puts one against it. It is kept, saved, solid, and seen by everyone near.
+- Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
+  (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.
 - Seen from full size: each block's small trees stand on it, tiny, and what small players built is a tiny model.
 - New worlds are Cubic while the mod is installed.

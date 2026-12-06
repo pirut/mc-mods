@@ -65,10 +65,9 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 
 ## Not in this version
 
-- The small world is drawn by the mod itself, in finer detail the nearer a block is to you; it is not yet drawn by
-  the Chunks3 far renderer.
-- Digging shows where you dig down from the top of the ground. A tunnel dug sideways is there to walk in, but its
-  mouth is not drawn yet.
+- Close to you (the block you are on and those round it) the small world is real cubes of real blocks, lit and
+  meshed by the Chunks3 cube mesher and drawn 128 times smaller. Further off it is drawn more coarsely by the mod
+  itself, not yet by the Chunks3 far renderer, and digging there only shows from the top down.
 - Breaking takes one click whatever the block, and tools make no difference.
 - Seen from full size, a small player is not marked, and their footsteps are not heard from below as a giant's.
 - You are not thrown out of a small world when its block is broken.
