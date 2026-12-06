@@ -343,8 +343,14 @@ public final class ShotsMod {
         film.stop();
         LOG.info("[shots] teaser: small {} cubes {}", where(), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
 
-        // C. From the ground: the animals as giants.
+        // C. From the ground: the animals as giants, the cow walking right over the player.
         camera(CameraType.FIRST_PERSON);
+        server((level, p) -> {
+            for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, p.getBoundingBox().inflate(6))) {
+                cow.setNoAi(false);
+                cow.getNavigation().moveTo(p.getX() - 4, p.getY(), p.getZ() - 1.5, 0.7);
+            }
+        });
         film.start("c-giants", t -> lookNow((float) (-140 + 70 * ease(t / 6)), (float) (-28 + 8 * Math.sin(t * 0.6))));
         film.sleep(6000);
         film.stop();
