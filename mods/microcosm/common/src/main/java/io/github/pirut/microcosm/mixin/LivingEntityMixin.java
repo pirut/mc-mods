@@ -8,6 +8,8 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Constant;
+import org.spongepowered.asm.mixin.injection.ModifyConstant;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -51,5 +53,16 @@ abstract class LivingEntityMixin {
         if (!((Object) this instanceof Player player)) return;
         if (Shrinking.onTrip(player) && (source.is(DamageTypes.IN_WALL) || source.is(DamageTypes.FALL) || source.is(DamageTypes.CRAMMING))
                 || source.is(DamageTypes.FLY_INTO_WALL) && GliderItem.holding(player)) info.setReturnValue(false);
+    }
+
+    /**
+     * The game stops any movement slower than 0.003 blocks a tick, which is every movement of
+     * someone 1/128 of their size: they would hang in the air and creep. The limit shrinks with them.
+     */
+    @ModifyConstant(method = "aiStep", constant = @Constant(doubleValue = 0.003))
+    private double microcosm$smallMovesCount(double limit) {
+        if (!((Object) this instanceof Player player)) return limit;
+        float scale = player.getScale();
+        return scale < 0.999F ? limit * scale : limit;
     }
 }
