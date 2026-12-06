@@ -1,14 +1,14 @@
 # Microcosm
 
-A Shrink Ray that shrinks you, in plain sight, until every block is a landscape. The grass block you were standing
-on becomes a meadow 128 blocks wide, the sand next to it a desert, the stone a mountain range. It is one continuous
-world: walk from block to block, jump down a block's side (a 128 block cliff), or glide across the gap. The normal
-world you came from stands around you at giant size.
+A Shrink Ray that shrinks you, in plain sight and right where you stand, until every block is a landscape. The
+grass block under your feet is a meadow 128 blocks wide, the sand next to it a desert, the stone a mountain range.
+You never go anywhere: the cow beside you is still beside you, now the size of a hill, and the flower you stood next
+to is a tower. Walk from block to block, climb the small hills, dig into them and build on them.
 
-No loading screen and no other dimension. The small world is the normal world at 128 times the size, built from real
-blocks in a far part of the same world, so everything Minecraft can do works there.
+No loading screen, no other dimension and no other place. The small world is on the blocks of the normal world, 128
+small blocks to a block, and you are simply 1/128 of your size in it.
 
-**Early alpha.** The whole trip (shrink, look around, glide, grow back) is run in a real client on every change,
+**Early alpha.** Shrinking, walking, digging, building and growing back are run in a real client on every change,
 but nobody has played it for long yet. Keep it out of worlds you care about.
 
 ## Needs
@@ -23,33 +23,24 @@ but nobody has played it for long yet. Keep it out of worlds you care about.
 
 | Item | Recipe | What it does |
 |---|---|---|
-| Shrink Ray | amethyst shard, copper ingots, redstone block, iron ingots | Use it to shrink where you stand. Use it again in the small world to grow back to the matching spot. |
-| Dandelion Glider | dandelion, string, feather, sticks | Hold it while falling in the small world to glide, the way elytra do. Look where you want to go. Bumping into things does not hurt. |
+| Shrink Ray | amethyst shard, copper ingots, redstone block, iron ingots | Use it to shrink where you stand. Use it again to grow back, on the same spot. |
+| Dandelion Glider | dandelion, string, feather, sticks | Not working since the small world moved onto the blocks themselves; it comes back in a later version. |
 
-Shrinking takes about eight seconds. You shrink to a sixteenth of your size where you stand, the view of one world melts into the
-same view of the other with no flash, and you finish shrinking in the small world. Nothing hurts you while you change
-size, and falls hurt far less down there: you are tiny.
+Shrinking takes about eight seconds. The small world's ground, flowers and trees come up out of the blocks round you
+as you shrink, and you end up standing on them. While small you walk, jump, fall and reach in proportion: a step is
+a small block, and so is a jump. Full-size mobs do not shove you about, and nothing hurts you while you change size.
 
-## The giants
+### Digging and building
 
-While you are small, the players, mobs and dropped items of the normal world round your block are still there,
-128 times your size and moving: a cow is a hill that walks, a friend's boot comes down like a building. The normal
-world round your block is kept loaded and running while you are down there. They do not notice you, but you notice them: one
-that walks over you flings you clear of its foot, unhurt. Hostile mobs with no full-size player near them despawn as usual.
-
-You hear and feel them too. Each step a giant takes is a deep thud, louder the nearer it is, and the ground shakes
-under you. Dust hangs in the air around you, each mote the size of your fist.
+The small block you look at is outlined. Click to break it; use a block from your hand to put one against it. Small
+blocks are free for now: placing does not use up the block in your hand, and breaking gives nothing back. What you
+place and dig stays, is saved with the world, and is solid to anyone small.
 
 ## Seen from full size
 
-The small worlds are there to be seen before you ever shrink: on the blocks around you stand the trees of each
-block's small world, 128 times smaller, exactly where they are for someone down there. They grow round you as you
-shrink, and they are the trees you arrive among.
-
-It goes both ways. A small player is a speck on their block to everyone at full size, with a glint now and then so
-they can be found. And what you build while small stays in the normal world as a tiny model standing on its block:
-a tower 50 blocks tall is a thing the size of a flower. Only blocks placed by players are shown this way (up to
-8,192 for each block space), and holes dug into the small ground are not.
+The small worlds are there before you ever shrink: on the blocks around you stand the trees of each block's small
+world, 128 times smaller, and what small players built stands there as a tiny model: a tower 50 blocks tall is a
+thing the size of a flower. Up to 8,192 placed or dug small blocks are kept for each block space.
 
 ## What a block becomes
 
@@ -74,9 +65,11 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 
 ## Not in this version
 
-- A block placed or broken in the normal world reshapes the small world within a few seconds, except in parts of
-  the small world that someone has built in or dug: those are kept as they were left.
-- Building in the small world shows in the normal world as a tiny model, but does not change its blocks.
-- The small world's own terrain is not shown on top of blocks at full size, and you are not thrown out when your
-  block is broken: later steps.
+- The small world is drawn by the mod itself, in finer detail the nearer a block is to you; it is not yet drawn by
+  the Chunks3 far renderer.
+- Digging shows where you dig down from the top of the ground. A tunnel dug sideways is there to walk in, but its
+  mouth is not drawn yet.
+- Breaking takes one click whatever the block, and tools make no difference.
+- Seen from full size, a small player is not marked, and their footsteps are not heard from below as a giant's.
+- You are not thrown out of a small world when its block is broken.
 - Dedicated servers do not force the Cubic world type by themselves yet.
