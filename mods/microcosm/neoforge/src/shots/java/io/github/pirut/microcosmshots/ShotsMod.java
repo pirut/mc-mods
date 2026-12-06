@@ -323,7 +323,7 @@ public final class ShotsMod {
         film.sleep(4000);
         BlockPos[] target = new BlockPos[1];
         double[] most = {-1, 0, 0, 0};
-        for (int dx = -11; dx <= -7; dx++) for (int dz = -2; dz <= 2; dz++) {
+        for (int dx = -12; dx <= -6; dx++) for (int dz = -4; dz <= 4; dz++) {
             for (int dy = -1; dy <= -1; dy++) {
                 BlockPos at = start.offset(dx, dy, dz);
                 double[] trees = call(() -> io.github.pirut.microcosm.client.MiniWorlds.treesOn(at));
@@ -354,8 +354,8 @@ public final class ShotsMod {
                 double dx = tx - eye.x, dy = ty - eye.y, dz = tz - eye.z;
                 float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz)), pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz)));
                 // Closing in slowly at first, then all the way: a field of view a few degrees across at the end.
-                double k = ease(Math.clamp((t - 1.0) / 6.5, 0, 1));
-                fov = 70 * Math.pow(3.0 / 70, k);
+                double k = ease(Math.clamp((t - 0.8) / 7.5, 0, 1));
+                fov = 70 * Math.pow(1.1 / 70, k);
                 lookNow(yaw + (float) (0.25 * Math.sin(t * 0.7) * (1 - k * 0.8)), pitch + (float) (0.2 * Math.sin(t * 0.5)));
             });
             film.sleep(10_000);
