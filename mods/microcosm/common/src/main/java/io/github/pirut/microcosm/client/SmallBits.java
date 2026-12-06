@@ -35,6 +35,13 @@ public final class SmallBits {
             this.scale((float) (2 * SIZE));
         }
 
+        /**
+         * Never left out by the view's bounds: those are worked out with the usual near distance, nearer than which
+         * lies everything a small player looks at close up, these bits included.
+         */
+        @Override
+        public boolean shouldCull() { return false; }
+
         @Override
         public void tick() {
             double x = this.x, y = this.y, z = this.z;
