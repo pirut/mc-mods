@@ -60,6 +60,13 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-46 | GameTest `playersRobAndWreckWorksites` e `worksitesAreBuiltAndMended` | passa: colher uma cultura madura rouba, partir uma vedação estraga, os Brutos lembram-se; o estrago é visto e reparado |
 | AC-47 | cenário `sites` | passa: p95 do mod 0,54 a 1,2 ms com obras, trabalhadores, marcos e mineiros; a parte das obras 0,17 a 0,37 ms (D-48) |
 | AC-48 | `WorksCalibrationTest` | passa: 41 clãs, 7,2 capangas, nível 1,56 contra 35, 5,8 e 1,58 sem obras (D-47) |
+| AC-49 | `CraftsTest`, `SaveCompatTest` | passa: vacas dão couro, ovelhas lã, porcos só mais comida; gravados |
+| AC-50 | `CraftsTest` | passa: oficinas ao nível certo, a 3 chunks da povoação, nunca duas do mesmo tipo (torres à parte); mesma semente, mesmas escolhas |
+| AC-51 | `CraftsTest` | passa: o celeiro sobe os limites; curtume e forja equipam só até onde as reservas e os capangas chegam; meio destruída não faz nada |
+| AC-52 | `CraftsTest`, `LegacyEquivalenceTest` | passa: equipamento e torres tornam o clã mais forte; sem obras, a força e o motor antigo ficam iguais |
+| AC-53 | GameTest `hallsStandAndGruntsWearTheirKit` e cenário `sites --tier outpost` | passa: 29 oficinas de pé em terreno real, iguais depois de um reinício real; guardas a trabalhar (D-50) |
+| AC-54 | GameTest `hallsStandAndGruntsWearTheirKit` | passa: um capanga de um clã equipado sai com armadura de couro e arma de ferro |
+| AC-55 | `WorksCalibrationTest` | passa: 42 clãs, 7,8 capangas, nível 1,40 contra 35, 5,8 e 1,58 sem obras; 1,8 oficinas e 2 capangas armados por clã (D-50) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -832,6 +839,46 @@ falta (sem o fator 0,6 por cada obra do mesmo tipo, os pastos quase não apareci
 (d) Por fazer: as culturas acabadas de plantar levam dias de jogo a amadurecer, por isso no cenário os agricultores só
 cuidaram das culturas, não colheram (a colheita está provada no teste, com culturas maduras). No NeoForge, os testes
 unitários passam e o mixin usa os nomes do próprio jogo, mas só o Fabric foi corrido com um jogador a partir blocos.
+
+## Ofícios (CRAFTS.md)
+
+### D-49 Forja, celeiro, curtume e tear, e torres, com couro e lã
+
+(a) Terceira parte antes das Vendetas e da sala de guerra: o que o clã faz com a terra e as reservas que tem.
+(b) Escolhas do utilizador: entram os **quatro ofícios** (forja, celeiro e armazém, curtume e tecelagem, muralhas e
+torres); **couro e lã são recursos novos** (sétimo e oitavo), dados pelos pastos; os ofícios constroem-se **como obras
+no território**, perto da povoação, com blocos reais; os jogadores podem **roubá-los e destruí-los**, como as obras.
+O desenho e os critérios (AC-49 a AC-55) estão no CRAFTS.md. (c) Os ofícios são obras de quatro tipos novos: herdam o
+que as obras já sabem (construção, estado, roubo, estragos, reparação, mudança de dono, gravação), por isso o trabalho
+novo é o que fazem. O efeito militar entra na força do clã (incursões) e vê-se nos capangas (o equipamento com que
+saem), não em números escondidos. As "muralhas" ficam como torres de vigia em chunks junto à povoação: uma muralha à
+volta do acampamento pediria mexer no construtor da povoação (código do dono), e o utilizador escolheu obras no
+território. (d) Sem obras (território desligado), não há couro, lã nem ofícios, e a força dos clãs fica igual
+(INV-3, teste de equivalência com o motor antigo). Rejeitado por agora: o ofício de cerco (máquinas para as
+incursões), porque toca nos cercos do dono e nas Vendetas, que esperam a resposta dele (pirut/mc-mods#112).
+
+### D-50 Os ofícios, feitos e medidos (C1 e C2)
+
+(a) O D-49 fixou o desenho; esta entrada diz o que a construção mostrou. (b) e (c):
+- **A povoação cresce por cima das obras.** Num teste, o acampamento que o construtor do clã ergue à volta de casa
+  cobriu de terra batida o chão de uma quinta e de um celeiro construídos no chunk ao lado. No jogo seria igual quando
+  a povoação sobe de nível (uma vila chega a 29 blocos do centro). Agora nenhuma obra fica a menos de 32 blocos do
+  centro da povoação (mais o seu próprio raio), as obras da terra só a partir do segundo anel de chunks e as oficinas
+  no terceiro.
+- **Terceiro anel.** Com as oficinas no segundo e terceiro anéis, um cenário real (10 postos avançados, 5 noites) deu
+  4338 recusas "perto da povoação" e 11 oficinas de pé; só no terceiro, 1806 recusas e **29 oficinas de pé** (10
+  celeiros, 6 curtumes, 5 forjas, 8 torres), mais 5 quintas e 6 pastos, todas iguais depois de parar e arrancar.
+- **Equipamento.** No mesmo cenário, clãs com 10 a 14 capangas em armadura de couro em 12 a 15, e outros com 4 armados.
+  Ninguém chegou à malha e ferro em 5 noites: precisa de curtume e forja no mesmo clã. **p95 do mod 1,24 ms**, a parte
+  das obras 0,86 ms; 28 trabalhadores e guardas à vista.
+- **Laboratório.** Com ofícios: 42 clãs, 7,8 capangas, nível 1,40 (sem obras: 35, 5,8 e 1,58), 1,8 oficinas de pé e 2
+  capangas armados por clã. O nível desce um pouco porque madeira e pedra vão para as oficinas; fica dentro da margem
+  (0,8 a 1,4 vezes).
+- **Pormenores do jogo.** A lanterna do celeiro pendura-se do telhado (pousada sobre ar, caía e a obra contava como
+  estragada); o vigia sobe à torre de uma vez, ao chegar ao pé da escada (os mobs não sobem escadas pelos caminhos).
+(d) Por fazer: o critério de trabalho do cenário (AC-45) só conta colheitas, árvores e pesca, que não houve nesta volta
+(culturas ainda verdes, nenhuma serração nem pescaria de pé); as entregas (20) e os animais (27) mostram trabalho. Um
+tick dos trabalhadores chegou a 17,7 ms uma vez, fora da janela medida; fica para ver.
 
 ## Ambiguidades do blueprint
 

@@ -92,6 +92,13 @@ made. Take it, harvest its crops, kill or lead away its animals, or break the wo
 mends it when it can, and remembers who did it. A worksite goes with its chunk when another pack takes the ground.
 See [WORKSITES.md](WORKSITES.md).
 
+**Crafts.** Near its settlement a pack raises halls: a **granary** (its stores hold half as much again), a **tannery
+and loom** (hides and wool from its pens become armour), a **forge** (ore and wood become weapons, and plate over the
+armour; its Brutes are a tier better armed) and **watchtowers** (it holds its home better against raids). Its grunts
+then come out in its kit: dyed leather in its colour, chainmail and iron, iron swords and axes. Pens now give
+**leather** (cows) and **wool** (sheep). A smith works the anvil, a tanner the racks, a lookout stands on each tower;
+the halls can be robbed and wrecked like worksites. See [CRAFTS.md](CRAFTS.md).
+
 Every choice is written in the pack's story with its reason, and the Ledger shows each pack's mind: its mood, its plan,
 why it did the last thing it did, its stores, how it stands with its neighbours and with you. `/bloodfeud mind` tells
 you about the nearest pack you know. With `strategy=false` the feud plays exactly as before. Every number the packs

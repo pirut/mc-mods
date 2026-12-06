@@ -286,7 +286,7 @@ public final class Feud {
     }
 
     public double strength(Pack p) {
-        double s = p.grunts * 0.5;
+        double s = p.grunts * 0.5 + kitStrength(p);
         for (Brute b : members(p)) s += b.id.equals(p.boss) ? b.power() * 2 : b.power();
         for (Pack v : vassals(p)) {
             s += v.grunts * 0.25;
@@ -968,7 +968,7 @@ public final class Feud {
     public Pack raid(Pack attacker, Pack defender, long now) {
         clock = now;
         double sa = strength(attacker) * (0.75 + random.nextDouble() * 0.5);
-        double sd = strength(defender) * (0.75 + random.nextDouble() * 0.5) * 1.1; // fighting at home
+        double sd = strength(defender) * (0.75 + random.nextDouble() * 0.5) * 1.1 * towerDefence(defender); // fighting at home
         Pack winner = sa >= sd ? attacker : defender;
         Pack loser = winner == attacker ? defender : attacker;
         double margin = Math.max(sa, sd) / Math.max(0.1, Math.min(sa, sd));
@@ -1228,9 +1228,10 @@ public final class Feud {
 
     /** Most of resource {@code r} the pack can keep. */
     public double storeCap(Pack p, int r) {
-        if (r == Resource.FOOD.ordinal()) return tuning.provisionsCap;
+        double granary = hall(p, Worksite.Kind.GRANARY) ? tuning.granaryCap : 1; // CRAFTS.md
+        if (r == Resource.FOOD.ordinal()) return tuning.provisionsCap * granary;
         int level = p.tier == null ? 1 : Math.max(1, p.tier.level);
-        return tuning.storeCapPerTier * level;
+        return tuning.storeCapPerTier * level * granary;
     }
 
     /** Puts {@code amount} into a pack's store; what doesn't fit spoils (and is booked as going out). */
@@ -1709,6 +1710,7 @@ public final class Feud {
         if (!working()) return;
         Tuning t = tuning;
         int food = Resource.FOOD.ordinal(), water = Resource.WATER.ordinal(), wood = Resource.WOOD.ordinal();
+        fitKit(p);
         for (Worksite w : p.worksites) {
             if (!w.whole()) {
                 w.built = Math.min(1, w.built + t.buildPerNight);
@@ -1719,9 +1721,22 @@ public final class Feud {
             switch (w.kind) {
                 case FARM -> give(p, w, food, t.farmYield * s * c);
                 case PEN -> {
-                    give(p, w, food, t.penYield * s * c * w.herd / Worksite.HERD);
+                    double f = s * c * w.herd / Worksite.HERD;
+                    switch (penAnimal(w)) { // cows give hides, sheep wool; pigs and chickens more food (CRAFTS.md)
+                        case "cow" -> {
+                            give(p, w, food, t.penYield * f);
+                            w.stock[Resource.LEATHER.ordinal()] += t.penLeather * f;
+                        }
+                        case "sheep" -> {
+                            give(p, w, food, t.penYield * f);
+                            w.stock[Resource.WOOL.ordinal()] += t.penWool * f;
+                        }
+                        default -> give(p, w, food, t.penYield * t.penFoodOnly * f);
+                    }
                     if (w.herd < Worksite.HERD) w.herd++;
                 }
+                default -> {
+                } // halls work on the stores, below
                 case FISHERY -> {
                     give(p, w, food, t.fishYield * s * c);
                     w.stock[water] += t.fishWater * s * c;
@@ -1734,7 +1749,189 @@ public final class Feud {
                 w.condition = Math.min(1, w.condition + (cost > 0 ? amount * paid / cost : amount));
             }
         }
+        craft(p);
         chooseWork(p);
+        chooseHall(p);
+    }
+
+    // ---------------------------------------------------------------- crafts (CRAFTS.md)
+
+    /** The animal a pen keeps: the one the game chose, or (in the lab, before the game sites it) by its chunk. */
+    public static String penAnimal(Worksite w) {
+        if (!w.variant.isEmpty()) return w.variant;
+        return Math.floorMod(Long.hashCode(w.cell * 0x9E3779B97F4A7C15L), 4) < 2 ? "cow" : "sheep";
+    }
+
+    /** Whether a pack has a hall of this kind standing and at work (whole, and more than half standing). */
+    public static boolean hall(Pack p, Worksite.Kind k) {
+        return halls(p, k) > 0;
+    }
+
+    public static int halls(Pack p, Worksite.Kind k) {
+        int n = 0;
+        for (Worksite w : p.worksites) if (w.kind == k && w.whole() && w.condition >= 0.5) n++;
+        return n;
+    }
+
+    /** No grunt has more than one kit of a kind: kit is lost with the grunts who carried it. */
+    static void fitKit(Pack p) {
+        p.armed = Math.max(0, Math.min(p.armed, p.grunts));
+        p.armoured = Math.max(0, Math.min(p.armoured, p.grunts));
+        p.plated = Math.max(0, Math.min(p.plated, p.armoured));
+    }
+
+    /** The halls' night: the tannery makes armour, the forge weapons and plate, as far as the stores go. */
+    private void craft(Pack p) {
+        Tuning t = tuning;
+        int leather = Resource.LEATHER.ordinal(), wool = Resource.WOOL.ordinal(), ore = Resource.ORE.ordinal(), wood = Resource.WOOD.ordinal();
+        int per = (int) Math.round(t.kitsPerNight);
+        if (hall(p, Worksite.Kind.TANNERY)) {
+            for (int i = 0; i < per && p.armoured < p.grunts; i++) {
+                if (p.stores[leather] + 1e-9 < t.armourLeather || p.stores[wool] + 1e-9 < t.armourWool) break;
+                debit(p, leather, t.armourLeather);
+                debit(p, wool, t.armourWool);
+                p.armoured++;
+            }
+        }
+        if (hall(p, Worksite.Kind.FORGE)) {
+            for (int i = 0; i < per && p.armed < p.grunts; i++) {
+                if (p.stores[ore] + 1e-9 < t.weaponOre || p.stores[wood] + 1e-9 < t.weaponWood) break;
+                debit(p, ore, t.weaponOre);
+                debit(p, wood, t.weaponWood);
+                p.armed++;
+            }
+            if (p.plated < p.armoured && p.stores[ore] + 1e-9 >= t.plateOre) { // plate over the tannery's armour
+                debit(p, ore, t.plateOre);
+                p.plated++;
+            }
+        }
+    }
+
+    /** What a grunt's kit adds to its pack's strength (0 without halls: the feud as before). */
+    double kitStrength(Pack p) {
+        if (p.armed == 0 && p.armoured == 0) return 0;
+        int g = Math.max(0, p.grunts);
+        return tuning.armedStrength * Math.min(p.armed, g) + tuning.armouredStrength * Math.min(p.armoured, g)
+                + tuning.platedStrength * Math.min(p.plated, Math.min(p.armoured, g));
+    }
+
+    /** How much stronger a pack is defending at home for its towers. */
+    double towerDefence(Pack p) {
+        return 1 + tuning.towerDefence * Math.min(4, halls(p, Worksite.Kind.TOWER));
+    }
+
+    /** How many halls of a kind a pack may have at its level (CRAFTS.md). */
+    public static int maxHalls(Pack p, Worksite.Kind k) {
+        int level = p.tier == null ? 0 : p.tier.level;
+        return switch (k) {
+            case GRANARY -> level >= 1 ? 1 : 0;
+            case TANNERY, FORGE -> level >= 2 ? 1 : 0;
+            case TOWER -> level >= 3 ? 4 : level >= 2 ? 2 : 0;
+            default -> 0;
+        };
+    }
+
+    double[] hallCost(Worksite.Kind k) {
+        Tuning t = tuning;
+        double[] c = new double[Resource.COUNT];
+        int wood = Resource.WOOD.ordinal(), stone = Resource.STONE.ordinal(), ore = Resource.ORE.ordinal();
+        switch (k) {
+            case GRANARY -> {
+                c[wood] = t.granaryWood;
+                c[stone] = t.granaryStone;
+            }
+            case TANNERY -> {
+                c[wood] = t.tanneryWood;
+                c[stone] = t.tanneryStone;
+            }
+            case FORGE -> {
+                c[stone] = t.forgeStone;
+                c[ore] = t.forgeOre;
+                c[wood] = t.forgeWood;
+            }
+            case TOWER -> {
+                c[stone] = t.towerStone;
+                c[wood] = t.towerWood;
+            }
+            default -> {
+            }
+        }
+        return c;
+    }
+
+    /** How much a pack wants a hall of this kind now (0: not at all). */
+    double hallNeed(Pack p, Worksite.Kind k) {
+        int food = Resource.FOOD.ordinal();
+        switch (k) {
+            case GRANARY -> {
+                boolean full = false;
+                for (int r = 0; r < Resource.COUNT; r++) if (p.stores[r] >= 0.8 * storeCap(p, r)) full = true;
+                return full || lack(p, food) > 0.5 ? 1.0 : 0.3;
+            }
+            case TANNERY -> {
+                boolean hides = p.stores[Resource.LEATHER.ordinal()] >= 1 || p.stores[Resource.WOOL.ordinal()] >= 1;
+                for (Worksite w : p.worksites) if (w.kind == Worksite.Kind.PEN && !"pig".equals(penAnimal(w)) && !"chicken".equals(penAnimal(w))) hides = true;
+                return hides && p.grunts - p.armoured >= 2 ? 0.9 : 0;
+            }
+            case FORGE -> {
+                return p.stores[Resource.ORE.ordinal()] >= 1 && p.grunts - p.armed >= 2 ? 1.0 : 0;
+            }
+            case TOWER -> {
+                double grudge = 0;
+                for (Tie tie : p.ties.values()) grudge = Math.max(grudge, tie.grudge);
+                return grudge > 0.5 ? 0.8 : 0.2;
+            }
+            default -> {
+                return 0;
+            }
+        }
+    }
+
+    /**
+     * Starts a hall if the pack may have one more of a kind it needs and can pay for, and none is under way: on its own
+     * ground within two chunks of its settlement, nearest first (never its home chunk, never a chunk with a worksite).
+     */
+    private void chooseHall(Pack p) {
+        if (p.tier == null || p.tier.level < 1 || p.settling || p.cells.size() < 2) return;
+        for (Worksite w : p.worksites) if (w.kind.hall() && !w.whole()) return;
+        Worksite.Kind bestKind = null;
+        double best = 0;
+        for (Worksite.Kind k : Worksite.Kind.values()) {
+            if (!k.hall()) continue;
+            int have = 0;
+            for (Worksite w : p.worksites) if (w.kind == k) have++;
+            if (have >= maxHalls(p, k) || !affords(p, hallCost(k))) continue;
+            double need = hallNeed(p, k) * Math.pow(0.6, have);
+            if (need > best + 1e-12) {
+                best = need;
+                bestKind = k;
+            }
+        }
+        if (bestKind == null) return;
+        Set<Long> used = new HashSet<>();
+        for (Worksite w : p.worksites) used.add(w.cell);
+        int hx = homeCell(p.campX()), hz = homeCell(p.campZ());
+        long home = io.github.pirut.bloodfeud.feud.territory.Territory.key(hx, hz);
+        Set<Long> none = p.noRoom.getOrDefault(bestKind.ordinal(), Set.of());
+        long bestCell = 0;
+        double bestD = Double.MAX_VALUE;
+        for (long cell : p.cells) {
+            int cx = io.github.pirut.bloodfeud.feud.territory.Territory.cx(cell), cz = io.github.pirut.bloodfeud.feud.territory.Territory.cz(cell);
+            int ring = Math.max(Math.abs(cx - hx), Math.abs(cz - hz));
+            // three chunks out: a town reaches 29 blocks from its middle, so nearer chunks seldom have room (D-50)
+            if (cell == home || used.contains(cell) || none.contains(cell) || ring != 3) continue;
+            double d = Math.hypot(cx - hx, cz - hz);
+            if (d < bestD - 1e-12 || (Math.abs(d - bestD) <= 1e-12 && cell < bestCell)) {
+                bestD = d;
+                bestCell = cell;
+            }
+        }
+        if (bestD == Double.MAX_VALUE) return;
+        double[] cost = hallCost(bestKind);
+        for (int r = 0; r < Resource.COUNT; r++) debit(p, r, cost[r]);
+        p.worksites.add(new Worksite(nextWorksite++, bestKind, bestCell));
+        dirty();
+        p.remember(clock, Msg.of("news.site.start", nc(p), new Msg.Term("site." + bestKind.key())));
     }
 
     private static void give(Pack p, Worksite w, int r, double amount) {
@@ -1748,8 +1945,10 @@ public final class Feud {
      */
     private void chooseWork(Pack p) {
         if (p.tier == null || p.tier.level < 1 || p.settling || p.cells.size() < 2) return;
-        if (p.worksites.size() >= maxWorksites(p)) return;
-        for (Worksite w : p.worksites) if (!w.whole()) return;
+        int land = 0;
+        for (Worksite w : p.worksites) if (!w.kind.hall()) land++;
+        if (land >= maxWorksites(p)) return;
+        for (Worksite w : p.worksites) if (!w.kind.hall() && !w.whole()) return;
         Set<Long> used = new HashSet<>();
         for (Worksite w : p.worksites) used.add(w.cell);
         int hx = homeCell(p.campX()), hz = homeCell(p.campZ());
@@ -1758,6 +1957,7 @@ public final class Feud {
         long bestCell = 0;
         double best = 0, bestD = 0;
         for (Worksite.Kind k : Worksite.Kind.values()) {
+            if (k.hall()) continue;
             double[] cost = siteCost(k);
             if (!affords(p, cost)) continue;
             int have = 0;
@@ -1766,6 +1966,8 @@ public final class Feud {
             Set<Long> none = p.noRoom.getOrDefault(k.ordinal(), Set.of());
             for (long cell : p.cells) {
                 if (cell == home || used.contains(cell) || none.contains(cell)) continue;
+                int cx = io.github.pirut.bloodfeud.feud.territory.Territory.cx(cell), cz = io.github.pirut.bloodfeud.feud.territory.Territory.cz(cell);
+                if (Math.max(Math.abs(cx - hx), Math.abs(cz - hz)) < 2) continue; // the settlement grows over the chunks round home
                 double s = suits(p, cell, k);
                 if (s < SUITS_MIN) continue;
                 double score = need * s;
@@ -1791,6 +1993,7 @@ public final class Feud {
 
     /** Why a pack builds (or would build) a kind of worksite, for its mind. */
     public String workWhy(Pack p, Worksite.Kind k, Lang lang) {
+        if (k.hall()) return lang.t("craft.why." + k.key());
         Resource r = k.gives;
         double want = tuning.want(r.ordinal());
         return p.stores[r.ordinal()] < want ? lang.t("dig.short", lang.resource(r), lang.num(p.stores[r.ordinal()]), lang.num(want))
@@ -1801,7 +2004,7 @@ public final class Feud {
     public void noRoom(Pack p, Worksite w) {
         if (!p.worksites.remove(w)) return;
         p.noRoom.computeIfAbsent(w.kind.ordinal(), k -> new HashSet<>()).add(w.cell);
-        double[] cost = siteCost(w.kind);
+        double[] cost = w.kind.hall() ? hallCost(w.kind) : siteCost(w.kind);
         for (int r = 0; r < Resource.COUNT; r++) {
             credit(p, r, cost[r] + w.stock[r]);
         }
@@ -1829,8 +2032,14 @@ public final class Feud {
     public double robbed(Pack p, Worksite w, UUID player, String playerName, Resource r, double amount, long now) {
         clock = now;
         int i = r.ordinal();
-        double took = Math.max(0, Math.min(amount, w.stock[i]));
-        w.stock[i] -= took;
+        double took;
+        if (w.kind.hall()) { // a hall's barrel holds what the pack keeps for the craft: it comes out of the stores
+            took = Math.max(0, Math.min(amount, p.stores[i]));
+            p.stores[i] -= took;
+        } else {
+            took = Math.max(0, Math.min(amount, w.stock[i]));
+            w.stock[i] -= took;
+        }
         p.outflow[i] += took;
         grieve(p, w, player, playerName, "robbed", Tie.Event.ROBBED, now);
         return took;

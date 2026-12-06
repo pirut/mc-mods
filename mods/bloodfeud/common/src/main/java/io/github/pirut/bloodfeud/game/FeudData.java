@@ -341,6 +341,9 @@ public final class FeudData extends SavedData {
             t.putLongArray("cells", cells);
         }
         if (!p.worksites.isEmpty()) t.put("worksites", saveWorksites(p));
+        if (p.armed > 0) t.putInt("armed", p.armed); // its grunts' kit (CRAFTS.md)
+        if (p.armoured > 0) t.putInt("armoured", p.armoured);
+        if (p.plated > 0) t.putInt("plated", p.plated);
         if (!p.noRoom.isEmpty()) {
             CompoundTag nr = new CompoundTag();
             for (Map.Entry<Integer, java.util.Set<Long>> e : p.noRoom.entrySet()) {
@@ -457,6 +460,9 @@ public final class FeudData extends SavedData {
         }
         for (long k : t.getLongArray("cells")) p.cells.add(k);
         loadWorksites(t.getList("worksites", Tag.TAG_COMPOUND), p);
+        p.armed = Math.max(0, t.getInt("armed"));
+        p.armoured = Math.max(0, t.getInt("armoured"));
+        p.plated = Math.max(0, t.getInt("plated"));
         CompoundTag nr = t.getCompound("noRoom");
         for (io.github.pirut.bloodfeud.feud.Worksite.Kind k : io.github.pirut.bloodfeud.feud.Worksite.Kind.values()) {
             long[] cells = nr.getLongArray(k.key());
