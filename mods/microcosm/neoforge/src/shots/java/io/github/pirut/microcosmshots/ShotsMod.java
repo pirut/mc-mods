@@ -427,6 +427,35 @@ public final class ShotsMod {
         film.sleep(6000);
         film.stop();
 
+        // H. Looking up at the villager from its feet: the eye rises slowly up the giant to its face.
+        server((level, p) -> {
+            for (var villager : level.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, p.getBoundingBox().inflate(8))) {
+                villager.setYRot(90);
+                villager.yHeadRot = 90;
+                villager.yBodyRot = 90;
+            }
+        });
+        double[] giant = call(() -> {
+            var near = mc().level.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, mc().player.getBoundingBox().inflate(8));
+            if (near.isEmpty()) return null;
+            var v = near.get(0);
+            return new double[] {v.getX(), v.getY(), v.getZ(), v.getEyeY()};
+        });
+        LOG.info("[shots] teaser: villager {}", giant == null ? null : java.util.Arrays.toString(giant));
+        if (giant != null) {
+            film.start("h-villager", t -> {
+                var eye = mc().player.getEyePosition();
+                double dx = giant[0] - eye.x, dz = giant[2] - eye.z, flat = Math.hypot(dx, dz);
+                float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                // From its feet up to its face, slowly, ending on the face.
+                double y = giant[1] + 0.1 + (giant[3] - giant[1] - 0.1) * ease(t / 6.5);
+                float pitch = (float) -Math.toDegrees(Math.atan2(y - eye.y, flat));
+                lookNow(yaw + (float) (1.5 * Math.sin(t * 0.4)), pitch);
+            });
+            film.sleep(8000);
+            film.stop();
+        }
+
         // D. Run off across the small world, from behind.
         camera(CameraType.THIRD_PERSON_BACK);
         film.start("d-run", t -> lookNow((float) (-45 + 10 * Math.sin(t * 0.5)), 12));
