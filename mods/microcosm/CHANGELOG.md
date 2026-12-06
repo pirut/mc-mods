@@ -21,6 +21,10 @@
 - A small player's third-person camera stops at small-world blocks instead of sinking into the ground.
 - Running while small no longer throws giant sprint dust (bits of the full-size block underfoot, each many small
   blocks wide) across the screen.
+- Shrinking, you ride up on the small ground as it rises out of the block, instead of it closing over you.
+- A small player's legs swing at the pace of their own small steps (they slid along with legs nearly still).
+- Hitting and breaking a small block throws off small block bits that land on the small ground.
+- A small player no longer gets kicked from a server for "flying" while standing on small-world ground.
 - A small player who ends up where there is no small world (the Nether, say) grows back.
 - Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
   (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.

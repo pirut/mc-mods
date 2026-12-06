@@ -154,7 +154,9 @@ public final class TinyReach {
         }
         progress += pace;
         mc.player.swing(InteractionHand.MAIN_HAND);
+        if (progress < 1) SmallBits.hit(state, tx, ty, tz);
         if (progress >= 1) {
+            SmallBits.broke(state, tx, ty, tz);
             boolean bare = InPlace.made(terrain, tx, ty, tz).isAir();
             TinyBuilds.predict(mc.level, space(tx, ty, tz), local(tx, ty, tz), bare ? null : Blocks.AIR.defaultBlockState());
             sender.accept(new TinyEditPayload(tx, ty, tz, false));

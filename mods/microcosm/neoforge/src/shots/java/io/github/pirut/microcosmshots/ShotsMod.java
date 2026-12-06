@@ -47,6 +47,9 @@ public final class ShotsMod {
     private volatile CompletableFuture<Void> pendingDone;
     private int frames;
     private int failures;
+    /** Set while the HUD is left out of the picture (the hand stays). */
+    private static volatile boolean noHud;
+
     /** Set when this run films a video of play instead of taking the screenshots. */
     private Film film;
 
@@ -56,6 +59,8 @@ public final class ShotsMod {
         if (out == null) return;
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
+        // The teaser has no HUD but keeps the hand, which the game's own hide-the-HUD key would hide too.
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class, e -> { if (noHud) e.setCanceled(true); });
         String filming = System.getenv("MICROCOSM_FILM");
         if (filming != null && !filming.isEmpty()) film = new Film(out);
     }
@@ -272,6 +277,7 @@ public final class ShotsMod {
             level.addFreshEntity(sheep);
             p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0);
             p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
+            p.getInventory().setItem(3, new ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL));
             p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
             level.setDayTime(1500);
             level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
@@ -280,7 +286,7 @@ public final class ShotsMod {
         Thread.sleep(4000);
         run(() -> {
             mc().getToasts().clear();
-            mc().options.hideGui = true;
+            noHud = true;
             film.stepClock();
         });
         film.sleep(1000);
@@ -290,6 +296,11 @@ public final class ShotsMod {
         film.start("b-shrink", t -> lookNow((float) (90 - 15 * Math.sin(t * 0.35)), (float) (8 - 4 * ease(t / 9))));
         film.sleep(1200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        for (int i = 0; i < 40 && call(() -> scale()) > 0.0079; i++) {
+            film.sleep(250);
+            LOG.info("[shots] teaser: shrinking, scale {} feet y {} camera {} eye {}", call(() -> scale()), call(() -> mc().player.getY()),
+                    call(() -> mc().gameRenderer.getMainCamera().getPosition()), call(() -> mc().player.getEyePosition()));
+        }
         waitFor("small", 600_000, () -> scale() <= 0.0079);
         film.sleep(1500);
         film.stop();
@@ -320,6 +331,8 @@ public final class ShotsMod {
 
         // E. Dig into the ground and build: the grass on a dug block goes with it.
         camera(CameraType.FIRST_PERSON);
+        server((level, p) -> p.getInventory().selected = 3);
+        run(() -> mc().player.getInventory().selected = 3);
         film.start("e-build", t -> lookNow((float) (-45 + 12 * Math.sin(t * 0.9)), (float) (40 + 6 * Math.sin(t * 0.7))));
         film.sleep(500);
         io.github.pirut.microcosm.client.TinyReach.held = true;

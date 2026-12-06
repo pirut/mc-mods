@@ -88,10 +88,20 @@ public final class MiniWorlds {
     /** How far the eye is carried up by the ground rising under the player's feet, in blocks. */
     public static double cameraLift() {
         Minecraft mc = Minecraft.getInstance();
-        if (!known || broken || sunkUnderfoot < 0 || mc.player == null) return 0;
+        return mc.player == null ? 0 : groundLift(mc.player);
+    }
+
+    /**
+     * How far below the risen ground under their feet a player is, in blocks: 0 when they are on it or above it, or
+     * when it has not begun to rise. The player is put up on it (see the local player mixin); the camera follows too.
+     */
+    public static double groundLift(net.minecraft.world.entity.player.Player player) {
+        if (!known || broken || sunkUnderfoot < 0 || player.level() != world) return 0;
+        // Only while the size is changing: once small, the player walks the small world itself, holes they dug included.
+        if (player.getScale() < io.github.pirut.microcosm.InPlace.SMALL * 1.02 || player.getScale() > 0.999F) return 0;
         // Up to where the ground under the feet has risen, until the player is stood on it for good.
         double ground = topUnderfoot + Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
-        return Math.clamp(ground - mc.player.getY(), 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
+        return Math.clamp(ground - player.getY(), 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
     }
 
     private static final Long2ObjectOpenHashMap<Mini> MINIS = new Long2ObjectOpenHashMap<>();

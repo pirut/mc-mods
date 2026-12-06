@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
@@ -71,5 +72,16 @@ abstract class LivingEntityMixin {
     @Inject(method = "isPushable", at = @At("RETURN"), cancellable = true)
     private void microcosm$smallAreNotShoved(CallbackInfoReturnable<Boolean> info) {
         if (info.getReturnValueZ() && (Object) this instanceof Player player && player.getScale() <= InPlace.WALKS) info.setReturnValue(false);
+    }
+
+    /**
+     * Legs swing by how far the body went in a tick, counted in full-size blocks: a small player's steps are 128 times
+     * shorter, so without this they slide along with their legs nearly still. Counted in their own size instead.
+     */
+    @ModifyVariable(method = "updateWalkAnimation", at = @At("HEAD"), argsOnly = true)
+    private float microcosm$smallStrides(float distance) {
+        if (!((Object) this instanceof Player player)) return distance;
+        float scale = player.getScale();
+        return scale < 0.999F ? distance / Math.max(scale, 1.0E-3F) : distance;
     }
 }
