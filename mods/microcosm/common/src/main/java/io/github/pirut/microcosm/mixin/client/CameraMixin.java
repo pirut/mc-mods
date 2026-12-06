@@ -30,7 +30,7 @@ public abstract class CameraMixin {
         }
         Vec3 sway = Ambience.sway(partialTick);
         // Shrinking, the small world's ground comes up out of the block underfoot: the eye rides up on it.
-        double lift = io.github.pirut.microcosm.client.MiniWorlds.cameraLift();
+        double lift = io.github.pirut.microcosm.client.MiniWorlds.cameraLift(partialTick);
         if (sway != Vec3.ZERO || lift != 0) setPosition(position.add(sway.x, sway.y + lift, sway.z));
     }
 }

@@ -86,9 +86,11 @@ public final class MiniWorlds {
     }
 
     /** How far the eye is carried up by the ground rising under the player's feet, in blocks. */
-    public static double cameraLift() {
+    public static double cameraLift(float partialTick) {
         Minecraft mc = Minecraft.getInstance();
-        return mc.player == null ? 0 : groundLift(mc.player);
+        // Against the feet as drawn this frame (between ticks), not the last tick's: the ground rises every frame,
+        // the player only steps up each tick, and the gap between the two showed as a shudder.
+        return mc.player == null ? 0 : lift(mc.player, net.minecraft.util.Mth.lerp(partialTick, mc.player.yo, mc.player.getY()));
     }
 
     /**
@@ -96,12 +98,16 @@ public final class MiniWorlds {
      * when it has not begun to rise. The player is put up on it (see the local player mixin); the camera follows too.
      */
     public static double groundLift(net.minecraft.world.entity.player.Player player) {
+        return lift(player, player.getY());
+    }
+
+    private static double lift(net.minecraft.world.entity.player.Player player, double feet) {
         if (!known || broken || sunkUnderfoot < 0 || player.level() != world) return 0;
         // Only while the size is changing: once small, the player walks the small world itself, holes they dug included.
         if (player.getScale() < io.github.pirut.microcosm.InPlace.SMALL * 1.02 || player.getScale() > 0.999F) return 0;
         // Up to where the ground under the feet has risen, until the player is stood on it for good.
         double ground = topUnderfoot + Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
-        return Math.clamp(ground - player.getY(), 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
+        return Math.clamp(ground - feet, 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
     }
 
     private static final Long2ObjectOpenHashMap<Mini> MINIS = new Long2ObjectOpenHashMap<>();
