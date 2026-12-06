@@ -234,7 +234,7 @@ public final class MiniWorlds {
      * For films: how many small blocks of tree stand above the top of a block, and the middle of them in the world, as
      * {count, x, y, z}; null where nothing is known of the small worlds here.
      */
-    public static double @Nullable [] treesOn(BlockPos block) {
+    public static @Nullable double[] treesOn(BlockPos block) {
         if (!known || broken || terrain == null) return null;
         double[] sum = new double[4];
         terrain.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, state) -> {
