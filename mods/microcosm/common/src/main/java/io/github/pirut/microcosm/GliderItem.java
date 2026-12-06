@@ -9,7 +9,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 
 /**
- * The Dandelion Glider: held in either hand in the micro-world, it lets a falling player glide the way elytra do. The
+ * The Dandelion Glider: held in either hand by a small player, it lets a falling player glide the way elytra do. The
  * server starts the glide (see {@link Shrinking#tick}) and {@code LivingEntityMixin} keeps it going without elytra.
  */
 public final class GliderItem extends Item {
@@ -17,7 +17,7 @@ public final class GliderItem extends Item {
 
     /** Whether a player could be gliding on the glider right now: holding it, small, and in the air. */
     public static boolean canGlide(Player player) {
-        if (!MicroSpace.inZone(player.getX()) || player.onGround() || player.isPassenger() || player.isInWater() || player.getAbilities().flying) return false;
+        if (!Shrinking.small(player) || player.onGround() || player.isPassenger() || player.isInWater() || player.getAbilities().flying) return false;
         return held(player);
     }
 
@@ -26,7 +26,7 @@ public final class GliderItem extends Item {
     }
 
     /** Whether a player in the micro-world has the glider in hand, in the air or just landed. */
-    public static boolean holding(Player player) { return MicroSpace.inZone(player.getX()) && held(player); }
+    public static boolean holding(Player player) { return Shrinking.small(player) && held(player); }
 
     @Override public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> lines, TooltipFlag flag) {
         lines.add(Component.translatable("item.microcosm.dandelion_glider.hint").withStyle(ChatFormatting.GRAY));

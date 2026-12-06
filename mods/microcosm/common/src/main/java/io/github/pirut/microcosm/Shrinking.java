@@ -99,6 +99,8 @@ public final class Shrinking {
             else if (player.tickCount % 20 == 0 && small(player) && !hasSmallWorld(player.serverLevel()) && !player.isSpectator()) start(player);
             // What makes a small player move as a small thing is not kept over a log-out: put back here.
             else if (player.tickCount % 20 == 0 && player.getScale() < 0.999F) size(player, player.getScale());
+            // A small player falling with the Dandelion Glider in hand glides on it: a fall of a few small blocks starts it.
+            if (small(player) && !player.isFallFlying() && player.fallDistance > 2.5F * (float) InPlace.SMALL && GliderItem.canGlide(player)) player.startFallFlying();
         }
     }
 

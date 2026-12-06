@@ -379,8 +379,27 @@ public final class ShotsMod {
         run(() -> mc().player.getInventory().selected = 0);
         film.sleep(300);
 
+        // 3c. Glide down from a block's height on the Dandelion Glider.
+        server((level, p) -> {
+            p.getInventory().setItem(1, new ItemStack(MicrocosmNeoForge.GLIDER.get()));
+            p.getInventory().selected = 1;
+            p.teleportTo(level, p.getX(), p.getY() + 0.9, p.getZ(), -45, 10);
+        });
+        run(() -> mc().player.getInventory().selected = 1);
+        film.start("5-glide", t -> lookNow((float) (-45 + 60 * Math.sin(t * 0.8)), 12));
+        for (int i = 0; i < 12; i++) {
+            LOG.info("[shots] film: gliding {} at {} on ground {}", call(() -> mc().player.isFallFlying()), where(), call(() -> mc().player.onGround()));
+            film.sleep(500);
+            if (i > 2 && call(() -> mc().player.onGround())) break;
+        }
+        film.sleep(800);
+        film.stop();
+        server((level, p) -> p.getInventory().selected = 0);
+        run(() -> mc().player.getInventory().selected = 0);
+        film.sleep(300);
+
         // 4. Grow back, on the same spot.
-        film.start("5-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
+        film.start("6-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         waitFor("full size", 480_000, () -> scale() >= 0.999);

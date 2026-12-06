@@ -13,6 +13,7 @@
 - Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
+- The Dandelion Glider works where you stand: fall a few small blocks with it in hand and you glide.
 - A small player who ends up where there is no small world (the Nether, say) grows back.
 - Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
   (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.
