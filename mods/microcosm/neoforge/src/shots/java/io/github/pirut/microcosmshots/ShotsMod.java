@@ -275,7 +275,7 @@ public final class ShotsMod {
         return t * t * (3 - 2 * t);
     }
 
-    /** A short film of play: shrink beside some animals, look round, see them as giants, glide, build, grow back. */
+    /** A short film of play: shrink beside some animals, look round, see them as giants, build, grow back. */
     /** What the player has on them, as the client knows it. */
     private static String carrying() {
         StringBuilder all = new StringBuilder();
@@ -306,6 +306,12 @@ public final class ShotsMod {
             sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 2.0, 60, 0);
             sheep.setNoAi(true);
             level.addFreshEntity(sheep);
+            // Plain meadow between the player and the camera in front of them, so the shrink is seen across grass.
+            for (BlockPos at : BlockPos.betweenClosed(start.offset(-5, -1, -3), start.offset(-1, -1, 3))) {
+                level.setBlock(at, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                level.setBlock(at.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(at.above(2), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            }
             p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0);
             p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
             p.getInventory().setItem(3, new ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL));
@@ -383,22 +389,6 @@ public final class ShotsMod {
         film.sleep(1000);
         film.stop();
         LOG.info("[shots] teaser: carrying after digging and building: {}", call(() -> carrying()));
-
-        // F. Glide down off a block's height on the Dandelion Glider, from behind.
-        server((level, p) -> {
-            p.getInventory().selected = 1;
-            p.teleportTo(level, p.getX(), p.getY() + 0.9, p.getZ(), -45, 10);
-        });
-        run(() -> mc().player.getInventory().selected = 1);
-        camera(CameraType.THIRD_PERSON_BACK);
-        film.start("f-glide", t -> lookNow((float) (-45 + 35 * Math.sin(t * 0.45)), 14));
-        for (int i = 0; i < 16; i++) {
-            film.sleep(500);
-            if (i > 3 && call(() -> mc().player.onGround())) break;
-        }
-        film.sleep(600);
-        film.stop();
-        LOG.info("[shots] teaser: glided to {}", where());
 
         // G. Grow back, from the front, with no full-size grass blades in the camera's way.
         server((level, p) -> {
@@ -547,27 +537,8 @@ public final class ShotsMod {
         run(() -> mc().player.getInventory().selected = 0);
         film.sleep(300);
 
-        // 3c. Glide down from a block's height on the Dandelion Glider.
-        server((level, p) -> {
-            p.getInventory().setItem(1, new ItemStack(MicrocosmNeoForge.GLIDER.get()));
-            p.getInventory().selected = 1;
-            p.teleportTo(level, p.getX(), p.getY() + 0.9, p.getZ(), -45, 10);
-        });
-        run(() -> mc().player.getInventory().selected = 1);
-        film.start("5-glide", t -> lookNow((float) (-45 + 60 * Math.sin(t * 0.8)), 12));
-        for (int i = 0; i < 12; i++) {
-            LOG.info("[shots] film: gliding {} at {} on ground {}", call(() -> mc().player.isFallFlying()), where(), call(() -> mc().player.onGround()));
-            film.sleep(500);
-            if (i > 2 && call(() -> mc().player.onGround())) break;
-        }
-        film.sleep(800);
-        film.stop();
-        server((level, p) -> p.getInventory().selected = 0);
-        run(() -> mc().player.getInventory().selected = 0);
-        film.sleep(300);
-
         // 4. Grow back, on the same spot.
-        film.start("6-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
+        film.start("5-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         waitFor("full size", 480_000, () -> scale() >= 0.999);
@@ -682,7 +653,6 @@ public final class ShotsMod {
             }
             p.getInventory().clearContent();
             p.getInventory().setItem(0, new ItemStack(MicrocosmNeoForge.SHRINK_RAY.get()));
-            p.getInventory().setItem(1, new ItemStack(MicrocosmNeoForge.GLIDER.get()));
             p.getInventory().selected = 0;
             p.getAbilities().flying = false;
             p.onUpdateAbilities();
@@ -782,32 +752,6 @@ public final class ShotsMod {
             visit("31-mud", 2, 1, -90);
             visit("32-sculk", -2, 2, 90);
             visit("33-wool-and-planks", 3, 3, -45);
-        });
-
-        // 6. Glide from high over the middle block with the Dandelion Glider.
-        stage("glider", () -> {
-            double[] home = this.home;
-            server((level, p) -> {
-                p.getInventory().selected = 1;
-                p.getAbilities().flying = false;
-                p.getAbilities().mayfly = false;
-                p.onUpdateAbilities();
-                p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-                // From two blocks back, so the glide comes down in the middle of the patch.
-                p.teleportTo(level, home[0] - 280, home[1] + 60, home[2] - 280, -45, 18);
-            });
-            run(() -> mc().player.getInventory().selected = 1);
-            camera(CameraType.THIRD_PERSON_BACK);
-            waitFor("the glide to start", 20_000, () -> mc().player.isFallFlying());
-            Thread.sleep(2500);
-            shot("13-gliding");
-            Thread.sleep(3000);
-            shot("13b-gliding-on");
-            waitFor("landing", 60_000, () -> mc().player.onGround());
-            LOG.info("[shots] landed {} health {} after gliding {} blocks", where(), mc().player.getHealth(),
-                    Math.round(Math.hypot(mc().player.getX() - home[0] + 280, mc().player.getZ() - home[2] + 280)));
-            Thread.sleep(800);
-            shot("14-landed");
         });
 
         // 7. Grow back.

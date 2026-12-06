@@ -13,7 +13,6 @@
 - Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
-- The Dandelion Glider works where you stand: fall a few small blocks with it in hand and you glide.
 - Block updates in the small world: plants, floor torches, carpets and snow with nothing under them break (drops go
   to you), and sand and gravel with nothing under them fall.
 - A small player's clouds no longer flicker: they are drawn with the sky, out of reach of the tiny near distance.
@@ -21,6 +20,7 @@
 - A small player's third-person camera stops at small-world blocks instead of sinking into the ground.
 - Running while small no longer throws giant sprint dust (bits of the full-size block underfoot, each many small
   blocks wide) across the screen.
+- The size change is eased between server ticks on screen, so shrinking and growing are one smooth motion.
 - Shrinking, you ride up on the small ground as it rises out of the block, instead of it closing over you.
 - A small player's legs swing at the pace of their own small steps (they slid along with legs nearly still).
 - Hitting and breaking a small block throws off small block bits that land on the small ground.

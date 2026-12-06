@@ -24,7 +24,6 @@ but nobody has played it for long yet. Keep it out of worlds you care about.
 | Item | Recipe | What it does |
 |---|---|---|
 | Shrink Ray | amethyst shard, copper ingots, redstone block, iron ingots | Use it to shrink where you stand. Use it again to grow back, on the same spot. |
-| Dandelion Glider | dandelion, string, feather, sticks | Hold it in either hand while small: a fall of a few small blocks turns into a glide, steered by looking, as elytra are. Step off a block's edge and fly to the next. |
 
 Shrinking takes about eight seconds. The small world's ground, flowers and trees come up out of the blocks round you
 as you shrink, and you end up standing on them. While small you walk, jump, fall and reach in proportion: a step is

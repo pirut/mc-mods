@@ -1,6 +1,5 @@
 package io.github.pirut.microcosm.mixin;
 
-import io.github.pirut.microcosm.GliderItem;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Shrinking;
 import net.minecraft.world.damagesource.DamageSource;
@@ -8,6 +7,7 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
@@ -17,16 +17,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Gliding on the Dandelion Glider, and no harm from changing size. Each tick the game ends a glide whose player wears no elytra; a player gliding on
- * the glider is left gliding instead, until they land or put it away.
+ * How a player moves and is hurt at a size other than their own: in proportion, and no harm from changing size.
  */
 @Mixin(LivingEntity.class)
 abstract class LivingEntityMixin {
-    @Inject(method = "updateFallFlying", at = @At("HEAD"), cancellable = true)
-    private void microcosm$glide(CallbackInfo info) {
-        if ((Object) this instanceof Player player && player.isFallFlying() && GliderItem.canGlide(player)) info.cancel();
-    }
-
     /** A small player walks as fast as a small thing does. (Not by the speed attribute: the game widens and narrows the view by that.) */
     @Inject(method = "getSpeed", at = @At("RETURN"), cancellable = true)
     private void microcosm$smallPace(CallbackInfoReturnable<Float> info) {
@@ -47,14 +41,12 @@ abstract class LivingEntityMixin {
     }
 
     /**
-     * A player changing size is not hurt by the walls they grow into or the ground they are set down on, and one
-     * holding the glider in the micro-world is not hurt by flying into things: it is a dandelion seed.
+     * A player changing size is not hurt by the walls they grow into or the ground they are set down on.
      */
     @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
     private void microcosm$soft(DamageSource source, float amount, CallbackInfoReturnable<Boolean> info) {
         if (!((Object) this instanceof Player player)) return;
-        if (Shrinking.onTrip(player) && (source.is(DamageTypes.IN_WALL) || source.is(DamageTypes.FALL) || source.is(DamageTypes.CRAMMING))
-                || source.is(DamageTypes.FLY_INTO_WALL) && GliderItem.holding(player)) info.setReturnValue(false);
+        if (Shrinking.onTrip(player) && (source.is(DamageTypes.IN_WALL) || source.is(DamageTypes.FALL) || source.is(DamageTypes.CRAMMING))) info.setReturnValue(false);
     }
 
     /**
@@ -83,5 +75,44 @@ abstract class LivingEntityMixin {
         if (!((Object) this instanceof Player player)) return distance;
         float scale = player.getScale();
         return scale < 0.999F ? distance / Math.max(scale, 1.0E-3F) : distance;
+    }
+
+    /** The size a player was shown at when their size last changed, and the size it is going to: for easing between ticks. */
+    @Unique private double microcosm$from = -1, microcosm$to = -1;
+    /** When the size last changed, and how far apart such changes come, in milliseconds. */
+    @Unique private long microcosm$since, microcosm$every = 50;
+
+    /**
+     * The server changes a player's size once a tick, twenty times a second, which looks like a stepped zoom at any
+     * frame rate above that. In the game seen on screen the size is eased between one change and the next instead,
+     * at the same steady rate the change goes at. (The server, and the game's own sums, keep the exact size.)
+     */
+    @Inject(method = "getScale", at = @At("RETURN"), cancellable = true)
+    private void microcosm$smoothSize(CallbackInfoReturnable<Float> info) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (!(self instanceof Player) || !self.level().isClientSide()) return;
+        double size = info.getReturnValueF();
+        long now = net.minecraft.Util.getMillis();
+        if (microcosm$to < 0 || size <= 0) {
+            microcosm$from = microcosm$to = size;
+            microcosm$since = now;
+            return;
+        }
+        if ((float) microcosm$to != (float) size) {
+            double shown = microcosm$shown(now);
+            long gap = now - microcosm$since;
+            if (gap > 0 && gap < 400) microcosm$every = (microcosm$every * 3 + gap) / 4;
+            // A jump in size (a log-in, a command) is shown at once; only the ray's steady change is eased.
+            microcosm$from = Math.max(shown, size) / Math.min(shown, size) > 1.25 ? size : shown;
+            microcosm$to = size;
+            microcosm$since = now;
+        }
+        info.setReturnValue((float) microcosm$shown(now));
+    }
+
+    @Unique
+    private double microcosm$shown(long now) {
+        double t = Math.min(1, (now - microcosm$since) / (double) Math.max(1, microcosm$every));
+        return microcosm$from * Math.pow(microcosm$to / microcosm$from, t);
     }
 }

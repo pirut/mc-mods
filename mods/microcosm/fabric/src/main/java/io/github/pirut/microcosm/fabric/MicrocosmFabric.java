@@ -1,7 +1,6 @@
 package io.github.pirut.microcosm.fabric;
 
 import io.github.pirut.microcosm.Giants;
-import io.github.pirut.microcosm.GliderItem;
 import io.github.pirut.microcosm.net.GiantsPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -22,10 +21,8 @@ public final class MicrocosmFabric implements ModInitializer {
     @Override
     public void onInitialize() {
         Item shrinkRay = Registry.register(BuiltInRegistries.ITEM, Microcosm.id("shrink_ray"), new ShrinkRayItem(new Item.Properties()));
-        Item glider = Registry.register(BuiltInRegistries.ITEM, Microcosm.id("dandelion_glider"), new GliderItem(new Item.Properties()));
         ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.TOOLS_AND_UTILITIES).register(entries -> {
             entries.accept(shrinkRay);
-            entries.accept(glider);
         });
         ServerTickEvents.END_SERVER_TICK.register(Shrinking::tick);
         PayloadTypeRegistry.playS2C().register(GiantsPayload.TYPE, GiantsPayload.CODEC);

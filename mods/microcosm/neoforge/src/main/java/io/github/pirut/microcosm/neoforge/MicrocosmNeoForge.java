@@ -1,7 +1,6 @@
 package io.github.pirut.microcosm.neoforge;
 
 import io.github.pirut.microcosm.Giants;
-import io.github.pirut.microcosm.GliderItem;
 import io.github.pirut.microcosm.net.GiantsPayload;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -25,14 +24,12 @@ import net.neoforged.neoforge.registries.DeferredRegister;
 public final class MicrocosmNeoForge {
     private static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(Microcosm.MOD_ID);
     public static final DeferredItem<ShrinkRayItem> SHRINK_RAY = ITEMS.registerItem("shrink_ray", ShrinkRayItem::new);
-    public static final DeferredItem<GliderItem> GLIDER = ITEMS.registerItem("dandelion_glider", GliderItem::new);
 
     public MicrocosmNeoForge(IEventBus modBus) {
         ITEMS.register(modBus);
         modBus.addListener(BuildCreativeModeTabContentsEvent.class, event -> {
             if (event.getTabKey() == CreativeModeTabs.TOOLS_AND_UTILITIES) {
                 event.accept(SHRINK_RAY.get());
-                event.accept(GLIDER.get());
             }
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Shrinking.tick(event.getServer()));
