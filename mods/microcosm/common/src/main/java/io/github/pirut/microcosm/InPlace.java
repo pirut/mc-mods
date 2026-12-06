@@ -172,6 +172,74 @@ public final class InPlace {
             }
         }
         TinyWorld.changed(level, generator, space, local, done, player);
+        if (done) settle(level, generator, player, ix, iy, iz);
+    }
+
+    /**
+     * Block updates in the small world, after a small block changed: a plant, a torch or a carpet with nothing under it
+     * any more breaks, and sand and gravel with nothing under them fall, as they do at full size. Each change is passed on
+     * to whatever stood on it in turn.
+     */
+    private static void settle(ServerLevel level, MicroGenerator generator, ServerPlayer player, int ix, int iy, int iz) {
+        MicroTerrain terrain = generator.terrain();
+        java.util.ArrayDeque<int[]> next = new java.util.ArrayDeque<>();
+        next.add(new int[] {ix, iy, iz});
+        around(next, ix, iy, iz);
+        for (int budget = 512; budget > 0 && !next.isEmpty(); budget--) {
+            int[] at = next.poll();
+            int x = at[0], y = at[1], z = at[2];
+            BlockState state = block(level, terrain, x, y, z);
+            if (state == null || state.isAir()) continue;
+            BlockState below = block(level, terrain, x, y - 1, z);
+            boolean floor = below == null || below.blocksMotion();
+            if (floor) continue;
+            if (state.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) {
+                int land = y - 1;
+                while (y - land < 256) {
+                    BlockState under = block(level, terrain, x, land - 1, z);
+                    if (under == null || under.blocksMotion()) break;
+                    land--;
+                }
+                BlockState there = block(level, terrain, x, land, z);
+                if (there == null || there.blocksMotion()) continue;
+                put(level, generator, player, x, y, z, null);
+                put(level, generator, player, x, land, z, state);
+                around(next, x, y, z);
+            } else if (needsFloor(state)) {
+                put(level, generator, player, x, y, z, null);
+                if (!player.isCreative()) {
+                    for (ItemStack drop : Block.getDrops(state, level, player.blockPosition(), null)) player.getInventory().placeItemBackInInventory(drop);
+                }
+                around(next, x, y, z);
+            }
+        }
+    }
+
+    private static void around(java.util.ArrayDeque<int[]> next, int x, int y, int z) {
+        next.add(new int[] {x, y + 1, z});
+        next.add(new int[] {x + 1, y, z});
+        next.add(new int[] {x - 1, y, z});
+        next.add(new int[] {x, y, z + 1});
+        next.add(new int[] {x, y, z - 1});
+    }
+
+    /** Whether a block stands only on a floor: plants, floor torches, carpets, snow and rails. */
+    private static boolean needsFloor(BlockState state) {
+        Block block = state.getBlock();
+        return block instanceof net.minecraft.world.level.block.BushBlock || block instanceof net.minecraft.world.level.block.CarpetBlock
+                || block instanceof net.minecraft.world.level.block.SnowLayerBlock || block instanceof net.minecraft.world.level.block.BaseRailBlock
+                || block instanceof net.minecraft.world.level.block.TorchBlock && !(block instanceof net.minecraft.world.level.block.WallTorchBlock)
+                || block instanceof net.minecraft.world.level.block.CactusBlock || block instanceof net.minecraft.world.level.block.SugarCaneBlock;
+    }
+
+    /** Puts a block at a small place, or takes it away (null), and tells the players near. */
+    private static void put(ServerLevel level, MicroGenerator generator, ServerPlayer by, int x, int y, int z, @Nullable BlockState state) {
+        long space = BlockPos.asLong(x >> SHIFT, y >> SHIFT, z >> SHIFT);
+        int local = Builds.local(x & MASK, y & MASK, z & MASK);
+        BlockState made = made(generator.terrain(), x, y, z);
+        BlockState change = state == null ? made.isAir() ? null : AIR : state == made ? null : state;
+        boolean done = generator.builds().set(space, local, change);
+        if (done) TinyWorld.changed(level, generator, space, local, true, by);
     }
 
     private static void sound(ServerLevel level, AABB at, net.minecraft.sounds.SoundEvent sound) {

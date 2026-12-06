@@ -14,6 +14,9 @@
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
 - The Dandelion Glider works where you stand: fall a few small blocks with it in hand and you glide.
+- Block updates in the small world: plants, floor torches, carpets and snow with nothing under them break (drops go
+  to you), and sand and gravel with nothing under them fall.
+- A small player's clouds no longer flicker: they are drawn with the sky, out of reach of the tiny near distance.
 - A small player who ends up where there is no small world (the Nether, say) grows back.
 - Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
   (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.

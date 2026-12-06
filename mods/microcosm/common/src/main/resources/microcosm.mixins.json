@@ -15,6 +15,7 @@
   "client": [
     "client.CameraMixin",
     "client.GameRendererMixin",
+    "client.LevelRendererMixin",
     "client.MinecraftMixin",
     "client.WorldCreationUiStateMixin"
   ],
