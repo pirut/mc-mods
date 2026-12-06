@@ -301,32 +301,6 @@ public final class ShotsMod {
      */
     private void teaser() throws Exception {
         BlockPos start = this.start;
-        server((level, p) -> {
-            var cow = net.minecraft.world.entity.EntityType.COW.create(level);
-            cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 1.5, 120, 0);
-            cow.setNoAi(true);
-            level.addFreshEntity(cow);
-            var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
-            villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() - 0.5, 90, 0);
-            villager.setNoAi(true);
-            level.addFreshEntity(villager);
-            var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
-            sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 2.0, 60, 0);
-            sheep.setNoAi(true);
-            level.addFreshEntity(sheep);
-            // Plain meadow between the player and the camera in front of them, so the shrink is seen across grass.
-            for (BlockPos at : BlockPos.betweenClosed(start.offset(-5, -1, -3), start.offset(-1, -1, 3))) {
-                level.setBlock(at, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(), 3);
-                level.setBlock(at.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
-                level.setBlock(at.above(2), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
-            }
-            p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0);
-            p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
-            p.getInventory().setItem(3, new ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL));
-            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-            level.setDayTime(1500);
-            level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
-        });
         camera(CameraType.FIRST_PERSON);
         Thread.sleep(4000);
         run(() -> {
@@ -334,14 +308,23 @@ public final class ShotsMod {
             noHud = true;
             film.stepClock();
         });
-        film.sleep(1000);
-
         // A. The close look: at full size, the eye closes in on one block's top until the trees on it are seen.
+        // A meadow of its own away from where the animals go, so nothing stands between the eye and the block.
+        server((level, p) -> {
+            for (BlockPos at : BlockPos.betweenClosed(start.offset(-15, -1, -4), start.offset(-6, -1, 4))) {
+                level.setBlock(at, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                level.setBlock(at.below(), net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState(), 3);
+                for (int up = 1; up <= 4; up++) level.setBlock(at.above(up), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            }
+            p.teleportTo(level, start.getX() - 13.5, start.getY(), start.getZ() + 0.5, -90, 30);
+            level.setDayTime(1500);
+            level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
+        });
+        film.sleep(4000);
         BlockPos[] target = new BlockPos[1];
         double[] most = {-1, 0, 0, 0};
-        for (int dx = -6; dx <= 6; dx++) for (int dz = -6; dz <= 6; dz++) {
-            if (Math.abs(dx) < 3 && Math.abs(dz) < 3) continue;
-            for (int dy = -3; dy <= 2; dy++) {
+        for (int dx = -11; dx <= -7; dx++) for (int dz = -2; dz <= 2; dz++) {
+            for (int dy = -1; dy <= -1; dy++) {
                 BlockPos at = start.offset(dx, dy, dz);
                 double[] trees = call(() -> io.github.pirut.microcosm.client.MiniWorlds.treesOn(at));
                 if (trees != null && trees[0] > most[0] && call(() -> mc().level.getBlockState(at.above(2)).isAir())) {
@@ -384,6 +367,38 @@ public final class ShotsMod {
             server((level, p) -> p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0));
             film.sleep(3000);
         }
+
+
+        server((level, p) -> {
+            var cow = net.minecraft.world.entity.EntityType.COW.create(level);
+            cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 1.5, 120, 0);
+            cow.setNoAi(true);
+            level.addFreshEntity(cow);
+            var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
+            villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() - 0.5, 90, 0);
+            villager.setNoAi(true);
+            level.addFreshEntity(villager);
+            var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
+            sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 2.0, 60, 0);
+            sheep.setNoAi(true);
+            level.addFreshEntity(sheep);
+            // Plain meadow between the player and the camera in front of them, so the shrink is seen across grass.
+            for (BlockPos at : BlockPos.betweenClosed(start.offset(-5, -1, -3), start.offset(-1, -1, 3))) {
+                level.setBlock(at, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState(), 3);
+                level.setBlock(at.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                level.setBlock(at.above(2), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            }
+            p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0);
+            p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
+            p.getInventory().setItem(3, new ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL));
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            level.setDayTime(1500);
+            level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
+        });
+        camera(CameraType.FIRST_PERSON);
+        film.sleep(4000);
+        run(() -> mc().getToasts().clear());
+        film.sleep(1000);
 
         // B. Shrink, seen from the front: the animals behind tower up as the player gets small.
         camera(CameraType.THIRD_PERSON_FRONT);
