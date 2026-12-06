@@ -14,5 +14,6 @@
   puts one against it. It is kept, saved, solid, and seen by everyone near.
 - Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
   (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.
+  Block spaces further off are cubes of coarser blocks (2, 4 and 8 small blocks to one), five blocks out.
 - Seen from full size: each block's small trees stand on it, tiny, and what small players built is a tiny model.
 - New worlds are Cubic while the mod is installed.

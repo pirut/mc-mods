@@ -39,11 +39,12 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
 /**
- * The small world close to a small player, as real cubes of real blocks: the blocks of each block space near them are
- * worked out in full, kept in 16-block cubes as a Cubic world keeps its own, and lit and meshed by the Chunks3 cube
- * mesher, then drawn 128 times smaller where they are. So close up the small world has the light, the shadows and
- * every dug and placed block of a true world of blocks; further off {@link MiniWorlds} draws its ground more coarsely
- * the further it is, and takes over again whenever the cubes of a space are not ready.
+ * The small world round a small player, as real cubes of real blocks: the blocks of each block space near them are
+ * worked out, kept in 16-block cubes as a Cubic world keeps its own, and lit and meshed by the Chunks3 cube mesher,
+ * then drawn 128 times smaller where they are. The nearest spaces have every small block, with the light, the shadows
+ * and every dug and placed block of a true world of blocks; spaces further off are cubes of coarser blocks, 2, 4 and 8
+ * small blocks to one, as a Cubic world's far ground is. {@link MiniWorlds} draws what is further off still, and
+ * takes over whenever the cubes of a space are not ready.
  *
  * <p>The blocks are worked out and meshed off the client thread. The client thread only plans, takes in what is
  * finished, and puts single changed blocks into the cubes it holds.
@@ -51,10 +52,17 @@ import org.joml.Matrix4f;
 public final class SmallCubes {
     private SmallCubes() {}
 
-    /** Cubes each way in one block space, and the blocks in a cube. */
-    private static final int N = MicroSpace.SCALE / 16, CUBES = N * N * N;
-    /** How many block spaces from the player's own, each way, are drawn as cubes. */
-    private static final int REACH = 1;
+    /** How many block spaces from the player's own are drawn as cubes: sideways, and up and down. */
+    private static final int REACH = 5, REACH_UP = 3;
+
+    /**
+     * How coarse the cubes of a space are, by how far it is from the player's: every small block of the nearest spaces,
+     * then one block of a cube for 2, 4 and 8 small blocks each way. The level of detail of the small world.
+     */
+    private static int step(int dx, int dy, int dz) {
+        int far = Math.max(Math.max(Math.abs(dx), Math.abs(dz)), Math.abs(dy) - 1);
+        return far <= 1 ? 1 : far == 2 ? 2 : far == 3 ? 4 : 8;
+    }
     /** Mesh jobs handed out in one tick, and meshes taken in in one frame. */
     private static final int JOBS_A_TICK = 48, UPLOADS_A_FRAME = 64;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
@@ -69,30 +77,43 @@ public final class SmallCubes {
     private static final class Volume {
         final long space;
         final int bx, by, bz, stamp;
-        @SuppressWarnings("unchecked")
-        final PalettedContainer<BlockState>[] cubes = new PalettedContainer[CUBES];
-        /** For each column of cubes, the height in small blocks of the highest block that stops sky light. */
-        final int[][] tops = new int[N * N][];
+        /** Small blocks to one block of these cubes each way; blocks each way in the space at that size; cubes each way. */
+        final int step, n, c;
+        final PalettedContainer<BlockState>[] cubes;
+        /** For each column of cubes, the height in this space's blocks of the highest block that stops sky light. */
+        final int[][] tops;
         @Nullable PalettedContainerRO<Holder<Biome>> biome;
         /** Each cube's meshes, by layer. */
-        final VertexBuffer[][] drawn = new VertexBuffer[CUBES][];
+        final VertexBuffer[][] drawn;
         /** Goes up each time a cube is sent to be meshed: an older mesh that comes back late is thrown away. */
-        final int[] version = new int[CUBES];
-        final boolean[] meshed = new boolean[CUBES], queued = new boolean[CUBES];
+        final int[] version;
+        final boolean[] meshed, queued;
         /** Cubes with something in them that have never been meshed: the space is shown once there are none. */
         int waiting;
         boolean closed;
 
-        Volume(long space, int stamp) {
+        @SuppressWarnings("unchecked")
+        Volume(long space, int stamp, int step) {
             this.space = space;
             this.stamp = stamp;
+            this.step = step;
+            n = MicroSpace.SCALE / step;
+            c = n / 16;
             bx = BlockPos.getX(space);
             by = BlockPos.getY(space);
             bz = BlockPos.getZ(space);
+            cubes = new PalettedContainer[c * c * c];
+            tops = new int[c * c][];
+            drawn = new VertexBuffer[c * c * c][];
+            version = new int[c * c * c];
+            meshed = new boolean[c * c * c];
+            queued = new boolean[c * c * c];
         }
 
+        int cube(int lx, int ly, int lz) { return ((ly >> 4) * c + (lz >> 4)) * c + (lx >> 4); }
+
         void set(int lx, int ly, int lz, BlockState state) {
-            int i = ((ly >> 4) * N + (lz >> 4)) * N + (lx >> 4);
+            int i = cube(lx, ly, lz);
             PalettedContainer<BlockState> cube = cubes[i];
             if (cube == null) {
                 if (state.isAir()) return;
@@ -102,22 +123,22 @@ public final class SmallCubes {
         }
 
         BlockState get(int lx, int ly, int lz) {
-            PalettedContainer<BlockState> cube = cubes[((ly >> 4) * N + (lz >> 4)) * N + (lx >> 4)];
+            PalettedContainer<BlockState> cube = cubes[cube(lx, ly, lz)];
             return cube == null ? AIR : cube.get(lx & 15, ly & 15, lz & 15);
         }
 
-        /** Works out again where sky light stops in one column of small blocks. */
+        /** Works out again where sky light stops in one column of blocks. */
         void top(int lx, int lz) {
-            int column = (lz >> 4) * N + (lx >> 4);
+            int column = (lz >> 4) * c + (lx >> 4);
             int[] heights = tops[column];
             if (heights == null) {
                 tops[column] = heights = new int[256];
                 Arrays.fill(heights, Integer.MIN_VALUE);
             }
             int top = Integer.MIN_VALUE;
-            for (int ly = MicroSpace.SCALE - 1; ly >= 0; ly--) {
+            for (int ly = n - 1; ly >= 0; ly--) {
                 if (stopsSky(get(lx, ly, lz))) {
-                    top = by * MicroSpace.SCALE + ly;
+                    top = by * n + ly;
                     break;
                 }
             }
@@ -126,7 +147,7 @@ public final class SmallCubes {
 
         void close() {
             closed = true;
-            for (int i = 0; i < CUBES; i++) drop(i);
+            for (int i = 0; i < drawn.length; i++) drop(i);
         }
 
         void drop(int cube) {
@@ -222,12 +243,13 @@ public final class SmallCubes {
         ClientLevel level = world;
         MicroTerrain made = terrain;
         // The player's own space first, then those round it.
-        for (int turn = 0; turn < 2; turn++) for (int dy = -REACH; dy <= REACH; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
-            if ((turn == 0) != (dx == 0 && dy == 0 && dz == 0)) continue;
+        for (int turn = 0; turn < 3; turn++) for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
+            int step = step(dx, dy, dz);
+            if (turn != (dx == 0 && dy == 0 && dz == 0 ? 0 : step == 1 ? 1 : 2)) continue;
             int bx = feet.getX() + dx, by = feet.getY() + dy, bz = feet.getZ() + dz;
             long space = BlockPos.asLong(bx, by, bz);
             if (SAMPLING.contains(space)) continue;
-            int stamp = stamp(level, bx, by, bz);
+            int stamp = stamp(level, bx, by, bz) * 16 + step;
             if (NOTHING.containsKey(space) && NOTHING.get(space) == stamp) continue;
             Volume have = COMING.get(space);
             if (have == null) have = SHOWN.get(space);
@@ -254,7 +276,7 @@ public final class SmallCubes {
             if (biome == null) biome = level.getBiome(new BlockPos(bx, by, bz));
             Holder<Biome> coloured = biome;
             POOL.execute(() -> {
-                Volume volume = new Volume(space, stamp);
+                Volume volume = new Volume(space, stamp, step);
                 try {
                     volume.biome = new PalettedContainer<>(biomes.asHolderIdMap(), coloured, PalettedContainer.Strategy.SECTION_BIOMES);
                     if (ground) sample(made, volume);
@@ -273,7 +295,7 @@ public final class SmallCubes {
             var each = held.long2ObjectEntrySet().iterator();
             while (each.hasNext()) {
                 Volume volume = each.next().getValue();
-                if (Math.abs(volume.bx - feet.getX()) <= REACH + 1 && Math.abs(volume.by - feet.getY()) <= REACH + 1 && Math.abs(volume.bz - feet.getZ()) <= REACH + 1) continue;
+                if (Math.abs(volume.bx - feet.getX()) <= REACH + 1 && Math.abs(volume.by - feet.getY()) <= REACH_UP + 1 && Math.abs(volume.bz - feet.getZ()) <= REACH + 1) continue;
                 volume.close();
                 each.remove();
             }
@@ -285,27 +307,38 @@ public final class SmallCubes {
         return below.kind() == Cells.Kind.SOLID && below.openTop() && below.profile() != null;
     }
 
-    /** Works out every small block of a space's ground, plants and trees. Off the client thread. */
+    /**
+     * Works out every block of a space's ground, plants and trees, at the space's own coarseness: a block of a coarse
+     * cube is the small block at its low corner, with the ground's own top block on top. Off the client thread.
+     */
     private static void sample(MicroTerrain made, Volume volume) {
-        int n = MicroSpace.SCALE, x0 = volume.bx * n, y0 = volume.by * n, z0 = volume.bz * n;
+        int scale = MicroSpace.SCALE, step = volume.step, n = volume.n, x0 = volume.bx * scale, y0 = volume.by * scale, z0 = volume.bz * scale;
         int[] sunk = new int[n * n];
+        Profile[] surfaces = new Profile[n * n];
         BlockState[] plants = new BlockState[n * n];
-        if (!made.surface(volume.bx, volume.by - 1, volume.bz, 1, (x, z, deep, surface, plant) -> {
-            sunk[z * n + x] = deep;
-            plants[z * n + x] = plant;
+        if (!made.surface(volume.bx, volume.by - 1, volume.bz, step, (x, z, deep, surface, plant) -> {
+            int i = z / step * n + x / step;
+            sunk[i] = deep;
+            surfaces[i] = surface;
+            plants[i] = plant;
         })) return;
         for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
-            int top = InPlace.RELIEF - 1 - sunk[z * n + x];
+            // The ground's top small block, and the block of this space's cubes it is in.
+            int high = InPlace.RELIEF - 1 - sunk[z * n + x], top = Math.floorDiv(high, step);
             for (int y = 0; y <= top; y++) {
-                BlockState state = InPlace.made(made, x0 + x, y0 + y, z0 + z);
+                BlockState state = step > 1 && y == top && surfaces[z * n + x] != null ? surfaces[z * n + x].top()
+                        : InPlace.made(made, x0 + x * step, y0 + Math.min(y * step, Math.max(high, 0)), z0 + z * step);
                 if (!state.isAir()) volume.set(x, y, z, state);
             }
             BlockState plant = plants[z * n + x];
-            if (plant != null && top >= -1 && top + 1 < n) volume.set(x, top + 1, z, plant);
+            if (step == 1 && plant != null && top >= -1 && top + 1 < n) volume.set(x, top + 1, z, plant);
         }
         made.trees(volume.bx, volume.by - 1, volume.bz, (x, up, z, state) -> {
             int y = up + InPlace.RELIEF;
-            if (x >= 0 && x < n && z >= 0 && z < n && y >= 0 && y < n) volume.set(x, y, z, state);
+            if (x < 0 || x >= scale || z < 0 || z >= scale || y < 0 || y >= scale) return;
+            // A coarse block is a trunk if any of it is, else whatever of the tree is in it.
+            if (step > 1 && !volume.get(x / step, y / step, z / step).isAir() && !state.is(net.minecraft.tags.BlockTags.LOGS)) return;
+            volume.set(x / step, y / step, z / step, state);
         });
     }
 
@@ -314,12 +347,15 @@ public final class SmallCubes {
         for (Volume next; (next = SAMPLED.poll()) != null; ) {
             Volume volume = next;
             if (!SAMPLING.remove(volume.space) || volume.closed) continue;
-            int n = MicroSpace.SCALE;
-            TinyBuilds.each(volume.space, (local, state) -> volume.set(local & 127, local >> 14 & 127, local >> 7 & 127, state));
+            int n = volume.n, step = volume.step;
+            // Coarse cubes show what was built, not what was dug: a dug small block is less than one of theirs.
+            TinyBuilds.each(volume.space, (local, state) -> {
+                if (step == 1 || !state.isAir()) volume.set((local & 127) / step, (local >> 14 & 127) / step, (local >> 7 & 127) / step, state);
+            });
             for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) volume.top(x, z);
             Volume before = COMING.put(volume.space, volume);
             if (before != null) before.close();
-            for (int cube = 0; cube < CUBES; cube++) {
+            for (int cube = 0; cube < volume.cubes.length; cube++) {
                 if (volume.cubes[cube] == null) continue;
                 volume.waiting++;
                 dirty(volume, cube);
@@ -357,6 +393,7 @@ public final class SmallCubes {
             int cube = (int) entry[1];
             if (volume == null || volume.closed) continue;
             volume.queued[cube] = false;
+            int N = volume.c;
             int cx = cube % N, cz = cube / N % N, cy = cube / (N * N);
             int gx = volume.bx * N + cx, gy = volume.by * N + cy, gz = volume.bz * N + cz;
             int version = ++volume.version[cube];
@@ -371,6 +408,8 @@ public final class SmallCubes {
                 int nx = gx + dx, ny = gy + dy, nz = gz + dz;
                 Volume near = dx == 0 && dy == 0 && dz == 0 ? volume : near(volume, Math.floorDiv(nx, N), Math.floorDiv(ny, N), Math.floorDiv(nz, N));
                 int i = (dy + 1) * 9 + (dz + 1) * 3 + (dx + 1);
+                // A space of another coarseness does not fit this one's cubes: it is taken for open air.
+                if (near != null && near.step != volume.step) near = null;
                 biomes[i] = near == null ? volume.biome : near.biome;
                 if (near == null) continue;
                 int lx = Math.floorMod(nx, N), ly = Math.floorMod(ny, N), lz = Math.floorMod(nz, N);
@@ -408,15 +447,18 @@ public final class SmallCubes {
      */
     static void changed(long space, int local) {
         if (!running || terrain == null) return;
-        int lx = local & 127, ly = local >> 14 & 127, lz = local >> 7 & 127;
+        int sx = local & 127, sy = local >> 14 & 127, sz = local >> 7 & 127;
         BlockState state = TinyBuilds.at(space, local);
-        int n = MicroSpace.SCALE;
-        if (state == null) state = InPlace.made(terrain, BlockPos.getX(space) * n + lx, BlockPos.getY(space) * n + ly, BlockPos.getZ(space) * n + lz);
+        int scale = MicroSpace.SCALE;
+        if (state == null) state = InPlace.made(terrain, BlockPos.getX(space) * scale + sx, BlockPos.getY(space) * scale + sy, BlockPos.getZ(space) * scale + sz);
         for (Long2ObjectOpenHashMap<Volume> held : List.of(SHOWN, COMING)) {
             Volume volume = held.get(space);
             if (volume == null || volume.closed) continue;
+            // Coarse cubes show what was built, not what was dug.
+            if (volume.step > 1 && state.isAir()) continue;
             try {
-                int cube = ((ly >> 4) * N + (lz >> 4)) * N + (lx >> 4);
+                int n = volume.n, N = volume.c, lx = sx / volume.step, ly = sy / volume.step, lz = sz / volume.step;
+                int cube = volume.cube(lx, ly, lz);
                 boolean fresh = volume.cubes[cube] == null;
                 volume.set(lx, ly, lz, state);
                 volume.top(lx, lz);
@@ -427,8 +469,8 @@ public final class SmallCubes {
                     int tx = lx + step[0], ty = ly + step[1], tz = lz + step[2];
                     if ((tx >> 4) == (lx >> 4) && (ty >> 4) == (ly >> 4) && (tz >> 4) == (lz >> 4)) continue;
                     Volume beside = near(volume, volume.bx + Math.floorDiv(tx, n), volume.by + Math.floorDiv(ty, n), volume.bz + Math.floorDiv(tz, n));
-                    if (beside == null) continue;
-                    int bx = Math.floorMod(tx, n) >> 4, bcy = Math.floorMod(ty, n) >> 4, bcz = Math.floorMod(tz, n) >> 4, other = (bcy * N + bcz) * N + bx;
+                    if (beside == null || beside.step != volume.step) continue;
+                    int other = beside.cube(Math.floorMod(tx, n), Math.floorMod(ty, n), Math.floorMod(tz, n));
                     if (beside.cubes[other] != null) dirty(beside, other);
                 }
             } catch (RuntimeException failure) {
@@ -481,14 +523,16 @@ public final class SmallCubes {
             upload();
             if (SHOWN.isEmpty()) return;
             List<RenderType> types = CubeMeshes.layers();
-            float size = 1.0F / MicroSpace.SCALE;
-            double cube = 16.0 / MicroSpace.SCALE;
+            float small = 1.0F / MicroSpace.SCALE;
             for (int layer = 0; layer < types.size(); layer++) {
                 RenderType type = types.get(layer);
                 boolean set = false;
                 ShaderInstance shader = null;
                 for (Volume volume : SHOWN.values()) {
-                    for (int i = 0; i < CUBES; i++) {
+                    int N = volume.c;
+                    float size = small * volume.step;
+                    double cube = 16.0 * volume.step / MicroSpace.SCALE;
+                    for (int i = 0; i < volume.drawn.length; i++) {
                         VertexBuffer[] layers = volume.drawn[i];
                         if (layers == null || layers[layer] == null) continue;
                         if (!set) {
