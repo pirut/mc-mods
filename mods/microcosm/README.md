@@ -15,8 +15,8 @@ but nobody has played it for long yet. Keep it out of worlds you care about.
 
 - Minecraft 1.21.1, NeoForge or Fabric (with Fabric API).
 - [Chunks3](../chunks3) 0.1.0-beta.10 or newer, and a **Cubic** world. With Microcosm installed, new worlds are
-  Cubic: the World Type button on the Create World screen is set to Cubic and the other types are gone. On a
-  dedicated server set `level-type=chunks3\:cubic` in `server.properties` before the world is made.
+  Cubic: the World Type button on the Create World screen is set to Cubic and the other types are gone. A
+  dedicated server makes its new world Cubic too, unless `server.properties` names another level type on purpose.
 - In a world that is not Cubic the mod stays quiet and the ray only tells you why it does nothing.
 
 ## Playing
@@ -70,4 +70,3 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
   (every small block on your own block and those next to it). Past that the mod draws it more coarsely itself.
 - Seen from full size, a small player is not marked, and their footsteps are not heard from below as a giant's.
 - You are not thrown out of a small world when its block is broken.
-- Dedicated servers do not force the Cubic world type by themselves yet.

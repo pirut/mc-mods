@@ -10,7 +10,8 @@
     "PlayerMixin",
     "RangedAttributeAccess",
     "ServerPlayerGameModeMixin",
-    "ServerLevelMixin"
+    "ServerLevelMixin",
+    "ServerPropertiesMixin"
   ],
   "client": [
     "client.CameraMixin",
