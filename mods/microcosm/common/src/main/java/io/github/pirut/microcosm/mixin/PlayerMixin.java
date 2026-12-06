@@ -14,4 +14,11 @@ abstract class PlayerMixin {
         float scale = ((Player) (Object) this).getScale();
         if (scale < 0.999F) info.setReturnValue(info.getReturnValueF() * scale);
     }
+
+    /** And walks as one: a player's pace is asked of the player, not of living things in general. */
+    @Inject(method = "getSpeed", at = @At("RETURN"), cancellable = true)
+    private void microcosm$smallPace(CallbackInfoReturnable<Float> info) {
+        float scale = ((Player) (Object) this).getScale();
+        if (scale < 0.999F) info.setReturnValue(info.getReturnValueF() * scale);
+    }
 }
