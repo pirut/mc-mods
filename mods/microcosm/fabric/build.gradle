@@ -1,0 +1,17 @@
+plugins {
+    id 'mcmods.fabric'
+}
+
+evaluationDependsOn(':chunks3:fabric')
+
+loom {
+    mixin {
+        useLegacyMixinAp = true
+        defaultRefmapName = 'microcosm.refmap.json'
+    }
+}
+
+dependencies {
+    implementation project(path: ':chunks3:fabric', configuration: 'namedElements')
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+}

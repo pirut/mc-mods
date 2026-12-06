@@ -65,6 +65,7 @@ The rest of the API:
 | `Cubic.register(key, generators)` | Makes a dimension cubic. The first one registered is the "home" that vanilla's Nether and End portals lead back to (a Cubic world's overworld when none is) |
 | `Cubic.CUBIC_TYPE`, `Cubic.adopt(...)` | Any dimension of type `chunks3:cubic` that no mod registered is cubic, made by `gen.OverworldGenerator`, for as long as its world is played. A registered dimension is never adopted or dropped, and keeps its options |
 | `CubicDimension.cloudHeight(...)` | Where shader packs' clouds float in that dimension |
+| `Cubic.worldTypeZone(minX, generators)` | Gives a Cubic world's overworld a zone of a mod's own terrain: everything at block X `minX` (a multiple of 4,096) and beyond is made by the mod's generator, which is handed the main one (`gen.ZonedGenerator`) |
 | `Cubic.addTransit(test)` | Entities passing far above the terrain (a glider on a jet stream, a fast boat) get no generated cubes loaded around them; above `Cubic.CLEAR_SKY` they still get what players built |
 | `Cubic.onArrival(listener)` | Told when a player sent with `CubicEvents.arriveWhenReady` has landed |
 | `CubicLevel.of(level)` | The level's `CubeWorld` (null for vanilla levels): read and write blocks and light; on the server a `ServerCubeWorld`, with `loadAround` to make the cubes about a spot now |

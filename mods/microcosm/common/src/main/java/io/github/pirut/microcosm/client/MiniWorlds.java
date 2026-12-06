@@ -1,0 +1,440 @@
+package io.github.pirut.microcosm.client;
+
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexBuffer;
+import com.mojang.blaze3d.vertex.VertexFormat;
+import io.github.pirut.microcosm.Builds;
+import io.github.pirut.microcosm.MicroSpace;
+import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.gen.Cells;
+import io.github.pirut.microcosm.gen.MicroTerrain;
+import io.github.pirut.microcosm.gen.Profile;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import javax.annotation.Nullable;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.ShaderInstance;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4f;
+
+/**
+ * The small worlds, seen in the normal world: on every block near a full-size player stand the trees of its small
+ * world, 128 times smaller, right where they are for someone down there. So the small world is there to be seen
+ * before the Shrink Ray is used, grows round the player as they shrink, and is what they arrive in.
+ *
+ * <p>The client makes them itself, with the same terrain code the server makes the small world with, from the
+ * blocks it has loaded and the terrain's seed. Each block's trees are one mesh, made once and kept.
+ */
+public final class MiniWorlds {
+    private MiniWorlds() {}
+
+    /** How far from the player, in blocks, tiny worlds are shown: sideways, and up and down. */
+    private static final int REACH = 5, REACH_UP = 3;
+    /** Blocks whose tiny world is made in one tick. */
+    private static final int A_TICK = 1;
+    private static final Direction[] SIDES = Direction.values();
+
+    /** One block's tiny world: its mesh (none where nothing stands) and what it was made from. */
+    private record Mini(@Nullable VertexBuffer mesh, @Nullable VertexBuffer ground, int step, int stamp) {
+        void close() {
+            if (mesh != null) mesh.close();
+            if (ground != null) ground.close();
+        }
+    }
+
+    /** How far from the player, in blocks, a tiny world's ground is made as well as its trees: what a shrinking player sees close to. */
+    private static final int NEAR = 2;
+    /** How deep the small world's ground lies in the block under the player's feet; -1 where there is none. */
+    private static int sunkUnderfoot = -1;
+    /** The height of the top of the block under the player's feet. */
+    private static double topUnderfoot;
+    /** How coarse the ground of blocks further off is made: one square for this many small blocks each way. */
+    private static final int COARSE = 8;
+
+    /**
+     * How far the small worlds have come up out of their blocks, in blocks. Their ground lies sunk in the block's top,
+     * out of sight at full size; as the player shrinks it rises, until at the hand-off the lowest of it is level with
+     * the block's top and all of it is to be seen, as it is from inside.
+     */
+    static float rise() { return weight() * Profile.DEEPEST / MicroSpace.SCALE; }
+
+    /** 0 at full size, 1 at the size of the hand-off. */
+    private static float weight() {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.player == null) return 0;
+        // All the way up a little before the smallest size, so that the ground is where it stays when the shrinking ends.
+        return (float) Math.clamp(Math.log(1 / Math.max(mc.player.getScale(), 1.0e-3)) / Math.log(100), 0, 1);
+    }
+
+    /** How far the eye is carried up by the ground rising under the player's feet, in blocks. */
+    public static double cameraLift() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!known || broken || sunkUnderfoot < 0 || mc.player == null) return 0;
+        // Up to where the ground under the feet has risen, until the player is stood on it for good.
+        double ground = topUnderfoot + Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
+        return Math.clamp(ground - mc.player.getY(), 0, (double) Profile.DEEPEST / MicroSpace.SCALE);
+    }
+
+    private static final Long2ObjectOpenHashMap<Mini> MINIS = new Long2ObjectOpenHashMap<>();
+    private static boolean known, broken;
+    private static long seed;
+    private static ClientLevel world;
+    private static Cells cells;
+    private static MicroTerrain terrain;
+
+    static {
+        io.github.pirut.microcosm.InPlace.clientTerrain = level -> known && !broken && level == world ? terrain : null;
+    }
+
+    /** The terrain's seed from the server. Client thread. */
+    public static void handle(long terrainSeed) {
+        seed = terrainSeed;
+        known = true;
+        clear();
+        world = null;
+    }
+
+    private static void clear() {
+        for (Mini mini : MINIS.values()) mini.close();
+        MINIS.clear();
+    }
+
+    static void tick() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!known || broken) return;
+        ClientLevel level = mc.level;
+        if (level == null || mc.player == null) {
+            if (!MINIS.isEmpty()) clear();
+            if (level == null) known = false;
+            return;
+        }
+        if (level != world) {
+            clear();
+            world = level;
+            tintsFor = null;
+            tints = null;
+            cells = new Cells((x, y, z) -> level.getBlockState(new BlockPos(x, y, z)));
+            terrain = new MicroTerrain(cells, seed);
+        }
+        BlockPos feet = mc.player.blockPosition();
+        try {
+            // The ground of the block the player stands on, under the very spot.
+            BlockPos on = BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.25, mc.player.getZ());
+            topUnderfoot = on.getY() + 1;
+            int mx = (int) Math.floor(MicroSpace.toMicroX(mc.player.getX())), mz = (int) Math.floor(MicroSpace.toMicroZ(mc.player.getZ()));
+            int top = MicroSpace.microY(on.getY()) + MicroSpace.SCALE - 1, ground = terrain.groundY(mx, mz, top + 2);
+            sunkUnderfoot = ground == Integer.MIN_VALUE || ground > top ? -1 : Math.min(top - ground, Profile.DEEPEST);
+        } catch (RuntimeException failure) {
+            sunkUnderfoot = -1;
+        }
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // The ground is only for a player on the way down or up: it is a great deal to make, and unseen at full size.
+        boolean small = weight() > 0;
+        try {
+            for (int made = 0; made < (small ? 3 : A_TICK); made++) {
+                long best = 0;
+                int bestFar = Integer.MAX_VALUE, bestStamp = 0;
+                for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
+                    pos.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
+                    BlockState state = level.getBlockState(pos);
+                    if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
+                    int stamp = stamp(level, pos, state);
+                    Mini mini = MINIS.get(pos.asLong());
+                    int step = small ? step(dx, dy, dz) : 0;
+                    // Finer ground than is called for is kept: it is made already.
+                    if (mini != null && mini.stamp == stamp && (step == 0 || mini.step != 0 && mini.step <= step)) continue;
+                    int far = dx * dx + dy * dy + dz * dz;
+                    if (far < bestFar) {
+                        bestFar = far;
+                        best = pos.asLong();
+                        bestStamp = stamp;
+                    }
+                }
+                if (bestFar == Integer.MAX_VALUE) break;
+                Mini old = MINIS.remove(best);
+                if (old != null) old.close();
+                // Whatever was worked out about this block before may be of an older block.
+                cells.changed(BlockPos.getX(best), BlockPos.getY(best), BlockPos.getZ(best));
+                BlockPos block = BlockPos.of(best);
+                int step = small ? step(block.getX() - feet.getX(), block.getY() - feet.getY(), block.getZ() - feet.getZ()) : 0;
+                MINIS.put(best, new Mini(make(level, block), step == 0 ? null : ground(level, block, step), step, bestStamp));
+            }
+            if (mc.player.tickCount % 40 == 0) {
+                var each = MINIS.long2ObjectEntrySet().iterator();
+                while (each.hasNext()) {
+                    var entry = each.next();
+                    long at = entry.getLongKey();
+                    if (Math.abs(BlockPos.getX(at) - feet.getX()) <= REACH + 3 && Math.abs(BlockPos.getZ(at) - feet.getZ()) <= REACH + 3
+                            && Math.abs(BlockPos.getY(at) - feet.getY()) <= REACH_UP + 3) continue;
+                    entry.getValue().close();
+                    each.remove();
+                }
+            }
+        } catch (RuntimeException failure) {
+            broken = true;
+            clear();
+            Microcosm.LOGGER.warn("The tiny worlds cannot be shown here; leaving them out", failure);
+        }
+    }
+
+    /** What a block's tiny world depends on: the block, what is on it, and the light it stands in. */
+    private static int stamp(ClientLevel level, BlockPos.MutableBlockPos pos, BlockState state) {
+        int stamp = Block.getId(state) * 31;
+        pos.move(0, 1, 0);
+        stamp = (stamp + Block.getId(level.getBlockState(pos))) * 31 + LevelRenderer.getLightColor(level, pos);
+        // And on what was dug out of it, which is kept with the space over the block.
+        stamp = stamp * 31 + TinyBuilds.version(pos.asLong());
+        pos.move(0, -1, 0);
+        return stamp;
+    }
+
+    /** Trees reach down into the block with the ground they stand on, so heights are kept from 64 under its top. */
+    /** How coarse the ground of a block is made, by how far it is from the player's: every small block of the nearest, fewer further off. */
+    private static int step(int dx, int dy, int dz) {
+        int far = Math.max(Math.max(Math.abs(dx), Math.abs(dz)), Math.abs(dy) - 1);
+        return far == 0 ? 1 : far == 1 ? 2 : far == 2 ? 4 : COARSE;
+    }
+
+    private static int key(int x, int y, int z) { return x | z << 7 | (y + 64) << 14; }
+
+    private static @Nullable VertexBuffer make(ClientLevel level, BlockPos block) {
+        Int2ObjectOpenHashMap<BlockState> blocks = new Int2ObjectOpenHashMap<>();
+        terrain.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, state) -> blocks.put(key(x, up, z), state));
+        // Less whatever of them was broken, or built over.
+        int relief = Profile.DEEPEST;
+        blocks.int2ObjectEntrySet().removeIf(entry -> {
+            int at = entry.getIntKey(), up = (at >> 14) - 64 + relief;
+            return up >= 0 && TinyBuilds.at(BlockPos.asLong(block.getX(), block.getY() + 1 + (up >> 7), block.getZ()), Builds.local(at & 127, up & 127, at >> 7 & 127)) != null;
+        });
+        if (blocks.isEmpty()) return null;
+        Minecraft mc = Minecraft.getInstance();
+        int light = LevelRenderer.getLightColor(level, block.above());
+        RandomSource random = RandomSource.create(42);
+        PoseStack pose = new PoseStack();
+        try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 18)) {
+            BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            for (Int2ObjectMap.Entry<BlockState> entry : blocks.int2ObjectEntrySet()) {
+                BlockState state = entry.getValue();
+                if (state.getRenderShape() != RenderShape.MODEL) continue;
+                int at = entry.getIntKey(), x = at & 127, z = at >> 7 & 127, y = (at >> 14) - 64;
+                BakedModel model = mc.getBlockRenderer().getBlockModel(state);
+                pose.pushPose();
+                pose.translate(x, y, z);
+                for (Direction side : SIDES) {
+                    int bx = x + side.getStepX(), by = y + side.getStepY(), bz = z + side.getStepZ();
+                    // A face against another block of the tree is never seen.
+                    if (bx >= 0 && bx < 128 && bz >= 0 && bz < 128 && blocks.containsKey(key(bx, by, bz))) continue;
+                    random.setSeed(42);
+                    for (BakedQuad quad : model.getQuads(state, side, random)) quad(level, block, state, quad, pose, builder, light);
+                }
+                random.setSeed(42);
+                for (BakedQuad quad : model.getQuads(state, null, random)) quad(level, block, state, quad, pose, builder, light);
+                pose.popPose();
+            }
+            return upload(builder);
+        }
+    }
+
+    private static @Nullable VertexBuffer upload(BufferBuilder builder) {
+        MeshData mesh = builder.build();
+        if (mesh == null) return null;
+        VertexBuffer buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        buffer.bind();
+        buffer.upload(mesh);
+        VertexBuffer.unbind();
+        return buffer;
+    }
+
+    private static final int[][] BESIDE = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
+    private static final Direction[] BESIDE_FACE = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
+
+    /** The ground of one block's tiny world: the top of every column, the steps between them, and the small plants on them. */
+    private static @Nullable VertexBuffer ground(ClientLevel level, BlockPos block, int step) {
+        int n = MicroSpace.SCALE;
+        int[] sunk = new int[n * n];
+        Profile[] surfaces = new Profile[n * n];
+        BlockState[] plants = new BlockState[n * n];
+        if (!terrain.surface(block.getX(), block.getY(), block.getZ(), step, (x, z, deep, surface, plant) -> {
+            sunk[z * n + x] = deep;
+            surfaces[z * n + x] = surface;
+            plants[z * n + x] = plant;
+        })) return null;
+        // What was dug out of the ground: a column is as much lower as was dug from its top down.
+        boolean[] dug = new boolean[n * n];
+        boolean anyDug = false;
+        long over = block.above().asLong();
+        if (TinyBuilds.any(over)) {
+            for (int z = 0; z < n; z += step) for (int x = 0; x < n; x += step) {
+                int i = z * n + x, deep = sunk[i];
+                while (deep < Profile.DEEPEST) {
+                    BlockState there = TinyBuilds.at(over, Builds.local(x, Profile.DEEPEST - 1 - deep, z));
+                    if (there == null || !there.isAir()) break;
+                    deep++;
+                }
+                if (deep == sunk[i]) continue;
+                sunk[i] = deep;
+                dug[i] = true;
+                plants[i] = null;
+                anyDug = true;
+            }
+        }
+        Minecraft mc = Minecraft.getInstance();
+        int light = LevelRenderer.getLightColor(level, block.above());
+        RandomSource random = RandomSource.create(42);
+        PoseStack pose = new PoseStack();
+        try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 21)) {
+            BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            for (int z = 0; z < n; z += step) for (int x = 0; x < n; x += step) {
+                int i = z * n + x, deep = sunk[i];
+                // Dug right down to the block: its own top is the floor there.
+                if (deep >= Profile.DEEPEST) continue;
+                Profile surface = surfaces[i];
+                BlockState top = dug[i] ? surface.filler() : surface.top();
+                BakedModel model = mc.getBlockRenderer().getBlockModel(top);
+                pose.pushPose();
+                pose.translate(x, -deep - 1, z);
+                // Coarse ground: one column stands for a square of them.
+                pose.scale(step, 1, step);
+                random.setSeed(42);
+                for (BakedQuad quad : model.getQuads(top, Direction.UP, random)) quad(level, block, top, quad, pose, builder, light);
+                // The steps down to lower columns beside this one: the top block's side, then the filler under it.
+                for (int side = 0; side < 4; side++) {
+                    int bx = x + BESIDE[side][0] * step, bz = z + BESIDE[side][1] * step;
+                    if (bx < 0 || bx >= n || bz < 0 || bz >= n) continue;
+                    int drop = Math.min(sunk[bz * n + bx] - deep, step == 1 && !anyDug ? 6 : Profile.DEEPEST);
+                    for (int down = 0; down < drop; down++) {
+                        BlockState state = down == 0 ? top : surface.filler();
+                        BakedModel stepModel = down == 0 ? model : mc.getBlockRenderer().getBlockModel(state);
+                        pose.pushPose();
+                        pose.translate(0, -down, 0);
+                        random.setSeed(42);
+                        for (BakedQuad quad : stepModel.getQuads(state, BESIDE_FACE[side], random)) quad(level, block, state, quad, pose, builder, light);
+                        pose.popPose();
+                    }
+                }
+                BlockState plant = plants[i];
+                if (step == 1 && plant != null && plant.getRenderShape() == RenderShape.MODEL) {
+                    BakedModel plantModel = mc.getBlockRenderer().getBlockModel(plant);
+                    pose.translate(0, 1, 0);
+                    random.setSeed(42);
+                    for (BakedQuad quad : plantModel.getQuads(plant, null, random)) quad(level, block, plant, quad, pose, builder, light);
+                }
+                pose.popPose();
+            }
+            return upload(builder);
+        }
+    }
+
+    private static void quad(ClientLevel level, BlockPos block, BlockState state, BakedQuad quad, PoseStack pose, BufferBuilder builder, int light) {
+        float shade = level.getShade(quad.getDirection(), quad.isShade()), red = shade, green = shade, blue = shade;
+        if (quad.isTinted()) {
+            // Leaves take the colour of the place the block is in.
+            int tint = Minecraft.getInstance().getBlockColors().getColor(state, tints(level, block), block, quad.getTintIndex());
+            if (tint != -1) {
+                red *= (tint >> 16 & 255) / 255.0F;
+                green *= (tint >> 8 & 255) / 255.0F;
+                blue *= (tint & 255) / 255.0F;
+            }
+        }
+        builder.putBulkData(pose.last(), quad, red, green, blue, 1.0F, light, OverlayTexture.NO_OVERLAY);
+    }
+
+    private static BlockPos tintsFor;
+    private static net.minecraft.world.level.BlockAndTintGetter tints;
+
+    /** The level, but coloured as the small world on this block is: its grass and leaves are its own biome's. */
+    private static net.minecraft.world.level.BlockAndTintGetter tints(ClientLevel level, BlockPos block) {
+        if (block.equals(tintsFor) && tints != null) return tints;
+        Profile profile = cells.at(block.getX(), block.getY(), block.getZ()).profile();
+        net.minecraft.world.level.biome.Biome biome = profile == null ? null
+                : level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME).get(profile.biome());
+        tintsFor = block.immutable();
+        tints = biome == null ? level : new net.minecraft.world.level.BlockAndTintGetter() {
+            @Override public float getShade(Direction direction, boolean shade) { return level.getShade(direction, shade); }
+            @Override public net.minecraft.world.level.lighting.LevelLightEngine getLightEngine() { return level.getLightEngine(); }
+            @Override public int getBlockTint(BlockPos pos, net.minecraft.world.level.ColorResolver resolver) { return resolver.getColor(biome, pos.getX(), pos.getZ()); }
+            @Override public net.minecraft.world.level.block.entity.BlockEntity getBlockEntity(BlockPos pos) { return null; }
+            @Override public BlockState getBlockState(BlockPos pos) { return level.getBlockState(pos); }
+            @Override public net.minecraft.world.level.material.FluidState getFluidState(BlockPos pos) { return level.getFluidState(pos); }
+            @Override public int getHeight() { return level.getHeight(); }
+            @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
+        };
+        return tints;
+    }
+
+    /** Draws the tiny worlds round the camera. {@code pose} is already turned to the camera's view where the game has not done so. */
+    static void render(PoseStack pose, Vec3 eye) {
+        if (MINIS.isEmpty() || broken) return;
+        RenderType type = RenderType.cutoutMipped();
+        type.setupRenderState();
+        try {
+            ShaderInstance shader = RenderSystem.getShader();
+            if (shader == null) return;
+            float size = 1.0F / MicroSpace.SCALE, rise = rise();
+            for (var entry : MINIS.long2ObjectEntrySet()) {
+                Mini mini = entry.getValue();
+                // The ground is inside its block until it has begun to rise.
+                VertexBuffer ground = rise > 0 ? mini.ground : null;
+                if (mini.mesh == null && ground == null) continue;
+                long at = entry.getLongKey();
+                // Close to a small player the space over the block is drawn as true cubes of blocks instead.
+                if (SmallCubes.covers(BlockPos.asLong(BlockPos.getX(at), BlockPos.getY(at) + 1, BlockPos.getZ(at)))) continue;
+                pose.pushPose();
+                pose.translate(BlockPos.getX(at) - eye.x, BlockPos.getY(at) + 1 + rise - eye.y, BlockPos.getZ(at) - eye.z);
+                pose.scale(size, size, size);
+                Matrix4f view = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(pose.last().pose());
+                pose.popPose();
+                if (mini.mesh != null) {
+                    mini.mesh.bind();
+                    mini.mesh.drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);
+                }
+                if (ground != null) {
+                    ground.bind();
+                    ground.drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);
+                }
+            }
+            VertexBuffer.unbind();
+        } catch (RuntimeException failure) {
+            broken = true;
+            Microcosm.LOGGER.warn("The tiny worlds cannot be drawn here; leaving them out", failure);
+        } finally {
+            type.clearRenderState();
+        }
+    }
+
+    /** Whether the small world under a small player's feet is ready to be seen: so the way up is not shown without it. */
+    public static boolean settled() {
+        Minecraft mc = Minecraft.getInstance();
+        if (!known || broken || mc.player == null || mc.level == null || mc.level != world) return !known || broken;
+        BlockPos on = BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.01, mc.player.getZ());
+        if (mc.level.getBlockState(on).isAir() || !MicroSpace.covers(on.getX(), on.getY(), on.getZ())) return true;
+        Mini mini = MINIS.get(on.asLong());
+        return mini != null && mini.step == 1;
+    }
+
+    /** How many blocks have a tiny world with something standing in it, for tests. */
+    public static int count() {
+        int count = 0;
+        for (Mini mini : MINIS.values()) if (mini.mesh != null) count++;
+        return count;
+    }
+}

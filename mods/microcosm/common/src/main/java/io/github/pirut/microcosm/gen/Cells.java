@@ -1,0 +1,285 @@
+package io.github.pirut.microcosm.gen;
+
+import io.github.pirut.microcosm.MicroSpace;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.level.EmptyBlockGetter;
+import net.minecraft.world.level.block.BaseTorchBlock;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+/**
+ * What each block of the normal world is to the micro-world: a {@link Cell} saying how its 128-block region is filled.
+ * Worked out once from the {@link Source} and kept. Any thread.
+ */
+public final class Cells {
+    /** How a normal block's region is filled. */
+    /** Whether a block that players walk through is a plant: seen from the small world as itself, 128 times the size. */
+    public static boolean plant(BlockState state) {
+        return state.getBlock() instanceof net.minecraft.world.level.block.BushBlock || state.getBlock() instanceof net.minecraft.world.level.block.SugarCaneBlock;
+    }
+
+    public enum Kind {
+        /** Nothing, except what stands on open ground under or beside it. */
+        AIR,
+        /** Water or lava, to the brim or a little under it at a surface. */
+        FLUID,
+        /** A whole cube of rock; with a {@link Profile} and open air above, shaped ground on its top. */
+        SOLID,
+        /** The block's own shape (a slab, stairs, a fence, a torch), scaled up. */
+        SHAPED,
+        /** A plant players walk through: no block of the small world, but drawn there as it is, giant. {@code bulk} is the plant itself. */
+        PLANT
+    }
+
+    /**
+     * @param bulk what a solid or shaped region is made of, or the fluid of a fluid one
+     * @param profile the world that grows on a solid block, or null
+     * @param openTop a solid block with a profile and open air above: its top is shaped ground
+     * @param covered a solid block with another solid block on top: it has no top layer
+     * @param hollow a solid block that is only a shell (leaves), so a crown is not a solid mass of leaf blocks
+     * @param sparse a block scattered through the bulk (an ore), or null
+     * @param surface a fluid with no fluid above it
+     * @param boxes a shaped block's boxes, six numbers each from 0 to 128: min X, Y, Z then max X, Y, Z
+     * @param waterlogged a shaped block standing in water
+     * @param glowTop a shaped block whose top glows (a torch)
+     */
+    public record Cell(Kind kind, BlockState bulk, @Nullable Profile profile, boolean openTop, boolean covered, boolean hollow,
+                       @Nullable BlockState sparse, boolean surface, int[] boxes, boolean waterlogged, boolean glowTop) {
+        /** Whether a place inside the region (0 to 127 each way) is inside the block's shape. */
+        public boolean inside(int x, int y, int z) {
+            for (int i = 0; i < boxes.length; i += 6) {
+                if (x >= boxes[i] && x < boxes[i + 3] && y >= boxes[i + 1] && y < boxes[i + 4] && z >= boxes[i + 2] && z < boxes[i + 5]) return true;
+            }
+            return false;
+        }
+
+        /** The top of the shape, 0 to 128. */
+        public int shapeTop() {
+            int top = 0;
+            for (int i = 0; i < boxes.length; i += 6) top = Math.max(top, boxes[i + 4]);
+            return top;
+        }
+    }
+
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    private static final int[] NO_BOXES = {};
+    static final Cell EMPTY = new Cell(Kind.AIR, AIR, null, false, false, false, null, false, NO_BOXES, false, false);
+    /** One ore block to this many blocks of rock in an ore's region. */
+    static final int SPARSE_ONE_IN = 4096;
+    private static final int KEPT = 1 << 19, MEMO = 64;
+
+    private final Normal source;
+    private final ConcurrentHashMap<Long, Cell> cells = new ConcurrentHashMap<>();
+    /** Goes up whenever a block of the normal world changes, so each thread drops what it remembered. */
+    private volatile int epoch;
+
+    /** The cells a thread asked for last, so the hot loops don't go through the shared map. */
+    private static final class Memo {
+        final long[] keys = new long[MEMO];
+        final Cell[] cells = new Cell[MEMO];
+        int epoch = -1;
+    }
+    private final ThreadLocal<Memo> memo = ThreadLocal.withInitial(Memo::new);
+
+    /** The normal world as cells are read from it: the generator's own view on a server, the loaded world on a client. */
+    public interface Normal {
+        BlockState block(int x, int y, int z);
+
+        /** A block of this column changed: forget what was worked out about it. */
+        default void changed(int x, int z) {}
+    }
+
+    public Cells(Normal source) { this.source = source; }
+
+    public int epoch() { return epoch; }
+
+    private static long key(int x, int y, int z) {
+        return ((long) (x + (1 << 20)) << 30) | ((long) (z + (1 << 20)) << 9) | (y - MicroSpace.NORMAL_MIN_Y);
+    }
+
+    /** What a normal block is to the micro-world; nothing outside the part of the world that has one. */
+    public Cell at(int x, int y, int z) {
+        if (!MicroSpace.covers(x, y, z)) return EMPTY;
+        long key = key(x, y, z);
+        Memo mine = memo.get();
+        if (mine.epoch != epoch) {
+            java.util.Arrays.fill(mine.cells, null);
+            mine.epoch = epoch;
+        }
+        int slot = (int) ((key * 0x9E3779B97F4A7C15L) >>> 58);
+        Cell cell = mine.cells[slot];
+        if (cell != null && mine.keys[slot] == key) return cell;
+        cell = cells.get(key);
+        if (cell == null) {
+            cell = classify(source.block(x, y, z), source.block(x, y + 1, z));
+            if (cells.size() >= KEPT) cells.clear();
+            cells.put(key, cell);
+        }
+        mine.keys[slot] = key;
+        mine.cells[slot] = cell;
+        return cell;
+    }
+
+    /** A block of the normal world changed: it, the block under it (whose top it opens or closes) and the one above. */
+    public void changed(int x, int y, int z) {
+        for (int dy = -1; dy <= 1; dy++) if (MicroSpace.covers(x, y + dy, z)) cells.remove(key(x, y + dy, z));
+        source.changed(x, z);
+        epoch++;
+    }
+
+    static Cell classify(BlockState state, BlockState above) {
+        try {
+            return classifyUnsafe(state, above);
+        } catch (RuntimeException failure) {
+            // A block that cannot say its shape without a world around it: leave its region empty.
+            return EMPTY;
+        }
+    }
+
+    private static boolean open(BlockState above) {
+        return above.isAir() || above.getFluidState().isEmpty() && above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+    }
+
+    /** A whole cube, or as good as one: soul sand, mud and farmland stop a little short of the top. */
+    static boolean wholeCube(VoxelShape shape) {
+        if (Block.isShapeFullBlock(shape)) return true;
+        if (shape.isEmpty() || shape.toAabbs().size() != 1) return false;
+        return shape.min(Direction.Axis.X) <= 0.001 && shape.max(Direction.Axis.X) >= 0.999 && shape.min(Direction.Axis.Z) <= 0.001
+                && shape.max(Direction.Axis.Z) >= 0.999 && shape.min(Direction.Axis.Y) <= 0.001 && shape.max(Direction.Axis.Y) >= 0.85;
+    }
+
+    private static Cell classifyUnsafe(BlockState state, BlockState above) {
+        if (state.isAir()) return EMPTY;
+        boolean wet = !state.getFluidState().isEmpty();
+        if (state.getBlock() instanceof LiquidBlock) return fluid(state, above);
+        VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        if (shape.isEmpty()) {
+            if (state.getBlock() instanceof BaseTorchBlock) {
+                int[] boxes = boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+                return new Cell(Kind.SHAPED, Blocks.STRIPPED_OAK_WOOD.defaultBlockState(), null, false, false, false, null, false, boxes, false, true);
+            }
+            // Plants and other things you walk through: water plants leave their water, the rest leave nothing.
+            if (wet) return fluid(state, above);
+            return plant(state) ? new Cell(Kind.PLANT, state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
+        }
+        if (wholeCube(shape)) {
+            Profile profile = Profile.of(state);
+            boolean hollow = state.getBlock() instanceof LeavesBlock;
+            BlockState bulk = hollow ? leaves(state) : profile != null ? profile.core() : Bulk.of(state);
+            BlockState sparse = profile == null && !hollow ? Bulk.sparse(state) : null;
+            // A block with no world of its own still gets gentle ground, made of whatever its region is made of.
+            if (profile == null && !hollow && sparse == null) profile = Profile.plain(bulk);
+            boolean aboveOpen = open(above);
+            boolean covered = !aboveOpen && above.getFluidState().isEmpty() && wholeCube(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+            return new Cell(Kind.SOLID, bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);
+        }
+        BlockState bulk = state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
+        return new Cell(Kind.SHAPED, bulk, null, false, false, false, null, false, boxes(shape), wet && state.getFluidState().is(Fluids.WATER), false);
+    }
+
+    private static Cell fluid(BlockState state, BlockState above) {
+        boolean lava = state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA);
+        BlockState bulk = (lava ? Blocks.LAVA : Blocks.WATER).defaultBlockState();
+        return new Cell(Kind.FLUID, bulk, null, false, false, false, null, above.getFluidState().isEmpty(), NO_BOXES, false, false);
+    }
+
+    private static BlockState leaves(BlockState state) {
+        BlockState kept = state.setValue(LeavesBlock.PERSISTENT, true);
+        return kept.hasProperty(BlockStateProperties.WATERLOGGED) ? kept.setValue(BlockStateProperties.WATERLOGGED, false) : kept;
+    }
+
+    private static int[] boxes(VoxelShape shape) {
+        List<AABB> list = shape.toAabbs();
+        int[] boxes = new int[list.size() * 6];
+        int i = 0;
+        for (AABB box : list) {
+            boxes[i++] = scaled(box.minX); boxes[i++] = scaled(box.minY); boxes[i++] = scaled(box.minZ);
+            boxes[i++] = scaled(box.maxX); boxes[i++] = scaled(box.maxY); boxes[i++] = scaled(box.maxZ);
+        }
+        return boxes;
+    }
+
+    /** A fraction of a block as micro blocks, kept inside the block (a fence's collision box stands taller than it). */
+    private static int scaled(double fraction) { return (int) Math.round(Math.clamp(fraction, 0.0, 1.0) * MicroSpace.SCALE); }
+
+    /** What giant cubes and shapes are made of: the block itself where that is harmless, a plain stand-in where it is not. */
+    static final class Bulk {
+        private static final BlockState FALLBACK = Blocks.SMOOTH_STONE.defaultBlockState();
+        /** Blocks never used as bulk: a region is two million blocks, so valuables and machines become look-alikes. */
+        private static final Map<String, Block> STAND_INS = Map.ofEntries(
+                Map.entry("diamond_block", Blocks.LIGHT_BLUE_CONCRETE), Map.entry("emerald_block", Blocks.LIME_CONCRETE),
+                Map.entry("gold_block", Blocks.YELLOW_CONCRETE), Map.entry("iron_block", Blocks.LIGHT_GRAY_CONCRETE),
+                Map.entry("netherite_block", Blocks.BLACK_CONCRETE), Map.entry("lapis_block", Blocks.BLUE_CONCRETE),
+                Map.entry("redstone_block", Blocks.RED_CONCRETE), Map.entry("coal_block", Blocks.BLACK_CONCRETE),
+                Map.entry("copper_block", Blocks.ORANGE_TERRACOTTA), Map.entry("raw_iron_block", Blocks.TERRACOTTA),
+                Map.entry("raw_gold_block", Blocks.YELLOW_TERRACOTTA), Map.entry("raw_copper_block", Blocks.ORANGE_TERRACOTTA),
+                Map.entry("amethyst_block", Blocks.PURPLE_CONCRETE), Map.entry("budding_amethyst", Blocks.PURPLE_CONCRETE),
+                Map.entry("ancient_debris", Blocks.BROWN_TERRACOTTA), Map.entry("tnt", Blocks.RED_CONCRETE),
+                Map.entry("farmland", Blocks.DIRT), Map.entry("dirt_path", Blocks.DIRT), Map.entry("snow", Blocks.SNOW_BLOCK),
+                Map.entry("chest", Blocks.OAK_PLANKS), Map.entry("trapped_chest", Blocks.OAK_PLANKS), Map.entry("barrel", Blocks.SPRUCE_PLANKS),
+                Map.entry("cactus", Blocks.GREEN_CONCRETE), Map.entry("bamboo", Blocks.LIME_TERRACOTTA),
+                Map.entry("furnace", Blocks.COBBLESTONE), Map.entry("blast_furnace", Blocks.COBBLESTONE), Map.entry("smoker", Blocks.COBBLESTONE),
+                Map.entry("dispenser", Blocks.COBBLESTONE), Map.entry("dropper", Blocks.COBBLESTONE), Map.entry("spawner", Blocks.COBBLED_DEEPSLATE));
+        private static final String[] SUFFIXES = {"_slab", "_stairs", "_wall", "_fence_gate", "_fence", "_door", "_trapdoor",
+                "_pressure_plate", "_button", "_carpet", "_pane", "_bars"};
+        private static final String[] ENDINGS = {"", "s", "_planks", "_block", "_wool"};
+
+        private static String path(BlockState state) { return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath(); }
+
+        private static boolean plain(BlockState state) {
+            return !state.hasBlockEntity() && wholeCube(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
+                    && !(state.getBlock() instanceof LeavesBlock);
+        }
+
+        /** What a whole-cube block's region is made of. */
+        static BlockState of(BlockState state) {
+            String path = path(state);
+            if (path.endsWith("_ore")) return oreRock(path);
+            Block standIn = STAND_INS.get(path);
+            if (standIn != null) return standIn.defaultBlockState();
+            if (path.contains("copper") && !path.endsWith("_ore")) return Blocks.ORANGE_TERRACOTTA.defaultBlockState();
+            return plain(state) ? state : substitute(state);
+        }
+
+        /** The ore scattered through an ore block's region, or null for any other block. */
+        static @Nullable BlockState sparse(BlockState state) { return path(state).endsWith("_ore") ? state : null; }
+
+        private static BlockState oreRock(String path) {
+            return (path.startsWith("deepslate_") ? Blocks.DEEPSLATE : path.startsWith("nether_") ? Blocks.NETHERRACK : Blocks.STONE).defaultBlockState();
+        }
+
+        /** A whole-cube block to build a shaped block (a slab, stairs, a chest) from: the block it is cut from, where there is one. */
+        static BlockState substitute(BlockState state) {
+            String path = path(state);
+            Block standIn = STAND_INS.get(path);
+            if (standIn != null && plain(standIn.defaultBlockState())) return standIn.defaultBlockState();
+            for (String suffix : SUFFIXES) {
+                if (!path.endsWith(suffix)) continue;
+                String base = path.substring(0, path.length() - suffix.length());
+                for (String ending : ENDINGS) {
+                    ResourceLocation id = ResourceLocation.fromNamespaceAndPath(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace(), base + ending);
+                    if (!BuiltInRegistries.BLOCK.containsKey(id)) continue;
+                    BlockState found = BuiltInRegistries.BLOCK.get(id).defaultBlockState();
+                    if (!plain(found)) continue;
+                    Block again = STAND_INS.get(base + ending);
+                    return again != null ? again.defaultBlockState() : found;
+                }
+            }
+            return FALLBACK;
+        }
+    }
+}

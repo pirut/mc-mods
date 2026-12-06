@@ -1,0 +1,27 @@
+# Changelog
+
+## 0.1.0-alpha.1
+
+- First version: the Shrink Ray shrinks you to 1/128 of your size right where you stand, and grows you back on the
+  same spot. You never leave: no loading screen, no other dimension, no other place.
+- Every block's top is a small world, 128 small blocks to a block, there in the normal world itself. About thirty
+  kinds of block are each their own biome (meadow, taiga, mushroom fields, glacier, canyons, crimson and warped
+  forests, a soul sand valley, End highlands and more) with their own trees and plants.
+- While you shrink, the small ground, flowers and trees rise out of the blocks round you, and you end up standing on
+  them. The mobs, plants, dropped items and blocks of the normal world are simply still there, now huge.
+- Small players walk, jump, fall, step and reach in proportion, and full-size mobs do not shove them.
+- Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
+  block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
+  the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
+- The Dandelion Glider works where you stand: fall a few small blocks with it in hand and you glide.
+- Block updates in the small world: plants, floor torches, carpets and snow with nothing under them break (drops go
+  to you), and sand and gravel with nothing under them fall.
+- A small player's clouds no longer flicker: they are drawn with the sky, out of reach of the tiny near distance.
+- A dedicated server makes its new world Cubic by itself (a `level-type` left at the default is taken as Cubic).
+- A small player's third-person camera stops at small-world blocks instead of sinking into the ground.
+- A small player who ends up where there is no small world (the Nether, say) grows back.
+- Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
+  (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.
+  Block spaces further off are cubes of coarser blocks (2, 4 and 8 small blocks to one), five blocks out.
+- Seen from full size: each block's small trees stand on it, tiny, and what small players built is a tiny model.
+- New worlds are Cubic while the mod is installed.
