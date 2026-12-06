@@ -6,7 +6,6 @@ import net.minecraft.client.Camera;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.FogRenderer;
-import net.minecraft.client.renderer.GameRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
@@ -49,7 +48,6 @@ abstract class LevelRendererMixin {
         Matrix4f usual = new Matrix4f(projectionMatrix).m22((far + NEAR) / (NEAR - far)).m32(2.0F * far * NEAR / (NEAR - far));
         Vec3 at = camera.getPosition();
         FogRenderer.setupFog(camera, FogRenderer.FogMode.FOG_TERRAIN, Math.max(mc.gameRenderer.getRenderDistance(), 32.0F), isFoggy, partialTick);
-        RenderSystem.setShader(GameRenderer::getPositionTexColorNormalShader);
         microcosm$drawing = true;
         try {
             renderClouds(new PoseStack(), frustumMatrix, usual, partialTick, at.x, at.y, at.z);

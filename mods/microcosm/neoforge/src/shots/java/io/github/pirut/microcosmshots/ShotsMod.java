@@ -251,6 +251,126 @@ public final class ShotsMod {
         return all.toString();
     }
 
+    /**
+     * The shots of a teaser for a phone screen: no HUD, a tall window, a smooth clock. Each shot is its own clip, cut
+     * and set to music afterwards.
+     */
+    private void teaser() throws Exception {
+        BlockPos start = this.start;
+        server((level, p) -> {
+            var cow = net.minecraft.world.entity.EntityType.COW.create(level);
+            cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 1.5, 120, 0);
+            cow.setNoAi(true);
+            level.addFreshEntity(cow);
+            var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
+            villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() - 0.5, 90, 0);
+            villager.setNoAi(true);
+            level.addFreshEntity(villager);
+            var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
+            sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 2.0, 60, 0);
+            sheep.setNoAi(true);
+            level.addFreshEntity(sheep);
+            p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 90, 0);
+            p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64));
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            level.setDayTime(1500);
+            level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
+        });
+        camera(CameraType.FIRST_PERSON);
+        Thread.sleep(4000);
+        run(() -> {
+            mc().getToasts().clear();
+            mc().options.hideGui = true;
+            film.stepClock();
+        });
+        film.sleep(1000);
+
+        // A. Full size: the blocks, each with its small world on top.
+        run(() -> mc().options.fov().set(30));
+        film.start("a-blocks", t -> lookNow((float) (-160 + 60 * ease(t / 5)), (float) (66 - 20 * ease(t / 5))));
+        film.sleep(5000);
+        film.stop();
+        run(() -> mc().options.fov().set(70));
+
+        // B. Shrink, seen from the front: the animals behind tower up as the player gets small.
+        camera(CameraType.THIRD_PERSON_FRONT);
+        film.start("b-shrink", t -> lookNow((float) (90 - 15 * Math.sin(t * 0.35)), (float) (8 - 4 * ease(t / 9))));
+        film.sleep(1200);
+        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        waitFor("small", 600_000, () -> scale() <= 0.0079);
+        film.sleep(1500);
+        film.stop();
+        LOG.info("[shots] teaser: small {} cubes {}", where(), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+
+        // C. From the ground: the animals as giants.
+        camera(CameraType.FIRST_PERSON);
+        film.start("c-giants", t -> lookNow((float) (-140 + 70 * ease(t / 6)), (float) (-28 + 8 * Math.sin(t * 0.6))));
+        film.sleep(6000);
+        film.stop();
+
+        // D. Run off across the small world, from behind.
+        camera(CameraType.THIRD_PERSON_BACK);
+        film.start("d-run", t -> lookNow((float) (-45 + 10 * Math.sin(t * 0.5)), 12));
+        run(() -> {
+            mc().options.keyUp.setDown(true);
+            mc().options.keySprint.setDown(true);
+            mc().options.keyJump.setDown(true);
+        });
+        film.sleep(5000);
+        run(() -> {
+            mc().options.keyUp.setDown(false);
+            mc().options.keySprint.setDown(false);
+            mc().options.keyJump.setDown(false);
+        });
+        film.sleep(700);
+        film.stop();
+
+        // E. Dig into the ground and build: the grass on a dug block goes with it.
+        camera(CameraType.FIRST_PERSON);
+        film.start("e-build", t -> lookNow((float) (-45 + 12 * Math.sin(t * 0.9)), (float) (40 + 6 * Math.sin(t * 0.7))));
+        film.sleep(500);
+        io.github.pirut.microcosm.client.TinyReach.held = true;
+        film.sleep(5000);
+        io.github.pirut.microcosm.client.TinyReach.held = false;
+        server((level, p) -> p.getInventory().selected = 2);
+        run(() -> mc().player.getInventory().selected = 2);
+        for (int i = 0; i < 8; i++) {
+            call(() -> io.github.pirut.microcosm.client.TinyReach.use());
+            film.sleep(300);
+        }
+        film.sleep(1000);
+        film.stop();
+        LOG.info("[shots] teaser: carrying after digging and building: {}", call(() -> carrying()));
+
+        // F. Glide down off a block's height on the Dandelion Glider, from behind.
+        server((level, p) -> {
+            p.getInventory().selected = 1;
+            p.teleportTo(level, p.getX(), p.getY() + 0.9, p.getZ(), -45, 10);
+        });
+        run(() -> mc().player.getInventory().selected = 1);
+        camera(CameraType.THIRD_PERSON_BACK);
+        film.start("f-glide", t -> lookNow((float) (-45 + 35 * Math.sin(t * 0.45)), 14));
+        for (int i = 0; i < 16; i++) {
+            film.sleep(500);
+            if (i > 3 && call(() -> mc().player.onGround())) break;
+        }
+        film.sleep(600);
+        film.stop();
+        LOG.info("[shots] teaser: glided to {}", where());
+
+        // G. Grow back, from the front.
+        server((level, p) -> p.getInventory().selected = 0);
+        run(() -> mc().player.getInventory().selected = 0);
+        camera(CameraType.THIRD_PERSON_FRONT);
+        film.start("g-grow", t -> lookNow((float) (135 + 10 * Math.sin(t * 0.4)), 6));
+        film.sleep(800);
+        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        waitFor("full size", 600_000, () -> scale() >= 0.999);
+        film.sleep(2000);
+        film.stop();
+        LOG.info("[shots] teaser done {}", where());
+    }
+
     private void film() throws Exception {
         BlockPos start = this.start;
         long patient = 1_200_000;
@@ -528,7 +648,8 @@ public final class ShotsMod {
             mc().getToasts().clear();
         });
         if (film != null) {
-            film();
+            if ("teaser".equals(System.getenv("MICROCOSM_FILM"))) teaser();
+            else film();
             return;
         }
         stage("before", () -> {

@@ -22,7 +22,7 @@ import org.lwjgl.system.MemoryUtil;
  * the software renderer draws. The server keeps the same clock, so a second of film is a second of play.
  */
 final class Film {
-    static final int FPS = 30;
+    static final int FPS = "teaser".equals(System.getenv("MICROCOSM_FILM")) ? 60 : 30;
     private final Path out;
     private volatile boolean virtual;
     private long base;
@@ -88,7 +88,7 @@ final class Film {
         if (c.proc == null) {
             ProcessBuilder pb = new ProcessBuilder("ffmpeg", "-loglevel", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb0",
                     "-video_size", w + "x" + h, "-framerate", String.valueOf(FPS), "-i", "pipe:0", "-vf", "vflip", "-c:v", "libx264",
-                    "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", out.resolve(c.name + ".mp4").toString());
+                    "-preset", "medium", "-crf", FPS == 60 ? "16" : "20", "-pix_fmt", "yuv420p", out.resolve(c.name + ".mp4").toString());
             pb.redirectErrorStream(true);
             pb.redirectOutput(out.resolve("ffmpeg-" + c.name + ".log").toFile());
             c.proc = pb.start();
