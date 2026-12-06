@@ -61,6 +61,10 @@ public final class ShotsMod {
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
         // The teaser has no HUD but keeps the hand, which the game's own hide-the-HUD key would hide too.
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class, e -> { if (noHud) e.setCanceled(true); });
+        // In a window this narrow the hand would sit off the right edge: it is brought in where it can be seen.
+        NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderHandEvent.class, e -> {
+            if (noHud && e.getHand() == InteractionHand.MAIN_HAND) e.getPoseStack().translate(-0.34, 0.06, 0);
+        });
         String filming = System.getenv("MICROCOSM_FILM");
         if (filming != null && !filming.isEmpty()) film = new Film(out);
     }
@@ -173,6 +177,33 @@ public final class ShotsMod {
             }
         }
         return false;
+    }
+
+    /** The way, of eight, in which the small ground ahead of a small player stays level longest: a yaw. */
+    private static float openWay() {
+        var p = mc().player;
+        var terrain = io.github.pirut.microcosm.InPlace.terrain(p.level());
+        int scale = io.github.pirut.microcosm.MicroSpace.SCALE;
+        int fx = (int) Math.floor(p.getX() * scale), fy = (int) Math.floor(p.getY() * scale + 0.01), fz = (int) Math.floor(p.getZ() * scale);
+        float best = -45;
+        int bestRun = -1;
+        for (int i = 0; i < 8; i++) {
+            float yaw = -180 + 45 * i;
+            double dx = -Math.sin(Math.toRadians(yaw)), dz = Math.cos(Math.toRadians(yaw));
+            int run = 0;
+            for (int d = 1; d <= 8; d++) {
+                int x = fx + (int) Math.round(dx * d), z = fz + (int) Math.round(dz * d);
+                boolean floor = io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, fy - 1, z);
+                boolean clear = !io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, fy, z) && !io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, fy + 1, z);
+                if (!floor || !clear) break;
+                run++;
+            }
+            if (run > bestRun) {
+                bestRun = run;
+                best = yaw;
+            }
+        }
+        return best;
     }
 
     private static double scale() {
@@ -333,10 +364,15 @@ public final class ShotsMod {
         camera(CameraType.FIRST_PERSON);
         server((level, p) -> p.getInventory().selected = 3);
         run(() -> mc().player.getInventory().selected = 3);
-        film.start("e-build", t -> lookNow((float) (-45 + 12 * Math.sin(t * 0.9)), (float) (40 + 6 * Math.sin(t * 0.7))));
+        // Faces the way the small ground runs on level, so the digging is not done against a step of the ground.
+        float facing = call(() -> openWay());
+        LOG.info("[shots] teaser: digging facing {}", facing);
+        film.start("e-build", t -> lookNow((float) (facing + 12 * Math.sin(t * 0.9)), (float) (40 + 6 * Math.sin(t * 0.7))));
         film.sleep(500);
         io.github.pirut.microcosm.client.TinyReach.held = true;
-        film.sleep(5000);
+        film.sleep(2500);
+        LOG.info("[shots] teaser: particles while digging {}", call(() -> mc().particleEngine.countParticles()));
+        film.sleep(2500);
         io.github.pirut.microcosm.client.TinyReach.held = false;
         server((level, p) -> p.getInventory().selected = 2);
         run(() -> mc().player.getInventory().selected = 2);

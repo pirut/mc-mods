@@ -32,7 +32,7 @@ public final class SmallBits {
             this.gravity *= (float) SIZE;
             this.hasPhysics = false;
             this.setSize((float) (0.2 * SIZE), (float) (0.2 * SIZE));
-            this.scale((float) SIZE);
+            this.scale((float) (2 * SIZE));
         }
 
         @Override

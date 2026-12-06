@@ -31,7 +31,9 @@ public final class Shrinking {
     private static final int LENGTH = 160;
     /** A tag on players in the middle of a change, so one cut short (a log-out, a crash) is put right when they are back. */
     private static final String TAG = "microcosm.trip";
-    private static final ResourceLocation HOLD = Microcosm.id("trip_hold"), SOFT_FALL = Microcosm.id("micro_fall"), SIZE = Microcosm.id("small");
+    /** The modifier that holds a player still while they change size. */
+    public static final ResourceLocation HOLD = Microcosm.id("trip_hold");
+    private static final ResourceLocation SOFT_FALL = Microcosm.id("micro_fall"), SIZE = Microcosm.id("small");
 
     private static final class Trip {
         final boolean shrinking;

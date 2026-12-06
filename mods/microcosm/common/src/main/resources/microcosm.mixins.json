@@ -15,6 +15,7 @@
     "ServerPropertiesMixin"
   ],
   "client": [
+    "client.AbstractClientPlayerMixin",
     "client.CameraMixin",
     "client.GameRendererMixin",
     "client.LevelRendererMixin",
