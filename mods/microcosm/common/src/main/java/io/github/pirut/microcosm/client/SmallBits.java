@@ -38,8 +38,8 @@ public final class SmallBits {
         /**
          * Never left out by the view's bounds: those are worked out with the usual near distance, nearer than which
          * lies everything a small player looks at close up, these bits included.
+         * (NeoForge's particle hook; Fabric's game does not cull particles at all.)
          */
-        @Override
         public boolean shouldCull() { return false; }
 
         @Override
