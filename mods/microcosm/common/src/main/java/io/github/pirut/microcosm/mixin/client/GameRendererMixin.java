@@ -10,6 +10,12 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Constant;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.math.Axis;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.player.Player;
 
 /** A small eye sees what is close to it: the nearest thing the game draws is as much nearer as the eye is smaller. */
 @Mixin(GameRenderer.class)
@@ -37,5 +43,33 @@ public abstract class GameRendererMixin {
         if (eyeSize() > 0.999F) return projection;
         float far = getDepthFar();
         return new Matrix4f(projection).m22((far + NEAR) / (NEAR - far)).m32(2.0F * far * NEAR / (NEAR - far));
+    }
+
+    /** Set while the hand is drawn: it is in a space of its own, where the bob is not made smaller. */
+    @org.spongepowered.asm.mixin.Unique private static boolean microcosm$hand;
+
+    @Inject(method = "renderItemInHand", at = @At("HEAD"))
+    private void microcosm$handStart(CallbackInfo info) { microcosm$hand = true; }
+
+    @Inject(method = "renderItemInHand", at = @At("RETURN"))
+    private void microcosm$handEnd(CallbackInfo info) { microcosm$hand = false; }
+
+    /**
+     * The bob of a walking player's view, for a small player: the game's own, with its sway counted in the player's own
+     * size, so it bobs as a full-size player's does, and its sideways and up-and-down shift made as small as they are.
+     */
+    @Inject(method = "bobView", at = @At("HEAD"), cancellable = true)
+    private void microcosm$smallBob(PoseStack pose, float partialTick, CallbackInfo info) {
+        if (!(Minecraft.getInstance().getCameraEntity() instanceof Player player)) return;
+        float scale = player.getScale();
+        if (scale >= 0.999F) return;
+        info.cancel();
+        float step = player.walkDist - player.walkDistO;
+        float walked = -(player.walkDist + step * partialTick);
+        float bob = Math.min(0.1F, Mth.lerp(partialTick, player.oBob, player.bob) / Math.max(scale, 1.0E-3F));
+        float shift = microcosm$hand ? 1.0F : scale;
+        pose.translate(Mth.sin(walked * (float) Math.PI) * bob * 0.5F * shift, -Math.abs(Mth.cos(walked * (float) Math.PI) * bob) * shift, 0.0F);
+        pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(walked * (float) Math.PI) * bob * 3.0F));
+        pose.mulPose(Axis.XP.rotationDegrees(Math.abs(Mth.cos(walked * (float) Math.PI - 0.2F) * bob) * 5.0F));
     }
 }

@@ -149,7 +149,7 @@ public final class TinyReach {
         float pace = mc.player.isCreative() ? 1 : state.getDestroyProgress(mc.player, mc.level, mc.player.blockPosition());
         if (progress == 0 || mc.player.tickCount % 4 == 0) {
             SoundType sound = state.getSoundType();
-            mc.getSoundManager().play(new SimpleSoundInstance(sound.getHitSound(), SoundSource.BLOCKS, (sound.getVolume() + 1) / 16, sound.getPitch() * 0.75F,
+            mc.getSoundManager().play(new SimpleSoundInstance(sound.getHitSound(), SoundSource.BLOCKS, (sound.getVolume() + 1) / 8, sound.getPitch() * 0.5F,
                     SoundInstance.createUnseededRandom(), mc.player.blockPosition()));
         }
         progress += pace;
@@ -157,6 +157,7 @@ public final class TinyReach {
         if (progress < 1) SmallBits.hit(state, tx, ty, tz);
         if (progress >= 1) {
             SmallBits.broke(state, tx, ty, tz);
+            sound(state.getSoundType().getBreakSound(), state.getSoundType(), tx, ty, tz);
             boolean bare = InPlace.made(terrain, tx, ty, tz).isAir();
             TinyBuilds.predict(mc.level, space(tx, ty, tz), local(tx, ty, tz), bare ? null : Blocks.AIR.defaultBlockState());
             sender.accept(new TinyEditPayload(tx, ty, tz, false));
@@ -181,9 +182,17 @@ public final class TinyReach {
         if (state.getRenderShape() != RenderShape.MODEL) return true;
         TinyBuilds.predict(mc.level, space(px, py, pz), local(px, py, pz), state);
         sender.accept(new TinyEditPayload(px, py, pz, true));
+        sound(state.getSoundType().getPlaceSound(), state.getSoundType(), px, py, pz);
         mc.player.swing(InteractionHand.MAIN_HAND);
         has = false;
         return true;
+    }
+
+    /** The game's own sound of a block broken or put down, played at once, as the game plays it for its own blocks. */
+    private static void sound(net.minecraft.sounds.SoundEvent event, SoundType type, int x, int y, int z) {
+        double size = 1.0 / MicroSpace.SCALE;
+        Minecraft.getInstance().getSoundManager().play(new SimpleSoundInstance(event, SoundSource.BLOCKS, (type.getVolume() + 1.0F) / 2.0F,
+                type.getPitch() * 0.8F, SoundInstance.createUnseededRandom(), (x + 0.5) * size, (y + 0.5) * size, (z + 0.5) * size));
     }
 
     private static long space(int x, int y, int z) { return BlockPos.asLong(x >> 7, y >> 7, z >> 7); }

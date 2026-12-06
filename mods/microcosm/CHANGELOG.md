@@ -20,6 +20,8 @@
 - A small player's third-person camera stops at small-world blocks instead of sinking into the ground.
 - Running while small no longer throws giant sprint dust (bits of the full-size block underfoot, each many small
   blocks wide) across the screen.
+- A small player's footsteps and view bob go by their own small steps, as a full-size player's do (they were
+  silent and still). Digging and building make the game's own hit, break and place sounds at once.
 - The size change is eased between server ticks on screen, so shrinking and growing are one smooth motion.
 - Shrinking, you ride up on the small ground as it rises out of the block, instead of it closing over you.
 - A small player's legs swing at the pace of their own small steps (they slid along with legs nearly still).

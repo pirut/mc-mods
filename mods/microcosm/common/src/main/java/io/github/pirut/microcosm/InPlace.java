@@ -137,7 +137,7 @@ public final class InPlace {
                 if (state.getRenderShape() == RenderShape.MODEL && !(state.blocksMotion() && cube.intersects(player.getBoundingBox()))) {
                     done = generator.builds().set(space, local, state);
                     if (done) {
-                        sound(level, cube, state.getSoundType().getPlaceSound());
+                        sound(level, player, cube, state.getSoundType(), state.getSoundType().getPlaceSound());
                         // The block is used up, as any block put down is.
                         if (!player.isCreative()) player.getMainHandItem().shrink(1);
                     }
@@ -158,8 +158,8 @@ public final class InPlace {
             }
             if (done) {
                 BROKE.put(player.getUUID(), time);
-                sound(level, new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) ix / scale, (double) iy / scale, (double) iz / scale),
-                        now.getSoundType().getBreakSound());
+                sound(level, player, new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) ix / scale, (double) iy / scale, (double) iz / scale),
+                        now.getSoundType(), now.getSoundType().getBreakSound());
                 if (!free) {
                     // What the block drops goes straight to the one who broke it: an item on the ground is a boulder here.
                     ItemStack tool = player.getMainHandItem();
@@ -242,8 +242,9 @@ public final class InPlace {
         if (done) TinyWorld.changed(level, generator, space, local, true, by);
     }
 
-    private static void sound(ServerLevel level, AABB at, net.minecraft.sounds.SoundEvent sound) {
-        level.playSound(null, at.minX, at.minY, at.minZ, sound, net.minecraft.sounds.SoundSource.BLOCKS, 0.25F, 1.5F);
+    /** The game's own sound for a block broken or put down, for everyone near but the one who did it: their game plays it at once. */
+    private static void sound(ServerLevel level, ServerPlayer by, AABB at, net.minecraft.world.level.block.SoundType type, net.minecraft.sounds.SoundEvent sound) {
+        level.playSound(by, at.minX, at.minY, at.minZ, sound, net.minecraft.sounds.SoundSource.BLOCKS, (type.getVolume() + 1.0F) / 2.0F, type.getPitch() * 0.8F);
     }
 
     /** What an entity moving through a box can run into, with the small world's blocks added for one small enough. */
