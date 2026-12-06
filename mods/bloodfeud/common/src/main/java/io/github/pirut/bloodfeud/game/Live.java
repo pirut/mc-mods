@@ -167,6 +167,8 @@ public final class Live {
     final Works works = new Works(this);
     /** Workers at the worksites, and the pens' animals (WORKSITES.md, W3). */
     final Workers workers = new Workers(this);
+    /** Caravans on the road (TRADE.md). */
+    final Caravans caravans = new Caravans(this);
     /** Mobs breaking in to their player ({@code sieges=true}). */
     final Sieges sieges = new Sieges();
     private boolean siegesWereOn;
@@ -320,6 +322,7 @@ public final class Live {
             instance.miners.clearAll(instance.server);
             instance.works.clearAll(instance.server);
             instance.workers.clearAll(instance.server);
+            instance.caravans.clearAll(instance.server);
             instance.campBuilder.clearAll(instance.server);
         }
         Earth.stopped();
@@ -459,6 +462,7 @@ public final class Live {
     /** An entity is being added to a level. Returns false if it is a stale copy of a Brute or grunt to drop. */
     public boolean onEntityLoad(Entity e) {
         Set<String> tags = e.getTags();
+        if (tags.contains(Caravans.TAG) && !tags.contains(TAG_GRUNT) && !caravans.tracked(e.getUUID())) return false; // a mule left from before a stop
         if (tags.contains(TAG_BRUTE)) return bruteOfEntity.containsKey(e.getUUID());
         if (tags.contains(TAG_GRUNT)) {
             if (!grunts.containsKey(e.getUUID())) return false; // its outing is over (or it was before a restart)
@@ -483,6 +487,7 @@ public final class Live {
         miners.died(mob); // drops what it carried
         works.died(mob);
         workers.died(mob, source); // a worker drops its load; a pen's animal is a head of its herd lost
+        caravans.died(mob, source); // an escort or a mule: robbed, or the caravan broken
         UUID owner = grunts.remove(mob.getUUID());
         gruntLevel.remove(mob.getUUID());
         outings.leave(mob.getUUID());
@@ -687,6 +692,7 @@ public final class Live {
         works.tick(server, gt);
         if (gt % 2 == 0) works.crewTick(server, gt);
         workers.tick(server, gt);
+        caravans.tick(server, gt);
         long t4 = System.nanoTime();
         worksNanos = t4 - t3;
         t3 = t4;
@@ -1602,6 +1608,7 @@ public final class Live {
         if (pack != null && wearsGear(mob)) {
             mob.setItemSlot(EquipmentSlot.HEAD, cap(pack.color));
             mob.setDropChance(EquipmentSlot.HEAD, 0);
+            kit(mob, pack);
         }
         grunts.put(mob.getUUID(), owner);
         gruntLevel.put(mob.getUUID(), level.dimension());
@@ -1731,9 +1738,11 @@ public final class Live {
         else head = new ItemStack(b.level >= 8 ? Items.IRON_HELMET : Items.CHAINMAIL_HELMET);
         mob.setItemSlot(EquipmentSlot.HEAD, head);
         mob.setDropChance(EquipmentSlot.HEAD, 0);
-        if (b.level >= 6) mob.setItemSlot(EquipmentSlot.CHEST, new ItemStack(b.level >= 16 ? Items.DIAMOND_CHESTPLATE : Items.IRON_CHESTPLATE));
-        else if (b.level >= 3 && pack != null) mob.setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, pack.color));
-        if (b.level >= 12) {
+        // a pack with a forge arms its Brutes a tier better (CRAFTS.md)
+        int gearLevel = b.level + (pack != null && Feud.hall(pack, io.github.pirut.bloodfeud.feud.Worksite.Kind.FORGE) ? 4 : 0);
+        if (gearLevel >= 6) mob.setItemSlot(EquipmentSlot.CHEST, new ItemStack(gearLevel >= 16 ? Items.DIAMOND_CHESTPLATE : Items.IRON_CHESTPLATE));
+        else if (gearLevel >= 3 && pack != null) mob.setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, pack.color));
+        if (gearLevel >= 12) {
             mob.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
             mob.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
         }
@@ -1745,7 +1754,7 @@ public final class Live {
         if (fresh || mob.getMainHandItem().isEmpty()) {
             ItemStack hand = mob.getMainHandItem();
             boolean ranged = hand.is(Items.BOW) || hand.is(Items.CROSSBOW) || hand.is(Items.TRIDENT);
-            if (!ranged) hand = new ItemStack(weapon(b.level));
+            if (!ranged) hand = new ItemStack(weapon(gearLevel));
             else hand = hand.copy();
             hand.set(DataComponents.CUSTOM_NAME, Langs.shared(server).portuguese()
                     ? Component.translatable(hand.getDescriptionId()).append(" de " + b.name).withStyle(ChatFormatting.GOLD)
@@ -1855,6 +1864,30 @@ public final class Live {
         if (level >= 12) return Items.DIAMOND_SWORD;
         if (level >= 6) return Items.IRON_AXE;
         return Items.IRON_SWORD;
+    }
+
+    /**
+     * A grunt comes out in its pack's kit (CRAFTS.md), by the share of its grunts the halls have kitted: armour from the
+     * tannery (dyed leather in the pack's colour), plate from the forge (chainmail and iron), forged weapons. Kit is not
+     * loot: it drops nothing.
+     */
+    static void kit(Mob mob, Pack pack) {
+        if (pack.grunts <= 0) return;
+        java.util.Random r = new java.util.Random(mob.getUUID().getLeastSignificantBits());
+        double armoured = Math.min(1, pack.armoured / (double) pack.grunts), plated = Math.min(1, pack.plated / (double) pack.grunts);
+        double armed = Math.min(1, pack.armed / (double) pack.grunts);
+        double roll = r.nextDouble();
+        if (roll < plated) {
+            mob.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.CHAINMAIL_CHESTPLATE));
+            mob.setItemSlot(EquipmentSlot.LEGS, new ItemStack(Items.IRON_LEGGINGS));
+        } else if (roll < armoured) {
+            mob.setItemSlot(EquipmentSlot.CHEST, dyed(Items.LEATHER_CHESTPLATE, pack.color));
+            mob.setItemSlot(EquipmentSlot.LEGS, dyed(Items.LEATHER_LEGGINGS, pack.color));
+        }
+        ItemStack hand = mob.getMainHandItem();
+        boolean ranged = hand.is(Items.BOW) || hand.is(Items.CROSSBOW) || hand.is(Items.TRIDENT);
+        if (!ranged && r.nextDouble() < armed) mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(r.nextBoolean() ? Items.IRON_SWORD : Items.IRON_AXE));
+        for (EquipmentSlot s : new EquipmentSlot[]{EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.MAINHAND}) mob.setDropChance(s, 0);
     }
 
     static ItemStack cap(int color) {

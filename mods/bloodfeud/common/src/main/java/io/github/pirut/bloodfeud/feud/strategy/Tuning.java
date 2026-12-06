@@ -126,6 +126,36 @@ public final class Tuning {
     /** How much of a worksite's state is mended a night, and the wood a whole one costs to mend. */
     public double repairPerNight = 0.25, repairWood = 2;
 
+    // ---------------------------------------------------------------- crafts (CRAFTS.md)
+
+    /** Leather and wool a pen gives a night on typical ground, whole and full (cows leather, sheep wool). */
+    public double penLeather = 0.5, penWool = 0.5;
+    /** How much more food a pen of pigs or chickens gives (they give no hides or wool). */
+    public double penFoodOnly = 1.4;
+    public double wantLeather = 6, wantWool = 4;
+    /** What each hall costs to start. */
+    public double granaryWood = 6, granaryStone = 2, tanneryWood = 4, tanneryStone = 2;
+    public double forgeStone = 6, forgeOre = 3, forgeWood = 4, towerStone = 5, towerWood = 3;
+    /** How much a granary raises the store caps (times). */
+    public double granaryCap = 1.5;
+    /** Kits made a night: armour by the tannery, weapons and plate by the forge. */
+    public double kitsPerNight = 2;
+    /** An armour kit's cost in leather and wool; a weapon's in ore and wood; plate's in ore. */
+    public double armourLeather = 1, armourWool = 0.5, weaponOre = 0.5, weaponWood = 0.5, plateOre = 1.5;
+    /** What a kitted grunt adds to its pack's strength, on top of the 0.5 a grunt counts for. */
+    public double armedStrength = 0.25, armouredStrength = 0.2, platedStrength = 0.15;
+    /** How much stronger a pack defending at home is for each tower (at most four). */
+    public double towerDefence = 0.1;
+
+    // ---------------------------------------------------------------- trade (TRADE.md)
+
+    /** How fast a caravan walks, in blocks a minute of game time (a mob with a mule in tow, at a steady walk). */
+    public double caravanSpeed = 90;
+    /** The most chunks a route search looks at before going straight across. */
+    public double routeSearch = 6000;
+    /** What a unit beyond what a pack wants is still worth to it, against the first unit it lacks (prices). */
+    public double surplusWorth = 0.1;
+
     public static Tuning defaults() {
         return new Tuning();
     }
@@ -138,6 +168,8 @@ public final class Tuning {
             case ORE -> wantOre;
             case RARE_ORE -> wantRare;
             case WOOD -> wantWood;
+            case LEATHER -> wantLeather;
+            case WOOL -> wantWool;
         };
     }
 
