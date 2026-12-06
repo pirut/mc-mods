@@ -141,7 +141,7 @@ final class HomeScreen extends BibleScreen {
     private void bible3d(GuiGraphics g, int cx, int cy, int size) {
         Item item = BuiltInRegistries.ITEM.get(ResourceLocation.fromNamespaceAndPath(BibleStudy.MOD_ID, "bible"));
         if (item == Items.AIR) return;
-        float angle = (float) Math.sin((System.currentTimeMillis() % 6283L) / 1000.0) * 30f;
+        float angle = (float) Math.sin((net.minecraft.Util.getMillis() % 6283L) / 1000.0) * 30f;
         g.pose().pushPose();
         g.pose().translate(cx, cy, 100);
         g.pose().scale(size / 16f, size / 16f, size / 16f);

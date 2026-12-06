@@ -50,6 +50,7 @@ public final class ShotsMod {
     private volatile String pendingName;
     private volatile CompletableFuture<Void> pendingDone;
     private int frames;
+    private Film film;
 
     public ShotsMod(IEventBus modBus) {
         String dir = System.getenv("BIBLESTUDY_SHOTS_OUT");
@@ -57,6 +58,7 @@ public final class ShotsMod {
         if (out == null) return;
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
+        if (System.getenv("BIBLESTUDY_FILM") != null) film = new Film(this, out);
     }
 
     private void tick() {
@@ -86,7 +88,7 @@ public final class ShotsMod {
         }
     }
 
-    private void shot(String name) throws Exception {
+    void shot(String name) throws Exception {
         Thread.sleep(400);
         CompletableFuture<Void> done = new CompletableFuture<>();
         frames = 0;
@@ -102,11 +104,11 @@ public final class ShotsMod {
         shot(name);
     }
 
-    private static Minecraft mc() {
+    static Minecraft mc() {
         return Minecraft.getInstance();
     }
 
-    private static <T> T call(Callable<T> c) throws Exception {
+    static <T> T call(Callable<T> c) throws Exception {
         try {
             return mc().submit(() -> {
                 try {
@@ -120,14 +122,14 @@ public final class ShotsMod {
         }
     }
 
-    private static void run(Runnable r) throws Exception {
+    static void run(Runnable r) throws Exception {
         call(() -> {
             r.run();
             return null;
         });
     }
 
-    private static void waitFor(String what, long ms, BooleanSupplier ok) throws Exception {
+    static void waitFor(String what, long ms, BooleanSupplier ok) throws Exception {
         long end = System.currentTimeMillis() + ms;
         while (!ok.getAsBoolean()) {
             if (System.currentTimeMillis() > end) throw new IllegalStateException("timed out waiting for " + what);
@@ -135,7 +137,7 @@ public final class ShotsMod {
         }
     }
 
-    private static boolean press(Screen screen, String key) {
+    static boolean press(Screen screen, String key) {
         for (var child : screen.children()) {
             if (child instanceof Button b && b.getMessage().getContents() instanceof TranslatableContents t && t.getKey().equals(key)) {
                 b.onPress();
@@ -148,7 +150,8 @@ public final class ShotsMod {
     private void run() {
         try {
             Files.createDirectories(out.resolve("screenshots"));
-            script();
+            if (film != null) film.film();
+            else script();
             Files.writeString(out.resolve("done"), "ok");
         } catch (Throwable t) {
             LOG.error("[shots] failed", t);
