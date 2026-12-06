@@ -285,13 +285,6 @@ public final class ShotsMod {
         });
         film.sleep(1000);
 
-        // A. Full size: the blocks, each with its small world on top.
-        run(() -> mc().options.fov().set(30));
-        film.start("a-blocks", t -> lookNow((float) (-160 + 60 * ease(t / 5)), (float) (66 - 20 * ease(t / 5))));
-        film.sleep(5000);
-        film.stop();
-        run(() -> mc().options.fov().set(70));
-
         // B. Shrink, seen from the front: the animals behind tower up as the player gets small.
         camera(CameraType.THIRD_PERSON_FRONT);
         film.start("b-shrink", t -> lookNow((float) (90 - 15 * Math.sin(t * 0.35)), (float) (8 - 4 * ease(t / 9))));
@@ -358,8 +351,14 @@ public final class ShotsMod {
         film.stop();
         LOG.info("[shots] teaser: glided to {}", where());
 
-        // G. Grow back, from the front.
-        server((level, p) -> p.getInventory().selected = 0);
+        // G. Grow back, from the front, with no full-size grass blades in the camera's way.
+        server((level, p) -> {
+            p.getInventory().selected = 0;
+            BlockPos feet = p.blockPosition();
+            for (BlockPos at : BlockPos.betweenClosed(feet.offset(-2, 0, -2), feet.offset(2, 1, 2))) {
+                if (level.getBlockState(at).canBeReplaced() && !level.getBlockState(at).isAir() && level.getFluidState(at).isEmpty()) level.removeBlock(at, false);
+            }
+        });
         run(() -> mc().player.getInventory().selected = 0);
         camera(CameraType.THIRD_PERSON_FRONT);
         film.start("g-grow", t -> lookNow((float) (135 + 10 * Math.sin(t * 0.4)), 6));

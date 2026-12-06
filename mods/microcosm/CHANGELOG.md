@@ -18,6 +18,7 @@
   to you), and sand and gravel with nothing under them fall.
 - A small player's clouds no longer flicker: they are drawn with the sky, out of reach of the tiny near distance.
 - A dedicated server makes its new world Cubic by itself (a `level-type` left at the default is taken as Cubic).
+- A small player's third-person camera stops at small-world blocks instead of sinking into the ground.
 - A small player who ends up where there is no small world (the Nether, say) grows back.
 - Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
   (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.

@@ -21,6 +21,12 @@ public abstract class CameraMixin {
 
     @Inject(method = "setup", at = @At("TAIL"))
     private void microcosm$shake(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
+        // A small player's camera, behind or in front of them, stops at the small world's blocks.
+        if (detached && entity instanceof net.minecraft.world.entity.LivingEntity living && living.getScale() <= io.github.pirut.microcosm.InPlace.WALKS) {
+            Vec3 clipped = io.github.pirut.microcosm.client.SmallCamera.clip(level instanceof net.minecraft.world.level.Level world ? world : entity.level(),
+                    entity.getEyePosition(partialTick), position);
+            if (clipped != null) setPosition(clipped);
+        }
         Vec3 sway = Ambience.sway(partialTick);
         // Shrinking, the small world's ground comes up out of the block underfoot: the eye rides up on it.
         double lift = io.github.pirut.microcosm.client.MiniWorlds.cameraLift();
