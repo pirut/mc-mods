@@ -31,16 +31,10 @@ public final class SmallBits {
             this.zd *= SIZE;
             this.gravity *= (float) SIZE;
             this.hasPhysics = false;
-            this.setSize((float) (0.2 * SIZE), (float) (0.2 * SIZE));
+            // The bounds stay full size (no collisions here, they only decide what is seen): the view's bounds are
+            // worked out with the usual near distance, nearer than which lies all a small player looks at close up.
             this.scale((float) (2 * SIZE));
         }
-
-        /**
-         * Never left out by the view's bounds: those are worked out with the usual near distance, nearer than which
-         * lies everything a small player looks at close up, these bits included.
-         * (NeoForge's particle hook; Fabric's game does not cull particles at all.)
-         */
-        public boolean shouldCull() { return false; }
 
         @Override
         public void tick() {
