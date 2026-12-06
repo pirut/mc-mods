@@ -15,7 +15,7 @@ abstract class ServerPropertiesMixin {
     private static final Set<String> DEFAULTS = Set.of("minecraft:normal", "normal", "default", "");
 
     @ModifyVariable(method = "<init>", at = @At("HEAD"), argsOnly = true, ordinal = 0, require = 0)
-    private String microcosm$cubic(String levelType) {
+    private static String microcosm$cubic(String levelType) {
         return levelType == null || DEFAULTS.contains(levelType) ? "chunks3:cubic" : levelType;
     }
 }
