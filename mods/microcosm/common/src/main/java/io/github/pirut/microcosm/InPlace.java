@@ -12,6 +12,8 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
@@ -110,6 +112,8 @@ public final class InPlace {
 
     /** How far a small player reaches, in small blocks: checked with a little to spare. */
     private static final double REACH = 7;
+    /** When each player last broke a small block, in game time. */
+    private static final java.util.Map<java.util.UUID, Long> BROKE = new java.util.HashMap<>();
 
     /**
      * A small player places the block in their hand at a small block, or breaks the small block there. The player's own
@@ -132,14 +136,40 @@ public final class InPlace {
                 BlockState state = item.getBlock().defaultBlockState();
                 if (state.getRenderShape() == RenderShape.MODEL && !(state.blocksMotion() && cube.intersects(player.getBoundingBox()))) {
                     done = generator.builds().set(space, local, state);
-                    if (done) sound(level, cube, state.getSoundType().getPlaceSound());
+                    if (done) {
+                        sound(level, cube, state.getSoundType().getPlaceSound());
+                        // The block is used up, as any block put down is.
+                        if (!player.isCreative()) player.getMainHandItem().shrink(1);
+                    }
                 }
             }
         } else if (now != null && !now.isAir()) {
-            // What was put there goes; what the ground itself has there is marked as dug away.
-            done = generator.builds().set(space, local, made(generator.terrain(), ix, iy, iz).isAir() ? null : AIR);
-            if (done) sound(level, new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) ix / scale, (double) iy / scale, (double) iz / scale),
-                    now.getSoundType().getBreakSound());
+            BlockPos at = player.blockPosition();
+            boolean free = player.isCreative();
+            // Breaking takes as long as the game takes over a block of the kind with what is in hand: one sent too
+            // soon after the last is refused, and the player's game is told the block is still there.
+            float pace = free ? 1 : now.getDestroyProgress(player, level, at);
+            long time = level.getGameTime();
+            Long last = BROKE.get(player.getUUID());
+            boolean soon = !free && pace < 1 && last != null && time - last < Math.ceil(1 / pace) * 0.7 - 2;
+            if (pace > 0 && !soon) {
+                // What was put there goes; what the ground itself has there is marked as dug away.
+                done = generator.builds().set(space, local, made(generator.terrain(), ix, iy, iz).isAir() ? null : AIR);
+            }
+            if (done) {
+                BROKE.put(player.getUUID(), time);
+                sound(level, new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) ix / scale, (double) iy / scale, (double) iz / scale),
+                        now.getSoundType().getBreakSound());
+                if (!free) {
+                    // What the block drops goes straight to the one who broke it: an item on the ground is a boulder here.
+                    ItemStack tool = player.getMainHandItem();
+                    List<ItemStack> drops = !now.requiresCorrectToolForDrops() || tool.isCorrectToolForDrops(now)
+                            ? Block.getDrops(now, level, at, null, player, tool.copy()) : List.of();
+                    tool.mineBlock(level, now, at, player);
+                    for (ItemStack drop : drops) player.getInventory().placeItemBackInInventory(drop);
+                    player.causeFoodExhaustion(0.005F);
+                }
+            }
         }
         TinyWorld.changed(level, generator, space, local, done, player);
     }

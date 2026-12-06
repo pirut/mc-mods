@@ -32,9 +32,10 @@ a small block, and so is a jump. Full-size mobs do not shove you about, and noth
 
 ### Digging and building
 
-The small block you look at is outlined. Click to break it; use a block from your hand to put one against it. Small
-blocks are free for now: placing does not use up the block in your hand, and breaking gives nothing back. What you
-place and dig stays, is saved with the world, and is solid to anyone small.
+The small block you look at is outlined. Hold attack to break it; use a block from your hand to put one against it. It
+is survival as you know it: a small block takes as long to break as a block of its kind does with the tool in your
+hand, the tool wears, what the block drops goes into your inventory, and a block you place is used up. In creative
+breaking is at once and blocks are free. What you place and dig stays, is saved with the world, and is solid to anyone small.
 
 ## Seen from full size
 
@@ -65,10 +66,8 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 
 ## Not in this version
 
-- Close to you (the block you are on and those round it) the small world is real cubes of real blocks, lit and
-  meshed by the Chunks3 cube mesher and drawn 128 times smaller. Further off it is drawn more coarsely by the mod
-  itself, not yet by the Chunks3 far renderer, and digging there only shows from the top down.
-- Breaking takes one click whatever the block, and tools make no difference.
+- The small world is drawn as cubes meshed by the Chunks3 cube mesher for five blocks round you, finer the nearer
+  (every small block on your own block and those next to it). Past that the mod draws it more coarsely itself.
 - Seen from full size, a small player is not marked, and their footsteps are not heard from below as a giant's.
 - You are not thrown out of a small world when its block is broken.
 - Dedicated servers do not force the Cubic world type by themselves yet.

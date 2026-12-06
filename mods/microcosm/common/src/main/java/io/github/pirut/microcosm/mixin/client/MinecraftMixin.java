@@ -18,7 +18,7 @@ abstract class MinecraftMixin {
 
     @Inject(method = "continueAttack", at = @At("HEAD"), cancellable = true)
     private void microcosm$leaveTheBigBlock(boolean down, CallbackInfo info) {
-        if (TinyReach.aiming()) info.cancel();
+        if (TinyReach.mine(down)) info.cancel();
     }
 
     @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)

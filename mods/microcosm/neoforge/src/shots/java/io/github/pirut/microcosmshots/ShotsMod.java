@@ -240,6 +240,17 @@ public final class ShotsMod {
     }
 
     /** A short film of play: shrink beside some animals, look round, see them as giants, glide, build, grow back. */
+    /** What the player has on them, as the client knows it. */
+    private static String carrying() {
+        StringBuilder all = new StringBuilder();
+        var inventory = mc().player.getInventory();
+        for (int i = 0; i < inventory.getContainerSize(); i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (!stack.isEmpty()) all.append(stack.getCount()).append(' ').append(stack.getItem()).append(", ");
+        }
+        return all.toString();
+    }
+
     private void film() throws Exception {
         BlockPos start = this.start;
         long patient = 1_200_000;
@@ -336,12 +347,19 @@ public final class ShotsMod {
         server((level, p) -> p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64)));
         film.start("4-build", t -> lookNow((float) (-45 + 14 * Math.sin(t * 1.3)), (float) (36 + 9 * Math.sin(t * 0.9))));
         film.sleep(900);
-        for (int i = 0; i < 8; i++) {
+        // In survival: the ground takes time to break by hand, and what it drops is kept.
+        server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL));
+        film.sleep(300);
+        io.github.pirut.microcosm.client.TinyReach.held = true;
+        for (int i = 0; i < 16; i++) {
             int[] at = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
-            boolean did = call(() -> io.github.pirut.microcosm.client.TinyReach.attack());
-            LOG.info("[shots] film: dig {} at {}: {}", i, at == null ? "nothing" : at[0] + " " + at[1] + " " + at[2], did);
-            film.sleep(350);
+            LOG.info("[shots] film: digging at {}, {} of the way", at == null ? "nothing" : at[0] + " " + at[1] + " " + at[2],
+                    call(() -> io.github.pirut.microcosm.client.TinyReach.progress()));
+            film.sleep(500);
         }
+        io.github.pirut.microcosm.client.TinyReach.held = false;
+        film.sleep(300);
+        LOG.info("[shots] film: carrying after digging: {}", call(() -> carrying()));
         server((level, p) -> p.getInventory().selected = 2);
         run(() -> mc().player.getInventory().selected = 2);
         film.sleep(500);
@@ -353,6 +371,8 @@ public final class ShotsMod {
         }
         film.sleep(1500);
         film.stop();
+        LOG.info("[shots] film: carrying after building: {}", call(() -> carrying()));
+        server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.CREATIVE));
         LOG.info("[shots] film: block spaces with something placed or dug: {}", io.github.pirut.microcosm.client.TinyBuilds.count());
         LOG.info("[shots] film: small cubes after building: {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
         server((level, p) -> p.getInventory().selected = 0);

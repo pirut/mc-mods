@@ -95,6 +95,8 @@ public final class Shrinking {
             if (TRIPS.containsKey(player.getUUID())) continue;
             // A change cut short: back to full size, wherever it stopped.
             if (player.getTags().contains(TAG)) finish(player, false);
+            // Small somewhere with no small world (through a portal, say): they grow back.
+            else if (player.tickCount % 20 == 0 && small(player) && !hasSmallWorld(player.serverLevel()) && !player.isSpectator()) start(player);
             // What makes a small player move as a small thing is not kept over a log-out: put back here.
             else if (player.tickCount % 20 == 0 && player.getScale() < 0.999F) size(player, player.getScale());
         }

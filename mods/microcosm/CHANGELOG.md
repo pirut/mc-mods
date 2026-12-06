@@ -10,8 +10,10 @@
 - While you shrink, the small ground, flowers and trees rise out of the blocks round you, and you end up standing on
   them. The mobs, plants, dropped items and blocks of the normal world are simply still there, now huge.
 - Small players walk, jump, fall, step and reach in proportion, and full-size mobs do not shove them.
-- Digging and building while small: the small block you look at is outlined, a click breaks it, and using a block
-  puts one against it. It is kept, saved, solid, and seen by everyone near.
+- Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
+  block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
+  the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
+- A small player who ends up where there is no small world (the Nether, say) grows back.
 - Close to a small player the small world is real cubes of real blocks, lit and meshed by the Chunks3 cube mesher
   (needs Chunks3 0.1.0-beta.10) and drawn 128 times smaller: true light and shade, and every dug and placed block.
   Block spaces further off are cubes of coarser blocks (2, 4 and 8 small blocks to one), five blocks out.

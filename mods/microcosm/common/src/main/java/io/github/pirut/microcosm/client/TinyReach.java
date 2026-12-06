@@ -1,16 +1,26 @@
 package io.github.pirut.microcosm.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import io.github.pirut.microcosm.Builds;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import io.github.pirut.microcosm.net.TinyEditPayload;
 import java.util.function.Consumer;
+import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.resources.model.ModelBakery;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
+import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
@@ -21,7 +31,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * What a small player is looking at in the small world, and what their clicks do to it: the small block in reach is
- * outlined, a click breaks it, and using a block puts one against it. The game's own reach only knows the blocks of
+ * outlined, holding the attack button breaks it, and using a block puts one against it. The game's own reach only knows the blocks of
  * the normal world, each a cliff 128 small blocks high.
  */
 public final class TinyReach {
@@ -37,6 +47,12 @@ public final class TinyReach {
     /** The small block looked at, and the empty one in front of it. */
     private static int tx, ty, tz, px, py, pz;
     private static int wait;
+    /** The small block being broken and how far along it is, 0 to 1; and ticks to rest after one breaks. */
+    private static int mx, my, mz, rest;
+    private static float progress;
+    /** Holds the attack button down whatever the mouse does, for tests. */
+    public static volatile boolean held;
+    private static @Nullable BlockState breaking;
 
     /** Whether a small block is in reach, so that clicks are for it and not for the normal world. */
     public static boolean aiming() { return has; }
@@ -44,6 +60,7 @@ public final class TinyReach {
     static void tick() {
         has = false;
         if (wait > 0) wait--;
+        if (rest > 0) rest--;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.player.getScale() > InPlace.WALKS || mc.player.isSpectator()) return;
         MicroTerrain terrain = InPlace.terrain(mc.level);
@@ -99,19 +116,58 @@ public final class TinyReach {
         }
     }
 
-    /** A click of the attack button: breaks the small block looked at. True when the click was used up here. */
+    /** A click of the attack button on a small block: the breaking of it starts afresh. True when the click was used up here. */
     public static boolean attack() {
-        Minecraft mc = Minecraft.getInstance();
-        if (!has || mc.player == null || mc.level == null) return false;
-        MicroTerrain terrain = InPlace.terrain(mc.level);
-        if (terrain == null) return false;
-        boolean bare = InPlace.made(terrain, tx, ty, tz).isAir();
-        TinyBuilds.predict(mc.level, space(tx, ty, tz), local(tx, ty, tz), bare ? null : Blocks.AIR.defaultBlockState());
-        sender.accept(new TinyEditPayload(tx, ty, tz, false));
-        mc.player.swing(InteractionHand.MAIN_HAND);
-        has = false;
+        if (!has) return false;
+        progress = 0;
         return true;
     }
+
+    /**
+     * The attack button, each tick: held on a small block it breaks it, as slowly as the game breaks a block of its
+     * kind with what is in hand, and at once in creative. True when the small world took the button.
+     */
+    public static boolean mine(boolean down) {
+        down |= held;
+        Minecraft mc = Minecraft.getInstance();
+        MicroTerrain terrain = mc.level == null ? null : InPlace.terrain(mc.level);
+        if (!down || !has || mc.player == null || terrain == null) {
+            progress = 0;
+            breaking = null;
+            return has;
+        }
+        if (rest > 0) return true;
+        if (tx != mx || ty != my || tz != mz) {
+            mx = tx;
+            my = ty;
+            mz = tz;
+            progress = 0;
+        }
+        BlockState state = InPlace.block(mc.level, terrain, tx, ty, tz);
+        if (state == null || state.isAir()) return true;
+        breaking = state;
+        float pace = mc.player.isCreative() ? 1 : state.getDestroyProgress(mc.player, mc.level, mc.player.blockPosition());
+        if (progress == 0 || mc.player.tickCount % 4 == 0) {
+            SoundType sound = state.getSoundType();
+            mc.getSoundManager().play(new SimpleSoundInstance(sound.getHitSound(), SoundSource.BLOCKS, (sound.getVolume() + 1) / 16, sound.getPitch() * 0.75F,
+                    SoundInstance.createUnseededRandom(), mc.player.blockPosition()));
+        }
+        progress += pace;
+        mc.player.swing(InteractionHand.MAIN_HAND);
+        if (progress >= 1) {
+            boolean bare = InPlace.made(terrain, tx, ty, tz).isAir();
+            TinyBuilds.predict(mc.level, space(tx, ty, tz), local(tx, ty, tz), bare ? null : Blocks.AIR.defaultBlockState());
+            sender.accept(new TinyEditPayload(tx, ty, tz, false));
+            progress = 0;
+            breaking = null;
+            rest = 5;
+            has = false;
+        }
+        return true;
+    }
+
+    /** How far along the small block being broken is, 0 to 1, for tests. */
+    public static float progress() { return progress; }
 
     /** A click of the use button with a block in hand: puts it against the small block looked at. True when used up here. */
     public static boolean use() {
@@ -136,6 +192,21 @@ public final class TinyReach {
     static boolean render(PoseStack pose, Vec3 eye, MultiBufferSource buffers) {
         if (!has) return false;
         double size = 1.0 / MicroSpace.SCALE, grow = size * 0.01;
+        BlockState cracked = breaking;
+        if (progress > 0 && cracked != null && tx == mx && ty == my && tz == mz) {
+            // The game's own cracks, on the small block.
+            Minecraft mc = Minecraft.getInstance();
+            pose.pushPose();
+            pose.translate(tx * size - eye.x, ty * size - eye.y, tz * size - eye.z);
+            pose.scale((float) size, (float) size, (float) size);
+            MultiBufferSource.BufferSource cracks = mc.renderBuffers().crumblingBufferSource();
+            int stage = Math.min(9, (int) (progress * 10));
+            VertexConsumer crack = new SheetedDecalTextureGenerator(cracks.getBuffer(ModelBakery.DESTROY_TYPES.get(stage)), pose.last(), 1.0F);
+            mc.getBlockRenderer().getModelRenderer().renderModel(pose.last(), crack, cracked, mc.getBlockRenderer().getBlockModel(cracked), 1.0F, 1.0F, 1.0F,
+                    LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
+            cracks.endBatch();
+            pose.popPose();
+        }
         LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()), tx * size - grow - eye.x, ty * size - grow - eye.y, tz * size - grow - eye.z,
                 (tx + 1) * size + grow - eye.x, (ty + 1) * size + grow - eye.y, (tz + 1) * size + grow - eye.z, 0.0F, 0.0F, 0.0F, 0.4F);
         return true;
