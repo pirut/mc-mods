@@ -1,6 +1,7 @@
 package io.github.pirut.microcosm.mixin;
 
 import io.github.pirut.microcosm.GliderItem;
+import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Shrinking;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
@@ -64,5 +65,11 @@ abstract class LivingEntityMixin {
         if (!((Object) this instanceof Player player)) return limit;
         float scale = player.getScale();
         return scale < 0.999F ? limit * scale : limit;
+    }
+
+    /** A cow that brushes past someone 1/128 of its size would throw them a block away: the small are not shoved. */
+    @Inject(method = "isPushable", at = @At("RETURN"), cancellable = true)
+    private void microcosm$smallAreNotShoved(CallbackInfoReturnable<Boolean> info) {
+        if (info.getReturnValueZ() && (Object) this instanceof Player player && player.getScale() <= InPlace.WALKS) info.setReturnValue(false);
     }
 }

@@ -316,7 +316,12 @@ public final class ShotsMod {
             mc().options.keyUp.setDown(true);
             mc().options.keyJump.setDown(true);
         });
-        film.sleep(6000);
+        for (int second = 1; second <= 6; second++) {
+            film.sleep(1000);
+            LOG.info("[shots] film: walking, second {}: {} {} {} on ground {}", second,
+                    call(() -> mc().player.getX() * 128), call(() -> mc().player.getY() * 128), call(() -> mc().player.getZ() * 128),
+                    call(() -> mc().player.onGround()));
+        }
         run(() -> {
             mc().options.keyUp.setDown(false);
             mc().options.keyJump.setDown(false);
