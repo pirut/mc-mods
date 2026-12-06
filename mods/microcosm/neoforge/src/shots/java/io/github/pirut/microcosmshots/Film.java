@@ -49,6 +49,8 @@ final class Film {
     }
 
     private void pre() {
+        // A teaser shows the world and nothing over it: no "new recipes" pop-ups.
+        if (FPS == 60) Minecraft.getInstance().getToasts().clear();
         Clip c = clip;
         DoubleConsumer look = each;
         if (c == null || look == null) return;
