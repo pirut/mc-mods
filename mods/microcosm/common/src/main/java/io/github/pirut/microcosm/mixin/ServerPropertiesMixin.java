@@ -1,7 +1,6 @@
 package io.github.pirut.microcosm.mixin;
 
 import java.util.Set;
-import net.minecraft.server.dedicated.DedicatedServerProperties;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
@@ -11,7 +10,7 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
  * taken as Cubic. A world that exists already keeps the type it was made with; any other level type set on purpose is
  * kept too.
  */
-@Mixin(DedicatedServerProperties.WorldDimensionData.class)
+@Mixin(targets = "net.minecraft.server.dedicated.DedicatedServerProperties$WorldDimensionData")
 abstract class ServerPropertiesMixin {
     private static final Set<String> DEFAULTS = Set.of("minecraft:normal", "normal", "default", "");
 
