@@ -35,6 +35,8 @@ neoForge {
             gameDirectory = project.file('run-shots')
             jvmArguments.addAll('-Xmx3G')
             programArguments.addAll('--width', System.getenv('BIBLESTUDY_FILM') ? '1080' : '1280', '--height', System.getenv('BIBLESTUDY_FILM') ? '1920' : '720')
+            // The offline name picks the default skin: this one gives Steve.
+            if (System.getenv('BIBLESTUDY_FILM')) programArguments.addAll('--username', 'JR5')
         }
     }
 }
