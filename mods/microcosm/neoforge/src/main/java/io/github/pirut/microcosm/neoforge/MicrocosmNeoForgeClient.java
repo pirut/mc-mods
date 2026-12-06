@@ -11,6 +11,7 @@ final class MicrocosmNeoForgeClient {
     private MicrocosmNeoForgeClient() {}
 
     static void init() {
+        io.github.pirut.microcosm.client.TinyReach.sender = payload -> net.neoforged.neoforge.network.PacketDistributor.sendToServer(payload);
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, event -> GiantsClient.tick());
         NeoForge.EVENT_BUS.addListener(RenderLevelStageEvent.class, event -> {
             if (event.getStage() == RenderLevelStageEvent.Stage.AFTER_ENTITIES) {

@@ -330,8 +330,34 @@ public final class ShotsMod {
         film.stop();
         LOG.info("[shots] film: walked to {} on ground {}", where(), call(() -> mc().player.onGround()));
 
+        // 3b. Dig into the small ground, then build on it with planks.
+        server((level, p) -> p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 64)));
+        film.start("4-build", t -> lookNow((float) (-45 + 14 * Math.sin(t * 1.3)), (float) (36 + 9 * Math.sin(t * 0.9))));
+        film.sleep(900);
+        for (int i = 0; i < 8; i++) {
+            int[] at = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
+            boolean did = call(() -> io.github.pirut.microcosm.client.TinyReach.attack());
+            LOG.info("[shots] film: dig {} at {}: {}", i, at == null ? "nothing" : at[0] + " " + at[1] + " " + at[2], did);
+            film.sleep(350);
+        }
+        server((level, p) -> p.getInventory().selected = 2);
+        run(() -> mc().player.getInventory().selected = 2);
+        film.sleep(500);
+        for (int i = 0; i < 10; i++) {
+            int[] at = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
+            boolean did = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
+            LOG.info("[shots] film: build {} against {}: {}", i, at == null ? "nothing" : at[0] + " " + at[1] + " " + at[2], did);
+            film.sleep(350);
+        }
+        film.sleep(1500);
+        film.stop();
+        LOG.info("[shots] film: block spaces with something placed or dug: {}", io.github.pirut.microcosm.client.TinyBuilds.count());
+        server((level, p) -> p.getInventory().selected = 0);
+        run(() -> mc().player.getInventory().selected = 0);
+        film.sleep(300);
+
         // 4. Grow back, on the same spot.
-        film.start("4-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
+        film.start("5-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         waitFor("full size", 480_000, () -> scale() >= 0.999);

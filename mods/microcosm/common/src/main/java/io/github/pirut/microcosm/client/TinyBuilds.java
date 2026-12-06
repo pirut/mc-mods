@@ -1,10 +1,15 @@
 package io.github.pirut.microcosm.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.net.TinyBuildPayload;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
@@ -29,10 +34,47 @@ public final class TinyBuilds {
     /** The most blocks drawn in a frame, nearest spaces first come first served. */
     private static final int MOST_A_FRAME = 24_000;
 
-    private record Model(int[] places, BlockState[] states) {}
+    private record Model(Int2ObjectOpenHashMap<BlockState> blocks) {}
 
     private static final Long2ObjectOpenHashMap<Model> MODELS = new Long2ObjectOpenHashMap<>();
+    /** Goes up with every change to a block space, so that what was drawn of it can be told to be old. */
+    private static final Long2IntOpenHashMap VERSIONS = new Long2IntOpenHashMap();
     private static ClientLevel world;
+
+    static {
+        InPlace.clientChanges = (level, space, local) -> level == world ? at(space, local) : null;
+    }
+
+    /** What was placed or dug at a place of a block space: null where nothing was, air where a small block was dug away. */
+    static @Nullable BlockState at(long space, int local) {
+        Model model = MODELS.get(space);
+        return model == null ? null : model.blocks.get(local);
+    }
+
+    /** Whether anything at all was placed or dug in a block space. */
+    static boolean any(long space) { return MODELS.containsKey(space); }
+
+    static int version(long space) { return VERSIONS.get(space); }
+
+    /** Shows a change the player has just made, before the server has answered. */
+    static void predict(ClientLevel level, long space, int local, @Nullable BlockState state) {
+        if (level != world) {
+            MODELS.clear();
+            world = level;
+        }
+        change(space, local, state);
+        VERSIONS.addTo(space, 1);
+    }
+
+    private static void change(long space, int local, @Nullable BlockState state) {
+        Model model = MODELS.get(space);
+        if (state == null) {
+            if (model != null) model.blocks.remove(local);
+            return;
+        }
+        if (model == null) MODELS.put(space, model = new Model(new Int2ObjectOpenHashMap<>()));
+        model.blocks.put(local, state);
+    }
 
     /** A block space's build from the server. Client thread. */
     public static void handle(TinyBuildPayload payload) {
@@ -42,13 +84,20 @@ public final class TinyBuilds {
             MODELS.clear();
             world = level;
         }
+        VERSIONS.addTo(payload.pos(), 1);
+        if (!payload.whole()) {
+            for (int i = 0; i < payload.places().length; i++) {
+                change(payload.pos(), payload.places()[i], payload.states()[i] < 0 ? null : Block.stateById(payload.states()[i]));
+            }
+            return;
+        }
         if (payload.places().length == 0) {
             MODELS.remove(payload.pos());
             return;
         }
-        BlockState[] states = new BlockState[payload.states().length];
-        for (int i = 0; i < states.length; i++) states[i] = Block.stateById(payload.states()[i]);
-        MODELS.put(payload.pos(), new Model(payload.places(), states));
+        Int2ObjectOpenHashMap<BlockState> blocks = new Int2ObjectOpenHashMap<>(payload.places().length);
+        for (int i = 0; i < payload.places().length; i++) blocks.put(payload.places()[i], Block.stateById(Math.max(0, payload.states()[i])));
+        MODELS.put(payload.pos(), new Model(blocks));
     }
 
     static void tick() {
@@ -77,13 +126,15 @@ public final class TinyBuilds {
             Model model = entry.getValue();
             int light = LevelRenderer.getLightColor(mc.level, new BlockPos(x, y, z));
             pose.pushPose();
-            pose.translate(x - eye.x, y + MiniWorlds.rise() - eye.y, z - eye.z);
+            // Where it was built once the small world has risen all the way, and sunk with the small ground until then.
+            pose.translate(x - eye.x, y + MiniWorlds.rise() - (double) InPlace.RELIEF / MicroSpace.SCALE - eye.y, z - eye.z);
             pose.scale(size, size, size);
             try {
-                for (int i = 0; i < model.places.length && left > 0; i++) {
-                    BlockState state = model.states[i];
+                for (Int2ObjectMap.Entry<BlockState> block : model.blocks.int2ObjectEntrySet()) {
+                    if (left <= 0) break;
+                    BlockState state = block.getValue();
                     if (state.getRenderShape() != RenderShape.MODEL) continue;
-                    int place = model.places[i];
+                    int place = block.getIntKey();
                     pose.pushPose();
                     pose.translate(place & 127, place >> 14 & 127, place >> 7 & 127);
                     blocks.renderSingleBlock(state, pose, buffers, light, OverlayTexture.NO_OVERLAY);

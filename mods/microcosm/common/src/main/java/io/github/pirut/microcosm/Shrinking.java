@@ -124,7 +124,7 @@ public final class Shrinking {
         ServerLevel level = player.serverLevel();
         MicroGenerator generator = Microcosm.generator(level);
         if (generator == null) return;
-        double floor = InPlace.floor(generator.terrain(), player.getX(), player.getY(), player.getZ());
+        double floor = InPlace.floor(level, generator.terrain(), player.getX(), player.getY(), player.getZ());
         if (floor > player.getY()) player.teleportTo(level, player.getX(), floor, player.getZ(), player.getYRot(), player.getXRot());
         player.resetFallDistance();
     }

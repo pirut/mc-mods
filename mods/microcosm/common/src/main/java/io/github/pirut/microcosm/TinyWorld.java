@@ -45,6 +45,29 @@ public final class TinyWorld {
                 state.isAir() ? null : state);
     }
 
+    /**
+     * A small block was placed or dug in place. Players near by who are up to date are told of just that block at once;
+     * the one who did it is told what is there now whatever came of it, so their game shows what is true.
+     */
+    static void changed(ServerLevel level, MicroGenerator generator, long pos, int local, boolean done, ServerPlayer by) {
+        Builds.Space space = generator.builds().space(pos);
+        BlockState state = space == null ? null : space.blocks.get(local);
+        TinyBuildPayload change = new TinyBuildPayload(pos, new int[] {local}, new int[] {state == null ? -1 : Block.getId(state)}, false);
+        if (!done || space == null) {
+            sender.accept(by, change);
+            return;
+        }
+        for (ServerPlayer player : level.players()) {
+            double dx = BlockPos.getX(pos) + 0.5 - player.getX(), dy = BlockPos.getY(pos) + 0.5 - player.getY(), dz = BlockPos.getZ(pos) + 0.5 - player.getZ();
+            if (dx * dx + dy * dy + dz * dz > REACH * REACH) continue;
+            Long2IntOpenHashMap sent = SENT.get(player.getUUID());
+            boolean current = sent != null && sent.get(pos) == space.version - 1;
+            // Anyone behind is sent the whole block space on their next turn instead.
+            if (current) sent.put(pos, space.version);
+            if (current || player == by) sender.accept(player, change);
+        }
+    }
+
     /** How the terrain's seed reaches a player's game, and whether it could be sent yet: set by the loader. */
     public static java.util.function.BiPredicate<ServerPlayer, io.github.pirut.microcosm.net.SeedPayload> seedSender = (player, payload) -> false;
     /** The players told the terrain's seed since they joined. */
@@ -83,7 +106,7 @@ public final class TinyWorld {
                     places[i] = block.getIntKey();
                     states[i++] = Block.getId(block.getValue());
                 }
-                sender.accept(player, new TinyBuildPayload(pos, places, states));
+                sender.accept(player, new TinyBuildPayload(pos, places, states, true));
                 if (--left == 0) break;
             }
         }

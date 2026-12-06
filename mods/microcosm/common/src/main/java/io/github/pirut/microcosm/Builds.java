@@ -54,18 +54,22 @@ public final class Builds {
 
     public @Nullable Space space(long pos) { return spaces.get(pos); }
 
-    /** Sets or, with null, clears the block at a place of a normal block space. */
-    public void set(long pos, int local, @Nullable BlockState state) {
+    /**
+     * Sets or, with null, clears the block at a place of a normal block space. Air is a block like any other here: it
+     * marks a small block of the ground as dug away. Says whether anything changed.
+     */
+    public boolean set(long pos, int local, @Nullable BlockState state) {
         Space space = spaces.get(pos);
         if (state == null) {
-            if (space == null || space.blocks.remove(local) == null) return;
+            if (space == null || space.blocks.remove(local) == null) return false;
         } else {
             if (space == null) spaces.put(pos, space = new Space());
-            if (space.blocks.size() >= MOST && !space.blocks.containsKey(local)) return;
-            if (space.blocks.put(local, state) == state) return;
+            if (space.blocks.size() >= MOST && !space.blocks.containsKey(local)) return false;
+            if (space.blocks.put(local, state) == state) return false;
         }
         space.version++;
         dirty = true;
+        return true;
     }
 
     /** Builds that are kept in memory only. */
@@ -86,7 +90,7 @@ public final class Builds {
                 Space space = new Space();
                 int[] data = tag.getIntArray("blocks");
                 for (int j = 0; j + 1 < data.length; j += 2) {
-                    if (data[j + 1] >= 0 && data[j + 1] < states.length && !states[data[j + 1]].isAir()) space.blocks.put(data[j], states[data[j + 1]]);
+                    if (data[j + 1] >= 0 && data[j + 1] < states.length) space.blocks.put(data[j], states[data[j + 1]]);
                 }
                 if (!space.blocks.isEmpty()) builds.spaces.put(tag.getLong("pos"), space);
             }

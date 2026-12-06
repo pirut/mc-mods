@@ -157,6 +157,7 @@ public final class GiantsClient {
         Minecraft mc = Minecraft.getInstance();
         TinyBuilds.tick();
         MiniWorlds.tick();
+        TinyReach.tick();
         Ambience.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
@@ -229,10 +230,13 @@ public final class GiantsClient {
         EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
         MiniWorlds.render(pose, eye);
+        boolean drew = false;
         if (!MicroSpace.inZone(mc.player.getX()) && TinyBuilds.count() > 0) {
             TinyBuilds.render(pose, eye, buffers);
-            buffers.endBatch();
+            drew = true;
         }
+        if (TinyReach.render(pose, eye, buffers)) drew = true;
+        if (drew) buffers.endBatch();
         if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX()) == tiny) return;
         // Daylight: a giant stands in the open sky of the micro-world, far above what is loaded round the player.
         int light = LightTexture.pack(0, 15);

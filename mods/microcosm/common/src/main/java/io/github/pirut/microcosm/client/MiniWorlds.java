@@ -8,6 +8,7 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import io.github.pirut.microcosm.Builds;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.gen.Cells;
@@ -200,6 +201,8 @@ public final class MiniWorlds {
         int stamp = Block.getId(state) * 31;
         pos.move(0, 1, 0);
         stamp = (stamp + Block.getId(level.getBlockState(pos))) * 31 + LevelRenderer.getLightColor(level, pos);
+        // And on what was dug out of it, which is kept with the space over the block.
+        stamp = stamp * 31 + TinyBuilds.version(pos.asLong());
         pos.move(0, -1, 0);
         return stamp;
     }
@@ -216,6 +219,12 @@ public final class MiniWorlds {
     private static @Nullable VertexBuffer make(ClientLevel level, BlockPos block) {
         Int2ObjectOpenHashMap<BlockState> blocks = new Int2ObjectOpenHashMap<>();
         terrain.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, state) -> blocks.put(key(x, up, z), state));
+        // Less whatever of them was broken, or built over.
+        int relief = Profile.DEEPEST;
+        blocks.int2ObjectEntrySet().removeIf(entry -> {
+            int at = entry.getIntKey(), up = (at >> 14) - 64 + relief;
+            return up >= 0 && TinyBuilds.at(BlockPos.asLong(block.getX(), block.getY() + 1 + (up >> 7), block.getZ()), Builds.local(at & 127, up & 127, at >> 7 & 127)) != null;
+        });
         if (blocks.isEmpty()) return null;
         Minecraft mc = Minecraft.getInstance();
         int light = LevelRenderer.getLightColor(level, block.above());
@@ -269,6 +278,25 @@ public final class MiniWorlds {
             surfaces[z * n + x] = surface;
             plants[z * n + x] = plant;
         })) return null;
+        // What was dug out of the ground: a column is as much lower as was dug from its top down.
+        boolean[] dug = new boolean[n * n];
+        boolean anyDug = false;
+        long over = block.above().asLong();
+        if (TinyBuilds.any(over)) {
+            for (int z = 0; z < n; z += step) for (int x = 0; x < n; x += step) {
+                int i = z * n + x, deep = sunk[i];
+                while (deep < Profile.DEEPEST) {
+                    BlockState there = TinyBuilds.at(over, Builds.local(x, Profile.DEEPEST - 1 - deep, z));
+                    if (there == null || !there.isAir()) break;
+                    deep++;
+                }
+                if (deep == sunk[i]) continue;
+                sunk[i] = deep;
+                dug[i] = true;
+                plants[i] = null;
+                anyDug = true;
+            }
+        }
         Minecraft mc = Minecraft.getInstance();
         int light = LevelRenderer.getLightColor(level, block.above());
         RandomSource random = RandomSource.create(42);
@@ -277,8 +305,10 @@ public final class MiniWorlds {
             BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
             for (int z = 0; z < n; z += step) for (int x = 0; x < n; x += step) {
                 int i = z * n + x, deep = sunk[i];
+                // Dug right down to the block: its own top is the floor there.
+                if (deep >= Profile.DEEPEST) continue;
                 Profile surface = surfaces[i];
-                BlockState top = surface.top();
+                BlockState top = dug[i] ? surface.filler() : surface.top();
                 BakedModel model = mc.getBlockRenderer().getBlockModel(top);
                 pose.pushPose();
                 pose.translate(x, -deep - 1, z);
@@ -290,7 +320,7 @@ public final class MiniWorlds {
                 for (int side = 0; side < 4; side++) {
                     int bx = x + BESIDE[side][0] * step, bz = z + BESIDE[side][1] * step;
                     if (bx < 0 || bx >= n || bz < 0 || bz >= n) continue;
-                    int drop = Math.min(sunk[bz * n + bx] - deep, step == 1 ? 6 : Profile.DEEPEST);
+                    int drop = Math.min(sunk[bz * n + bx] - deep, step == 1 && !anyDug ? 6 : Profile.DEEPEST);
                     for (int down = 0; down < drop; down++) {
                         BlockState state = down == 0 ? top : surface.filler();
                         BakedModel stepModel = down == 0 ? model : mc.getBlockRenderer().getBlockModel(state);

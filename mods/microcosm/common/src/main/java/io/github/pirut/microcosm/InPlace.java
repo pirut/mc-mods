@@ -8,7 +8,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import javax.annotation.Nullable;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.Level;
@@ -33,6 +40,7 @@ public final class InPlace {
     public static final double WALKS = 1.0 / 32;
     /** How many small blocks the small ground stands up from a block's top at the most. */
     public static final int RELIEF = Profile.DEEPEST;
+    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final int SHIFT = Integer.numberOfTrailingZeros(MicroSpace.SCALE), MASK = MicroSpace.SCALE - 1;
 
     /** The client's own terrain for the level it is in, set by the client; null where it has none. */
@@ -47,19 +55,97 @@ public final class InPlace {
         return clientTerrain.apply(level);
     }
 
-    /** Whether a small block is solid. Only in the open: inside a block of the normal world there is no small world. */
-    public static boolean solid(MicroTerrain terrain, int ix, int iy, int iz) {
-        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
+    /** What players placed and dug, on the client: null where nothing was changed, air where a small block was dug away. */
+    public interface Changes {
+        @Nullable BlockState at(Level level, long space, int local);
+    }
+
+    /** The client's own record of what was placed and dug, set by the client. */
+    public static volatile Changes clientChanges = (level, space, local) -> null;
+
+    /** What a player made of a small block: null where nobody changed it, air where it was dug away. */
+    public static @Nullable BlockState changed(Level level, int ix, int iy, int iz) {
+        long space = BlockPos.asLong(ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
+        int local = Builds.local(ix & MASK, iy & MASK, iz & MASK);
+        if (level instanceof ServerLevel server) {
+            MicroGenerator generator = Microcosm.generator(server);
+            if (generator == null) return null;
+            Builds.Space held = generator.builds().space(space);
+            return held == null ? null : held.blocks.get(local);
+        }
+        return clientChanges.at(level, space, local);
+    }
+
+    /** Whether there is a small world at a small block at all: only in the open, not inside a block of the normal world. */
+    private static boolean open(MicroTerrain terrain, int ix, int iy, int iz) {
+        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
         if (!MicroSpace.covers(bx, by, bz) || !MicroSpace.covers(bx, by - 1, bz)) return false;
-        Cells cells = terrain.cells();
-        Cells.Kind kind = cells.at(bx, by, bz).kind();
-        if (kind != Cells.Kind.AIR && kind != Cells.Kind.PLANT) return false;
+        Cells.Kind kind = terrain.cells().at(bx, by, bz).kind();
+        return kind == Cells.Kind.AIR || kind == Cells.Kind.PLANT;
+    }
+
+    /** The small block the terrain itself has at a place in the open, before anything players did. */
+    public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
+        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
         if (ly < RELIEF) {
             // The ground of the block underneath, standing up from its top.
-            Cells.Cell below = cells.at(bx, by - 1, bz);
-            if (below.kind() != Cells.Kind.SOLID || !below.openTop() || below.profile() == null) return false;
+            Cells.Cell below = terrain.cells().at(bx, by - 1, bz);
+            if (below.kind() != Cells.Kind.SOLID || !below.openTop() || below.profile() == null) return AIR;
         }
-        return terrain.at(MicroSpace.microX(bx) + (ix & MASK), MicroSpace.microY(by) + ly - RELIEF, MicroSpace.microZ(bz) + (iz & MASK), false).blocksMotion();
+        return terrain.at(MicroSpace.microX(bx) + (ix & MASK), MicroSpace.microY(by) + ly - RELIEF, MicroSpace.microZ(bz) + (iz & MASK), false);
+    }
+
+    /** The small block at a place, with what players placed and dug; null where there is no small world. */
+    public static @Nullable BlockState block(Level level, MicroTerrain terrain, int ix, int iy, int iz) {
+        if (!open(terrain, ix, iy, iz)) return null;
+        BlockState changed = changed(level, ix, iy, iz);
+        return changed != null ? changed : made(terrain, ix, iy, iz);
+    }
+
+    /** Whether a small block is solid. */
+    public static boolean solid(Level level, MicroTerrain terrain, int ix, int iy, int iz) {
+        BlockState state = block(level, terrain, ix, iy, iz);
+        return state != null && state.blocksMotion();
+    }
+
+    /** How far a small player reaches, in small blocks: checked with a little to spare. */
+    private static final double REACH = 7;
+
+    /**
+     * A small player places the block in their hand at a small block, or breaks the small block there. The player's own
+     * game has shown it already; whatever comes of it here is sent back, so the two agree.
+     */
+    public static void edit(ServerPlayer player, int ix, int iy, int iz, boolean place) {
+        ServerLevel level = player.serverLevel();
+        MicroGenerator generator = Microcosm.generator(level);
+        if (generator == null || player.getScale() > WALKS || player.isSpectator()) return;
+        int scale = MicroSpace.SCALE;
+        long space = BlockPos.asLong(ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
+        int local = Builds.local(ix & MASK, iy & MASK, iz & MASK);
+        Vec3 eye = player.getEyePosition();
+        double dx = (ix + 0.5) / scale - eye.x, dy = (iy + 0.5) / scale - eye.y, dz = (iz + 0.5) / scale - eye.z;
+        boolean done = false;
+        BlockState now = dx * dx + dy * dy + dz * dz > REACH * REACH / (scale * scale) ? null : block(level, generator.terrain(), ix, iy, iz);
+        if (now != null && place) {
+            AABB cube = new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) (ix + 1) / scale, (double) (iy + 1) / scale, (double) (iz + 1) / scale);
+            if (!now.blocksMotion() && player.getMainHandItem().getItem() instanceof BlockItem item) {
+                BlockState state = item.getBlock().defaultBlockState();
+                if (state.getRenderShape() == RenderShape.MODEL && !(state.blocksMotion() && cube.intersects(player.getBoundingBox()))) {
+                    done = generator.builds().set(space, local, state);
+                    if (done) sound(level, cube, state.getSoundType().getPlaceSound());
+                }
+            }
+        } else if (now != null && !now.isAir()) {
+            // What was put there goes; what the ground itself has there is marked as dug away.
+            done = generator.builds().set(space, local, made(generator.terrain(), ix, iy, iz).isAir() ? null : AIR);
+            if (done) sound(level, new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) ix / scale, (double) iy / scale, (double) iz / scale),
+                    now.getSoundType().getBreakSound());
+        }
+        TinyWorld.changed(level, generator, space, local, done, player);
+    }
+
+    private static void sound(ServerLevel level, AABB at, net.minecraft.sounds.SoundEvent sound) {
+        level.playSound(null, at.minX, at.minY, at.minZ, sound, net.minecraft.sounds.SoundSource.BLOCKS, 0.25F, 1.5F);
     }
 
     /** What an entity moving through a box can run into, with the small world's blocks added for one small enough. */
@@ -74,7 +160,7 @@ public final class InPlace {
         List<VoxelShape> all = null;
         try {
             for (int ix = x0; ix <= x1; ix++) for (int iz = z0; iz <= z1; iz++) for (int iy = y0; iy <= y1; iy++) {
-                if (!solid(terrain, ix, iy, iz)) continue;
+                if (!solid(entity.level(), terrain, ix, iy, iz)) continue;
                 if (all == null) all = new ArrayList<>(others);
                 all.add(Shapes.create((double) ix / scale, (double) iy / scale, (double) iz / scale,
                         (double) (ix + 1) / scale, (double) (iy + 1) / scale, (double) (iz + 1) / scale));
@@ -86,11 +172,11 @@ public final class InPlace {
     }
 
     /** The height to stand at in a spot: on the highest small block at or a little over the feet, or where the feet are. */
-    public static double floor(MicroTerrain terrain, double x, double y, double z) {
+    public static double floor(Level level, MicroTerrain terrain, double x, double y, double z) {
         int scale = MicroSpace.SCALE;
         int ix = (int) Math.floor(x * scale), iz = (int) Math.floor(z * scale), feet = (int) Math.floor(y * scale);
         for (int iy = feet + RELIEF + 2; iy >= feet - 2; iy--) {
-            if (solid(terrain, ix, iy, iz)) return (double) (iy + 1) / scale;
+            if (solid(level, terrain, ix, iy, iz)) return (double) (iy + 1) / scale;
         }
         return y;
     }
