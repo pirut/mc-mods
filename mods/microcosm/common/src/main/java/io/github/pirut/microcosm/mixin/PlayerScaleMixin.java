@@ -8,11 +8,10 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
-import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * What a player does at arm's length, for a player of another size: picking up, throwing down and tiring are all
+ * What a player does at arm's length, for a player of another size: picking up and throwing down are
  * counted in the game in full-size blocks.
  */
 @Mixin(Player.class)
@@ -50,17 +49,4 @@ abstract class PlayerScaleMixin {
         item.setPos(self.getX(), self.getEyeY() - 0.3 * scale, self.getZ());
         item.setDeltaMovement(item.getDeltaMovement().scale(Math.max(0.35, scale)));
     }
-
-    /**
-     * How far a player has gone, for hunger and the statistics, is counted in their own size: a small player sprinting
-     * tires as a full-size one does, not 128 times more slowly.
-     */
-    @ModifyVariable(method = "checkMovementStatistics", at = @At("HEAD"), argsOnly = true, ordinal = 0)
-    private double microcosm$goneX(double by) { return by / microcosm$size(); }
-
-    @ModifyVariable(method = "checkMovementStatistics", at = @At("HEAD"), argsOnly = true, ordinal = 1)
-    private double microcosm$goneY(double by) { return by / microcosm$size(); }
-
-    @ModifyVariable(method = "checkMovementStatistics", at = @At("HEAD"), argsOnly = true, ordinal = 2)
-    private double microcosm$goneZ(double by) { return by / microcosm$size(); }
 }

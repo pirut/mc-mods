@@ -12,6 +12,7 @@
     "PlayerScaleMixin",
     "RangedAttributeAccess",
     "ServerPlayerGameModeMixin",
+    "ServerPlayerScaleMixin",
     "ServerGamePacketListenerMixin",
     "ServerLevelMixin",
     "ServerPropertiesMixin"
