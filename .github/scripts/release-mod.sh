@@ -8,6 +8,11 @@
 # version it already has. CurseForge can't be asked that, so it only gets the files when the GitHub release was
 # made in this run, or when CURSEFORGE_UPLOAD=1 (the "Upload to CurseForge too" box when run by hand).
 # Expects the jars to be built already (./gradlew :<folder>:build).
+#
+# A mod's Minecraft 1.20.1 Forge build lives in a folder of its own (mods/chunks3-1.20.1 next to mods/chunks3) with
+# the same mod id and store projects. Its jar is <mod_id>-forge-1.20.1-<version>.jar, its tag
+# <folder>-v<version> (chunks3-1.20.1-v0.1.0-beta.9), and its store versions are kept apart from the main build's by
+# the loader and game version: Modrinth version number <version>+forge-<mc>, CurseForge tags Forge + <mc>.
 set -euo pipefail
 
 mod=$1
@@ -77,7 +82,7 @@ fi
 dist="$RUNNER_TEMP/dist-$mod"
 rm -rf "$dist" && mkdir -p "$dist"
 jars=()
-for loader in neoforge fabric; do
+for loader in neoforge fabric forge; do
   jar="$dir/$loader/build/libs/$id-$loader-$mc-$version.jar"
   if [ -f "$jar" ]; then cp "$jar" "$dist/" && jars+=("$loader"); fi
 done
@@ -102,11 +107,16 @@ notes="$RUNNER_TEMP/release-notes-$mod.md"
   echo '```'; cat "$dist/SHA256SUMS.txt"; echo '```'
 } > "$notes"
 
+# The main build's release is titled "<name> <version>"; a Forge 1.20.1 build of the same version says so, so the two
+# releases can be told apart on GitHub.
+title="$name $version"
+[ "${jars[*]}" = forge ] && title="$name $version for Forge $mc"
+
 if [ "$fresh" = 1 ]; then
   pre=()
   case "$version" in *-alpha*|*-beta*|*-rc*) pre=(--prerelease) ;; esac
   target="${RELEASE_TARGET:-$(git rev-parse HEAD)}"
-  if gh release create "$tag" "$dist"/* --title "$name $version" --notes-file "$notes" \
+  if gh release create "$tag" "$dist"/* --title "$title" --notes-file "$notes" \
     --target "$target" --latest=false "${pre[@]}"; then
     echo "Released $tag"
     gh_status="[\`$tag\`]($release_url) (created)"
@@ -173,6 +183,9 @@ for loader in "${jars[@]}"; do
   jar="$id-$loader-$mc-$version.jar"
   if [ "$loader" = neoforge ]; then
     upload "$version" "$name $version" "$jar" '["neoforge"]' "$deps_common" || return 1
+  elif [ "$loader" = forge ]; then
+    # The same Modrinth project as the main build, so the version number carries the loader and game version.
+    upload "$version+forge-$mc" "$name $version for Forge $mc" "$jar" '["forge"]' "$deps_common" || return 1
   else
     # Fabric API's Modrinth project id is P7dR8mSH.
     deps=$(jq -c '. + [{project_id: "P7dR8mSH", dependency_type: "required"}]' <<<"$deps_common")
@@ -218,11 +231,18 @@ id_of() { # name type-slug-pattern: CurseForge's id for a game version, loader, 
      | map(select(.name == $n and ((.gameVersionTypeID as $g | $ids | index($g)) != null))) | .[0].id // empty' \
     "$RUNNER_TEMP/cf-versions.json"
 }
-local mcv neo fab quilt extras
-mcv=$(id_of "$mc" "^minecraft-") ; neo=$(id_of NeoForge '^modloader$'); fab=$(id_of Fabric '^modloader$'); quilt=$(id_of Quilt '^modloader$')
-[ -n "$mcv" ] && [ -n "$neo" ] && [ -n "$fab" ] || { echo "::error::CurseForge is missing the $mc, NeoForge or Fabric tag."; curseforge_status="Failed (tags)"; return 1; }
+local mcv neo fab forge quilt extras java l
+mcv=$(id_of "$mc" "^minecraft-") ; neo=$(id_of NeoForge '^modloader$'); fab=$(id_of Fabric '^modloader$')
+forge=$(id_of Forge '^modloader$'); quilt=$(id_of Quilt '^modloader$')
+[ -n "$mcv" ] || { echo "::error::CurseForge has no Minecraft $mc tag."; curseforge_status="Failed (tags)"; return 1; }
+for l in "${jars[@]}"; do
+  case "$l" in neoforge) [ -n "$neo" ] ;; fabric) [ -n "$fab" ] ;; forge) [ -n "$forge" ] ;; esac \
+    || { echo "::error::CurseForge has no $l loader tag."; curseforge_status="Failed (tags)"; return 1; }
+done
+# Minecraft before 1.20.5 runs on Java 17, later versions on Java 21.
+case "$mc" in 1.20|1.20.[0-4]|1.1[0-9]|1.1[0-9].*) java=17 ;; *) java=21 ;; esac
 # Java and side tags only help players filter; left off if CurseForge renames them.
-extras=$(for t in "Java 21:^java$" "Client:^environment$" "Server:^environment$"; do id_of "${t%%:*}" "${t#*:}"; done | jq -sc '.')
+extras=$(for t in "Java $java:^java$" "Client:^environment$" "Server:^environment$"; do id_of "${t%%:*}" "${t#*:}"; done | jq -sc '.')
 # curseforge_required: comma-separated CurseForge project slugs the mod needs on every loader.
 cf_deps_common=$(jq -nc --arg r "$cf_required" '$r | split(",") | map(gsub("^\\s+|\\s+$"; "") | select(length > 0)) | unique | map({slug: ., type: "requiredDependency"})')
 cf_upload() { # display-name jar game-version-ids-json relations-json
@@ -245,6 +265,8 @@ for loader in "${jars[@]}"; do
   jar="$id-$loader-$mc-$version.jar"
   if [ "$loader" = neoforge ]; then
     cf_upload "$name $version (NeoForge)" "$jar" "[$mcv, $neo]" "$cf_deps_common" || return 1
+  elif [ "$loader" = forge ]; then
+    cf_upload "$name $version (Forge $mc)" "$jar" "[$mcv, $forge]" "$cf_deps_common" || return 1
   else
     cf_upload "$name $version (Fabric)" "$jar" "$(jq -nc --argjson q "${quilt:-null}" "[$mcv, $fab, \$q] | map(select(. != null))")" \
       "$(jq -c '. + [{slug: "fabric-api", type: "requiredDependency"}]' <<<"$cf_deps_common")" || return 1
