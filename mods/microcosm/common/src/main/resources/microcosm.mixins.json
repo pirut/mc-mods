@@ -17,6 +17,7 @@
   "client": [
     "client.AbstractClientPlayerMixin",
     "client.CameraMixin",
+    "client.EntityRendererMixin",
     "client.GameRendererMixin",
     "client.LevelRendererMixin",
     "client.LocalPlayerMixin",
