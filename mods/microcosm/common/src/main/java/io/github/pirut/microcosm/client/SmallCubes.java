@@ -56,13 +56,23 @@ public final class SmallCubes {
     private static final int REACH = 5, REACH_UP = 3;
 
     /**
-     * How coarse the cubes of a space are, by how far it is from the player's: every small block of the nearest spaces,
-     * then one block of a cube for 2, 4 and 8 small blocks each way. The level of detail of the small world.
+     * How coarse the cubes of a space are, by how far it is from the player: every small block of the spaces within
+     * three quarters of a block of where the player stands, then one block of a cube for 2, 4 and 8 small blocks each
+     * way, a block further out each. Measured from the player and not from the player's block, so the space a player
+     * walks into has had every small block for most of a block's walk already: no change of detail is ever underfoot.
      */
-    private static int step(int dx, int dy, int dz) {
-        int far = Math.max(Math.max(Math.abs(dx), Math.abs(dz)), Math.abs(dy) - 1);
-        return far <= 1 ? 1 : far == 2 ? 2 : far == 3 ? 4 : 8;
+    private static int step(double far) {
+        return far < 0.75 ? 1 : far < 1.75 ? 2 : far < 2.75 ? 4 : 8;
     }
+
+    /** How far a space is from the player, in blocks: nothing for the player's own, and a block for each space up or down past the first. */
+    private static double far(double px, double pz, int bx, int bz, int dy) {
+        double x = px < bx ? bx - px : px > bx + 1 ? px - bx - 1 : 0, z = pz < bz ? bz - pz : pz > bz + 1 ? pz - bz - 1 : 0;
+        return Math.max(Math.max(x, z), Math.abs(dy) - 2);
+    }
+
+    /** A space keeps the coarseness it has until the player is well past the line, so a player on a line does not have it made over and over. */
+    private static final double SLACK = 0.12;
     /** Mesh jobs handed out in one tick, and meshes taken in in one frame. */
     private static final int JOBS_A_TICK = 48, UPLOADS_A_FRAME = 64;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
@@ -229,7 +239,7 @@ public final class SmallCubes {
         }
         try {
             takeSampled();
-            if (mc.player.tickCount % 5 == 0) plan(mc.player.blockPosition());
+            if (mc.player.tickCount % 5 == 0) plan(mc.player.position());
             if (mc.player.tickCount % 5 == 2) light(level);
             if (mc.player.tickCount % 5 == 3) hide();
             mesh();
@@ -302,16 +312,20 @@ public final class SmallCubes {
 
     private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}, CORNERS = {{1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
 
-    private static void plan(BlockPos feet) {
+    private static void plan(net.minecraft.world.phys.Vec3 at) {
+        BlockPos feet = BlockPos.containing(at);
         ClientLevel level = world;
         MicroTerrain made = terrain;
         // The player's own space first, then those round it.
         for (int turn = 0; turn < 3; turn++) for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
-            int step = step(dx, dy, dz);
-            if (turn != (dx == 0 && dy == 0 && dz == 0 ? 0 : step == 1 ? 1 : 2)) continue;
             int bx = feet.getX() + dx, by = feet.getY() + dy, bz = feet.getZ() + dz;
+            double far = far(at.x, at.z, bx, bz, dy);
+            int step = step(far);
+            if (turn != (dx == 0 && dy == 0 && dz == 0 ? 0 : step == 1 ? 1 : 2)) continue;
             long space = BlockPos.asLong(bx, by, bz);
             if (SAMPLING.contains(space)) continue;
+            Volume held = latest(space);
+            if (held != null && held.step != step && (held.step == step(far - SLACK) || held.step == step(far + SLACK))) step = held.step;
             int stamp = stamp(level, bx, by, bz) * 16 + step;
             if (NOTHING.containsKey(space) && NOTHING.get(space) == stamp) continue;
             Volume have = COMING.get(space);
@@ -515,7 +529,10 @@ public final class SmallCubes {
     private static void dirty(Volume volume, int cube) {
         if (volume.queued[cube] || volume.closed) return;
         volume.queued[cube] = true;
-        DIRTY.add(new long[] {volume.space, cube, COMING.get(volume.space) == volume ? 1 : 0});
+        long[] entry = {volume.space, cube, COMING.get(volume.space) == volume ? 1 : 0};
+        // The small blocks round the player before anything further off.
+        if (volume.step == 1) DIRTY.addFirst(entry);
+        else DIRTY.add(entry);
     }
 
     /** The space's cubes as they will be, or as they are shown. */
