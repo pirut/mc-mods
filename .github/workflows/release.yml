@@ -166,7 +166,11 @@ jobs:
         if: steps.pick.outputs.mods != ''
         with:
           distribution: temurin
-          java-version: 21
+          # A mod's Minecraft 1.20.1 Forge build (mods/<mod>-1.20.1/forge) compiles and tests on Java 17; the rest on
+          # Java 21, which is listed last so it is the default. Gradle finds 17 through JAVA_HOME_17_X64.
+          java-version: |
+            17
+            21
 
       - uses: gradle/actions/setup-gradle@v4
         if: steps.pick.outputs.mods != ''
@@ -207,12 +211,21 @@ jobs:
 
       # Chunks3's Credits page lists everyone who opened a Chunks3 issue or had a Chunks3 pull request merged.
       # Refresh it from GitHub so the release carries the current lists; if GitHub can't be read, the script keeps
-      # the checked-in lists and the build goes on.
+      # the checked-in lists and the build goes on. The Minecraft 1.20.1 Forge build (mods/chunks3-1.20.1) is the
+      # same mod with the same CREDITS.md, so it gets a copy of the same file.
       - name: Refresh Chunks3 credits
-        if: contains(format(' {0} ', steps.pick.outputs.mods), ' chunks3 ')
+        if: contains(format(' {0} ', steps.pick.outputs.mods), ' chunks3 ') || contains(format(' {0} ', steps.pick.outputs.mods), ' chunks3-1.20.1 ')
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 mods/chunks3/tools/update_credits.py
+          MODS: ${{ steps.pick.outputs.mods }}
+        run: |
+          set -euo pipefail
+          python3 mods/chunks3/tools/update_credits.py
+          case " $MODS " in
+            *" chunks3-1.20.1 "*)
+              cp mods/chunks3/common/src/main/resources/assets/chunks3/credits/credits.json \
+                mods/chunks3-1.20.1/common/src/main/resources/assets/chunks3/credits/credits.json ;;
+          esac
 
       - name: Build
         id: build
@@ -225,7 +238,7 @@ jobs:
           for m in $MODS; do
             tasks+=(":$m:build")
           done
-          ./gradlew --console=plain "${tasks[@]}"
+          ./gradlew --console=plain -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64 "${tasks[@]}"
 
       - name: Commit and push version bump
         id: commit
@@ -246,10 +259,11 @@ jobs:
               git add -- "mods/$m/CHANGELOG.md"
             fi
           done
-          # The "Refresh Chunks3 credits" step rewrites this tracked file. Commit it with the bump, so
+          # The "Refresh Chunks3 credits" step rewrites these tracked files. Commit them with the bump, so
           # the tag holds the lists the jar was built with and the tree is clean for the pull below.
-          credits="mods/chunks3/common/src/main/resources/assets/chunks3/credits/credits.json"
-          case " $MODS " in *" chunks3 "*) git add -- "$credits" ;; esac
+          credits="common/src/main/resources/assets/chunks3/credits/credits.json"
+          case " $MODS " in *" chunks3 "*) git add -- "mods/chunks3/$credits" ;; esac
+          case " $MODS " in *" chunks3-1.20.1 "*) git add -- "mods/chunks3/$credits" "mods/chunks3-1.20.1/$credits" ;; esac
 
           if git diff --cached --quiet; then
             echo "No staged changes under mods/."

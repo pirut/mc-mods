@@ -5,7 +5,8 @@
   "plugin": "io.github.pirut.chunks3.compat.create.CreateHeightMixins",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
-    "CreateHeightTargetsMixin"
+    "CreateHeightTargetsMixin",
+    "BigCannonsHeightTargetsMixin"
   ],
   "injectors": {
     "defaultRequire": 1

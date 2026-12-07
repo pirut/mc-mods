@@ -133,7 +133,10 @@ ext.checkNoNestedMods = { File jarFile ->
     def bad = []
     new java.util.zip.ZipFile(jarFile).withCloseable { outer ->
         outer.entries().findAll { !it.directory && it.name.endsWith('.jar') &&
-                (it.name.startsWith('META-INF/jarjar/') || it.name.startsWith('META-INF/jars/')) }.each { e ->
+                (it.name.startsWith('META-INF/jarjar/') || it.name.startsWith('META-INF/jars/')) &&
+                // MixinExtras is a library that ships a mods.toml for Forge 1.20.1, which has no copy of its own; its
+                // authors ask Forge mods to nest it, and Forge loads the newest nested copy.
+                !it.name.startsWith('META-INF/jarjar/mixinextras-forge-') }.each { e ->
             def zin = new java.util.zip.ZipInputStream(outer.getInputStream(e))
             def entry
             while ((entry = zin.nextEntry) != null) {

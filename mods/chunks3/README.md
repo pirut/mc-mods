@@ -88,7 +88,7 @@ The rest of the API:
 Sodium and Iris, with shader packs that support Voxy-style far terrain (Photon is the one it is tested with, but
 any Voxy-compatible pack should work), and packs with Distant Horizons support or neither, drawn through the pack's
 own programs. Lithium: Chunks3 turns off the Lithium features that read chunk sections directly. FerriteCore. Many
-content mods: Create (machines, contraptions and schematics at any height, Flywheel's moving parts), Mekanism, AE2,
+content mods: Create (machines, contraptions and schematics at any height, elevators whose floors are thousands of blocks apart, Flywheel's moving parts), Mekanism, AE2,
 Waystones, Xaero's maps, JourneyMap, vanilla filled maps, Chunky, Cobblemon, Twilight Forest, the Aether, Sable
 (ships far from the origin), CC: Tweaked, WorldEdit (NeoForge), Axiom (Fabric, and NeoForge through Sinytra
 Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes and
@@ -96,6 +96,10 @@ Immersive Vehicles; ores and trees other mods add to biomes, and biome mods' blo
 chunk-loader mods keep their cubes loaded (`chunkLoaderCubeLimit` in `config/chunks3-server.properties`). Distant
 Horizons is paused in cubic dimensions, since Chunks3 draws its own distant terrain. On Fabric the mod-compat
 mixins are skipped for now, as in Earth Platform.
+
+Not compatible: C2Chunk, another cubic-chunks engine. It overrides the world's height and the dimension types
+Chunks3 builds on, so the game refuses to start with both installed (an "incompatible" dependency on NeoForge,
+"breaks" on Fabric).
 
 Developer flags are `-Dchunks3.*` system properties (for example `-Dchunks3.far.fade=false`), listed in
 [`FLAGS.md`](FLAGS.md): Earth Platform's engine flags, renamed from `earthplatform.*`. The local performance log is

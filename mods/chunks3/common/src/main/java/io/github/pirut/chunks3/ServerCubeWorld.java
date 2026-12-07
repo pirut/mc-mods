@@ -1018,6 +1018,31 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!closed) resident.keep(holder, ResidentCubes.around(at));
     }
 
+    /**
+     * Server thread. Keeps these cubes ({@link CubeKey#pack} keys) loaded for {@code holder}, in place of what it kept
+     * before, for {@code ticks} ticks unless kept again: for a machine that moves through cubes no player is near, such
+     * as an elevator's cage on its way to a far floor, which keeps its way again every tick while it moves and needs
+     * nothing to let go once it stops. Cubes not loaded are asked of the workers, never made here. Holders compare by
+     * {@code equals}, as for {@link #keepAround}.
+     */
+    public void keepFor(Object holder, int ticks, long[] keys) {
+        if (closed) return;
+        resident.keepUntil(holder, keys, (long) this.ticks + Math.max(1, ticks));
+        for (long key : keys) if (!cubes.containsKey(key)) request(key, true);
+    }
+
+    /**
+     * Server thread. The saved cubes of one cube column, at any height, as {@link CubeKey#pack} keys: where blocks a
+     * player placed can be, though nobody is near. Empty when the save can't be read.
+     */
+    public LongList savedIn(int cubeX, int cubeZ) {
+        try { return storage.savedIn(cubeX, cubeX, cubeZ, cubeZ); }
+        catch (java.io.IOException failure) {
+            Cubic.LOGGER.warn("Could not list the saved cubes of column {}, {}", cubeX, cubeZ, failure);
+            return LongList.of();
+        }
+    }
+
     /** Server thread. Lets go of the cubes {@code holder} kept; the unload pass drops them once no player is near. */
     public void release(Object holder) { resident.release(holder); }
 
@@ -1717,6 +1742,7 @@ public final class ServerCubeWorld extends CubeWorld {
         // Cubes whose data came in are let go, for this tick's request passes (players' budgeted, nearest-first pass,
         // leases, arrivals) to ask for again if they are still wanted.
         parked.wake();
+        resident.lapse(ticks);
         // One allowance a tick for every lease, new or waiting: a big lease's cubes come over several ticks, never
         // stopped by the players' demand, which takes the rest of the pending cap in the pass that follows.
         leaseAllowance.reset(pending.size());

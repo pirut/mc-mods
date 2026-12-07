@@ -18,6 +18,16 @@
   now lit by it however far below its own column's top it is; sky light also reaches a few steps sideways under an
   overhang, as it does near by. Faces more than 15 blocks down a cliff, and the stems of tall thin things, used to
   draw black.
+- **Ships stay precise however far they fly.** Sable's physics works in 32-bit floats, so Chunks3 keeps its scene near
+  zero by subtracting an origin from every position. That origin was set by the first ship and only moved once the
+  scene was empty, so a ship that flew or was teleported far from where the first one was built lost precision: at
+  2,000 km out, a ship pushed sideways at a block a second did not move at all. The origin now follows what is in
+  the scene: once a ship, box or contraption is more than 4,096 blocks from it, the scene moves so the origin is in
+  the middle of everything again, keeping ships' speed and spin, and moving the ground under them, constraints held
+  to the world, ropes and contraptions fixed in the world with it. The same ship now drifts 3.2 blocks in 3.8
+  seconds, and ships resting on the ground stay where they are through the move. Ships far apart in one world share
+  the middle between them. Collision sounds and particles where a ship hits the ground now play at the ship, not
+  thousands of blocks away. `-Dchunks3.sable.followShips=false` turns the following off.
 
 ## 0.1.0-beta.9
 
