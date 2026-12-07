@@ -49,4 +49,20 @@ abstract class PlayerScaleMixin {
         item.setPos(self.getX(), self.getEyeY() - 0.3 * scale, self.getZ());
         item.setDeltaMovement(item.getDeltaMovement().scale(Math.max(0.35, scale)));
     }
+
+    /**
+     * A small player's footsteps sound of the small block they tread on (sand, planks they laid, a log), not of the
+     * full-size block far below it.
+     */
+    @Inject(method = "playStepSound", at = @At("HEAD"), cancellable = true)
+    private void microcosm$smallFootstep(net.minecraft.core.BlockPos pos, net.minecraft.world.level.block.state.BlockState state,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        Player self = (Player) (Object) this;
+        if (self.getScale() > io.github.pirut.microcosm.InPlace.WALKS || self.isInWater()) return;
+        net.minecraft.world.level.block.state.BlockState under = io.github.pirut.microcosm.InPlace.underfoot(self);
+        if (under == null) return;
+        net.minecraft.world.level.block.SoundType sound = under.getSoundType();
+        self.playSound(sound.getStepSound(), sound.getVolume() * 0.15F, sound.getPitch());
+        info.cancel();
+    }
 }

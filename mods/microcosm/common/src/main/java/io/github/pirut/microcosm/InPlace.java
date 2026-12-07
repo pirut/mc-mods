@@ -349,6 +349,20 @@ public final class InPlace {
         return all == null ? others : all;
     }
 
+    /** The solid small block a small entity stands on, or null when it stands on none. */
+    public static @Nullable BlockState underfoot(Entity entity) {
+        MicroTerrain terrain = terrain(entity.level());
+        if (terrain == null) return null;
+        int scale = MicroSpace.SCALE;
+        try {
+            BlockState state = block(entity.level(), terrain, (int) Math.floor(entity.getX() * scale), (int) Math.floor(entity.getY() * scale - 0.2),
+                    (int) Math.floor(entity.getZ() * scale));
+            return state != null && state.blocksMotion() ? state : null;
+        } catch (RuntimeException failure) {
+            return null;
+        }
+    }
+
     /** The height to stand at in a spot: on the highest small block at or a little over the feet, or where the feet are. */
     public static double floor(Level level, MicroTerrain terrain, double x, double y, double z) {
         int scale = MicroSpace.SCALE;

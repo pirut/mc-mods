@@ -4,6 +4,7 @@
   "package": "io.github.pirut.microcosm.mixin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "ArrowScaleMixin",
     "BlockItemMixin",
     "EntityMixin",
     "EntityScaleMixin",
@@ -15,7 +16,8 @@
     "ServerPlayerScaleMixin",
     "ServerGamePacketListenerMixin",
     "ServerLevelMixin",
-    "ServerPropertiesMixin"
+    "ServerPropertiesMixin",
+    "ThrownScaleMixin"
   ],
   "client": [
     "client.AbstractClientPlayerMixin",
