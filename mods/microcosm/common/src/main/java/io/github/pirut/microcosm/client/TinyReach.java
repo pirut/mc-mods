@@ -236,7 +236,7 @@ public final class TinyReach {
         // The block's own outline, as the game draws it round a block looked at: a bush or flower gets its own small box.
         BlockState aimed = Minecraft.getInstance().level == null ? null : InPlace.block(Minecraft.getInstance().level, InPlace.terrain(Minecraft.getInstance().level), tx, ty, tz);
         net.minecraft.world.phys.shapes.VoxelShape shape = aimed == null ? net.minecraft.world.phys.shapes.Shapes.block()
-                : aimed.getShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+                : InPlace.shape(aimed);
         if (shape.isEmpty()) shape = net.minecraft.world.phys.shapes.Shapes.block();
         VertexConsumer lines = buffers.getBuffer(RenderType.lines());
         pose.pushPose();
