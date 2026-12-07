@@ -9,8 +9,7 @@ import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Constant;
-import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -21,23 +20,18 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  */
 @Mixin(LivingEntity.class)
 abstract class LivingEntityMixin {
-    /** A small player walks as fast as a small thing does. (Not by the speed attribute: the game widens and narrows the view by that.) */
-    @Inject(method = "getSpeed", at = @At("RETURN"), cancellable = true)
-    private void microcosm$smallPace(CallbackInfoReturnable<Float> info) {
-        if (!((Object) this instanceof Player player)) return;
+    /**
+     * The root of moving in proportion. A small player's motion is kept in their own size: speeds, gravity, jumps,
+     * flying, swimming, climbing, knockback, elytra and rockets all work in body lengths as they do for anyone, and only
+     * where the body actually moves through the world is that motion made as small as the body. So everything the game
+     * adds to a player's motion, now or in any other mod, is in proportion without being scaled one by one.
+     */
+    @ModifyArg(method = {"travel", "handleRelativeFrictionAndCalculateMovement"}, index = 1, at = @At(value = "INVOKE",
+            target = "move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V"))
+    private net.minecraft.world.phys.Vec3 microcosm$inOwnSize(net.minecraft.world.phys.Vec3 motion) {
+        if (!((Object) this instanceof Player player)) return motion;
         float scale = player.getScale();
-        if (scale < 0.999F) info.setReturnValue(info.getReturnValueF() * scale);
-    }
-
-    /** A sprinting jump throws a small player as far forward as a small jump goes, not a full-size one. */
-    @Inject(method = "jumpFromGround", at = @At("TAIL"))
-    private void microcosm$smallLeap(CallbackInfo info) {
-        LivingEntity self = (LivingEntity) (Object) this;
-        float scale = self.getScale();
-        if (scale > 0.999F || !self.isSprinting()) return;
-        float turn = self.getYRot() * (float) (Math.PI / 180.0);
-        double back = 0.2 * (1 - scale);
-        self.setDeltaMovement(self.getDeltaMovement().add(net.minecraft.util.Mth.sin(turn) * back, 0, -net.minecraft.util.Mth.cos(turn) * back));
+        return scale < 0.999F ? motion.scale(scale) : motion;
     }
 
     /**
@@ -47,17 +41,6 @@ abstract class LivingEntityMixin {
     private void microcosm$soft(DamageSource source, float amount, CallbackInfoReturnable<Boolean> info) {
         if (!((Object) this instanceof Player player)) return;
         if (Shrinking.onTrip(player) && (source.is(DamageTypes.IN_WALL) || source.is(DamageTypes.FALL) || source.is(DamageTypes.CRAMMING))) info.setReturnValue(false);
-    }
-
-    /**
-     * The game stops any movement slower than 0.003 blocks a tick, which is every movement of
-     * someone 1/128 of their size: they would hang in the air and creep. The limit shrinks with them.
-     */
-    @ModifyConstant(method = "aiStep", constant = @Constant(doubleValue = 0.003))
-    private double microcosm$smallMovesCount(double limit) {
-        if (!((Object) this instanceof Player player)) return limit;
-        float scale = player.getScale();
-        return scale < 0.999F ? limit * scale : limit;
     }
 
     /** A cow that brushes past someone 1/128 of its size would throw them a block away: the small are not shoved. */

@@ -142,12 +142,15 @@ public final class Shrinking {
         if (instance != null) instance.setBaseValue(scale);
         boolean changed = scale < 0.999;
         for (Holder<Attribute> attribute : SIZED) modifier(player, attribute, SIZE, scale - 1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, changed);
+        // Gravity and jumps were once made smaller here; motion is now kept in the player's own size (LivingEntityMixin).
+        for (Holder<Attribute> attribute : RETIRED) modifier(player, attribute, SIZE, 0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, false);
         // A fall from a block's edge is a fall of 128 small blocks, and a slow one: it does not hurt.
         modifier(player, Attributes.FALL_DAMAGE_MULTIPLIER, SOFT_FALL, -1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, scale <= InPlace.WALKS);
     }
 
-    private static final List<Holder<Attribute>> SIZED = List.of(Attributes.JUMP_STRENGTH, Attributes.GRAVITY,
-            Attributes.STEP_HEIGHT, Attributes.BLOCK_INTERACTION_RANGE, Attributes.ENTITY_INTERACTION_RANGE);
+    private static final List<Holder<Attribute>> SIZED = List.of(Attributes.STEP_HEIGHT, Attributes.BLOCK_INTERACTION_RANGE,
+            Attributes.ENTITY_INTERACTION_RANGE);
+    private static final List<Holder<Attribute>> RETIRED = List.of(Attributes.JUMP_STRENGTH, Attributes.GRAVITY);
 
     private static void modifier(ServerPlayer player, Holder<Attribute> attribute, ResourceLocation id, double amount,
                                  AttributeModifier.Operation operation, boolean on) {

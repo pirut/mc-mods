@@ -221,6 +221,29 @@ public final class Smoke implements ClientModInitializer {
             LOG.info("[smoke] place: {}", call(() -> io.github.pirut.microcosm.client.TinyReach.use()));
             shot("fabric-05-dug-and-built");
         });
+        step("fly", () -> {
+            // Creative flight while small: up and away by small blocks, not by full-size ones.
+            run(() -> {
+                var abilities = mc().player.getAbilities();
+                abilities.mayfly = true;
+                abilities.flying = true;
+                mc().player.onUpdateAbilities();
+            });
+            double from = call(() -> mc().player.getY());
+            run(() -> mc().options.keyJump.setDown(true));
+            Thread.sleep(1000);
+            run(() -> mc().options.keyJump.setDown(false));
+            Thread.sleep(500);
+            double rose = call(() -> mc().player.getY()) - from;
+            LOG.info("[smoke] flew up {} blocks ({} small blocks) in a second {}", rose, rose * 128, where());
+            shot("fabric-055-flown");
+            run(() -> {
+                mc().player.getAbilities().flying = false;
+                mc().player.onUpdateAbilities();
+            });
+            if (rose > 0.3 || rose < 0.002) throw new IllegalStateException("small flight rose " + rose + " blocks in a second");
+            Thread.sleep(2000);
+        });
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);

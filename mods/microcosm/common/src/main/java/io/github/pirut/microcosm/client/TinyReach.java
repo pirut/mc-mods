@@ -103,7 +103,9 @@ public final class TinyReach {
             BlockState state = InPlace.block(mc.level, terrain, x, y, z);
             // A block of the normal world is in the way: that is the game's own to deal with.
             if (state == null) return;
-            if (state.blocksMotion() || !state.isAir() && InPlace.changed(mc.level, x, y, z) != null) {
+            // Anything with an outline is aimed at, as at full size: grass, flowers and bushes too, not only what is solid.
+            if (!state.isAir() && (state.blocksMotion() || !state.getShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
+                    || InPlace.changed(mc.level, x, y, z) != null)) {
                 has = true;
                 tx = x;
                 ty = y;

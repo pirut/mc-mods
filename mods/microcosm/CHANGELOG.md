@@ -37,3 +37,7 @@
 - Bits of small blocks being dug are little cubes of the block that fly, tumble and settle on the small ground (the game's own particles did not show at that size).
 - A small player no longer shoves a full-size player or mob standing on the same spot.
 - Name tags of small players shrink with them, just over their heads, instead of a full-size tag that gives them away.
+- A small player's motion is worked out in their own size and made small only where they move, so everything moves in
+  proportion: walking, jumping, falling, creative flight (which shot a small player far up), swimming, climbing,
+  knockback, elytra and rockets.
+- Grass, flowers, bushes and other plants in the small world can be aimed at and broken, like any small block.
