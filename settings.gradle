@@ -18,13 +18,14 @@ rootProject.name = 'mc-mods'
 include 'common-lib'
 
 // Every folder in mods/ with a gradle.properties is a mod, and becomes the project :<folder>. Its loader folders
-// (neoforge/, fabric/) with a build.gradle become :<folder>:neoforge and :<folder>:fabric. common/ is not a
-// project: its sources are compiled into each loader's jar.
+// (neoforge/, fabric/, and forge/ for a mod's Minecraft 1.20.1 Forge build) with a build.gradle become
+// :<folder>:neoforge, :<folder>:fabric and :<folder>:forge. common/ is not a project: its sources are compiled into
+// each loader's jar.
 def addMod = { File dir ->
     def name = dir.name
     include ":$name"
     project(":$name").projectDir = dir
-    ['neoforge', 'fabric'].each { loader ->
+    ['neoforge', 'fabric', 'forge'].each { loader ->
         if (new File(dir, "$loader/build.gradle").exists()) {
             include ":$name:$loader"
             project(":$name:$loader").projectDir = new File(dir, loader)

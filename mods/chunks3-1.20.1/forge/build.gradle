@@ -1,0 +1,16 @@
+plugins {
+    id 'mcmods.forge'
+}
+
+dependencies {
+    // The far renderer reads shader packs through Oculus, and the Chunks3 page sits in Embeddium's Video Settings,
+    // when they are installed; never bundled. Forge 1.20.1 mod jars are in SRG names: modCompileOnly remaps them.
+    modCompileOnly("maven.modrinth:oculus:${modMetadata.oculus_version}") { transitive = false }
+    modCompileOnly("maven.modrinth:embeddium:${modMetadata.embeddium_version}") { transitive = false }
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    testImplementation 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.withType(Test).configureEach {
+    testLogging { events 'failed'; exceptionFormat 'full' }
+}

@@ -50,6 +50,13 @@ assert_bump "auto unreleased stable" "cc-agent-v0.5.2" cc-agent 0.5.3 auto 0.5.3
 assert_bump "auto unreleased alpha" "pirutlib-v0.1.0-alpha.3" pirutlib 0.1.0-alpha.4 auto 0.1.0-alpha.4
 assert_bump "auto unreleased empty tags" "" chunks3 0.1.0-alpha.1 auto 0.1.0-alpha.1
 
+# A mod's Minecraft 1.20.1 build (mods/chunks3-1.20.1) shares the version but not the tag with the main build:
+# neither one's releases count for the other.
+both_tags=$'chunks3-v0.1.0-beta.9\nchunks3-1.20.1-v0.1.0-beta.8'
+assert_bump "1.20.1 build unreleased beside main build" "$both_tags" chunks3-1.20.1 0.1.0-beta.9 auto 0.1.0-beta.9
+assert_bump "1.20.1 build released" "$both_tags" chunks3-1.20.1 0.1.0-beta.8 auto 0.1.0-beta.9
+assert_bump "main build ignores 1.20.1 tags" $'chunks3-1.20.1-v0.1.0-beta.10' chunks3 0.1.0-beta.10 auto 0.1.0-beta.10
+
 # mode: auto (already released increments next)
 assert_bump "auto released stable" "cc-agent-v0.5.2" cc-agent 0.5.2 auto 0.5.3
 assert_bump "auto released alpha" "pirutlib-v0.1.0-alpha.3" pirutlib 0.1.0-alpha.3 auto 0.1.0-alpha.4
