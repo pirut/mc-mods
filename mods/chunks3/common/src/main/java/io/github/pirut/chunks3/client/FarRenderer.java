@@ -151,6 +151,13 @@ public final class FarRenderer {
      * left thousands queued in the old order, and the view in front waited behind them.
      */
     private static final int IN_FLIGHT = Integer.getInteger("chunks3.far.inFlight", 192);
+    /**
+     * The most asked for at once when the server keeps up (see {@link FarRequestWindow}), {@code
+     * -Dchunks3.far.mostInFlight}; setting {@code chunks3.far.inFlight} keeps it at that number as before.
+     */
+    private static final int MOST_IN_FLIGHT = System.getProperty("chunks3.far.inFlight") != null ? IN_FLIGHT
+            : Math.clamp(Integer.getInteger("chunks3.far.mostInFlight", 4096), IN_FLIGHT, 16384);
+    private final FarRequestWindow inFlight = new FarRequestWindow(IN_FLIGHT, MOST_IN_FLIGHT);
     /** Far mesher threads: two, or a quarter of the cores on bigger machines, so meshing keeps up with the server's workers. */
     private static final int MESH_THREADS = Math.clamp(Integer.getInteger("chunks3.far.meshThreads", Math.clamp(Runtime.getRuntime().availableProcessors() / 4, 2, 4)), 1, 16);
     private static final ExecutorService MESHER = Executors.newFixedThreadPool(MESH_THREADS,
@@ -839,6 +846,7 @@ public final class FarRenderer {
     public void receive(CubePayloads.FarColumnData payload) {
         if (closed || !Far.valid(payload.key())) return;
         if(BuildInfo.diagnostics()){diagnosticReceivedColumns++;diagnosticReceivedEstimatedBytes+=payload.size();}
+        if (!payload.preview()) inFlight.received();
         if (payload.preview()) {
             // A stand-in that comes after the real column is of no use; and the real one stays asked for.
             Column have = columns.get(payload.key());
@@ -1055,6 +1063,7 @@ public final class FarRenderer {
         reach = Far.reach();
         outer = Far.outer();
         ticks++;
+        inFlight.tick();
         var player = Minecraft.getInstance().player;
         if (closed || player == null) return;
         decode();
@@ -1458,7 +1467,7 @@ public final class FarRenderer {
 
     private boolean fillingPatch() { return patch != null && patch.filling(); }
 
-    private int requestWindow() { return fillingPatch() ? Math.min(IN_FLIGHT, PATCH_BACKGROUND_COLUMNS) : IN_FLIGHT; }
+    private int requestWindow() { return fillingPatch() ? Math.min(IN_FLIGHT, PATCH_BACKGROUND_COLUMNS) : inFlight.size(); }
 
     private void askPreviews() {
         int room = Math.min(requestWindow() - previewsAsked.size(), CubePayloads.FarPreviewRequest.MAX_KEYS);
