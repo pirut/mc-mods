@@ -859,7 +859,8 @@ public final class ShotsMod {
         // Small digs and builds; big should see it all.
         if (small) {
             float facing = call(() -> openWay());
-            select(2);
+            // By hand, so each small block takes a while and its bits are seen flying.
+            select(5);
             run(() -> lookNow(facing, 45));
             Thread.sleep(500);
             LOG.info("[shots] duo: digging at {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())));
@@ -868,11 +869,11 @@ public final class ShotsMod {
             Thread.sleep(350);
             LOG.info("[shots] duo: particles while digging {}", call(() -> mc().particleEngine.countParticles()));
             stage("small digging", () -> shot("duo-06a-small-digging"));
-            Thread.sleep(1200);
+            Thread.sleep(2500);
             io.github.pirut.microcosm.client.TinyReach.held = false;
             select(1);
-            // Down at the floor of the hole, which is in reach.
-            run(() -> lookNow(facing, 75));
+            // At the ground a little ahead: right below, the block would go where the player stands, which the game refuses.
+            run(() -> lookNow(facing, 58));
             Thread.sleep(500);
             LOG.info("[shots] duo: placing at {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())));
             for (int i = 0; i < 4; i++) {
