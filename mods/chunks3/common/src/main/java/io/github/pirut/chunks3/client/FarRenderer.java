@@ -1316,9 +1316,7 @@ public final class FarRenderer {
 
         private void orderPreviews(LongArrayList keys) {
             keys.removeIf((long key) -> asked.containsKey(key) && tick - asked.get(key) <= RETRY_TICKS);
-            Long2LongOpenHashMap rank = new Long2LongOpenHashMap(keys.size());
-            for (long key : keys) rank.put(key, standInOrder(key, bx, bz, lookX, lookZ, finest));
-            keys.unstableSort((a, b) -> Long.compare(rank.get(a), rank.get(b)));
+            FarRequests.sortByRank(keys, key -> standInOrder(key, bx, bz, lookX, lookZ, finest));
             out.previews.addAll(keys);
         }
 
