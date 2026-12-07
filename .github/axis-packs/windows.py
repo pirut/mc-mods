@@ -34,8 +34,8 @@ def prism_profile(version):
     # Prism supplies this classpath, the wrapper reads the official installer profile and runs its processors.
     # A CI runner has no signed-in Prism account. Exercise the Java entry point directly.
     hashes = {
-        "21.1.259": "92dbf3e64273df2e910906bc9b425e62cba3f718b55b48349fe679172534d1d4",
-        "21.1.267": "6d67c52cbf5a82146aa4dbf958216ce2b15446e09d952d0c150bbe663f411964",
+        "21.1.259": "66e6f99a4ef48378eb81a87d12c0c9c0b6a47727c0e98dddb3e90aace38a3ae6",
+        "21.1.267": "29a7629f3da4645c2cfa2ddc38d9aa3ee83a0e7815689b5139a5d5497ed87c84",
     }
     with urlopen(f"https://meta.prismlauncher.org/v1/net.neoforged/{version}.json") as r:
         raw = r.read()
