@@ -15,3 +15,30 @@ dependencies {
     implementation project(path: ':chunks3:fabric', configuration: 'namedElements')
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only Fabric smoke test (.github/workflows/microcosm-fabric.yml): its own mod (microcosmsmoke) in its own source
+// set, never in the release jar, loaded only by the smokeClient run, idle unless MICROCOSM_SMOKE_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    smoke {
+        compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+        runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
+    }
+}
+
+loom {
+    mods {
+        microcosm { sourceSet sourceSets.main }
+        microcosmsmoke { sourceSet sourceSets.smoke }
+    }
+    runs {
+        smokeClient {
+            client()
+            source sourceSets.smoke
+            runDir 'run-smoke'
+            vmArgs '-Xmx6G'
+            programArgs '--width', '1280', '--height', '720'
+        }
+    }
+}
