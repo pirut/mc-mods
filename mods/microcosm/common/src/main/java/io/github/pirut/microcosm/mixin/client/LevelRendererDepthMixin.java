@@ -24,6 +24,7 @@ abstract class LevelRendererDepthMixin {
     @Inject(method = "renderLevel", at = @At("RETURN"))
     private void microcosm$nearSlice(DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture lightTexture,
             Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo info) {
+        io.github.pirut.microcosm.client.Shadows.render(frustumMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
         Depths.end(frustumMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
     }
 }
