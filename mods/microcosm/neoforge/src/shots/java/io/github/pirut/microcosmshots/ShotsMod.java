@@ -643,6 +643,29 @@ public final class ShotsMod {
         run(() -> mc().player.getInventory().selected = 0);
         film.sleep(300);
 
+        // 4b. Across the edge of a block into the next block's small world, then all the way round: where JR saw
+        // the small world change and load in jerks.
+        server((level, p) -> p.teleportTo(level, Math.floor(p.getX()) + 0.95, p.getY() + 3.0 / 128, Math.floor(p.getZ()) + 0.5, -90, 6));
+        film.sleep(1500);
+        film.start("6-edge", t -> lookNow((float) (-90 + 6 * Math.sin(t * 0.6)), 4));
+        run(() -> {
+            mc().options.keyUp.setDown(true);
+            mc().options.keyJump.setDown(true);
+        });
+        for (int half = 1; half <= 10; half++) {
+            film.sleep(500);
+            LOG.info("[shots] film: edge, {} s: at {} small cubes {}", half / 2.0, where(), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+        }
+        run(() -> {
+            mc().options.keyUp.setDown(false);
+            mc().options.keyJump.setDown(false);
+        });
+        film.sleep(1500);
+        film.stop();
+        film.start("7-turn", t -> lookNow((float) (-90 + 120 * t), (float) (10 * Math.sin(t * 1.1))));
+        film.sleep(3000);
+        film.stop();
+
         // 4. Grow back, on the same spot.
         film.start("5-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
