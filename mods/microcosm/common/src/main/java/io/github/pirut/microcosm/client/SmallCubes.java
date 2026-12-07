@@ -77,6 +77,7 @@ public final class SmallCubes {
     private static final int JOBS_A_TICK = 48, UPLOADS_A_FRAME = 64;
     /** How long, at the most, handing out mesh jobs may take of one tick and taking meshes in may take of one frame. */
     private static final long MESH_NANOS = 2_500_000, UPLOAD_NANOS = 2_000_000;
+    private static long uploaded;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, work -> {
         Thread thread = new Thread(work, "Microcosm small cubes");
@@ -672,8 +673,10 @@ public final class SmallCubes {
     /** Takes in finished meshes. Render thread. */
     private static void upload() {
         List<RenderType> types = CubeMeshes.layers();
-        long began = System.nanoTime();
-        for (int taken = 0; taken < UPLOADS_A_FRAME && (taken < 2 || System.nanoTime() - began < UPLOAD_NANOS); taken++) {
+        // A slice of the frame: two milliseconds where frames are quick, more where each is long anyway.
+        long began = System.nanoTime(), most = Math.clamp((began - uploaded) * 3 / 20, UPLOAD_NANOS, 30_000_000L);
+        uploaded = began;
+        for (int taken = 0; taken < UPLOADS_A_FRAME && (taken < 2 || System.nanoTime() - began < most); taken++) {
             Meshed meshed = MESHED.poll();
             if (meshed == null) break;
             Volume volume = meshed.volume;
