@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * The sounds a small player makes (their steps, their digging and building, a bow let go) carry as far as a small
+ * The sounds a small player makes (their steps, their digging and building) carry as far as a small
  * thing's sounds do: sixteen of their own blocks, fading with distance, not sixteen full-size blocks at full strength.
  * A full-size player does not hear someone 1/128 their size walking about a house away; another small player close by
  * does.
