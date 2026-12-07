@@ -28,6 +28,7 @@
     "client.LocalPlayerMixin",
     "client.LocalPlayerScaleMixin",
     "client.MinecraftMixin",
+    "client.PickMixin",
     "client.WorldCreationUiStateMixin"
   ],
   "injectors": {
