@@ -227,6 +227,17 @@ public final class Smoke implements ClientModInitializer {
             Thread.sleep(500);
             boolean early = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
             LOG.info("[smoke] place while standing (should be refused): {}", early);
+            LOG.info("[smoke] before the pillar: jump strength {}, gravity {}, speed {}, abilities flying {} mayfly {} creative {}", call(() -> mc().player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH)),
+                    call(() -> mc().player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.GRAVITY)), call(() -> mc().player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED)),
+                    call(() -> mc().player.getAbilities().flying), call(() -> mc().player.getAbilities().mayfly), call(() -> mc().player.isCreative()));
+            run(() -> mc().options.keyJump.setDown(true));
+            for (int t = 0; t < 12; t++) {
+                LOG.info("[smoke] jump tick {}: y {} motion {} ground {} jumping {}", t, call(() -> mc().player.getY() * 128), call(() -> mc().player.getDeltaMovement()),
+                        call(() -> mc().player.onGround()), call(() -> mc().player.input.jumping));
+                Thread.sleep(50);
+            }
+            run(() -> mc().options.keyJump.setDown(false));
+            Thread.sleep(800);
             double from = call(() -> mc().player.getY());
             int placed = 0;
             for (int i = 0; i < 3; i++) {
