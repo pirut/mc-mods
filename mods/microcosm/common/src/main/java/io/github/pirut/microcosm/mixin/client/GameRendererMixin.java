@@ -66,7 +66,8 @@ public abstract class GameRendererMixin {
         info.cancel();
         float step = player.walkDist - player.walkDistO;
         float walked = -(player.walkDist + step * partialTick);
-        float bob = Math.min(0.1F, Mth.lerp(partialTick, player.oBob, player.bob) / Math.max(scale, 1.0E-3F));
+        // How hard the view bobs goes by how fast the player moves, which is kept in their own size already.
+        float bob = Mth.lerp(partialTick, player.oBob, player.bob);
         float shift = microcosm$hand ? 1.0F : scale;
         pose.translate(Mth.sin(walked * (float) Math.PI) * bob * 0.5F * shift, -Math.abs(Mth.cos(walked * (float) Math.PI) * bob) * shift, 0.0F);
         pose.mulPose(Axis.ZP.rotationDegrees(Mth.sin(walked * (float) Math.PI) * bob * 3.0F));

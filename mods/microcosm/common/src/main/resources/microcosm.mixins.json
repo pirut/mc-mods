@@ -6,8 +6,10 @@
   "mixins": [
     "BlockItemMixin",
     "EntityMixin",
+    "EntityScaleMixin",
     "LivingEntityMixin",
-    "PlayerMixin",
+    "LivingScaleMixin",
+    "PlayerScaleMixin",
     "RangedAttributeAccess",
     "ServerPlayerGameModeMixin",
     "ServerGamePacketListenerMixin",
@@ -17,10 +19,12 @@
   "client": [
     "client.AbstractClientPlayerMixin",
     "client.CameraMixin",
+    "client.CameraScaleMixin",
     "client.EntityRendererMixin",
     "client.GameRendererMixin",
     "client.LevelRendererMixin",
     "client.LocalPlayerMixin",
+    "client.LocalPlayerScaleMixin",
     "client.MinecraftMixin",
     "client.WorldCreationUiStateMixin"
   ],
