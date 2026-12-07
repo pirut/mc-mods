@@ -326,6 +326,8 @@ public final class MiniWorlds {
         if (TinyBuilds.any(over)) {
             for (int z = 0; z < n; z += step) for (int x = 0; x < n; x += step) {
                 int i = z * n + x, deep = sunk[i];
+                // A plant that was broken, or has something built in its place, is not drawn.
+                if (plants[i] != null && TinyBuilds.at(over, Builds.local(x, Profile.DEEPEST - deep, z)) != null) plants[i] = null;
                 while (deep < Profile.DEEPEST) {
                     BlockState there = TinyBuilds.at(over, Builds.local(x, Profile.DEEPEST - 1 - deep, z));
                     if (there == null || !there.isAir()) break;

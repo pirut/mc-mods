@@ -266,6 +266,7 @@ public final class Smoke implements ClientModInitializer {
             if (rose > 0.3 || rose < 0.002) throw new IllegalStateException("small flight rose " + rose + " blocks in a second");
             Thread.sleep(2000);
         });
+        step("plants", this::plants);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -281,5 +282,118 @@ public final class Smoke implements ClientModInitializer {
             LOG.info("[smoke] grown {}", where());
             shot("fabric-06-grown");
         });
+    }
+
+    /** The small block at a place as the client has it, and as the server has it. */
+    private static net.minecraft.world.level.block.state.BlockState clientBlock(int x, int y, int z) throws Exception {
+        return call(() -> io.github.pirut.microcosm.InPlace.block(mc().level, io.github.pirut.microcosm.InPlace.terrain(mc().level), x, y, z));
+    }
+
+    private static net.minecraft.world.level.block.state.BlockState serverBlock(int x, int y, int z) throws Exception {
+        var server = mc().getSingleplayerServer();
+        return server.submit(() -> {
+            var level = server.getPlayerList().getPlayers().get(0).serverLevel();
+            return io.github.pirut.microcosm.InPlace.block(level, io.github.pirut.microcosm.InPlace.terrain(level), x, y, z);
+        }).get(60, TimeUnit.SECONDS);
+    }
+
+    private static String name(net.minecraft.world.level.block.state.BlockState state) {
+        return state == null ? "(no small world)" : BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+    }
+
+    /**
+     * A small plant near the player with level, open ground two small blocks to its west to stand on: its place, or
+     * null. {@code not} is a plant to pass over.
+     */
+    private static int[] findPlant(int[] not) throws Exception {
+        return call(() -> {
+            var level = mc().level;
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            var p = mc().player;
+            int cx = (int) Math.floor(p.getX() * 128), cy = (int) Math.floor(p.getY() * 128), cz = (int) Math.floor(p.getZ() * 128);
+            int[] best = null;
+            double bestFar = Double.MAX_VALUE;
+            for (int dx = -40; dx <= 40; dx++) for (int dz = -40; dz <= 40; dz++) for (int dy = 30; dy >= -30; dy--) {
+                int x = cx + dx, y = cy + dy, z = cz + dz;
+                var state = io.github.pirut.microcosm.InPlace.block(level, terrain, x, y, z);
+                if (state == null || state.isAir() || state.blocksMotion() || !state.getFluidState().isEmpty()) continue;
+                if (io.github.pirut.microcosm.InPlace.shape(state).isEmpty()) continue;
+                if (not != null && Math.abs(not[0] - x) < 6 && Math.abs(not[2] - z) < 6) continue;
+                boolean stand = io.github.pirut.microcosm.InPlace.solid(level, terrain, x, y - 1, z);
+                for (int west = 1; west <= 2 && stand; west++) {
+                    var feet = io.github.pirut.microcosm.InPlace.block(level, terrain, x - west, y, z);
+                    var head = io.github.pirut.microcosm.InPlace.block(level, terrain, x - west, y + 1, z);
+                    var over = io.github.pirut.microcosm.InPlace.block(level, terrain, x - west, y + 2, z);
+                    stand = feet != null && feet.isAir() && head != null && head.isAir() && over != null && over.isAir()
+                            && io.github.pirut.microcosm.InPlace.solid(level, terrain, x - west, y - 1, z);
+                }
+                double far = dx * dx + dz * dz + dy * dy;
+                if (stand && far < bestFar) {
+                    bestFar = far;
+                    best = new int[] {x, y, z};
+                }
+            }
+            return best;
+        });
+    }
+
+    /** Stands the player two small blocks west of a small block, looking at a point of it. */
+    private static void standBy(int[] at, double aimY) throws Exception {
+        double x = (at[0] - 1.5) / 128, y = at[1] / 128.0, z = (at[2] + 0.5) / 128;
+        var server = mc().getSingleplayerServer();
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            double eye = y + p.getEyeHeight();
+            float pitch = (float) Math.toDegrees(Math.atan2(eye - (at[1] + aimY) / 128, 2.0 / 128));
+            p.teleportTo(p.serverLevel(), x, y, z, -90, pitch);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(1500);
+    }
+
+    /**
+     * The small plants are blocks: one is looked at and broken, and another goes when the ground under it is dug away.
+     */
+    private void plants() throws Exception {
+        int[] plant = findPlant(null);
+        if (plant == null) throw new IllegalStateException("no small plant with ground beside it within 40 small blocks");
+        var kind = clientBlock(plant[0], plant[1], plant[2]);
+        LOG.info("[smoke] plant {} at {} {} {}; the server has {}", name(kind), plant[0], plant[1], plant[2], name(serverBlock(plant[0], plant[1], plant[2])));
+        if (serverBlock(plant[0], plant[1], plant[2]) != kind) throw new IllegalStateException("the server does not have the plant the client shows");
+        standBy(plant, 0.3);
+        int[] aimed = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
+        LOG.info("[smoke] looking at {} {}", aimed == null ? "nothing" : aimed[0] + " " + aimed[1] + " " + aimed[2], where());
+        shot("fabric-056-plant-aimed");
+        if (aimed == null || aimed[0] != plant[0] || aimed[1] != plant[1] || aimed[2] != plant[2]) throw new IllegalStateException("the plant is not what is looked at");
+        io.github.pirut.microcosm.client.TinyReach.held = true;
+        Thread.sleep(700);
+        io.github.pirut.microcosm.client.TinyReach.held = false;
+        Thread.sleep(1500);
+        var left = serverBlock(plant[0], plant[1], plant[2]);
+        var shown = clientBlock(plant[0], plant[1], plant[2]);
+        LOG.info("[smoke] plant broken: server {}, client {}", name(left), name(shown));
+        shot("fabric-057-plant-broken");
+        if (left == null || !left.isAir() || shown == null || !shown.isAir()) throw new IllegalStateException("the plant was not broken");
+        var under = clientBlock(plant[0], plant[1] - 1, plant[2]);
+        if (under == null || !under.blocksMotion())
+            throw new IllegalStateException("the ground under the broken plant went with it");
+
+        int[] second = findPlant(plant);
+        if (second == null) throw new IllegalStateException("no second small plant near");
+        var secondKind = clientBlock(second[0], second[1], second[2]);
+        standBy(second, -0.5);
+        LOG.info("[smoke] second plant {} at {} {} {}", name(secondKind), second[0], second[1], second[2]);
+        shot("fabric-058-plant-before-digging-under");
+        // The ground under it is dug away, as a click on it would.
+        run(() -> io.github.pirut.microcosm.client.TinyReach.sender.accept(new io.github.pirut.microcosm.net.TinyEditPayload(second[0], second[1] - 1, second[2], false)));
+        Thread.sleep(2000);
+        var ground = serverBlock(second[0], second[1] - 1, second[2]);
+        var above = serverBlock(second[0], second[1], second[2]);
+        var seen = clientBlock(second[0], second[1], second[2]);
+        LOG.info("[smoke] dug under the plant: ground {}, plant on the server {}, on the client {}", name(ground), name(above), name(seen));
+        shot("fabric-059-plant-gone-with-its-ground");
+        if (ground == null || !ground.isAir()) throw new IllegalStateException("the ground under the plant was not dug");
+        if (above == null || !above.isAir() || seen == null || !seen.isAir()) throw new IllegalStateException("the plant floats over the hole");
     }
 }

@@ -13,6 +13,9 @@
 - Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
+- The small plants on the small ground (grass, ferns, flowers, dead bushes, moss carpets) are blocks like any other:
+  you aim at them by their own outline, break them, build over grass, and they break when the ground under them is
+  dug away. Before, they were only drawn: they could not be aimed at or broken, and hung in the air over a hole.
 - Block updates in the small world: plants, floor torches, carpets and snow with nothing under them break (drops go
   to you), and sand and gravel with nothing under them fall.
 - A small player's clouds no longer flicker: they are drawn with the sky, out of reach of the tiny near distance.

@@ -86,7 +86,10 @@ public final class InPlace {
         return kind == Cells.Kind.AIR || kind == Cells.Kind.PLANT;
     }
 
-    /** The small block the terrain itself has at a place in the open, before anything players did. */
+    /**
+     * The small block the terrain itself has at a place in the open, before anything players did: the ground, the trees
+     * and the small plants on the ground, which are blocks like any other (looked at, broken, and gone with their floor).
+     */
     public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
         if (ly < RELIEF) {
@@ -94,7 +97,7 @@ public final class InPlace {
             Cells.Cell below = terrain.cells().at(bx, by - 1, bz);
             if (below.kind() != Cells.Kind.SOLID || !below.openTop() || below.profile() == null) return AIR;
         }
-        return terrain.at(MicroSpace.microX(bx) + (ix & MASK), MicroSpace.microY(by) + ly - RELIEF, MicroSpace.microZ(bz) + (iz & MASK), false);
+        return terrain.at(MicroSpace.microX(bx) + (ix & MASK), MicroSpace.microY(by) + ly - RELIEF, MicroSpace.microZ(bz) + (iz & MASK), true);
     }
 
     /** The small block at a place, with what players placed and dug; null where there is no small world. */
@@ -102,6 +105,17 @@ public final class InPlace {
         if (!open(terrain, ix, iy, iz)) return null;
         BlockState changed = changed(level, ix, iy, iz);
         return changed != null ? changed : made(terrain, ix, iy, iz);
+    }
+
+    /**
+     * The outline of a small block's kind, in its own cube (0 to 1 each way): what is looked at and outlined. The game
+     * nudges grass and flowers about by where they stand; the small world draws them unmoved, so the nudge is taken out.
+     */
+    public static VoxelShape shape(BlockState state) {
+        net.minecraft.world.level.BlockGetter none = net.minecraft.world.level.EmptyBlockGetter.INSTANCE;
+        VoxelShape shape = state.getShape(none, BlockPos.ZERO);
+        Vec3 nudge = state.getOffset(none, BlockPos.ZERO);
+        return shape.isEmpty() || nudge.lengthSqr() == 0 ? shape : shape.move(-nudge.x, -nudge.y, -nudge.z);
     }
 
     /** Whether a small block is solid. */
@@ -132,7 +146,8 @@ public final class InPlace {
         BlockState now = dx * dx + dy * dy + dz * dz > REACH * REACH / (scale * scale) ? null : block(level, generator.terrain(), ix, iy, iz);
         if (now != null && place) {
             AABB cube = new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) (ix + 1) / scale, (double) (iy + 1) / scale, (double) (iz + 1) / scale);
-            if (!now.blocksMotion() && player.getMainHandItem().getItem() instanceof BlockItem item) {
+            // Into open air, or over what gives way to a block at full size too (grass, ferns, water): not over a flower.
+            if ((now.isAir() || now.canBeReplaced()) && player.getMainHandItem().getItem() instanceof BlockItem item) {
                 BlockState state = item.getBlock().defaultBlockState();
                 if (state.getRenderShape() == RenderShape.MODEL && !(state.blocksMotion() && cube.intersects(player.getBoundingBox()))) {
                     done = generator.builds().set(space, local, state);
