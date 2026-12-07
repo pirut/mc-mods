@@ -510,6 +510,28 @@ public final class Smoke implements ClientModInitializer {
             Thread.sleep(6000);
             shot("fabric-076-tower-stair");
         }
+        if (found[io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE.ordinal()] != null) {
+            // Standing in the village, by the well: the villagers come out.
+            int[] spot = found[io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE.ordinal()];
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+                p.teleportTo(server.overworld(), spot[0] + 58.5 / 128, spot[1] + (spot[3] + 0.5) / 128.0, spot[2] + 58.5 / 128, -45, 5);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(12_000);
+            String folk = server.submit(() -> {
+                var box = new net.minecraft.world.phys.AABB(spot[0], spot[1], spot[2], spot[0] + 1, spot[1] + 1, spot[2] + 1);
+                var all = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, box);
+                StringBuilder out = new StringBuilder().append(all.size());
+                for (var one : all) out.append(' ').append(one.getVillagerData().getProfession()).append('@').append(String.format("%.3f,%.3f,%.3f", one.getX(), one.getY(), one.getZ()))
+                        .append(one.onGround() ? " standing" : " in the air");
+                return out.toString();
+            }).get(60, TimeUnit.SECONDS);
+            LOG.info("[smoke] wonders: villagers in the village: {} {}", folk, where());
+            shot("fabric-077-villagers");
+            if (folk.startsWith("0")) throw new IllegalStateException("no small villagers came to the village");
+        }
         server.submit(() -> {
             var p = server.getPlayerList().getPlayers().get(0);
             p.getAbilities().flying = false;

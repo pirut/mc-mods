@@ -61,6 +61,7 @@ public final class SmallMobs {
                 if (!Shrinking.small(player) || player.isSpectator() || Shrinking.onTrip(player)) continue;
                 try {
                     spawnNear(level, terrain, player);
+                    settle(level, terrain, player);
                 } catch (RuntimeException failure) {
                     Microcosm.LOGGER.debug("No small mob could be made near {}", player.getScoreboardName(), failure);
                 }
@@ -87,7 +88,7 @@ public final class SmallMobs {
 
     private static void spawnNear(ServerLevel level, MicroTerrain terrain, ServerPlayer player) {
         AABB round = player.getBoundingBox().inflate(GONE * SMALL);
-        int have = level.getEntitiesOfClass(Mob.class, round, mob -> mob.getTags().contains(TAG)).size();
+        int have = level.getEntitiesOfClass(Mob.class, round, mob -> mob.getTags().contains(TAG) && !mob.getTags().contains(VILLAGER)).size();
         if (have >= MOST) return;
         RandomSource random = player.getRandom();
         boolean dark = level.isNight() || level.getMaxLocalRawBrightness(player.blockPosition()) < 5;
@@ -99,6 +100,43 @@ public final class SmallMobs {
             List<EntityType<? extends Mob>> kinds = dark ? BY_NIGHT : BY_DAY;
             Mob mob = spawn(level, kinds.get(random.nextInt(kinds.size())), spot, random.nextFloat() * 360);
             if (mob != null) return;
+        }
+    }
+
+    /** The tag on a small villager, who lives in a village and is not counted among the animals. */
+    private static final String VILLAGER = "microcosm.small_villager";
+    private static final int VILLAGERS = 4;
+    private static final List<net.minecraft.world.entity.npc.VillagerProfession> TRADES = List.of(net.minecraft.world.entity.npc.VillagerProfession.FARMER,
+            net.minecraft.world.entity.npc.VillagerProfession.LIBRARIAN, net.minecraft.world.entity.npc.VillagerProfession.CLERIC,
+            net.minecraft.world.entity.npc.VillagerProfession.TOOLSMITH, net.minecraft.world.entity.npc.VillagerProfession.CARTOGRAPHER,
+            net.minecraft.world.entity.npc.VillagerProfession.FLETCHER);
+
+    /** A small village a small player comes near has small villagers in it: each with a trade, ambling about between the houses. */
+    private static void settle(ServerLevel level, MicroTerrain terrain, ServerPlayer player) {
+        int scale = MicroSpace.SCALE;
+        net.minecraft.core.BlockPos feet = player.blockPosition();
+        for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+            int bx = feet.getX() + dx, by = feet.getY() + dy, bz = feet.getZ() + dz;
+            io.github.pirut.microcosm.gen.Wonders.Built built = io.github.pirut.microcosm.gen.Wonders.of(terrain, bx, by, bz);
+            if (built == null || built.kind != io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE) continue;
+            double cx = bx + 0.5, cy = by + (double) built.floor() / scale, cz = bz + 0.5;
+            // Only where they would not be sent away again for being far from anyone small.
+            if (player.distanceToSqr(cx, cy, cz) > (GONE - 45) * SMALL * (GONE - 45) * SMALL) continue;
+            AABB village = new AABB(bx, by, bz, bx + 1, by + 1, bz + 1);
+            if (level.getEntitiesOfClass(Mob.class, village, mob -> mob.getTags().contains(VILLAGER)).size() >= VILLAGERS) continue;
+            RandomSource random = player.getRandom();
+            double angle = random.nextDouble() * Math.PI * 2, far = (4 + random.nextDouble() * 9) * SMALL;
+            Vec3 spot = standing(level, terrain, cx + Math.cos(angle) * far, cy, cz + Math.sin(angle) * far);
+            if (spot == null) continue;
+            Mob mob = spawn(level, EntityType.VILLAGER, spot, random.nextFloat() * 360);
+            if (mob instanceof net.minecraft.world.entity.npc.Villager villager) {
+                villager.addTag(VILLAGER);
+                // What a villager does all day is worked out block by block of the normal world; a small one ambles instead, and keeps its trade.
+                villager.getBrain().removeAllBehaviors();
+                villager.setVillagerData(villager.getVillagerData().setProfession(TRADES.get(random.nextInt(TRADES.size()))).setLevel(2));
+                villager.setVillagerXp(10);
+            }
+            return;
         }
     }
 
