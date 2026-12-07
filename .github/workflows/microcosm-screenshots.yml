@@ -5,6 +5,11 @@ name: Microcosm screenshots
 
 on:
   workflow_dispatch:
+    inputs:
+      film:
+        description: "Film instead of screenshots: 1 for the play film, teaser for the teaser shots"
+        required: false
+        default: ''
   pull_request:
     types: [labeled, synchronize, reopened]
 
@@ -48,7 +53,7 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
           # With the film:microcosm label the run films a short video of play instead of taking the screenshots.
-          MICROCOSM_FILM: ${{ contains(github.event.pull_request.labels.*.name, 'teaser:microcosm') && 'teaser' || contains(github.event.pull_request.labels.*.name, 'film:microcosm') && '1' || '' }}
+          MICROCOSM_FILM: ${{ github.event.inputs.film || contains(github.event.pull_request.labels.*.name, 'teaser:microcosm') && 'teaser' || contains(github.event.pull_request.labels.*.name, 'film:microcosm') && '1' || '' }}
         run: |
           out="${{ runner.temp }}/microcosm-shots"
           mkdir -p "$out" mods/microcosm/neoforge/run-shots
