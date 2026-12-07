@@ -47,6 +47,8 @@ public final class TinyReach {
     /** The small block looked at, and the empty one in front of it. */
     private static int tx, ty, tz, px, py, pz;
     private static int wait;
+    /** How far through the tick the frame being aimed for is. */
+    private static float partial = 1.0F;
     /** The small block being broken and how far along it is, 0 to 1; and ticks to rest after one breaks. */
     private static int mx, my, mz, rest;
     private static float progress;
@@ -58,9 +60,18 @@ public final class TinyReach {
     public static boolean aiming() { return has; }
 
     static void tick() {
-        has = false;
         if (wait > 0) wait--;
         if (rest > 0) rest--;
+        aim(1.0F);
+    }
+
+    /**
+     * Finds the small block looked at, from where the eye is in the frame being drawn. Done each frame as well as each
+     * tick, as the game does for its own blocks: at twenty times a second the outline trails behind a turning view.
+     */
+    public static void aim(float partialTick) {
+        partial = partialTick;
+        has = false;
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null || mc.player.getScale() > InPlace.WALKS || mc.player.isSpectator()) return;
         MicroTerrain terrain = InPlace.terrain(mc.level);
@@ -75,7 +86,7 @@ public final class TinyReach {
     /** Walks the line of sight one small block at a time to the first one that is something. */
     private static void look(Minecraft mc, MicroTerrain terrain) {
         int scale = MicroSpace.SCALE;
-        Vec3 eye = mc.player.getEyePosition(), way = mc.player.getLookAngle();
+        Vec3 eye = mc.player.getEyePosition(partial), way = mc.player.getViewVector(partial);
         double ox = eye.x * scale, oy = eye.y * scale, oz = eye.z * scale;
         int x = (int) Math.floor(ox), y = (int) Math.floor(oy), z = (int) Math.floor(oz);
         int sx = way.x > 0 ? 1 : -1, sy = way.y > 0 ? 1 : -1, sz = way.z > 0 ? 1 : -1;

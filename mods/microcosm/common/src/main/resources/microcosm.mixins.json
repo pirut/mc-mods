@@ -22,6 +22,7 @@
     "client.CameraScaleMixin",
     "client.EntityRendererMixin",
     "client.GameRendererMixin",
+    "client.LevelRendererDepthMixin",
     "client.LevelRendererMixin",
     "client.LocalPlayerMixin",
     "client.LocalPlayerScaleMixin",
