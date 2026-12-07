@@ -26,7 +26,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.textured` | from settings | Far levels drawn with block textures; coarser ones use flat colors. Same as the `texturedLevels` setting | `FarRenderer` |
 | `chunks3.far.threads` | (cores - 2) / 2, 2 to 12 | Server workers that make far columns | `FarServer.WORKERS` |
 | `chunks3.far.mostThreads` | workers + 24, up to 64 | Most far columns made at once; only `far.threads` of them use the processor, the rest wait on downloads | `FarServer.MOST_WORKERS` |
-| `chunks3.far.sendPerTick` | 64 | Most far columns the server sends a player in a tick | `FarServer` |
+| `chunks3.far.sendPerTick` | 1024 | Most far columns the server sends a player in a tick | `FarServer` |
 | `chunks3.far.meshThreads` | cores / 4, 2 to 4 | Client threads that mesh far columns | `FarRenderer` |
 | `chunks3.cubes.threads` | cores - 2, up to 4 | Server workers that make cubes near players | `ServerCubeWorld` |
 | `chunks3.cubes.meshThreads` | cores / 2, up to 3 | Client threads that mesh cubes | `CubeRenderer` |
@@ -48,6 +48,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.zoomSettleMs` | 8000 | Milliseconds after a zoom begins, ends or changes how far it zooms that the frame rate target (`targetFrameRate`) does not step the far sharpness, so the columns a zoom asks for don't blur the far view for minutes. Turning or moving while zoomed does not hold it. 0 never holds it | `FarRenderer`, `FarGovernor` |
 | `chunks3.far.zoomHoldMaxMs` | 30000 | The longest one such hold lasts however often the zoom changes, in milliseconds | `FarGovernor` |
 | `chunks3.far.inFlight` | 192 | Maximum outstanding real-column requests, and separately the maximum outstanding stand-in requests | `FarRenderer` |
+| `chunks3.far.mostInFlight` | 4096 | The most far columns a client asks for at once when the server keeps up: the number follows a second of what the server has lately sent, between `far.inFlight` and this. Setting `far.inFlight` keeps it fixed at that number | `FarRenderer`, `FarRequestWindow` |
 | `chunks3.far.visibility` | edge of the far view | Haze distance in meters, as a real-world visibility | `FarRenderer` |
 | `chunks3.far.fade` | on | `false` makes far levels meet at a seam instead of fading into each other | `FarRenderer` |
 | `chunks3.far.zoom` | on | `false` keeps the far levels round the player alone, as before, instead of also sharpening the far terrain a zoomed view (spyglass, zoom mod) looks at | `FarRenderer` |
@@ -108,6 +109,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.maskChanges` | on | Each far mask (which near cubes each far column leaves out, as the near terrain draws them) starts from the last one: the cubes drawn, gone or sunk since change only the columns they are inside, and only columns received since have their cubes worked out whole. `false` works every column's cubes out afresh each time, for comparing. The same cubes for every column | `FarRenderer` |
 | `chunks3.far.checkMask` | `false` | Also works every far column's cubes out afresh after each mask and logs a warning naming any column whose cubes differ, for testing `far.maskChanges` | `FarRenderer` |
 | `chunks3.far.reuseOrder` | on | Each view of the far columns puts them in order (nearest first) starting from the last view's order while the walk stands, setting right only what the camera's move changed and merging in the columns that came into view; `false` sorts them afresh every frame, for comparing. The same order | `FarRenderer`, `FarOrder` |
+| `chunks3.far.ringOrder` | on | Far terrain comes in as rings growing out from the player: real columns, stand-ins and first meshes all go by blocks from the player whatever their level; `false` fills every level's own ring at once and brings stand-ins from the horizon in, as before, for comparing | `FarRenderer` |
 | `chunks3.far.indexedAllocator` | on | Finds free GPU space by size; `false` scans free ranges by address, for comparing | `FarGpu` |
 | `chunks3.far.cacheCoverage` | on | Works out once per far column which parts near cubes cover; `false` looks them up per block, for comparing | `FarMesher`, `FarColumnMesh` |
 | `chunks3.far.runMesher` | on | Meshes plain far columns (level 3 and coarser, one biome per column, no near cubes) from vertical runs of blocks, with the same faces in the same order; anything else uses the block-by-block mesher. `false` always uses the block-by-block mesher, for comparing | `FarMesher` |

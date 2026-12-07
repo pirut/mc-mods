@@ -2,6 +2,18 @@
 
 ## 0.1.0-beta.10
 
+- **Far terrain loads outward from you, in rings.** Every detail level used to fill its own ring at the same time,
+  and the quick stand-ins came from the horizon inward, so mountains 50 km away stood finished while the ground on
+  the way to them was still coming. Everything is now asked for, made and meshed by how many blocks away it is,
+  nearest first, with what you are looking at ahead of what is behind you.
+  `-Dchunks3.far.ringOrder=false` gives the old order.
+- **Far terrain loads about twice as fast on machines with many cores.** The client kept at most 192 far columns
+  asked for at a time and the server sent at most 64 a tick, which left a fast machine's far workers idle between
+  ticks. The client now keeps about a second of the server's own pace asked for (up to 4,096) and the server sends
+  up to 1,024 a tick. On a 14-core M4 Pro the far terrain in view was 99% loaded 7 seconds after arriving with the
+  limits raised by hand, against 14 seconds.
+- Sorting the list of missing far columns no longer looks two ranks up in a map at every comparison (about a seventh
+  of the render thread while a far view filled).
 - **Ships stay precise however far they fly.** Sable's physics works in 32-bit floats, so Chunks3 keeps its scene near
   zero by subtracting an origin from every position. That origin was set by the first ship and only moved once the
   scene was empty, so a ship that flew or was teleported far from where the first one was built lost precision: at

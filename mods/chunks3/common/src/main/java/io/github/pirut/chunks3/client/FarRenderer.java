@@ -1496,10 +1496,15 @@ public final class FarRenderer {
         return standInOrder(key, bx, bz, lookX, lookZ, finest);
     }
 
-    private static long standInOrder(long key, int bx, int bz, double lookX, double lookZ, int finest) {
+    static long standInOrder(long key, int bx, int bz, double lookX, double lookZ, int finest) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
+        if (RING_ORDER) {
+            // In view first, the levels' own rings from the player outward, then the middles the same way.
+            int middle = Far.refined(level, Far.x(key), Far.z(key), bx, bz, finest) ? 1 : 0;
+            return (inView(key, bx, bz, lookX, lookZ) ? 0 : 4L << 40) + ((long) middle << 40) + Math.min(blocksAway(x0, z0, width, bx, bz) * 16 + level, (1L << 40) - 1);
+        }
         int tier = level >= BACKDROP_LEVEL ? 0 : Far.refined(level, Far.x(key), Far.z(key), bx, bz, finest) ? 2 : 1;
         return (inView(key, bx, bz, lookX, lookZ) ? 0 : 4L << 40) + ((long) tier << 40) + ((long) (Far.MAX_LEVEL - level) << 32) + Math.min(Math.max(dx, dz), (1L << 32) - 1);
     }
@@ -1514,7 +1519,7 @@ public final class FarRenderer {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
-        return (inView(key, bx, bz) ? -1L << 40 : 4L << 40) + Math.max(dx, dz);
+        return (inView(key, bx, bz) ? -1L << 40 : 4L << 40) + (RING_ORDER ? blocksAway(x0, z0, width, bx, bz) : Math.max(dx, dz));
     }
 
     /** Stand-ins received and how many of them their real columns have replaced, for diagnostics. */
@@ -1552,9 +1557,24 @@ public final class FarRenderer {
         return priority(key, bx, bz, lookX, lookZ, finest, this::childrenReady);
     }
 
-    private interface Children { boolean at(int level, int x, int z, int bx, int bz); }
+    interface Children { boolean at(int level, int x, int z, int bx, int bz); }
 
-    private static long priority(long key, int bx, int bz, double lookX, double lookZ, int finest, Children ready) {
+    /**
+     * Whether far terrain comes in as rings growing out from the player: every order below goes by how many blocks
+     * away a column is, whatever its level. Before, each level filled its own ring from its inside out at once and
+     * the stand-ins came from the horizon in, so the far levels, a few columns covering kilometres each, stood
+     * finished while the ground between them and the player was still coming.
+     * {@code -Dchunks3.far.ringOrder=false} for the old order, for comparing.
+     */
+    static final boolean RING_ORDER = !"false".equals(System.getProperty("chunks3.far.ringOrder"));
+
+    /** How far in blocks the nearest point of a square is from a position, as the crow flies. */
+    static long blocksAway(long x0, long z0, int width, int bx, int bz) {
+        long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
+        return (long) Math.sqrt((double) dx * dx + (double) dz * dz);
+    }
+
+    static long priority(long key, int bx, int bz, double lookX, double lookZ, int finest, Children ready) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
@@ -1568,7 +1588,8 @@ public final class FarRenderer {
         // Columns out of view wait: up to ViewOrder.BEHIND times as far for one right behind.
         double behind = ViewOrder.later(x0 + width / 2.0 - bx, z0 + width / 2.0 - bz, lookX, lookZ, width);
         double later = level == 7 ? LEVEL_7_LATER : level == 8 ? LEVEL_8_LATER : 1.0;
-        long order = (long) (Math.max(dx, dz) * 100 * behind * later) / width * 8 + level;
+        long order = RING_ORDER ? (long) (blocksAway(x0, z0, width, bx, bz) * behind) * 16 + level
+                : (long) (Math.max(dx, dz) * 100 * behind * later) / width * 8 + level;
         int x = Far.x(key), z = Far.z(key);
         if (!Far.refined(level, x, z, bx, bz, finest)) return order;
         int rings = Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level)));
