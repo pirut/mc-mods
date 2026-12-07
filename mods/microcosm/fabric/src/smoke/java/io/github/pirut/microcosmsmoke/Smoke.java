@@ -306,6 +306,7 @@ public final class Smoke implements ClientModInitializer {
         step("giant", this::giant);
         step("flora", this::flora);
         step("mobs", this::mobs);
+        step("rain", this::rain);
         step("wonders", this::wonders);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
@@ -539,6 +540,26 @@ public final class Smoke implements ClientModInitializer {
             p.teleportTo(server.overworld(), at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, 30);
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(4000);
+    }
+
+    /** Makes it rain: drops the size of a small head come down round the player and burst on the small ground. */
+    private void rain() throws Exception {
+        var server = mc().getSingleplayerServer();
+        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
+        int[] before = call(() -> io.github.pirut.microcosm.client.Weather.counts());
+        server.submit(() -> {
+            server.overworld().setWeatherParameters(0, 6000, true, false);
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.teleportTo(server.overworld(), at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, -8);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(9000);
+        boolean wet = call(() -> mc().level.isRainingAt(mc().player.blockPosition().above()));
+        int[] now = call(() -> io.github.pirut.microcosm.client.Weather.counts());
+        LOG.info("[smoke] rain: raining on the player {}, drops fallen {} landed {} on the player {} {}", wet, now[0] - before[0], now[1] - before[1], now[2] - before[2], where());
+        shot("fabric-0695-rain");
+        server.submit(() -> server.overworld().setWeatherParameters(6000, 0, false, false)).get(60, TimeUnit.SECONDS);
+        if (wet && now[1] <= before[1]) throw new IllegalStateException("it rains on the player and no drop has landed");
+        Thread.sleep(3000);
     }
 
     private void mobs() throws Exception {

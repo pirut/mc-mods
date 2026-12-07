@@ -162,6 +162,7 @@ public final class GiantsClient {
         SmallBits.tick();
         SmallLife.tick();
         Ambience.tick();
+        Weather.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
         if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) {
@@ -236,6 +237,7 @@ public final class GiantsClient {
         }
         if (TinyReach.render(pose, eye, buffers)) drew = true;
         if (SmallBits.render(pose, eye, buffers, partialTick)) drew = true;
+        if (Weather.render(pose, eye, buffers, partialTick)) drew = true;
         if (drew) buffers.endBatch();
         if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX()) == tiny) return;
         // Daylight: a giant stands in the open sky of the micro-world, far above what is loaded round the player.

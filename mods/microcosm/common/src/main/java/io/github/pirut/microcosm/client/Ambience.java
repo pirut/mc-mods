@@ -95,6 +95,9 @@ public final class Ambience {
         thuds++;
     }
 
+    /** Something hit the player or the ground under them: the view shakes at least this hard. */
+    static void jolt(float hard) { shake = Math.max(shake, Math.min(1.0F, hard)); }
+
     /** How many giants' steps have been felt, and how hard the ground shakes now: for tests. */
     public static float[] felt() { return new float[] {thuds, shake}; }
 

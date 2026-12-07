@@ -67,4 +67,10 @@ abstract class LevelRendererMixin {
             info.cancel();
         }
     }
+
+    /** The game's rain is sheets of streaks a block wide: to a small eye, walls of them. A small eye sees the drops themselves instead. */
+    @Inject(method = "renderSnowAndRain", at = @At("HEAD"), cancellable = true)
+    private void microcosm$noGiantRain(CallbackInfo info) {
+        if (io.github.pirut.microcosm.client.Weather.small()) info.cancel();
+    }
 }

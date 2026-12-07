@@ -98,6 +98,18 @@ public final class SmallBits {
                 (random.nextDouble() - 0.5) * 0.08, 0.06 + random.nextDouble() * 0.06, (random.nextDouble() - 0.5) * 0.08, 0.10F + random.nextFloat() * 0.05F, random));
     }
 
+    /** What a drop of rain bursts into where it lands: beads of it thrown up and out. */
+    static void splash(BlockState state, double x, double y, double z, float size) {
+        Minecraft mc = Minecraft.getInstance();
+        if (mc.level == null) return;
+        world = mc.level;
+        RandomSource random = mc.level.random;
+        for (int i = 0; i < 5; i++) {
+            double angle = random.nextDouble() * Math.PI * 2, out = 0.05 + random.nextDouble() * 0.09;
+            add(new Bit(state, x, y + 0.1, z, Math.cos(angle) * out, 0.1 + random.nextDouble() * 0.12, Math.sin(angle) * out, size * (0.16F + random.nextFloat() * 0.12F), random));
+        }
+    }
+
     /** The bits of a broken small block, thrown out as the game throws them off a broken block. */
     public static void broke(BlockState state, int ix, int iy, int iz) {
         Minecraft mc = Minecraft.getInstance();

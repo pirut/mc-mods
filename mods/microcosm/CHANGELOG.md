@@ -22,6 +22,8 @@
   pigs and chickens graze the small meadows by day; small zombies and spiders come out on them in the dark.
 - The small world keeps every small block within three quarters of a block of where you stand, measured from you and
   not from your block, so the ground you walk onto across a block's edge is already sharp.
+- Rain is something else when you are small: each drop is as big as your head, is seen coming down, bursts where it
+  lands and thumps you if it lands on you. The game's own block-wide sheets of rain are not drawn for a small eye.
 - Water is a sea. A block of water is 128 small blocks of small water deep, over a bed of sand, gravel and clay with
   seagrass and kelp. Where land meets it the ground runs down to a sand beach that goes on under the water line and
   falls away to the deep, so you walk down the shore and wade in. Lava has shores of basalt and blackstone. Dig the
