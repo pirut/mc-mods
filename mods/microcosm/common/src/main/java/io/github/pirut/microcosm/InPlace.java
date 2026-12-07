@@ -3,6 +3,7 @@ package io.github.pirut.microcosm;
 import io.github.pirut.microcosm.gen.Cells;
 import io.github.pirut.microcosm.gen.MicroGenerator;
 import io.github.pirut.microcosm.gen.MicroTerrain;
+import io.github.pirut.microcosm.gen.Noise;
 import io.github.pirut.microcosm.gen.Profile;
 import java.util.ArrayList;
 import java.util.List;
@@ -91,6 +92,8 @@ public final class InPlace {
      * and the small plants on the ground, which are blocks like any other (looked at, broken, and gone with their floor).
      */
     public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
+        BlockState rock = cliff(terrain, ix, iy, iz);
+        if (rock != null) return rock;
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
         if (ly < RELIEF) {
             // The ground of the block underneath, standing up from its top.
@@ -98,6 +101,62 @@ public final class InPlace {
             if (below.kind() != Cells.Kind.SOLID || !below.openTop() || below.profile() == null) return AIR;
         }
         return terrain.at(MicroSpace.microX(bx) + (ix & MASK), MicroSpace.microY(by) + ly - RELIEF, MicroSpace.microZ(bz) + (iz & MASK), true);
+    }
+
+    /** How far the rock face on the side of a full block reaches out into the small world beside it, in small blocks, at the most. */
+    public static final int CLIFF = 9;
+
+    /**
+     * The rock face on the side of a full block of the normal world, where a small world lies beside it: seen from
+     * small, a block's side is a cliff 128 small blocks high, not a flat wall. The face stands out from the block by one
+     * to eight small blocks, with dents, bulges and ledges that run along it, and is made of what the block is made of:
+     * a grass block's cliff has a grass lip over dirt over stone, a sand block's is sand over sandstone. It is ground
+     * like any other: walked on, climbed, dug and built on. Null where there is no cliff at a small block.
+     */
+    public static @Nullable BlockState cliff(MicroTerrain terrain, int ix, int iy, int iz) {
+        int lx = ix & MASK, lz = iz & MASK, top = MASK - CLIFF;
+        if (lx >= CLIFF && lx <= top && lz >= CLIFF && lz <= top) return null;
+        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
+        BlockState rock = null;
+        if (lx < CLIFF) rock = face(terrain, bx - 1, by, bz, 0, bx << SHIFT, lx, iz, iy);
+        if (rock == null && lx > top) rock = face(terrain, bx + 1, by, bz, 0, bx + 1 << SHIFT, MASK - lx, iz, iy);
+        if (rock == null && lz < CLIFF) rock = face(terrain, bx, by, bz - 1, 1, bz << SHIFT, lz, ix, iy);
+        if (rock == null && lz > top) rock = face(terrain, bx, by, bz + 1, 1, bz + 1 << SHIFT, MASK - lz, ix, iy);
+        return rock;
+    }
+
+    /** Whether any side of a block space is the face of a full block, so the space has cliffs in it. */
+    public static boolean cliffs(MicroTerrain terrain, int bx, int by, int bz) {
+        return terrain.cells().at(bx - 1, by, bz).kind() == Cells.Kind.SOLID || terrain.cells().at(bx + 1, by, bz).kind() == Cells.Kind.SOLID
+                || terrain.cells().at(bx, by, bz - 1).kind() == Cells.Kind.SOLID || terrain.cells().at(bx, by, bz + 1).kind() == Cells.Kind.SOLID;
+    }
+
+    /**
+     * The cliff of one face at a small block {@code out} small blocks out from it, or null. {@code axis} is 0 for a face
+     * across x and 1 for one across z, {@code plane} where the face is, {@code along} the small block along the face.
+     */
+    private static @Nullable BlockState face(MicroTerrain terrain, int nx, int ny, int nz, int axis, int plane, int out, int along, int iy) {
+        Cells.Cell cell = terrain.cells().at(nx, ny, nz);
+        if (cell.kind() != Cells.Kind.SOLID) return null;
+        // The same face of rock runs on along a wall of several blocks, so the noise is of the plane the face is in.
+        long seed = Noise.hash(terrain.seed() ^ 0x5C1FFL, plane, axis);
+        double broad = Noise.smooth(seed, along / 11.0, iy / 7.0);
+        double fine = Noise.smooth(seed ^ 0x51L, along / 3.0, iy / 2.5);
+        double ledges = Noise.smooth(seed ^ 0x1ED6EL, 0.5, iy / 5.0);
+        int depth = 1 + (int) (broad * 4.2 + fine * 1.6 + ledges * 2.2);
+        if (out >= Math.min(depth, CLIFF)) return null;
+        int down = MASK - (iy & MASK);
+        Profile profile = cell.profile();
+        if (cell.hollow() || profile == null) {
+            BlockState sparse = cell.sparse();
+            return sparse != null && Noise.hash(seed, along / 2, iy / 2, out) % 1000 < 25 ? sparse : cell.bulk();
+        }
+        // A grass block's side is a lip of grass over dirt: the cliff is the block's own top hanging a little way
+        // over its filler, with clumps of its core and what runs through that showing low down.
+        if (cell.openTop() && down < 1 + (int) (Noise.smooth(seed ^ 0x7095L, along / 4.0, 0.5) * 3)) return profile.top();
+        if (down < 80 || Noise.smooth(seed ^ 0xC0BEL, along / 6.0, iy / 6.0) < 0.62) return profile.filler();
+        BlockState vein = Profile.pick(profile.veins(), (int) (Noise.hash(seed, along / 3, iy / 3, out / 3) % 1000));
+        return vein != null ? vein : profile.core();
     }
 
     /** The small block at a place, with what players placed and dug; null where there is no small world. */
