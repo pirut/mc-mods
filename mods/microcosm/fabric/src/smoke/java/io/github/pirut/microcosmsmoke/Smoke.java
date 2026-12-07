@@ -397,7 +397,8 @@ public final class Smoke implements ClientModInitializer {
             var p = server.getPlayerList().getPlayers().get(0);
             p.getAbilities().flying = false;
             p.onUpdateAbilities();
-            p.teleportTo(level, bx + 1 - 44.0 / 128, by + 30.0 / 128, bz + 0.5, -90, 14);
+            // On the land's last few small blocks, looking out to sea.
+            p.teleportTo(level, bx + 1 - 14.0 / 128, by + 12.0 / 128, bz + 0.41, -90, 12);
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(10_000);
         int x0 = (bx + 1) * 128, y0 = (by - 1) * 128, z = bz * 128 + 64;
@@ -415,13 +416,28 @@ public final class Smoke implements ClientModInitializer {
                 name(water), name(serverBlock(x0 + 64, y0 + 100, z)), name(strand), name(land), name(overLand), bed, where());
         LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
         shot("fabric-062-shore");
+        // From a little way up and back, flying: the land, the beach and the sea in one view.
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().mayfly = true;
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            p.teleportTo(server.overworld(), bx + 1 - 40.0 / 128, by + 34.0 / 128, bz + 0.3, -70, 28);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(2500);
+        shot("fabric-0625-shore-from-above");
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+        }).get(60, TimeUnit.SECONDS);
         for (int out = 0; out < 128; out += 16) for (int y = 4; y < 128; y += 16) {
             if (clientBlock(x0 + out, y0 + y, z) != serverBlock(x0 + out, y0 + y, z)) throw new IllegalStateException("client and server seas differ at " + out + " " + y);
         }
         // Into the sea: under the water line, out from the shore, looking back at it.
         server.submit(() -> {
             var p = server.getPlayerList().getPlayers().get(0);
-            p.teleportTo(server.overworld(), bx + 1 + 50.0 / 128, by - 1 + 104.0 / 128, bz + 0.5, 90, 8);
+            p.teleportTo(server.overworld(), bx + 1 + 50.0 / 128, by - 1 + 104.0 / 128, bz + 0.41, 70, 8);
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(2500);
         boolean wet = call(() -> mc().player.isInWater());
