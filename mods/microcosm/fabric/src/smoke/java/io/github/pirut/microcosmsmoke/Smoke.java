@@ -300,6 +300,7 @@ public final class Smoke implements ClientModInitializer {
             Thread.sleep(2000);
         });
         step("plants", this::plants);
+        step("cliff", this::cliff);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -315,6 +316,51 @@ public final class Smoke implements ClientModInitializer {
             LOG.info("[smoke] grown {}", where());
             shot("fabric-06-grown");
         });
+    }
+
+    /**
+     * A full block beside the player's block space: its side is a rough cliff of small blocks of its kind, the same on
+     * client and server, standing out from the face by differing amounts, and solid.
+     */
+    private void cliff() throws Exception {
+        var server = mc().getSingleplayerServer();
+        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ(),
+                (int) Math.floor(mc().player.getY() * 128)});
+        int bx = at[0], by = at[1], bz = at[2];
+        server.submit(() -> {
+            var level = server.overworld();
+            level.setBlockAndUpdate(new net.minecraft.core.BlockPos(bx + 1, by, bz), net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            // Twenty small blocks back from the face, looking at it and a little up.
+            p.teleportTo(level, bx + 1 - 20.0 / 128, at[3] / 128.0 + 4.0 / 128, bz + 0.5, -90, -12);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(6000);
+        int face = (bx + 1) * 128 - 1, z0 = bz * 128 + 40, y = at[3] + 12;
+        var touching = clientBlock(face, y, z0);
+        LOG.info("[smoke] cliff: client {} server {} at the face {}", name(touching), name(serverBlock(face, y, z0)), where());
+        LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+        java.util.Set<Integer> depths = new java.util.TreeSet<>();
+        for (int z = z0; z < z0 + 48; z++) {
+            int out = 0;
+            while (out < 12) {
+                var state = clientBlock(face - out, y, z);
+                if (state == null || state.isAir()) break;
+                out++;
+            }
+            depths.add(out);
+            if (clientBlock(face - out, y, z) != serverBlock(face - out, y, z)) throw new IllegalStateException("client and server cliffs differ at " + z);
+        }
+        LOG.info("[smoke] cliff depths along the face: {}", depths);
+        shot("fabric-060-cliff");
+        run(() -> mc().player.setYRot(-60));
+        Thread.sleep(1500);
+        shot("fabric-061-cliff-along");
+        if (touching == null || touching.isAir() || !touching.blocksMotion()) throw new IllegalStateException("no solid cliff against the block's side");
+        if (depths.size() < 3) throw new IllegalStateException("the cliff is a flat wall: depths " + depths);
+        server.submit(() -> server.overworld().removeBlock(new net.minecraft.core.BlockPos(bx + 1, by, bz), false)).get(60, TimeUnit.SECONDS);
+        Thread.sleep(2000);
     }
 
     /** The small block at a place as the client has it, and as the server has it. */

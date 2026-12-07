@@ -13,13 +13,18 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          # A mod's Minecraft 1.20.1 Forge build (mods/<mod>-1.20.1/forge) compiles and tests on Java 17; the rest on
+          # Java 21, which is listed last so it is the default. Gradle finds 17 through JAVA_HOME_17_X64.
+          java-version: |
+            17
+            21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew build --console=plain
+      - run: ./gradlew build --console=plain -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
       - uses: actions/upload-artifact@v4
         with:
           name: jars
           path: |
             mods/*/neoforge/build/libs/*.jar
             mods/*/fabric/build/libs/*.jar
+            mods/*/forge/build/libs/*.jar
             !**/*-sources.jar

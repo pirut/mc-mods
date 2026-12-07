@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.pirut.chunks3.compat.axiom.mixin",
+  "plugin": "io.github.pirut.chunks3.compat.axiom.AxiomMixins",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "chunks3.refmap.json",
+  "mixins": [
+    "AxiomTargetsMixin",
+    "HeightmapAccess",
+    "LightEngineAccess"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
