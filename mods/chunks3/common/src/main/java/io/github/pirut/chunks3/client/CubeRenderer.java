@@ -52,7 +52,8 @@ import org.joml.Matrix4f;
  * the vanilla terrain shaders, the way LevelRenderer draws its own sections.
  */
 public final class CubeRenderer {
-    private static final int THREAD_COUNT = Math.max(1, Math.min(3, Runtime.getRuntime().availableProcessors() / 2));
+    /** Cube mesher threads: up to three, or {@code -Dchunks3.cubes.meshThreads}. */
+    private static final int THREAD_COUNT = Math.clamp(Integer.getInteger("chunks3.cubes.meshThreads", Math.min(3, Runtime.getRuntime().availableProcessors() / 2)), 1, 16);
     private static final ExecutorService POOL = Executors.newFixedThreadPool(THREAD_COUNT,
             NamedThreads.numbered("Cube mesher", Thread.NORM_PRIORITY - 1));
     private static final int NEIGHBOUR_WAIT_TICKS = 20;
@@ -946,8 +947,8 @@ public final class CubeRenderer {
         prepare(camera, frustum);
         LongOpenHashSet caves = caveSeen;
         VerticalView heights = ViewHeights.near(position.y);
-        FlywheelCompat.sync(world.client(), world.cubes(), heights, entity -> ViewHeights.blockEntityVisible(heights, entity, dispatcher.getRenderer(entity)));
-        for (Cube cube : world.cubes()) {
+        FlywheelCompat.sync(world.client(), world.cubesWithBlockEntities(), heights, entity -> ViewHeights.blockEntityVisible(heights, entity, dispatcher.getRenderer(entity)));
+        for (Cube cube : world.cubesWithBlockEntities()) {
             if (cube.blockEntities().isEmpty()) continue;
             // In a cube behind rock, as its terrain is, unless the renderer reaches out of it (a beacon's beam).
             boolean hidden = caves != null && !caves.contains(cube.key);

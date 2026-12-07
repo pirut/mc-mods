@@ -49,7 +49,8 @@ import net.minecraft.world.level.chunk.PalettedContainer;
  * remade and pushed again when a player's edits are saved, so builds show from afar.
  */
 public final class FarServer {
-    private static final int SEND_PER_TICK = 64;
+    /** Most far columns sent to a player in a tick, {@code -Dchunks3.far.sendPerTick}. */
+    private static final int SEND_PER_TICK = Math.max(1, Integer.getInteger("chunks3.far.sendPerTick", 64));
     /** Most quick stand-ins sent to a player in a tick: small, and what fills the view on arriving. */
     private static final int PREVIEWS_PER_TICK = 1024;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
