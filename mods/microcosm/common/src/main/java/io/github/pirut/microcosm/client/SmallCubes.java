@@ -568,6 +568,8 @@ public final class SmallCubes {
                         }
                         if (shader == null) break;
                         int cx = i % N, cz = i / N % N, cy = i / (N * N);
+                        // The near slice of a small eye's view (see Depths) is only the cubes right by the eye.
+                        if (Depths.beyond(volume.bx + cx * cube - eye.x, volume.by + cy * cube - eye.y, volume.bz + cz * cube - eye.z, cube)) continue;
                         pose.pushPose();
                         pose.translate(volume.bx + cx * cube - eye.x, volume.by + cy * cube - eye.y, volume.bz + cz * cube - eye.z);
                         pose.scale(size, size, size);
