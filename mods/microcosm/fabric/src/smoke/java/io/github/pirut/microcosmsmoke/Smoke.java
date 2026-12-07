@@ -563,12 +563,19 @@ public final class Smoke implements ClientModInitializer {
         var server = mc().getSingleplayerServer();
         int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
         var cow = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.animal.Cow>();
+        java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> paddock = new java.util.LinkedHashMap<>();
         server.submit(() -> {
             var level = server.overworld();
             var p = server.getPlayerList().getPlayers().get(0);
             p.getAbilities().flying = false;
             p.onUpdateAbilities();
             p.teleportTo(level, at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, -25);
+            // Level ground for it to walk on, fenced by nothing but its orders: the shore or a hole beside the player is no place to listen for steps.
+            for (int dx = 1; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) for (int dy = -1; dy <= 2; dy++) {
+                var pos = new net.minecraft.core.BlockPos(at[0] + dx, at[1] + dy, at[2] + dz);
+                paddock.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, (dy < 0 ? net.minecraft.world.level.block.Blocks.GRASS_BLOCK : net.minecraft.world.level.block.Blocks.AIR).defaultBlockState(), 2 | 16);
+            }
             var made = net.minecraft.world.entity.EntityType.COW.create(level);
             made.moveTo(at[0] + 2.5, at[1] + 0.1, at[2] - 1.5, 0, 0);
             level.addFreshEntity(made);
@@ -590,7 +597,10 @@ public final class Smoke implements ClientModInitializer {
         }
         waitFor("a giant's step felt", 5_000, () -> io.github.pirut.microcosm.client.Ambience.felt()[0] > before);
         LOG.info("[smoke] giant: steps felt and shake {} {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.Ambience.felt())), where());
-        server.submit(() -> cow.get().discard()).get(60, TimeUnit.SECONDS);
+        server.submit(() -> {
+            cow.get().discard();
+            paddock.forEach((pos, state) -> server.overworld().setBlock(pos, state, 2 | 16));
+        }).get(60, TimeUnit.SECONDS);
         Thread.sleep(1000);
     }
 
