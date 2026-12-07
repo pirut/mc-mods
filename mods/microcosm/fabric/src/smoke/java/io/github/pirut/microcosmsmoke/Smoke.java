@@ -240,30 +240,40 @@ public final class Smoke implements ClientModInitializer {
             Thread.sleep(800);
             double from = call(() -> mc().player.getY());
             int placed = 0;
-            for (int i = 0; i < 3; i++) {
-                run(() -> mc().options.keyJump.setDown(true));
-                Thread.sleep(150);
-                run(() -> mc().options.keyJump.setDown(false));
-                Thread.sleep(150);
-                if (call(() -> io.github.pirut.microcosm.client.TinyReach.use())) placed++;
-                Thread.sleep(700);
+            // Jump held; a block goes under the feet each time they are a block up, as a player pillaring does.
+            run(() -> mc().options.keyJump.setDown(true));
+            double floor = from;
+            for (int t = 0; t < 300 && placed < 3; t++) {
+                double y = call(() -> mc().player.getY());
+                if ((y - floor) * 128 > 1.05) {
+                    if (call(() -> io.github.pirut.microcosm.client.TinyReach.use())) {
+                        placed++;
+                        floor += 1.0 / 128;
+                    }
+                }
+                Thread.sleep(10);
             }
+            run(() -> mc().options.keyJump.setDown(false));
+            Thread.sleep(1000);
             double rose = call(() -> mc().player.getY()) - from;
             LOG.info("[smoke] pillar: {} placed, rose {} small blocks {}", placed, rose * 128, where());
+            if (placed == 0 || rose * 128 < 0.9) throw new IllegalStateException("no pillar: " + placed + " placed, rose " + rose * 128);
             run(() -> mc().player.setXRot(70));
             Thread.sleep(300);
             shot("fabric-052-pillar");
         });
         step("fly", () -> {
             // Creative flight while small: up and away by small blocks, not by full-size ones.
+            // As a player starts flying: off the ground first (the game stops flight on the ground), then fly.
+            double from = call(() -> mc().player.getY());
+            run(() -> mc().options.keyJump.setDown(true));
+            for (int t = 0; t < 100 && call(() -> mc().player.onGround()); t++) Thread.sleep(10);
             run(() -> {
                 var abilities = mc().player.getAbilities();
                 abilities.mayfly = true;
                 abilities.flying = true;
                 mc().player.onUpdateAbilities();
             });
-            double from = call(() -> mc().player.getY());
-            run(() -> mc().options.keyJump.setDown(true));
             Thread.sleep(1000);
             run(() -> mc().options.keyJump.setDown(false));
             Thread.sleep(500);
