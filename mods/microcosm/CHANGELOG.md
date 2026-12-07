@@ -19,6 +19,9 @@
 - The small plants on the small ground (grass, ferns, flowers, dead bushes, moss carpets) are blocks like any other:
   you aim at them by their own outline, break them, build over grass, and they break when the ground under them is
   dug away. Before, they were only drawn: they could not be aimed at or broken, and hung in the air over a hole.
+- The outline of small grass and flowers is where the plant is drawn (it was set a quarter of a block off), and so
+  are the cracks on a flower being broken. A broken plant throws flat scraps of its own texture, as the game's
+  own bits are, in place of tiny whole plants tumbling.
 - Block updates in the small world: plants, floor torches, carpets and snow with nothing under them break (drops go
   to you), and sand and gravel with nothing under them fall.
 - A small player's clouds no longer flicker: they are drawn with the sky, out of reach of the tiny near distance.

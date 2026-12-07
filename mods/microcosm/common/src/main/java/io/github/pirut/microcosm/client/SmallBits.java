@@ -41,6 +41,11 @@ public final class SmallBits {
     private static final class Bit {
         final BlockState state;
         final float size, spinX, spinY;
+        /** A bit of something that is no cube (grass, a flower, a bush) is a flat scrap of its texture, as the game's own bits are. */
+        final boolean flat;
+        /** Which sixteenth of the texture a flat bit is, and its colour (grass is grey until the biome colours it). */
+        final float cutU, cutV;
+        int tint = -1;
         double x, y, z, ox, oy, oz, xd, yd, zd;
         int age;
         final int life;
@@ -58,11 +63,26 @@ public final class SmallBits {
             this.spinX = random.nextFloat() * 360;
             this.spinY = random.nextFloat() * 360;
             this.life = 20 + random.nextInt(25);
+            this.flat = !state.blocksMotion();
+            this.cutU = random.nextFloat() * 3;
+            this.cutV = random.nextFloat() * 3;
         }
     }
 
     private static void add(Bit bit) {
         if (BITS.size() >= MOST) BITS.remove(0);
+        Minecraft mc = Minecraft.getInstance();
+        if (bit.flat && mc.level != null) {
+            // The colour the small world gives it: that of the biome of the block it stands on.
+            BlockPos on = BlockPos.containing(bit.x * SIZE, bit.y * SIZE, bit.z * SIZE).below();
+            net.minecraft.world.level.BlockAndTintGetter colours = mc.level;
+            try {
+                colours = MiniWorlds.tints(mc.level, on);
+            } catch (RuntimeException unknown) {
+                // The level's own colours will do.
+            }
+            bit.tint = mc.getBlockColors().getColor(bit.state, colours, on, 0);
+        }
         BITS.add(bit);
         made++;
     }
@@ -73,7 +93,8 @@ public final class SmallBits {
         if (mc.level == null || state.getRenderShape() != RenderShape.MODEL) return;
         world = mc.level;
         RandomSource random = mc.level.random;
-        add(new Bit(state, ix + 0.15 + random.nextDouble() * 0.7, iy + 1.02, iz + 0.15 + random.nextDouble() * 0.7,
+        // Off the top of a block; out of the middle of a plant, which has no top to speak of.
+        add(new Bit(state, ix + 0.15 + random.nextDouble() * 0.7, iy + (state.blocksMotion() ? 1.02 : 0.3 + random.nextDouble() * 0.4), iz + 0.15 + random.nextDouble() * 0.7,
                 (random.nextDouble() - 0.5) * 0.08, 0.06 + random.nextDouble() * 0.06, (random.nextDouble() - 0.5) * 0.08, 0.10F + random.nextFloat() * 0.05F, random));
     }
 
@@ -146,6 +167,11 @@ public final class SmallBits {
             float spin = bit.landed ? 0 : (bit.age + partialTick) * 25;
             pose.pushPose();
             pose.translate(x - eye.x, y - eye.y, z - eye.z);
+            if (bit.flat) {
+                scrap(bit, pose, buffers, size, LevelRenderer.getLightColor(mc.level, BlockPos.containing(x, y, z)));
+                pose.popPose();
+                continue;
+            }
             pose.mulPose(Axis.YP.rotationDegrees(bit.spinY + spin));
             pose.mulPose(Axis.XP.rotationDegrees(bit.spinX + spin * 0.7F));
             pose.scale(size, size, size);
@@ -158,5 +184,23 @@ public final class SmallBits {
             pose.popPose();
         }
         return true;
+    }
+
+    /** A flat bit: a scrap of the block's own texture facing the camera, as the game draws the bits of a broken block. */
+    private static void scrap(Bit bit, PoseStack pose, MultiBufferSource buffers, float size, int light) {
+        Minecraft mc = Minecraft.getInstance();
+        var sprite = mc.getBlockRenderer().getBlockModelShaper().getParticleIcon(bit.state);
+        float u0 = sprite.getU(bit.cutU / 4), u1 = sprite.getU((bit.cutU + 1) / 4), v0 = sprite.getV(bit.cutV / 4), v1 = sprite.getV((bit.cutV + 1) / 4);
+        int tint = bit.tint == -1 ? 0xFFFFFF : bit.tint;
+        int r = tint >> 16 & 255, g = tint >> 8 & 255, b = tint & 255;
+        pose.mulPose(mc.gameRenderer.getMainCamera().rotation());
+        PoseStack.Pose at = pose.last();
+        float half = size * 0.45F;
+        var out = buffers.getBuffer(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS));
+        float[][] corners = {{-half, -half, u0, v1}, {half, -half, u1, v1}, {half, half, u1, v0}, {-half, half, u0, v0}};
+        for (float[] corner : corners) {
+            // Lit from above whichever way it faces, so a scrap does not flicker dark as the camera turns.
+            out.addVertex(at, corner[0], corner[1], 0).setColor(r, g, b, 255).setUv(corner[2], corner[3]).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(0, 1, 0);
+        }
     }
 }

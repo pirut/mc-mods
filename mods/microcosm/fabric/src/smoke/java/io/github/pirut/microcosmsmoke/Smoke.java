@@ -392,7 +392,7 @@ public final class Smoke implements ClientModInitializer {
      * A small plant near the player with level, open ground two small blocks to its west to stand on: its place, or
      * null. {@code not} is a plant to pass over.
      */
-    private static int[] findPlant(int[] not) throws Exception {
+    private static int[] findPlant(int[] not, boolean nudged) throws Exception {
         return call(() -> {
             var level = mc().level;
             var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
@@ -404,7 +404,7 @@ public final class Smoke implements ClientModInitializer {
                 int x = cx + dx, y = cy + dy, z = cz + dz;
                 var state = io.github.pirut.microcosm.InPlace.block(level, terrain, x, y, z);
                 if (state == null || state.isAir() || state.blocksMotion() || !state.getFluidState().isEmpty()) continue;
-                if (io.github.pirut.microcosm.InPlace.shape(state).isEmpty()) continue;
+                if (io.github.pirut.microcosm.InPlace.shape(state, x, y, z).isEmpty() || nudged && !state.hasOffsetFunction()) continue;
                 if (not != null && Math.abs(not[0] - x) < 6 && Math.abs(not[2] - z) < 6) continue;
                 boolean stand = io.github.pirut.microcosm.InPlace.solid(level, terrain, x, y - 1, z);
                 for (int west = 1; west <= 2 && stand; west++) {
@@ -426,7 +426,13 @@ public final class Smoke implements ClientModInitializer {
 
     /** Stands the player two small blocks west of a small block, looking at a point of it. */
     private static void standBy(int[] at, double aimY) throws Exception {
-        double x = (at[0] - 1.5) / 128, y = at[1] / 128.0, z = (at[2] + 0.5) / 128;
+        // In line with the middle of the plant's own outline, which for a flower is off the middle of its block.
+        double middle = call(() -> {
+            var state = io.github.pirut.microcosm.InPlace.block(mc().level, io.github.pirut.microcosm.InPlace.terrain(mc().level), at[0], at[1], at[2]);
+            var shape = state == null ? null : io.github.pirut.microcosm.InPlace.shape(state, at[0], at[1], at[2]);
+            return shape == null || shape.isEmpty() ? 0.5 : (shape.min(net.minecraft.core.Direction.Axis.Z) + shape.max(net.minecraft.core.Direction.Axis.Z)) / 2;
+        });
+        double x = (at[0] - 1.5) / 128, y = at[1] / 128.0, z = (at[2] + middle) / 128;
         var server = mc().getSingleplayerServer();
         server.submit(() -> {
             var p = server.getPlayerList().getPlayers().get(0);
@@ -443,7 +449,27 @@ public final class Smoke implements ClientModInitializer {
      * The small plants are blocks: one is looked at and broken, and another goes when the ground under it is dug away.
      */
     private void plants() throws Exception {
-        int[] plant = findPlant(null);
+        // A grass block is put beside the player, so the plants looked at are a meadow's grass and flowers: the game
+        // draws those a little off the middle of their block, and the outline has to be there too.
+        var server = mc().getSingleplayerServer();
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            var level = p.serverLevel();
+            var ground = p.blockPosition().offset(2, -1, 0);
+            level.setBlockAndUpdate(ground, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
+            level.setBlockAndUpdate(ground.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(ground.above(2), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, ground.getX() + 0.5, ground.getY() + 1 + 30.0 / 128, ground.getZ() + 0.5, -90, 30);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(6000);
+        LOG.info("[smoke] on the meadow {}", where());
+        int[] plant = findPlant(null, true);
+        if (plant == null) {
+            LOG.info("[smoke] no grass or flower near: any plant will do");
+            plant = findPlant(null, false);
+        }
         if (plant == null) throw new IllegalStateException("no small plant with ground beside it within 40 small blocks");
         var kind = clientBlock(plant[0], plant[1], plant[2]);
         LOG.info("[smoke] plant {} at {} {} {}; the server has {}", name(kind), plant[0], plant[1], plant[2], name(serverBlock(plant[0], plant[1], plant[2])));
@@ -458,6 +484,9 @@ public final class Smoke implements ClientModInitializer {
         for (int i = 0; i < 150 && holdOn != null; i++) Thread.sleep(20);
         holdOn = null;
         io.github.pirut.microcosm.client.TinyReach.held = false;
+        // At once, while the scraps of the plant are still in the air.
+        Thread.sleep(150);
+        run(() -> Screenshot.grab(out.toFile(), "fabric-0565-plant-scraps.png", mc().getMainRenderTarget(), m -> {}));
         Thread.sleep(1500);
         var left = serverBlock(plant[0], plant[1], plant[2]);
         var shown = clientBlock(plant[0], plant[1], plant[2]);
@@ -468,7 +497,9 @@ public final class Smoke implements ClientModInitializer {
         if (under == null || !under.blocksMotion())
             throw new IllegalStateException("the ground under the broken plant went with it");
 
-        int[] second = findPlant(plant);
+        int[] first = plant;
+        int[] found = findPlant(first, true);
+        int[] second = found != null ? found : findPlant(first, false);
         if (second == null) throw new IllegalStateException("no second small plant near");
         var secondKind = clientBlock(second[0], second[1], second[2]);
         standBy(second, -0.5);

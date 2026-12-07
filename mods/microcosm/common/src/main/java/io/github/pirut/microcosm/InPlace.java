@@ -169,14 +169,17 @@ public final class InPlace {
     }
 
     /**
-     * The outline of a small block's kind, in its own cube (0 to 1 each way): what is looked at and outlined. The game
-     * nudges grass and flowers about by where they stand; the small world draws them unmoved, so the nudge is taken out.
+     * The outline of a small block, in its own cube (0 to 1 each way): what is looked at and outlined. The game sets
+     * flowers off from the middle of their block by where they stand, and the small world draws them so, by their place
+     * in small blocks; the outline is asked for at the same place, so it is where the flower is drawn.
      */
-    public static VoxelShape shape(BlockState state) {
-        net.minecraft.world.level.BlockGetter none = net.minecraft.world.level.EmptyBlockGetter.INSTANCE;
-        VoxelShape shape = state.getShape(none, BlockPos.ZERO);
-        Vec3 nudge = state.getOffset(none, BlockPos.ZERO);
-        return shape.isEmpty() || nudge.lengthSqr() == 0 ? shape : shape.move(-nudge.x, -nudge.y, -nudge.z);
+    public static VoxelShape shape(BlockState state, int ix, int iy, int iz) {
+        return state.getShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, new BlockPos(ix, iy, iz));
+    }
+
+    /** How far the game draws a small block's model from its cube's own corner: nothing for most, a nudge for grass and flowers. */
+    public static Vec3 nudge(BlockState state, int ix, int iy, int iz) {
+        return state.getOffset(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, new BlockPos(ix, iy, iz));
     }
 
     /** Whether a small block is solid. */
