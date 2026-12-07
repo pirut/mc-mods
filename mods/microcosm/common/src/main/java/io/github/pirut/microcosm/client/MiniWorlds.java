@@ -75,6 +75,12 @@ public final class MiniWorlds {
      * out of sight at full size; as the player shrinks it rises, until at the hand-off the lowest of it is level with
      * the block's top and all of it is to be seen, as it is from inside.
      */
+    /** How far below where it will stand the small world is drawn now, in blocks: 0 at full size and once small. */
+    public static double sink() {
+        float w = weight();
+        return w <= 0 ? 0 : (double) (1 - w) * Profile.DEEPEST / MicroSpace.SCALE;
+    }
+
     static float rise() { return weight() * Profile.DEEPEST / MicroSpace.SCALE; }
 
     /** 0 at full size, 1 at the size of the hand-off. */
