@@ -34,16 +34,26 @@ class FarRingOrderTest {
         // The far edge of a fine level comes before a coarser level's columns beyond it, not with their near edge.
         int farFine = Far.hole(2) * 2 - 1;
         assertTrue(priority(2, farFine, 0) < priority(4, Far.hole(4) + 1, 0));
-        // Equally far: the finer one first.
-        assertTrue(priority(1, 8, 0) < priority(2, 4, 0));
     }
 
-    @Test void withStandInsARealMiddleWaitsBehindEveryDrawnColumn() {
-        long middle = FarRenderer.priority(Far.key(4, 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
-        long horizon = FarRenderer.priority(Far.key(8, Far.hole(8) + 3, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
-        assertTrue(middle > horizon);
-        // With none, it is the only fill there is, and comes early as before.
-        long alone = FarRenderer.priority(Far.key(4, 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, false, (l, cx, cz, bx, bz) -> false);
-        assertTrue(alone < priority(4, Far.hole(4) + 1, 0));
+    @Test void aMiddleComesJustBeforeItsChildrenAndWaitsOnceTheyAreIn() {
+        // The level 4 column next to the player's, and one of its four children.
+        long middle = priority(4, 1, 0), child = priority(3, 2, 0), coarser = priority(5, 0, 0);
+        assertTrue(middle < child, "a parent stands until its children are in, so it comes first");
+        assertTrue(coarser < middle, "and its own parent before it");
+        // Far columns drawn at their own level come after the middles near the player.
+        assertTrue(middle < priority(4, Far.hole(4) + 1, 0));
+        long done = FarRenderer.priority(Far.key(4, 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> true);
+        assertTrue(done > priority(8, Far.hole(8) + 3, 0), "with its children in it is no longer needed");
+    }
+
+    @Test void fourSiblingsCountAsInViewTogether() {
+        // Looking east from just east of a level 3 column's west edge: its west children are behind, its east ones ahead.
+        int width = Far.width(2);
+        long ahead = FarRenderer.priority(Far.key(2, -3, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
+        long sibling = FarRenderer.priority(Far.key(2, -4, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
+        // Both behind the player under one parent: the same weight, so only their own distance tells them apart.
+        long gap = sibling - ahead;
+        assertTrue(gap > 0 && gap <= (long) (width * io.github.pirut.chunks3.ViewOrder.BEHIND) * 32 + 32, "siblings stay close in the order: " + gap);
     }
 }

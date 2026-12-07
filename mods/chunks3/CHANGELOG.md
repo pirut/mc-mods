@@ -6,6 +6,12 @@
   so mountains 50 km away stood finished while the ground on the way to them was still coming. Real far terrain is
   now asked for, made and meshed by how many blocks away it is, nearest first, with what you are looking at ahead
   of what is behind you. The quick stand-ins still draw the horizon first.
+- **Coarse slabs near you give way sooner.** A coarse far column is only replaced once all four finer columns
+  under it are in. The one of the four behind you used to come seconds after the three in view, and the coarse
+  slab stood over them until then, with walls at the edges of the view. The four now load and mesh together, and
+  each coarse column comes just before the ones that replace it.
+- The share of far terrain "settled" in F3 and the performance log counts real terrain only. Stand-ins counted
+  too, so it could read 100% over a view still drawn in stand-ins.
   `-Dchunks3.far.ringOrder=false` gives the old order.
 - **Far terrain loads about twice as fast on machines with many cores.** The client kept at most 192 far columns
   asked for at a time and the server sent at most 64 a tick, which left a fast machine's far workers idle between

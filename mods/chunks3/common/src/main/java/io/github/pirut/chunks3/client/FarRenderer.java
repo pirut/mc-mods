@@ -1250,7 +1250,10 @@ public final class FarRenderer {
                 }
                 if (!Far.refined(level, x, z, bx, bz, finest)) {
                     if (level <= finest + 1 && inView(key, bx, bz, lookX, lookZ)) { near[0]++; if (!held) near[1]++; }
-                    boolean meshed = held && this.meshed.contains(key);
+                    // Settled is the real column meshed: a stand-in meshed counted too, and the share settled read 100%
+                    // over a view still drawn in stand-ins.
+                    Column has = held ? columns.get(key) : null;
+                    boolean meshed = has != null && !has.preview && this.meshed.contains(key);
                     counts[0]++;
                     if (meshed) counts[1]++;
                     if (inView(key, bx, bz, lookX, lookZ)) {
@@ -1514,7 +1517,10 @@ public final class FarRenderer {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
-        return (inView(key, bx, bz) ? -1L << 40 : 4L << 40) + (RING_ORDER ? blocksAway(x0, z0, width, bx, bz) : Math.max(dx, dz));
+        if (!RING_ORDER) return (inView(key, bx, bz) ? -1L << 40 : 4L << 40) + Math.max(dx, dz);
+        // In view with its three siblings, as in priority(): their parent is drawn whole until all four are meshed.
+        long parent = level < Far.MAX_LEVEL ? Far.key(level + 1, Far.x(key) >> 1, Far.z(key) >> 1) : key;
+        return (inView(key, bx, bz) || inView(parent, bx, bz) ? -1L << 40 : 4L << 40) + blocksAway(x0, z0, width, bx, bz);
     }
 
     /** Stand-ins received and how many of them their real columns have replaced, for diagnostics. */
@@ -1582,19 +1588,29 @@ public final class FarRenderer {
         // level's outer edge under them comes in last of its ring, and without them a band of
         // sky showed there.
         // Columns out of view wait: up to ViewOrder.BEHIND times as far for one right behind.
+        int x = Far.x(key), z = Far.z(key);
+        if (RING_ORDER) {
+            // A column is drawn in its four children only once all four are there (see childrenReady), so the four
+            // count as in or out of view together, by their parent's middle: with each on its own, the one behind
+            // the player came seconds after its three in view, and their parent stood whole over them until then.
+            long px0 = level < Far.MAX_LEVEL ? (long) (x >> 1) * 2 * width : x0, pz0 = level < Far.MAX_LEVEL ? (long) (z >> 1) * 2 * width : z0;
+            int pwidth = level < Far.MAX_LEVEL ? 2 * width : width;
+            double together = ViewOrder.later(px0 + pwidth / 2.0 - bx, pz0 + pwidth / 2.0 - bz, lookX, lookZ, pwidth);
+            long away = (long) (blocksAway(x0, z0, width, bx, bz) * together) * 32;
+            long drawn = away + 16 + level;
+            if (!Far.refined(level, x, z, bx, bz, finest)) return drawn;
+            if (Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level))) >= Far.hole(level) - 1) return drawn;
+            // A middle, which finer columns will be drawn over: it is what stands there until its four children are
+            // in, and what lets its own parent give way to it, so it comes just before them, coarsest first. One
+            // whose children are all there is no longer needed, and waits behind everything drawn.
+            return level <= STAND_IN_LEVELS && !ready.at(level, x, z, bx, bz) ? away + (Far.MAX_LEVEL - level) : drawn + (1L << 32);
+        }
         double behind = ViewOrder.later(x0 + width / 2.0 - bx, z0 + width / 2.0 - bz, lookX, lookZ, width);
         double later = level == 7 ? LEVEL_7_LATER : level == 8 ? LEVEL_8_LATER : 1.0;
-        long order = RING_ORDER ? (long) (blocksAway(x0, z0, width, bx, bz) * behind) * 16 + level
-                : (long) (Math.max(dx, dz) * 100 * behind * later) / width * 8 + level;
-        int x = Far.x(key), z = Far.z(key);
+        long order = (long) (Math.max(dx, dz) * 100 * behind * later) / width * 8 + level;
         if (!Far.refined(level, x, z, bx, bz, finest)) return order;
         int rings = Math.max(Math.abs(x - Far.column(bx, level)), Math.abs(z - Far.column(bz, level)));
         if (rings >= Far.hole(level) - 1) return order;
-        // In rings, with stand-ins to fill the view, a middle's real column waits behind every drawn one: it would
-        // only replace its stand-in, and coming late it was drawn whole over the finer columns already there until
-        // the last of them was in. With no stand-ins the middles are the only fill, and keep their old early place.
-        if (RING_ORDER && standIns) return order + (1L << 32);
-        if (RING_ORDER) order = (long) (Math.max(dx, dz) * 100 * behind * later) / width * 8 + level;
         return level <= STAND_IN_LEVELS && !ready.at(level, x, z, bx, bz) ? order : order + (1L << 32);
     }
 
