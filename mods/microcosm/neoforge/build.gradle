@@ -47,11 +47,14 @@ neoForge {
             client()
             loadedMods = [mods."${mod_id}", mods.chunks3, mods.microcosmshots]
             gameDirectory = project.file('run-shots')
-            jvmArguments.addAll('-Xmx6G')
+            def duo = System.getenv('MICROCOSM_DUO')
+            jvmArguments.addAll(duo ? '-Xmx3G' : '-Xmx6G')
             def teaser = System.getenv('MICROCOSM_FILM') == 'teaser'
-            programArguments.addAll('--width', teaser ? '1080' : '1280', '--height', teaser ? '1920' : '720')
+            programArguments.addAll('--width', teaser ? '1080' : duo ? '960' : '1280', '--height', teaser ? '1920' : duo ? '540' : '720')
             // The offline name picks the default skin: this one gives Steve.
             if (teaser) programArguments.addAll('--username', 'JR5')
+            // Two players on one server (.github/workflows/microcosm-duo.yml): named for their part.
+            if (duo) programArguments.addAll('--username', duo == 'small' ? 'Small' : 'Big')
         }
     }
 }

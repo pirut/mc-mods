@@ -246,7 +246,9 @@ public final class ShotsMod {
     private void run() {
         try {
             Files.createDirectories(out.resolve("screenshots"));
-            script();
+            String duo = System.getenv("MICROCOSM_DUO");
+            if (duo != null && !duo.isEmpty()) duo(duo);
+            else script();
             Files.writeString(out.resolve("done"), failures == 0 ? "ok" : "failed: " + failures + " stages");
         } catch (Throwable t) {
             LOG.error("[shots] failed", t);
@@ -697,6 +699,203 @@ public final class ShotsMod {
 
     /** Where the player first stood in the small world: the middle of the patch's middle block. */
     private double[] home;
+
+    // ---------------------------------------------------------------------------------------------------------------
+    // Two players on a dedicated server (.github/workflows/microcosm-duo.yml): "small" shrinks and digs while "big"
+    // watches from full size, then big shrinks beside small. Each client runs this with its own role; they keep step
+    // through marker files in a shared folder.
+    // ---------------------------------------------------------------------------------------------------------------
+
+    private static Path sync() {
+        return Path.of(System.getenv("MICROCOSM_DUO_SYNC"));
+    }
+
+    private static void mark(String what) throws Exception {
+        Files.writeString(sync().resolve(what), "1");
+        LOG.info("[shots] duo: marked {}", what);
+    }
+
+    private static void await(String what, long ms) throws Exception {
+        waitFor("mark " + what, ms, () -> Files.exists(sync().resolve(what)));
+        LOG.info("[shots] duo: saw {}", what);
+    }
+
+    private static void command(String command) throws Exception {
+        run(() -> mc().player.connection.sendCommand(command));
+        Thread.sleep(400);
+    }
+
+    /** The other player, as this client sees them. */
+    private static net.minecraft.world.entity.player.Player other(String name) {
+        for (var p : mc().level.players()) if (p.getGameProfile().getName().equals(name)) return p;
+        return null;
+    }
+
+    private static String seen(String name) {
+        try {
+            return call(() -> {
+                var o = other(name);
+                if (o == null) return name + " not seen";
+                return String.format("%s seen at %.3f %.3f %.3f scale %.5f", name, o.getX(), o.getY(), o.getZ(), o.getScale());
+            });
+        } catch (Exception e) {
+            return "(unknown: " + e + ")";
+        }
+    }
+
+    /** Turns to look at the other player's eyes. */
+    private static void lookAt(String name) throws Exception {
+        run(() -> {
+            var o = other(name);
+            if (o == null) return;
+            var eye = mc().player.getEyePosition();
+            var at = o.getEyePosition();
+            double dx = at.x - eye.x, dy = at.y - eye.y, dz = at.z - eye.z;
+            lookNow((float) Math.toDegrees(Math.atan2(-dx, dz)), (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
+        });
+    }
+
+    private void duo(String role) throws Exception {
+        boolean small = role.equals("small");
+        String me = small ? "Small" : "Big", them = small ? "Big" : "Small";
+        run(() -> net.minecraft.client.gui.screens.ConnectScreen.startConnecting(mc().screen, mc(),
+                net.minecraft.client.multiplayer.resolver.ServerAddress.parseString("localhost"),
+                new net.minecraft.client.multiplayer.ServerData("duo", "localhost", net.minecraft.client.multiplayer.ServerData.Type.OTHER), false, null));
+        waitFor("joined", 900_000, () -> {
+            try {
+                return call(() -> mc().level != null && mc().player != null && mc().screen == null);
+            } catch (Exception e) {
+                return false;
+            }
+        });
+        Thread.sleep(8000);
+        LOG.info("[shots] duo: {} in the world {}", me, where());
+        run(() -> mc().getToasts().clear());
+        mark(me + "-in");
+        await(them + "-in", 900_000);
+        Thread.sleep(3000);
+        long patient = 600_000;
+
+        if (small) {
+            command("time set 6000");
+            command("gamerule doDaylightCycle false");
+            command("weather clear");
+            command("gamerule doMobSpawning false");
+            command("gamemode survival");
+            command("fill ~-5 ~ ~-5 ~5 ~2 ~5 air replace minecraft:short_grass");
+            command("fill ~-5 ~ ~-5 ~5 ~2 ~5 air replace minecraft:tall_grass");
+            command("clear");
+            command("give @s microcosm:shrink_ray");
+            command("give @s minecraft:oak_planks 16");
+            command("give @s minecraft:iron_shovel");
+            command("execute at @s run tp Big ~3 ~ ~ 90 25");
+            command("gamemode survival Big");
+            Thread.sleep(3000);
+            run(() -> mc().player.getInventory().selected = 0);
+            LOG.info("[shots] duo: small carrying {}", call(() -> carrying()));
+            mark("ready");
+        } else {
+            await("ready", patient);
+            Thread.sleep(2000);
+            lookAt(them);
+            stage("big sees small before", () -> shot("duo-01-big-sees-small-before"));
+        }
+
+        // Small shrinks; big watches.
+        if (small) {
+            Thread.sleep(2000);
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            mark("shrinking");
+            waitFor("small", patient, () -> scale() <= 0.0079);
+            Thread.sleep(3000);
+            LOG.info("[shots] duo: small is small {}", where());
+            LOG.info("[shots] duo: small sees {}", seen(them));
+            lookAt(them);
+            stage("small sees big", () -> shot("duo-03-small-sees-big"));
+            camera(CameraType.THIRD_PERSON_FRONT);
+            Thread.sleep(800);
+            stage("small third person", () -> shot("duo-04-small-third-person"));
+            camera(CameraType.FIRST_PERSON);
+            mark("small");
+        } else {
+            await("shrinking", patient);
+            for (int i = 0; i < 4; i++) {
+                Thread.sleep(2500);
+                LOG.info("[shots] duo: big sees {}", seen(them));
+            }
+            lookAt(them);
+            stage("big sees small shrinking", () -> shot("duo-02-big-sees-small-shrinking"));
+            await("small", patient);
+            LOG.info("[shots] duo: big sees {}", seen(them));
+            lookAt(them);
+            fov = 12;
+            stage("big sees small, close", () -> shot("duo-05-big-sees-small-zoomed"));
+            fov = Double.NaN;
+        }
+
+        // Small digs and builds; big should see it all.
+        if (small) {
+            float facing = call(() -> openWay());
+            run(() -> {
+                mc().player.getInventory().selected = 2;
+                lookNow(facing, 45);
+            });
+            Thread.sleep(500);
+            io.github.pirut.microcosm.client.TinyReach.held = true;
+            Thread.sleep(5000);
+            io.github.pirut.microcosm.client.TinyReach.held = false;
+            run(() -> mc().player.getInventory().selected = 1);
+            for (int i = 0; i < 4; i++) {
+                call(() -> io.github.pirut.microcosm.client.TinyReach.use());
+                Thread.sleep(400);
+            }
+            LOG.info("[shots] duo: small after digging and building, carrying {}", call(() -> carrying()));
+            stage("small dug", () -> shot("duo-06-small-dug-and-built"));
+            mark("dug");
+        } else {
+            await("dug", patient);
+            Thread.sleep(2000);
+            // Big comes down beside small: a few small blocks off, then shrinks there.
+            command("execute at Small run tp @s ~0.06 ~ ~0.03");
+            command("give @s microcosm:shrink_ray");
+            Thread.sleep(2000);
+            run(() -> {
+                var inv = mc().player.getInventory();
+                for (int i = 0; i < 9; i++) if (inv.getItem(i).getItem() instanceof io.github.pirut.microcosm.ShrinkRayItem) inv.selected = i;
+            });
+            Thread.sleep(500);
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            waitFor("big small too", patient, () -> scale() <= 0.0079);
+            Thread.sleep(4000);
+            LOG.info("[shots] duo: big is small too {}", where());
+            LOG.info("[shots] duo: big sees {}", seen(them));
+            lookAt(them);
+            stage("both small", () -> shot("duo-07-both-small"));
+            camera(CameraType.THIRD_PERSON_BACK);
+            Thread.sleep(800);
+            stage("both small, from behind", () -> shot("duo-08-both-small-behind"));
+            camera(CameraType.FIRST_PERSON);
+            // Walk towards small for a moment: two small players on one small ground.
+            run(() -> mc().options.keyUp.setDown(true));
+            Thread.sleep(1500);
+            run(() -> mc().options.keyUp.setDown(false));
+            Thread.sleep(1000);
+            LOG.info("[shots] duo: big walked {}", where());
+            LOG.info("[shots] duo: big sees {}", seen(them));
+            mark("both");
+        }
+        if (small) {
+            await("both", patient);
+            LOG.info("[shots] duo: small sees {}", seen(them));
+            lookAt(them);
+            stage("small sees big small", () -> shot("duo-09-small-sees-big-small"));
+            mark("small-done");
+        } else {
+            await("small-done", patient);
+        }
+        command("say duo done");
+        Thread.sleep(2000);
+    }
 
     private void script() throws Exception {
         // 1. A new world. The mod should have made it a Cubic one without being asked.
