@@ -321,18 +321,12 @@ public final class ShotsMod {
             level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
         });
         film.sleep(4000);
-        BlockPos[] target = new BlockPos[1];
-        double[] most = {-1, 0, 0, 0};
-        for (int dx = -12; dx <= -6; dx++) for (int dz = -4; dz <= 4; dz++) {
-            for (int dy = -1; dy <= -1; dy++) {
-                BlockPos at = start.offset(dx, dy, dz);
-                double[] trees = call(() -> io.github.pirut.microcosm.client.MiniWorlds.treesOn(at));
-                if (trees != null && trees[0] > most[0] && call(() -> mc().level.getBlockState(at.above(2)).isAir())) {
-                    System.arraycopy(trees, 0, most, 0, 4);
-                    target[0] = at;
-                }
-            }
-        }
+        // One block of podzol in the meadow: its small world is a spruce forest, whose tops stand out of the block.
+        BlockPos[] target = {start.offset(-10, -1, 0)};
+        server((level, p) -> level.setBlock(target[0], net.minecraft.world.level.block.Blocks.PODZOL.defaultBlockState(), 3));
+        film.sleep(3000);
+        double[] most = call(() -> io.github.pirut.microcosm.client.MiniWorlds.treesOn(target[0]));
+        if (most == null) most = new double[] {0, target[0].getX() + 0.5, target[0].getY() + 1, target[0].getZ() + 0.5};
         LOG.info("[shots] teaser: close look at {} trees {}", target[0], java.util.Arrays.toString(most));
         if (target[0] != null) {
             BlockPos on = target[0];
@@ -347,6 +341,9 @@ public final class ShotsMod {
                 p.teleportTo(level, stand.getX() + 0.5, stand.getY() + 1, stand.getZ() + 0.5, -90, 30);
             });
             film.sleep(8000);
+            double[] now = call(() -> io.github.pirut.microcosm.client.MiniWorlds.treesOn(on));
+            if (now != null && now[0] > 0) most = now;
+            LOG.info("[shots] teaser: close look, stood by it: trees {}", java.util.Arrays.toString(most));
             double tx = most[1], ty = most[2], tz = most[3];
             run(() -> noHand = true);
             film.start("a-look", t -> {
