@@ -87,7 +87,7 @@ The rest of the API:
 Sodium and Iris, with shader packs that support Voxy-style far terrain (Photon is the one it is tested with, but
 any Voxy-compatible pack should work), and packs with Distant Horizons support or neither, drawn through the pack's
 own programs. Lithium: Chunks3 turns off the Lithium features that read chunk sections directly. FerriteCore. Many
-content mods: Create (machines, contraptions and schematics at any height, Flywheel's moving parts), Mekanism, AE2,
+content mods: Create (machines, contraptions and schematics at any height, elevators whose floors are thousands of blocks apart, Flywheel's moving parts), Mekanism, AE2,
 Waystones, Xaero's maps, JourneyMap, vanilla filled maps, Chunky, Cobblemon, Twilight Forest, the Aether, Sable
 (ships far from the origin), CC: Tweaked, WorldEdit (NeoForge), Axiom (Fabric, and NeoForge through Sinytra
 Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes and
