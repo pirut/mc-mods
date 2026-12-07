@@ -320,12 +320,12 @@ public final class SmallCubes {
         for (int turn = 0; turn < 3; turn++) for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
             int bx = feet.getX() + dx, by = feet.getY() + dy, bz = feet.getZ() + dz;
             double far = far(at.x, at.z, bx, bz, dy);
-            int step = step(far);
-            if (turn != (dx == 0 && dy == 0 && dz == 0 ? 0 : step == 1 ? 1 : 2)) continue;
+            int wanted = step(far);
+            if (turn != (dx == 0 && dy == 0 && dz == 0 ? 0 : wanted == 1 ? 1 : 2)) continue;
             long space = BlockPos.asLong(bx, by, bz);
             if (SAMPLING.contains(space)) continue;
             Volume held = latest(space);
-            if (held != null && held.step != step && (held.step == step(far - SLACK) || held.step == step(far + SLACK))) step = held.step;
+            int step = held != null && held.step != wanted && (held.step == step(far - SLACK) || held.step == step(far + SLACK)) ? held.step : wanted;
             int stamp = stamp(level, bx, by, bz) * 16 + step;
             if (NOTHING.containsKey(space) && NOTHING.get(space) == stamp) continue;
             Volume have = COMING.get(space);
