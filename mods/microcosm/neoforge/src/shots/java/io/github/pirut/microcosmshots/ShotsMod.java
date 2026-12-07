@@ -878,6 +878,16 @@ public final class ShotsMod {
             });
             LOG.info("[shots] duo: bits thrown, made {}", io.github.pirut.microcosm.client.SmallBits.made);
             stage("small bits", () -> shot("duo-06b-small-bits"));
+            // And the game's own full-size bits at the same spot: if these show and the small ones do not, the small ones are at fault.
+            run(() -> {
+                int[] t = io.github.pirut.microcosm.client.TinyReach.target();
+                if (t != null) {
+                    double s = 1.0 / io.github.pirut.microcosm.MicroSpace.SCALE;
+                    for (int n = 0; n < 6; n++) mc().particleEngine.add(new net.minecraft.client.particle.TerrainParticle(mc().level, (t[0] + 0.5) * s,
+                            (t[1] + 2) * s, (t[2] + 0.5) * s, 0, 0, 0, net.minecraft.world.level.block.Blocks.LAPIS_BLOCK.defaultBlockState()) {});
+                }
+            });
+            stage("big bits", () -> shot("duo-06c-big-bits"));
             Thread.sleep(2500);
             io.github.pirut.microcosm.client.TinyReach.held = false;
             select(1);

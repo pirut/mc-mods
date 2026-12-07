@@ -48,6 +48,20 @@ public final class SmallBits {
             return this;
         }
 
+        /** Never left out as out of sight: a small player's bits are all close by, and few. */
+        @Override
+        public boolean shouldCull() { return false; }
+
+        /**
+         * The game's own push for a bit knocked off a face ({@code setPower}) adds a tenth of a block a tick upward,
+         * which here would throw the bit thirteen small blocks a tick out of sight; this is that push at small size.
+         */
+        void power(float power) {
+            this.xd *= power;
+            this.yd = (this.yd - 0.1 * SIZE) * power + 0.1 * SIZE;
+            this.zd *= power;
+        }
+
         @Override
         public void tick() {
             double x = this.x, y = this.y, z = this.z;
@@ -72,7 +86,7 @@ public final class SmallBits {
         RandomSource random = mc.level.random;
         double x = (ix + 0.1 + random.nextDouble() * 0.8) * SIZE, y = (iy + 1.02) * SIZE, z = (iz + 0.1 + random.nextDouble() * 0.8) * SIZE;
         Bit bit = new Bit(mc.level, terrain, x, y, z, 0, 0, 0, state, BlockPos.containing(x, y, z));
-        bit.setPower(0.2F);
+        bit.power(0.2F);
         bit.scale(0.6F);
         mc.particleEngine.add(bit);
         made++;
