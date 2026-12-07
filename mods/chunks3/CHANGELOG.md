@@ -2,6 +2,18 @@
 
 ## 0.1.0-beta.10
 
+- **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
+  smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
+  off unless you turn it on ("Smooth far ground" in the settings, or `-Dchunks3.far.smooth=true`); a settings file
+  that still says `cubic_worlds` reads as off.
+- **Far blocks are lit like blocks.** Without a shader pack, far blocks keep their lit tops and shaded sides until
+  a voxel is about a pixel wide. Before, from ten pixels down, a stepped hillside was lit as one slope, so far hills
+  looked like a smooth surface with a texture on it. Under a shader pack nothing changes.
+  `-Dchunks3.far.faceLight=false` brings the old lighting back.
+- **Far forests stand up.** In Cubic worlds a forest too far to show single trees was a flat slab or sheet of
+  leaves. It now stands a tree's height above the ground round it, each 8-block square by its own height, so it
+  has an edge and an uneven top like the trees nearer in. Leaf textures' holes on far voxels are filled with shaded
+  leaf color instead of black.
 - **Ships stay precise however far they fly.** Sable's physics works in 32-bit floats, so Chunks3 keeps its scene near
   zero by subtracting an origin from every position. That origin was set by the first ship and only moved once the
   scene was empty, so a ship that flew or was teleported far from where the first one was built lost precision: at
