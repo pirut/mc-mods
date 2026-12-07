@@ -658,6 +658,13 @@ public final class SmallCubes {
         }
     }
 
+    /**
+     * The four sides of the view only. A small eye's view begins a few thousandths of a block in front of it, too near
+     * for the near and far ends to be told apart in the numbers a view is kept in: tested against those, everything
+     * was out of view whenever the eye was in water.
+     */
+    private static final int SIDES_OF_VIEW = org.joml.FrustumIntersection.PLANE_MASK_NX | org.joml.FrustumIntersection.PLANE_MASK_PX
+            | org.joml.FrustumIntersection.PLANE_MASK_NY | org.joml.FrustumIntersection.PLANE_MASK_PY;
     private static final java.util.ArrayList<Volume> IN_VIEW = new java.util.ArrayList<>();
     private static int drawnLast;
 
@@ -678,7 +685,7 @@ public final class SmallCubes {
             IN_VIEW.clear();
             for (Volume volume : SHOWN.values()) {
                 float x = (float) (volume.bx - eye.x), y = (float) (volume.by - eye.y), z = (float) (volume.bz - eye.z);
-                if (seen.testAab(x, y, z, x + 1, y + 1, z + 1)) IN_VIEW.add(volume);
+                if (seen.intersectAab(x, y, z, x + 1, y + 1, z + 1, SIDES_OF_VIEW) < 0) IN_VIEW.add(volume);
             }
             drawnLast = 0;
             for (int layer = 0; layer < types.size(); layer++) {
@@ -703,7 +710,7 @@ public final class SmallCubes {
                         double x = volume.bx + cx * cube - eye.x, y = volume.by + cy * cube - eye.y, z = volume.bz + cz * cube - eye.z;
                         // The near slice of a small eye's view (see Depths) is only the cubes right by the eye.
                         if (Depths.beyond(x, y, z, cube)) continue;
-                        if (N > 1 && !seen.testAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube))) continue;
+                        if (N > 1 && seen.intersectAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube), SIDES_OF_VIEW) >= 0) continue;
                         if (!coloured) {
                             RenderSystem.setShaderColor(volume.red, volume.green, volume.blue, 1);
                             coloured = true;
