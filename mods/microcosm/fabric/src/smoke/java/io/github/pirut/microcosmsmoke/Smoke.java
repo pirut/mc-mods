@@ -366,8 +366,12 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] looking at {} {}", aimed == null ? "nothing" : aimed[0] + " " + aimed[1] + " " + aimed[2], where());
         shot("fabric-056-plant-aimed");
         if (aimed == null || aimed[0] != plant[0] || aimed[1] != plant[1] || aimed[2] != plant[2]) throw new IllegalStateException("the plant is not what is looked at");
+        // The attack button is let go as soon as the plant is gone, before the ground behind it is next.
         io.github.pirut.microcosm.client.TinyReach.held = true;
-        Thread.sleep(700);
+        for (int i = 0; i < 100; i++) {
+            if (call(() -> io.github.pirut.microcosm.client.TinyReach.target()) == null) break;
+            Thread.sleep(20);
+        }
         io.github.pirut.microcosm.client.TinyReach.held = false;
         Thread.sleep(1500);
         var left = serverBlock(plant[0], plant[1], plant[2]);
