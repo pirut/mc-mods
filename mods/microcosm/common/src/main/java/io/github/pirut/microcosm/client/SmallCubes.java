@@ -235,9 +235,13 @@ public final class SmallCubes {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(bx, by, bz);
         int stamp = Block.getId(level.getBlockState(pos)) * 31;
         stamp = (stamp + Block.getId(level.getBlockState(pos.move(0, -1, 0)))) * 31;
+        // The blocks beside it, whose sides are the cliffs at its edges.
+        for (int[] side : SIDES) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
         long space = BlockPos.asLong(bx, by, bz);
         return stamp + TinyBuilds.wholes(space) * 2 + (TinyBuilds.any(space) ? 1 : 0) + 1;
     }
+
+    private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
     private static void plan(BlockPos feet) {
         ClientLevel level = world;
@@ -257,9 +261,10 @@ public final class SmallCubes {
             // Whatever was worked out about these blocks before may be of older ones.
             made.cells().changed(bx, by, bz);
             made.cells().changed(bx, by - 1, bz);
+            for (int[] side : SIDES) made.cells().changed(bx + side[0], by, bz + side[1]);
             int scale = MicroSpace.SCALE;
-            boolean ground = ground(made, bx, by, bz);
-            if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !ground && !TinyBuilds.any(space)) {
+            boolean ground = ground(made, bx, by, bz), cliffs = InPlace.cliffs(made, bx, by, bz);
+            if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !ground && !cliffs && !TinyBuilds.any(space)) {
                 // Nothing small is here any more.
                 Volume gone = SHOWN.remove(space);
                 if (gone != null) gone.close();
@@ -279,6 +284,7 @@ public final class SmallCubes {
                 Volume volume = new Volume(space, stamp, step);
                 try {
                     volume.biome = new PalettedContainer<>(biomes.asHolderIdMap(), coloured, PalettedContainer.Strategy.SECTION_BIOMES);
+                    if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
                 } catch (Throwable failure) {
                     if (!warned) {
@@ -331,15 +337,35 @@ public final class SmallCubes {
                 if (!state.isAir()) volume.set(x, y, z, state);
             }
             BlockState plant = plants[z * n + x];
-            if (step == 1 && plant != null && top >= -1 && top + 1 < n) volume.set(x, top + 1, z, plant);
+            if (step == 1 && plant != null && top >= -1 && top + 1 < n && volume.get(x, top + 1, z).isAir()) volume.set(x, top + 1, z, plant);
         }
         made.trees(volume.bx, volume.by - 1, volume.bz, (x, up, z, state) -> {
             int y = up + InPlace.RELIEF;
             if (x < 0 || x >= scale || z < 0 || z >= scale || y < 0 || y >= scale) return;
+            // Rock stays rock where a tree would grow into a cliff.
+            if (InPlace.cliff(made, x0 + x, y0 + y, z0 + z) != null) return;
             // A coarse block is a trunk if any of it is, else whatever of the tree is in it.
             if (step > 1 && !volume.get(x / step, y / step, z / step).isAir() && !state.is(net.minecraft.tags.BlockTags.LOGS)) return;
             volume.set(x / step, y / step, z / step, state);
         });
+    }
+
+    /**
+     * Works out the cliffs on the sides of the full blocks beside a space: each small block of the bands along its
+     * edges, at the space's own coarseness (a coarse block is the small block at its low corner). Off the client thread.
+     */
+    private static void cliffs(MicroTerrain made, Volume volume) {
+        int scale = MicroSpace.SCALE, step = volume.step, n = volume.n, x0 = volume.bx * scale, y0 = volume.by * scale, z0 = volume.bz * scale;
+        int band = (InPlace.CLIFF + step - 1) / step;
+        for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
+            if (x >= band && x < n - band && z >= band && z < n - band) continue;
+            // A coarse block at the far side of a band is sampled at its high corner, so the face is not pulled back a block.
+            int sx = x0 + (x >= n - band ? x * step + step - 1 : x * step), sz = z0 + (z >= n - band ? z * step + step - 1 : z * step);
+            for (int y = 0; y < n; y++) {
+                BlockState rock = InPlace.cliff(made, sx, y0 + y * step, sz);
+                if (rock != null) volume.set(x, y, z, rock);
+            }
+        }
     }
 
     /** Takes in the spaces whose blocks have been worked out: puts in what players placed and dug, and sends their cubes to be meshed. */

@@ -10,6 +10,9 @@
 - While you shrink, the small ground, flowers and trees rise out of the blocks round you, and you end up standing on
   them. The mobs, plants, dropped items and blocks of the normal world are simply still there, now huge.
 - Small players walk, jump, fall, step and reach in proportion, and full-size mobs do not shove them.
+- The side of a full block next to the small world is a rough cliff of small blocks of the block's own kind (a grass
+  lip over dirt, sand over sandstone, stone with its veins), with dents, bulges and ledges, not a flat giant wall. It
+  is real ground: climb it, dig it, build on it.
 - Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.
