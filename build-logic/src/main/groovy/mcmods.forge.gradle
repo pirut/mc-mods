@@ -72,6 +72,28 @@ tasks.named('jar', Jar) {
 // The engine's tests run on plain JUnit, with Minecraft and Forge on the classpath but no game loaded.
 legacyForge.addModdingDependenciesTo(sourceSets.test)
 
+// Forge's patched Minecraft jar can come out of a fresh setup still carrying the universal jar's signature files,
+// while its classes (GameData among them) were changed after signing: the JVM's jar verifier then refuses to load
+// them ("SHA-256 digest error"). The game itself never sees that jar this way; for the tests, a copy without the
+// signature files stands in for it.
+def unsignedMinecraft = tasks.register('unsignedMinecraftForTests', Zip) {
+    def patched = { it.parentFile.name == 'artifacts' && it.name ==~ /forge-.*\.jar/ && !it.name.endsWith('-sources.jar') }
+    def source = project.files({ configurations.testRuntimeClasspath.files.findAll(patched) })
+    dependsOn 'createMinecraftArtifacts'
+    from({ source.files.collect { zipTree(it) } }) {
+        exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/*.EC'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    archiveFileName = 'minecraft-unsigned-for-tests.jar'
+    destinationDirectory = layout.buildDirectory.dir('moddev/test-artifacts')
+    zip64 = true
+}
+tasks.named('test', Test) {
+    dependsOn unsignedMinecraft
+    def patched = { it.parentFile.name == 'artifacts' && it.name ==~ /forge-.*\.jar/ && !it.name.endsWith('-sources.jar') }
+    classpath = files(unsignedMinecraft.flatMap { it.archiveFile }) + classpath.filter { !patched(it) }
+}
+
 def checkNestedMods = tasks.register('checkNoNestedMods') {
     group = 'verification'
     description = 'Fails when the jar nests another mod instead of depending on it.'
