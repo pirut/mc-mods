@@ -171,17 +171,22 @@ public final class MiniWorlds {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         // The ground is only for a player on the way down or up: it is a great deal to make, and unseen at full size.
         boolean small = weight() > 0;
+        // Once the player is small for good the cubes are the small world, made off this thread. Making every block's
+        // fine ground here as well, again each time the player walked on to the next block, was what made walking
+        // stutter: now only coarse ground is made, one block a tick, for what the cubes have not reached yet.
+        boolean cubes = SmallCubes.drawing();
         try {
-            for (int made = 0; made < (small ? 3 : A_TICK); made++) {
+            for (int made = 0; made < (small && !cubes ? 3 : A_TICK); made++) {
                 long best = 0;
                 int bestFar = Integer.MAX_VALUE, bestStamp = 0;
                 for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
                     pos.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
                     BlockState state = level.getBlockState(pos);
                     if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
+                    if (cubes && SmallCubes.covers(BlockPos.asLong(pos.getX(), pos.getY() + 1, pos.getZ()))) continue;
                     int stamp = stamp(level, pos, state);
                     Mini mini = MINIS.get(pos.asLong());
-                    int step = small ? step(dx, dy, dz) : 0;
+                    int step = !small ? 0 : cubes ? COARSE : step(dx, dy, dz);
                     // Finer ground than is called for is kept: it is made already.
                     if (mini != null && mini.stamp == stamp && (step == 0 || mini.step != 0 && mini.step <= step)) continue;
                     int far = dx * dx + dy * dy + dz * dz;
@@ -197,7 +202,7 @@ public final class MiniWorlds {
                 // Whatever was worked out about this block before may be of an older block.
                 cells.changed(BlockPos.getX(best), BlockPos.getY(best), BlockPos.getZ(best));
                 BlockPos block = BlockPos.of(best);
-                int step = small ? step(block.getX() - feet.getX(), block.getY() - feet.getY(), block.getZ() - feet.getZ()) : 0;
+                int step = !small ? 0 : cubes ? COARSE : step(block.getX() - feet.getX(), block.getY() - feet.getY(), block.getZ() - feet.getZ());
                 MINIS.put(best, new Mini(make(level, block), step == 0 ? null : ground(level, block, step), step, bestStamp));
             }
             if (mc.player.tickCount % 40 == 0) {

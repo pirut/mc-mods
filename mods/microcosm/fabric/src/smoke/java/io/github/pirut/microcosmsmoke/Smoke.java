@@ -302,6 +302,7 @@ public final class Smoke implements ClientModInitializer {
         step("plants", this::plants);
         step("cliff", this::cliff);
         step("sea", this::sea);
+        step("giant", this::giant);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -377,6 +378,33 @@ public final class Smoke implements ClientModInitializer {
      * under its water line, the water is small blocks of water over a bed, the same on client and server, and a small
      * player in it is in water.
      */
+    /** A cow walks past a small player: each of its steps is felt. */
+    private void giant() throws Exception {
+        var server = mc().getSingleplayerServer();
+        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
+        var cow = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.animal.Cow>();
+        server.submit(() -> {
+            var level = server.overworld();
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, -25);
+            var made = net.minecraft.world.entity.EntityType.COW.create(level);
+            made.moveTo(at[0] + 2.5, at[1] + 0.1, at[2] - 1.5, 0, 0);
+            level.addFreshEntity(made);
+            cow.set(made);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(2000);
+        float before = call(() -> io.github.pirut.microcosm.client.Ambience.felt()[0]);
+        server.submit(() -> cow.get().getNavigation().moveTo(at[0] + 2.5, at[1], at[2] + 3.5, 1.3)).get(60, TimeUnit.SECONDS);
+        Thread.sleep(1500);
+        shot("fabric-065-giant");
+        waitFor("a giant's step felt", 30_000, () -> io.github.pirut.microcosm.client.Ambience.felt()[0] > before);
+        LOG.info("[smoke] giant: steps felt and shake {} {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.Ambience.felt())), where());
+        server.submit(() -> cow.get().discard()).get(60, TimeUnit.SECONDS);
+        Thread.sleep(1000);
+    }
+
     private void sea() throws Exception {
         var server = mc().getSingleplayerServer();
         int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
@@ -442,6 +470,9 @@ public final class Smoke implements ClientModInitializer {
         Thread.sleep(2500);
         boolean wet = call(() -> mc().player.isInWater());
         LOG.info("[smoke] sea: in the water {} {}", wet, where());
+        waitFor("fish in the small sea", 30_000, () -> io.github.pirut.microcosm.client.SmallLife.counts()[0] > 0);
+        LOG.info("[smoke] sea: fish and bees {}, cube meshes held {} drawn {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallLife.counts())),
+                call(() -> io.github.pirut.microcosm.client.SmallCubes.counts()[1]), call(() -> io.github.pirut.microcosm.client.SmallCubes.drawn()));
         shot("fabric-063-in-the-sea");
         run(() -> mc().player.setXRot(55));
         Thread.sleep(1500);

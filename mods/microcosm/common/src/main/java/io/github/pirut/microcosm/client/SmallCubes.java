@@ -91,6 +91,8 @@ public final class SmallCubes {
         /** Cubes with something in them that have never been meshed: the space is shown once there are none. */
         int waiting;
         boolean closed;
+        /** How the light of the normal world where this space is colours it: a cave's small world is as dark as the cave. */
+        float red = 1, green = 1, blue = 1;
 
         @SuppressWarnings("unchecked")
         Volume(long space, int stamp, int step) {
@@ -180,6 +182,9 @@ public final class SmallCubes {
     /** Spaces found to have nothing small in them, and what they were then, so they are not looked into every time. */
     private static final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap NOTHING = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
 
+    /** Whether the small world is being drawn as cubes at all. */
+    static boolean drawing() { return active && !broken; }
+
     /** Whether a block space is drawn here, so that nothing else need draw it. */
     static boolean covers(long space) { return active && SHOWN.containsKey(space); }
 
@@ -222,6 +227,7 @@ public final class SmallCubes {
         try {
             takeSampled();
             if (mc.player.tickCount % 5 == 0) plan(mc.player.blockPosition());
+            if (mc.player.tickCount % 5 == 2) light(level);
             mesh();
         } catch (RuntimeException failure) {
             broken = true;
@@ -229,6 +235,26 @@ public final class SmallCubes {
             active = false;
             clear();
             Microcosm.LOGGER.warn("The small world cannot be drawn as cubes here; drawing it the plain way", failure);
+        }
+    }
+
+    /**
+     * The cubes are lit as if under the open sky. The light the normal world has where a space is does the rest: its
+     * cubes are drawn as much darker as that place is than open daylight, and warmer by torchlight.
+     */
+    private static void light(ClientLevel level) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (Long2ObjectOpenHashMap<Volume> held : List.of(SHOWN, COMING)) for (Volume volume : held.values()) {
+            pos.set(volume.bx, volume.by, volume.bz);
+            float sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) / 15.0F;
+            float lamp = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos) / 15.0F;
+            float most = Math.max(sky, lamp), bright = Math.max(0.05F, most / (4 - 3 * most));
+            float warm = Math.clamp((lamp - sky) * 2, 0, 1);
+            float red = bright, green = bright * (1 - 0.1F * warm), blue = bright * (1 - 0.28F * warm);
+            // Eased, so a torch set down or a door opened does not snap the small world to a new colour.
+            volume.red += (red - volume.red) * 0.5F;
+            volume.green += (green - volume.green) * 0.5F;
+            volume.blue += (blue - volume.blue) * 0.5F;
         }
     }
 
@@ -299,6 +325,8 @@ public final class SmallCubes {
                     if (sea) sea(made, volume);
                     if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
+                    // Where sky light stops in every column: a great many blocks to look through, so done here.
+                    for (int z = 0; z < volume.n; z++) for (int x = 0; x < volume.n; x++) volume.top(x, z);
                 } catch (Throwable failure) {
                     if (!warned) {
                         warned = true;
@@ -388,11 +416,19 @@ public final class SmallCubes {
     private static void sea(MicroTerrain made, Volume volume) {
         int scale = MicroSpace.SCALE, step = volume.step, n = volume.n, x0 = volume.bx * scale, y0 = volume.by * scale, z0 = volume.bz * scale;
         io.github.pirut.microcosm.gen.Seas.Shore shore = io.github.pirut.microcosm.gen.Seas.shore(made, volume.bx, volume.by, volume.bz);
+        // The top block of coarse water is only as full as brings its top to where the fine water's is: a full one
+        // would stand a small block or more over the sea beside it.
+        int top = io.github.pirut.microcosm.gen.Seas.TOP, line = shore.surface && step > 1 ? top / step : -1;
+        BlockState brim = shore.fluid;
+        if (line >= 0 && brim.hasProperty(net.minecraft.world.level.block.LiquidBlock.LEVEL)) {
+            double full = (top + 8.0 / 9.0 - line * step) / step;
+            brim = brim.setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, (int) Math.clamp(Math.round(8 - 9 * full), 0, 7));
+        }
         for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
             int sx = x0 + x * step, sz = z0 + z * step;
             for (int y = 0; y < n; y++) {
                 BlockState state = InPlace.sea(made, sx, y0 + y * step, sz);
-                if (step > 1 && !state.blocksMotion() && !state.isAir()) state = shore.fluid;
+                if (step > 1 && !state.blocksMotion() && !state.isAir()) state = y == line ? brim : shore.fluid;
                 if (!state.isAir()) volume.set(x, y, z, state);
             }
         }
@@ -403,17 +439,18 @@ public final class SmallCubes {
         for (Volume next; (next = SAMPLED.poll()) != null; ) {
             Volume volume = next;
             if (!SAMPLING.remove(volume.space) || volume.closed) continue;
-            int n = volume.n, step = volume.step;
+            int step = volume.step;
             // Coarse cubes show what was built, not what was dug: a dug small block is less than one of theirs.
             TinyBuilds.each(volume.space, (local, state) -> {
                 if (step > 1 && state.isAir()) return;
+                int lx = (local & 127) / step, lz = (local >> 7 & 127) / step;
                 // What is dug away under the sea fills with it.
                 if (state.isAir() && terrain != null) {
                     state = InPlace.dug(terrain, volume.bx * MicroSpace.SCALE + (local & 127), volume.by * MicroSpace.SCALE + (local >> 14 & 127), volume.bz * MicroSpace.SCALE + (local >> 7 & 127));
                 }
-                volume.set((local & 127) / step, (local >> 14 & 127) / step, (local >> 7 & 127) / step, state);
+                volume.set(lx, (local >> 14 & 127) / step, lz, state);
+                volume.top(lx, lz);
             });
-            for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) volume.top(x, z);
             Volume before = COMING.put(volume.space, volume);
             if (before != null) before.close();
             for (int cube = 0; cube < volume.cubes.length; cube++) {
@@ -578,6 +615,12 @@ public final class SmallCubes {
         }
     }
 
+    private static final java.util.ArrayList<Volume> IN_VIEW = new java.util.ArrayList<>();
+    private static int drawnLast;
+
+    /** How many cube meshes the last frame drew, of those held: for tests of how much is left out of view. */
+    public static int drawn() { return drawnLast; }
+
     /** Draws the cubes. {@code pose} is already turned to the camera's view where the game has not done so. */
     static void render(PoseStack pose, Vec3 eye) {
         if (broken || !active) return;
@@ -586,14 +629,24 @@ public final class SmallCubes {
             if (SHOWN.isEmpty()) return;
             List<RenderType> types = CubeMeshes.layers();
             float small = 1.0F / MicroSpace.SCALE;
+            // Only what is in view is drawn: most of the small world round a player is behind them or off to a side.
+            org.joml.FrustumIntersection seen = new org.joml.FrustumIntersection(
+                    new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix()).mul(pose.last().pose()));
+            IN_VIEW.clear();
+            for (Volume volume : SHOWN.values()) {
+                float x = (float) (volume.bx - eye.x), y = (float) (volume.by - eye.y), z = (float) (volume.bz - eye.z);
+                if (seen.testAab(x, y, z, x + 1, y + 1, z + 1)) IN_VIEW.add(volume);
+            }
+            drawnLast = 0;
             for (int layer = 0; layer < types.size(); layer++) {
                 RenderType type = types.get(layer);
                 boolean set = false;
                 ShaderInstance shader = null;
-                for (Volume volume : SHOWN.values()) {
+                for (Volume volume : IN_VIEW) {
                     int N = volume.c;
                     float size = small * volume.step;
                     double cube = 16.0 * volume.step / MicroSpace.SCALE;
+                    boolean coloured = false;
                     for (int i = 0; i < volume.drawn.length; i++) {
                         VertexBuffer[] layers = volume.drawn[i];
                         if (layers == null || layers[layer] == null) continue;
@@ -604,15 +657,22 @@ public final class SmallCubes {
                         }
                         if (shader == null) break;
                         int cx = i % N, cz = i / N % N, cy = i / (N * N);
+                        double x = volume.bx + cx * cube - eye.x, y = volume.by + cy * cube - eye.y, z = volume.bz + cz * cube - eye.z;
                         // The near slice of a small eye's view (see Depths) is only the cubes right by the eye.
-                        if (Depths.beyond(volume.bx + cx * cube - eye.x, volume.by + cy * cube - eye.y, volume.bz + cz * cube - eye.z, cube)) continue;
+                        if (Depths.beyond(x, y, z, cube)) continue;
+                        if (N > 1 && !seen.testAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube))) continue;
+                        if (!coloured) {
+                            RenderSystem.setShaderColor(volume.red, volume.green, volume.blue, 1);
+                            coloured = true;
+                        }
                         pose.pushPose();
-                        pose.translate(volume.bx + cx * cube - eye.x, volume.by + cy * cube - eye.y, volume.bz + cz * cube - eye.z);
+                        pose.translate(x, y, z);
                         pose.scale(size, size, size);
                         Matrix4f view = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(pose.last().pose());
                         pose.popPose();
                         layers[layer].bind();
                         layers[layer].drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);
+                        drawnLast++;
                     }
                 }
                 if (set) {
@@ -620,9 +680,11 @@ public final class SmallCubes {
                     type.clearRenderState();
                 }
             }
+            RenderSystem.setShaderColor(1, 1, 1, 1);
         } catch (RuntimeException failure) {
             broken = true;
             active = false;
+            RenderSystem.setShaderColor(1, 1, 1, 1);
             Microcosm.LOGGER.warn("The small world's cubes cannot be drawn here; drawing it the plain way", failure);
         }
     }

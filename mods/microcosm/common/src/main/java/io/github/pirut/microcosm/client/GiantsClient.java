@@ -160,6 +160,7 @@ public final class GiantsClient {
         SmallCubes.tick();
         TinyReach.tick();
         SmallBits.tick();
+        SmallLife.tick();
         Ambience.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
@@ -204,12 +205,6 @@ public final class GiantsClient {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
                 double walked = Math.sqrt(dx * dx + dz * dz);
                 living.walkAnimation.update(Math.min((float) walked * 4.0F, 1.0F), 0.4F);
-                // A footfall each block or so walked: heard and felt from below.
-                ghost.stride += walked;
-                if (!tiny && ghost.stride >= 0.9) {
-                    ghost.stride = 0;
-                    Ambience.step(MicroSpace.toMicroX(ghost.x), MicroSpace.toMicroY(ghost.y), MicroSpace.toMicroZ(ghost.z));
-                }
             }
         }
     }
@@ -231,6 +226,7 @@ public final class GiantsClient {
         Vec3 eye = camera.getPosition();
         EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
         MultiBufferSource.BufferSource buffers = mc.renderBuffers().bufferSource();
+        SmallLife.render(pose, eye, buffers, dispatcher, partialTick);
         SmallCubes.render(pose, eye);
         MiniWorlds.render(pose, eye);
         boolean drew = false;

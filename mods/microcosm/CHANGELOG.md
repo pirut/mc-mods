@@ -17,6 +17,14 @@
   seagrass and kelp. Where land meets it the ground runs down to a sand beach that goes on under the water line and
   falls away to the deep, so you walk down the shore and wade in. Lava has shores of basalt and blackstone. Dig the
   bed and the water fills the hole; build in it as anywhere.
+- The small world is lived in: shoals of cod, salmon and tropical fish swim in the small seas and scatter when you swim
+  at them, and bees drift over the small meadows by day. They are scenery, made by each player's own game.
+- Giants are felt. Every step a full-size mob or player takes near a small player lands as a thud in the ground that
+  shakes the view, harder the heavier the giant and the nearer the foot.
+- The small world takes the light of the place it is in: dark in a cave, warm by torchlight, not lit as if under the
+  open sky wherever it is.
+- Smoother walking: the small world is no longer rebuilt on the game's main thread each time you cross on to the next
+  block, and only the part of it in view is drawn.
 - Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.

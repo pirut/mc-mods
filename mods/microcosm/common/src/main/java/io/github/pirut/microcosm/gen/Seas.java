@@ -124,6 +124,8 @@ public final class Seas {
         shore.epoch = epoch;
         shore.memoX = Integer.MIN_VALUE;
         shore.fluid = cell.kind() == Kind.FLUID ? cell.bulk() : AIR;
+        // Still water, whatever way the block of the normal world is flowing: a sea is level.
+        if (shore.fluid.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) shore.fluid = shore.fluid.getBlock().defaultBlockState();
         shore.lava = shore.fluid.is(Blocks.LAVA);
         shore.anyLand = false;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
