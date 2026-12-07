@@ -655,6 +655,22 @@ public final class Smoke implements ClientModInitializer {
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(6000);
         LOG.info("[smoke] on the meadow {}", where());
+        LOG.info("[smoke] meadow blocks: {}", server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            var level = p.serverLevel();
+            var at = p.blockPosition();
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            return "server player " + p.position() + " in " + at + ": under " + level.getBlockState(at.below()) + ", at " + level.getBlockState(at) + ", over " + level.getBlockState(at.above())
+                    + "; cells under " + terrain.cells().at(at.getX(), at.getY() - 1, at.getZ()).kind() + " at " + terrain.cells().at(at.getX(), at.getY(), at.getZ()).kind()
+                    + "; sky " + level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at) + " time " + level.getDayTime();
+        }).get(60, TimeUnit.SECONDS));
+        LOG.info("[smoke] meadow blocks, client: {}", call(() -> {
+            var at = mc().player.blockPosition();
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(mc().level);
+            return "under " + mc().level.getBlockState(at.below()) + ", at " + mc().level.getBlockState(at) + "; cells under " + terrain.cells().at(at.getX(), at.getY() - 1, at.getZ()).kind()
+                    + " at " + terrain.cells().at(at.getX(), at.getY(), at.getZ()).kind() + "; sky " + mc().level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at)
+                    + " cubes " + java.util.Arrays.toString(io.github.pirut.microcosm.client.SmallCubes.counts()) + " drawn " + io.github.pirut.microcosm.client.SmallCubes.drawn();
+        }));
         int[] plant = findPlant(null, true);
         if (plant == null) {
             LOG.info("[smoke] no grass or flower near: any plant will do");
