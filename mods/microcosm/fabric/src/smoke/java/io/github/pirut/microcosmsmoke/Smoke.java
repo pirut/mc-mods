@@ -299,6 +299,7 @@ public final class Smoke implements ClientModInitializer {
             if (rose > 0.3 || rose < 0.002) throw new IllegalStateException("small flight rose " + rose + " blocks in a second");
             Thread.sleep(2000);
         });
+        step("edges", () -> Edges.run(LOG));
         step("plants", this::plants);
         step("cliff", this::cliff);
         step("sea", this::sea);

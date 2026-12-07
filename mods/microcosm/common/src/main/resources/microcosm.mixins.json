@@ -17,6 +17,7 @@
     "ServerPlayerScaleMixin",
     "ServerGamePacketListenerMixin",
     "ServerLevelMixin",
+    "ServerLevelSoundMixin",
     "ServerPropertiesMixin",
     "ThrownScaleMixin"
   ],
