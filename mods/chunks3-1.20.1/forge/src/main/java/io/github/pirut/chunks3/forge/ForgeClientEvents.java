@@ -106,7 +106,10 @@ public final class ForgeClientEvents {
         return null;
     }
 
-    @SubscribeEvent public static void debugText(CustomizeGuiOverlayEvent.DebugText event) { CubicClient.debugText(event.getLeft()); }
+    /** Forge 47 fires this every frame, debug screen or not (its lists are just empty without it): only add to the debug screen. */
+    @SubscribeEvent public static void debugText(CustomizeGuiOverlayEvent.DebugText event) {
+        if (net.minecraft.client.Minecraft.getInstance().options.renderDebug) CubicClient.debugText(event.getLeft());
+    }
 
     @SubscribeEvent public static void fogColour(ViewportEvent.ComputeFogColor event) {
         float light = CubicClient.waterFogLight(event.getCamera());
