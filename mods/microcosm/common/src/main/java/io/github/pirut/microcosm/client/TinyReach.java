@@ -107,7 +107,7 @@ public final class TinyReach {
             // What is not solid is aimed at by its own outline, so the ground beside a flower's stalk can still be reached.
             boolean hit = !state.isAir() && state.blocksMotion();
             if (!hit && !state.isAir()) {
-                net.minecraft.world.phys.shapes.VoxelShape shape = InPlace.shape(state);
+                net.minecraft.world.phys.shapes.VoxelShape shape = InPlace.shape(state, x, y, z);
                 hit = shape.isEmpty() ? InPlace.changed(mc.level, x, y, z) != null
                         : shape.clip(new Vec3(ox, oy, oz), new Vec3(ox + way.x * (REACH + 2), oy + way.y * (REACH + 2), oz + way.z * (REACH + 2)), new BlockPos(x, y, z)) != null;
             }
@@ -225,6 +225,9 @@ public final class TinyReach {
             pose.pushPose();
             pose.translate(tx * size - eye.x, ty * size - eye.y, tz * size - eye.z);
             pose.scale((float) size, (float) size, (float) size);
+            // On the model where it is drawn: grass and flowers stand a little off the middle of their block.
+            Vec3 nudge = InPlace.nudge(cracked, tx, ty, tz);
+            pose.translate(nudge.x, nudge.y, nudge.z);
             MultiBufferSource.BufferSource cracks = mc.renderBuffers().crumblingBufferSource();
             int stage = Math.min(9, (int) (progress * 10));
             VertexConsumer crack = new SheetedDecalTextureGenerator(cracks.getBuffer(ModelBakery.DESTROY_TYPES.get(stage)), pose.last(), 1.0F);
@@ -236,7 +239,7 @@ public final class TinyReach {
         // The block's own outline, as the game draws it round a block looked at: a bush or flower gets its own small box.
         BlockState aimed = Minecraft.getInstance().level == null ? null : InPlace.block(Minecraft.getInstance().level, InPlace.terrain(Minecraft.getInstance().level), tx, ty, tz);
         net.minecraft.world.phys.shapes.VoxelShape shape = aimed == null ? net.minecraft.world.phys.shapes.Shapes.block()
-                : InPlace.shape(aimed);
+                : InPlace.shape(aimed, tx, ty, tz);
         if (shape.isEmpty()) shape = net.minecraft.world.phys.shapes.Shapes.block();
         VertexConsumer lines = buffers.getBuffer(RenderType.lines());
         pose.pushPose();
