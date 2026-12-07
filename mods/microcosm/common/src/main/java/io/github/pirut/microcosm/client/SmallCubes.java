@@ -273,7 +273,7 @@ public final class SmallCubes {
             boolean sea = made.cells().at(bx, by, bz).kind() == Cells.Kind.FLUID;
             if (sea) {
                 for (int[] side : CORNERS) made.cells().changed(bx + side[0], by, bz + side[1]);
-                for (int dy = -4; dy <= 4; dy++) if (dy != 0 && dy != -1) made.cells().changed(bx, by + dy, bz);
+                for (int up = -4; up <= 4; up++) if (up != 0 && up != -1) made.cells().changed(bx, by + up, bz);
             }
             boolean ground = !sea && ground(made, bx, by, bz), cliffs = !sea && InPlace.cliffs(made, bx, by, bz);
             if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !sea && !ground && !cliffs && !TinyBuilds.any(space)) {
