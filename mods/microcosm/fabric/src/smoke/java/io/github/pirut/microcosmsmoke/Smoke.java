@@ -33,6 +33,8 @@ public final class Smoke implements ClientModInitializer {
     private int titleTicks;
     private boolean started;
     private int failures;
+    /** The small block the attack button is being held on, until it is gone. */
+    private static volatile int[] holdOn;
 
     @Override
     public void onInitializeClient() {
@@ -40,6 +42,16 @@ public final class Smoke implements ClientModInitializer {
         if (dir == null || dir.isEmpty()) return;
         out = Path.of(dir);
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+            // The attack button is let go in the very tick the small block it was held on is gone: a slow client
+            // runs many ticks to a frame, and would be through the ground behind it before the script looked again.
+            int[] on = holdOn;
+            if (on != null) {
+                int[] aimed = io.github.pirut.microcosm.client.TinyReach.target();
+                if (aimed == null || aimed[0] != on[0] || aimed[1] != on[1] || aimed[2] != on[2]) {
+                    io.github.pirut.microcosm.client.TinyReach.held = false;
+                    holdOn = null;
+                }
+            }
             if (started || !(mc.screen instanceof TitleScreen) || mc.getOverlay() != null || ++titleTicks < 40) return;
             started = true;
             Thread t = new Thread(this::run, "Microcosm smoke");
@@ -366,12 +378,10 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] looking at {} {}", aimed == null ? "nothing" : aimed[0] + " " + aimed[1] + " " + aimed[2], where());
         shot("fabric-056-plant-aimed");
         if (aimed == null || aimed[0] != plant[0] || aimed[1] != plant[1] || aimed[2] != plant[2]) throw new IllegalStateException("the plant is not what is looked at");
-        // The attack button is let go as soon as the plant is gone, before the ground behind it is next.
+        holdOn = plant;
         io.github.pirut.microcosm.client.TinyReach.held = true;
-        for (int i = 0; i < 100; i++) {
-            if (call(() -> io.github.pirut.microcosm.client.TinyReach.target()) == null) break;
-            Thread.sleep(20);
-        }
+        for (int i = 0; i < 150 && holdOn != null; i++) Thread.sleep(20);
+        holdOn = null;
         io.github.pirut.microcosm.client.TinyReach.held = false;
         Thread.sleep(1500);
         var left = serverBlock(plant[0], plant[1], plant[2]);
