@@ -588,6 +588,26 @@ public final class Smoke implements ClientModInitializer {
         run(() -> mc().player.setXRot(55));
         Thread.sleep(1500);
         shot("fabric-064-sea-bed");
+        // Up to a fish, from just outside where it would bolt.
+        double[] fish = call(() -> io.github.pirut.microcosm.client.SmallLife.fishNear(mc().player.getX(), mc().player.getEyeY(), mc().player.getZ()));
+        if (fish != null) {
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                p.getAbilities().mayfly = true;
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                p.teleportTo(server.overworld(), fish[0] - 5.0 / 128, fish[1] - 1.5 / 128, fish[2], -90, 0);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(1200);
+            double[] now = call(() -> io.github.pirut.microcosm.client.SmallLife.fishNear(mc().player.getX(), mc().player.getEyeY(), mc().player.getZ()));
+            LOG.info("[smoke] sea: a fish at {}, now {} {}", java.util.Arrays.toString(fish), java.util.Arrays.toString(now), where());
+            shot("fabric-0645-fish");
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+            }).get(60, TimeUnit.SECONDS);
+        }
         server.submit(() -> {
             var level = server.overworld();
             var p = server.getPlayerList().getPlayers().get(0);

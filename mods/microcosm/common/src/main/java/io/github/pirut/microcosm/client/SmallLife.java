@@ -71,6 +71,21 @@ public final class SmallLife {
     /** How many fish and bees there are, for tests. */
     public static int[] counts() { return new int[] {fish, bees}; }
 
+    /** Where the fish nearest a point of the normal world is, in blocks; null when there is none. For tests. */
+    public static @Nullable double[] fishNear(double x, double y, double z) {
+        Animal best = null;
+        double least = Double.MAX_VALUE;
+        for (Animal animal : ANIMALS) {
+            if (!animal.swims) continue;
+            double dx = animal.x * SMALL - x, dy = animal.y * SMALL - y, dz = animal.z * SMALL - z, far = dx * dx + dy * dy + dz * dz;
+            if (far < least) {
+                least = far;
+                best = animal;
+            }
+        }
+        return best == null ? null : new double[] {best.x * SMALL, best.y * SMALL, best.z * SMALL};
+    }
+
     /** Run once a client tick. */
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
