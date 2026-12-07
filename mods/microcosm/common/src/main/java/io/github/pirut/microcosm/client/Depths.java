@@ -130,10 +130,26 @@ public final class Depths {
         RenderSystem.depthMask(true);
         RenderSystem.clear(GL11.GL_DEPTH_BUFFER_BIT, Minecraft.ON_OSX);
         RenderSystem.setProjectionMatrix(slice, sorting);
+        // Out to the far corners of the slice at the widest view there is.
+        within = far * 4.0;
         try {
             GiantsClient.render(view, camera, partialTick);
         } finally {
+            within = Double.POSITIVE_INFINITY;
             RenderSystem.setProjectionMatrix(whole, sorting);
         }
+    }
+
+    /** While the near slice is drawn, how far from the eye anything in it can be, in blocks. */
+    private static double within = Double.POSITIVE_INFINITY;
+
+    /**
+     * Whether a cube of the small world can be left out of what is being drawn now: while the near slice is drawn, all
+     * that lies wholly beyond it. The cube's low corner is given from the eye, in blocks.
+     */
+    public static boolean beyond(double x, double y, double z, double size) {
+        if (within == Double.POSITIVE_INFINITY) return false;
+        double dx = Math.max(Math.max(x, 0), -(x + size)), dy = Math.max(Math.max(y, 0), -(y + size)), dz = Math.max(Math.max(z, 0), -(z + size));
+        return dx * dx + dy * dy + dz * dz > within * within;
     }
 }

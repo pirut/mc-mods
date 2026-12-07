@@ -441,6 +441,7 @@ public final class MiniWorlds {
                 long at = entry.getLongKey();
                 // Close to a small player the space over the block is drawn as true cubes of blocks instead.
                 if (SmallCubes.covers(BlockPos.asLong(BlockPos.getX(at), BlockPos.getY(at) + 1, BlockPos.getZ(at)))) continue;
+                if (Depths.beyond(BlockPos.getX(at) - eye.x, BlockPos.getY(at) + rise - eye.y, BlockPos.getZ(at) - eye.z, 2)) continue;
                 pose.pushPose();
                 pose.translate(BlockPos.getX(at) - eye.x, BlockPos.getY(at) + 1 + rise - eye.y, BlockPos.getZ(at) - eye.z);
                 pose.scale(size, size, size);

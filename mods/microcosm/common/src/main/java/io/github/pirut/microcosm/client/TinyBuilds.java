@@ -140,6 +140,7 @@ public final class TinyBuilds {
             if (eye.distanceToSqr(x + 0.5, y + 0.5, z + 0.5) > DRAWN * DRAWN) continue;
             // Drawn as true cubes of blocks, close to a small player.
             if (SmallCubes.covers(pos)) continue;
+            if (Depths.beyond(x - eye.x, y - 1 - eye.y, z - eye.z, 2)) continue;
             Model model = entry.getValue();
             int light = LevelRenderer.getLightColor(mc.level, new BlockPos(x, y, z));
             pose.pushPose();
