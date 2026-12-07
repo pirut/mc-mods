@@ -104,8 +104,14 @@ public final class TinyReach {
             // A block of the normal world is in the way: that is the game's own to deal with.
             if (state == null) return;
             // Anything with an outline is aimed at, as at full size: grass, flowers and bushes too, not only what is solid.
-            if (!state.isAir() && (state.blocksMotion() || !state.getShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()
-                    || InPlace.changed(mc.level, x, y, z) != null)) {
+            // What is not solid is aimed at by its own outline, so the ground beside a flower's stalk can still be reached.
+            boolean hit = !state.isAir() && state.blocksMotion();
+            if (!hit && !state.isAir()) {
+                net.minecraft.world.phys.shapes.VoxelShape shape = InPlace.shape(state);
+                hit = shape.isEmpty() ? InPlace.changed(mc.level, x, y, z) != null
+                        : shape.clip(new Vec3(ox, oy, oz), new Vec3(ox + way.x * (REACH + 2), oy + way.y * (REACH + 2), oz + way.z * (REACH + 2)), new BlockPos(x, y, z)) != null;
+            }
+            if (hit) {
                 has = true;
                 tx = x;
                 ty = y;
