@@ -247,6 +247,8 @@ public final class TinyReach {
             cracks.endBatch();
             pose.popPose();
         }
+        // Seen from behind, the camera looks along the player's own line of sight, so the outline would hang round their head.
+        if (!Minecraft.getInstance().options.getCameraType().isFirstPerson()) return true;
         // The block's own outline, as the game draws it round a block looked at: a bush or flower gets its own small box.
         BlockState aimed = Minecraft.getInstance().level == null ? null : InPlace.block(Minecraft.getInstance().level, InPlace.terrain(Minecraft.getInstance().level), tx, ty, tz);
         net.minecraft.world.phys.shapes.VoxelShape shape = aimed == null ? net.minecraft.world.phys.shapes.Shapes.block()
