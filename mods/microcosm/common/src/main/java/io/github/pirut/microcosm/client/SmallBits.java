@@ -48,10 +48,6 @@ public final class SmallBits {
             return this;
         }
 
-        /** Never left out as out of sight: a small player's bits are all close by, and few. */
-        @Override
-        public boolean shouldCull() { return false; }
-
         /**
          * The game's own push for a bit knocked off a face ({@code setPower}) adds a tenth of a block a tick upward,
          * which here would throw the bit thirteen small blocks a tick out of sight; this is that push at small size.
