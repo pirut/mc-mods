@@ -405,7 +405,8 @@ public final class MiniWorlds {
     private static net.minecraft.world.level.BlockAndTintGetter tints;
 
     /** The level, but coloured as the small world on this block is: its grass and leaves are its own biome's. */
-    private static net.minecraft.world.level.BlockAndTintGetter tints(ClientLevel level, BlockPos block) {
+    /** The colours of the small world on a block: its own biome's grass and leaves, not those of the biome the block lies in. */
+    static net.minecraft.world.level.BlockAndTintGetter tints(ClientLevel level, BlockPos block) {
         if (block.equals(tintsFor) && tints != null) return tints;
         Profile profile = cells.at(block.getX(), block.getY(), block.getZ()).profile();
         net.minecraft.world.level.biome.Biome biome = profile == null ? null

@@ -73,7 +73,15 @@ public final class SmallBits {
         if (BITS.size() >= MOST) BITS.remove(0);
         Minecraft mc = Minecraft.getInstance();
         if (bit.flat && mc.level != null) {
-            bit.tint = mc.getBlockColors().getColor(bit.state, mc.level, BlockPos.containing(bit.x * SIZE, bit.y * SIZE, bit.z * SIZE), 0);
+            // The colour the small world gives it: that of the biome of the block it stands on.
+            BlockPos on = BlockPos.containing(bit.x * SIZE, bit.y * SIZE, bit.z * SIZE).below();
+            net.minecraft.world.level.BlockAndTintGetter colours = mc.level;
+            try {
+                colours = MiniWorlds.tints(mc.level, on);
+            } catch (RuntimeException unknown) {
+                // The level's own colours will do.
+            }
+            bit.tint = mc.getBlockColors().getColor(bit.state, colours, on, 0);
         }
         BITS.add(bit);
         made++;
@@ -187,7 +195,7 @@ public final class SmallBits {
         int r = tint >> 16 & 255, g = tint >> 8 & 255, b = tint & 255;
         pose.mulPose(mc.gameRenderer.getMainCamera().rotation());
         PoseStack.Pose at = pose.last();
-        float half = size * 0.7F;
+        float half = size * 0.45F;
         var out = buffers.getBuffer(net.minecraft.client.renderer.RenderType.entityCutoutNoCull(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS));
         float[][] corners = {{-half, -half, u0, v1}, {half, -half, u1, v1}, {half, half, u1, v0}, {-half, half, u0, v0}};
         for (float[] corner : corners) {
