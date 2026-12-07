@@ -159,7 +159,9 @@ public final class SmallCubes {
     }
 
     private static boolean stopsSky(BlockState state) {
-        return !state.isAir() && state.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) > 0;
+        // Daylight goes down through the small sea: its bed is seen from the shore.
+        return !state.isAir() && !(state.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)
+                && state.getLightBlock(EmptyBlockGetter.INSTANCE, BlockPos.ZERO) > 0;
     }
 
     private record Meshed(Volume volume, int cube, int version, List<CubeMeshes.Layer> layers) {}
@@ -237,11 +239,16 @@ public final class SmallCubes {
         stamp = (stamp + Block.getId(level.getBlockState(pos.move(0, -1, 0)))) * 31;
         // The blocks beside it, whose sides are the cliffs at its edges.
         for (int[] side : SIDES) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
+        // A block of water is a sea, whose shores and bed come from every block round it, over it and under it.
+        if (!level.getFluidState(pos.set(bx, by, bz)).isEmpty()) {
+            for (int[] side : CORNERS) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
+            for (int dy = -4; dy <= 4; dy++) if (dy != 0 && dy != -1) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx, by + dy, bz)))) * 31;
+        }
         long space = BlockPos.asLong(bx, by, bz);
         return stamp + TinyBuilds.wholes(space) * 2 + (TinyBuilds.any(space) ? 1 : 0) + 1;
     }
 
-    private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+    private static final int[][] SIDES = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}, CORNERS = {{1, 1}, {-1, 1}, {1, -1}, {-1, -1}};
 
     private static void plan(BlockPos feet) {
         ClientLevel level = world;
@@ -263,8 +270,13 @@ public final class SmallCubes {
             made.cells().changed(bx, by - 1, bz);
             for (int[] side : SIDES) made.cells().changed(bx + side[0], by, bz + side[1]);
             int scale = MicroSpace.SCALE;
-            boolean ground = ground(made, bx, by, bz), cliffs = InPlace.cliffs(made, bx, by, bz);
-            if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !ground && !cliffs && !TinyBuilds.any(space)) {
+            boolean sea = made.cells().at(bx, by, bz).kind() == Cells.Kind.FLUID;
+            if (sea) {
+                for (int[] side : CORNERS) made.cells().changed(bx + side[0], by, bz + side[1]);
+                for (int dy = -4; dy <= 4; dy++) if (dy != 0 && dy != -1) made.cells().changed(bx, by + dy, bz);
+            }
+            boolean ground = !sea && ground(made, bx, by, bz), cliffs = !sea && InPlace.cliffs(made, bx, by, bz);
+            if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !sea && !ground && !cliffs && !TinyBuilds.any(space)) {
                 // Nothing small is here any more.
                 Volume gone = SHOWN.remove(space);
                 if (gone != null) gone.close();
@@ -284,6 +296,7 @@ public final class SmallCubes {
                 Volume volume = new Volume(space, stamp, step);
                 try {
                     volume.biome = new PalettedContainer<>(biomes.asHolderIdMap(), coloured, PalettedContainer.Strategy.SECTION_BIOMES);
+                    if (sea) sea(made, volume);
                     if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
                 } catch (Throwable failure) {
@@ -368,6 +381,23 @@ public final class SmallCubes {
         }
     }
 
+    /**
+     * Works out the small sea in a block of water or lava: its bed and beaches, its plants and the fluid itself, at the
+     * space's own coarseness. A coarse block is bed if its low corner is, and fluid if any of it is. Off the client thread.
+     */
+    private static void sea(MicroTerrain made, Volume volume) {
+        int scale = MicroSpace.SCALE, step = volume.step, n = volume.n, x0 = volume.bx * scale, y0 = volume.by * scale, z0 = volume.bz * scale;
+        io.github.pirut.microcosm.gen.Seas.Shore shore = io.github.pirut.microcosm.gen.Seas.shore(made, volume.bx, volume.by, volume.bz);
+        for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
+            int sx = x0 + x * step, sz = z0 + z * step;
+            for (int y = 0; y < n; y++) {
+                BlockState state = InPlace.sea(made, sx, y0 + y * step, sz);
+                if (step > 1 && !state.blocksMotion() && !state.isAir()) state = shore.fluid;
+                if (!state.isAir()) volume.set(x, y, z, state);
+            }
+        }
+    }
+
     /** Takes in the spaces whose blocks have been worked out: puts in what players placed and dug, and sends their cubes to be meshed. */
     private static void takeSampled() {
         for (Volume next; (next = SAMPLED.poll()) != null; ) {
@@ -376,7 +406,12 @@ public final class SmallCubes {
             int n = volume.n, step = volume.step;
             // Coarse cubes show what was built, not what was dug: a dug small block is less than one of theirs.
             TinyBuilds.each(volume.space, (local, state) -> {
-                if (step == 1 || !state.isAir()) volume.set((local & 127) / step, (local >> 14 & 127) / step, (local >> 7 & 127) / step, state);
+                if (step > 1 && state.isAir()) return;
+                // What is dug away under the sea fills with it.
+                if (state.isAir() && terrain != null) {
+                    state = InPlace.dug(terrain, volume.bx * MicroSpace.SCALE + (local & 127), volume.by * MicroSpace.SCALE + (local >> 14 & 127), volume.bz * MicroSpace.SCALE + (local >> 7 & 127));
+                }
+                volume.set((local & 127) / step, (local >> 14 & 127) / step, (local >> 7 & 127) / step, state);
             });
             for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) volume.top(x, z);
             Volume before = COMING.put(volume.space, volume);
@@ -477,6 +512,7 @@ public final class SmallCubes {
         BlockState state = TinyBuilds.at(space, local);
         int scale = MicroSpace.SCALE;
         if (state == null) state = InPlace.made(terrain, BlockPos.getX(space) * scale + sx, BlockPos.getY(space) * scale + sy, BlockPos.getZ(space) * scale + sz);
+        else if (state.isAir()) state = InPlace.dug(terrain, BlockPos.getX(space) * scale + sx, BlockPos.getY(space) * scale + sy, BlockPos.getZ(space) * scale + sz);
         for (Long2ObjectOpenHashMap<Volume> held : List.of(SHOWN, COMING)) {
             Volume volume = held.get(space);
             if (volume == null || volume.closed) continue;

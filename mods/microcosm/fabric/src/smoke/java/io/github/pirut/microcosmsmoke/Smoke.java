@@ -301,6 +301,7 @@ public final class Smoke implements ClientModInitializer {
         });
         step("plants", this::plants);
         step("cliff", this::cliff);
+        step("sea", this::sea);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -369,6 +370,78 @@ public final class Smoke implements ClientModInitializer {
         if (depths.size() < 3) throw new IllegalStateException("the cliff is a flat wall: depths " + depths);
         server.submit(() -> server.overworld().removeBlock(new net.minecraft.core.BlockPos(bx + 1, by, bz), false)).get(60, TimeUnit.SECONDS);
         Thread.sleep(2000);
+    }
+
+    /**
+     * Water beside the player's block: the land runs down to a sand beach, the beach goes on into the water block and
+     * under its water line, the water is small blocks of water over a bed, the same on client and server, and a small
+     * player in it is in water.
+     */
+    private void sea() throws Exception {
+        var server = mc().getSingleplayerServer();
+        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
+        int bx = at[0], by = at[1], bz = at[2];
+        java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> before = new java.util.LinkedHashMap<>();
+        server.submit(() -> {
+            var level = server.overworld();
+            for (int dx = 1; dx <= 3; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = 0; dy >= -1; dy--) {
+                var pos = new net.minecraft.core.BlockPos(bx + dx, by + dy, bz + dz);
+                before.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, (dy == 0 ? net.minecraft.world.level.block.Blocks.AIR : net.minecraft.world.level.block.Blocks.WATER).defaultBlockState(), 2 | 16);
+            }
+            for (int dx = 1; dx <= 3; dx++) for (int dz = -1; dz <= 1; dz++) {
+                var pos = new net.minecraft.core.BlockPos(bx + dx, by - 2, bz + dz);
+                before.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState(), 2 | 16);
+            }
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, bx + 1 - 44.0 / 128, by + 30.0 / 128, bz + 0.5, -90, 14);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(10_000);
+        int x0 = (bx + 1) * 128, y0 = (by - 1) * 128, z = bz * 128 + 64;
+        var water = clientBlock(x0 + 64, y0 + 100, z);
+        var strand = clientBlock(x0 + 2, y0 + 118, z);
+        var land = clientBlock(x0 - 3, by * 128, z);
+        var overLand = clientBlock(x0 - 3, by * 128 + 6, z);
+        int bed = call(() -> {
+            var level = mc().level;
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            for (int y = 114; y >= 0; y--) if (io.github.pirut.microcosm.InPlace.solid(level, terrain, x0 + 64, y0 + y, z)) return y;
+            return -1;
+        });
+        LOG.info("[smoke] sea: water {} (server {}), beach in the water block {}, land's edge {} with {} over it, bed {} rows up {}",
+                name(water), name(serverBlock(x0 + 64, y0 + 100, z)), name(strand), name(land), name(overLand), bed, where());
+        LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+        shot("fabric-062-shore");
+        for (int out = 0; out < 128; out += 16) for (int y = 4; y < 128; y += 16) {
+            if (clientBlock(x0 + out, y0 + y, z) != serverBlock(x0 + out, y0 + y, z)) throw new IllegalStateException("client and server seas differ at " + out + " " + y);
+        }
+        // Into the sea: under the water line, out from the shore, looking back at it.
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.teleportTo(server.overworld(), bx + 1 + 50.0 / 128, by - 1 + 104.0 / 128, bz + 0.5, 90, 8);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(2500);
+        boolean wet = call(() -> mc().player.isInWater());
+        LOG.info("[smoke] sea: in the water {} {}", wet, where());
+        shot("fabric-063-in-the-sea");
+        run(() -> mc().player.setXRot(55));
+        Thread.sleep(1500);
+        shot("fabric-064-sea-bed");
+        server.submit(() -> {
+            var level = server.overworld();
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.teleportTo(level, bx + 0.5, by + 30.0 / 128, bz + 0.5, -90, 30);
+            before.forEach((pos, state) -> level.setBlock(pos, state, 2 | 16));
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(3000);
+        if (water == null || !(water.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)) throw new IllegalStateException("no small water in the water block: " + name(water));
+        if (strand == null || !strand.blocksMotion()) throw new IllegalStateException("no beach in the water block beside the land: " + name(strand));
+        if (land == null || !land.blocksMotion() || overLand == null || overLand.blocksMotion()) throw new IllegalStateException("the land does not run down to the water: " + name(land) + " under " + name(overLand));
+        if (bed < 0 || bed > 95) throw new IllegalStateException("no sea bed under the water: " + bed);
+        if (!wet) throw new IllegalStateException("a small player in the sea is not in water");
     }
 
     /** The small block at a place as the client has it, and as the server has it. */

@@ -184,6 +184,12 @@ public final class MicroTerrain {
         return cell.kind() == Kind.SOLID && cell.openTop() ? cell.profile() : null;
     }
 
+    /** Whether a normal block is water with nothing over it: the sea, to the land beside it. */
+    private boolean water(int nx, int ny, int nz) {
+        Cell cell = cells.at(nx, ny, nz);
+        return cell.kind() == Kind.FLUID && cell.surface() && cell.bulk().is(Blocks.WATER);
+    }
+
     /**
      * The shaped ground of a micro column on a normal block whose top is open. The hills' depth and size blend
      * toward each neighbouring block that also has open ground at this height, so the ground runs on across the seam;
@@ -205,12 +211,21 @@ public final class MicroTerrain {
         double relief = blend(own.relief(), besideX.relief(), besideZ.relief(), corner.relief(), wx, wz);
         // Long, easy slopes with a little unevenness on them: ground to walk over, not to climb.
         double hills = Noise.smooth(seed ^ HILLS, x / 60.0, z / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, x / 17.0, z / 17.0) * 0.14;
-        int under = (int) Math.round(Math.clamp(depth + relief * hills, 0, Profile.DEEPEST));
+        double sunk = Math.clamp(depth + relief * hills, 0, Profile.DEEPEST);
+        // Toward water the land runs down to a beach level with the block's top, where the sea's own beach takes over.
+        double strand = Math.max(Math.max(water(nx + sx, ny, nz) ? wx : 0, water(nx, ny, nz + sz) ? wz : 0), water(nx + sx, ny, nz + sz) ? Math.min(wx, wz) : 0);
+        double beach = 0;
+        if (strand > 0.2) {
+            beach = Math.min(1, (strand - 0.2) / 0.3 + (Noise.smooth(seed ^ SEAM ^ 2, x / 11.0, z / 11.0) - 0.5) * 0.25);
+            beach = beach <= 0 ? 0 : beach * beach * (3 - 2 * beach);
+            sunk += (Profile.DEEPEST - 1 - sunk) * beach;
+        }
+        int under = (int) Math.round(sunk);
         // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise.
         double nudgeX = fx + (Noise.smooth(seed ^ SEAM, x / 9.0, z / 9.0) - 0.5) * 0.14;
         double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 1, x / 9.0, z / 9.0) - 0.5) * 0.14;
         boolean overX = Math.abs(nudgeX) > 0.5, overZ = Math.abs(nudgeZ) > 0.5;
-        ground.surface = overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
+        ground.surface = beach > 0.45 ? Profile.BEACH : overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
         ground.y = MicroSpace.microY(ny) + MicroSpace.SCALE - 1 - under;
         ground.x = x;
         ground.z = z;

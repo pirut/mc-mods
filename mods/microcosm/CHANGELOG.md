@@ -13,6 +13,10 @@
 - The side of a full block next to the small world is a rough cliff of small blocks of the block's own kind (a grass
   lip over dirt, sand over sandstone, stone with its veins), with dents, bulges and ledges, not a flat giant wall. It
   is real ground: climb it, dig it, build on it.
+- Water is a sea. A block of water is 128 small blocks of small water deep, over a bed of sand, gravel and clay with
+  seagrass and kelp. Where land meets it the ground runs down to a sand beach that goes on under the water line and
+  falls away to the deep, so you walk down the shore and wade in. Lava has shores of basalt and blackstone. Dig the
+  bed and the water fills the hole; build in it as anywhere.
 - Digging and building while small: the small block you look at is outlined, holding attack breaks it, and using a
   block puts one against it. It is kept, saved, solid, and seen by everyone near. Survival rules hold: breaking takes
   the time the block and your tool make it take, tools wear, drops go to your inventory, placed blocks are used up.

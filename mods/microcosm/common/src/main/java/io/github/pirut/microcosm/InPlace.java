@@ -5,6 +5,7 @@ import io.github.pirut.microcosm.gen.MicroGenerator;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import io.github.pirut.microcosm.gen.Noise;
 import io.github.pirut.microcosm.gen.Profile;
+import io.github.pirut.microcosm.gen.Seas;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -84,7 +85,34 @@ public final class InPlace {
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
         if (!MicroSpace.covers(bx, by, bz) || !MicroSpace.covers(bx, by - 1, bz)) return false;
         Cells.Kind kind = terrain.cells().at(bx, by, bz).kind();
-        return kind == Cells.Kind.AIR || kind == Cells.Kind.PLANT;
+        // Water and lava are part of it too: a block of water is a sea, with a bed and shores.
+        return kind == Cells.Kind.AIR || kind == Cells.Kind.PLANT || kind == Cells.Kind.FLUID;
+    }
+
+    /**
+     * The small block of a sea at a place inside a block of water or lava of the normal world: its bed and beaches, the
+     * rock of the full blocks beside it deep down, its water plants, and the fluid itself up to the water line.
+     */
+    public static BlockState sea(MicroTerrain terrain, int ix, int iy, int iz) {
+        Seas.Shore shore = Seas.shore(terrain, ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
+        int ly = iy & MASK;
+        BlockState state = shore.block(shore.bed(ix, iz), ix, ly, iz);
+        // Well under the beach the side of a full block is a rock face, as it is in the open.
+        if (!state.blocksMotion() && Seas.under(shore, ly) > 30) {
+            BlockState rock = cliff(terrain, ix, iy, iz);
+            if (rock != null) return rock;
+        }
+        return state;
+    }
+
+    /**
+     * What is left where a small block was dug away: open air, or the water or lava of the sea that flows in.
+     */
+    public static BlockState dug(MicroTerrain terrain, int ix, int iy, int iz) {
+        Cells.Cell cell = terrain.cells().at(ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
+        if (cell.kind() != Cells.Kind.FLUID) return AIR;
+        Seas.Shore shore = Seas.shore(terrain, ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
+        return shore.surface && (iy & MASK) > Seas.TOP ? AIR : shore.fluid;
     }
 
     /**
@@ -92,9 +120,10 @@ public final class InPlace {
      * and the small plants on the ground, which are blocks like any other (looked at, broken, and gone with their floor).
      */
     public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
+        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
+        if (terrain.cells().at(bx, by, bz).kind() == Cells.Kind.FLUID) return sea(terrain, ix, iy, iz);
         BlockState rock = cliff(terrain, ix, iy, iz);
         if (rock != null) return rock;
-        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
         if (ly < RELIEF) {
             // The ground of the block underneath, standing up from its top.
             Cells.Cell below = terrain.cells().at(bx, by - 1, bz);
@@ -165,7 +194,8 @@ public final class InPlace {
     public static @Nullable BlockState block(Level level, MicroTerrain terrain, int ix, int iy, int iz) {
         if (!open(terrain, ix, iy, iz)) return null;
         BlockState changed = changed(level, ix, iy, iz);
-        return changed != null ? changed : made(terrain, ix, iy, iz);
+        if (changed == null) return made(terrain, ix, iy, iz);
+        return changed.isAir() ? dug(terrain, ix, iy, iz) : changed;
     }
 
     /**
@@ -222,7 +252,7 @@ public final class InPlace {
                     }
                 }
             }
-        } else if (now != null && !now.isAir()) {
+        } else if (now != null && !now.isAir() && !(now.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)) {
             BlockPos at = player.blockPosition();
             boolean free = player.isCreative();
             // Breaking takes as long as the game takes over a block of the kind with what is in hand: one sent too

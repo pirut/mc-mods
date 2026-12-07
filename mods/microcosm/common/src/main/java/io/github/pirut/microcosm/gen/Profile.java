@@ -59,6 +59,10 @@ public record Profile(String name, ResourceKey<Biome> biome, BlockState top, Blo
             state(Blocks.SANDSTONE), of(block(Blocks.SMOOTH_SANDSTONE, 40)), 4, 19,
             of(tree(Tree.CACTUS, 70)), of(block(Blocks.DEAD_BUSH, 25)));
 
+    /** The strand where land runs down into water: bare sand. */
+    public static final Profile BEACH = new Profile("beach", Biomes.BEACH, state(Blocks.SAND), state(Blocks.SAND), 4,
+            state(Blocks.SANDSTONE), of(), 4, 19, of(), of());
+
     public static final Profile BADLANDS = new Profile("badlands", Biomes.BADLANDS, state(Blocks.RED_SAND), state(Blocks.RED_SAND), 3,
             state(Blocks.TERRACOTTA), of(block(Blocks.ORANGE_TERRACOTTA, 150), block(Blocks.YELLOW_TERRACOTTA, 60), block(Blocks.RED_SANDSTONE, 60)), 4, 17,
             of(tree(Tree.CACTUS, 40)), of(block(Blocks.DEAD_BUSH, 40)));
