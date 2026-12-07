@@ -22,6 +22,9 @@
   sunflower is two blocks of trunk with a wheel of petals facing east, sugar cane is a grove of canes, a lily pad a
   raft. They are grown of small blocks where the plant stands, so you climb them, dig them and build on them, and
   the game's own flat picture of the plant, 128 times the size, is no longer drawn through them.
+- Animals and monsters of the small world. Round a small player, sheep, cows, pigs and chickens the size of the
+  player graze on the small meadows by day, and zombies and spiders come out in the dark and hunt. They are the
+  game's own mobs made small: hit them, be hit, shear the sheep, take what they drop.
 - The small world is lived in: shoals of cod, salmon and tropical fish swim in the small seas and scatter when you swim
   at them, and bees drift over the small meadows by day. They are scenery, made by each player's own game.
 - Giants are felt. Every step a full-size mob or player takes near a small player lands as a thud in the ground that

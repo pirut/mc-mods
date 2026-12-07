@@ -79,6 +79,7 @@ public final class Shrinking {
         ServerLevel overworld = server.overworld();
         MicroGenerator generator = Microcosm.generator(overworld);
         if (generator != null) TinyWorld.tick(server, overworld, generator);
+        if (generator != null) SmallMobs.tick(server, overworld, generator.terrain());
         Giants.tick(server);
         for (Iterator<Map.Entry<UUID, Trip>> it = TRIPS.entrySet().iterator(); it.hasNext(); ) {
             Map.Entry<UUID, Trip> entry = it.next();

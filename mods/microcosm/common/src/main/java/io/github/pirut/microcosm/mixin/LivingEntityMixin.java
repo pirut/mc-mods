@@ -29,9 +29,10 @@ abstract class LivingEntityMixin {
     @ModifyArg(method = {"travel", "handleRelativeFrictionAndCalculateMovement"}, index = 1, at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/LivingEntity;move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V"))
     private net.minecraft.world.phys.Vec3 microcosm$inOwnSize(net.minecraft.world.phys.Vec3 motion) {
-        if (!((Object) this instanceof Player player)) return motion;
-        float scale = player.getScale();
-        return scale < 0.999F ? motion.scale(scale) : motion;
+        LivingEntity self = (LivingEntity) (Object) this;
+        float scale = self.getScale();
+        // Players at any size on the way down; anything else only once it is a thing of the small world.
+        return (self instanceof Player ? scale < 0.999F : scale <= InPlace.WALKS) ? motion.scale(scale) : motion;
     }
 
     /**
@@ -46,7 +47,7 @@ abstract class LivingEntityMixin {
     /** A cow that brushes past someone 1/128 of its size would throw them a block away: the small are not shoved. */
     @Inject(method = "isPushable", at = @At("RETURN"), cancellable = true)
     private void microcosm$smallAreNotShoved(CallbackInfoReturnable<Boolean> info) {
-        if (info.getReturnValueZ() && (Object) this instanceof Player player && player.getScale() <= InPlace.WALKS) info.setReturnValue(false);
+        if (info.getReturnValueZ() && ((LivingEntity) (Object) this).getScale() <= InPlace.WALKS) info.setReturnValue(false);
     }
 
     /**
@@ -64,9 +65,9 @@ abstract class LivingEntityMixin {
      */
     @ModifyVariable(method = "updateWalkAnimation", at = @At("HEAD"), argsOnly = true)
     private float microcosm$smallStrides(float distance) {
-        if (!((Object) this instanceof Player player)) return distance;
-        float scale = player.getScale();
-        return scale < 0.999F ? distance / Math.max(scale, 1.0E-3F) : distance;
+        LivingEntity self = (LivingEntity) (Object) this;
+        float scale = self.getScale();
+        return (self instanceof Player ? scale < 0.999F : scale <= InPlace.WALKS) ? distance / Math.max(scale, 1.0E-3F) : distance;
     }
 
     /** The size a player was shown at when their size last changed, and the size it is going to: for easing between ticks. */

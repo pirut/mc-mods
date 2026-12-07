@@ -304,6 +304,7 @@ public final class Smoke implements ClientModInitializer {
         step("sea", this::sea);
         step("giant", this::giant);
         step("flora", this::flora);
+        step("mobs", this::mobs);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -446,6 +447,46 @@ public final class Smoke implements ClientModInitializer {
             before.forEach((pos, state) -> level.setBlock(pos, state, 2 | 16));
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(3000);
+    }
+
+    /** A small sheep and a small zombie stand on the small ground by a small player, and the sheep walks. */
+    private void mobs() throws Exception {
+        var server = mc().getSingleplayerServer();
+        var sheep = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
+        var zombie = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
+        double[] start = server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            var level = p.serverLevel();
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, p.getX(), p.getY(), p.getZ(), -90, 12);
+            double x = p.getX() + 7.0 / 128, z = p.getZ();
+            double y = io.github.pirut.microcosm.InPlace.floor(level, terrain, x, p.getY(), z);
+            sheep.set(io.github.pirut.microcosm.SmallMobs.spawn(level, net.minecraft.world.entity.EntityType.SHEEP, new net.minecraft.world.phys.Vec3(x, y + 1.0 / 128, z), 90));
+            double zy = io.github.pirut.microcosm.InPlace.floor(level, terrain, x, p.getY(), z + 4.0 / 128);
+            zombie.set(io.github.pirut.microcosm.SmallMobs.spawn(level, net.minecraft.world.entity.EntityType.ZOMBIE, new net.minecraft.world.phys.Vec3(x, zy + 1.0 / 128, z + 4.0 / 128), 90));
+            return new double[] {x, y, z};
+        }).get(60, TimeUnit.SECONDS);
+        if (sheep.get() == null || zombie.get() == null) throw new IllegalStateException("small mobs could not be made");
+        Thread.sleep(5000);
+        shot("fabric-068-small-mobs");
+        double[] moved = new double[1];
+        waitFor("the small sheep walking", 40_000, () -> {
+            var m = sheep.get();
+            moved[0] = Math.hypot(m.getX() - start[0], m.getZ() - start[2]) * 128;
+            return moved[0] > 1.5;
+        });
+        var m = sheep.get();
+        double fell = (start[1] - m.getY()) * 128;
+        LOG.info("[smoke] mobs: sheep alive {} scale {} walked {} small blocks, {} below where it began, on the ground {}; zombie alive {}; made {} {}", m.isAlive(), m.getScale(),
+                moved[0], fell, m.onGround(), zombie.get().isAlive(), io.github.pirut.microcosm.SmallMobs.made(), where());
+        if (!m.isAlive() || fell > 40) throw new IllegalStateException("the small sheep did not stay on the small ground");
+        shot("fabric-069-small-mobs-later");
+        server.submit(() -> {
+            sheep.get().discard();
+            zombie.get().discard();
+        }).get(60, TimeUnit.SECONDS);
     }
 
     /** A cow walks past a small player: each of its steps is felt. */
