@@ -430,6 +430,9 @@ public final class Smoke implements ClientModInitializer {
         for (int i = 0; i < 150 && holdOn != null; i++) Thread.sleep(20);
         holdOn = null;
         io.github.pirut.microcosm.client.TinyReach.held = false;
+        // At once, while the scraps of the plant are still in the air.
+        Thread.sleep(150);
+        run(() -> Screenshot.grab(out.toFile(), "fabric-0565-plant-scraps.png", mc().getMainRenderTarget(), m -> {}));
         Thread.sleep(1500);
         var left = serverBlock(plant[0], plant[1], plant[2]);
         var shown = clientBlock(plant[0], plant[1], plant[2]);
