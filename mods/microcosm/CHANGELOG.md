@@ -13,6 +13,13 @@
 - The side of a full block next to the small world is a rough cliff of small blocks of the block's own kind (a grass
   lip over dirt, sand over sandstone, stone with its veins), with dents, bulges and ledges, not a flat giant wall. It
   is real ground: climb it, dig it, build on it.
+- There are things to find. About one block top in six has something on it that somebody small once built or somebody
+  big once lost: a ring of standing stones, the broken walls of a ruined hall, a camp of tents round a fire that is
+  still lit, a village of houses round a well, a round tower with a stair winding up inside it to a light at the top,
+  and now and then a giant's sword stuck point down in the ground. Each hides a small block of ore to dig out. They
+  are built of what suits the ground: sandstone in deserts, nether brick in the Nether, purpur in the End.
+- The small world keeps every small block within three quarters of a block of where you stand, measured from you and
+  not from your block, so the ground you walk onto across a block's edge is already sharp.
 - Water is a sea. A block of water is 128 small blocks of small water deep, over a bed of sand, gravel and clay with
   seagrass and kelp. Where land meets it the ground runs down to a sand beach that goes on under the water line and
   falls away to the deep, so you walk down the shore and wade in. Lava has shores of basalt and blackstone. Dig the

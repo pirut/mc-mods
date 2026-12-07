@@ -306,6 +306,7 @@ public final class Smoke implements ClientModInitializer {
         step("giant", this::giant);
         step("flora", this::flora);
         step("mobs", this::mobs);
+        step("wonders", this::wonders);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -451,6 +452,73 @@ public final class Smoke implements ClientModInitializer {
     }
 
     /** A small sheep and a small zombie stand on the small ground by a small player, and the sheep walks. */
+    /** Finds one of each kind of wonder near the player, checks client and server agree on a block of it, and looks at it. */
+    private void wonders() throws Exception {
+        var server = mc().getSingleplayerServer();
+        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
+        var kinds = io.github.pirut.microcosm.gen.Wonders.Kind.values();
+        int[][] found = call(() -> {
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(mc().level);
+            int[][] spots = new int[kinds.length][];
+            for (int far = 0; far <= 56; far++) for (int dx = -far; dx <= far; dx++) for (int dz = -far; dz <= far; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) != far) continue;
+                for (int dy = 8; dy >= -8; dy--) {
+                    var built = io.github.pirut.microcosm.gen.Wonders.of(terrain, at[0] + dx, at[1] + dy, at[2] + dz);
+                    if (built == null || built.kind == null || spots[built.kind.ordinal()] != null || built.hard.isEmpty()) continue;
+                    int key = built.hard.keySet().iterator().nextInt();
+                    spots[built.kind.ordinal()] = new int[] {at[0] + dx, at[1] + dy, at[2] + dz, built.floor(), key, built.hard.size()};
+                }
+            }
+            return spots;
+        });
+        int seen = 0;
+        for (var kind : kinds) {
+            int[] spot = found[kind.ordinal()];
+            if (spot == null) {
+                LOG.info("[smoke] wonders: no {} within 56 blocks", kind);
+                continue;
+            }
+            seen++;
+            int bx = spot[0], by = spot[1], bz = spot[2], floor = spot[3], key = spot[4];
+            boolean tall = kind == io.github.pirut.microcosm.gen.Wonders.Kind.TOWER || kind == io.github.pirut.microcosm.gen.Wonders.Kind.SWORD;
+            boolean wide = kind == io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE;
+            int back = tall ? 44 : wide ? 46 : 30, up = tall ? 12 : wide ? 26 : 14;
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                p.getAbilities().mayfly = true;
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                p.teleportTo(server.overworld(), bx + (64 - back) / 128.0, by + (floor + up) / 128.0, bz + (64 - back) / 128.0, -45, tall ? -28 : wide ? 22 : 12);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(14_000);
+            int x = bx * 128 + (key & 127), y = by * 128 + (key >> 14), z = bz * 128 + (key >> 7 & 127);
+            var client = clientBlock(x, y, z);
+            var onServer = serverBlock(x, y, z);
+            LOG.info("[smoke] wonders: {} on block {} {} {} of {} small blocks, floor {}; one of them {} (server {}); small cubes {} {}", kind, bx, by, bz, spot[5], floor,
+                    name(client), name(onServer), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())), where());
+            shot("fabric-07" + kind.ordinal() + "-wonder-" + kind.name().toLowerCase(java.util.Locale.ROOT));
+            if (client == null || client != onServer) throw new IllegalStateException("a block of the " + kind + " differs: client " + name(client) + " server " + name(onServer));
+        }
+        if (seen == 0) throw new IllegalStateException("no wonder within 56 blocks");
+        if (found[io.github.pirut.microcosm.gen.Wonders.Kind.TOWER.ordinal()] != null) {
+            // From inside the tower's door, looking up the stair.
+            int[] spot = found[io.github.pirut.microcosm.gen.Wonders.Kind.TOWER.ordinal()];
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                p.teleportTo(server.overworld(), spot[0] + 68.5 / 128, spot[1] + (spot[3] + 1.2) / 128.0, spot[2] + 64.5 / 128, 90, -50);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(6000);
+            shot("fabric-076-tower-stair");
+        }
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(server.overworld(), at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, 30);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(4000);
+    }
+
     private void mobs() throws Exception {
         var server = mc().getSingleplayerServer();
         var sheep = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
@@ -511,7 +579,16 @@ public final class Smoke implements ClientModInitializer {
         server.submit(() -> cow.get().getNavigation().moveTo(at[0] + 2.5, at[1], at[2] + 3.5, 1.3)).get(60, TimeUnit.SECONDS);
         Thread.sleep(1500);
         shot("fabric-065-giant");
-        waitFor("a giant's step felt", 30_000, () -> io.github.pirut.microcosm.client.Ambience.felt()[0] > before);
+        // A cow goes where it likes; it is sent back and forth past the player until a step of it has been felt.
+        for (int turn = 0; turn < 15 && call(() -> io.github.pirut.microcosm.client.Ambience.felt()[0]) <= before; turn++) {
+            int to = turn;
+            server.submit(() -> {
+                cow.get().getNavigation().moveTo(at[0] + 2.5, at[1], at[2] + ((to & 1) == 0 ? -2.5 : 3.5), 1.3);
+                LOG.info("[smoke] giant: the cow is at {} on the ground {} walked {}", cow.get().position(), cow.get().onGround(), cow.get().walkDist);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(2000);
+        }
+        waitFor("a giant's step felt", 5_000, () -> io.github.pirut.microcosm.client.Ambience.felt()[0] > before);
         LOG.info("[smoke] giant: steps felt and shake {} {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.Ambience.felt())), where());
         server.submit(() -> cow.get().discard()).get(60, TimeUnit.SECONDS);
         Thread.sleep(1000);
