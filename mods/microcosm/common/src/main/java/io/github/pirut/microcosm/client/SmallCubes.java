@@ -75,6 +75,8 @@ public final class SmallCubes {
     private static final double SLACK = 0.12;
     /** Mesh jobs handed out in one tick, and meshes taken in in one frame. */
     private static final int JOBS_A_TICK = 48, UPLOADS_A_FRAME = 64;
+    /** How long, at the most, handing out mesh jobs may take of one tick and taking meshes in may take of one frame. */
+    private static final long MESH_NANOS = 2_500_000, UPLOAD_NANOS = 2_000_000;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final ExecutorService POOL = Executors.newFixedThreadPool(2, work -> {
         Thread thread = new Thread(work, "Microcosm small cubes");
@@ -569,7 +571,9 @@ public final class SmallCubes {
     /** Hands dirty cubes to the mesher, each with copies of its 26 neighbours. */
     @SuppressWarnings("unchecked")
     private static void mesh() {
-        for (int jobs = 0; jobs < JOBS_A_TICK && !DIRTY.isEmpty(); jobs++) {
+        // Each job copies up to 27 cubes of blocks on this thread: a tick's worth is kept short, or the game stutters as the player walks.
+        long began = System.nanoTime();
+        for (int jobs = 0; jobs < JOBS_A_TICK && !DIRTY.isEmpty() && (jobs < 2 || System.nanoTime() - began < MESH_NANOS); jobs++) {
             long[] entry = DIRTY.poll();
             Volume volume = entry[2] == 1 ? COMING.get(entry[0]) : SHOWN.get(entry[0]);
             if (volume == null) volume = latest(entry[0]);
@@ -668,7 +672,8 @@ public final class SmallCubes {
     /** Takes in finished meshes. Render thread. */
     private static void upload() {
         List<RenderType> types = CubeMeshes.layers();
-        for (int taken = 0; taken < UPLOADS_A_FRAME; taken++) {
+        long began = System.nanoTime();
+        for (int taken = 0; taken < UPLOADS_A_FRAME && (taken < 2 || System.nanoTime() - began < UPLOAD_NANOS); taken++) {
             Meshed meshed = MESHED.poll();
             if (meshed == null) break;
             Volume volume = meshed.volume;
