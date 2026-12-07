@@ -1,0 +1,82 @@
+// A mod's Forge jar for Minecraft 1.20.1: mods/<mod>/forge/build.gradle applies this and adds its own dependencies.
+//
+// Minecraft 1.20.1 is an older game than the repo's shared one, so a 1.20.1 mod is a folder of its own
+// (mods/chunks3-1.20.1 next to mods/chunks3) whose gradle.properties sets minecraft_version, forge_version and the
+// ranges its mods.toml uses. Those values come from the mod's own file here, not from the repo's shared one. The
+// game ships Java 17, so the code targets Java 17. Forge 47 reads a jar's mixin configs from its manifest: list
+// them in mixin_configs (comma separated) in the mod's gradle.properties.
+
+plugins {
+    id 'mcmods.mod'
+    id 'net.neoforged.moddev.legacyforge'
+}
+
+def meta = modMetadata
+['minecraft_version', 'forge_version', 'parchment_minecraft_version', 'parchment_mappings_version'].each { key ->
+    if (!meta[key]) throw new GradleException("${project.parent.name}: a Forge 1.20.1 mod needs ${key} in its own gradle.properties.")
+}
+def mixinConfigs = (meta.mixin_configs ?: '').split(',').collect { it.trim() }.findAll { it }
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+tasks.withType(JavaCompile).configureEach { options.release = 17 }
+base.archivesName = "${mod_id}-forge-${meta.minecraft_version}"
+
+repositories {
+    maven {
+        url = 'https://maven.minecraftforge.net/'
+        content { includeGroup 'net.minecraftforge' }
+    }
+}
+
+legacyForge {
+    version = "${meta.minecraft_version}-${meta.forge_version}"
+    parchment {
+        mappingsVersion = meta.parchment_mappings_version
+        minecraftVersion = meta.parchment_minecraft_version
+    }
+    runs {
+        client { client() }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+    mods {
+        "${mod_id}" { sourceSet sourceSets.main }
+    }
+}
+
+// The mixin processor writes the refmap that maps the Mojang names the code is written in to the SRG names Forge
+// runs with. Every config names it; the dev runs load the same configs the manifest lists.
+mixin {
+    add sourceSets.main, "${mod_id}.refmap.json"
+    mixinConfigs.each { config it }
+}
+
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // Forge 1.20.1 has no MixinExtras of its own: the jar nests it (a plain library, not a mod), and Forge loads the
+    // newest copy any installed mod nests.
+    compileOnly(annotationProcessor('io.github.llamalad7:mixinextras-common:0.4.1'))
+    implementation(jarJar('io.github.llamalad7:mixinextras-forge:0.4.1'))
+}
+
+tasks.named('processResources', ProcessResources) {
+    filesMatching(['META-INF/mods.toml']) { expand meta }
+}
+
+tasks.named('jar', Jar) {
+    manifest.attributes('MixinConfigs': mixinConfigs.join(','))
+}
+
+// The engine's tests run on plain JUnit, with Minecraft and Forge on the classpath but no game loaded.
+legacyForge.addModdingDependenciesTo(sourceSets.test)
+
+def checkNestedMods = tasks.register('checkNoNestedMods') {
+    group = 'verification'
+    description = 'Fails when the jar nests another mod instead of depending on it.'
+    def jarFile = tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.file(jarFile)
+    doLast { checkNoNestedMods(jarFile.get().asFile) }
+}
+tasks.named('check') { dependsOn checkNestedMods }

@@ -1,0 +1,55 @@
+modLoader="javafml"
+loaderVersion="${loader_version_range}"
+license="${mod_license}"
+issueTrackerURL="https://github.com/pirut/mc-mods/issues"
+
+# Lithium speeds these up by reading LevelChunk sections directly. In a cubic dimension those carrier
+# chunks are 16 blocks tall and empty (blocks live in cubes), so players and mobs fell through the
+# ground, and rays, explosions, redstone, hoppers and block patterns would miss blocks. Lithium reads
+# this from every installed mod and turns these features off; everything else in Lithium stays on.
+"lithium:options" = { "mixin.entity.collisions.movement" = false, "mixin.entity.collisions.intersection" = false, "mixin.world.raycast" = false, "mixin.world.explosions.block_raycast" = false, "mixin.world.inline_block_access" = false, "mixin.block.redstone_wire" = false, "mixin.block_pattern_matching" = false, "mixin.ai.non_poi_block_search" = false, "mixin.ai.poi.fast_portals" = false, "mixin.entity.inactive_navigations" = false, "mixin.util.block_entity_retrieval" = false }
+
+[[mods]]
+modId="${mod_id}"
+version="${mod_version}"
+displayName="${mod_name}"
+displayURL="https://github.com/pirut/mc-mods/tree/main/mods/chunks3-1.20.1"
+logoFile="assets/chunks3/icon.png"
+authors="JR Bussard"
+credits='''The cubic engine of Earth Platform. Its distant terrain renderer is built on ideas from Voxy by Cortex (MCRcortex) and Distant Horizons by James Seibel and contributors: the voxel level pyramid, detail by on-screen size, compact GPU faces and Voxy's shader-pack interface from Voxy; exact far heights and server-built far terrain from Distant Horizons. It contains no code from either.'''
+description='''
+Cubic chunks for Minecraft 1.20.1 (Forge). Pick the "Cubic" world type when making a world: a vanilla-looking overworld whose
+ground goes on down for thousands of blocks to bedrock at Y -4,096, with a distant terrain renderer that draws to
+the horizon and works with Embeddium and Oculus shader packs. Other mods can register their own dimensions, whose blocks
+then live in 16-block cubes from Y -16,384 to 16,383, with vanilla mining, building, light, mobs and redstone on top.
+'''
+
+# Forge 47 reads the mixin configs from the jar's manifest (mixin_configs in gradle.properties), not from here.
+
+[[dependencies.${mod_id}]]
+modId="forge"
+mandatory=true
+versionRange="${forge_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="minecraft"
+mandatory=true
+versionRange="${minecraft_version_range}"
+ordering="NONE"
+side="BOTH"
+
+[[dependencies.${mod_id}]]
+modId="oculus"
+mandatory=false
+versionRange="[1.20.1-1.8.0,)"
+ordering="AFTER"
+side="CLIENT"
+
+[[dependencies.${mod_id}]]
+modId="embeddium"
+mandatory=false
+versionRange="[0.3.31,)"
+ordering="AFTER"
+side="CLIENT"
