@@ -121,8 +121,8 @@ public final class ShotsMod {
                 var p = mc().player;
                 if (p == null) return "(no player)";
                 BlockPos below = BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ());
-                return String.format("at %.1f %.1f %.1f scale %.4f on %s ground=%s", p.getX(), p.getY(), p.getZ(), p.getScale(),
-                        p.level().getBlockState(below).getBlock(), p.onGround());
+                return String.format("at %.1f %.1f %.1f scale %.4f on %s ground=%s fps=%d", p.getX(), p.getY(), p.getZ(), p.getScale(),
+                        p.level().getBlockState(below).getBlock(), p.onGround(), mc().getFps());
             });
         } catch (Exception e) {
             return "(unknown: " + e + ")";
@@ -862,13 +862,19 @@ public final class ShotsMod {
             select(2);
             run(() -> lookNow(facing, 45));
             Thread.sleep(500);
+            LOG.info("[shots] duo: digging at {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())));
             io.github.pirut.microcosm.client.TinyReach.held = true;
-            Thread.sleep(2200);
+            // A shovel takes sand in a few ticks, so the bits are shot while the first ones still fly.
+            Thread.sleep(350);
             LOG.info("[shots] duo: particles while digging {}", call(() -> mc().particleEngine.countParticles()));
             stage("small digging", () -> shot("duo-06a-small-digging"));
-            Thread.sleep(2500);
+            Thread.sleep(1200);
             io.github.pirut.microcosm.client.TinyReach.held = false;
             select(1);
+            // Down at the floor of the hole, which is in reach.
+            run(() -> lookNow(facing, 75));
+            Thread.sleep(500);
+            LOG.info("[shots] duo: placing at {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())));
             for (int i = 0; i < 4; i++) {
                 boolean used = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
                 LOG.info("[shots] duo: place {} -> {}", i, used);

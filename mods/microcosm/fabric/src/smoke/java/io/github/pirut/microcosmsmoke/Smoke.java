@@ -97,7 +97,7 @@ public final class Smoke implements ClientModInitializer {
         try {
             return call(() -> {
                 var p = mc().player;
-                return p == null ? "(no player)" : String.format("at %.3f %.3f %.3f scale %.5f ground=%s", p.getX(), p.getY(), p.getZ(), p.getScale(), p.onGround());
+                return p == null ? "(no player)" : String.format("at %.3f %.3f %.3f scale %.5f ground=%s fps=%d", p.getX(), p.getY(), p.getZ(), p.getScale(), p.onGround(), mc().getFps());
             });
         } catch (Exception e) {
             return "(unknown)";
