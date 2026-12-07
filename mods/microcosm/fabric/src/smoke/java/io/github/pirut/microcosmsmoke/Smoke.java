@@ -198,6 +198,29 @@ public final class Smoke implements ClientModInitializer {
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(4000);
         run(() -> mc().player.getInventory().selected = 0);
+        // The steps that follow want open small ground: not the inside of a tower, which is where a player who shrinks on a tower's block ends up.
+        var plain = mc().getSingleplayerServer();
+        plain.submit(() -> {
+            var p = plain.getPlayerList().getPlayers().get(0);
+            var level = p.serverLevel();
+            long seed = io.github.pirut.microcosm.InPlace.terrain(level).seed();
+            for (int far = 0; far <= 12; far++) for (int dx = -far; dx <= far; dx++) for (int dz = -far; dz <= far; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) != far) continue;
+                int x = p.getBlockX() + dx, z = p.getBlockZ() + dz;
+                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+                var under = level.getBlockState(new net.minecraft.core.BlockPos(x, y - 1, z));
+                if (!under.isSolidRender(level, new net.minecraft.core.BlockPos(x, y - 1, z)) || under.is(net.minecraft.tags.BlockTags.LEAVES)) continue;
+                boolean wonder = false;
+                for (int ax = -1; ax <= 1; ax++) for (int az = -1; az <= 1; az++) for (int ay = -1; ay <= 1; ay++) {
+                    wonder |= io.github.pirut.microcosm.gen.Wonders.chosen(seed, x + ax, y + ay, z + az);
+                }
+                if (wonder) continue;
+                if (far > 0) LOG.info("[smoke] moved {} {} blocks off to ground with no wonder on or beside it, {} {} {}", dx, dz, x, y, z);
+                p.teleportTo(level, x + 0.5, y, z + 0.5, p.getYRot(), p.getXRot());
+                return;
+            }
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(3000);
         step("before", () -> shot("fabric-01-before"));
         step("shrink", () -> {
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
