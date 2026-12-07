@@ -342,7 +342,7 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] cliff: client {} server {} at the face {}", name(touching), name(serverBlock(face, y, z0)), where());
         LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
         java.util.Set<Integer> depths = new java.util.TreeSet<>();
-        for (int z = z0; z < z0 + 48; z++) {
+        for (int z = z0; z < z0 + 48; z++) for (int y = at[3] + 6; y < at[3] + 30; y += 3) {
             int out = 0;
             while (out < 12) {
                 var state = clientBlock(face - out, y, z);

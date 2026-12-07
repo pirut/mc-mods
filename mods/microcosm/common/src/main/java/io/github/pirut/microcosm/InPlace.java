@@ -143,7 +143,9 @@ public final class InPlace {
         double broad = Noise.smooth(seed, along / 11.0, iy / 7.0);
         double fine = Noise.smooth(seed ^ 0x51L, along / 3.0, iy / 2.5);
         double ledges = Noise.smooth(seed ^ 0x1ED6EL, 0.5, iy / 5.0);
-        int depth = 1 + (int) (broad * 4.2 + fine * 1.6 + ledges * 2.2);
+        // Smooth noise keeps near its middle: stretched, so the face has deep dents and bold bulges.
+        broad = Math.max(0, Math.min(1, (broad - 0.5) * 2.0 + 0.5));
+        int depth = 1 + (int) (broad * 4.5 + fine * 1.8 + ledges * 2.0);
         if (out >= Math.min(depth, CLIFF)) return null;
         int down = MASK - (iy & MASK);
         Profile profile = cell.profile();
