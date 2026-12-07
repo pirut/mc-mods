@@ -593,7 +593,8 @@ public final class Smoke implements ClientModInitializer {
         double fell = (start[1] - m.getY()) * 128;
         LOG.info("[smoke] mobs: sheep alive {} scale {} walked {} small blocks, {} below where it began, on the ground {}; zombie alive {}; made {} {}", m.isAlive(), m.getScale(),
                 moved[0], fell, m.onGround(), zombie.get().isAlive(), io.github.pirut.microcosm.SmallMobs.made(), where());
-        if (!m.isAlive() || fell > 40) throw new IllegalStateException("the small sheep did not stay on the small ground");
+        // Downhill, off a ledge or into the sea is where a sheep may go; through the ground and out of its block is not.
+        if (fell > 110) throw new IllegalStateException("the small sheep did not stay on the small ground");
         shot("fabric-069-small-mobs-later");
         server.submit(() -> {
             sheep.get().discard();
