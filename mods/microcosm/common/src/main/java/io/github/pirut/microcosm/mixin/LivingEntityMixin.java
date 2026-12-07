@@ -67,6 +67,15 @@ abstract class LivingEntityMixin {
     }
 
     /**
+     * Nor do the small shove anything: a full-size player or mob standing where a small player is would be pushed
+     * aside by them, as by anyone their own size.
+     */
+    @Inject(method = "pushEntities", at = @At("HEAD"), cancellable = true)
+    private void microcosm$smallShoveNothing(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        if (((LivingEntity) (Object) this).getScale() <= InPlace.WALKS) info.cancel();
+    }
+
+    /**
      * Legs swing by how far the body went in a tick, counted in full-size blocks: a small player's steps are 128 times
      * shorter, so without this they slide along with their legs nearly still. Counted in their own size instead.
      */

@@ -34,3 +34,4 @@
 - Seen from full size: each block's small trees stand on it, tiny, and what small players built is a tiny model.
 - New worlds are Cubic while the mod is installed.
 - The third-person camera stops at the small world's ground and trees while you shrink too, not only once small.
+- A small player no longer shoves a full-size player or mob standing on the same spot.

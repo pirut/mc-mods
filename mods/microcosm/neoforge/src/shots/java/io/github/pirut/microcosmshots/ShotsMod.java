@@ -725,6 +725,29 @@ public final class ShotsMod {
         Thread.sleep(400);
     }
 
+    /** Picks a hotbar slot as the player would: the server is told at once. */
+    private static void select(int slot) throws Exception {
+        run(() -> {
+            mc().player.getInventory().selected = slot;
+            mc().player.connection.send(new net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket(slot));
+        });
+        Thread.sleep(300);
+    }
+
+    /** Whether the small blocks at a player's feet and head are solid, as this client works them out. */
+    private static String stuck() throws Exception {
+        return call(() -> {
+            var p = mc().player;
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(p.level());
+            if (terrain == null) return "(no terrain)";
+            int scale = io.github.pirut.microcosm.MicroSpace.SCALE;
+            int x = (int) Math.floor(p.getX() * scale), y = (int) Math.floor(p.getY() * scale + 0.01), z = (int) Math.floor(p.getZ() * scale);
+            return "feet solid " + io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, y, z)
+                    + ", head solid " + io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, y + 1, z)
+                    + ", under solid " + io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, y - 1, z);
+        });
+    }
+
     /** The other player, as this client sees them. */
     private static net.minecraft.world.entity.player.Player other(String name) {
         for (var p : mc().level.players()) if (p.getGameProfile().getName().equals(name)) return p;
@@ -791,7 +814,7 @@ public final class ShotsMod {
             command("execute at @s run tp Big ~3 ~ ~ 90 25");
             command("gamemode survival Big");
             Thread.sleep(3000);
-            run(() -> mc().player.getInventory().selected = 0);
+            select(0);
             LOG.info("[shots] duo: small carrying {}", call(() -> carrying()));
             mark("ready");
         } else {
@@ -836,19 +859,22 @@ public final class ShotsMod {
         // Small digs and builds; big should see it all.
         if (small) {
             float facing = call(() -> openWay());
-            run(() -> {
-                mc().player.getInventory().selected = 2;
-                lookNow(facing, 45);
-            });
+            select(2);
+            run(() -> lookNow(facing, 45));
             Thread.sleep(500);
             io.github.pirut.microcosm.client.TinyReach.held = true;
-            Thread.sleep(5000);
+            Thread.sleep(2200);
+            LOG.info("[shots] duo: particles while digging {}", call(() -> mc().particleEngine.countParticles()));
+            stage("small digging", () -> shot("duo-06a-small-digging"));
+            Thread.sleep(2500);
             io.github.pirut.microcosm.client.TinyReach.held = false;
-            run(() -> mc().player.getInventory().selected = 1);
+            select(1);
             for (int i = 0; i < 4; i++) {
-                call(() -> io.github.pirut.microcosm.client.TinyReach.use());
+                boolean used = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
+                LOG.info("[shots] duo: place {} -> {}", i, used);
                 Thread.sleep(400);
             }
+            Thread.sleep(1500);
             LOG.info("[shots] duo: small after digging and building, carrying {}", call(() -> carrying()));
             stage("small dug", () -> shot("duo-06-small-dug-and-built"));
             mark("dug");
@@ -856,18 +882,20 @@ public final class ShotsMod {
             await("dug", patient);
             Thread.sleep(2000);
             // Big comes down beside small: a few small blocks off, then shrinks there.
-            command("execute at Small run tp @s ~0.06 ~ ~0.03");
+            command("execute at Small run tp @s ~0.03 ~ ~0.02");
             command("give @s microcosm:shrink_ray");
             Thread.sleep(2000);
-            run(() -> {
+            int ray = call(() -> {
                 var inv = mc().player.getInventory();
-                for (int i = 0; i < 9; i++) if (inv.getItem(i).getItem() instanceof io.github.pirut.microcosm.ShrinkRayItem) inv.selected = i;
+                for (int i = 0; i < 9; i++) if (inv.getItem(i).getItem() instanceof io.github.pirut.microcosm.ShrinkRayItem) return i;
+                return 0;
             });
+            select(ray);
             Thread.sleep(500);
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
             waitFor("big small too", patient, () -> scale() <= 0.0079);
             Thread.sleep(4000);
-            LOG.info("[shots] duo: big is small too {}", where());
+            LOG.info("[shots] duo: big is small too {}; {}", where(), stuck());
             LOG.info("[shots] duo: big sees {}", seen(them));
             lookAt(them);
             stage("both small", () -> shot("duo-07-both-small"));
@@ -876,11 +904,17 @@ public final class ShotsMod {
             stage("both small, from behind", () -> shot("duo-08-both-small-behind"));
             camera(CameraType.FIRST_PERSON);
             // Walk towards small for a moment: two small players on one small ground.
-            run(() -> mc().options.keyUp.setDown(true));
-            Thread.sleep(1500);
-            run(() -> mc().options.keyUp.setDown(false));
+            run(() -> {
+                mc().options.keyUp.setDown(true);
+                mc().options.keyJump.setDown(true);
+            });
+            Thread.sleep(2000);
+            run(() -> {
+                mc().options.keyUp.setDown(false);
+                mc().options.keyJump.setDown(false);
+            });
             Thread.sleep(1000);
-            LOG.info("[shots] duo: big walked {}", where());
+            LOG.info("[shots] duo: big walked {}; {}", where(), stuck());
             LOG.info("[shots] duo: big sees {}", seen(them));
             mark("both");
         }
