@@ -12,7 +12,7 @@ class FarRingOrderTest {
     private static final double LOOK_X = 1, LOOK_Z = 0;
 
     private static long priority(int level, int x, int z) {
-        return FarRenderer.priority(Far.key(level, x, z), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, (l, cx, cz, bx, bz) -> false);
+        return FarRenderer.priority(Far.key(level, x, z), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
     }
 
     @Test void distanceIsAsTheCrowFliesToTheNearestPoint() {
@@ -38,11 +38,12 @@ class FarRingOrderTest {
         assertTrue(priority(1, 8, 0) < priority(2, 4, 0));
     }
 
-    @Test void standInsComeFromThePlayerOutwardToo() {
-        long near = FarRenderer.standInOrder(Far.key(3, Far.hole(3) + 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL);
-        long far = FarRenderer.standInOrder(Far.key(8, Far.hole(8) + 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL);
-        assertTrue(near < far, "the horizon no longer comes before the ground on the way to it");
-        long behind = FarRenderer.standInOrder(Far.key(3, -Far.hole(3) - 2, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL);
-        assertTrue(far < behind, "what is in view still comes before what is behind");
+    @Test void withStandInsARealMiddleWaitsBehindEveryDrawnColumn() {
+        long middle = FarRenderer.priority(Far.key(4, 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
+        long horizon = FarRenderer.priority(Far.key(8, Far.hole(8) + 3, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
+        assertTrue(middle > horizon);
+        // With none, it is the only fill there is, and comes early as before.
+        long alone = FarRenderer.priority(Far.key(4, 1, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, false, (l, cx, cz, bx, bz) -> false);
+        assertTrue(alone < priority(4, Far.hole(4) + 1, 0));
     }
 }

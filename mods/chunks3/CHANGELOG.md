@@ -3,9 +3,9 @@
 ## 0.1.0-beta.10
 
 - **Far terrain loads outward from you, in rings.** Every detail level used to fill its own ring at the same time,
-  and the quick stand-ins came from the horizon inward, so mountains 50 km away stood finished while the ground on
-  the way to them was still coming. Everything is now asked for, made and meshed by how many blocks away it is,
-  nearest first, with what you are looking at ahead of what is behind you.
+  so mountains 50 km away stood finished while the ground on the way to them was still coming. Real far terrain is
+  now asked for, made and meshed by how many blocks away it is, nearest first, with what you are looking at ahead
+  of what is behind you. The quick stand-ins still draw the horizon first.
   `-Dchunks3.far.ringOrder=false` gives the old order.
 - **Far terrain loads about twice as fast on machines with many cores.** The client kept at most 192 far columns
   asked for at a time and the server sent at most 64 a tick, which left a fast machine's far workers idle between
