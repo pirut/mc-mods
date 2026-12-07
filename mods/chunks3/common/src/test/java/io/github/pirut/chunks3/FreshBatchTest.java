@@ -67,7 +67,9 @@ class FreshBatchTest {
         assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), "no runner left waiting on the stalled data");
         // A runner may legitimately take one more cube in the instant before the failure closes the batch,
         // so allow one extra attempt per runner (2 + 2 would be everything); the last cube is never reached.
-        assertTrue(attempted.contains(keys[0]) && attempted.contains(keys[1]), "both runners started a cube");
+        // The failing cube was tried. The stalled one usually was too, but a runner that took it and was descheduled
+        // before entering the generator finds the batch over and rightly never starts it, so it is not required.
+        assertTrue(attempted.contains(keys[1]), "the failing cube was attempted");
         assertTrue(calls.get() <= 3, "at most one extra attempt slipped in before the failure closed the batch, was " + calls.get());
         assertTrue(!attempted.contains(keys[3]), "the batch ended before the remaining cubes were all attempted");
     }
