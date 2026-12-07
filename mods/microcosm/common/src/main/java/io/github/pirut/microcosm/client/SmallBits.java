@@ -19,6 +19,8 @@ public final class SmallBits {
     private SmallBits() {}
 
     private static final double SIZE = 1.0 / MicroSpace.SCALE;
+    /** How many bits have been made, for tests. */
+    public static int made;
 
     private static final class Bit extends TerrainParticle {
         private final MicroTerrain terrain;
@@ -73,6 +75,7 @@ public final class SmallBits {
         bit.setPower(0.2F);
         bit.scale(0.6F);
         mc.particleEngine.add(bit);
+        made++;
     }
 
     /** The bits of a broken small block, as the game throws them off a broken block. */
@@ -84,6 +87,7 @@ public final class SmallBits {
         for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) for (int k = 0; k < 4; k++) {
             double dx = (i + 0.5) / 4, dy = (j + 0.5) / 4, dz = (k + 0.5) / 4;
             mc.particleEngine.add(new Bit(mc.level, terrain, (ix + dx) * SIZE, (iy + dy) * SIZE, (iz + dz) * SIZE, dx - 0.5, dy - 0.5, dz - 0.5, state, tint));
+            made++;
         }
     }
 }

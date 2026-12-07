@@ -867,8 +867,17 @@ public final class ShotsMod {
             io.github.pirut.microcosm.client.TinyReach.held = true;
             // A shovel takes sand in a few ticks, so the bits are shot while the first ones still fly.
             Thread.sleep(350);
-            LOG.info("[shots] duo: particles while digging {}", call(() -> mc().particleEngine.countParticles()));
+            LOG.info("[shots] duo: particles while digging {}, bits made {}, target {}, progress {}", call(() -> mc().particleEngine.countParticles()),
+                    io.github.pirut.microcosm.client.SmallBits.made, java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())),
+                    io.github.pirut.microcosm.client.TinyReach.progress());
             stage("small digging", () -> shot("duo-06a-small-digging"));
+            // Bits thrown off by hand right in front, to see whether bits are drawn at all.
+            run(() -> {
+                int[] t = io.github.pirut.microcosm.client.TinyReach.target();
+                if (t != null) for (int n = 0; n < 4; n++) io.github.pirut.microcosm.client.SmallBits.broke(net.minecraft.world.level.block.Blocks.REDSTONE_BLOCK.defaultBlockState(), t[0], t[1] + 1, t[2]);
+            });
+            LOG.info("[shots] duo: bits thrown, made {}", io.github.pirut.microcosm.client.SmallBits.made);
+            stage("small bits", () -> shot("duo-06b-small-bits"));
             Thread.sleep(2500);
             io.github.pirut.microcosm.client.TinyReach.held = false;
             select(1);
