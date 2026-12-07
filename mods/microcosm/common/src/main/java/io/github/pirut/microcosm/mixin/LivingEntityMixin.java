@@ -27,7 +27,7 @@ abstract class LivingEntityMixin {
      * adds to a player's motion, now or in any other mod, is in proportion without being scaled one by one.
      */
     @ModifyArg(method = {"travel", "handleRelativeFrictionAndCalculateMovement"}, index = 1, at = @At(value = "INVOKE",
-            target = "move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V"))
+            target = "Lnet/minecraft/world/entity/LivingEntity;move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V"))
     private net.minecraft.world.phys.Vec3 microcosm$inOwnSize(net.minecraft.world.phys.Vec3 motion) {
         if (!((Object) this instanceof Player player)) return motion;
         float scale = player.getScale();
