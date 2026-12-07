@@ -125,7 +125,18 @@ public final class InPlace {
         if (kind == Cells.Kind.FLUID) return sea(terrain, ix, iy, iz);
         BlockState rock = cliff(terrain, ix, iy, iz);
         if (rock != null) return rock;
+        // Something built here long ago, or lost here: there whatever the ground is, or filling in under itself where the ground falls away.
+        io.github.pirut.microcosm.gen.Wonders.Built built = kind == Cells.Kind.AIR ? io.github.pirut.microcosm.gen.Wonders.of(terrain, bx, by, bz) : null;
+        int at = ix & MASK | (iz & MASK) << 7 | (iy & MASK) << 14;
+        if (built != null) {
+            BlockState hard = built.hard(at);
+            if (hard != null) return hard;
+        }
         BlockState ground = ground(terrain, ix, iy, iz);
+        if (built != null && ground.isAir()) {
+            BlockState soft = built.soft.get(at);
+            if (soft != null) return soft;
+        }
         if (kind == Cells.Kind.PLANT && !ground.blocksMotion()) {
             // A plant of the normal world stands here, grown of small blocks: over the small grass, not under the ground.
             BlockState grown = io.github.pirut.microcosm.gen.Flora.at(terrain, ix, iy, iz);

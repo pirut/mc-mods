@@ -366,6 +366,7 @@ public final class SmallCubes {
                     if (sea) sea(made, volume);
                     if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
+                    if (ground) wonders(made, volume);
                     if (flora) flora(made, volume);
                     // Where sky light stops in every column: a great many blocks to look through, so done here.
                     for (int z = 0; z < volume.n; z++) for (int x = 0; x < volume.n; x++) volume.top(x, z);
@@ -464,6 +465,30 @@ public final class SmallCubes {
             if (!volume.get(x, y, z).blocksMotion()) volume.set(x, y, z, entry.getValue());
         }
         volume.grown = true;
+    }
+
+    /**
+     * Puts in what stands on a block's top besides its ground: a ruin, a village, a tower. Where the ground was cleared
+     * for it, trees and all, the cubes are cleared; a block of a coarse cube is built if any of it is. Off the client thread.
+     */
+    private static void wonders(MicroTerrain made, Volume volume) {
+        io.github.pirut.microcosm.gen.Wonders.Built built = io.github.pirut.microcosm.gen.Wonders.of(made, volume.bx, volume.by, volume.bz);
+        if (built == null) return;
+        int step = volume.step, n = volume.n;
+        byte[] clear = built.clear;
+        if (clear != null) for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {
+            int from = clear[x * step | z * step << 7] & 255;
+            if (from == 0) continue;
+            for (int y = (from - 1 + step - 1) / step; y < n; y++) if (!volume.get(x, y, z).isAir()) volume.set(x, y, z, AIR);
+        }
+        for (var entry : built.soft.int2ObjectEntrySet()) {
+            int at = entry.getIntKey(), x = (at & 127) / step, z = (at >> 7 & 127) / step, y = (at >> 14 & 127) / step;
+            if (volume.get(x, y, z).isAir()) volume.set(x, y, z, entry.getValue());
+        }
+        for (var entry : built.hard.int2ObjectEntrySet()) {
+            int at = entry.getIntKey();
+            volume.set((at & 127) / step, (at >> 14 & 127) / step, (at >> 7 & 127) / step, entry.getValue());
+        }
     }
 
     /**
