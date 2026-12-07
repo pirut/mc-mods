@@ -12,6 +12,12 @@
   seconds, and ships resting on the ground stay where they are through the move. Ships far apart in one world share
   the middle between them. Collision sounds and particles where a ship hits the ground now play at the ship, not
   thousands of blocks away. `-Dchunks3.sable.followShips=false` turns the following off.
+- **Chests and signs no longer cost a walk through every loaded cube each frame.** To draw block entities the
+  renderer went through all loaded cubes every frame, about 6,400 at the default distance, to find the few holding
+  a chest or a sign; on a fast machine that walk was up to a third of the render thread's time. The world now keeps a
+  list of the cubes that hold a block entity and the renderer reads that.
+- Four tuning flags for testing how the pipeline scales on a machine: `chunks3.cubes.threads`,
+  `chunks3.cubes.meshThreads`, `chunks3.far.meshThreads` and `chunks3.far.sendPerTick`. Defaults are unchanged.
 
 ## 0.1.0-beta.9
 
