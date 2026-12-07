@@ -303,6 +303,7 @@ public final class Smoke implements ClientModInitializer {
         step("cliff", this::cliff);
         step("sea", this::sea);
         step("giant", this::giant);
+        step("flora", this::flora);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -378,6 +379,75 @@ public final class Smoke implements ClientModInitializer {
      * under its water line, the water is small blocks of water over a bed, the same on client and server, and a small
      * player in it is in water.
      */
+    /** Plants of the normal world beside a small player are grown of small blocks, the same on both sides, and the flat giants hidden. */
+    private void flora() throws Exception {
+        var server = mc().getSingleplayerServer();
+        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
+        int bx = at[0], by = at[1], bz = at[2];
+        java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> before = new java.util.LinkedHashMap<>();
+        server.submit(() -> {
+            var level = server.overworld();
+            var blocks = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
+            for (int dx = 1; dx <= 2; dx++) for (int dz = -1; dz <= 1; dz++) {
+                blocks.put(new net.minecraft.core.BlockPos(bx + dx, by - 1, bz + dz), net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
+                blocks.put(new net.minecraft.core.BlockPos(bx + dx, by, bz + dz), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+                blocks.put(new net.minecraft.core.BlockPos(bx + dx, by + 1, bz + dz), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
+            }
+            blocks.put(new net.minecraft.core.BlockPos(bx + 1, by, bz), net.minecraft.world.level.block.Blocks.POPPY.defaultBlockState());
+            blocks.put(new net.minecraft.core.BlockPos(bx + 1, by, bz + 1), net.minecraft.world.level.block.Blocks.SHORT_GRASS.defaultBlockState());
+            blocks.put(new net.minecraft.core.BlockPos(bx + 1, by, bz - 1), net.minecraft.world.level.block.Blocks.RED_MUSHROOM.defaultBlockState());
+            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by, bz + 1), net.minecraft.world.level.block.Blocks.OXEYE_DAISY.defaultBlockState());
+            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by, bz - 1), net.minecraft.world.level.block.Blocks.FERN.defaultBlockState());
+            var sunflower = net.minecraft.world.level.block.Blocks.SUNFLOWER.defaultBlockState();
+            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by, bz), sunflower);
+            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by + 1, bz),
+                    sunflower.setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+            blocks.forEach((pos, state) -> {
+                before.put(pos, level.getBlockState(pos));
+                level.setBlock(pos, state, 2 | 16);
+            });
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().mayfly = true;
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            p.teleportTo(level, bx + 0.25, by + 70.0 / 128, bz + 0.5, -90, 2);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(12_000);
+        int[] probe = call(() -> {
+            var grown = io.github.pirut.microcosm.gen.Flora.of(io.github.pirut.microcosm.InPlace.terrain(mc().level), bx + 1, by, bz);
+            if (grown == null || grown.blocks.isEmpty()) return new int[] {0, 0};
+            int high = 0;
+            for (int key : grown.blocks.keySet()) if (key >> 14 > high >> 14) high = key;
+            return new int[] {grown.blocks.size(), high};
+        });
+        if (probe[0] == 0) throw new IllegalStateException("no poppy grew of small blocks");
+        int px = (bx + 1) * 128 + (probe[1] & 127), py = by * 128 + (probe[1] >> 14), pz = bz * 128 + (probe[1] >> 7 & 127);
+        var head = clientBlock(px, py, pz);
+        var stalk = clientBlock((bx + 1) * 128 + 64, by * 128 + 40, bz * 128 + 64);
+        if (head == null || head != serverBlock(px, py, pz)) throw new IllegalStateException("the poppy's head differs: client " + name(head) + " server " + name(serverBlock(px, py, pz)));
+        waitFor("the game's flat plants hidden", 30_000, () -> io.github.pirut.microcosm.client.SmallCubes.hidden() >= 5);
+        Thread.sleep(3000);
+        LOG.info("[smoke] flora: poppy of {} small blocks, head {} at row {}, block mid stalk {}, flat plants hidden {} {}", probe[0], name(head), probe[1] >> 14, name(stalk),
+                call(() -> io.github.pirut.microcosm.client.SmallCubes.hidden()), where());
+        shot("fabric-066-flora");
+        // In among them, looking up.
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.teleportTo(server.overworld(), bx + 1 + 30.0 / 128, by + 34.0 / 128, bz + 0.5 + 40.0 / 128, -140, -35);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(4000);
+        shot("fabric-067-under-the-flowers");
+        server.submit(() -> {
+            var level = server.overworld();
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, bx + 0.5, by + 30.0 / 128, bz + 0.5, -90, 30);
+            before.forEach((pos, state) -> level.setBlock(pos, state, 2 | 16));
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(3000);
+    }
+
     /** A cow walks past a small player: each of its steps is felt. */
     private void giant() throws Exception {
         var server = mc().getSingleplayerServer();

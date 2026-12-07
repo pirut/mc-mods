@@ -93,6 +93,8 @@ public final class SmallCubes {
         boolean closed;
         /** How the light of the normal world where this space is colours it: a cave's small world is as dark as the cave. */
         float red = 1, green = 1, blue = 1;
+        /** Whether a plant of the normal world is grown here in small blocks: the game's own flat one is then not drawn. */
+        volatile boolean grown;
 
         @SuppressWarnings("unchecked")
         Volume(long space, int stamp, int step) {
@@ -222,12 +224,14 @@ public final class SmallCubes {
         active = wanted && mc.player.getScale() <= InPlace.SMALL * 1.01;
         if (!wanted) {
             if (!SHOWN.isEmpty() || !COMING.isEmpty()) clear();
+            if (!HIDDEN.isEmpty()) hide();
             return;
         }
         try {
             takeSampled();
             if (mc.player.tickCount % 5 == 0) plan(mc.player.blockPosition());
             if (mc.player.tickCount % 5 == 2) light(level);
+            if (mc.player.tickCount % 5 == 3) hide();
             mesh();
         } catch (RuntimeException failure) {
             broken = true;
@@ -237,6 +241,28 @@ public final class SmallCubes {
             Microcosm.LOGGER.warn("The small world cannot be drawn as cubes here; drawing it the plain way", failure);
         }
     }
+
+    private static final it.unimi.dsi.fastutil.longs.LongOpenHashSet HIDDEN = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+    private static boolean hiding = true;
+
+    /**
+     * The plants of the normal world that are shown here grown of small blocks are not drawn as the game draws them,
+     * flat and 128 times the size, through the middle of what grew.
+     */
+    private static void hide() {
+        if (!hiding) return;
+        HIDDEN.clear();
+        if (active) for (Volume volume : SHOWN.values()) if (volume.grown) HIDDEN.add(volume.space);
+        try {
+            CubeMeshes.hide(HIDDEN);
+        } catch (RuntimeException | LinkageError failure) {
+            hiding = false;
+            Microcosm.LOGGER.warn("The game's own plants cannot be hidden here; they are drawn through the small ones", failure);
+        }
+    }
+
+    /** How many plants of the normal world are hidden for small ones grown in their place: for tests. */
+    public static int hidden() { return HIDDEN.size(); }
 
     /**
      * The cubes are lit as if under the open sky. The light the normal world has where a space is does the rest: its
@@ -302,7 +328,8 @@ public final class SmallCubes {
                 for (int up = -4; up <= 4; up++) if (up != 0 && up != -1) made.cells().changed(bx, by + up, bz);
             }
             boolean ground = !sea && ground(made, bx, by, bz), cliffs = !sea && InPlace.cliffs(made, bx, by, bz);
-            if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !sea && !ground && !cliffs && !TinyBuilds.any(space)) {
+            boolean flora = made.cells().at(bx, by, bz).kind() == Cells.Kind.PLANT;
+            if (!InPlace.open(made, bx * scale, by * scale, bz * scale) || !sea && !ground && !cliffs && !flora && !TinyBuilds.any(space)) {
                 // Nothing small is here any more.
                 Volume gone = SHOWN.remove(space);
                 if (gone != null) gone.close();
@@ -325,6 +352,7 @@ public final class SmallCubes {
                     if (sea) sea(made, volume);
                     if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
+                    if (flora) flora(made, volume);
                     // Where sky light stops in every column: a great many blocks to look through, so done here.
                     for (int z = 0; z < volume.n; z++) for (int x = 0; x < volume.n; x++) volume.top(x, z);
                 } catch (Throwable failure) {
@@ -407,6 +435,21 @@ public final class SmallCubes {
                 if (rock != null) volume.set(x, y, z, rock);
             }
         }
+    }
+
+    /**
+     * Puts in what a plant of the normal world is here: its blades, stalk and head of small blocks, wherever the ground
+     * has left room. A block of a coarse cube is plant if any of it is. Off the client thread.
+     */
+    private static void flora(MicroTerrain made, Volume volume) {
+        io.github.pirut.microcosm.gen.Flora.Grown grown = io.github.pirut.microcosm.gen.Flora.of(made, volume.bx, volume.by, volume.bz);
+        if (grown == null) return;
+        int step = volume.step;
+        for (var entry : grown.blocks.int2ObjectEntrySet()) {
+            int at = entry.getIntKey(), x = (at & 127) / step, z = (at >> 7 & 127) / step, y = (at >> 14 & 127) / step;
+            if (!volume.get(x, y, z).blocksMotion()) volume.set(x, y, z, entry.getValue());
+        }
+        volume.grown = true;
     }
 
     /**

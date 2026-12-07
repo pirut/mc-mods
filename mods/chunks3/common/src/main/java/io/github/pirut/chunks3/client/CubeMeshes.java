@@ -24,6 +24,25 @@ import net.minecraft.world.level.chunk.PalettedContainerRO;
 public final class CubeMeshes {
     private CubeMeshes() {}
 
+    /**
+     * Leaves blocks of the world out of its meshes: they stay in the world, solid and lit as ever, and are simply not
+     * drawn, for a mod that draws something of its own in their place. The set given takes the place of the last one
+     * (an empty one shows everything again), and the cubes of whatever blocks came or went are meshed again. Client
+     * thread. Only a Cubic world's own cubes are affected, not the cubes a mod meshes with {@link #build}.
+     *
+     * @param blocks packed block positions ({@link net.minecraft.core.BlockPos#asLong})
+     */
+    public static void hide(it.unimi.dsi.fastutil.longs.LongSet blocks) {
+        it.unimi.dsi.fastutil.longs.LongSet before = CubeMesher.hidden;
+        it.unimi.dsi.fastutil.longs.LongSet now = blocks.isEmpty() ? it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET : new it.unimi.dsi.fastutil.longs.LongOpenHashSet(blocks);
+        if (before.equals(now)) return;
+        CubeMesher.hidden = now;
+        ClientCubeWorld world = ClientCubeWorld.current();
+        if (world == null) return;
+        for (long at : now) if (!before.contains(at)) world.renderer().remeshBlock(at);
+        for (long at : before) if (!now.contains(at)) world.renderer().remeshBlock(at);
+    }
+
     /** The layers a cube's meshes come in, in the order they are drawn: vanilla's chunk layers. */
     public static List<RenderType> layers() { return CubeMesher.LAYERS; }
 

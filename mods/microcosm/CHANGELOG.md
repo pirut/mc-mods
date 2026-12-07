@@ -17,6 +17,11 @@
   seagrass and kelp. Where land meets it the ground runs down to a sand beach that goes on under the water line and
   falls away to the deep, so you walk down the shore and wade in. Lava has shores of basalt and blackstone. Dig the
   bed and the water fills the hole; build in it as anywhere.
+- The plants of the normal world are part of the small one. A tuft of grass is a stand of blades as tall as towers, a
+  poppy is a stalk as thick as a tree with a red head the size of a house, a mushroom is a roof to shelter under, a
+  sunflower is two blocks of trunk with a wheel of petals facing east, sugar cane is a grove of canes, a lily pad a
+  raft. They are grown of small blocks where the plant stands, so you climb them, dig them and build on them, and
+  the game's own flat picture of the plant, 128 times the size, is no longer drawn through them.
 - The small world is lived in: shoals of cod, salmon and tropical fish swim in the small seas and scatter when you swim
   at them, and bees drift over the small meadows by day. They are scenery, made by each player's own game.
 - Giants are felt. Every step a full-size mob or player takes near a small player lands as a thud in the ground that

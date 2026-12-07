@@ -120,10 +120,23 @@ public final class InPlace {
      * and the small plants on the ground, which are blocks like any other (looked at, broken, and gone with their floor).
      */
     public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
-        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
-        if (terrain.cells().at(bx, by, bz).kind() == Cells.Kind.FLUID) return sea(terrain, ix, iy, iz);
+        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
+        Cells.Kind kind = terrain.cells().at(bx, by, bz).kind();
+        if (kind == Cells.Kind.FLUID) return sea(terrain, ix, iy, iz);
         BlockState rock = cliff(terrain, ix, iy, iz);
         if (rock != null) return rock;
+        BlockState ground = ground(terrain, ix, iy, iz);
+        if (kind == Cells.Kind.PLANT && !ground.blocksMotion()) {
+            // A plant of the normal world stands here, grown of small blocks: over the small grass, not under the ground.
+            BlockState grown = io.github.pirut.microcosm.gen.Flora.at(terrain, ix, iy, iz);
+            if (grown != null) return grown;
+        }
+        return ground;
+    }
+
+    /** The small ground, trees and small plants at a place in the open. */
+    private static BlockState ground(MicroTerrain terrain, int ix, int iy, int iz) {
+        int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
         if (ly < RELIEF) {
             // The ground of the block underneath, standing up from its top.
             Cells.Cell below = terrain.cells().at(bx, by - 1, bz);

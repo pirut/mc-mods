@@ -10,6 +10,9 @@
   itself, exactly as the world's own cubes are lit and meshed, and hands back the meshes measured from the cube's
   corner, to be drawn wherever and at whatever size the mod likes. Microcosm draws the small world near a small
   player with it: real cubes of real blocks, 128 times smaller.
+- **Blocks left undrawn, for mods.** `client.CubeMeshes.hide` leaves a set of the world's blocks out of its meshes
+  (they stay in the world, only unseen) for a mod that draws something of its own in their place. Microcosm hides
+  the flat giant grass and flowers beside a small player, where it grows towering ones of small blocks instead.
 - **Terrain that follows what it is made from, for mods.** A generator can give each cube a `revision`. A cube saved
   untouched under one revision is generated again when it is next loaded under another, and
   `ServerCubeWorld.remakeStale` remakes loaded ones in place. Cubes players changed are never remade. Microcosm uses
