@@ -341,16 +341,24 @@ public final class Smoke implements ClientModInitializer {
         var touching = clientBlock(face, y, z0);
         LOG.info("[smoke] cliff: client {} server {} at the face {}", name(touching), name(serverBlock(face, y, z0)), where());
         LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
-        java.util.Set<Integer> depths = new java.util.TreeSet<>();
-        for (int z = z0; z < z0 + 48; z++) for (int y = at[3] + 6; y < at[3] + 30; y += 3) {
-            int out = 0;
-            while (out < 12) {
-                var state = clientBlock(face - out, y, z);
-                if (state == null || state.isAir()) break;
-                out++;
+        // Depths over a patch of the face, worked out on the client in one go (one block a frame would take minutes).
+        java.util.Set<Integer> depths = call(() -> {
+            var level = mc().level;
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            java.util.Set<Integer> found = new java.util.TreeSet<>();
+            for (int z = z0; z < z0 + 48; z++) for (int h = at[3] + 6; h < at[3] + 30; h += 3) {
+                int out = 0;
+                while (out < 12) {
+                    var state = io.github.pirut.microcosm.InPlace.block(level, terrain, face - out, h, z);
+                    if (state == null || state.isAir()) break;
+                    out++;
+                }
+                found.add(out);
             }
-            depths.add(out);
-            if (clientBlock(face - out, y, z) != serverBlock(face - out, y, z)) throw new IllegalStateException("client and server cliffs differ at " + z);
+            return found;
+        });
+        for (int z = z0; z < z0 + 48; z += 6) for (int out = 0; out < 10; out++) {
+            if (clientBlock(face - out, y, z) != serverBlock(face - out, y, z)) throw new IllegalStateException("client and server cliffs differ at " + z + " " + out);
         }
         LOG.info("[smoke] cliff depths along the face: {}", depths);
         shot("fabric-060-cliff");
