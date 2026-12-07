@@ -182,6 +182,13 @@ public final class TinyReach {
         wait = 4;
         BlockState state = item.getBlock().defaultBlockState();
         if (state.getRenderShape() != RenderShape.MODEL) return true;
+        // Not into the player's own body, as the game refuses at full size (and the server refuses here): pillaring
+        // places the block once the feet have jumped clear of it.
+        double size = 1.0 / MicroSpace.SCALE;
+        if (state.blocksMotion() && mc.player.getBoundingBox().intersects(px * size, py * size, pz * size, (px + 1) * size, (py + 1) * size, (pz + 1) * size)) {
+            wait = 0;
+            return false;
+        }
         TinyBuilds.predict(mc.level, space(px, py, pz), local(px, py, pz), state);
         sender.accept(new TinyEditPayload(px, py, pz, true));
         sound(state.getSoundType().getPlaceSound(), state.getSoundType(), px, py, pz);
@@ -204,7 +211,7 @@ public final class TinyReach {
     /** Outlines the small block looked at. Says whether anything was drawn. */
     static boolean render(PoseStack pose, Vec3 eye, MultiBufferSource buffers) {
         if (!has) return false;
-        double size = 1.0 / MicroSpace.SCALE, grow = size * 0.01;
+        double size = 1.0 / MicroSpace.SCALE;
         BlockState cracked = breaking;
         if (progress > 0 && cracked != null && tx == mx && ty == my && tz == mz) {
             // The game's own cracks, on the small block.
@@ -220,8 +227,26 @@ public final class TinyReach {
             cracks.endBatch();
             pose.popPose();
         }
-        LevelRenderer.renderLineBox(pose, buffers.getBuffer(RenderType.lines()), tx * size - grow - eye.x, ty * size - grow - eye.y, tz * size - grow - eye.z,
-                (tx + 1) * size + grow - eye.x, (ty + 1) * size + grow - eye.y, (tz + 1) * size + grow - eye.z, 0.0F, 0.0F, 0.0F, 0.4F);
+        // The block's own outline, as the game draws it round a block looked at: a bush or flower gets its own small box.
+        BlockState aimed = Minecraft.getInstance().level == null ? null : InPlace.block(Minecraft.getInstance().level, InPlace.terrain(Minecraft.getInstance().level), tx, ty, tz);
+        net.minecraft.world.phys.shapes.VoxelShape shape = aimed == null ? net.minecraft.world.phys.shapes.Shapes.block()
+                : aimed.getShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        if (shape.isEmpty()) shape = net.minecraft.world.phys.shapes.Shapes.block();
+        VertexConsumer lines = buffers.getBuffer(RenderType.lines());
+        pose.pushPose();
+        pose.translate(tx * size - eye.x, ty * size - eye.y, tz * size - eye.z);
+        pose.scale((float) size, (float) size, (float) size);
+        PoseStack.Pose at = pose.last();
+        shape.forAllEdges((x0, y0, z0, x1, y1, z1) -> {
+            float nx = (float) (x1 - x0), ny = (float) (y1 - y0), nz = (float) (z1 - z0);
+            float length = net.minecraft.util.Mth.sqrt(nx * nx + ny * ny + nz * nz);
+            nx /= length;
+            ny /= length;
+            nz /= length;
+            lines.addVertex(at, (float) x0, (float) y0, (float) z0).setColor(0, 0, 0, 0.4F).setNormal(at, nx, ny, nz);
+            lines.addVertex(at, (float) x1, (float) y1, (float) z1).setColor(0, 0, 0, 0.4F).setNormal(at, nx, ny, nz);
+        });
+        pose.popPose();
         return true;
     }
 
