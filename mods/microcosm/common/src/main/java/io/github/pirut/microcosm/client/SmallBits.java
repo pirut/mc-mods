@@ -31,9 +31,19 @@ public final class SmallBits {
             this.zd *= SIZE;
             this.gravity *= (float) SIZE;
             this.hasPhysics = false;
-            // The bounds stay full size (no collisions here, they only decide what is seen): the view's bounds are
-            // worked out with the usual near distance, nearer than which lies all a small player looks at close up.
             this.scale((float) (2 * SIZE));
+        }
+
+        /**
+         * Scaling a particle shrinks its bounds with it; these are put back to a size that reaches past the near
+         * distance the view is culled with (the usual one), nearer than which lies all a small player looks at close
+         * up, or the bits are culled as out of sight. Nothing collides here: the bounds only decide what is seen.
+         */
+        @Override
+        public net.minecraft.client.particle.Particle scale(float factor) {
+            super.scale(factor);
+            this.setSize(0.4F, 0.4F);
+            return this;
         }
 
         @Override
