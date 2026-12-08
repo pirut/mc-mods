@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-beta.10
+## 0.1.0-beta.11
 
 - **Cubic worlds make their ground and far trees faster.** Reading how high the ground stands went through
   vanilla's terrain from the top of the world down, working out its costly 3D noise in every cell of air on the way.
@@ -15,6 +15,44 @@
   further 30% faster. `-Dchunks3.cubic.sharedGround=false` gives the separate reads back. With both, making the
   whole far view of a new place takes about a third less work than before.
 
+## 0.1.0-beta.10
+
+- **Far terrain loads outward from you.** Every detail level used to fill its own ring at the same time, so the
+  middle distance often stood finished while the ground in front of you was still a flat coarse slab. Real far
+  terrain is now asked for, made and meshed by how many blocks away it is, nearest first, with what you are looking
+  at ahead of what is behind you. On a 14-core M4 Pro the ground under the player turned real about 5 seconds
+  after arriving in both test runs, where the old order took 3 seconds in one run and 10 in the other. The quick stand-ins
+  still draw the horizon first. `-Dchunks3.far.ringOrder=false` gives the old order.
+- **Coarse slabs near you give way sooner.** A coarse far column is only replaced once every finer column under it
+  is in, including the ones behind you. Those used to be asked for and meshed last, and the coarsest stand-in could
+  stand over ground that was all there for another seven seconds. A coarse column's pieces now come together, just
+  before the finer ones that replace them, and are meshed in the order they were asked for.
+- **Coarse far terrain sharpens in one step.** When a coarse far column gave way, each level under it first faded
+  in and only then gave way to the next, one level every half second, even with every level long since loaded:
+  about three seconds from the coarsest stand-in letting go to the ground at its finest. It now fades straight to
+  the finest terrain loaded under it. `-Dchunks3.far.fadeThrough=false` gives the old steps.
+- **No fade while a far view is still loading.** After a travel or on joining, far terrain now appears the moment
+  it is ready instead of fading in over 0.6 seconds. Once three quarters of the view is loaded, levels fade into
+  each other as before, so flying on does not pop. `-Dchunks3.far.instantLoad=false` fades always.
+- **What you are looking at loads first.** About a third of the far terrain is in view, and it used to share
+  the server with the rest almost evenly. Far terrain behind you now counts as sixteen times as far (it was four),
+  except within 512 blocks, where the ground fills in all round. `-Dchunks3.far.behind=4` gives the old weight.
+- **No more strips of missing ground on open hillsides.** Cave culling leaves out the near cubes the camera cannot
+  see into. Past 60 blocks it also asked that the line from a cube's middle back to the camera run through cubes
+  it had reached, and on a slope that middle is often under the ground: whole strips of hillside in plain sight
+  were left undrawn, with far terrain already cut away under them, so a trench showed with the far terrain's side
+  across it. The line is now also tried from each corner of the cube.
+- For mods that move players far (as Earth Platform's travel does): `FarServer.warmGround` makes the first real
+  far columns round a landing during the wait for it, and `sendWarmed` sends them and the backdrop with the
+  landing instead of waiting for the client to ask (`far.warmGround`, `far.pushBackdrop`).
+- The share of far terrain "settled" in F3 and the performance log counts real terrain only. Stand-ins counted
+  too, so it could read 100% over a view still drawn in stand-ins.
+- **Far terrain loads about twice as fast on machines with many cores.** The client kept at most 192 far columns
+  asked for at a time and the server sent at most 64 a tick, which left a fast machine's far workers idle between
+  ticks. The client now keeps about a second of the server's own pace asked for (up to 4,096) and the server sends
+  up to 1,024 a tick. On a 14-core M4 Pro the whole far view was loaded about 20 seconds after arriving, against 37.
+- Sorting the list of missing far columns no longer looks two ranks up in a map at every comparison (about a seventh
+  of the render thread while a far view filled).
 - **`/cubes enter` and Nether portals into a cubic world no longer stall the server.** `/cubes enter`, which any
   player may run, searched for a landing and made the cubes there on the server thread; in a new place, with a
   generator that fetches its data, that could hold the server for many seconds. The search now runs aside and the
