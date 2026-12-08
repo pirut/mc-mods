@@ -28,10 +28,12 @@ import java.util.OptionalDouble;
  * @param anchor      another point's id: this one is built at that point's base (plus {@code anchorOffset}) once
  *                    that point is built, instead of at its own latitude and longitude
  * @param code        a fixed code for this point, used when no code key is loaded (see {@link Codes}), or null
+ * @param conditions  when it shows itself and when it can be logged (see {@link Conditions})
  */
 public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
                           List<String> text, @Nullable ResourceLocation structure, List<Site.Step> steps, int findRadius,
-                          @Nullable String code, @Nullable String anchor, BlockPos anchorOffset, BlockPos findOffset) {
+                          @Nullable String code, @Nullable String anchor, BlockPos anchorOffset, BlockPos findOffset,
+                          Conditions conditions) {
 
     public enum Kind {
         SIGN, STRUCTURE, SITE;
@@ -100,8 +102,9 @@ public record Discrepancy(String id, int season, double latitude, double longitu
         int radius = o.has("find_radius") ? o.get("find_radius").getAsInt() : DEFAULT_FIND_RADIUS;
         if (radius < 1 || radius > 64) throw new IllegalArgumentException("find_radius must be 1 to 64");
         String code = o.has("code") ? string(o, "code") : null;
-        if (o.has("conditions")) Survey.LOG.warn("Discrepancy {}: conditions are not supported yet and are ignored", id);
-        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset, findOffset);
+        Conditions conditions = o.has("conditions") ? Conditions.parse(o.getAsJsonObject("conditions")) : Conditions.NONE;
+        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset, findOffset,
+                conditions);
     }
 
     private static String string(JsonObject o, String key) {

@@ -84,11 +84,13 @@ public final class Placer {
         SurveyData data = SurveyData.of(server);
         if (!WORK.isEmpty()) runJobs(server, data);
         if (clock % EVERY_TICKS != 0) return;
+        java.time.Instant now = java.time.Instant.now();
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.isSpectator()) continue;
             ServerLevel level = player.serverLevel();
             String dim = level.dimension().location().toString();
             for (Discrepancy d : Discrepancies.all()) {
+                if (!d.conditions().released(now)) continue;
                 SurveyData.Placed at = data.placed(d.id());
                 if (d.kind() == Discrepancy.Kind.SITE && (at == null || data.building(d.id()) != null)) {
                     startSite(level, dim, player, d, data);
@@ -97,7 +99,8 @@ public final class Placer {
                     // still being built
                 } else if (at == null) {
                     tryPlace(level, dim, player, d, data);
-                } else if (at.dimension().equals(dim) && near(player, at.pos().offset(d.findOffset()), d.findRadius())) {
+                } else if (at.dimension().equals(dim) && near(player, at.pos().offset(d.findOffset()), d.findRadius())
+                        && d.conditions().findable(level)) {
                     found(player, d, data);
                 }
             }
