@@ -555,6 +555,39 @@ public final class Smoke implements ClientModInitializer {
             LOG.info("[smoke] wonders: villagers in the village: {} {}", folk, where());
             shot("fabric-077-villagers");
             if (folk.startsWith("0")) throw new IllegalStateException("no small villagers came to the village");
+            // Trading with one of them: stand in front of it and ask.
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                var box = new net.minecraft.world.phys.AABB(spot[0], spot[1], spot[2], spot[0] + 1, spot[1] + 1, spot[2] + 1);
+                var one = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, box).get(0);
+                p.teleportTo(server.overworld(), one.getX() - 1.6 / 128, one.getY() + 0.3 / 128, one.getZ(), -90, 0);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(1500);
+            boolean asked = call(() -> {
+                net.minecraft.world.entity.npc.Villager nearest = null;
+                for (var entity : mc().level.entitiesForRendering()) {
+                    if (entity instanceof net.minecraft.world.entity.npc.Villager villager && (nearest == null || villager.distanceToSqr(mc().player) < nearest.distanceToSqr(mc().player))) nearest = villager;
+                }
+                if (nearest == null) return false;
+                mc().gameMode.interact(mc().player, nearest, InteractionHand.MAIN_HAND);
+                return true;
+            });
+            boolean[] trading = new boolean[1];
+            try {
+                waitFor("the villager's trades", 15_000, () -> mc().screen instanceof net.minecraft.client.gui.screens.inventory.MerchantScreen);
+                trading[0] = true;
+            } catch (IllegalStateException none) {
+                // Said below.
+            }
+            int offers = trading[0] ? call(() -> ((net.minecraft.client.gui.screens.inventory.MerchantScreen) mc().screen).getMenu().getOffers().size()) : 0;
+            LOG.info("[smoke] wonders: asked a small villager to trade {}, trading {}, offers {} {}", asked, trading[0], offers, where());
+            Thread.sleep(1000);
+            shot("fabric-078-trading");
+            run(() -> {
+                if (mc().player != null) mc().player.closeContainer();
+            });
+            Thread.sleep(1000);
+            if (!trading[0] || offers == 0) throw new IllegalStateException("a small villager would not trade");
         }
         server.submit(() -> {
             var p = server.getPlayerList().getPlayers().get(0);
