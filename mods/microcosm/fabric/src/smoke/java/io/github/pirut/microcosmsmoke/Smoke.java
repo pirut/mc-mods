@@ -587,6 +587,19 @@ public final class Smoke implements ClientModInitializer {
                 if (mc().player != null) mc().player.closeContainer();
             });
             Thread.sleep(1000);
+            // The village by night, from over its edge: lit by its lamps in the dark.
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                server.overworld().setDayTime(18000);
+                p.getAbilities().mayfly = true;
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                p.teleportTo(server.overworld(), spot[0] + 18 / 128.0, spot[1] + (spot[3] + 26) / 128.0, spot[2] + 18 / 128.0, -45, 22);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(9000);
+            shot("fabric-079-village-by-night");
+            server.submit(() -> server.overworld().setDayTime(6000)).get(60, TimeUnit.SECONDS);
+            Thread.sleep(3000);
             if (!trading[0] || offers == 0) throw new IllegalStateException("a small villager would not trade");
         }
         server.submit(() -> {
