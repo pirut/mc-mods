@@ -41,7 +41,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.appleArenaKb` | 512 | Size of a new Apple GL face-buffer page. A single larger mesh reserves a page of its own up to the texture-buffer limit. | `FarGpu` |
 | `chunks3.far.uploadSliceKb` | 16 | Maximum KiB per far face or water transfer before checking the frame deadline. | `UploadSlice` |
 | `chunks3.far.uploadKb` | 2048 | KiB of staged mesh data admitted per frame at 60 FPS, scaled with frame time. Transfers check the 3 ms deadline between slices. The first transfer makes progress even when stale results used the budget. | `FarRenderer` |
-| `chunks3.far.decodeAhead` | 32 | Maximum number of queued or running decode jobs in each of the real and preview lanes. | `FarRenderer` |
+| `chunks3.far.decodeAhead` | 512 | Maximum number of queued or running decode jobs in each of the real and preview lanes, which is also the most far columns read per tick (it was 32, which held far loading to 640 columns a second). | `FarRenderer` |
 | `chunks3.zoom.backgroundColumns` | 4 | Outstanding far columns per real or preview request lane, decode lookahead and far mesh admission while the real zoom patch fills. Existing work finishes and each lane can still progress. | `FarRenderer` |
 | `chunks3.far.decodeMs` | 4 | Client time budget per rendered frame to install completed worker decodes. Each lane preserves arrival order. Previews get a reserved share of the deadline. | `FarRenderer` |
 | `chunks3.far.zoomPlanTicks` | 4 | While a zoomed view turns or moves, ticks between its plans (1 to 10); zooming in still plans at the next tick | `FarRenderer` |

@@ -875,7 +875,11 @@ public final class FarRenderer {
     }
 
     // Separate lanes keep a burst of stand-ins from occupying the real-column decoder.
-    private static final int DECODE_AHEAD = Math.clamp(Integer.getInteger("chunks3.far.decodeAhead", 32), 1, 256);
+    // What is started in one tick is installed in the next, so this is also the most columns read per tick. It was 32:
+    // 640 columns a second however fast the server and the decoder were (a decode is about 0.025 ms). On a 14-core Mac
+    // thousands of columns then waited to be read while still counting as asked for, the request window stayed full,
+    // the far workers sat idle every other few seconds, and a Cubic world's far view took 78 s to fill instead of 28.
+    private static final int DECODE_AHEAD = Math.clamp(Integer.getInteger("chunks3.far.decodeAhead", 512), 1, 4096);
     private static final DecodeLane REAL_DECODER = new DecodeLane("Far column decoder");
     private static final DecodeLane PREVIEW_DECODER = new DecodeLane("Far preview decoder");
 
