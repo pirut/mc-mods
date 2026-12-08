@@ -1,0 +1,122 @@
+name: Microcosm two players
+
+# Two real NeoForge clients (the microcosmshots driver, MICROCOSM_DUO=big|small) join one real dedicated server with
+# the release jars: one player shrinks and digs while the other watches from full size, then both are small together.
+# Screenshots and a log of what each sees. Runs on pull requests with the duo:microcosm label, or by hand.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  duo:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (contains(github.event.pull_request.labels.*.name, 'duo:microcosm') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'duo:microcosm'))
+    concurrency:
+      group: microcosm-duo-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Build
+        run: ./gradlew --console=plain :chunks3:neoforge:jar :microcosm:neoforge:jar :microcosm:neoforge:shotsClasses
+      - name: Install and start the dedicated server
+        run: |
+          server="$RUNNER_TEMP/server"
+          mkdir -p "$server/mods"
+          for mod in chunks3 microcosm; do
+            cp $(ls mods/$mod/neoforge/build/libs/$mod-*.jar | grep -v -- '-sources\|-dev\|-shots' | head -1) "$server/mods/"
+          done
+          neo=$(sed -n 's/^neo_version=//p' gradle.properties)
+          curl -fsSL --retry 3 "https://maven.neoforged.net/releases/net/neoforged/neoforge/$neo/neoforge-$neo-installer.jar" -o "$RUNNER_TEMP/installer.jar"
+          (cd "$server" && java -jar "$RUNNER_TEMP/installer.jar" --install-server . > "$RUNNER_TEMP/install.log")
+          echo 'eula=true' > "$server/eula.txt"
+          printf '%s\n' online-mode=false spawn-protection=0 view-distance=6 simulation-distance=5 level-seed=microcosm \
+            enable-command-block=true > "$server/server.properties"
+          python3 - "$server/ops.json" <<'PY'
+          import hashlib, json, sys, uuid
+          def offline(name):
+              h = bytearray(hashlib.md5(("OfflinePlayer:" + name).encode()).digest())
+              h[6] = h[6] & 0x0f | 0x30; h[8] = h[8] & 0x3f | 0x80
+              return str(uuid.UUID(bytes=bytes(h)))
+          json.dump([{"uuid": offline(n), "name": n, "level": 4, "bypassesPlayerLimit": True} for n in ("Big", "Small")], open(sys.argv[1], "w"))
+          PY
+          cat "$server/ops.json"
+          echo '-Xmx3G' > "$server/user_jvm_args.txt"
+          (cd "$server" && nohup bash run.sh nogui > "$RUNNER_TEMP/server.log" 2>&1 &)
+          for i in $(seq 1 180); do
+            grep -q 'Done (' "$RUNNER_TEMP/server.log" && break
+            sleep 2
+          done
+          tail -n 20 "$RUNNER_TEMP/server.log"
+          grep -q 'Done (' "$RUNNER_TEMP/server.log"
+      - name: Second copy of the checkout for the second client
+        run: |
+          rsync -a --exclude '.gradle' --exclude 'build' --exclude 'run-shots' ./ "$RUNNER_TEMP/second/"
+      - name: Two clients play
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          sync="$RUNNER_TEMP/duo-sync"
+          mkdir -p "$sync"
+          options='renderDistance:6 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false soundCategory_master:0.0 maxFps:30 enableVsync:false guiScale:2'
+          start() {
+            dir=$1; role=$2
+            out="$RUNNER_TEMP/duo-$role"
+            mkdir -p "$out" "$dir/mods/microcosm/neoforge/run-shots"
+            printf '%s\n' $options > "$dir/mods/microcosm/neoforge/run-shots/options.txt"
+            (cd "$dir" && MICROCOSM_DUO=$role MICROCOSM_DUO_SYNC="$sync" MICROCOSM_SHOTS_OUT="$out" \
+              timeout 60m xvfb-run -a -s "-screen 0 960x540x24" ./gradlew --no-daemon --console=plain \
+              :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1) &
+          }
+          start "$GITHUB_WORKSPACE" big
+          start "$RUNNER_TEMP/second" small
+          wait
+          for role in big small; do
+            echo "=== $role"
+            grep '\[shots\]' "$RUNNER_TEMP/duo-$role/client.log" || true
+            grep -i 'exception\|error' "$RUNNER_TEMP/duo-$role/client.log" | grep -v 'Native library' | head -n 40 || true
+            cat "$RUNNER_TEMP/duo-$role/done" || echo "(no done file)"
+          done
+          echo "=== server"
+          grep -v 'Native library' "$RUNNER_TEMP/server.log" | tail -n 120
+          for role in big small; do grep -q '^ok' "$RUNNER_TEMP/duo-$role/done" || exit 1; done
+      - name: Print the screenshots into the log (base64)
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in "$RUNNER_TEMP"/duo-*/screenshots/*.png; do
+            echo "BEGIN-SHOT $(basename "$f")"
+            base64 -w 0 "$f"; echo
+            echo "END-SHOT"
+          done
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: microcosm-duo
+          path: |
+            ${{ runner.temp }}/duo-*/
+            ${{ runner.temp }}/server.log
+          retention-days: 30
+          if-no-files-found: warn

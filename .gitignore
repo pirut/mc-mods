@@ -6,6 +6,7 @@ run-bridge/
 run-floatcheck/
 run-playtest/
 run-shots/
+run-smoke/
 runs/
 out/
 .idea/

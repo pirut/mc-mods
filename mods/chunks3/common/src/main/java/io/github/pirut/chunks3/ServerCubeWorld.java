@@ -191,6 +191,9 @@ public final class ServerCubeWorld extends CubeWorld {
      * blocks a tick) 64 cubes is about 14 ticks of flight: time to read one from the save and send it before it is reached.
      */
     static final int SKY_REACH = 64, SKY_REACH_V = 8;
+    /** Any thread: the generator revision each cube was made under, where it is not 0 (see {@link CubeGenerator#revision}). */
+    private final java.util.concurrent.ConcurrentHashMap<Long, Integer> revisions = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Server thread: saved or built cubes at {@link #SKY_CUBE} or above, from the save at startup and from play since. */
     private final LongOpenHashSet skyBuilds = new LongOpenHashSet();
 
@@ -388,6 +391,7 @@ public final class ServerCubeWorld extends CubeWorld {
         LongOpenHashSet editedSet = liveEditedByColumn.get(col);
         if (editedSet != null) { editedSet.remove(cube.key); if (editedSet.isEmpty()) liveEditedByColumn.remove(col); }
         owedExtras.remove(cube.key);
+        revisions.remove(cube.key);
         light.remove(cube.key);
         lightStamps.remove(cube.key);
     }
@@ -505,6 +509,12 @@ public final class ServerCubeWorld extends CubeWorld {
         try {
             CompoundTag saved = storage.read(key);
             if (saved == null) return null;
+            // Saved untouched from terrain that has changed since: made again from what it is now.
+            int revision = generator.revision(x, y, z);
+            if (saved.getBoolean(CubeCodec.UNTOUCHED)) {
+                if (saved.getInt(CubeCodec.REVISION) != revision) return null;
+                if (revision != 0) revisions.put(key, revision);
+            }
             CubeCodec.Decoded decoded = codec.read(saved);
             generator.loaded(x, y, z);
             CubeExtras owed = savedExtras(saved);
@@ -524,7 +534,10 @@ public final class ServerCubeWorld extends CubeWorld {
         try {
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras extras = new CubeExtras();
+            int revision = generator.revision(x, y, z);
             LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
+            if (revision != 0) revisions.put(key, revision);
+            else revisions.remove(key);
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
@@ -612,6 +625,50 @@ public final class ServerCubeWorld extends CubeWorld {
         } catch (RuntimeException missing) {
             return null;
         }
+    }
+
+    /**
+     * Server thread. Remakes, in place, those of the given cubes that are loaded, untouched by play and made under
+     * another {@linkplain CubeGenerator#revision revision} than the generator gives now: their blocks become what the
+     * generator makes today, their light is worked out again and the players who hold them are sent them again. They
+     * stay untouched. Cubes changed by play, and those with block entities, are left as they are. Waits for the new
+     * cubes as {@link #generateFresh} does, so ask for few at a time. Returns how many cubes changed.
+     */
+    public int remakeStale(long... keys) {
+        it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+        for (long key : keys) {
+            Cube cube = cubes.get(key);
+            if (cube == null || cube.edited || !cube.blockEntities.isEmpty()) continue;
+            int now = generator.revision(cube.x, cube.y, cube.z);
+            if (revisions.getOrDefault(key, 0) != now) stale.put(key, now);
+        }
+        if (stale.isEmpty()) return 0;
+        Map<Long, LevelChunkSection> fresh = generateFresh(stale.keySet().toLongArray());
+        int remade = 0;
+        for (Map.Entry<Long, LevelChunkSection> entry : fresh.entrySet()) {
+            long key = entry.getKey();
+            // Unloaded, or built in, while the new one was made.
+            Cube cube = cubes.get(key);
+            if (cube == null || cube.edited || !cube.blockEntities.isEmpty()) continue;
+            LevelChunkSection made = entry.getValue();
+            boolean changed = false;
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                BlockState state = made.getBlockState(x, y, z);
+                if (cube.get(x, y, z) == state) continue;
+                cube.set(x, y, z, state, true);
+                changed = true;
+            }
+            int revision = stale.get(key);
+            if (revision != 0) revisions.put(key, revision);
+            else revisions.remove(key);
+            if (!changed) continue;
+            cube.markUnsaved();
+            cube.reshaped = true;
+            refreshTops(cube);
+            onRewritten(cube);
+            remade++;
+        }
+        return remade;
     }
 
     /**
@@ -1106,6 +1163,7 @@ public final class ServerCubeWorld extends CubeWorld {
             CubeExtras[] made = new CubeExtras[1];
             int cy = y;
             // Data on its way is waited for here: pregeneration runs off the workers and may block.
+            int revision = generator.revision(cubeX, cy, cubeZ);
             LevelChunkSection section = untilReady(() -> {
                 blockEntities.clear(); entities.clear(); made[0] = new CubeExtras();
                 return generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]);
@@ -1113,6 +1171,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (section == null) throw new PregenerationRejectedException("The cubic world is closing");
             CubeExtras extras = made[0];
             CompoundTag tag = codec.writeGenerated(cubeX, y, cubeZ, section, blockEntities);
+            if (revision != 0) tag.putInt(CubeCodec.REVISION, revision);
             if (y == band[0] + SAVED_BELOW && !generator.handlesInitialPopulation()) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             // Owed to the world until the cube is first loaded, and kept through reloads until then.
             if (!extras.isEmpty()) tag.put(CubeCodec.EXTRAS, extras.save());
@@ -2372,6 +2431,8 @@ public final class ServerCubeWorld extends CubeWorld {
         untouchedStores.supersede(cube.key);
         try {
             CompoundTag tag = codec.write(cube, server.registryAccess());
+            Integer revision = cube.edited ? null : revisions.get(cube.key);
+            if (revision != null) tag.putInt(CubeCodec.REVISION, revision);
             // Owed first animals, starting entities, or structure ticks stay owed to the next visit.
             if (unpopulated.contains(cube.key)) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             List<CompoundTag> owed = unplacedEntities.get(cube.key);
@@ -2428,8 +2489,10 @@ public final class ServerCubeWorld extends CubeWorld {
         boolean owedAnimals = unpopulated.contains(key);
         List<CompoundTag> owed = unplacedEntities.get(key);
         List<CompoundTag> entities = owed == null ? List.of() : List.copyOf(owed);
+        Integer revision = revisions.get(key);
         untouchedStores.enqueue(cube, owedAnimals, entities, () -> {
             CompoundTag tag = codec.writeGenerated(x, y, z, section, blockEntities);
+            if (revision != null) tag.putInt(CubeCodec.REVISION, revision);
             if (owedAnimals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             if (!entities.isEmpty()) {
                 net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();

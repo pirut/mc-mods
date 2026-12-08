@@ -1,0 +1,46 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "io.github.pirut.microcosm.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "ArrowScaleMixin",
+    "BlockItemMixin",
+    "EntityMixin",
+    "EntityScaleMixin",
+    "ExperienceOrbScaleMixin",
+    "ItemEntityScaleMixin",
+    "LivingEntityMixin",
+    "LivingScaleMixin",
+    "MobAccess",
+    "PlayerScaleMixin",
+    "ProjectileScaleMixin",
+    "ProjectileUtilScaleMixin",
+    "RangedAttributeAccess",
+    "ServerPlayerGameModeMixin",
+    "ServerPlayerScaleMixin",
+    "ServerGamePacketListenerMixin",
+    "ServerLevelMixin",
+    "ServerLevelSoundMixin",
+    "ServerPropertiesMixin",
+    "ThrownScaleMixin"
+  ],
+  "client": [
+    "client.AbstractClientPlayerMixin",
+    "client.CameraMixin",
+    "client.CameraScaleMixin",
+    "client.EntityRenderDispatcherScaleMixin",
+    "client.EntityRendererMixin",
+    "client.GameRendererMixin",
+    "client.LevelRendererDepthMixin",
+    "client.LevelRendererMixin",
+    "client.LocalPlayerMixin",
+    "client.LocalPlayerScaleMixin",
+    "client.MinecraftMixin",
+    "client.PickMixin",
+    "client.WorldCreationUiStateMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

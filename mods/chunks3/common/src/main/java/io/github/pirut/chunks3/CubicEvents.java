@@ -666,7 +666,9 @@ public final class CubicEvents {
      */
     public static int[] landing(CubeGenerator generator, int[] centre, int maxRadius, boolean welcoming) {
         // Open ground (a beach, a meadow, a clearing) beats a start inside a forest with no view.
-        SurfaceGenerator unwooded = welcoming && generator instanceof SurfaceGenerator surface ? surface : null;
+        // A zoned world's arrivals are in its main part.
+        CubeGenerator whole = generator instanceof io.github.pirut.chunks3.gen.ZonedGenerator zoned ? zoned.main() : generator;
+        SurfaceGenerator unwooded = welcoming && whole instanceof SurfaceGenerator surface ? surface : null;
         if (nearSea(generator, centre))
             for (SurfaceGenerator open : unwooded != null ? new SurfaceGenerator[]{unwooded, null} : new SurfaceGenerator[]{null})
                 for (int highest : new int[]{BEACH, LOW_GROUND}) {

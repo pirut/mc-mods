@@ -240,6 +240,11 @@ public final class CubeRenderer {
         markDirty(key);
     }
 
+    /** The cube a block is in is meshed again, though no block changed: what is drawn of it did ({@link CubeMeshes#hide}). */
+    void remeshBlock(long block) {
+        markDirty(CubeKey.pack(BlockPos.getX(block) >> 4, BlockPos.getY(block) >> 4, BlockPos.getZ(block) >> 4));
+    }
+
     private void markAround(int cx, int cy, int cz, boolean all) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             if (!all && Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1) continue;
