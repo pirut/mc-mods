@@ -47,7 +47,8 @@ abstract class PlayerScaleMixin {
         float scale = microcosm$size();
         if (item == null || scale == 1.0F) return;
         item.setPos(self.getX(), self.getEyeY() - 0.3 * scale, self.getZ());
-        item.setDeltaMovement(item.getDeltaMovement().scale(Math.max(0.35, scale)));
+        item.setDeltaMovement(item.getDeltaMovement().scale(scale));
+        if (scale <= io.github.pirut.microcosm.InPlace.WALKS) ((io.github.pirut.microcosm.Sized) item).microcosm$size(scale);
     }
 
     /**
