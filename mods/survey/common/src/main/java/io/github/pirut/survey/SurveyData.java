@@ -104,7 +104,7 @@ public final class SurveyData extends SavedData {
         placed.forEach((id, at) -> {
             CompoundTag t = new CompoundTag();
             t.putString("dim", at.dimension());
-            t.putLong("pos", at.pos().asLong());
+            putPos(t, at.pos());
             p.put(id, t);
         });
         tag.put("placed", p);
@@ -119,7 +119,7 @@ public final class SurveyData extends SavedData {
         building.forEach((id, at) -> {
             CompoundTag t = new CompoundTag();
             t.putString("dim", at.dimension());
-            t.putLong("pos", at.base().asLong());
+            putPos(t, at.base());
             t.putInt("done", at.stepsDone());
             ListTag debts = new ListTag();
             at.debts().forEach((cell, steps) -> {
@@ -135,12 +135,27 @@ public final class SurveyData extends SavedData {
         return tag;
     }
 
+    /**
+     * Saves a position as three ints. {@link BlockPos#asLong} keeps only 12 bits of Y (-2048 to 2047), and Earth
+     * worlds go far past that (Everest's ground is near Y 8900), so a packed long came back thousands of blocks off.
+     */
+    static void putPos(CompoundTag t, BlockPos pos) {
+        t.putIntArray("xyz", new int[]{pos.getX(), pos.getY(), pos.getZ()});
+    }
+
+    /** Reads {@link #putPos}; falls back to the packed long older saves wrote. */
+    static BlockPos getPos(CompoundTag t) {
+        int[] xyz = t.getIntArray("xyz");
+        if (xyz.length == 3) return new BlockPos(xyz[0], xyz[1], xyz[2]);
+        return BlockPos.of(t.getLong("pos"));
+    }
+
     private static SurveyData load(CompoundTag tag, HolderLookup.Provider registries) {
         SurveyData d = new SurveyData();
         CompoundTag p = tag.getCompound("placed");
         for (String id : p.getAllKeys()) {
             CompoundTag t = p.getCompound(id);
-            d.placed.put(id, new Placed(t.getString("dim"), BlockPos.of(t.getLong("pos"))));
+            d.placed.put(id, new Placed(t.getString("dim"), getPos(t)));
         }
         CompoundTag b = tag.getCompound("building");
         for (String id : b.getAllKeys()) {
@@ -152,7 +167,7 @@ public final class SurveyData extends SavedData {
                 for (int k : dt.getIntArray("steps")) steps.add(k);
                 if (!steps.isEmpty()) debts.put(dt.getLong("cube"), steps);
             }
-            d.building.put(id, new Building(t.getString("dim"), BlockPos.of(t.getLong("pos")), t.getInt("done"), debts));
+            d.building.put(id, new Building(t.getString("dim"), getPos(t), t.getInt("done"), debts));
         }
         CompoundTag f = tag.getCompound("finds");
         for (String key : f.getAllKeys()) {
