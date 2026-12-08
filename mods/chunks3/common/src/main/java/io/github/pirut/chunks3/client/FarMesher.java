@@ -176,16 +176,15 @@ final class FarMesher {
     static volatile int SMOOTH_FROM = Integer.MAX_VALUE;
 
     /**
-     * Smooth ground for a world: {@code -Dchunks3.far.smooth} (the Smooth far ground setting) {@code true} smooths
-     * every cubic dimension's far ground, {@code false} none, and when it is not set (the default) a Cubic world's
-     * alone. Its vanilla hills read as stairs of voxels from 32 blocks out, where a voxel spans more than their
-     * slope; a dimension another mod registers keeps the blocks it has always had unless the setting says so.
+     * Smooth ground for a world: only with {@code -Dchunks3.far.smooth=true} (the Smooth far ground setting). Off by
+     * default in every dimension, so far terrain is blocks all the way out, as Minecraft looks: smooth hills read as a
+     * heightmap, most of all on the coarse levels that stand in close by while finer ones load.
      */
-    static int smoothFor(boolean cubicWorld) {
-        String smooth = System.getProperty("chunks3.far.smooth");
-        boolean on = smooth == null ? cubicWorld : Boolean.parseBoolean(smooth);
-        return on ? Math.clamp(Integer.getInteger("chunks3.far.smoothFrom", Far.EDIT_LEVELS + 1), Far.EDIT_LEVELS + 1, Far.MAX_LEVEL) : Integer.MAX_VALUE;
+    static int smoothFor() {
+        return Boolean.getBoolean("chunks3.far.smooth")
+                ? Math.clamp(Integer.getInteger("chunks3.far.smoothFrom", Far.EDIT_LEVELS + 1), Far.EDIT_LEVELS + 1, Far.MAX_LEVEL) : Integer.MAX_VALUE;
     }
+
     /** Grid points along each side of a column's smooth ground: its two edges and the middles of its 16 voxel columns. */
     static final int POINTS = 18;
     /** The levels whose water is textured; further out it is flat-coloured and merged. */

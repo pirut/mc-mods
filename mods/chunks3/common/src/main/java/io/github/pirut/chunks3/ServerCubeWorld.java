@@ -272,7 +272,7 @@ public final class ServerCubeWorld extends CubeWorld {
         });
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
-        int threads = Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors() - 2));
+        int threads = Math.clamp(Integer.getInteger("chunks3.cubes.threads", Math.min(4, Runtime.getRuntime().availableProcessors() - 2)), 1, 32);
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
         this.reads = Executors.newFixedThreadPool(2, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));

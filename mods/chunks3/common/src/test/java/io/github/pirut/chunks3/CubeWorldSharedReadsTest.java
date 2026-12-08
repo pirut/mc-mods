@@ -205,4 +205,26 @@ class CubeWorldSharedReadsTest {
         assertEquals(0, wrong.get());
         assertTrue(reads.get() > 0);
     }
+
+    /** The renderer draws block entities from this list alone, so it must follow every way one comes or goes. */
+    @Test void cubesHoldingBlockEntitiesAreListedAsTheyComeAndGo() {
+        BlockState chest = Blocks.CHEST.defaultBlockState();
+        CubeWorld cubes = world(false);
+        LevelChunkSection section = new LevelChunkSection(biomes);
+        section.setBlockState(RAIL.getX() & 15, RAIL.getY() & 15, RAIL.getZ() & 15, chest);
+        Cube cube = new Cube(RAIL.getX() >> 4, RAIL.getY() >> 4, RAIL.getZ() >> 4, section);
+        cubes.adopt(cube);
+        cubes.adopt(new Cube(40, 3, 40, new LevelChunkSection(biomes)));
+        assertFalse(cubes.cubesWithBlockEntities().iterator().hasNext(), "no block entity yet");
+        assertTrue(cubes.setBlockEntity(new net.minecraft.world.level.block.entity.ChestBlockEntity(RAIL, chest)));
+        List<Cube> listed = new ArrayList<>();
+        cubes.cubesWithBlockEntities().forEach(listed::add);
+        assertEquals(List.of(cube), listed);
+        cubes.removeBlockEntity(RAIL);
+        assertFalse(cubes.cubesWithBlockEntities().iterator().hasNext(), "gone with its last block entity");
+        // A cube that leaves while it still holds one.
+        assertTrue(cubes.setBlockEntity(new net.minecraft.world.level.block.entity.ChestBlockEntity(RAIL, chest)));
+        cubes.forget(cube);
+        assertFalse(cubes.cubesWithBlockEntities().iterator().hasNext(), "gone with its cube");
+    }
 }

@@ -101,6 +101,20 @@ public abstract class CubeWorld {
     }
     public Iterable<Cube> cubes() { return cubes.values(); }
 
+    /**
+     * The loaded cubes that hold a block entity, kept as block entities come and go: the renderer drew them by
+     * walking every loaded cube each frame, thousands of them, to find the few with a chest or a sign.
+     */
+    private final Long2ObjectOpenHashMap<Cube> holdingBlockEntities = new Long2ObjectOpenHashMap<>();
+    public Iterable<Cube> cubesWithBlockEntities() { return holdingBlockEntities.values(); }
+
+    /** Call after any change to a loaded cube's block entities. */
+    protected final void blockEntitiesChanged(Cube cube) {
+        if (cubes.get(cube.key) != cube) return;
+        if (cube.blockEntities.isEmpty()) holdingBlockEntities.remove(cube.key);
+        else holdingBlockEntities.put(cube.key, cube);
+    }
+
     public static boolean inRange(int y) { return y >= MIN_Y && y <= MAX_Y; }
 
     /**
@@ -405,7 +419,7 @@ public abstract class CubeWorld {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
         if (cube == null) return null;
         BlockEntity entity = cube.blockEntities.get(pos);
-        if (entity != null && entity.isRemoved()) { cube.blockEntities.remove(pos); blockEntityRemoved(entity); entity = null; }
+        if (entity != null && entity.isRemoved()) { cube.blockEntities.remove(pos); blockEntitiesChanged(cube); blockEntityRemoved(entity); entity = null; }
         if (entity == null && create) {
             BlockState state = cube.get(pos.getX(), pos.getY(), pos.getZ());
             if (state.hasBlockEntity()) {
@@ -436,6 +450,7 @@ public abstract class CubeWorld {
         entity.setLevel(level);
         entity.clearRemoved();
         BlockEntity previous = cube.blockEntities.put(pos.immutable(), entity);
+        blockEntitiesChanged(cube);
         if (previous != null && previous != entity) { previous.setRemoved(); Platform.INSTANCE.removedBlockEntity(previous); blockEntityRemoved(previous); }
         cube.markModified();
         blockEntityStored(entity);
@@ -452,6 +467,7 @@ public abstract class CubeWorld {
         Cube cube = cubeAtBlock(pos.getX(), pos.getY(), pos.getZ());
         if (cube != null) {
             BlockEntity removed = cube.blockEntities.remove(pos);
+            blockEntitiesChanged(cube);
             if (removed != null) { removed.setRemoved(); Platform.INSTANCE.removedBlockEntity(removed); blockEntityRemoved(removed); cube.markModified(); }
         }
         CubeTicker ticker = tickers.remove(pos);
@@ -490,6 +506,7 @@ public abstract class CubeWorld {
     /** Drop a cube from memory; its block entities stop ticking. */
     protected void forget(Cube cube) {
         cubes.remove(cube.key);
+        if (holdingBlockEntities.get(cube.key) == cube) holdingBlockEntities.remove(cube.key);
         if (sharedCubes != null) sharedCubes.remove(cube.key, cube);
         last = null;
         for (BlockEntity entity : new ArrayList<>(cube.blockEntities.values())) {
@@ -508,6 +525,7 @@ public abstract class CubeWorld {
         Cube previous = cubes.get(cube.key);
         if (previous != null && previous != cube) forget(previous);
         cubes.put(cube.key, cube);
+        blockEntitiesChanged(cube);
         last = null;
         List<BlockEntity> fresh = new ArrayList<>(cube.blockEntities.values());
         for (BlockEntity entity : fresh) { entity.setLevel(level); entity.clearRemoved(); updateTicker(entity); }

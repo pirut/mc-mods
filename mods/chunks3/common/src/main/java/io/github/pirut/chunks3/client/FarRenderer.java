@@ -152,7 +152,7 @@ public final class FarRenderer {
      */
     private static final int IN_FLIGHT = Integer.getInteger("chunks3.far.inFlight", 192);
     /** Far mesher threads: two, or a quarter of the cores on bigger machines, so meshing keeps up with the server's workers. */
-    private static final int MESH_THREADS = Math.clamp(Runtime.getRuntime().availableProcessors() / 4, 2, 4);
+    private static final int MESH_THREADS = Math.clamp(Integer.getInteger("chunks3.far.meshThreads", Math.clamp(Runtime.getRuntime().availableProcessors() / 4, 2, 4)), 1, 16);
     private static final ExecutorService MESHER = Executors.newFixedThreadPool(MESH_THREADS,
             NamedThreads.numbered("Far mesher", Thread.NORM_PRIORITY - 1));
 
@@ -711,8 +711,8 @@ public final class FarRenderer {
         previewsAsked.defaultReturnValue(Integer.MIN_VALUE / 2);
         // Until the server says it makes them (see #scale), zoomed views stop at level 1.
         FarZoom.finest = Far.MIN_LEVEL;
-        // Smooth far ground in a Cubic world by default (see FarMesher#smoothFor).
-        FarMesher.SMOOTH_FROM = FarMesher.smoothFor(world.client().dimensionTypeRegistration().is(io.github.pirut.chunks3.Cubic.CUBIC_TYPE));
+        // Smooth far ground only where the setting asks for it (see FarMesher#smoothFor).
+        FarMesher.SMOOTH_FROM = FarMesher.smoothFor();
     }
 
     private long diagnosticReceivedColumns, diagnosticReceivedEstimatedBytes;
