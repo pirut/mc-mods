@@ -1,0 +1,117 @@
+package io.github.pirut.survey;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import net.minecraft.ChatFormatting;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.commands.SharedSuggestionProvider;
+import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+
+import java.util.Locale;
+import java.util.Set;
+
+/**
+ * {@code /survey log}: anyone, your own finds and their codes.
+ * {@code /survey admin ...}: operators, for building and testing content.
+ */
+public final class SurveyCommand {
+    private static final SuggestionProvider<CommandSourceStack> IDS =
+            (c, b) -> SharedSuggestionProvider.suggest(Discrepancies.all().stream().map(Discrepancy::id), b);
+
+    private SurveyCommand() {
+    }
+
+    public static void register(CommandDispatcher<CommandSourceStack> d) {
+        d.register(Commands.literal("survey")
+                .then(Commands.literal("log").executes(SurveyCommand::log))
+                .then(Commands.literal("admin").requires(s -> s.hasPermission(2))
+                        .then(Commands.literal("list").executes(SurveyCommand::list))
+                        .then(Commands.literal("where").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
+                                .executes(SurveyCommand::where)))
+                        .then(Commands.literal("build").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
+                                .executes(SurveyCommand::build)))
+                        .then(Commands.literal("unplace").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
+                                .executes(SurveyCommand::unplace)))
+                        .then(Commands.literal("forget").then(Commands.argument("player", EntityArgument.player())
+                                .then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
+                                        .executes(SurveyCommand::forget))))));
+    }
+
+    private static int log(CommandContext<CommandSourceStack> c) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = c.getSource().getPlayerOrException();
+        Set<String> finds = SurveyData.of(c.getSource().getServer()).finds(player.getUUID());
+        if (finds.isEmpty()) {
+            c.getSource().sendSuccess(() -> Component.translatableWithFallback("survey.log.none", "You have not logged anything yet."), false);
+            return 0;
+        }
+        c.getSource().sendSuccess(() -> Component.translatableWithFallback("survey.log.header", "Your log (%s):", finds.size()), false);
+        for (String id : finds) {
+            Discrepancy d = Discrepancies.get(id);
+            if (d != null) c.getSource().sendSuccess(() -> Placer.codeLine(d, Codes.forPlayer(d, player.getGameProfile().getName())), false);
+        }
+        return finds.size();
+    }
+
+    private static int list(CommandContext<CommandSourceStack> c) {
+        SurveyData data = SurveyData.of(c.getSource().getServer());
+        if (!Earth.present()) c.getSource().sendFailure(Component.literal("Earth Platform's place API is missing: nothing will be placed."));
+        c.getSource().sendSuccess(() -> Component.literal(Codes.hasKey() ? "Codes: per player (code key loaded)" : "Codes: fixed per point (no code key)"), false);
+        c.getSource().sendSuccess(() -> Component.literal(Discrepancies.all().size() + " loaded"), false);
+        for (Discrepancy d : Discrepancies.all()) {
+            SurveyData.Placed at = data.placed(d.id());
+            String state = at == null ? "not placed" : "placed at " + at.pos().toShortString() + " in " + at.dimension();
+            c.getSource().sendSuccess(() -> Component.literal(String.format(Locale.ROOT, "%s  s%d  %s  %.5f, %.5f  %s",
+                    d.id(), d.season(), d.kind().name().toLowerCase(Locale.ROOT), d.latitude(), d.longitude(), state)), false);
+        }
+        return Discrepancies.all().size();
+    }
+
+    private static Discrepancy byId(CommandContext<CommandSourceStack> c) {
+        String id = StringArgumentType.getString(c, "id");
+        Discrepancy d = Discrepancies.get(id);
+        if (d == null) c.getSource().sendFailure(Component.literal("No discrepancy " + id));
+        return d;
+    }
+
+    private static int where(CommandContext<CommandSourceStack> c) {
+        Discrepancy d = byId(c);
+        if (d == null) return 0;
+        String go = String.format(Locale.ROOT, "/earth goto %.5f %.5f", d.latitude(), d.longitude());
+        double[] xz = Placer.xz(c.getSource().getLevel(), d);
+        String blocks = xz == null ? "not an Earth world" : String.format(Locale.ROOT, "x %d, z %d", (long) Math.floor(xz[0]), (long) Math.floor(xz[1]));
+        c.getSource().sendSuccess(() -> Component.literal(d.id() + ": " + blocks + ". ")
+                .append(Component.literal(go).withStyle(s -> s.withColor(ChatFormatting.AQUA)
+                        .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, go)))), false);
+        return 1;
+    }
+
+    /** Builds a point where the command runs, in any world, without recording it: for checking content. */
+    private static int build(CommandContext<CommandSourceStack> c) {
+        Discrepancy d = byId(c);
+        if (d == null) return 0;
+        c.getSource().sendSuccess(() -> Component.literal("Building " + d.id() + " here (a preview; nothing is recorded)"), true);
+        Placer.preview(c.getSource().getLevel(), d, net.minecraft.core.BlockPos.containing(c.getSource().getPosition()), c.getSource());
+        return 1;
+    }
+
+    private static int unplace(CommandContext<CommandSourceStack> c) {
+        String id = StringArgumentType.getString(c, "id");
+        boolean had = SurveyData.of(c.getSource().getServer()).unplace(id);
+        c.getSource().sendSuccess(() -> Component.literal(had ? id + " will be placed again (its old blocks stay)" : id + " was not placed"), true);
+        return had ? 1 : 0;
+    }
+
+    private static int forget(CommandContext<CommandSourceStack> c) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        ServerPlayer player = EntityArgument.getPlayer(c, "player");
+        String id = StringArgumentType.getString(c, "id");
+        boolean had = SurveyData.of(c.getSource().getServer()).forget(player.getUUID(), id);
+        c.getSource().sendSuccess(() -> Component.literal(had ? "Forgot " + id + " for " + player.getScoreboardName() : player.getScoreboardName() + " had not logged " + id), true);
+        return had ? 1 : 0;
+    }
+}
