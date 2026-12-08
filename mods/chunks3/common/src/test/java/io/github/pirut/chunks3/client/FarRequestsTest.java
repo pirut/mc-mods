@@ -94,4 +94,29 @@ class FarRequestsTest {
         FarRequests.sortByRank(many, key -> -key / 7);
         assertEquals(expected, many);
     }
+
+    @Test void aNewPlanAsksAgainForItsHeadWithTheNewColumnsItPutsAheadBetween() {
+        // 3, 5 and 9 are asked for and not back; 7 is held; the rest are new. Room for two new ones.
+        LongOpenHashSet asked = new LongOpenHashSet(new long[] {3, 5, 9}), held = new LongOpenHashSet(new long[] {7});
+        LongArrayList keys = new LongArrayList(), fresh = new LongArrayList();
+        int planned = FarRequests.again(list(1, 3, 7, 2, 5, 4, 9, 6), 100, 2, asked::contains,
+                wired(held, asked, new FarDecodeQueue<>()), keys, fresh);
+        assertEquals(list(1, 3, 2, 5, 9), keys);
+        assertEquals(list(1, 2), fresh);
+        // Topping up goes on from the first new column left out.
+        assertEquals(3, planned);
+        asked.addAll(fresh);
+        LongArrayList more = new LongArrayList();
+        FarRequests.next(list(1, 3, 7, 2, 5, 4, 9, 6), planned, 10, wired(held, asked, new FarDecodeQueue<>()), more);
+        assertEquals(list(4, 6), more);
+    }
+
+    @Test void aNewPlanWithNoRoomOnlyAsksAgainAndNeverPastTheMost() {
+        LongOpenHashSet asked = new LongOpenHashSet(new long[] {3, 5, 9});
+        LongArrayList keys = new LongArrayList(), fresh = new LongArrayList();
+        int planned = FarRequests.again(list(1, 3, 5, 9), 2, 0, asked::contains, wired(new LongOpenHashSet(), asked, new FarDecodeQueue<>()), keys, fresh);
+        assertEquals(list(3, 5), keys);
+        assertTrue(fresh.isEmpty());
+        assertEquals(0, planned);
+    }
 }
