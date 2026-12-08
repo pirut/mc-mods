@@ -10,9 +10,12 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -25,10 +28,23 @@ public final class SurveyData extends SavedData {
     /** Points placed in this world: id to dimension and position. */
     private final Map<String, Placed> placed = new HashMap<>();
     private final Map<UUID, Set<String>> finds = new HashMap<>();
-    /** Sites being built: id to where, and how many of its steps are done. */
+    /** Sites being built: id to where, how many of its steps are done, and the parts left for later. */
     private final Map<String, Building> building = new HashMap<>();
 
-    public record Building(String dimension, BlockPos base, int stepsDone) {
+    /**
+     * A site in progress. {@code stepsDone} counts the steps laid wherever the world was loaded. {@code debts} holds,
+     * for each 16-block cube that was not loaded (or was waiting on an earlier step), the steps still to lay there, in
+     * order. The site counts as placed once every step is through; its debts are paid as players bring those cubes in.
+     */
+    public record Building(String dimension, BlockPos base, int stepsDone, Map<Long, List<Integer>> debts) {
+        public Building(String dimension, BlockPos base, int stepsDone) {
+            this(dimension, base, stepsDone, new LinkedHashMap<>());
+        }
+    }
+
+    /** Marks this world's data as changed after a building's debts were changed in place. */
+    public void touched() {
+        setDirty();
     }
 
     public Building building(String id) {
@@ -105,6 +121,14 @@ public final class SurveyData extends SavedData {
             t.putString("dim", at.dimension());
             t.putLong("pos", at.base().asLong());
             t.putInt("done", at.stepsDone());
+            ListTag debts = new ListTag();
+            at.debts().forEach((cell, steps) -> {
+                CompoundTag dt = new CompoundTag();
+                dt.putLong("cube", cell);
+                dt.putIntArray("steps", steps.stream().mapToInt(Integer::intValue).toArray());
+                debts.add(dt);
+            });
+            t.put("debts", debts);
             b.put(id, t);
         });
         tag.put("building", b);
@@ -121,7 +145,14 @@ public final class SurveyData extends SavedData {
         CompoundTag b = tag.getCompound("building");
         for (String id : b.getAllKeys()) {
             CompoundTag t = b.getCompound(id);
-            d.building.put(id, new Building(t.getString("dim"), BlockPos.of(t.getLong("pos")), t.getInt("done")));
+            Map<Long, List<Integer>> debts = new LinkedHashMap<>();
+            for (Tag e : t.getList("debts", Tag.TAG_COMPOUND)) {
+                CompoundTag dt = (CompoundTag) e;
+                List<Integer> steps = new ArrayList<>();
+                for (int k : dt.getIntArray("steps")) steps.add(k);
+                if (!steps.isEmpty()) debts.put(dt.getLong("cube"), steps);
+            }
+            d.building.put(id, new Building(t.getString("dim"), BlockPos.of(t.getLong("pos")), t.getInt("done"), debts));
         }
         CompoundTag f = tag.getCompound("finds");
         for (String key : f.getAllKeys()) {

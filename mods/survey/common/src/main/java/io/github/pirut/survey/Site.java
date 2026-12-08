@@ -339,6 +339,10 @@ public final class Site {
         final BlockPos base;
         private final BlockPos lo, hi;
         private long cursor;
+        /** Blocks laid by the last {@link #run}. */
+        int spent;
+        /** Which cubes fill_below may reach into (by section key); null means any loaded one. */
+        @Nullable java.util.function.LongPredicate open;
 
         Job(Step step, BlockPos base, BlockPos lo, BlockPos hi) {
             this.step = step;
@@ -349,6 +353,7 @@ public final class Site {
 
         /** Does up to {@code budget} blocks of work. Returns true when the step is done, null if it cannot be done. */
         @Nullable Boolean run(ServerLevel level, int budget) {
+            spent = 1;
             return switch (step) {
                 case Shape s -> shape(level, s, budget);
                 case Structure s -> structure(level, s);
@@ -379,11 +384,13 @@ public final class Site {
                     for (int fy = wy - 1; fy >= ground && wy - fy <= MAX_REACH; fy--) {
                         at.setY(fy);
                         if (!level.isLoaded(at)) break;
+                        if (open != null && !open.test(net.minecraft.core.SectionPos.asLong(at))) break;
                         level.setBlock(at, block, 2 | 16);
                         done++;
                     }
                 }
             }
+            spent = Math.max(1, done);
             return cursor >= total;
         }
 

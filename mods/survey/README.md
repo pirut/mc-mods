@@ -45,8 +45,11 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 ### Sites
 
 A `site` is built in order from the ground at its place (or its `elevation_m`, or its anchor), a slice per tick while
-a player is within 256 blocks and the blocks it touches are loaded. Every step is safe to repeat, so a restart only
-redoes the step it was on. Offsets are `[x, y, z]` from the base.
+a player is within 256 blocks. Each step is laid one 16-block cube at a time: cubes that are loaded are built at once,
+and a cube that is not loaded keeps its steps for later and gets them, in order, when a player brings it in. So a site
+larger than the view distance still builds near the player and fills in as they walk round it. The point counts as
+placed (and can be found) once every step has gone through. Every step is safe to repeat, so a restart only redoes
+the cube it was on. Offsets are `[x, y, z]` from the base.
 
 | Step | Fields |
 | --- | --- |
@@ -79,7 +82,8 @@ key, a point's own `code` is shown, or no code at all.
 | `remoteList` | `true` | Fetch extra points from `remoteListUrl`. Set `false` to never fetch. |
 | `remoteListUrl` | empty | An `https://` link to a public list file. Empty means nothing is ever fetched. |
 | `remoteListMinutes` | `30` | How often to look for a new list (at least 5). |
-| `reportUrl` | empty | With Bug Courier installed, where Survey reports go: an `https://` link with `{title}` and `{body}` in it. |
+| `reportUrl` | empty | With Bug Courier installed, where Survey reports go: an `https://` link with `{title}` and `{body}` in it, or `post:https://...` for Bug Courier 0.2.0+. |
+| `findUrl` | empty | When a player logs a point, POST `{"format":1,"player":"<name>","code":"<their code>"}` here (`https://` only), in the background. Empty sends nothing. A pack that sets it should say so on its page. |
 
 The list file is `{"format": 1, "discrepancies": [<points in the format above>]}`. Its points join the datapacks'
 points; a datapack point wins over a list point with the same id. The fetch is a plain GET that sends nothing about
@@ -101,7 +105,7 @@ the player or the world. A pack that sets `remoteListUrl` should say on its page
 | `/survey log` | anyone | Your logged points and their codes. |
 | `/survey admin list` | operators | Every loaded point and where it was placed. |
 | `/survey admin where <id>` | operators | Its block x and z in this world, and an `/earth goto` to get there. |
-| `/survey admin build <id>` | operators | Builds it where you stand, in any world, without recording it: for checking content. A site stops if part of it is not loaded. |
+| `/survey admin build <id>` | operators | Builds it where you stand, in any world, without recording it: for checking content. Parts that are not loaded fill in when they load. |
 | `/survey admin unplace <id>` | operators | Places it again next time (its old blocks stay). |
 | `/survey admin forget <player> <id>` | operators | Lets that player log it again. |
 

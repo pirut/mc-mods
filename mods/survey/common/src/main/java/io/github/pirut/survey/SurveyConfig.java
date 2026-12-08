@@ -19,6 +19,8 @@ public final class SurveyConfig {
     public int remoteListMinutes = 30;
     /** Where Bug Courier sends Survey reports: an https:// link with {title} and {body} in it, or empty. */
     public String reportUrl = "";
+    /** Where a find is reported ({@code {"format":1,"player","code"}} by POST), or empty for nowhere. */
+    public String findUrl = "";
 
     static SurveyConfig load() {
         Path file = Loader.get().configDir().resolve(Survey.MOD_ID + ".properties");
@@ -35,6 +37,11 @@ public final class SurveyConfig {
         if (!c.reportUrl.isEmpty() && !c.reportUrl.startsWith("https://") && !c.reportUrl.startsWith("post:https://")) {
             Survey.LOG.warn("reportUrl must be an https:// link; ignored");
             c.reportUrl = "";
+        }
+        c.findUrl = PropertiesFile.string(p, "findUrl", c.findUrl).trim();
+        if (!c.findUrl.isEmpty() && !c.findUrl.startsWith("https://")) {
+            Survey.LOG.warn("findUrl must be an https:// link; finds are not reported");
+            c.findUrl = "";
         }
         if (!c.remoteListUrl.isEmpty() && !c.remoteListUrl.startsWith("https://")) {
             Survey.LOG.warn("remoteListUrl must be an https:// link; the remote list is off");
@@ -67,8 +74,11 @@ public final class SurveyConfig {
                 # With Bug Courier installed: where "Report a mod bug" sends Survey reports. An https:// link with
                 # {title} and {body} in it. Empty leaves Bug Courier's default.
                 reportUrl=%s
+                # When a player logs a point: an https:// link the Survey posts the player's name and their code
+                # to, so the find counts on the site. Empty sends nothing.
+                findUrl=%s
                 """.formatted(c.remoteList, PropertiesFile.escape(c.remoteListUrl), c.remoteListMinutes,
-                PropertiesFile.escape(c.reportUrl)),
+                PropertiesFile.escape(c.reportUrl), PropertiesFile.escape(c.findUrl)),
                 (f, e) -> Survey.LOG.warn("Couldn't write {}: {}", f, e.toString()));
     }
 }

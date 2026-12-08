@@ -9,3 +9,5 @@
 - `site` points: terrain shapes (ring, cylinder, sphere, dome, cone, box) with mixed blocks and decay, structures, and
   lecterns and shelves of written books, built a slice at a time. `anchor` builds a point inside another one.
 - Optional public list file (`remoteListUrl`, off unless set) and a Bug Courier report link (`reportUrl`).
+- Sites build cube by cube, so the parts out of view distance fill in later instead of stalling the whole site.
+- Optional find reports (`findUrl`): the player's name and code are posted when they log a point.

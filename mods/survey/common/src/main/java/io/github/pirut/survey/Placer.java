@@ -18,7 +18,9 @@ import net.minecraft.world.level.levelgen.structure.templatesystem.StructurePlac
 import net.minecraft.world.level.levelgen.structure.templatesystem.StructureTemplate;
 
 import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -36,8 +38,6 @@ public final class Placer {
     private static final Map<String, double[]> XZ = new HashMap<>();
     /** Points already reported as unplaceable, so the log says it once. */
     private static final Set<String> COMPLAINED = new HashSet<>();
-    /** The step each site is laying now. */
-    private static final Map<String, Site.Job> JOBS = new HashMap<>();
     /** Blocks a site may lay per tick, across all sites. */
     private static final int BLOCKS_PER_TICK = 16_384;
     /** A site keeps building while a player is this close to its base. */
@@ -50,16 +50,12 @@ public final class Placer {
     public static void reset() {
         XZ.clear();
         COMPLAINED.clear();
-        JOBS.clear();
+        WORK.clear();
         PREVIEWS.clear();
-        previewJob = null;
     }
 
-    /** Operator previews ({@code /survey admin build}): steps queued at a fixed base, built in any world. */
-    private static final java.util.ArrayDeque<Preview> PREVIEWS = new java.util.ArrayDeque<>();
-
-    private record Preview(ServerLevel level, Discrepancy d, BlockPos base, int step, net.minecraft.commands.CommandSourceStack source) {
-    }
+    /** Operator previews ({@code /survey admin build}): sites built at a fixed base in any world, cube by cube. */
+    private static final List<Work> PREVIEWS = new ArrayList<>();
 
     /** Builds a point at {@code base} in any level, for testing content. Nothing is recorded. */
     public static void preview(ServerLevel level, Discrepancy d, BlockPos base, net.minecraft.commands.CommandSourceStack source) {
@@ -68,60 +64,37 @@ public final class Placer {
             source.sendSuccess(() -> Component.literal(ok ? "Built " + d.id() : "Couldn't build " + d.id() + " (see the log)"), true);
             return;
         }
-        PREVIEWS.add(new Preview(level, d, base, 0, source));
+        Work w = new Work(level);
+        w.preview = d;
+        w.source = source;
+        w.building = new SurveyData.Building(level.dimension().location().toString(), base, 0);
+        PREVIEWS.add(w);
     }
 
-    private static Site.Job previewJob;
-
     private static void runPreview() {
-        Preview p = PREVIEWS.peek();
-        if (p == null) return;
-        if (p.step() >= p.d().steps().size()) {
-            PREVIEWS.poll();
-            p.source().sendSuccess(() -> Component.literal("Built " + p.d().id() + " (" + p.d().steps().size() + " steps)"), true);
-            Survey.LOG.info("Preview of {} built at {}", p.d().id(), p.base().toShortString());
-            return;
-        }
-        Site.Step step = p.d().steps().get(p.step());
-        if (previewJob == null) {
-            BlockPos[] bounds = Site.bounds(p.level(), step, p.base());
-            if (bounds == null || !Site.loaded(p.level(), bounds[0], bounds[1])) {
-                PREVIEWS.poll();
-                previewJob = null;
-                Survey.LOG.warn("Preview of {} stopped at step {}", p.d().id(), p.step() + 1);
-                p.source().sendFailure(Component.literal("Stopped " + p.d().id() + " at step " + (p.step() + 1) + " ("
-                        + Site.describe(step) + "): " + (bounds == null ? "its structure is missing" : "not all of it is loaded")));
-                return;
-            }
-            previewJob = new Site.Job(step, p.base(), bounds[0], bounds[1]);
-        }
-        Boolean done = previewJob.run(p.level(), BLOCKS_PER_TICK);
-        if (done == null) {
-            PREVIEWS.poll();
-            p.source().sendFailure(Component.literal("Step " + (p.step() + 1) + " (" + Site.describe(step) + ") failed; see the log"));
-            Survey.LOG.warn("Preview of {} failed at step {} ({})", p.d().id(), p.step() + 1, Site.describe(step));
-            previewJob = null;
-        } else if (done) {
-            previewJob = null;
-            PREVIEWS.poll();
-            PREVIEWS.addFirst(new Preview(p.level(), p.d(), p.base(), p.step() + 1, p.source()));
-        }
+        if (PREVIEWS.isEmpty()) return;
+        int each = BLOCKS_PER_TICK / PREVIEWS.size();
+        PREVIEWS.removeIf(w -> !runSite(w.preview, w.building, w, null, each));
     }
 
     public static void tick(MinecraftServer server) {
+        clock++;
         runPreview();
         if (!Earth.present() || Discrepancies.all().isEmpty()) return;
         SurveyData data = SurveyData.of(server);
-        if (!JOBS.isEmpty()) runJobs(server, data);
-        if (++clock % EVERY_TICKS != 0) return;
+        if (!WORK.isEmpty()) runJobs(server, data);
+        if (clock % EVERY_TICKS != 0) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.isSpectator()) continue;
             ServerLevel level = player.serverLevel();
             String dim = level.dimension().location().toString();
             for (Discrepancy d : Discrepancies.all()) {
                 SurveyData.Placed at = data.placed(d.id());
-                if (at == null && d.kind() == Discrepancy.Kind.SITE) {
+                if (d.kind() == Discrepancy.Kind.SITE && (at == null || data.building(d.id()) != null)) {
                     startSite(level, dim, player, d, data);
+                }
+                if (at == null && d.kind() == Discrepancy.Kind.SITE) {
+                    // still being built
                 } else if (at == null) {
                     tryPlace(level, dim, player, d, data);
                 } else if (at.dimension().equals(dim) && near(player, at.pos().offset(d.findOffset()), d.findRadius())) {
@@ -169,10 +142,10 @@ public final class Placer {
         return a == null || !a.dimension().equals(dim) ? null : a.pos().offset(d.anchorOffset());
     }
 
-    /** Starts (or picks up) a site's next step once a player is near its base. */
+    /** Starts a site once a player is near its base, and keeps it building while one is. */
     private static void startSite(ServerLevel level, String dim, ServerPlayer player, Discrepancy d, SurveyData data) {
-        if (JOBS.containsKey(d.id())) return;
         SurveyData.Building b = data.building(d.id());
+        if (b == null && data.placed(d.id()) != null) return; // built and paid off
         if (b == null && d.anchor() != null) {
             BlockPos base = anchoredBase(data, dim, d);
             if (base == null || !near(player, base, PLACE_RANGE)) return;
@@ -193,51 +166,177 @@ public final class Placer {
             Survey.LOG.info("Building site {} at {} ({} steps)", d.id(), b.base().toShortString(), d.steps().size());
         }
         if (!b.dimension().equals(dim) || !near(player, b.base(), SITE_RANGE)) return;
-        if (b.stepsDone() >= d.steps().size()) {
-            finishSite(d, b, data);
-            return;
-        }
-        Site.Step step = d.steps().get(b.stepsDone());
-        BlockPos[] bounds = Site.bounds(level, step, b.base());
-        if (bounds == null) {
-            if (COMPLAINED.add(d.id())) Survey.LOG.error("Site {} step {}: {} is missing", d.id(), b.stepsDone() + 1, Site.describe(step));
-            return;
-        }
-        if (!Site.loaded(level, bounds[0], bounds[1])) return;
-        JOBS.put(d.id(), new Site.Job(step, b.base(), bounds[0], bounds[1]));
+        Work w = WORK.get(d.id());
+        if (w == null || w.level != level) WORK.put(d.id(), w = new Work(level));
+        w.seen = clock;
     }
 
+    /**
+     * A site in hand. Each step is laid one 16-block cube at a time, so the parts of the world that are loaded get
+     * built now and the rest wait. A cube that is not loaded, or that still owes an earlier step, takes the step as a
+     * debt; debts are paid in step order when the cube is loaded, so every cube sees its steps in the order written.
+     */
+    private static final class Work {
+        final ServerLevel level;
+        int seen;
+        /** Cubes of the current step still to visit. */
+        java.util.ArrayDeque<Long> cells;
+        Site.Job job;
+        long jobCell;
+        boolean jobIsDebt;
+        int nextDebtScan;
+        /** For previews only: the point, who asked, and the building (kept here, not in the world's data). */
+        Discrepancy preview;
+        net.minecraft.commands.CommandSourceStack source;
+        SurveyData.Building building;
+        boolean told;
+
+        Work(ServerLevel level) {
+            this.level = level;
+        }
+    }
+
+    private static final Map<String, Work> WORK = new HashMap<>();
+    /** Sites keep building for this long after the last time a player was seen near them. */
+    private static final int LINGER_TICKS = 3 * EVERY_TICKS;
+
     private static void runJobs(MinecraftServer server, SurveyData data) {
-        int budget = BLOCKS_PER_TICK;
-        for (var it = JOBS.entrySet().iterator(); it.hasNext() && budget > 0; ) {
+        int each = BLOCKS_PER_TICK / Math.max(1, WORK.size());
+        for (var it = WORK.entrySet().iterator(); it.hasNext(); ) {
             var e = it.next();
             Discrepancy d = Discrepancies.get(e.getKey());
             SurveyData.Building b = data.building(e.getKey());
-            ServerLevel level = b == null ? null : server.getLevel(net.minecraft.resources.ResourceKey.create(
-                    net.minecraft.core.registries.Registries.DIMENSION, net.minecraft.resources.ResourceLocation.parse(b.dimension())));
-            if (d == null || b == null || level == null) {
+            Work w = e.getValue();
+            if (d == null || b == null || clock - w.seen > LINGER_TICKS) {
                 it.remove();
                 continue;
             }
-            Boolean done = e.getValue().run(level, budget);
-            budget -= BLOCKS_PER_TICK / Math.max(1, JOBS.size());
-            if (done == null) {
-                if (COMPLAINED.add(d.id())) Survey.LOG.error("Site {} step {} ({}) could not be built; it will be tried again",
-                        d.id(), b.stepsDone() + 1, Site.describe(e.getValue().step));
-                it.remove();
-            } else if (done) {
-                it.remove();
-                SurveyData.Building next = new SurveyData.Building(b.dimension(), b.base(), b.stepsDone() + 1);
-                data.build(d.id(), next);
-                if (next.stepsDone() >= d.steps().size()) finishSite(d, next, data);
-            }
+            if (!runSite(d, b, w, data, each)) it.remove();
         }
     }
 
-    private static void finishSite(Discrepancy d, SurveyData.Building b, SurveyData data) {
-        data.build(d.id(), null);
-        data.place(d.id(), b.dimension(), b.base());
-        Survey.LOG.info("Site {} is built", d.id());
+    /**
+     * Spends up to {@code budget} blocks on a site. Returns false once nothing is left to do there. {@code data} is
+     * null for a preview, which keeps its progress in the work itself.
+     */
+    private static boolean runSite(Discrepancy d, SurveyData.Building b, Work w, @org.jetbrains.annotations.Nullable SurveyData data, int budget) {
+        ServerLevel level = w.level;
+        List<Site.Step> steps = d.steps();
+        for (int guard = 0; budget > 0 && guard < 4096; guard++) {
+            if (w.job != null) {
+                Boolean done = w.job.run(level, budget);
+                budget -= w.job.spent;
+                if (done != null && !done) continue;
+                int k = w.jobIsDebt ? b.debts().get(w.jobCell).get(0) : b.stepsDone();
+                if (done == null && COMPLAINED.add(d.id() + "/" + k))
+                    Survey.LOG.error("Site {} step {} ({}) could not be built; skipping it", d.id(), k + 1, Site.describe(steps.get(k)));
+                if (w.jobIsDebt) {
+                    List<Integer> owed = b.debts().get(w.jobCell);
+                    owed.remove(0);
+                    if (owed.isEmpty()) b.debts().remove(w.jobCell);
+                    if (data != null) data.touched();
+                    w.job = owed.isEmpty() ? null : cellJob(level, steps.get(owed.get(0)), b, w.jobCell); // same cube, next step
+                    continue;
+                }
+                w.job = null;
+                continue;
+            }
+            // Pay a debt where a cube has come in.
+            if (!b.debts().isEmpty() && clock >= w.nextDebtScan) {
+                boolean found = false;
+                for (var debt : b.debts().entrySet()) {
+                    long cell = debt.getKey();
+                    Site.Step step = steps.get(debt.getValue().get(0));
+                    Site.Job job = cellJob(level, step, b, cell);
+                    if (job == null) continue;
+                    w.job = job;
+                    w.jobCell = cell;
+                    w.jobIsDebt = true;
+                    found = true;
+                    break;
+                }
+                if (found) continue;
+                w.nextDebtScan = clock + EVERY_TICKS;
+            }
+            // Lay the next cube of the current step.
+            if (b.stepsDone() >= steps.size() && data == null) {
+                if (!w.told) {
+                    w.told = true;
+                    int waiting = b.debts().size();
+                    Survey.LOG.info("Preview of {} built at {}{}", d.id(), b.base().toShortString(), waiting == 0 ? "" : " (" + waiting + " cubes wait to load)");
+                    w.source.sendSuccess(() -> Component.literal("Built " + d.id() + (waiting == 0 ? "" : "; " + waiting
+                            + " far parts will fill in when they load")), true);
+                }
+                if (b.debts().isEmpty()) Survey.LOG.info("Preview of {} is complete", d.id());
+                return !b.debts().isEmpty();
+            }
+            if (b.stepsDone() >= steps.size()) {
+                if (data.placed(d.id()) == null) {
+                    data.place(d.id(), b.dimension(), b.base());
+                    Survey.LOG.info("Site {} is built{}", d.id(), b.debts().isEmpty() ? "" : " (" + b.debts().size() + " cubes wait for players)");
+                }
+                if (b.debts().isEmpty()) {
+                    Survey.LOG.info("Site {} is complete", d.id());
+                    data.build(d.id(), null);
+                    return false;
+                }
+                return true;
+            }
+            Site.Step step = steps.get(b.stepsDone());
+            if (w.cells == null) {
+                BlockPos[] bounds = Site.bounds(level, step, b.base());
+                if (bounds == null) {
+                    if (COMPLAINED.add(d.id())) Survey.LOG.error("Site {} step {}: {} is missing", d.id(), b.stepsDone() + 1, Site.describe(step));
+                    return true;
+                }
+                w.cells = new java.util.ArrayDeque<>();
+                if (step instanceof Site.Shape) {
+                    for (int cx = bounds[0].getX() >> 4; cx <= bounds[1].getX() >> 4; cx++)
+                        for (int cz = bounds[0].getZ() >> 4; cz <= bounds[1].getZ() >> 4; cz++)
+                            for (int cy = bounds[0].getY() >> 4; cy <= bounds[1].getY() >> 4; cy++)
+                                w.cells.add(net.minecraft.core.SectionPos.asLong(cx, cy, cz));
+                } else {
+                    w.cells.add(net.minecraft.core.SectionPos.asLong(bounds[0]));
+                }
+            }
+            Long cell = w.cells.poll();
+            if (cell == null) {
+                w.cells = null;
+                b = new SurveyData.Building(b.dimension(), b.base(), b.stepsDone() + 1, b.debts());
+                if (data != null) data.build(d.id(), b);
+                else w.building = b;
+                continue;
+            }
+            Site.Job job = b.debts().containsKey(cell) ? null : cellJob(level, step, b, cell);
+            if (job == null) {
+                b.debts().computeIfAbsent(cell, c -> new ArrayList<>()).add(b.stepsDone());
+                if (data != null) data.touched();
+                budget -= 64; // looking costs a little
+                continue;
+            }
+            w.job = job;
+            w.jobCell = cell;
+            w.jobIsDebt = false;
+        }
+        return true;
+    }
+
+    /** The part of a step inside one cube, ready to lay; null while that cube (or the whole of a non-shape) is not loaded. */
+    private static Site.Job cellJob(ServerLevel level, Site.Step step, SurveyData.Building b, long cell) {
+        BlockPos[] bounds = Site.bounds(level, step, b.base());
+        if (bounds == null) return null;
+        if (!(step instanceof Site.Shape)) {
+            return Site.loaded(level, bounds[0], bounds[1]) ? new Site.Job(step, b.base(), bounds[0], bounds[1]) : null;
+        }
+        int x0 = net.minecraft.core.SectionPos.sectionToBlockCoord(net.minecraft.core.SectionPos.x(cell));
+        int y0 = net.minecraft.core.SectionPos.sectionToBlockCoord(net.minecraft.core.SectionPos.y(cell));
+        int z0 = net.minecraft.core.SectionPos.sectionToBlockCoord(net.minecraft.core.SectionPos.z(cell));
+        if (!level.isLoaded(new BlockPos(x0 + 8, y0 + 8, z0 + 8))) return null;
+        BlockPos lo = new BlockPos(Math.max(x0, bounds[0].getX()), Math.max(y0, bounds[0].getY()), Math.max(z0, bounds[0].getZ()));
+        BlockPos hi = new BlockPos(Math.min(x0 + 15, bounds[1].getX()), Math.min(y0 + 15, bounds[1].getY()), Math.min(z0 + 15, bounds[1].getZ()));
+        Site.Job job = new Site.Job(step, b.base(), lo, hi);
+        job.open = c -> !b.debts().containsKey(c);
+        return job;
     }
 
     /** Where the point's base goes: its elevation if it has one, or the ground; null while that is not loaded. */
@@ -305,6 +404,7 @@ public final class Placer {
                 code == null ? Component.translatableWithFallback("survey.found.logged", "Logged")
                         : Component.translatableWithFallback("survey.found.subtitle", "Logged. Code: %s", code));
         player.sendSystemMessage(codeLine(d, code));
+        FindReport.send(player.getGameProfile().getName(), code);
     }
 
     /** "Discrepancy 001 logged. Code: XXXX", with the code a click away from the clipboard. */
