@@ -85,3 +85,5 @@
 - Grass, flowers, bushes and other plants in the small world can be aimed at and broken, like any small block.
 - A block of water or lava that is a small sea round you no longer also shows the game's own flat sheet of it lying
   through the small waves.
+- Two more things to find on the small ground: a stepped pyramid with a way in and a lit chamber, and a castle with
+  a wall walk, four corner towers, a gate and a keep.

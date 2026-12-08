@@ -505,7 +505,7 @@ public final class Smoke implements ClientModInitializer {
             seen++;
             int bx = spot[0], by = spot[1], bz = spot[2], floor = spot[3], key = spot[4];
             boolean tall = kind == io.github.pirut.microcosm.gen.Wonders.Kind.TOWER || kind == io.github.pirut.microcosm.gen.Wonders.Kind.SWORD;
-            boolean wide = kind == io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE;
+            boolean wide = kind == io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE || kind.ordinal() >= 6;
             int back = tall ? 44 : wide ? 46 : 30, up = tall ? 12 : wide ? 26 : 14;
             server.submit(() -> {
                 var p = server.getPlayerList().getPlayers().get(0);
@@ -520,7 +520,7 @@ public final class Smoke implements ClientModInitializer {
             var onServer = serverBlock(x, y, z);
             LOG.info("[smoke] wonders: {} on block {} {} {} of {} small blocks, floor {}; one of them {} (server {}); small cubes {} {}", kind, bx, by, bz, spot[5], floor,
                     name(client), name(onServer), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())), where());
-            shot("fabric-07" + kind.ordinal() + "-wonder-" + kind.name().toLowerCase(java.util.Locale.ROOT));
+            shot("fabric-0" + (kind.ordinal() < 6 ? 70 + kind.ordinal() : 74 + kind.ordinal()) + "-wonder-" + kind.name().toLowerCase(java.util.Locale.ROOT));
             if (client == null || client != onServer) throw new IllegalStateException("a block of the " + kind + " differs: client " + name(client) + " server " + name(onServer));
         }
         if (seen == 0) throw new IllegalStateException("no wonder within 56 blocks");

@@ -24,7 +24,7 @@ import net.minecraft.world.level.block.state.properties.SlabType;
 public final class Wonders {
     private Wonders() {}
 
-    public enum Kind { STONES, RUIN, CAMP, VILLAGE, TOWER, SWORD }
+    public enum Kind { STONES, RUIN, CAMP, VILLAGE, TOWER, SWORD, PYRAMID, CASTLE }
 
     private static final int SCALE = MicroSpace.SCALE, LAST = SCALE - 1, MID = SCALE / 2;
     private static final long WONDERS = 0x30D3E5L;
@@ -241,11 +241,13 @@ public final class Wonders {
             int roll = (int) (Noise.hash(out.seed ^ WONDERS ^ 1, out.bx, out.by, out.bz) % 100);
             // Nothing tall where the ground is so high already that there is no room over it.
             if (floor < 1 || floor > 34) return;
-            if (roll < 32) stones();
-            else if (roll < 52) ruin();
-            else if (roll < 66) camp();
-            else if (roll < 84) village();
-            else if (roll < 94) tower();
+            if (roll < 26) stones();
+            else if (roll < 42) ruin();
+            else if (roll < 54) camp();
+            else if (roll < 70) village();
+            else if (roll < 79) tower();
+            else if (roll < 87) pyramid();
+            else if (roll < 95) castle();
             else sword();
         }
 
@@ -467,6 +469,103 @@ public final class Wonders {
             put(MID, floor + high + 1, MID, treasure());
             put(MID, floor + high + 2, MID, stuff.light);
             put(MID, floor + high + 3, MID, stuff.light);
+        }
+
+        /** A stepped pyramid, hollow, with a way in on one side, lamps in its corners and what it was raised over under a plinth; its top stone shines. */
+        void pyramid() {
+            out.kind = Kind.PYRAMID;
+            int half = 18 + roll(5), high = half - 1;
+            disc(MID, MID, half * 1.45 + 2, stuff.path);
+            for (int y = 0; y <= high; y++) {
+                int reach = half - y;
+                for (int dz = -reach; dz <= reach; dz++) for (int dx = -reach; dx <= reach; dx++) {
+                    int ring = Math.max(Math.abs(dx), Math.abs(dz));
+                    // A shell two thick: each step stands on the one under it.
+                    if (ring < reach - 1) continue;
+                    // The way in: a passage through the steps of one side.
+                    if (dz < 0 && Math.abs(dx) <= 1 && y <= 3) continue;
+                    put(MID + dx, floor + y, MID + dz, y == high ? stuff.light : ring == reach && (dx + dz + y & 7) == 0 ? stuff.mossy : old());
+                }
+            }
+            // The sides of the passage, so that it is a passage and not a gap.
+            for (int dz = -half; dz <= -half + 5; dz++) for (int y = 0; y <= 4; y++) for (int dx = -2; dx <= 2; dx++) {
+                if (Math.abs(dx) == 2 || y == 4) put(MID + dx, floor + y, MID + dz, stuff.wall);
+            }
+            for (int dz = -half + 2; dz <= half - 2; dz++) for (int dx = -half + 2; dx <= half - 2; dx++) put(MID + dx, floor - 1, MID + dz, stuff.floor);
+            for (int sz = -1; sz <= 1; sz += 2) for (int sx = -1; sx <= 1; sx += 2) {
+                int x = MID + sx * (half - 5), z = MID + sz * (half - 5);
+                put(x, floor, z, stuff.wall);
+                put(x, floor + 1, z, stuff.light);
+            }
+            for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) put(MID + dx, floor, MID + dz, dx == 0 && dz == 0 ? stuff.wall : stuff.slab);
+            put(MID, floor + 1, MID, stuff.light);
+            put(MID, floor - 2, MID, treasure());
+            put(MID, floor - 3, MID, treasure());
+        }
+
+        /** A castle: a curtain wall with a walk along it and a tower at each corner, a gate, and a keep in the yard with lit windows. */
+        void castle() {
+            out.kind = Kind.CASTLE;
+            int half = 22 + roll(5), wall = 7, towers = 12, keep = 6 + roll(2), storeys = 15 + roll(4);
+            disc(MID, MID, half * 1.42 + 5, out.profile.top());
+            for (int dz = -half; dz <= half; dz++) for (int dx = -half; dx <= half; dx++) {
+                int ring = Math.max(Math.abs(dx), Math.abs(dz));
+                if (ring < half - 2) {
+                    // The yard: a path from the gate to the keep.
+                    if (Math.abs(dx) <= 1 && dz < 0) put(MID + dx, floor - 1, MID + dz, stuff.path);
+                    continue;
+                }
+                boolean gate = dz < 0 && Math.abs(dx) <= 2;
+                for (int y = 0; y < wall; y++) {
+                    if (gate && y < 5 && !(y == 4 && Math.abs(dx) == 2)) continue;
+                    // The wall is two thick and has a walk on top of it, with a third course under the walk.
+                    if (ring == half - 2 && y < wall - 1) continue;
+                    put(MID + dx, floor + y, MID + dz, ring == half - 2 ? stuff.slab : old());
+                }
+                // Merlons along the outer edge.
+                if (ring == half) {
+                    put(MID + dx, floor + wall, MID + dz, old());
+                    if ((dx + dz & 1) == 0) put(MID + dx, floor + wall + 1, MID + dz, stuff.wall);
+                }
+                if (ring == half - 1 && (dx + dz) % 9 == 0 && !gate) put(MID + dx, floor + wall, MID + dz, stuff.light);
+            }
+            for (int sz = -1; sz <= 1; sz += 2) for (int sx = -1; sx <= 1; sx += 2) {
+                int cx = MID + sx * half, cz = MID + sz * half;
+                for (int dz = -4; dz <= 4; dz++) for (int dx = -4; dx <= 4; dx++) {
+                    double far = Math.sqrt(dx * dx + dz * dz);
+                    if (far > 4.5) continue;
+                    boolean rim = far > 3.4;
+                    for (int y = -1; y < towers; y++) if (rim || y == -1 || y == towers - 1) put(cx + dx, floor + y, cz + dz, y == towers - 1 && !rim ? stuff.wood : old());
+                    if (rim && (dx + dz & 1) == 0) put(cx + dx, floor + towers, cz + dz, stuff.wall);
+                    // Arrow slits.
+                    if (rim && (dx == 0 || dz == 0)) for (int y = 5; y <= 6; y++) put(cx + dx, floor + y, cz + dz, AIR);
+                }
+                put(cx, floor + towers, cz, stuff.light);
+            }
+            // The keep.
+            for (int dz = -keep; dz <= keep; dz++) for (int dx = -keep; dx <= keep; dx++) {
+                int x = MID + dx, z = MID + dz + 4, ring = Math.max(Math.abs(dx), Math.abs(dz));
+                boolean side = ring == keep, corner = Math.abs(dx) == keep && Math.abs(dz) == keep;
+                put(x, floor - 1, z, stuff.floor);
+                for (int y = 0; y < storeys; y++) {
+                    if (!side) {
+                        if (y % 5 == 4 && !(dx > keep - 4 && dz > keep - 4)) put(x, floor + y, z, stuff.wood);
+                        continue;
+                    }
+                    boolean door = dz == -keep && dx == 0 && y < 3;
+                    boolean window = !corner && y % 5 == 2 && (dx == 0 || dz == 0 || Math.abs(dx) == keep / 2 && Math.abs(dz) == keep || Math.abs(dz) == keep / 2 && Math.abs(dx) == keep);
+                    if (door) continue;
+                    put(x, floor + y, z, window ? stuff.light : corner ? stuff.wall : old());
+                }
+                if (side && ((dx + dz & 1) == 0 || corner)) put(x, floor + storeys, z, stuff.wall);
+                if (!side) put(x, floor + storeys - 1, z, stuff.floor);
+            }
+            // A roof of the land's own kind over the middle of the keep, and what the keep keeps under its floor.
+            for (int y = 0; y < keep - 1; y++) for (int dz = -keep + 2 + y; dz <= keep - 2 - y; dz++) for (int dx = -keep + 2 + y; dx <= keep - 2 - y; dx++) {
+                put(MID + dx, floor + storeys + y, MID + dz + 4, stuff.roof);
+            }
+            put(MID, floor - 2, MID + 4, treasure());
+            put(MID + 1, floor - 2, MID + 4, treasure());
         }
 
         /** The sword of somebody who is not small, lost long ago: point down in the ground and leaning, its hilt far overhead. */
