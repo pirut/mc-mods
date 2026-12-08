@@ -16,6 +16,21 @@ class DiscrepancyTest {
     }
 
     @Test
+    void readsConditions() {
+        Discrepancy d = Discrepancy.parse(json("""
+                {"id": "c1", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]},
+                 "conditions": {"after": "2026-12-18", "time": "night", "weather": "rain"}}"""));
+        assertFalse(d.conditions().released(java.time.Instant.parse("2026-12-17T23:59:59Z")));
+        assertTrue(d.conditions().released(java.time.Instant.parse("2026-12-18T00:00:00Z")));
+        assertEquals("night", d.conditions().time());
+        assertEquals("rain", d.conditions().weather());
+        assertTrue(Discrepancy.parse(json("""
+                {"id": "c2", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}}""")).conditions().released(java.time.Instant.EPOCH));
+        assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
+                {"id": "c3", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}, "conditions": {"moon": "full"}}""")));
+    }
+
+    @Test
     void readsASign() {
         Discrepancy d = Discrepancy.parse(json("""
                 {"id": "001", "season": 1, "lat": 48.8584, "lon": 2.2945, "kind": "sign",

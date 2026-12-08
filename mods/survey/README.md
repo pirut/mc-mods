@@ -40,7 +40,7 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 | `find_offset` | no | `[x, y, z]` from the base where a player logs it (default the base itself). |
 | `find_radius` | no | How close, in blocks, a player must come to log it (1 to 64, default 6). |
 | `code` | no | A fixed code for this point, used only when no code key is loaded (see below). |
-| `conditions` | no | Not supported yet: ignored with a warning. |
+| `conditions` | no | When it shows itself. `after` (a UTC date like `2026-12-18` or an instant like `2026-12-18T17:00:00Z`) holds the whole point back: it is not built or found before then. `time` (`day` or `night`) and `weather` (`clear`, `rain` or `thunder`) only gate the find: the point stands there, but is logged only then. Other keys are an error. |
 
 ### Sites
 
