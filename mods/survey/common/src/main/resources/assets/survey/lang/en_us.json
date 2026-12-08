@@ -1,0 +1,9 @@
+{
+  "survey.found.title": "Discrepancy %s",
+  "survey.found.subtitle": "Logged. Code: %s",
+  "survey.found.chat": "Discrepancy %s logged. Code: %s",
+  "survey.found.copy": "Click to copy the code",
+  "survey.log.none": "You have not logged anything yet.",
+  "survey.log.header": "Your log (%s):",
+  "survey.log.entry": "%s  code %s"
+}

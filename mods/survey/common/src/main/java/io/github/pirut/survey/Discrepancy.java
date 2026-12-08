@@ -1,0 +1,91 @@
+package io.github.pirut.survey;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import net.minecraft.resources.ResourceLocation;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalDouble;
+
+/**
+ * One point, read from {@code data/<namespace>/survey/discrepancy/<name>.json}. See the mod's README for the format.
+ *
+ * @param id          its number in the archive, such as {@code 001}; unique across every datapack
+ * @param season      which season it belongs to (only recorded for now)
+ * @param latitude    degrees, -90 to 90
+ * @param longitude   degrees, -180 to 180
+ * @param elevation   metres above sea level for its base, or empty to sit on the ground
+ * @param kind        what it is
+ * @param text        a sign's lines (up to four)
+ * @param structure   a structure template, for {@link Kind#STRUCTURE}
+ * @param findRadius  how close, in blocks, a player must come to log it
+ * @param code        what the player is given when they log it
+ */
+public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
+                          List<String> text, @Nullable ResourceLocation structure, int findRadius, String code) {
+
+    public enum Kind {
+        SIGN, STRUCTURE;
+
+        static Kind parse(String s) {
+            return switch (s) {
+                case "sign" -> SIGN;
+                case "structure" -> STRUCTURE;
+                case "terrain", "far", "sound" -> throw new IllegalArgumentException("kind \"" + s + "\" is not supported yet");
+                default -> throw new IllegalArgumentException("unknown kind \"" + s + "\"");
+            };
+        }
+    }
+
+    public static final int DEFAULT_FIND_RADIUS = 6;
+
+    /** Reads one entry, or throws {@link IllegalArgumentException} saying what is wrong with it. */
+    public static Discrepancy parse(JsonElement element) {
+        if (!element.isJsonObject()) throw new IllegalArgumentException("not a JSON object");
+        JsonObject o = element.getAsJsonObject();
+        String id = string(o, "id");
+        if (!id.matches("[A-Za-z0-9_-]{1,32}")) throw new IllegalArgumentException("id must be 1-32 letters, digits, - or _");
+        int season = o.has("season") ? o.get("season").getAsInt() : 0;
+        double lat = number(o, "lat"), lon = number(o, "lon");
+        if (lat < -90 || lat > 90) throw new IllegalArgumentException("lat must be -90 to 90");
+        if (lon < -180 || lon > 180) throw new IllegalArgumentException("lon must be -180 to 180");
+        OptionalDouble elevation = o.has("elevation_m") ? OptionalDouble.of(number(o, "elevation_m")) : OptionalDouble.empty();
+        Kind kind = Kind.parse(string(o, "kind"));
+        JsonObject payload = o.has("payload") && o.get("payload").isJsonObject() ? o.getAsJsonObject("payload") : new JsonObject();
+        List<String> text = new ArrayList<>();
+        ResourceLocation structure = null;
+        switch (kind) {
+            case SIGN -> {
+                if (!payload.has("text") || !payload.get("text").isJsonArray()) throw new IllegalArgumentException("a sign needs payload.text, a list of lines");
+                JsonArray lines = payload.getAsJsonArray("text");
+                if (lines.isEmpty() || lines.size() > 4) throw new IllegalArgumentException("payload.text needs 1 to 4 lines");
+                for (JsonElement line : lines) text.add(line.getAsString());
+            }
+            case STRUCTURE -> {
+                structure = ResourceLocation.tryParse(string(payload, "structure"));
+                if (structure == null) throw new IllegalArgumentException("payload.structure is not a valid id");
+            }
+        }
+        int radius = o.has("find_radius") ? o.get("find_radius").getAsInt() : DEFAULT_FIND_RADIUS;
+        if (radius < 1 || radius > 64) throw new IllegalArgumentException("find_radius must be 1 to 64");
+        String code = string(o, "code");
+        if (o.has("conditions")) Survey.LOG.warn("Discrepancy {}: conditions are not supported yet and are ignored", id);
+        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, radius, code);
+    }
+
+    private static String string(JsonObject o, String key) {
+        if (!o.has(key) || !o.get(key).isJsonPrimitive()) throw new IllegalArgumentException("missing \"" + key + "\"");
+        return o.get(key).getAsString();
+    }
+
+    private static double number(JsonObject o, String key) {
+        if (!o.has(key) || !o.get(key).isJsonPrimitive() || !o.get(key).getAsJsonPrimitive().isNumber())
+            throw new IllegalArgumentException("missing number \"" + key + "\"");
+        double d = o.get(key).getAsDouble();
+        if (!Double.isFinite(d)) throw new IllegalArgumentException("\"" + key + "\" is not a finite number");
+        return d;
+    }
+}

@@ -1,0 +1,15 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+neoForge {
+    // Unit tests run with the game's classes on the classpath (no game launch needed for the parsing tests).
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+    }
+}
+
+tasks.named('test', Test) {
+    testLogging { events 'passed', 'failed', 'skipped'; exceptionFormat 'full' }
+}
