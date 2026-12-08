@@ -781,6 +781,25 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] small things: a small sheep dead {} left {} {}", !sheep.get().isAlive(), left, where());
         shot("fabric-0693-small-loot");
         if (left.contains("size 1.0")) throw new IllegalStateException("a small creature left something full size behind");
+
+        // A fall of a dozen small blocks hurts a small player as a fall of a dozen blocks does.
+        float[] health = new float[2];
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            p.setHealth(p.getMaxHealth());
+            health[0] = p.getHealth();
+            p.teleportTo(p.serverLevel(), p.getX(), p.getY() + 12.0 / 128, p.getZ(), p.getYRot(), p.getXRot());
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(3500);
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            health[1] = p.getHealth();
+            p.setHealth(p.getMaxHealth());
+            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+        }).get(60, TimeUnit.SECONDS);
+        LOG.info("[smoke] small things: a fall of 12 small blocks took health from {} to {} {}", health[0], health[1], where());
+        if (health[1] > health[0] - 4 || health[1] <= 0) throw new IllegalStateException("a fall of 12 small blocks did not hurt a small player as 12 blocks would");
     }
 
     private void mobs() throws Exception {

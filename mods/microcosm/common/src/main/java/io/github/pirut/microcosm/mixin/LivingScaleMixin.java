@@ -50,4 +50,17 @@ abstract class LivingScaleMixin {
     private void microcosm$noGiantPuff(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
         if (((LivingEntity) (Object) this).getScale() <= InPlace.WALKS) info.cancel();
     }
+
+    /**
+     * A small player's fall is counted in their own blocks: four small blocks down starts to hurt and the drop off the
+     * edge of a full-size block is the end, as a fall of 128 blocks is. (JR's choice, 2026-12-08. Players only: the small
+     * animals wander off ledges all day.)
+     */
+    @org.spongepowered.asm.mixin.injection.ModifyVariable(method = "causeFallDamage", at = @At("HEAD"), argsOnly = true, ordinal = 0)
+    private float microcosm$ownSizeFall(float fallDistance) {
+        LivingEntity self = (LivingEntity) (Object) this;
+        if (!(self instanceof net.minecraft.world.entity.player.Player)) return fallDistance;
+        float scale = self.getScale();
+        return scale <= InPlace.WALKS ? fallDistance / scale : fallDistance;
+    }
 }
