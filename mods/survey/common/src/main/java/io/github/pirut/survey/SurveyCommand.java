@@ -34,6 +34,8 @@ public final class SurveyCommand {
                         .then(Commands.literal("list").executes(SurveyCommand::list))
                         .then(Commands.literal("where").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
                                 .executes(SurveyCommand::where)))
+                        .then(Commands.literal("build").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
+                                .executes(SurveyCommand::build)))
                         .then(Commands.literal("unplace").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
                                 .executes(SurveyCommand::unplace)))
                         .then(Commands.literal("forget").then(Commands.argument("player", EntityArgument.player())
@@ -86,6 +88,15 @@ public final class SurveyCommand {
         c.getSource().sendSuccess(() -> Component.literal(d.id() + ": " + blocks + ". ")
                 .append(Component.literal(go).withStyle(s -> s.withColor(ChatFormatting.AQUA)
                         .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, go)))), false);
+        return 1;
+    }
+
+    /** Builds a point where the command runs, in any world, without recording it: for checking content. */
+    private static int build(CommandContext<CommandSourceStack> c) {
+        Discrepancy d = byId(c);
+        if (d == null) return 0;
+        c.getSource().sendSuccess(() -> Component.literal("Building " + d.id() + " here (a preview; nothing is recorded)"), true);
+        Placer.preview(c.getSource().getLevel(), d, net.minecraft.core.BlockPos.containing(c.getSource().getPosition()), c.getSource());
         return 1;
     }
 

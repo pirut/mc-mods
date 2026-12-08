@@ -32,7 +32,7 @@ public final class SurveyConfig {
         c.remoteListUrl = PropertiesFile.string(p, "remoteListUrl", c.remoteListUrl).trim();
         c.remoteListMinutes = Math.max(5, PropertiesFile.integer(p, "remoteListMinutes", c.remoteListMinutes));
         c.reportUrl = PropertiesFile.string(p, "reportUrl", c.reportUrl).trim();
-        if (!c.reportUrl.isEmpty() && !c.reportUrl.startsWith("https://")) {
+        if (!c.reportUrl.isEmpty() && !c.reportUrl.startsWith("https://") && !c.reportUrl.startsWith("post:https://")) {
             Survey.LOG.warn("reportUrl must be an https:// link; ignored");
             c.reportUrl = "";
         }

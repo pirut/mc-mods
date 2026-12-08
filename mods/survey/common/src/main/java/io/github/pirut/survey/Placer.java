@@ -51,9 +51,65 @@ public final class Placer {
         XZ.clear();
         COMPLAINED.clear();
         JOBS.clear();
+        PREVIEWS.clear();
+        previewJob = null;
+    }
+
+    /** Operator previews ({@code /survey admin build}): steps queued at a fixed base, built in any world. */
+    private static final java.util.ArrayDeque<Preview> PREVIEWS = new java.util.ArrayDeque<>();
+
+    private record Preview(ServerLevel level, Discrepancy d, BlockPos base, int step, net.minecraft.commands.CommandSourceStack source) {
+    }
+
+    /** Builds a point at {@code base} in any level, for testing content. Nothing is recorded. */
+    public static void preview(ServerLevel level, Discrepancy d, BlockPos base, net.minecraft.commands.CommandSourceStack source) {
+        if (d.kind() != Discrepancy.Kind.SITE) {
+            boolean ok = place(level, d, base);
+            source.sendSuccess(() -> Component.literal(ok ? "Built " + d.id() : "Couldn't build " + d.id() + " (see the log)"), true);
+            return;
+        }
+        PREVIEWS.add(new Preview(level, d, base, 0, source));
+    }
+
+    private static Site.Job previewJob;
+
+    private static void runPreview() {
+        Preview p = PREVIEWS.peek();
+        if (p == null) return;
+        if (p.step() >= p.d().steps().size()) {
+            PREVIEWS.poll();
+            p.source().sendSuccess(() -> Component.literal("Built " + p.d().id() + " (" + p.d().steps().size() + " steps)"), true);
+            Survey.LOG.info("Preview of {} built at {}", p.d().id(), p.base().toShortString());
+            return;
+        }
+        Site.Step step = p.d().steps().get(p.step());
+        if (previewJob == null) {
+            BlockPos[] bounds = Site.bounds(p.level(), step, p.base());
+            if (bounds == null || !Site.loaded(p.level(), bounds[0], bounds[1])) {
+                PREVIEWS.poll();
+                previewJob = null;
+                Survey.LOG.warn("Preview of {} stopped at step {}", p.d().id(), p.step() + 1);
+                p.source().sendFailure(Component.literal("Stopped " + p.d().id() + " at step " + (p.step() + 1) + " ("
+                        + Site.describe(step) + "): " + (bounds == null ? "its structure is missing" : "not all of it is loaded")));
+                return;
+            }
+            previewJob = new Site.Job(step, p.base(), bounds[0], bounds[1]);
+        }
+        Boolean done = previewJob.run(p.level(), BLOCKS_PER_TICK);
+        if (done == null) {
+            PREVIEWS.poll();
+            p.source().sendFailure(Component.literal("Step " + (p.step() + 1) + " (" + Site.describe(step) + ") failed; see the log"));
+            Survey.LOG.warn("Preview of {} failed at step {} ({})", p.d().id(), p.step() + 1, Site.describe(step));
+            previewJob = null;
+        } else if (done) {
+            previewJob = null;
+            PREVIEWS.poll();
+            PREVIEWS.addFirst(new Preview(p.level(), p.d(), p.base(), p.step() + 1, p.source()));
+        }
     }
 
     public static void tick(MinecraftServer server) {
+        runPreview();
         if (!Earth.present() || Discrepancies.all().isEmpty()) return;
         SurveyData data = SurveyData.of(server);
         if (!JOBS.isEmpty()) runJobs(server, data);

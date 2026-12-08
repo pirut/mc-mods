@@ -101,6 +101,7 @@ the player or the world. A pack that sets `remoteListUrl` should say on its page
 | `/survey log` | anyone | Your logged points and their codes. |
 | `/survey admin list` | operators | Every loaded point and where it was placed. |
 | `/survey admin where <id>` | operators | Its block x and z in this world, and an `/earth goto` to get there. |
+| `/survey admin build <id>` | operators | Builds it where you stand, in any world, without recording it: for checking content. A site stops if part of it is not loaded. |
 | `/survey admin unplace <id>` | operators | Places it again next time (its old blocks stay). |
 | `/survey admin forget <player> <id>` | operators | Lets that player log it again. |
 
