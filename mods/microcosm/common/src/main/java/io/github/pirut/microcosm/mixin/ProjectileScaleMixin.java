@@ -48,7 +48,7 @@ abstract class ProjectileScaleMixin implements Sized {
 
     @Inject(method = "shootFromRotation", at = @At("HEAD"))
     private void microcosm$fromASmallHand(Entity shooter, float xRot, float yRot, float roll, float velocity, float inaccuracy, CallbackInfo info) {
-        if (shooter instanceof LivingEntity living && living.getScale() <= InPlace.WALKS) microcosm$size(living.getScale());
+        if (shooter instanceof LivingEntity living && living.getScale() <= InPlace.WALKS && io.github.pirut.microcosm.Extras.SMALL_ITEMS.on()) microcosm$size(living.getScale());
     }
 
     @Inject(method = "shoot", at = @At("TAIL"))
@@ -73,7 +73,7 @@ abstract class ProjectileScaleMixin implements Sized {
 
     @Inject(method = "recreateFromPacket", at = @At("TAIL"))
     private void microcosm$sizeOfItsOwner(ClientboundAddEntityPacket packet, CallbackInfo info) {
-        if (((Projectile) (Object) this).getOwner() instanceof LivingEntity living && living.getScale() <= InPlace.WALKS) microcosm$size(living.getScale());
+        if (((Projectile) (Object) this).getOwner() instanceof LivingEntity living && living.getScale() <= InPlace.WALKS && io.github.pirut.microcosm.Extras.SMALL_ITEMS.on()) microcosm$size(living.getScale());
     }
 
     @Inject(method = "addAdditionalSaveData", at = @At("TAIL"))

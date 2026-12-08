@@ -33,7 +33,7 @@ abstract class EntityScaleMixin {
     private void microcosm$smallDrops(net.minecraft.world.item.ItemStack stack, float up, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.entity.item.ItemEntity> info) {
         net.minecraft.world.entity.item.ItemEntity item = info.getReturnValue();
         float size = io.github.pirut.microcosm.Sized.of((Entity) (Object) this);
-        if (item == null || size > io.github.pirut.microcosm.InPlace.WALKS) return;
+        if (item == null || size > io.github.pirut.microcosm.InPlace.WALKS || !io.github.pirut.microcosm.Extras.SMALL_ITEMS.on()) return;
         ((io.github.pirut.microcosm.Sized) item).microcosm$size(size);
         item.setDeltaMovement(item.getDeltaMovement().scale(size));
     }

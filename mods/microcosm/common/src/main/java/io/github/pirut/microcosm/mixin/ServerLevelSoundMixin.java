@@ -25,7 +25,7 @@ abstract class ServerLevelSoundMixin {
             at = @At("HEAD"), cancellable = true)
     private void microcosm$smallSounds(Player by, double x, double y, double z, Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed,
             CallbackInfo info) {
-        if (by == null || by.getScale() > InPlace.WALKS) return;
+        if (by == null || by.getScale() > InPlace.WALKS || !io.github.pirut.microcosm.Extras.SMALL_SOUNDS.on()) return;
         info.cancel();
         double reach = 16.0 * by.getScale() * Math.max(volume, 1.0F);
         for (ServerPlayer hearer : ((ServerLevel) (Object) this).players()) {

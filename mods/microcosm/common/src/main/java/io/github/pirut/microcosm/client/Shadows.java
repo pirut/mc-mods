@@ -33,6 +33,7 @@ public final class Shadows {
 
     /** Draws the shadows. Call once a frame when the world, the small world with it, has been drawn. */
     public static void render(Matrix4f view, Camera camera, float partialTick) {
+        if (!io.github.pirut.microcosm.Extras.SHADOWS.on()) return;
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || !mc.options.entityShadows().get()) return;
         MicroTerrain terrain = InPlace.terrain(mc.level);

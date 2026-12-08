@@ -21,6 +21,6 @@ abstract class ThrownScaleMixin {
     private void microcosm$fromTheSmallHand(EntityType<?> type, LivingEntity shooter, Level level, CallbackInfo info) {
         float scale = shooter.getScale();
         if (scale < 0.999F) ((ThrowableProjectile) (Object) this).setPos(shooter.getX(), shooter.getEyeY() - 0.1 * scale, shooter.getZ());
-        if (scale <= InPlace.WALKS) ((Sized) this).microcosm$size(scale);
+        if (scale <= InPlace.WALKS && io.github.pirut.microcosm.Extras.SMALL_ITEMS.on()) ((Sized) this).microcosm$size(scale);
     }
 }

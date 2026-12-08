@@ -26,7 +26,7 @@ abstract class ArrowScaleMixin {
     private void microcosm$fromTheSmallBow(EntityType<?> type, LivingEntity owner, Level level, ItemStack pickup, ItemStack weapon, CallbackInfo info) {
         float scale = owner.getScale();
         if (scale < 0.999F) ((AbstractArrow) (Object) this).setPos(owner.getX(), owner.getEyeY() - 0.1 * scale, owner.getZ());
-        if (scale <= io.github.pirut.microcosm.InPlace.WALKS) ((io.github.pirut.microcosm.Sized) this).microcosm$size(scale);
+        if (scale <= io.github.pirut.microcosm.InPlace.WALKS && io.github.pirut.microcosm.Extras.SMALL_ITEMS.on()) ((io.github.pirut.microcosm.Sized) this).microcosm$size(scale);
     }
 
     @Inject(method = "tick", at = @At("HEAD"))

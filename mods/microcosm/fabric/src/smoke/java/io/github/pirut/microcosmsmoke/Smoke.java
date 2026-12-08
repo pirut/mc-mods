@@ -651,9 +651,31 @@ public final class Smoke implements ClientModInitializer {
             var p = server.getPlayerList().getPlayers().get(0);
             p.getAbilities().flying = false;
             p.onUpdateAbilities();
-            p.teleportTo(p.serverLevel(), p.getX(), p.getY(), p.getZ(), -90, 25);
+            // Open small ground, not the inside of a pyramid or a castle: the nearest block with no wonder on or by it.
+            var level = p.serverLevel();
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            double tx = p.getX(), ty = p.getY(), tz = p.getZ();
+            search:
+            for (int far = 0; far <= 12; far++) for (int dx = -far; dx <= far; dx++) for (int dz = -far; dz <= far; dz++) {
+                if (Math.max(Math.abs(dx), Math.abs(dz)) != far) continue;
+                int x = p.getBlockX() + dx, z = p.getBlockZ() + dz;
+                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+                var below = new net.minecraft.core.BlockPos(x, y - 1, z);
+                var under = level.getBlockState(below);
+                if (!under.isSolidRender(level, below) || under.is(net.minecraft.tags.BlockTags.LEAVES) || !level.getBlockState(below.above()).isAir()) continue;
+                boolean wonder = false;
+                for (int ax = -1; ax <= 1; ax++) for (int az = -1; az <= 1; az++) for (int ay = -2; ay <= 2; ay++) {
+                    wonder |= io.github.pirut.microcosm.gen.Wonders.chosen(terrain.seed(), x + ax, y + ay, z + az);
+                }
+                if (wonder) continue;
+                tx = x + 0.5;
+                tz = z + 0.5;
+                ty = io.github.pirut.microcosm.InPlace.floor(level, terrain, tx, y, tz);
+                break search;
+            }
+            p.teleportTo(level, tx, ty, tz, -90, 25);
         }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(2500);
+        Thread.sleep(4000);
         var dropped = server.submit(() -> server.getPlayerList().getPlayers().get(0).drop(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND), false, true))
                 .get(60, TimeUnit.SECONDS);
         if (dropped == null) throw new IllegalStateException("nothing was thrown down");

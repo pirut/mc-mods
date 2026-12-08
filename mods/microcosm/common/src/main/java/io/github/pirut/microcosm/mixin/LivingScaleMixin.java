@@ -34,7 +34,7 @@ abstract class LivingScaleMixin {
     @Inject(method = "dropExperience", at = @At("HEAD"))
     private void microcosm$leavingSmallExperience(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
         float scale = ((LivingEntity) (Object) this).getScale();
-        io.github.pirut.microcosm.SmallShots.leaving = scale <= InPlace.WALKS ? scale : 1.0F;
+        io.github.pirut.microcosm.SmallShots.leaving = scale <= InPlace.WALKS && io.github.pirut.microcosm.Extras.SMALL_ITEMS.on() ? scale : 1.0F;
     }
 
     @Inject(method = "dropExperience", at = @At("RETURN"))
