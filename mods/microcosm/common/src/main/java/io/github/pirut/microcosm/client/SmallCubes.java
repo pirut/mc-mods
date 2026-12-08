@@ -108,6 +108,8 @@ public final class SmallCubes {
         float red = 1, green = 1, blue = 1;
         /** Whether a plant of the normal world is grown here in small blocks: the game's own flat one is then not drawn. */
         volatile boolean grown;
+        /** Whether this is a small sea in a block of water or lava: the game's own flat sheet of it is then not drawn. */
+        volatile boolean sea;
         /** Whether lamps or a fire burn here, in a village, a camp or a tower: by night the space is lit by them. */
         volatile boolean lamps;
 
@@ -268,6 +270,10 @@ public final class SmallCubes {
         if (!hiding) return;
         HIDDEN.clear();
         if (active) for (Volume volume : SHOWN.values()) if (volume.grown) HIDDEN.add(volume.space);
+        // A block of plain water or lava that is a small sea here: its own sheet lay flat through the small waves.
+        if (active && world != null) for (Volume volume : SHOWN.values()) {
+            if (volume.sea && world.getBlockState(BlockPos.of(volume.space)).getBlock() instanceof net.minecraft.world.level.block.LiquidBlock) HIDDEN.add(volume.space);
+        }
         try {
             CubeMeshes.hide(HIDDEN);
         } catch (RuntimeException | LinkageError failure) {
@@ -376,7 +382,10 @@ public final class SmallCubes {
                 Volume volume = new Volume(space, stamp, step);
                 try {
                     volume.biome = new PalettedContainer<>(biomes.asHolderIdMap(), coloured, PalettedContainer.Strategy.SECTION_BIOMES);
-                    if (sea) sea(made, volume);
+                    if (sea) {
+                        sea(made, volume);
+                        volume.sea = true;
+                    }
                     if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
                     if (ground) wonders(made, volume);

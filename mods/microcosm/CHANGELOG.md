@@ -83,3 +83,5 @@
   proportion: walking, jumping, falling, creative flight (which shot a small player far up), swimming, climbing,
   knockback, elytra and rockets.
 - Grass, flowers, bushes and other plants in the small world can be aimed at and broken, like any small block.
+- A block of water or lava that is a small sea round you no longer also shows the game's own flat sheet of it lying
+  through the small waves.
