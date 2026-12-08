@@ -53,6 +53,14 @@ larger than the view distance still builds near the player and fills in as they 
 placed (and can be found) once every step has gone through. Every step is safe to repeat, so a restart only redoes
 the cube it was on. Offsets are `[x, y, z]` from the base.
 
+**Built with the terrain.** With an Earth Platform that can decorate cubes as they generate (`EarthPlaces.decorateCubes`),
+a site that stands on its own (no `anchor`) and is always there (no `after` date and no `found`), loaded from a
+datapack, has its shapes built into the ground as it generates. Players never see the plain terrain first, and the
+site is there however fast they arrive. Its base is the block above the generated ground (or its `elevation_m`).
+Its structures, lecterns and shelves are still placed once the ground is loaded. `fill_below` fills each column
+under the shape's lowest row down to the first solid block. Ground generated before the site was added (or before
+this version) is left as it is.
+
 | Step | Fields |
 | --- | --- |
 | Shape | `shape`: `box` (`size`), `cylinder`, `ring` (`inner` required), `sphere`, `dome` (upper half sphere), `cone` (narrows to a point `height` above, or below if negative). `radius`, `inner` (hollows it), `height`, `offset` (centre of the bottom; a box's lowest corner). `block`: a block state (`"minecraft:ladder[facing=north]"`) or a weighted mix `["minecraft:sandstone", {"block": "minecraft:sand", "weight": 3}]`. `mode`: `fill` (default), `carve` (air) or `replace_solid` (only where there is already a block). `decay`: 0 to under 1, the share of blocks left out, the same every time, for ruins. `fill_below`: fill each column down to the ground. At most 4,000,000 blocks per shape. |

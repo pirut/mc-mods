@@ -17,3 +17,5 @@
 - The Survey compass (`/survey admin compass`): points at the nearest point a player has not logged, and turns to the next one after each find. A point can opt out with `"compass": false`.
 - Placed and building points save their position as three numbers, so a point above Y 2047 or below -2048 (high
   mountains on an Earth world) loads at the right height after a restart instead of thousands of blocks off.
+- Sites are built into Earth's terrain as it generates (needs an Earth Platform with `EarthPlaces.decorateCubes`), for
+  sites with no anchor, date or finds to wait on. Arriving players no longer see the ground load and then change.

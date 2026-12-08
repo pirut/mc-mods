@@ -52,6 +52,7 @@ public final class Placer {
         COMPLAINED.clear();
         WORK.clear();
         PREVIEWS.clear();
+        Generation.reset();
     }
 
     /** Operator previews ({@code /survey admin build}): sites built at a fixed base in any world, cube by cube. */
@@ -170,9 +171,16 @@ public final class Placer {
             int x = (int) Math.floor(xz[0]), z = (int) Math.floor(xz[1]);
             double dx = player.getX() - x, dz = player.getZ() - z;
             if (dx * dx + dz * dz > (double) PLACE_RANGE * PLACE_RANGE) return;
-            Integer y = baseY(level, d, x, z);
-            if (y == null) return;
-            b = new SurveyData.Building(dim, new BlockPos(x, y, z), 0);
+            BlockPos base;
+            if (builtIntoTerrain(d)) {
+                // Its shapes are already in the generated ground: the base must be the one the cube workers used.
+                base = Generation.base(level, d, (gx, gz) -> Earth.groundY(level, gx, gz));
+            } else {
+                Integer y = baseY(level, d, x, z);
+                base = y == null ? null : new BlockPos(x, y, z);
+            }
+            if (base == null) return;
+            b = new SurveyData.Building(dim, base, 0);
             data.build(d.id(), b);
             Survey.LOG.info("Building site {} at {} ({} steps)", d.id(), b.base().toShortString(), d.steps().size());
         }
@@ -294,6 +302,12 @@ public final class Placer {
                 return true;
             }
             Site.Step step = steps.get(b.stepsDone());
+            if (data != null && step instanceof Site.Shape && builtIntoTerrain(d)) {
+                // Laid as the ground generated (see Generation); laying it again would only flicker.
+                b = new SurveyData.Building(b.dimension(), b.base(), b.stepsDone() + 1, b.debts());
+                data.build(d.id(), b);
+                continue;
+            }
             if (w.cells == null) {
                 BlockPos[] bounds = Site.bounds(level, step, b.base());
                 if (bounds == null) {
@@ -348,6 +362,11 @@ public final class Placer {
         Site.Job job = new Site.Job(step, b.base(), lo, hi);
         job.open = c -> !b.debts().containsKey(c);
         return job;
+    }
+
+    /** Whether a site's shapes are built into Earth's terrain as it generates, rather than here. */
+    private static boolean builtIntoTerrain(Discrepancy d) {
+        return Earth.decorating() && Generation.generated(d);
     }
 
     /** Where the point's base goes: its elevation if it has one, or the ground; null while that is not loaded. */

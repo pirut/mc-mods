@@ -35,6 +35,16 @@ public final class Discrepancies {
         return all.values();
     }
 
+    /** The points from datapacks (not the remote list). */
+    public static Collection<Discrepancy> local() {
+        return local.values();
+    }
+
+    /** Whether this very point came from a datapack (and no remote entry stands in for it). */
+    public static boolean isLocal(Discrepancy d) {
+        return local.get(d.id()) == d;
+    }
+
     public static Discrepancy get(String id) {
         return all.get(id);
     }
