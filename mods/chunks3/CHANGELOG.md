@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.0-beta.11
+
+- **Far terrain follows your view as you turn and move.** The server used to make far terrain in the order it was
+  asked for, so after a turn it first worked through what you had been looking at before. It now keeps each
+  player's waiting far terrain in a schedule ordered by that player's latest view: every half second, and at once
+  on a turn, the game tells the server its new order, and the next free worker takes whatever is wanted most at
+  that moment. Players on a server take turns. `-Dchunks3.far.schedule=false` on the server gives the old queue,
+  `-Dchunks3.far.refresh=0` on the client stops the updates. Old clients and old servers still work together.
+
 ## 0.1.0-beta.10
 
 - **Far terrain loads outward from you.** Every detail level used to fill its own ring at the same time, so the

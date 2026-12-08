@@ -65,6 +65,29 @@ final class FarRequests {
     }
 
     /**
+     * What the server is told when the plan is new, so that it makes what waits in this order: adds to {@code keys},
+     * in the plan's order, the keys {@code asked} for and not back, and between them up to {@code room} keys not
+     * {@code onItsWay}, which are also added to {@code fresh}; each once, {@code most} in all. Returns where in the
+     * plan the keys not on their way stopped being taken, for the usual topping up to go on from.
+     */
+    static int again(LongList plan, int most, int room, LongPredicate asked, LongPredicate onItsWay, LongArrayList keys, LongArrayList fresh) {
+        LongOpenHashSet batch = new LongOpenHashSet();
+        int planned = 0;
+        boolean full = room <= 0;
+        for (int i = 0; i < plan.size() && keys.size() < most; i++) {
+            long key = plan.getLong(i);
+            if (asked.test(key)) { if (batch.add(key)) keys.add(key); }
+            else if (!full && !onItsWay.test(key) && batch.add(key)) {
+                keys.add(key);
+                fresh.add(key);
+                full = fresh.size() >= room;
+            }
+            if (!full) planned = i + 1;
+        }
+        return planned;
+    }
+
+    /**
      * Whether a request is let go at a plan: no longer wanted or asked for too long ago, unless its real column has
      * come and waits to be read, which lets it go once read.
      */
