@@ -2,6 +2,9 @@
 
 ## 0.1.0-beta.10
 
+- **Cube decorators.** Other mods can add to cubes as they are generated (`io.github.pirut.chunks3.gen.CubeDecorators`), so
+  what they add is part of the terrain the first time anyone sees it instead of appearing after the cube loads.
+  Decorators run on the generator's workers, for generated cubes only, and must be deterministic.
 - **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
   smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
   off unless you turn it on ("Smooth far ground" in the settings, or `-Dchunks3.far.smooth=true`); a settings file

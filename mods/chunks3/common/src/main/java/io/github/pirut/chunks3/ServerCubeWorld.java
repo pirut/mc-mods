@@ -516,6 +516,18 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    /**
+     * Other mods' additions to a cube the generator just made ({@link io.github.pirut.chunks3.gen.CubeDecorators}), so
+     * they are part of the terrain from the start. Any thread; throws {@link io.github.pirut.chunks3.gen.CubePending}
+     * when a decorator needs map data still on its way, like the generator itself.
+     */
+    private LevelChunkSection decorate(int x, int y, int z, LevelChunkSection section, List<CompoundTag> blockEntities) {
+        if (section != null && io.github.pirut.chunks3.gen.CubeDecorators.any()) {
+            io.github.pirut.chunks3.gen.CubeDecorators.apply(server, x, y, z, section, blockEntities, generator::surfaceY);
+        }
+        return section;
+    }
+
     /** A generated cube; a failure is a gap tried again shortly. Not made, and not retried, once the server is stopping. */
     private Ready generateCube(long key, int x, int y, int z) {
         // Checked again right before generating: the stop may have been asked for while the save was read, or before
@@ -524,7 +536,7 @@ public final class ServerCubeWorld extends CubeWorld {
         try {
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras extras = new CubeExtras();
-            LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
+            LevelChunkSection section = decorate(x, y, z, generator.generate(x, y, z, blockEntities, entities, extras), blockEntities);
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
@@ -626,7 +638,8 @@ public final class ServerCubeWorld extends CubeWorld {
      */
     public Map<Long, LevelChunkSection> generateFresh(long... keys) {
         FreshBatch<LevelChunkSection> batch = new FreshBatch<>(keys,
-                key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
+                key -> decorate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key),
+                        generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()), new ArrayList<>()),
                 this::admitting).start(nearThreads, syncWorkers);
         try {
             if (server.getServer().isSameThread()) awaitServerTasks(batch::isOver);
@@ -1108,7 +1121,7 @@ public final class ServerCubeWorld extends CubeWorld {
             // Data on its way is waited for here: pregeneration runs off the workers and may block.
             LevelChunkSection section = untilReady(() -> {
                 blockEntities.clear(); entities.clear(); made[0] = new CubeExtras();
-                return generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]);
+                return decorate(cubeX, cy, cubeZ, generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]), blockEntities);
             }, this::admitting);
             if (section == null) throw new PregenerationRejectedException("The cubic world is closing");
             CubeExtras extras = made[0];
