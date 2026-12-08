@@ -29,4 +29,16 @@ abstract class LivingScaleMixin {
         for (AABB part : shape.toAabbs()) if (part.intersects(body)) return;
         info.setReturnValue(false);
     }
+
+    /** The experience a small creature leaves is small: the orbs made while it leaves it take its size. */
+    @Inject(method = "dropExperience", at = @At("HEAD"))
+    private void microcosm$leavingSmallExperience(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        float scale = ((LivingEntity) (Object) this).getScale();
+        io.github.pirut.microcosm.SmallShots.leaving = scale <= InPlace.WALKS ? scale : 1.0F;
+    }
+
+    @Inject(method = "dropExperience", at = @At("RETURN"))
+    private void microcosm$leftExperience(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        io.github.pirut.microcosm.SmallShots.leaving = 1.0F;
+    }
 }

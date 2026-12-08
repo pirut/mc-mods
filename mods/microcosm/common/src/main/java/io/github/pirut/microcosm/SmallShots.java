@@ -13,6 +13,9 @@ import org.jetbrains.annotations.Nullable;
 public final class SmallShots {
     private SmallShots() {}
 
+    /** The size of the creature leaving experience behind just now (the server's thread only): one when none small is. */
+    public static float leaving = 1.0F;
+
     /** The first point of this tick's flight that is inside a solid small block, or null when the way is clear. */
     public static @Nullable Vec3 hit(Entity shot) {
         if (Sized.of(shot) > InPlace.WALKS) return null;

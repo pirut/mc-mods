@@ -692,18 +692,7 @@ public final class Smoke implements ClientModInitializer {
             arrow.set(a);
             return new double[] {io.github.pirut.microcosm.Sized.of(b), b.getDeltaMovement().length() * 128, io.github.pirut.microcosm.Sized.of(a), a.getDeltaMovement().length() * 128};
         }).get(60, TimeUnit.SECONDS);
-        for (int look = 0; look < 12; look++) {
-            Thread.sleep(250);
-            int n = look;
-            String seenNow = call(() -> mc().level.getEntity(arrow.get().getId()) == null ? "not in this game" : "in this game");
-            LOG.info("[smoke] small things: {}", server.submit(() -> {
-                var a = arrow.get();
-                var b = ball.get();
-                return "look " + n + ": arrow " + (a.isRemoved() ? "removed " + a.getRemovalReason() : "there") + " stuck " + a.saveWithoutId(new net.minecraft.nbt.CompoundTag()).getBoolean("inGround")
-                        + " at " + a.position().scale(128) + " moving " + a.getDeltaMovement().scale(128) + " over " + over(a.level(), a) + "; ball " + (b.isRemoved() ? "removed" : "there")
-                        + " at " + b.position().scale(128) + " over " + over(b.level(), b);
-            }).get(60, TimeUnit.SECONDS) + ", " + seenNow);
-        }
+        Thread.sleep(3000);
         double[] shots = server.submit(() -> {
             var b = ball.get();
             var a = arrow.get();
@@ -729,6 +718,37 @@ public final class Smoke implements ClientModInitializer {
         if (sped[1] > 4 || sped[3] > 4) throw new IllegalStateException("a small throw left the hand at full-size speed");
         if (shots[0] != 1 || shots[1] < -1.6 || shots[1] > 3) throw new IllegalStateException("the small snowball did not land on the small ground");
         if (shots[2] != 1 || shots[3] < -1.6 || shots[3] > 3) throw new IllegalStateException("the small arrow did not stick in the small ground");
+
+        // A small sheep dies: its wool, meat and experience are as small as it was.
+        var sheep = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            var level = p.serverLevel();
+            double x = p.getX() + 6.0 / 128, z = p.getZ();
+            double y = io.github.pirut.microcosm.InPlace.floor(level, io.github.pirut.microcosm.InPlace.terrain(level), x, p.getY(), z);
+            var made = io.github.pirut.microcosm.SmallMobs.spawn(level, net.minecraft.world.entity.EntityType.SHEEP, new net.minecraft.world.phys.Vec3(x, y + 1.0 / 128, z), 90);
+            sheep.set(made);
+            if (made != null) made.hurt(level.damageSources().playerAttack(p), 1000.0F);
+        }).get(60, TimeUnit.SECONDS);
+        if (sheep.get() == null) throw new IllegalStateException("no small sheep could be made");
+        Thread.sleep(400);
+        String left = server.submit(() -> {
+            var m = sheep.get();
+            var level = m.level();
+            StringBuilder said = new StringBuilder();
+            float biggest = 0;
+            int things = 0;
+            for (var near : level.getEntities(m, m.getBoundingBox().inflate(0.5), e -> e instanceof net.minecraft.world.entity.item.ItemEntity || e instanceof net.minecraft.world.entity.ExperienceOrb)) {
+                things++;
+                biggest = Math.max(biggest, io.github.pirut.microcosm.Sized.of(near));
+                said.append(near.getType().toShortString()).append(" size ").append(io.github.pirut.microcosm.Sized.of(near)).append(' ')
+                        .append(Math.hypot(near.getX() - m.getX(), near.getZ() - m.getZ()) * 128).append(" small blocks off, ").append(over(level, near)).append(" over the ground; ");
+            }
+            return things + " things, biggest " + biggest + ": " + said;
+        }).get(60, TimeUnit.SECONDS);
+        LOG.info("[smoke] small things: a small sheep dead {} left {} {}", !sheep.get().isAlive(), left, where());
+        shot("fabric-0693-small-loot");
+        if (left.contains("size 1.0")) throw new IllegalStateException("a small creature left something full size behind");
     }
 
     private void mobs() throws Exception {
