@@ -18,7 +18,6 @@
   ended in a hard square of its own color, so far grass, sand, stone and snow looked like a mosaic. Without a
   shader pack their colors now run into each other across the edges, the way biome colors blend up close; the
   blocks themselves keep their shape, and trees keep their outline. `-Dchunks3.far.gradient=false` turns it off.
-
 - **Cubic worlds make their ground and far trees faster.** Reading how high the ground stands went through
   vanilla's terrain from the top of the world down, working out its costly 3D noise in every cell of air on the way.
   It now skips the cells that can be proven air without that noise: where the terrain without it, plus the most
