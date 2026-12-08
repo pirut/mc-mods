@@ -6,6 +6,18 @@
   unpacking took on another thread, so a tick let about 85 through. On a fast machine thousands waited to be
   read, the server ran short of requests, and far loading used three cores of fourteen. A column is now charged
   only the time it takes on the render thread.
+- **Far forests show tree crowns before their trees load.** While far terrain is loading, a forest is drawn from
+  voxels 64 blocks wide or more, and it wore one leaf texture stretched over many blocks, so it looked like a flat
+  painted slab. Without a shader pack those leaves are now drawn block by block as tree crowns with dark gaps
+  between, in the leaves' own color, so the stand-in already reads as a forest seen from above and meets the real
+  trees in front of it. The same goes for far forests past where single trees are drawn.
+  Loading grass, stone, sand and snow get the same care: where blocks can be told apart they show the block's
+  average color, a touch lighter or darker from block to block, instead of one texture stretched over many blocks.
+  `-Dchunks3.far.crowns=false` brings the old look back.
+- **Far block colors blend into each other.** Far terrain is drawn from blocks 8 to 256 blocks wide, and each one
+  ended in a hard square of its own color, so far grass, sand, stone and snow looked like a mosaic. Without a
+  shader pack their colors now run into each other across the edges, the way biome colors blend up close; the
+  blocks themselves keep their shape, and trees keep their outline. `-Dchunks3.far.gradient=false` turns it off.
 
 ## 0.1.0-beta.11
 
