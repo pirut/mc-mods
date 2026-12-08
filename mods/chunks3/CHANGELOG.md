@@ -7,6 +7,8 @@
   painted slab. Without a shader pack those leaves are now drawn block by block as tree crowns with dark gaps
   between, in the leaves' own color, so the stand-in already reads as a forest seen from above and meets the real
   trees in front of it. The same goes for far forests past where single trees are drawn.
+  Loading grass, stone, sand and snow get the same care: where blocks can be told apart they show the block's
+  average color, a touch lighter or darker from block to block, instead of one texture stretched over many blocks.
   `-Dchunks3.far.crowns=false` brings the old look back.
 - **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
   smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
