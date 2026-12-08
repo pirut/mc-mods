@@ -237,9 +237,18 @@ final class FarColumnMesh {
         return grid;
     }
 
+    /** The block and biome {@link #colour} was last asked for: next-door voxel columns mostly share both. */
+    @Nullable private BlockState colouredState;
+    @Nullable private Holder<Biome> colouredBiome;
+    private int coloured;
+
     private int colour(BlockState state, @Nullable Holder<Biome> biome) {
+        if (state == colouredState && biome == colouredBiome) return coloured;
         FarFaces.Face face = job.faces().face(state, Direction.UP);
-        return multiply(face.rgb(), job.faces().tint(state, biome, face)) | (state.is(net.minecraft.tags.BlockTags.LEAVES) ? LEAVES : 0);
+        coloured = multiply(face.rgb(), job.faces().tint(state, biome, face)) | (state.is(net.minecraft.tags.BlockTags.LEAVES) ? LEAVES : 0);
+        colouredState = state;
+        colouredBiome = biome;
+        return coloured;
     }
 
     @Nullable private static Part part(@Nullable BufferBuilder builder, @Nullable ByteBufferBuilder memory) {

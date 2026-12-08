@@ -285,10 +285,9 @@ final class FarGpu {
         int value = faces == null ? 0 : faces.colours;
         grids.ensure(slot + 1);
         if (grids.contents[slot * 4] == value) return;
-        if (mapRanges && BATCH_STAMPS) {
-            grids.contents[slot * 4] = value;
-            gridded.mark(slot);
-        } else grids.upload(slot, new int[] {value, 0, 0, 0});
+        // Uploaded together before the next draw: one write per column taken held every frame up behind it.
+        grids.contents[slot * 4] = value;
+        gridded.mark(slot);
     }
 
     /** Now on the fade clock: hundredths of a second, wrapping in 27 bits; never 0, which stands for "not fading". */
@@ -436,6 +435,7 @@ final class FarGpu {
         bindBuffer(COLUMN_UNIT, columns.texture);
         if (FarShaders.GRADIENT_ON && !packMode) {
             if (mapRanges && BATCH_STAMPS) gridded.flushWhole(grids::publish);
+            else gridded.flush(grids::uploadRange);
             bindBuffer(GRID_UNIT, grids.texture);
         }
         GlStateManager._activeTexture(previousActive);
