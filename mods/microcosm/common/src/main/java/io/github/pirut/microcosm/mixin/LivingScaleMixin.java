@@ -61,6 +61,6 @@ abstract class LivingScaleMixin {
         LivingEntity self = (LivingEntity) (Object) this;
         if (!(self instanceof net.minecraft.world.entity.player.Player)) return fallDistance;
         float scale = self.getScale();
-        return scale <= InPlace.WALKS ? fallDistance / scale : fallDistance;
+        return scale <= InPlace.WALKS && io.github.pirut.microcosm.Extras.SMALL_FALLS.on() ? fallDistance / scale : fallDistance;
     }
 }
