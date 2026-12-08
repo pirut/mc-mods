@@ -18,7 +18,7 @@ class Chunks3ConfigTest {
         assertEquals(Far.DEFAULT_DETAIL, Chunks3Config.FAR_DETAIL.get());
         assertEquals(Chunks3Config.Sharpness.BALANCED, Chunks3Config.FAR_SHARPNESS.get());
         assertEquals(Far.MAX_LEVEL, Chunks3Config.FAR_TEXTURED_LEVELS.get());
-        assertEquals(Chunks3Config.FarSmooth.CUBIC_WORLDS, Chunks3Config.FAR_SMOOTH.get());
+        assertEquals(Chunks3Config.FarSmooth.OFF, Chunks3Config.FAR_SMOOTH.get());
         for (EngineToggles.Toggle toggle : EngineToggles.ALL) {
             assertEquals(toggle.defaultValue(), EngineToggles.get(toggle), toggle.key());
             assertNull(System.getProperty(toggle.systemProperty()), toggle.key());
@@ -28,7 +28,7 @@ class Chunks3ConfigTest {
     @Test void whatIsSavedIsReadBackAndApplied(@TempDir Path dir) {
         Chunks3Config.load(dir);
         EngineToggles.Toggle smooth = EngineToggles.ALL.getFirst();
-        Chunks3Config.setSmooth(Chunks3Config.FarSmooth.OFF);
+        Chunks3Config.setSmooth(Chunks3Config.FarSmooth.ON);
         try {
             Chunks3Config.setDetail(20);
             Chunks3Config.setSharpness(Chunks3Config.Sharpness.SHARP);
@@ -40,17 +40,17 @@ class Chunks3ConfigTest {
             assertEquals(Chunks3Config.Sharpness.SHARP, Chunks3Config.FAR_SHARPNESS.get());
             assertEquals(Far.hole(Chunks3Config.Sharpness.SHARP.scale, 20), Far.hole());
             assertEquals("true", System.getProperty(smooth.systemProperty()));
-            assertEquals(Chunks3Config.FarSmooth.OFF, Chunks3Config.FAR_SMOOTH.get());
-            assertEquals("false", System.getProperty("chunks3.far.smooth"));
+            assertEquals(Chunks3Config.FarSmooth.ON, Chunks3Config.FAR_SMOOTH.get());
+            assertEquals("true", System.getProperty("chunks3.far.smooth"));
         } finally {
             Chunks3Config.setDetail(Far.DEFAULT_DETAIL);
             Chunks3Config.setSharpness(Chunks3Config.Sharpness.FAST);
             Chunks3Config.setToggle(smooth, false);
-            Chunks3Config.setSmooth(Chunks3Config.FarSmooth.CUBIC_WORLDS);
+            Chunks3Config.setSmooth(Chunks3Config.FarSmooth.OFF);
             Chunks3Config.load(dir);
         }
         assertNull(System.getProperty(smooth.systemProperty()));
-        assertNull(System.getProperty("chunks3.far.smooth"), "the default leaves it unset: Cubic worlds alone");
+        assertNull(System.getProperty("chunks3.far.smooth"), "the default leaves it unset: blocks everywhere");
         assertEquals(Far.DEFAULT_DETAIL, Far.detail());
     }
 }

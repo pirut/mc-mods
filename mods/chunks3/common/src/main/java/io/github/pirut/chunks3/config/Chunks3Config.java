@@ -103,10 +103,11 @@ public final class Chunks3Config {
     /**
      * Smooth far ground (see {@code FarMesher#smoothFor}): from 32-block voxels out the ground is drawn as a smooth
      * surface rather than stairs of voxels; the four finer levels, which show what players built, keep their blocks.
-     * In Cubic worlds alone by default, on in every cubic dimension, or off. Read as a world's far terrain starts.
+     * Off by default: far terrain is blocks all the way out, as Minecraft looks. Read as a world's far terrain starts.
+     * A file saved while Cubic worlds were smooth by default ({@code cubic_worlds}) reads as off.
      */
     public enum FarSmooth {
-        CUBIC_WORLDS(null), ON("true"), OFF("false");
+        OFF(null), ON("true");
 
         /** The value of {@code -Dchunks3.far.smooth} it stands for; none for the default. */
         final String property;
@@ -119,7 +120,7 @@ public final class Chunks3Config {
     /** The far terrain's reach (see {@link Far#detail()}): 4 is about 37 km, 11 (the default) about 94 km, 48 about 397 km. */
     public static final IntValue FAR_DETAIL = new IntValue("farDetail", Far.DEFAULT_DETAIL, 4, Far.MAX_DETAIL);
     public static final EnumValue<Sharpness> FAR_SHARPNESS = new EnumValue<>("farSharpness", Sharpness.BALANCED, Sharpness.class);
-    public static final EnumValue<FarSmooth> FAR_SMOOTH = new EnumValue<>("farSmooth", FarSmooth.CUBIC_WORLDS, FarSmooth.class);
+    public static final EnumValue<FarSmooth> FAR_SMOOTH = new EnumValue<>("farSmooth", FarSmooth.OFF, FarSmooth.class);
     /** A frame rate to hold, or 0 for off: sharpness steps down while the game runs slower (see {@code FarGovernor}). */
     public static final IntValue FAR_TARGET_FPS = new IntValue("farTargetFps", 0, 0, 240);
     /** How many far levels are drawn with block textures; coarser ones use flat colours. Read at start. */
@@ -319,7 +320,7 @@ public final class Chunks3Config {
         lines.add(FAR_DETAIL.key + "=" + FAR_DETAIL.get());
         lines.add("# How close coarser far levels take over: fast, balanced, sharp, sharpest, extreme or ultra. Default balanced. Applies at once.");
         lines.add(FAR_SHARPNESS.key + "=" + FAR_SHARPNESS.get().name().toLowerCase(Locale.ROOT));
-        lines.add("# Smooth far ground from 32-block voxels out: cubic_worlds (the default: Cubic worlds alone), on or off. Applies as a world opens.");
+        lines.add("# Smooth far ground from 32-block voxels out, instead of blocks: off (the default) or on. Applies as a world opens.");
         lines.add(FAR_SMOOTH.key + "=" + FAR_SMOOTH.get().name().toLowerCase(Locale.ROOT));
         lines.add("# A frame rate to hold (0 for off): far sharpness steps down while the game runs slower than this.");
         lines.add(FAR_TARGET_FPS.key + "=" + FAR_TARGET_FPS.get());

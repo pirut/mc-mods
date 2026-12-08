@@ -45,15 +45,11 @@ class FarVisualDetailTest {
         assertFalse(FarAtmosphere.cruises());
     }
 
-    @Test void smoothGroundIsACubicWorldsByDefaultAndKeepsTheEditLevelsBlocks() {
+    @Test void smoothGroundIsOffByDefaultAndKeepsTheEditLevelsBlocks() {
         if (System.getProperty("chunks3.far.smooth") != null) return;
-        assertEquals(Far.EDIT_LEVELS + 1, FarMesher.smoothFor(true), "a Cubic world's far ground is smooth from 32-block voxels out");
-        assertEquals(Integer.MAX_VALUE, FarMesher.smoothFor(false), "a mod's own dimension keeps its blocks");
+        assertEquals(Integer.MAX_VALUE, FarMesher.smoothFor(), "far ground is blocks all the way out unless the setting asks for smooth");
         System.setProperty("chunks3.far.smooth", "true");
-        try { assertEquals(Far.EDIT_LEVELS + 1, FarMesher.smoothFor(false)); }
-        finally { System.clearProperty("chunks3.far.smooth"); }
-        System.setProperty("chunks3.far.smooth", "false");
-        try { assertEquals(Integer.MAX_VALUE, FarMesher.smoothFor(true)); }
+        try { assertEquals(Far.EDIT_LEVELS + 1, FarMesher.smoothFor()); }
         finally { System.clearProperty("chunks3.far.smooth"); }
     }
 
