@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.12
+
+- **Far terrain is read as fast as it arrives.** Each far column taken in was still charged the time its
+  unpacking took on another thread, so a tick let about 85 through. On a fast machine thousands waited to be
+  read, the server ran short of requests, and far loading used three cores of fourteen. A column is now charged
+  only the time it takes on the render thread.
+
 ## 0.1.0-beta.11
 
 - **Far terrain loads up to three times as fast on a fast machine.** The game read at most 32 far columns a tick
