@@ -41,4 +41,13 @@ abstract class LivingScaleMixin {
     private void microcosm$leftExperience(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
         io.github.pirut.microcosm.SmallShots.leaving = 1.0F;
     }
+
+    /**
+     * No puff of smoke when a small creature dies: the game's puffs are each a good part of a block across, and twenty of
+     * them over a creature 1/128 the size are a white wall across a small player's whole view.
+     */
+    @Inject(method = "makePoofParticles", at = @At("HEAD"), cancellable = true)
+    private void microcosm$noGiantPuff(org.spongepowered.asm.mixin.injection.callback.CallbackInfo info) {
+        if (((LivingEntity) (Object) this).getScale() <= InPlace.WALKS) info.cancel();
+    }
 }
