@@ -145,8 +145,9 @@ public final class Shrinking {
         for (Holder<Attribute> attribute : SIZED) modifier(player, attribute, SIZE, scale - 1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, changed);
         // Gravity and jumps were once made smaller here; motion is now kept in the player's own size (LivingEntityMixin).
         for (Holder<Attribute> attribute : RETIRED) modifier(player, attribute, SIZE, 0, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, false);
-        // A fall from a block's edge is a fall of 128 small blocks, and a slow one: it does not hurt.
-        modifier(player, Attributes.FALL_DAMAGE_MULTIPLIER, SOFT_FALL, -1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, scale <= InPlace.WALKS);
+        // With falls counted in small blocks (Extras.SMALL_FALLS, LivingScaleMixin) a fall hurts a small player as it does
+        // anyone. Without, a small player's falls do not hurt at all: off a block's edge is a long, slow way down.
+        modifier(player, Attributes.FALL_DAMAGE_MULTIPLIER, SOFT_FALL, -1, AttributeModifier.Operation.ADD_MULTIPLIED_TOTAL, scale <= InPlace.WALKS && !Extras.SMALL_FALLS.on());
     }
 
     private static final List<Holder<Attribute>> SIZED = List.of(Attributes.STEP_HEIGHT, Attributes.BLOCK_INTERACTION_RANGE,
