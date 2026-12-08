@@ -2057,6 +2057,8 @@ public final class FarRenderer {
     private final class Upload extends FarUploadCursor<Column> {
         final FarMesher.Built result;
         final long bytes;
+        /** The faces, with a blocky column's top colours after them. */
+        final int[] faceData;
         FarGpu.Allocation faces;
         final FarWaterBuffers.Mesh[] water = new FarWaterBuffers.Mesh[5];
         final FarGpu gpu;
@@ -2065,6 +2067,13 @@ public final class FarRenderer {
             this.result = result;
             this.gpu = gpu;
             bytes = result.version() > 0 ? result.bytes() : 0;
+            // A blocky column's top colours go up in the same write as its faces: a second write a column cost as much time again.
+            int[] colours = result.grid() == null ? result.colours() : null;
+            if (colours == null) faceData = result.quads();
+            else {
+                faceData = java.util.Arrays.copyOf(result.quads(), result.quads().length + colours.length);
+                System.arraycopy(colours, 0, faceData, result.quads().length, colours.length);
+            }
         }
 
         @Override void begin() { faces = gpu.reserve(result.quads(), result.counts(), result.points()); }
@@ -2075,7 +2084,7 @@ public final class FarRenderer {
 
         @Override int units(int part) {
             if (part < 2) {
-                int[] data = part == 0 ? result.quads() : result.points();
+                int[] data = part == 0 ? faceData : result.grid();
                 return data == null || faces == null ? 0 : data.length / 4;
             }
             FarMesher.Part mesh = waterPart(part);
@@ -2088,7 +2097,7 @@ public final class FarRenderer {
 
         @Override void write(Column column, int part, int offset, int count) {
             if (part < 2) {
-                gpu.write(faces, part == 0 ? result.quads() : result.points(), offset, count,
+                gpu.write(faces, part == 0 ? faceData : result.grid(), offset, count,
                         part == 0 ? 0 : result.quads().length / 4, part == 0 && result.grid() != null);
             } else {
                 FarMesher.Part mesh = waterPart(part);
