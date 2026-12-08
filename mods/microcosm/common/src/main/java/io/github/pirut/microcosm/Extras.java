@@ -30,7 +30,7 @@ public enum Extras {
     ANIMALS(false, "small sheep, cows, pigs and chickens near small players (server)"),
     MONSTERS(false, "small zombies and spiders near small players in the dark (server)"),
     VILLAGERS(false, "small villagers who trade, in the villages (server)"),
-    SMALL_ITEMS(false, "dropped items, arrows, snowballs and loot of a small player's own size (server)"),
+    SMALL_ITEMS(true, "dropped items, arrows, snowballs and loot of a small player's own size (server)"),
     SMALL_SOUNDS(false, "a small player's sounds carry only a small way (server)"),
     SMALL_RAIN(false, "rain as great drops for a small player, in place of the game's own rain (client)"),
     FISH(false, "small fish in the small seas, only seen (client)"),
