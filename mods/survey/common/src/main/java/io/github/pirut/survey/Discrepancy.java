@@ -24,13 +24,14 @@ import java.util.OptionalDouble;
  * @param structure   a structure template, for {@link Kind#STRUCTURE}
  * @param steps       a site's build steps, for {@link Kind#SITE}
  * @param findRadius  how close, in blocks, a player must come to log it
+ * @param findOffset  where, from its base, a player logs it (a site's heart may be far below its base)
  * @param anchor      another point's id: this one is built at that point's base (plus {@code anchorOffset}) once
  *                    that point is built, instead of at its own latitude and longitude
  * @param code        a fixed code for this point, used when no code key is loaded (see {@link Codes}), or null
  */
 public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
                           List<String> text, @Nullable ResourceLocation structure, List<Site.Step> steps, int findRadius,
-                          @Nullable String code, @Nullable String anchor, BlockPos anchorOffset) {
+                          @Nullable String code, @Nullable String anchor, BlockPos anchorOffset, BlockPos findOffset) {
 
     public enum Kind {
         SIGN, STRUCTURE, SITE;
@@ -65,6 +66,14 @@ public record Discrepancy(String id, int season, double latitude, double longitu
             if (Math.abs(anchorOffset.getX()) > 1024 || Math.abs(anchorOffset.getY()) > 1024 || Math.abs(anchorOffset.getZ()) > 1024)
                 throw new IllegalArgumentException("anchor_offset is too far");
         }
+        BlockPos findOffset = BlockPos.ZERO;
+        if (o.has("find_offset")) {
+            JsonArray a = o.getAsJsonArray("find_offset");
+            if (a.size() != 3) throw new IllegalArgumentException("find_offset must be [x, y, z]");
+            findOffset = new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+            if (Math.abs(findOffset.getX()) > 1024 || Math.abs(findOffset.getY()) > 1024 || Math.abs(findOffset.getZ()) > 1024)
+                throw new IllegalArgumentException("find_offset is too far");
+        }
         // An anchored point may leave out lat and lon (the archive can show its anchor's).
         double lat = anchor != null && !o.has("lat") ? 0 : number(o, "lat"), lon = anchor != null && !o.has("lon") ? 0 : number(o, "lon");
         if (lat < -90 || lat > 90) throw new IllegalArgumentException("lat must be -90 to 90");
@@ -92,7 +101,7 @@ public record Discrepancy(String id, int season, double latitude, double longitu
         if (radius < 1 || radius > 64) throw new IllegalArgumentException("find_radius must be 1 to 64");
         String code = o.has("code") ? string(o, "code") : null;
         if (o.has("conditions")) Survey.LOG.warn("Discrepancy {}: conditions are not supported yet and are ignored", id);
-        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset);
+        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset, findOffset);
     }
 
     private static String string(JsonObject o, String key) {

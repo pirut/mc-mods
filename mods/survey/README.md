@@ -37,6 +37,7 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 | `kind` | yes | `sign`, `structure` or `site`. (`terrain`, `far` and `sound` are refused until they exist.) |
 | `payload` | yes | `sign`: `text`, 1 to 4 lines. `structure`: `structure`, a structure template id (`data/<ns>/structure/<path>.nbt`), centred on the point. `site`: `steps` (below). |
 | `anchor` | no | Another point's id. This point is built at that point's base (plus `anchor_offset`, `[x, y, z]`) once that point is built, and may leave out `lat` and `lon`. |
+| `find_offset` | no | `[x, y, z]` from the base where a player logs it (default the base itself). |
 | `find_radius` | no | How close, in blocks, a player must come to log it (1 to 64, default 6). |
 | `code` | no | A fixed code for this point, used only when no code key is loaded (see below). |
 | `conditions` | no | Not supported yet: ignored with a warning. |

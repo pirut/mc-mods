@@ -68,7 +68,7 @@ public final class Placer {
                     startSite(level, dim, player, d, data);
                 } else if (at == null) {
                     tryPlace(level, dim, player, d, data);
-                } else if (at.dimension().equals(dim) && near(player, at.pos(), d.findRadius())) {
+                } else if (at.dimension().equals(dim) && near(player, at.pos().offset(d.findOffset()), d.findRadius())) {
                     found(player, d, data);
                 }
             }
