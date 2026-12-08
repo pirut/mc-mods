@@ -3884,6 +3884,19 @@ public final class FarRenderer {
      * stand-in long since meshed, the view still stepped down one level every half second: three seconds on a Mac
      * from the stand-in letting go to the ground at its finest.
      */
+    /**
+     * Whether a column gives way to its children without a fade while the far view is still loading (see {@link
+     * #loadingView}); {@code -Dchunks3.far.instantLoad=false} fades always, for comparing.
+     */
+    private static final boolean INSTANT_LOAD = !"false".equals(System.getProperty("chunks3.far.instantLoad"));
+
+    /**
+     * Whether the far view is still coming in: under three quarters of the far terrain in view is real and meshed,
+     * as after a travel or on joining. Flying on over loaded terrain, with only the few new columns at the edge
+     * missing, it is not, and levels fade into each other as before.
+     */
+    private boolean loadingView() { return settledInView * 4 < wantedInView * 3; }
+
     private static final boolean FADE_THROUGH = !"false".equals(System.getProperty("chunks3.far.fadeThrough"));
 
     /**
@@ -3961,8 +3974,11 @@ public final class FarRenderer {
                         return;
                     }
                     column.split = true;
-                    stamp(column, now, level);
-                    handOver(column, level, x, z, bx, bz, now, level);
+                    // While the view is still loading, at once: the fade is there so terrain does not pop as the
+                    // camera moves, and after a travel it only kept ground that was ready off the screen.
+                    int start = INSTANT_LOAD && loadingView() ? 0 : now;
+                    stamp(column, start, level);
+                    handOver(column, level, x, z, bx, bz, start, level);
                 }
                 arriving = age(column, now) < fadeLength.ticks(level);
             } else if (column != null) column.split = true;

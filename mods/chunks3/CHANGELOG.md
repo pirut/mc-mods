@@ -16,6 +16,9 @@
   in and only then gave way to the next, one level every half second, even with every level long since loaded:
   about three seconds from the coarsest stand-in letting go to the ground at its finest. It now fades straight to
   the finest terrain loaded under it. `-Dchunks3.far.fadeThrough=false` gives the old steps.
+- **No fade while a far view is still loading.** After a travel or on joining, far terrain now appears the moment
+  it is ready instead of fading in over 0.6 seconds. Once three quarters of the view is loaded, levels fade into
+  each other as before, so flying on does not pop. `-Dchunks3.far.instantLoad=false` fades always.
 - For mods that move players far (as Earth Platform's travel does): `FarServer.warmGround` makes the first real
   far columns round a landing during the wait for it, and `sendWarmed` sends them and the backdrop with the
   landing instead of waiting for the client to ask (`far.warmGround`, `far.pushBackdrop`).
