@@ -41,6 +41,7 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 | `find_radius` | no | How close, in blocks, a player must come to log it (1 to 64, default 6). |
 | `code` | no | A fixed code for this point, used only when no code key is loaded (see below). |
 | `sound` | no (yes for `sound`) | A sound the point makes once it is in the world, heard at its heart (base plus `find_offset`). `id` (any sound event id, including one only a resource pack defines), `every` (seconds, 2 to 3600, default 30), `radius` (blocks, 1 to 256, default 48), `volume` (above 0 to 16, default 1; above 1 carries further), `pitch` (0.5 to 2, default 1), `until_found` (default true: silent for a player once they have logged it). It sounds only while `conditions` let the point be logged. |
+| `compass` | no | `false` keeps the Survey compass from leading anyone here (default `true`). A compass given for this id still points at it. |
 | `conditions` | no | When it shows itself. `after` (a UTC date like `2026-12-18` or an instant like `2026-12-18T17:00:00Z`) holds the whole point back: it is not built or found before then. `time` (`day` or `night`) and `weather` (`clear`, `rain` or `thunder`) only gate the find: the point stands there, but is logged only then. Other keys are an error. |
 
 ### Sites
@@ -114,7 +115,7 @@ the player or the world. A pack that sets `remoteListUrl` should say on its page
 ## The Survey compass
 
 `/survey admin compass <players> [<id>]` gives each player a compass that points, like a lodestone compass, at `<id>`
-or at the nearest point they have not logged yet (in their world, released, built or not: an unbuilt point inside
+or at the nearest point they have not logged yet (in their world, released, not `"compass": false`, built or not: an unbuilt point inside
 another is aimed at through that one). When the player logs the point it aims at, every Survey compass they carry turns
 to the next nearest; with nothing left, the needle spins. It is a plain compass with custom data `survey_compass`, so a
 pack can hand it out from a function, quest reward or loot table command. Name and lore are the translation keys

@@ -30,11 +30,12 @@ import java.util.OptionalDouble;
  * @param code        a fixed code for this point, used when no code key is loaded (see {@link Codes}), or null
  * @param conditions  when it shows itself and when it can be logged (see {@link Conditions})
  * @param sound       a sound it makes once it is in the world, or null (see {@link Sound})
+ * @param compass     whether a Survey compass may lead players to it (see {@link Compass})
  */
 public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
                           List<String> text, @Nullable ResourceLocation structure, List<Site.Step> steps, int findRadius,
                           @Nullable String code, @Nullable String anchor, BlockPos anchorOffset, BlockPos findOffset,
-                          Conditions conditions, @Nullable Sound sound) {
+                          Conditions conditions, @Nullable Sound sound, boolean compass) {
 
     public enum Kind {
         /** A sign, a structure template, a site built in steps, or nothing at all but a {@link Sound}. */
@@ -115,7 +116,7 @@ public record Discrepancy(String id, int season, double latitude, double longitu
         }
         if (kind == Kind.SOUND && sound == null) throw new IllegalArgumentException("a sound point needs \"sound\"");
         return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset, findOffset,
-                conditions, sound);
+                conditions, sound, !o.has("compass") || o.get("compass").getAsBoolean());
     }
 
     private static String string(JsonObject o, String key) {

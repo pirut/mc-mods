@@ -14,6 +14,6 @@
 - Advancement criterion `survey:found` (optional `id` and `count`), so a pack can reward finds.
 - Optional find reports (`findUrl`): the player's name and code are posted when they log a point.
 - `sound`: any point can make a sound at its heart every so often, and a `sound` point is nothing but that sound.
-- The Survey compass (`/survey admin compass`): points at the nearest point a player has not logged, and turns to the next one after each find.
+- The Survey compass (`/survey admin compass`): points at the nearest point a player has not logged, and turns to the next one after each find. A point can opt out with `"compass": false`.
 - Placed and building points save their position as three numbers, so a point above Y 2047 or below -2048 (high
   mountains on an Earth world) loads at the right height after a restart instead of thousands of blocks off.
