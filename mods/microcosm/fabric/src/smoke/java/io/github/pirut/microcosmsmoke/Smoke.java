@@ -646,12 +646,24 @@ public final class Smoke implements ClientModInitializer {
             arrow.set(a);
             return new double[] {io.github.pirut.microcosm.Sized.of(b), b.getDeltaMovement().length() * 128, io.github.pirut.microcosm.Sized.of(a), a.getDeltaMovement().length() * 128};
         }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(3000);
+        for (int look = 0; look < 12; look++) {
+            Thread.sleep(250);
+            int n = look;
+            String seenNow = call(() -> mc().level.getEntity(arrow.get().getId()) == null ? "not in this game" : "in this game");
+            LOG.info("[smoke] small things: {}", server.submit(() -> {
+                var a = arrow.get();
+                var b = ball.get();
+                return "look " + n + ": arrow " + (a.isRemoved() ? "removed " + a.getRemovalReason() : "there") + " stuck " + a.saveWithoutId(new net.minecraft.nbt.CompoundTag()).getBoolean("inGround")
+                        + " at " + a.position().scale(128) + " moving " + a.getDeltaMovement().scale(128) + " over " + over(a.level(), a) + "; ball " + (b.isRemoved() ? "removed" : "there")
+                        + " at " + b.position().scale(128) + " over " + over(b.level(), b);
+            }).get(60, TimeUnit.SECONDS) + ", " + seenNow);
+        }
         double[] shots = server.submit(() -> {
             var b = ball.get();
             var a = arrow.get();
             var level = (net.minecraft.server.level.ServerLevel) a.level();
             var p = server.getPlayerList().getPlayers().get(0);
+            b.setPos(b.position().subtract(b.getDeltaMovement()));
             return new double[] {b.isRemoved() ? 1 : 0, over(level, b), a.saveWithoutId(new net.minecraft.nbt.CompoundTag()).getBoolean("inGround") ? 1 : 0,
                     over(level, a), Math.hypot(a.getX() - p.getX(), a.getZ() - p.getZ()) * 128, a.getBbWidth() * 128};
         }).get(60, TimeUnit.SECONDS);
