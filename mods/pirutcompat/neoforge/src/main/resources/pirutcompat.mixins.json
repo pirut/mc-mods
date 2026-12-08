@@ -47,7 +47,8 @@
     "RadarCompassReequipMixin",
     "EmfFarPositionMixin",
     "NeruinaConditionalRunnableMixin",
-    "QuarkTotemOfHoldingMixin"
+    "QuarkTotemOfHoldingMixin",
+    "BroccoliumClientRegistriesMixin"
   ],
   "injectors": {
     "defaultRequire": 0
