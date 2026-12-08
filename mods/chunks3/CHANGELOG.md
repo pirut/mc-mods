@@ -2,6 +2,12 @@
 
 ## 0.1.0-beta.10
 
+- **Far forests show tree crowns before their trees load.** While far terrain is loading, a forest is drawn from
+  voxels 64 blocks wide or more, and it wore one leaf texture stretched over many blocks, so it looked like a flat
+  painted slab. Without a shader pack those leaves are now drawn block by block as tree crowns with dark gaps
+  between, in the leaves' own color, so the stand-in already reads as a forest seen from above and meets the real
+  trees in front of it. The same goes for far forests past where single trees are drawn.
+  `-Dchunks3.far.crowns=false` brings the old look back.
 - **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
   smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
   off unless you turn it on ("Smooth far ground" in the settings, or `-Dchunks3.far.smooth=true`); a settings file
