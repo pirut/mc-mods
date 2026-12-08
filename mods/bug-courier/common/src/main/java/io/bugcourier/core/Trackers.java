@@ -40,6 +40,20 @@ public final class Trackers {
         return new Template(name, urlTemplate);
     }
 
+    /**
+     * An HTTPS endpoint that takes the report directly as JSON ({@link SubmitBody}, format 1) and answers with a
+     * reference number. Nothing opens in the browser. Plain http is allowed only for localhost, for testing.
+     */
+    public static Tracker post(String url) {
+        URI uri = URI.create(url.trim());
+        String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
+        String host = uri.getHost();
+        boolean local = "localhost".equals(host) || "127.0.0.1".equals(host);
+        if (host == null || !(scheme.equals("https") || (scheme.equals("http") && local)))
+            throw new IllegalArgumentException("A post tracker needs an https:// link, got " + url);
+        return new Post(uri);
+    }
+
     /** A page that cannot be prefilled; the player pastes the report from the clipboard. */
     public static Tracker link(String url) {
         return new Link(URI.create(url));
@@ -47,7 +61,8 @@ public final class Trackers {
 
     /**
      * Reads what a mod declares: a spec such as {@code github:owner/repo}, {@code gitlab:host/group/project},
-     * {@code gitea:codeberg.org/owner/repo}, or a link such as the {@code issueTrackerURL} in neoforge.mods.toml.
+     * {@code gitea:codeberg.org/owner/repo}, {@code post:https://example.org/reports}, or a link such as the
+     * {@code issueTrackerURL} in neoforge.mods.toml.
      */
     public static Optional<Tracker> parse(String declared) {
         if (declared == null) return Optional.empty();
@@ -56,6 +71,7 @@ public final class Trackers {
         String lower = s.toLowerCase(Locale.ROOT);
         try {
             if (lower.startsWith("github:")) return Optional.of(github(s.substring(7)));
+            if (lower.startsWith("post:")) return Optional.of(post(s.substring(5)));
             if (lower.startsWith("gitlab:")) {
                 String rest = trimSlashes(s.substring(7));
                 int slash = rest.indexOf('/');
@@ -152,6 +168,28 @@ public final class Trackers {
         public URI newIssue(String title, String body, List<String> labels) {
             return URI.create(urlTemplate.replace("{title}", encode(title)).replace("{body}", encode(body))
                     .replace("{labels}", encode(String.join(",", labels))));
+        }
+    }
+
+    private record Post(URI endpoint) implements Tracker {
+        @Override
+        public String displayName() {
+            return endpoint.getHost();
+        }
+
+        @Override
+        public URI newIssue(String title, String body, List<String> labels) {
+            return endpoint;
+        }
+
+        @Override
+        public boolean prefills() {
+            return false;
+        }
+
+        @Override
+        public URI submitEndpoint() {
+            return endpoint;
         }
     }
 

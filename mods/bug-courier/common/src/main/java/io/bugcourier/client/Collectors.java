@@ -55,6 +55,7 @@ final class Collectors {
         Report report = new Report(target.modId(), target.name(), target.version());
         report.setTitle(redact.apply(title));
         report.setDescription(redact.apply(description));
+        if (includePlayer) report.setPlayer(Minecraft.getInstance().getUser().getName());
 
         var env = report.environment();
         env.put(target.name(), target.version());

@@ -35,4 +35,15 @@ class TrackersTest {
         String url = Trackers.github("pirut/earth-platform").newIssue("Far terrain flickers", "a & b", List.of("bug", "player-report")).toString();
         assertEquals("https://github.com/pirut/earth-platform/issues/new?title=Far%20terrain%20flickers&body=a%20%26%20b&labels=bug%2Cplayer-report", url);
     }
+
+    @Test
+    void postTrackersSendDirectly() {
+        Tracker t = Trackers.parse("post:https://www.example.org/survey/api/report").orElseThrow();
+        assertEquals("www.example.org", t.displayName());
+        assertEquals("https://www.example.org/survey/api/report", t.submitEndpoint().toString());
+        assertFalse(t.prefills());
+        assertTrue(Trackers.parse("post:http://localhost:3211/report").isPresent());
+        assertTrue(Trackers.parse("post:http://example.org/report").isEmpty());
+        assertTrue(Trackers.parse("https://github.com/owner/repo").orElseThrow().submitEndpoint() == null);
+    }
 }
