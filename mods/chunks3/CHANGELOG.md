@@ -19,6 +19,11 @@
 - **No fade while a far view is still loading.** After a travel or on joining, far terrain now appears the moment
   it is ready instead of fading in over 0.6 seconds. Once three quarters of the view is loaded, levels fade into
   each other as before, so flying on does not pop. `-Dchunks3.far.instantLoad=false` fades always.
+- **No more strips of missing ground on open hillsides.** Cave culling leaves out the near cubes the camera cannot
+  see into. Past 60 blocks it also asked that the line from a cube's middle back to the camera run through cubes
+  it had reached, and on a slope that middle is often under the ground: whole strips of hillside in plain sight
+  were left undrawn, with far terrain already cut away under them, so a trench showed with the far terrain's side
+  across it. The line is now also tried from each corner of the cube.
 - For mods that move players far (as Earth Platform's travel does): `FarServer.warmGround` makes the first real
   far columns round a landing during the wait for it, and `sendWarmed` sends them and the backdrop with the
   landing instead of waiting for the client to ask (`far.warmGround`, `far.pushBackdrop`).
