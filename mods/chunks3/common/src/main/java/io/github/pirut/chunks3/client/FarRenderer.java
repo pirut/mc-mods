@@ -718,8 +718,8 @@ public final class FarRenderer {
         previewsAsked.defaultReturnValue(Integer.MIN_VALUE / 2);
         // Until the server says it makes them (see #scale), zoomed views stop at level 1.
         FarZoom.finest = Far.MIN_LEVEL;
-        // Smooth far ground in a Cubic world by default (see FarMesher#smoothFor).
-        FarMesher.SMOOTH_FROM = FarMesher.smoothFor(world.client().dimensionTypeRegistration().is(io.github.pirut.chunks3.Cubic.CUBIC_TYPE));
+        // Smooth far ground only where the setting asks for it (see FarMesher#smoothFor).
+        FarMesher.SMOOTH_FROM = FarMesher.smoothFor();
     }
 
     private long diagnosticReceivedColumns, diagnosticReceivedEstimatedBytes;

@@ -17,8 +17,9 @@ import net.minecraft.client.gui.screens.Screen;
 import io.bugcourier.platform.Platform;
 
 /**
- * The browser handoff: save the zip, copy the full report, open the tracker's new-issue page filled in.
- * No account, token or server of ours is involved; the player files the issue themselves.
+ * Sends a report the player approved. Usually the browser handoff: save the zip, copy the full report, open the
+ * tracker's new-issue page filled in, and the player files the issue there. A {@code post:} tracker instead takes
+ * the report as JSON over HTTPS ({@link Submitter}); the zip and clipboard copy are made either way.
  */
 final class Sender {
     private static final Cooldown COOLDOWN = new Cooldown(Clock.systemUTC(), Duration.ofMinutes(5));
@@ -46,12 +47,21 @@ final class Sender {
             BugCourier.LOG.error("Could not save the bug report zip", e);
         }
         mc.keyboardHandler.setClipboard(full);
+        if (target.tracker().submitEndpoint() != null) {
+            SubmittedScreen screen = new SubmittedScreen(formParent(form), target, report, zip, full);
+            screen.start();
+            return screen;
+        }
         IssueBody.Prefilled prefilled = IssueBody.prefill(report, target.tracker(), target.labels(), name, libraryVersion());
         Util.getPlatform().openUri(prefilled.uri());
         COOLDOWN.mark(target.modId());
         BugCourier.LOG.info("Opened a bug report for {} at {} ({} character link)", target.modId(), target.tracker().displayName(),
                 prefilled.uri().toString().length());
         return new SentScreen(formParent(form), target, prefilled, zip, full);
+    }
+
+    static void markSent(String modId) {
+        COOLDOWN.mark(modId);
     }
 
     private static Screen formParent(Screen form) {

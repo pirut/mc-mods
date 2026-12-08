@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0
+
+- **Reports can go straight to a mod's own server.** A mod can set its tracker to `post:https://...`; the last
+  step then reads **Send report**, sends the report you saw in the preview as JSON, and shows the reference
+  number the server gives back. If sending fails you can try again, copy the report, or open the saved zip.
+  The JSON format is in the README.
+
 ## 0.1.1
 
 - **Pirut Lib is now a separate download.** It is no longer packed inside this mod. Launchers that install from Modrinth or CurseForge add it for you; if you install jars by hand, put [Pirut Lib](https://modrinth.com/mod/pirut-lib) in your mods folder too.

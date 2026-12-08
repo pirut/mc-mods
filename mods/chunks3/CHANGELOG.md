@@ -2,24 +2,36 @@
 
 ## 0.1.0-beta.10
 
-- **Far terrain loads outward from you, in rings.** Every detail level used to fill its own ring at the same time,
-  so mountains 50 km away stood finished while the ground on the way to them was still coming. Real far terrain is
-  now asked for, made and meshed by how many blocks away it is, nearest first, with what you are looking at ahead
-  of what is behind you. The quick stand-ins still draw the horizon first.
-- **Coarse slabs near you give way sooner.** A coarse far column is only replaced once all four finer columns
-  under it are in. The one of the four behind you used to come seconds after the three in view, and the coarse
-  slab stood over them until then, with walls at the edges of the view. The four now load and mesh together, and
-  each coarse column comes just before the ones that replace it.
+- **Far terrain loads outward from you.** Every detail level used to fill its own ring at the same time, so the
+  middle distance often stood finished while the ground in front of you was still a flat coarse slab. Real far
+  terrain is now asked for, made and meshed by how many blocks away it is, nearest first, with what you are looking
+  at ahead of what is behind you. On a 14-core M4 Pro the ground near the player turned real 3 to 5 seconds after
+  arriving in every run, where the old order took 3 to 10 seconds from one run to the next. The quick stand-ins
+  still draw the horizon first. `-Dchunks3.far.ringOrder=false` gives the old order.
+- **Coarse slabs near you give way sooner.** A coarse far column is only replaced once every finer column under it
+  is in, including the ones behind you. Those used to be asked for and meshed last, and the coarsest stand-in could
+  stand over ground that was all there for another seven seconds. A coarse column's pieces now come together, just
+  before the finer ones that replace them, and are meshed in the order they were asked for.
 - The share of far terrain "settled" in F3 and the performance log counts real terrain only. Stand-ins counted
   too, so it could read 100% over a view still drawn in stand-ins.
-  `-Dchunks3.far.ringOrder=false` gives the old order.
 - **Far terrain loads about twice as fast on machines with many cores.** The client kept at most 192 far columns
   asked for at a time and the server sent at most 64 a tick, which left a fast machine's far workers idle between
   ticks. The client now keeps about a second of the server's own pace asked for (up to 4,096) and the server sends
-  up to 1,024 a tick. On a 14-core M4 Pro the far terrain in view was 99% loaded 7 seconds after arriving with the
-  limits raised by hand, against 14 seconds.
+  up to 1,024 a tick. On a 14-core M4 Pro the whole far view was loaded about 20 seconds after arriving, against 37.
 - Sorting the list of missing far columns no longer looks two ranks up in a map at every comparison (about a seventh
   of the render thread while a far view filled).
+- **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
+  smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
+  off unless you turn it on ("Smooth far ground" in the settings, or `-Dchunks3.far.smooth=true`); a settings file
+  that still says `cubic_worlds` reads as off.
+- **Far blocks are lit like blocks.** Without a shader pack, far blocks keep their lit tops and shaded sides until
+  a voxel is about a pixel wide. Before, from ten pixels down, a stepped hillside was lit as one slope, so far hills
+  looked like a smooth surface with a texture on it. Under a shader pack nothing changes.
+  `-Dchunks3.far.faceLight=false` brings the old lighting back.
+- **Far forests stand up.** In Cubic worlds a forest too far to show single trees was a flat slab or sheet of
+  leaves. It now stands a tree's height above the ground round it, each 8-block square by its own height, so it
+  has an edge and an uneven top like the trees nearer in. Leaf textures' holes on far voxels are filled with shaded
+  leaf color instead of black.
 - **Ships stay precise however far they fly.** Sable's physics works in 32-bit floats, so Chunks3 keeps its scene near
   zero by subtracting an origin from every position. That origin was set by the first ship and only moved once the
   scene was empty, so a ship that flew or was teleported far from where the first one was built lost precision: at
