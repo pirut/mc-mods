@@ -1,5 +1,7 @@
 package io.github.pirut.microcosm.mixin;
 
+import io.github.pirut.microcosm.InPlace;
+import io.github.pirut.microcosm.Sized;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.projectile.ThrowableProjectile;
@@ -11,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * A thrown thing starts a tenth of a block under the thrower's eye: for a small thrower that is thirteen of their own
- * blocks down, inside the ground they stand on. It starts just under a small thrower's eye.
+ * blocks down, inside the ground they stand on. It starts just under a small thrower's eye, and is as small as they are.
  */
 @Mixin(ThrowableProjectile.class)
 abstract class ThrownScaleMixin {
@@ -19,5 +21,6 @@ abstract class ThrownScaleMixin {
     private void microcosm$fromTheSmallHand(EntityType<?> type, LivingEntity shooter, Level level, CallbackInfo info) {
         float scale = shooter.getScale();
         if (scale < 0.999F) ((ThrowableProjectile) (Object) this).setPos(shooter.getX(), shooter.getEyeY() - 0.1 * scale, shooter.getZ());
+        if (scale <= InPlace.WALKS) ((Sized) this).microcosm$size(scale);
     }
 }

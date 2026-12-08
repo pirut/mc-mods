@@ -17,11 +17,20 @@ import org.spongepowered.asm.mixin.injection.ModifyConstant;
 abstract class EntityScaleMixin {
     @ModifyConstant(method = "move", constant = @Constant(doubleValue = 1.0E-7))
     private double microcosm$leastStep(double least) {
-        if ((Object) this instanceof LivingEntity living) {
-            float scale = living.getScale();
-            if (scale < 0.999F) return least * scale * scale;
-        }
-        return least;
+        float scale = io.github.pirut.microcosm.Sized.of((Entity) (Object) this);
+        return scale < 0.999F ? least * scale * scale : least;
+    }
+
+    /** A thing from a small hand falls as a thing its size does: as far in its own lengths as any other in theirs. */
+    @org.spongepowered.asm.mixin.injection.Inject(method = "getGravity", at = @org.spongepowered.asm.mixin.injection.At("RETURN"), cancellable = true)
+    private void microcosm$smallFall(org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Double> info) {
+        if ((Object) this instanceof io.github.pirut.microcosm.Sized sized && sized.microcosm$size() < 0.999F) info.setReturnValue(info.getReturnValue() * sized.microcosm$size());
+    }
+
+    /** ...and is as small to bump into as it looks. */
+    @org.spongepowered.asm.mixin.injection.Inject(method = "getDimensions", at = @org.spongepowered.asm.mixin.injection.At("RETURN"), cancellable = true)
+    private void microcosm$smallBox(net.minecraft.world.entity.Pose pose, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.entity.EntityDimensions> info) {
+        if ((Object) this instanceof io.github.pirut.microcosm.Sized sized && sized.microcosm$size() < 0.999F) info.setReturnValue(info.getReturnValue().scale(sized.microcosm$size()));
     }
 
     /**

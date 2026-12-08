@@ -382,7 +382,7 @@ public final class InPlace {
 
     /** What an entity moving through a box can run into, with the small world's blocks added for one small enough. */
     public static List<VoxelShape> shapes(Entity entity, AABB box, List<VoxelShape> others) {
-        if (!(entity instanceof LivingEntity living) || living.getScale() > WALKS) return others;
+        if (Sized.of(entity) > WALKS) return others;
         MicroTerrain terrain = terrain(entity.level());
         if (terrain == null) return others;
         int scale = MicroSpace.SCALE;

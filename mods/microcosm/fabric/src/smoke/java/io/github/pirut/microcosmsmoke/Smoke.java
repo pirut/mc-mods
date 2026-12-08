@@ -329,6 +329,7 @@ public final class Smoke implements ClientModInitializer {
         step("giant", this::giant);
         step("flora", this::flora);
         step("mobs", this::mobs);
+        step("small things", this::smallThings);
         step("rain", this::rain);
         step("wonders", this::wonders);
         step("grow", () -> {
@@ -583,6 +584,93 @@ public final class Smoke implements ClientModInitializer {
         server.submit(() -> server.overworld().setWeatherParameters(6000, 0, false, false)).get(60, TimeUnit.SECONDS);
         if (wet && now[1] <= before[1]) throw new IllegalStateException("it rains on the player and no drop has landed");
         Thread.sleep(3000);
+    }
+
+    /** How many small blocks a thing is over the small ground under it: -99 inside the ground, 999 with none under it. */
+    private static double over(net.minecraft.world.level.Level level, net.minecraft.world.entity.Entity thing) {
+        var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+        if (terrain == null) return 999;
+        int ix = (int) Math.floor(thing.getX() * 128), iz = (int) Math.floor(thing.getZ() * 128), top = (int) Math.floor(thing.getY() * 128 + 0.3);
+        if (io.github.pirut.microcosm.InPlace.solid(level, terrain, ix, top, iz)) return -99;
+        for (int iy = top - 1; iy >= top - 60; iy--) {
+            if (io.github.pirut.microcosm.InPlace.solid(level, terrain, ix, iy, iz)) return thing.getY() * 128 - (iy + 1);
+        }
+        return 999;
+    }
+
+    /** What a small player throws down, throws and shoots is as small as they are and lands on the small ground. */
+    private void smallThings() throws Exception {
+        var server = mc().getSingleplayerServer();
+        server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(p.serverLevel(), p.getX(), p.getY(), p.getZ(), -90, 25);
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(2500);
+        var dropped = server.submit(() -> server.getPlayerList().getPlayers().get(0).drop(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND), false, true))
+                .get(60, TimeUnit.SECONDS);
+        if (dropped == null) throw new IllegalStateException("nothing was thrown down");
+        Thread.sleep(1500);
+        double[] item = server.submit(() -> {
+            var level = (net.minecraft.server.level.ServerLevel) dropped.level();
+            var p = server.getPlayerList().getPlayers().get(0);
+            return new double[] {io.github.pirut.microcosm.Sized.of(dropped), dropped.getBbWidth() * 128, over(level, dropped), dropped.onGround() ? 1 : 0,
+                    Math.hypot(dropped.getX() - p.getX(), dropped.getZ() - p.getZ()) * 128, dropped.isAlive() ? 1 : 0};
+        }).get(60, TimeUnit.SECONDS);
+        float seen = call(() -> {
+            var mine = mc().level.getEntity(dropped.getId());
+            return mine == null ? -1.0F : io.github.pirut.microcosm.Sized.of(mine);
+        });
+        LOG.info("[smoke] small things: item size {} (this game sees {}), {} small blocks wide, {} small blocks over the small ground, on the ground {}, {} small blocks from the player, there {} {}",
+                item[0], seen, item[1], item[2], item[3] == 1, item[4], item[5] == 1, where());
+        shot("fabric-0691-small-item");
+        server.submit(dropped::discard).get(60, TimeUnit.SECONDS);
+        if (item[0] > 0.01) throw new IllegalStateException("the item a small player threw down is not small");
+        if (seen > 0.01) throw new IllegalStateException("the player's game does not know the thrown item is small");
+        if (item[5] == 1 && (item[2] < -0.6 || item[2] > 0.6)) throw new IllegalStateException("the small item is not lying on the small ground");
+
+        var ball = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.projectile.Snowball>();
+        var arrow = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.projectile.Arrow>();
+        double[] sped = server.submit(() -> {
+            var p = server.getPlayerList().getPlayers().get(0);
+            var level = p.serverLevel();
+            var b = new net.minecraft.world.entity.projectile.Snowball(level, p);
+            b.setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SNOWBALL));
+            b.shootFromRotation(p, p.getXRot(), p.getYRot(), 0.0F, 1.5F, 1.0F);
+            level.addFreshEntity(b);
+            ball.set(b);
+            var a = new net.minecraft.world.entity.projectile.Arrow(level, p, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.ARROW), null);
+            a.shootFromRotation(p, p.getXRot(), p.getYRot(), 0.0F, 1.0F, 1.0F);
+            level.addFreshEntity(a);
+            arrow.set(a);
+            return new double[] {io.github.pirut.microcosm.Sized.of(b), b.getDeltaMovement().length() * 128, io.github.pirut.microcosm.Sized.of(a), a.getDeltaMovement().length() * 128};
+        }).get(60, TimeUnit.SECONDS);
+        Thread.sleep(3000);
+        double[] shots = server.submit(() -> {
+            var b = ball.get();
+            var a = arrow.get();
+            var level = (net.minecraft.server.level.ServerLevel) a.level();
+            var p = server.getPlayerList().getPlayers().get(0);
+            return new double[] {b.isRemoved() ? 1 : 0, over(level, b), a.saveWithoutId(new net.minecraft.nbt.CompoundTag()).getBoolean("inGround") ? 1 : 0,
+                    over(level, a), Math.hypot(a.getX() - p.getX(), a.getZ() - p.getZ()) * 128, a.getBbWidth() * 128};
+        }).get(60, TimeUnit.SECONDS);
+        float arrowSeen = call(() -> {
+            var mine = mc().level.getEntity(arrow.get().getId());
+            return mine == null ? -1.0F : io.github.pirut.microcosm.Sized.of(mine);
+        });
+        LOG.info("[smoke] small things: snowball size {} left the hand at {} small blocks a tick, gone {} at {} small blocks over the small ground; arrow size {} (this game sees {}) left at {}, "
+                + "stuck {} at {} small blocks over the small ground, {} small blocks from the player, {} wide {}",
+                sped[0], sped[1], shots[0] == 1, shots[1], sped[2], arrowSeen, sped[3], shots[2] == 1, shots[3], shots[4], shots[5], where());
+        shot("fabric-0692-small-arrow");
+        server.submit(() -> {
+            ball.get().discard();
+            arrow.get().discard();
+        }).get(60, TimeUnit.SECONDS);
+        if (sped[0] > 0.01 || sped[2] > 0.01) throw new IllegalStateException("what a small player threw or shot is not small");
+        if (sped[1] > 4 || sped[3] > 4) throw new IllegalStateException("a small throw left the hand at full-size speed");
+        if (shots[0] != 1 || shots[1] < -1.6 || shots[1] > 3) throw new IllegalStateException("the small snowball did not land on the small ground");
+        if (shots[2] != 1 || shots[3] < -1.6 || shots[3] > 3) throw new IllegalStateException("the small arrow did not stick in the small ground");
     }
 
     private void mobs() throws Exception {
