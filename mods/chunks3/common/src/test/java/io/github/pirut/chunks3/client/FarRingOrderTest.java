@@ -67,4 +67,11 @@ class FarRingOrderTest {
             }
         }
     }
+
+    @Test void theCoarsestRealMiddlesUnderThePlayersCoarsestColumnAllComeFirst() {
+        // The coarsest column over the player gives way only once all sixteen level 6 columns under it are in.
+        long first = priority(6, 0, 0);
+        for (int x = 0; x < 4; x++) for (int z = 0; z < 4; z++) assertEquals(first, priority(6, x, z));
+        assertTrue(first < priority(Far.MIN_LEVEL, 1, 1), "before the finest columns at the player's feet");
+    }
 }
