@@ -47,13 +47,24 @@ class FarRingOrderTest {
         assertTrue(done > priority(8, Far.hole(8) + 3, 0), "with its children in it is no longer needed");
     }
 
-    @Test void fourSiblingsCountAsInViewTogether() {
-        // Looking east from just east of a level 3 column's west edge: its west children are behind, its east ones ahead.
-        int width = Far.width(2);
-        long ahead = FarRenderer.priority(Far.key(2, -3, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
-        long sibling = FarRenderer.priority(Far.key(2, -4, 0), 0, 0, LOOK_X, LOOK_Z, Far.MIN_LEVEL, true, (l, cx, cz, bx, bz) -> false);
-        // Both behind the player under one parent: the same weight, so only their own distance tells them apart.
-        long gap = sibling - ahead;
-        assertTrue(gap > 0 && gap <= (long) (width * io.github.pirut.chunks3.ViewOrder.BEHIND) * 32 + 32, "siblings stay close in the order: " + gap);
+    @Test void fourSiblingsComeTogether() {
+        // Two level 2 columns under one level 3 parent, behind a player looking east: their parent gives way only
+        // once all four are in, so nothing tells them apart.
+        assertEquals(priority(2, -3, 0), priority(2, -4, 0));
+    }
+
+    @Test void everyCoarserColumnOverAColumnIsAskedForBeforeIt() {
+        // A coarse column stands whole until its four children are in, so a fine column shows only after its whole
+        // chain: none of the chain may wait behind the fine columns nearer the player.
+        for (int x : new int[] {3, 17, 40, -9}) for (int z : new int[] {0, 5, -22}) {
+            long finer = priority(Far.MIN_LEVEL, x, z);
+            for (int level = Far.MIN_LEVEL + 1; level <= 6; level++) {
+                int shift = level - Far.MIN_LEVEL;
+                long coarser = priority(level, x >> shift, z >> shift);
+                if (!Far.refined(level, x >> shift, z >> shift, 0, 0, Far.MIN_LEVEL)) break;
+                assertTrue(coarser <= finer, "level " + level + " over " + x + "," + z + " comes first: " + coarser + " after " + finer);
+                finer = Math.min(finer, coarser);
+            }
+        }
     }
 }
