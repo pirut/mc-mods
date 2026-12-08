@@ -43,7 +43,22 @@ final class VanillaTerrain {
     private static final ResourceKey<DensityFunction> SLOPED_CHEESE =
             ResourceKey.create(Registries.DENSITY_FUNCTION, ResourceLocation.withDefaultNamespace("overworld/sloped_cheese"));
 
+    private static final org.slf4j.Logger LOGGER = com.mojang.logging.LogUtils.getLogger();
     private final DensityFunction terrain, smooth, depth;
+    /**
+     * The terrain without its 3D noise where the terrain is exactly their sum (as vanilla's is), and the most that
+     * noise can ever add; null where a data pack builds it another way. See {@link #airFrom}.
+     */
+    @javax.annotation.Nullable private final DensityFunction ground;
+    private final double noiseMost;
+    /** The 3D noise's largest octaves, read to bound it closer where the whole bound cannot tell; null where they could not be reached. */
+    @javax.annotation.Nullable private final Octaves octaves;
+    @javax.annotation.Nullable private final BlendedNoise noise;
+    /**
+     * Skips the cells of air a height read can prove empty without reading vanilla's 3D noise there;
+     * {@code -Dchunks3.gen.airBound=false} reads every cell from the top as before, for comparing. The same heights.
+     */
+    private static final boolean AIR_BOUND = !"false".equals(System.getProperty("chunks3.gen.airBound"));
     private final Climate.Sampler climate;
     private final MultiNoiseBiomeSource biomes;
     private final Registry<Biome> biomeRegistry;
@@ -57,7 +72,10 @@ final class VanillaTerrain {
      * Vanilla's overworld for a seed, from the worldgen data in {@code lookup} (the server's registries, data
      * packs included). Biomes are handed out as {@code biomeRegistry}'s holders.
      */
-    VanillaTerrain(HolderLookup.Provider lookup, Registry<Biome> biomeRegistry, long seed) {
+    VanillaTerrain(HolderLookup.Provider lookup, Registry<Biome> biomeRegistry, long seed) { this(lookup, biomeRegistry, seed, AIR_BOUND); }
+
+    /** For tests: with or without the air bound. */
+    VanillaTerrain(HolderLookup.Provider lookup, Registry<Biome> biomeRegistry, long seed, boolean airBound) {
         NoiseGeneratorSettings settings = lookup.lookupOrThrow(Registries.NOISE_SETTINGS).getOrThrow(NoiseGeneratorSettings.OVERWORLD).value();
         RandomState state = RandomState.create(settings, lookup.lookupOrThrow(Registries.NOISE), seed);
         PositionalRandomFactory random = settings.getRandomSource().newInstance(seed).forkPositional();
@@ -68,6 +86,13 @@ final class VanillaTerrain {
         this.terrain = cheese.mapAll(wiring);
         // The same terrain without its 3D noise, whose lumps are smaller than the coarse far levels' voxels.
         this.smooth = terrain.mapAll(f -> f instanceof BlendedNoise ? DensityFunctions.zero() : f);
+        Sum sum = airBound ? Sum.of(cheese) : null;
+        this.ground = sum == null ? null : sum.ground.mapAll(wiring);
+        this.noiseMost = sum == null ? 0 : sum.noiseMost;
+        this.octaves = sum == null || wiring.noise == null ? null : Octaves.of(wiring.noise, sum);
+        this.noise = wiring.noise;
+        if (airBound) LOGGER.info("Cubic terrain height reads: {}", ground == null ? "every cell (the terrain is not ground plus 3D noise)"
+                : octaves == null ? "skip air by the noise's whole bound (its octaves could not be reached)" : "skip air by the noise's largest octaves");
         NoiseRouter router = settings.noiseRouter();
         this.depth = router.depth().mapAll(wiring);
         this.climate = new Climate.Sampler(router.temperature().mapAll(wiring), router.vegetation().mapAll(wiring),
@@ -86,6 +111,8 @@ final class VanillaTerrain {
         private final RandomState state;
         private final PositionalRandomFactory random;
         private final Map<DensityFunction, DensityFunction> wired = new HashMap<>();
+        /** The terrain's 3D noise as wired, for {@link Octaves}. */
+        @javax.annotation.Nullable BlendedNoise noise;
 
         Wiring(RandomState state, PositionalRandomFactory random) { this.state = state; this.random = random; }
 
@@ -96,7 +123,7 @@ final class VanillaTerrain {
         @Override public DensityFunction apply(DensityFunction function) { return wired.computeIfAbsent(function, this::wire); }
 
         private DensityFunction wire(DensityFunction function) {
-            if (function instanceof BlendedNoise blended) return blended.withNewRandom(random.fromHashOf(ResourceLocation.withDefaultNamespace("terrain")));
+            if (function instanceof BlendedNoise blended) return noise = blended.withNewRandom(random.fromHashOf(ResourceLocation.withDefaultNamespace("terrain")));
             if (function instanceof DensityFunctions.MarkerOrMarked marker) {
                 String type = ((Enum<?>) (Object) marker.type()).name();
                 return type.equals("FlatCache") || type.equals("Cache2D") ? new Flat(marker.wrapped()) : marker.wrapped();
@@ -202,12 +229,161 @@ final class VanillaTerrain {
         return slide(function.compute(new DensityFunction.SinglePointContext(x, y, z)), y);
     }
 
+    /**
+     * A terrain that is its ground (a function with none of vanilla's 3D noise in it) plus that noise, and the
+     * most the noise can be. Vanilla's {@code sloped_cheese} is {@code add(ground, base_3d_noise)}; anything
+     * else gives null and every cell is read.
+     */
+    private record Sum(DensityFunction ground, double noiseMost, double octaveMost, double xzMultiplier, double yMultiplier, double smear) {
+        @javax.annotation.Nullable static Sum of(DensityFunction terrain) {
+            try {
+                DensityFunction root = held(terrain);
+                Class<?> type = root.getClass();
+                if (!type.isRecord()) return null;
+                java.util.List<DensityFunction> arguments = new java.util.ArrayList<>();
+                boolean add = false;
+                for (java.lang.reflect.RecordComponent part : type.getRecordComponents()) {
+                    java.lang.reflect.Method read = part.getAccessor();
+                    read.setAccessible(true);
+                    if (DensityFunction.class.isAssignableFrom(part.getType())) arguments.add((DensityFunction) read.invoke(root));
+                    else if (part.getType().isEnum()) add = "ADD".equals(((Enum<?>) read.invoke(root)).name());
+                }
+                // Only the two-function sum computes exactly first + second.
+                if (!add || arguments.size() != 2) return null;
+                DensityFunction first = held(arguments.get(0)), second = held(arguments.get(1));
+                if (first instanceof BlendedNoise == second instanceof BlendedNoise) return null;
+                BlendedNoise noise = (BlendedNoise) (first instanceof BlendedNoise ? first : second);
+                DensityFunction ground = first instanceof BlendedNoise ? second : first;
+                int[] noises = new int[1];
+                ground.mapAll(f -> { if (f instanceof BlendedNoise) noises[0]++; return f; });
+                if (noises[0] != 0) return null;
+                com.google.gson.JsonObject json = BlendedNoise.CODEC.codec().codec().encodeStart(com.mojang.serialization.JsonOps.INSTANCE, noise)
+                        .getOrThrow().getAsJsonObject();
+                double xzMultiplier = 684.412 * json.get("xz_scale").getAsDouble(), yMultiplier = 684.412 * json.get("y_scale").getAsDouble();
+                double smear = yMultiplier * json.get("smear_scale_multiplier").getAsDouble();
+                if (!(smear > 0 && smear < 1e6)) return null;
+                return new Sum(ground, noiseMost(smear), octaveMost(smear), xzMultiplier, yMultiplier, smear);
+            } catch (ReflectiveOperationException | RuntimeException failure) {
+                return null;
+            }
+        }
+
+        /** A function behind registry holders (records of one holder), as the router names its parts. */
+        private static DensityFunction held(DensityFunction function) throws ReflectiveOperationException {
+            while (function.getClass().isRecord()) {
+                java.lang.reflect.RecordComponent[] parts = function.getClass().getRecordComponents();
+                if (parts.length != 1 || !Holder.class.isAssignableFrom(parts[0].getType())) break;
+                java.lang.reflect.Method read = parts[0].getAccessor();
+                read.setAccessible(true);
+                function = (DensityFunction) ((Holder<?>) read.invoke(function)).value();
+            }
+            return function;
+        }
+
+        /**
+         * The most {@link BlendedNoise#compute} can return. It lies between its two limit noises, each sixteen
+         * octaves of improved noise, octave {@code j} doubled {@code j} times, the sum over 512 and then 128. An
+         * octave blends eight corner gradients by weights from 0 to 1, each gradient the sum of two of the
+         * point's three offsets from its corner, with signs. The X and Z offsets are within 1; the Y offset
+         * is {@code d4 - d6} or that less 1, with {@code d4} in [0, 1) and {@code d6} from 0 to
+         * {@code d4 + 1.0000001e-7 * yScale} (the floor's nudge), so within {@code 1 + 1.01e-7 * yScale}.
+         * A little is added for rounding.
+         */
+        static double noiseMost(double yScale) {
+            return octaveMost(yScale) * 65535 / 512 / 128 * (1 + 1e-9) + 1e-9;
+        }
+
+        /** The most one octave of improved noise can be, before its doubling. */
+        static double octaveMost(double yScale) { return 2 + 1.01e-7 * yScale; }
+    }
+
+    /**
+     * The 3D noise's two limit noises, for a closer bound than {@link Sum#noiseMost}: the {@link #READ} largest
+     * octaves of each are read as {@link BlendedNoise#compute} reads them, which is most of the noise's size for a
+     * fifth of its work, and the smaller ones take the most they can be. The noise lies between its two limits,
+     * so the higher of the two bounds it.
+     */
+    private record Octaves(net.minecraft.world.level.levelgen.synth.ImprovedNoise[][] limits, double rest, double xzMultiplier, double yMultiplier, double smear) {
+        /** Octaves read of the sixteen: the last four, 15/16 of the noise's size. */
+        static final int READ = 4, ALL = 16;
+
+        @javax.annotation.Nullable static Octaves of(BlendedNoise noise, Sum sum) {
+            try {
+                java.util.List<net.minecraft.world.level.levelgen.synth.ImprovedNoise[]> limits = new java.util.ArrayList<>();
+                for (java.lang.reflect.Field field : BlendedNoise.class.getDeclaredFields()) {
+                    if (field.getType() != net.minecraft.world.level.levelgen.synth.PerlinNoise.class || java.lang.reflect.Modifier.isStatic(field.getModifiers())) continue;
+                    field.setAccessible(true);
+                    var perlin = (net.minecraft.world.level.levelgen.synth.PerlinNoise) field.get(noise);
+                    var read = new net.minecraft.world.level.levelgen.synth.ImprovedNoise[READ];
+                    try {
+                        for (int i = 0; i < READ; i++) read[i] = perlin.getOctaveNoise(ALL - 1 - i);
+                        // A noise of exactly sixteen octaves is a limit noise; the main noise has eight.
+                        try { perlin.getOctaveNoise(ALL); continue; } catch (ArrayIndexOutOfBoundsException sixteen) { limits.add(read); }
+                    } catch (ArrayIndexOutOfBoundsException fewer) { /* the main noise */ }
+                }
+                if (limits.size() != 2) return null;
+                double rest = sum.octaveMost * ((1 << (ALL - READ)) - 1);
+                return new Octaves(limits.toArray(net.minecraft.world.level.levelgen.synth.ImprovedNoise[][]::new), rest, sum.xzMultiplier, sum.yMultiplier, sum.smear);
+            } catch (ReflectiveOperationException | RuntimeException failure) {
+                return null;
+            }
+        }
+
+        /** At least the most the noise can be at a block. */
+        double most(int x, int y, int z) {
+            double d0 = x * xzMultiplier, d1 = y * yMultiplier, d2 = z * xzMultiplier, highest = Double.NEGATIVE_INFINITY;
+            for (net.minecraft.world.level.levelgen.synth.ImprovedNoise[] limit : limits) {
+                double sum = 0;
+                for (int i = 0; i < READ; i++) {
+                    if (limit[i] == null) continue;
+                    double d11 = 1.0 / (1 << (ALL - 1 - i));
+                    sum += limit[i].noise(net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(d0 * d11), net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(d1 * d11),
+                            net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(d2 * d11), smear * d11, d1 * d11) / d11;
+                }
+                highest = Math.max(highest, sum);
+            }
+            double bound = (highest + rest) / 512 / 128;
+            return bound + Math.abs(bound) * 1e-9 + 1e-9;
+        }
+    }
+
+    /** Whether height reads skip proven air (see {@link #airFrom}); false where the terrain is not ground plus noise. */
+    boolean airBound() { return ground != null; }
+    /** Whether the closer bound from the noise's largest octaves is in use too. */
+    boolean octaveBound() { return octaves != null; }
+    /** For tests: the 3D noise at a block and the closer bound on it there. */
+    double[] noiseAndBound(int x, int y, int z) { return new double[] {noise.compute(new DensityFunction.SinglePointContext(x, y, z)), octaves.most(x, y, z)}; }
+
+    /** Where a corner column keeps {@link #airFrom}'s answer: past its densities. */
+    private static final int AIR_SLOT = CELLS + 1;
+
+    /**
+     * The lowest cell from which a corner column is air all the way up, as far as can be told without the 3D
+     * noise: the ground's density plus the most the noise can add is not above zero there (the slides never
+     * raise a density over a higher one's, so that sum slid bounds the real density slid). Read from the top
+     * down and stopped at the first cell the noise could fill, so a column of mountains, where that is nearly
+     * the top, costs a read or two. {@link #CELLS} + 1 where even the top cell could hold ground.
+     */
+    private int airFrom(double[] column, int x, int z) {
+        double known = column[AIR_SLOT];
+        if (!Double.isNaN(known)) return (int) known;
+        int from = CELLS + 1;
+        for (int cell = CELLS; cell >= 0; cell--) {
+            int y = MIN_Y + cell * CELL_HEIGHT;
+            double base = ground.compute(new DensityFunction.SinglePointContext(x, y, z));
+            if (slide(base + noiseMost, y) > 0 && (octaves == null || slide(base + octaves.most(x, y, z), y) > 0)) break;
+            from = cell;
+        }
+        column[AIR_SLOT] = from;
+        return from;
+    }
+
     /** A cell corner column's densities, by cell; NaN until asked for. */
     private double[] corner(int x, int z) {
         long key = it.unimi.dsi.fastutil.HashCommon.mix(((long) x << 32) | (z & 0xFFFFFFFFL));
         double[] column = corners.get(key);
         if (column == null) {
-            double[] fresh = new double[CELLS + 1];
+            double[] fresh = new double[CELLS + 2];
             java.util.Arrays.fill(fresh, Double.NaN);
             if (corners.size() > 65536) corners.clear();
             column = corners.putIfAbsent(key, fresh);
@@ -232,7 +408,10 @@ final class VanillaTerrain {
         int x0 = Math.floorDiv(x, CELL_WIDTH) * CELL_WIDTH, z0 = Math.floorDiv(z, CELL_WIDTH) * CELL_WIDTH, x1 = x0 + CELL_WIDTH, z1 = z0 + CELL_WIDTH;
         double tx = (x - x0) / (double) CELL_WIDTH, tz = (z - z0) / (double) CELL_WIDTH;
         double[] a = corner(x0, z0), b = corner(x1, z0), c = corner(x0, z1), d = corner(x1, z1);
-        for (int cell = CELLS - 1; cell >= 0; cell--) {
+        int top = CELLS - 1;
+        // A cell whose eight corners are all air by the bound is air, as the test below would find it: start under those.
+        if (ground != null) top = Math.min(top, Math.max(Math.max(airFrom(a, x0, z0), airFrom(b, x1, z0)), Math.max(airFrom(c, x0, z1), airFrom(d, x1, z1))) - 1);
+        for (int cell = top; cell >= 0; cell--) {
             double a0 = corner(a, x0, z0, cell), b0 = corner(b, x1, z0, cell), c0 = corner(c, x0, z1, cell), d0 = corner(d, x1, z1, cell);
             double a1 = corner(a, x0, z0, cell + 1), b1 = corner(b, x1, z0, cell + 1), c1 = corner(c, x0, z1, cell + 1), d1 = corner(d, x1, z1, cell + 1);
             // Interpolating values none of which is above zero gives none above zero: the whole cell is air.

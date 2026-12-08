@@ -2,6 +2,14 @@
 
 ## 0.1.0-beta.10
 
+- **Cubic worlds make their ground and far trees faster.** Reading how high the ground stands went through
+  vanilla's terrain from the top of the world down, working out its costly 3D noise in every cell of air on the way.
+  It now skips the cells that can be proven air without that noise: where the terrain without it, plus the most
+  the noise can be there, is still below zero. The far terrain with trees in it, the two levels nearest the
+  player, is made about 2.4 times as fast (5.7 ms instead of 14 and 12 ms instead of 30 per column on the test
+  machine), and cubes about a quarter faster. The world is the same block for block.
+  `-Dchunks3.gen.airBound=false` reads every cell as before.
+
 - **`/cubes enter` and Nether portals into a cubic world no longer stall the server.** `/cubes enter`, which any
   player may run, searched for a landing and made the cubes there on the server thread; in a new place, with a
   generator that fetches its data, that could hold the server for many seconds. The search now runs aside and the
