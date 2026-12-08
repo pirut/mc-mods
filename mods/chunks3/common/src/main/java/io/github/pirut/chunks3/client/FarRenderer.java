@@ -922,13 +922,18 @@ public final class FarRenderer {
         long install() {
             // Only the explicitly synchronous flawless-frame drain takes an unprepared job.
             Column column;
+            long start = System.nanoTime();
             try { column = decoded == null ? decodeColumn() : decoded.join(); }
             catch (java.util.concurrent.CompletionException failed) {
                 PerfFailures.record(PerfFailures.Stage.PACKET_DECODE, failed);
                 column = null;
             }
             applyDecoded(payload, column);
-            return unpackNanos;
+            // A stand-in is charged what its unpacking took on the worker, as when it ran here: a burst of them must not
+            // flood the meshers during a pan. A real column is charged only what it took here. Charged its unpacking too
+            // (0.04 ms), a tick's 3.5 ms let about 85 through, 1,700 a second: on a 14-core Mac thousands of columns
+            // waited to be read while still counting as asked for, and the far workers used three cores of fourteen.
+            return payload.preview() ? unpackNanos : System.nanoTime() - start;
         }
     }
 

@@ -2,6 +2,11 @@
 
 ## 0.1.0-beta.12
 
+- **Far terrain is read as fast as it arrives.** Each far column taken in was still charged the time its
+  unpacking took on another thread, so a tick let about 85 through. On a fast machine thousands waited to be
+  read, the server ran short of requests, and far loading used three cores of fourteen. A column is now charged
+  only the time it takes on the render thread.
+
 - **Cubic worlds make their ground and far trees faster.** Reading how high the ground stands went through
   vanilla's terrain from the top of the world down, working out its costly 3D noise in every cell of air on the way.
   It now skips the cells that can be proven air without that noise: where the terrain without it, plus the most
