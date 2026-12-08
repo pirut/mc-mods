@@ -14,3 +14,4 @@
 - Advancement criterion `survey:found` (optional `id` and `count`), so a pack can reward finds.
 - Optional find reports (`findUrl`): the player's name and code are posted when they log a point.
 - `sound`: any point can make a sound at its heart every so often, and a `sound` point is nothing but that sound.
+- The Survey compass (`/survey admin compass`): points at the nearest point a player has not logged, and turns to the next one after each find.

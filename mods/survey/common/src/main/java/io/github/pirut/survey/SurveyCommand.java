@@ -18,7 +18,8 @@ import java.util.Set;
 
 /**
  * {@code /survey log}: anyone, your own finds and their codes.
- * {@code /survey admin ...}: operators, for building and testing content.
+ * {@code /survey admin ...}: operators (and pack functions), for building and testing content and handing out
+ * Survey compasses.
  */
 public final class SurveyCommand {
     private static final SuggestionProvider<CommandSourceStack> IDS =
@@ -32,6 +33,10 @@ public final class SurveyCommand {
                 .then(Commands.literal("log").executes(SurveyCommand::log))
                 .then(Commands.literal("admin").requires(s -> s.hasPermission(2))
                         .then(Commands.literal("list").executes(SurveyCommand::list))
+                        .then(Commands.literal("compass").then(Commands.argument("players", EntityArgument.players())
+                                .executes(c -> compass(c, null))
+                                .then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
+                                        .executes(c -> compass(c, StringArgumentType.getString(c, "id"))))))
                         .then(Commands.literal("where").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
                                 .executes(SurveyCommand::where)))
                         .then(Commands.literal("build").then(Commands.argument("id", StringArgumentType.word()).suggests(IDS)
@@ -110,6 +115,23 @@ public final class SurveyCommand {
         c.getSource().sendSuccess(() -> Component.literal("Building " + d.id() + " here (a preview; nothing is recorded)"), true);
         Placer.preview(c.getSource().getLevel(), d, net.minecraft.core.BlockPos.containing(c.getSource().getPosition()), c.getSource());
         return 1;
+    }
+
+    /** Gives each player a Survey compass, aimed at {@code id} or at the nearest point they have not logged. */
+    private static int compass(CommandContext<CommandSourceStack> c, String id) throws com.mojang.brigadier.exceptions.CommandSyntaxException {
+        if (id != null && Discrepancies.get(id) == null) {
+            c.getSource().sendFailure(Component.literal("No discrepancy " + id));
+            return 0;
+        }
+        int n = 0;
+        for (ServerPlayer player : EntityArgument.getPlayers(c, "players")) {
+            net.minecraft.world.item.ItemStack stack = Compass.make(player, id);
+            if (!player.getInventory().add(stack)) player.drop(stack, false);
+            n++;
+        }
+        int given = n;
+        c.getSource().sendSuccess(() -> Component.literal("Gave " + given + " Survey compass" + (given == 1 ? "" : "es")), true);
+        return n;
     }
 
     private static int unplace(CommandContext<CommandSourceStack> c) {

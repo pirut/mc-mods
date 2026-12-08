@@ -414,6 +414,7 @@ public final class Placer {
         player.sendSystemMessage(codeLine(d, code));
         FindReport.send(player.getGameProfile().getName(), code);
         FoundTrigger.INSTANCE.trigger(player, d.id(), data.finds(player.getUUID()).size());
+        Compass.found(player, d.id(), data.finds(player.getUUID()));
     }
 
     /** "Discrepancy 001 logged. Code: XXXX", with the code a click away from the clipboard. */
