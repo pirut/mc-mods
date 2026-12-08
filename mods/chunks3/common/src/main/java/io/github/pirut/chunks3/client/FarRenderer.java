@@ -1643,6 +1643,14 @@ public final class FarRenderer {
                 Math.min(ViewOrder.later(ax, cz, lookX, lookZ, 0), ViewOrder.later(cx, cz, lookX, lookZ, 0)));
     }
 
+    /**
+     * How many times as far real far terrain straight behind the player counts as when it is asked for and first
+     * meshed in ring order ({@code -Dchunks3.far.behind}, 4 as it was), and the blocks round the player within
+     * which ground behind counts as it is ({@code -Dchunks3.far.allRound}).
+     */
+    static final double FAR_BEHIND = Math.max(1.0, Double.parseDouble(System.getProperty("chunks3.far.behind", "16")));
+    static final int ALL_ROUND = Integer.getInteger("chunks3.far.allRound", 512);
+
     static long priority(long key, int bx, int bz, double lookX, double lookZ, int finest, boolean standIns, Children ready) {
         int level = Far.level(key), width = Far.width(level);
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
@@ -1668,6 +1676,12 @@ public final class FarRenderer {
             int pwidth = width << up;
             long px0 = (long) (x >> up) * pwidth, pz0 = (long) (z >> up) * pwidth;
             double together = viewWeight(px0, pz0, pwidth, bx, bz, lookX, lookZ);
+            // What is in view comes first by far: a third of the far columns are in view, and with ground behind
+            // counting only four times as far they waited on the other two thirds, twice as long as they need.
+            // Round the player's feet everything keeps its turn, so a look over the shoulder finds the ground there.
+            if (together > 1.0 && ViewOrder.BEHIND > 1.0) {
+                together = blocksAway(px0, pz0, pwidth, bx, bz) < ALL_ROUND ? 1.0 : 1.0 + (together - 1.0) * (FAR_BEHIND - 1.0) / (ViewOrder.BEHIND - 1.0);
+            }
             // How far, too, is the parent's distance: a column at some distance shows only once every coarser column
             // over it has given way, each to its own four, and those four reach up to their width further out. Ranked
             // by their own distance they came after thousands of finer columns nearer by, and the coarse slab over
