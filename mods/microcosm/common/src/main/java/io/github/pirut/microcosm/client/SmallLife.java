@@ -147,7 +147,7 @@ public final class SmallLife {
     private static void spawn(ClientLevel level, MicroTerrain terrain, double px, double py, double pz) {
         double angle = RANDOM.nextDouble() * Math.PI * 2, far = NEAR + RANDOM.nextDouble() * (REACH - NEAR);
         double x = px + Math.cos(angle) * far, z = pz + Math.sin(angle) * far, y = py + (RANDOM.nextDouble() - 0.6) * 44;
-        if (fish < FISH && water(level, terrain, x, y, z) && water(level, terrain, x, y + 2, z) && water(level, terrain, x, y - 1, z)) {
+        if (io.github.pirut.microcosm.Extras.FISH.on() && fish < FISH && water(level, terrain, x, y, z) && water(level, terrain, x, y + 2, z) && water(level, terrain, x, y - 1, z)) {
             int kind = RANDOM.nextInt(5), variant = RANDOM.nextInt(6) | RANDOM.nextInt(2) << 8 | RANDOM.nextInt(15) << 16 | RANDOM.nextInt(15) << 24;
             float yaw = RANDOM.nextFloat() * 360;
             int shoal = 3 + RANDOM.nextInt(5);
@@ -168,7 +168,7 @@ public final class SmallLife {
             return;
         }
         long time = level.getDayTime() % 24000;
-        if (bees < BEES && time < 12000 && !level.isRaining() && air(level, terrain, x, y, z)) {
+        if (io.github.pirut.microcosm.Extras.BEES.on() && bees < BEES && time < 12000 && !level.isRaining() && air(level, terrain, x, y, z)) {
             int up = over(level, terrain, x, y, z, 8);
             // Over ground, not over the sea.
             if (up < 1 || up > 8 || water(level, terrain, x, y - up - 1, z)) return;

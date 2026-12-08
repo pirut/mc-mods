@@ -87,7 +87,7 @@ public final class Ambience {
     private static void thud(LocalPlayer player, Entity giant, float weight) {
         Minecraft mc = Minecraft.getInstance();
         double far = Math.sqrt(giant.distanceToSqr(player));
-        if (far >= FELT) return;
+        if (far >= FELT || !io.github.pirut.microcosm.Extras.GIANT_STEPS.on()) return;
         float near = (float) (1 - far / FELT);
         mc.level.playLocalSound(giant.getX(), giant.getY(), giant.getZ(), SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL,
                 Math.min(2.0F, (0.35F + near * 1.4F) * Math.min(weight, 1.5F)), weight > 1.5F ? 0.5F : weight > 0.6F ? 0.62F : 0.9F, false);
