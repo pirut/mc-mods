@@ -50,4 +50,6 @@ public final class SurfacePacketFixtures {
         }
     }
     private SurfacePacketFixtures() {}
+    /** The Cubic world type's generator, for benches in other packages. */
+    public static SurfaceGenerator overworld(long seed) { return new OverworldGenerator(seed, biomes(), net.minecraft.data.registries.VanillaRegistries.createLookup()); }
 }

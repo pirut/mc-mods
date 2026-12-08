@@ -22,12 +22,19 @@ class OverworldLodTest {
         int[] far = new int[2];
         int differentHeights = 0;
         for (int z = -6014; z <= -5970; z += 4) for (int x = -3230; x <= -3186; x += 4) {
-            int expected = terrain.farHeight(x, z, false);
-            if (expected != terrain.farHeight(x - 2, z - 2, false)) differentHeights++;
+            // 4-block voxels stand on the near ground's own block at their middle, from the reads their trees share.
+            int expected = terrain.height(x, z);
+            if (expected != terrain.height(x - 2, z - 2)) differentHeights++;
             g.farGround(2, x, z, far);
             assertEquals(expected, far[0]);
             assertEquals(terrain.biome(x, Math.max(expected, OverworldGenerator.SEA), z),
                     g.farSurface(2, x, z, far[0], far[1], 0).biome());
+            // 8-block voxels read their own column.
+            int wider = terrain.farHeight(x, z, false);
+            g.farGround(3, x, z, far);
+            assertEquals(wider, far[0]);
+            assertEquals(terrain.biome(x, Math.max(wider, OverworldGenerator.SEA), z),
+                    g.farSurface(3, x, z, far[0], far[1], 0).biome());
         }
         assertTrue(differentHeights > 0, "the fixture distinguishes centres from corners");
     }

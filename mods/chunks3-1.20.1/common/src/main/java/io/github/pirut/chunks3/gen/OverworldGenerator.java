@@ -45,6 +45,7 @@ public final class OverworldGenerator extends SurfaceGenerator {
 
     /** Footprints this wide can contain distinct ridges or shores. */
     private static final int MULTISAMPLE_LEVEL = 5;
+    static final boolean SHARED_GROUND = !"false".equals(System.getProperty("chunks3.cubic.sharedGround"));
     private static final int COVER_CELL = 128, SPECIES_CELL = 64;
 
     private final VanillaTerrain vanilla;
@@ -93,7 +94,7 @@ public final class OverworldGenerator extends SurfaceGenerator {
         if (level < 2) { ground(x, z, out); return; }
         boolean smooth = level >= SMOOTH_LEVEL;
         if (level < MULTISAMPLE_LEVEL) {
-            int y = vanilla.farHeight(x, z, smooth);
+            int y = level == 2 && SHARED_GROUND ? vanilla.height(x, z) : vanilla.farHeight(x, z, smooth);
             out[0] = y;
             out[1] = y < SEA ? SEA : DRY;
             farBiome(x, z, y, out[1]);
@@ -156,7 +157,7 @@ public final class OverworldGenerator extends SurfaceGenerator {
     @Override protected Surface farSurface(int level, int x, int z, int ground, int water, int slope) {
         if (level < 2) return surface(x, z, ground, water, slope);
         boolean smooth = level >= SMOOTH_LEVEL;
-        int centre = vanilla.farHeight(x, z, smooth);
+        int centre = level == 2 && SHARED_GROUND ? vanilla.height(x, z) : vanilla.farHeight(x, z, smooth);
         if (level >= MULTISAMPLE_LEVEL) {
             int half = 1 << (level - 1), dz = diagonal(level, x, z, half);
             int a = vanilla.farHeight(x - half, z - dz, smooth);
