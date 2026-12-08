@@ -1518,9 +1518,11 @@ public final class FarRenderer {
         long x0 = (long) Far.x(key) * width, z0 = (long) Far.z(key) * width;
         long dx = Math.max(0, Math.max(x0 - bx, bx - (x0 + width))), dz = Math.max(0, Math.max(z0 - bz, bz - (z0 + width)));
         if (!RING_ORDER) return (inView(key, bx, bz) ? -1L << 40 : 4L << 40) + Math.max(dx, dz);
-        // In view with its three siblings, as in priority(): their parent is drawn whole until all four are meshed.
-        long parent = level < Far.MAX_LEVEL ? Far.key(level + 1, Far.x(key) >> 1, Far.z(key) >> 1) : key;
-        return (inView(key, bx, bz) || inView(parent, bx, bz) ? -1L << 40 : 4L << 40) + blocksAway(x0, z0, width, bx, bz);
+        // In the order they were asked for: a column behind the player can be one of the four, or sixteen, a coarse
+        // column in view waits for before it gives way (see priority). Left behind everything in view, the level 6
+        // columns behind the player were meshed last, and on a Mac the coarsest stand-in stood over ground that was
+        // all there from 3 s until 10 s.
+        return Math.min(priority(key, bx, bz), 1L << 39) - (1L << 40);
     }
 
     /** Stand-ins received and how many of them their real columns have replaced, for diagnostics. */
