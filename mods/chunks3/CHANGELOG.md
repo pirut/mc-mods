@@ -5,8 +5,8 @@
 - **Far terrain loads outward from you.** Every detail level used to fill its own ring at the same time, so the
   middle distance often stood finished while the ground in front of you was still a flat coarse slab. Real far
   terrain is now asked for, made and meshed by how many blocks away it is, nearest first, with what you are looking
-  at ahead of what is behind you. On a 14-core M4 Pro the ground near the player turned real 3 to 5 seconds after
-  arriving in every run, where the old order took 3 to 10 seconds from one run to the next. The quick stand-ins
+  at ahead of what is behind you. On a 14-core M4 Pro the ground under the player turned real about 5 seconds
+  after arriving in both test runs, where the old order took 3 seconds in one run and 10 in the other. The quick stand-ins
   still draw the horizon first. `-Dchunks3.far.ringOrder=false` gives the old order.
 - **Coarse slabs near you give way sooner.** A coarse far column is only replaced once every finer column under it
   is in, including the ones behind you. Those used to be asked for and meshed last, and the coarsest stand-in could
