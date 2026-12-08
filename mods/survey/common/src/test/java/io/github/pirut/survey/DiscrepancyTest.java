@@ -40,6 +40,28 @@ class DiscrepancyTest {
     }
 
     @Test
+    void codesMatchTheWebsitesTestVectors() {
+        assertEquals("001-XP2R-QM3A", Codes.code("test-key", "001", "Steve"));
+        assertEquals("alpha_2-90H9-C9X0", Codes.code("test-key", "alpha_2", "Notch"));
+        assertEquals(Codes.code("test-key", "001", "steve"), Codes.code("test-key", "001", "STEVE"));
+    }
+
+    @Test
+    void codeIsOptional() {
+        Discrepancy d = Discrepancy.parse(json("""
+                {"id": "004", "lat": 0, "lon": 0, "kind": "sign", "payload": {"text": ["a"]}}"""));
+        assertNull(d.code());
+    }
+
+    @Test
+    void remoteListNeedsFormatOne() {
+        assertEquals(1, RemoteList.parse("{\"format\": 1, \"season\": 1, \"discrepancies\": [{}]}").size());
+        assertEquals(0, RemoteList.parse("{\"format\": 1, \"discrepancies\": []}").size());
+        assertNull(RemoteList.parse("{\"format\": 2, \"discrepancies\": []}"));
+        assertNull(RemoteList.parse("[]"));
+    }
+
+    @Test
     void rejectsBadEntries() {
         assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
                 {"id": "003", "lat": 91, "lon": 0, "kind": "sign", "payload": {"text": ["a"]}, "code": "X"}""")));
@@ -49,20 +71,30 @@ class DiscrepancyTest {
                 {"id": "003", "lat": 0, "lon": 0, "kind": "sign", "payload": {"text": ["a","b","c","d","e"]}, "code": "X"}""")));
         assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
                 {"id": "bad id", "lat": 0, "lon": 0, "kind": "sign", "payload": {"text": ["a"]}, "code": "X"}""")));
-        assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
-                {"id": "003", "lat": 0, "lon": 0, "kind": "sign", "payload": {"text": ["a"]}}""")));
     }
 
     @Test
     void loadSkipsBadAndDuplicateEntries() {
         String sign = """
                 {"id": "%s", "lat": 0, "lon": 0, "kind": "sign", "payload": {"text": ["a"]}, "code": "X"}""";
-        Discrepancies.load(Map.of(
-                ResourceLocation.fromNamespaceAndPath("a", "one"), json(sign.formatted("001")),
-                ResourceLocation.fromNamespaceAndPath("a", "two"), json(sign.formatted("002")),
-                ResourceLocation.fromNamespaceAndPath("a", "bad"), json("{\"id\": \"003\"}")));
+        Discrepancies.loadDatapacks(Map.of(
+                ResourceLocation.fromNamespaceAndPath("a", "discrepancy/one"), json(sign.formatted("001")),
+                ResourceLocation.fromNamespaceAndPath("a", "discrepancy/two"), json(sign.formatted("002")),
+                ResourceLocation.fromNamespaceAndPath("a", "discrepancy/two_again"), json(sign.formatted("001")),
+                ResourceLocation.fromNamespaceAndPath("a", "discrepancy/bad"), json("{\"id\": \"003\"}"),
+                ResourceLocation.fromNamespaceAndPath("a", "code_key"), json("{\"key\": \"test-key-long-enough\"}")));
         assertEquals(2, Discrepancies.all().size());
         assertNotNull(Discrepancies.get("002"));
         assertNull(Discrepancies.get("003"));
+        assertTrue(Codes.hasKey());
+
+        // Remote points join, but never replace a datapack point (ids compared ignoring case).
+        Discrepancies.loadRemote(List.of(json(sign.formatted("002").replace("\"002\"", "\"remote-1\"")),
+                json(sign.formatted("x").replace("\"x\"", "\"REMOTE-1\"")), json(sign.formatted("x").replace("\"x\"", "\"001\""))));
+        assertEquals(3, Discrepancies.all().size());
+        assertNotNull(Discrepancies.get("remote-1"));
+        Discrepancies.loadRemote(List.of());
+        assertEquals(2, Discrepancies.all().size());
+        Codes.setKey(null);
     }
 }

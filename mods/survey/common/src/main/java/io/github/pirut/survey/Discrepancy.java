@@ -22,10 +22,10 @@ import java.util.OptionalDouble;
  * @param text        a sign's lines (up to four)
  * @param structure   a structure template, for {@link Kind#STRUCTURE}
  * @param findRadius  how close, in blocks, a player must come to log it
- * @param code        what the player is given when they log it
+ * @param code        a fixed code for this point, used when no code key is loaded (see {@link Codes}), or null
  */
 public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
-                          List<String> text, @Nullable ResourceLocation structure, int findRadius, String code) {
+                          List<String> text, @Nullable ResourceLocation structure, int findRadius, @Nullable String code) {
 
     public enum Kind {
         SIGN, STRUCTURE;
@@ -71,7 +71,7 @@ public record Discrepancy(String id, int season, double latitude, double longitu
         }
         int radius = o.has("find_radius") ? o.get("find_radius").getAsInt() : DEFAULT_FIND_RADIUS;
         if (radius < 1 || radius > 64) throw new IllegalArgumentException("find_radius must be 1 to 64");
-        String code = string(o, "code");
+        String code = o.has("code") ? string(o, "code") : null;
         if (o.has("conditions")) Survey.LOG.warn("Discrepancy {}: conditions are not supported yet and are ignored", id);
         return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, radius, code);
     }

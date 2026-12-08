@@ -51,7 +51,7 @@ public final class SurveyCommand {
         c.getSource().sendSuccess(() -> Component.translatableWithFallback("survey.log.header", "Your log (%s):", finds.size()), false);
         for (String id : finds) {
             Discrepancy d = Discrepancies.get(id);
-            if (d != null) c.getSource().sendSuccess(() -> Placer.codeLine(d), false);
+            if (d != null) c.getSource().sendSuccess(() -> Placer.codeLine(d, Codes.forPlayer(d, player.getGameProfile().getName())), false);
         }
         return finds.size();
     }
@@ -59,6 +59,7 @@ public final class SurveyCommand {
     private static int list(CommandContext<CommandSourceStack> c) {
         SurveyData data = SurveyData.of(c.getSource().getServer());
         if (!Earth.present()) c.getSource().sendFailure(Component.literal("Earth Platform's place API is missing: nothing will be placed."));
+        c.getSource().sendSuccess(() -> Component.literal(Codes.hasKey() ? "Codes: per player (code key loaded)" : "Codes: fixed per point (no code key)"), false);
         c.getSource().sendSuccess(() -> Component.literal(Discrepancies.all().size() + " loaded"), false);
         for (Discrepancy d : Discrepancies.all()) {
             SurveyData.Placed at = data.placed(d.id());

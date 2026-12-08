@@ -147,15 +147,18 @@ public final class Placer {
 
     private static void found(ServerPlayer player, Discrepancy d, SurveyData data) {
         if (!data.find(player.getUUID(), d.id())) return;
+        String code = Codes.forPlayer(d, player.getGameProfile().getName());
         Titles.show(player, Component.translatableWithFallback("survey.found.title", "Discrepancy %s", d.id()),
-                Component.translatableWithFallback("survey.found.subtitle", "Logged. Code: %s", d.code()));
-        player.sendSystemMessage(codeLine(d));
+                code == null ? Component.translatableWithFallback("survey.found.logged", "Logged")
+                        : Component.translatableWithFallback("survey.found.subtitle", "Logged. Code: %s", code));
+        player.sendSystemMessage(codeLine(d, code));
     }
 
     /** "Discrepancy 001 logged. Code: XXXX", with the code a click away from the clipboard. */
-    public static Component codeLine(Discrepancy d) {
-        Component code = Component.literal(d.code()).withStyle(s -> s.withColor(ChatFormatting.AQUA).withUnderlined(true)
-                .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, d.code()))
+    public static Component codeLine(Discrepancy d, String codeText) {
+        if (codeText == null) return Component.translatableWithFallback("survey.found.chat_nocode", "Discrepancy %s logged.", d.id());
+        Component code = Component.literal(codeText).withStyle(s -> s.withColor(ChatFormatting.AQUA).withUnderlined(true)
+                .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, codeText))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
                         Component.translatableWithFallback("survey.found.copy", "Click to copy the code"))));
         return Component.translatableWithFallback("survey.found.chat", "Discrepancy %s logged. Code: %s", d.id(), code);

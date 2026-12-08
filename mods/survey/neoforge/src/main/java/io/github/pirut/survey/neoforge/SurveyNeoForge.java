@@ -22,7 +22,7 @@ public final class SurveyNeoForge {
         NeoForge.EVENT_BUS.addListener(AddReloadListenerEvent.class, e -> e.addListener(new Reload()));
     }
 
-    /** Reads {@code data/<namespace>/survey/discrepancy/*.json} whenever datapacks load (world start and /reload). */
+    /** Reads {@code data/<namespace>/survey/**.json} whenever datapacks load (world start and /reload). */
     private static final class Reload extends SimpleJsonResourceReloadListener {
         Reload() {
             super(new Gson(), Discrepancies.FOLDER);
@@ -30,7 +30,7 @@ public final class SurveyNeoForge {
 
         @Override
         protected void apply(Map<ResourceLocation, JsonElement> files, ResourceManager manager, ProfilerFiller profiler) {
-            Discrepancies.load(files);
+            Discrepancies.loadDatapacks(files);
             Placer.reset();
         }
     }
