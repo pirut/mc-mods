@@ -137,7 +137,7 @@ public final class SurveyData extends SavedData {
 
     /**
      * Saves a position as three ints. {@link BlockPos#asLong} keeps only 12 bits of Y (-2048 to 2047), and Earth
-     * worlds go far past that (Everest's ground is near Y 8900), so a packed long came back thousands of blocks off.
+     * worlds go far past that (the highest ground is near Y 8900), so a packed long came back thousands of blocks off.
      */
     static void putPos(CompoundTag t, BlockPos pos) {
         t.putIntArray("xyz", new int[]{pos.getX(), pos.getY(), pos.getZ()});
