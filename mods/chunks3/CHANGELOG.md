@@ -19,6 +19,19 @@
   shader pack their colors now run into each other across the edges, the way biome colors blend up close; the
   blocks themselves keep their shape, and trees keep their outline. `-Dchunks3.far.gradient=false` turns it off.
 
+- **Cubic worlds make their ground and far trees faster.** Reading how high the ground stands went through
+  vanilla's terrain from the top of the world down, working out its costly 3D noise in every cell of air on the way.
+  It now skips the cells that can be proven air without that noise: where the terrain without it, plus the most
+  the noise can be there, is still below zero. The far terrain with trees in it, the two levels nearest the
+  player, is made about 2.4 times as fast (5.7 ms instead of 14 and 12 ms instead of 30 per column on the test
+  machine), and cubes about a quarter faster. The world is the same block for block.
+  `-Dchunks3.gen.airBound=false` reads every cell as before.
+  The far columns of 4-block voxels now also take their ground from those same height reads, where they read
+  each voxel's column a second time on its own: their ground is the block the real ground has at each voxel's
+  middle (most were already; nearly all the rest move by one block), their trees stand on it, and they are made a
+  further 30% faster. `-Dchunks3.cubic.sharedGround=false` gives the separate reads back. With both, making the
+  whole far view of a new place takes about a third less work than before.
+
 ## 0.1.0-beta.11
 
 - **Far terrain loads up to three times as fast on a fast machine.** The game read at most 32 far columns a tick
