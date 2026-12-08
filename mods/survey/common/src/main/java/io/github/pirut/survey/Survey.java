@@ -18,6 +18,7 @@ public final class Survey {
     public static void init() {
         config = SurveyConfig.load();
         BugCourierLink.register(config.reportUrl);
+        Generation.register();
         ServerEvents.onTick(Placer::tick);
         ServerEvents.onTick(RemoteList::tick);
         ServerEvents.onStopped(server -> {
