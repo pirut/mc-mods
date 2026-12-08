@@ -26,9 +26,13 @@ class FarFieldSplitBench {
                     int lv = level;
                     LongArrayList keys = new LongArrayList();
                     Far.around(3000, -2000, key -> { if (Far.level(key) == lv) keys.add(key); });
+                    // Neighbours share the trees and ground read past a column's edge, as columns made for a player do.
+                    boolean packed = "1".equals(System.getenv("CHUNKS3_SPLIT_BENCH_PACKED"));
+                    if (packed) keys.sort((p, q) -> Far.x(p) != Far.x(q) ? Integer.compare(Far.x(p), Far.x(q)) : Integer.compare(Far.z(p), Far.z(q)));
+                    if (mode == 2 && round == 1) System.out.println("SPLIT level=" + lv + " columns=" + keys.size());
                     long c0 = bean.getCurrentThreadCpuTime();
                     for (int i = 0; i < n; i++) {
-                        long key = keys.getLong(i * (keys.size() / n));
+                        long key = keys.getLong(packed ? i % keys.size() : i * (keys.size() / n));
                         int cx = Far.x(key), cz = Far.z(key);
                         if (mode == 0 || mode == 1) {
                             int v = 1 << level, width = 16 * v, x0 = cx * width, z0 = cz * width, half = v >> 1;

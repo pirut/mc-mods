@@ -9,6 +9,11 @@
   player, is made about 2.4 times as fast (5.7 ms instead of 14 and 12 ms instead of 30 per column on the test
   machine), and cubes about a quarter faster. The world is the same block for block.
   `-Dchunks3.gen.airBound=false` reads every cell as before.
+  The far columns of 4-block voxels now also take their ground from those same height reads, where they read
+  each voxel's column a second time on its own: their ground is the block the real ground has at each voxel's
+  middle (most were already; nearly all the rest move by one block), their trees stand on it, and they are made a
+  further 30% faster. `-Dchunks3.cubic.sharedGround=false` gives the separate reads back. With both, making the
+  whole far view of a new place takes about a third less work than before.
 
 - **`/cubes enter` and Nether portals into a cubic world no longer stall the server.** `/cubes enter`, which any
   player may run, searched for a landing and made the cubes there on the server thread; in a new place, with a

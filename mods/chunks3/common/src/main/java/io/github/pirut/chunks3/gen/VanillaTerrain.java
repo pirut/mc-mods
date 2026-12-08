@@ -258,7 +258,7 @@ final class VanillaTerrain {
                 ground.mapAll(f -> { if (f instanceof BlendedNoise) noises[0]++; return f; });
                 if (noises[0] != 0) return null;
                 com.google.gson.JsonObject json = BlendedNoise.CODEC.codec().codec().encodeStart(com.mojang.serialization.JsonOps.INSTANCE, noise)
-                        .getOrThrow().getAsJsonObject();
+                        .result().orElseThrow().getAsJsonObject();
                 double xzMultiplier = 684.412 * json.get("xz_scale").getAsDouble(), yMultiplier = 684.412 * json.get("y_scale").getAsDouble();
                 double smear = yMultiplier * json.get("smear_scale_multiplier").getAsDouble();
                 if (!(smear > 0 && smear < 1e6)) return null;
@@ -345,6 +345,31 @@ final class VanillaTerrain {
             double bound = (highest + rest) / 512 / 128;
             return bound + Math.abs(bound) * 1e-9 + 1e-9;
         }
+        /**
+         * Whether ground of this density before the noise is air at a block whatever the noise's smaller octaves
+         * are: {@link #most} read an octave at a time, stopped as soon as the octaves read settle it either way
+         * (air with all the rest at their largest, or not air even with the rest of the four at their smallest).
+         */
+        boolean air(double base, int x, int y, int z) {
+            double d0 = x * xzMultiplier, d1 = y * yMultiplier, d2 = z * xzMultiplier, first = 0, second = 0;
+            double each = rest / ((1 << (ALL - READ)) - 1);
+            for (int i = 0; i < READ; i++) {
+                double d11 = 1.0 / (1 << (ALL - 1 - i));
+                double wx = net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(d0 * d11), wy = net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(d1 * d11),
+                        wz = net.minecraft.world.level.levelgen.synth.PerlinNoise.wrap(d2 * d11);
+                if (limits[0][i] != null) first += limits[0][i].noise(wx, wy, wz, smear * d11, d1 * d11) / d11;
+                if (limits[1][i] != null) second += limits[1][i].noise(wx, wy, wz, smear * d11, d1 * d11) / d11;
+                // What the octaves not read yet can add at most: all sixteen less those read.
+                double left = each * ((1 << (ALL - 1 - i)) - 1), highest = Math.max(first, second);
+                double bound = (highest + left) / 512 / 128;
+                if (slide(base + bound + Math.abs(bound) * 1e-9 + 1e-9, y) <= 0) return true;
+                if (i == READ - 1) return false;
+                // The least the bound from all four can come to: the rest of the four at their smallest, the others at their largest.
+                double least = (highest - (left - rest) + rest) / 512 / 128;
+                if (slide(base + least - Math.abs(least) * 1e-9 - 1e-9, y) > 0) return false;
+            }
+            return false;
+        }
     }
 
     /** Whether height reads skip proven air (see {@link #airFrom}); false where the terrain is not ground plus noise. */
@@ -371,7 +396,7 @@ final class VanillaTerrain {
         for (int cell = CELLS; cell >= 0; cell--) {
             int y = MIN_Y + cell * CELL_HEIGHT;
             double base = ground.compute(new DensityFunction.SinglePointContext(x, y, z));
-            if (slide(base + noiseMost, y) > 0 && (octaves == null || slide(base + octaves.most(x, y, z), y) > 0)) break;
+            if (slide(base + noiseMost, y) > 0 && (octaves == null || !octaves.air(base, x, y, z))) break;
             from = cell;
         }
         column[AIR_SLOT] = from;
