@@ -37,7 +37,8 @@ public enum Extras {
     BEES(false, "small bees over the small ground, only seen (client)"),
     GIANT_STEPS(false, "full-size creatures' steps thud and shake the ground for a small player (client)"),
     NIGHT_GLOW(false, "villages, camps and the rest glow warm at night (client)"),
-    SHADOWS(false, "a small player's shadow on the small ground (client)");
+    SHADOWS(false, "a small player's shadow on the small ground (client)"),
+    SMALL_FALLS(false, "a small player is hurt by falls measured in small blocks: a fall off a block's edge kills; off, only full-size falls hurt (server)");
 
     /** Whether client and server must agree on it: a client goes by what its server says. */
     private final boolean shared;

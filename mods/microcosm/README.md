@@ -69,7 +69,7 @@ Everything Microcosm adds that the game has nothing like has its own switch in `
 the first time the game starts; read when it starts). `vanilla_friendly=true` turns them all off at once.
 
 - The server's say, the same for everybody on it: `villages`, `castles`, `pyramids`, `towers`, `ruins`, `camps`,
-  `standing_stones`, `giant_swords`, `grown_plants`, `animals`, `monsters`, `villagers`, `small_items`, `small_sounds`.
+  `standing_stones`, `giant_swords`, `grown_plants`, `animals`, `monsters`, `villagers`, `small_items`, `small_sounds`, `small_falls`.
 - Each player's own: `small_rain`, `fish`, `bees`, `giant_steps`, `night_glow`, `shadows`.
 
 Shrinking, the small ground with its seas and cliffs, digging and building, and everything being the right size are
