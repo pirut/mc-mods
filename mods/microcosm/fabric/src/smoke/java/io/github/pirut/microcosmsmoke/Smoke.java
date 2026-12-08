@@ -713,6 +713,8 @@ public final class Smoke implements ClientModInitializer {
         double[] sped = server.submit(() -> {
             var p = server.getPlayerList().getPlayers().get(0);
             var level = p.serverLevel();
+            // Nothing alive in the way: a small animal that wandered up, or the cow of an earlier step standing over the player, takes the arrow.
+            for (var near : level.getEntities(p, p.getBoundingBox().inflate(1.5), e -> e instanceof net.minecraft.world.entity.LivingEntity && !(e instanceof net.minecraft.world.entity.player.Player))) near.discard();
             var b = new net.minecraft.world.entity.projectile.Snowball(level, p);
             b.setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SNOWBALL));
             b.shootFromRotation(p, p.getXRot(), p.getYRot(), 0.0F, 1.5F, 1.0F);
