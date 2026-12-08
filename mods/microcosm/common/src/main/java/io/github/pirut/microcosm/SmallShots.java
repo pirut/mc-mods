@@ -1,5 +1,6 @@
 package io.github.pirut.microcosm;
 
+import io.github.pirut.microcosm.gen.MicroTerrain;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.phys.Vec3;
