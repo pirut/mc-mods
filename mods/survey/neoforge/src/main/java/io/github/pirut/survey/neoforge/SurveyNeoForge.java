@@ -3,6 +3,11 @@ package io.github.pirut.survey.neoforge;
 import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import io.github.pirut.survey.Discrepancies;
+import io.github.pirut.survey.FoundTrigger;
+import net.minecraft.advancements.CriterionTrigger;
+import net.minecraft.core.registries.Registries;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredRegister;
 import io.github.pirut.survey.Placer;
 import io.github.pirut.survey.Survey;
 import net.minecraft.resources.ResourceLocation;
@@ -17,7 +22,14 @@ import java.util.Map;
 
 @Mod(Survey.MOD_ID)
 public final class SurveyNeoForge {
-    public SurveyNeoForge() {
+    private static final DeferredRegister<CriterionTrigger<?>> TRIGGERS = DeferredRegister.create(Registries.TRIGGER_TYPE, Survey.MOD_ID);
+
+    static {
+        TRIGGERS.register("found", () -> FoundTrigger.INSTANCE);
+    }
+
+    public SurveyNeoForge(IEventBus modBus) {
+        TRIGGERS.register(modBus);
         Survey.init();
         NeoForge.EVENT_BUS.addListener(AddReloadListenerEvent.class, e -> e.addListener(new Reload()));
     }

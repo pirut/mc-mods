@@ -405,6 +405,7 @@ public final class Placer {
                         : Component.translatableWithFallback("survey.found.subtitle", "Logged. Code: %s", code));
         player.sendSystemMessage(codeLine(d, code));
         FindReport.send(player.getGameProfile().getName(), code);
+        FoundTrigger.INSTANCE.trigger(player, d.id(), data.finds(player.getUUID()).size());
     }
 
     /** "Discrepancy 001 logged. Code: XXXX", with the code a click away from the clipboard. */
