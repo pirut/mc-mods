@@ -12,6 +12,13 @@
   is in, including the ones behind you. Those used to be asked for and meshed last, and the coarsest stand-in could
   stand over ground that was all there for another seven seconds. A coarse column's pieces now come together, just
   before the finer ones that replace them, and are meshed in the order they were asked for.
+- **Coarse far terrain sharpens in one step.** When a coarse far column gave way, each level under it first faded
+  in and only then gave way to the next, one level every half second, even with every level long since loaded:
+  about three seconds from the coarsest stand-in letting go to the ground at its finest. It now fades straight to
+  the finest terrain loaded under it. `-Dchunks3.far.fadeThrough=false` gives the old steps.
+- For mods that move players far (as Earth Platform's travel does): `FarServer.warmGround` makes the first real
+  far columns round a landing during the wait for it, and `sendWarmed` sends them and the backdrop with the
+  landing instead of waiting for the client to ask (`far.warmGround`, `far.pushBackdrop`).
 - The share of far terrain "settled" in F3 and the performance log counts real terrain only. Stand-ins counted
   too, so it could read 100% over a view still drawn in stand-ins.
 - **Far terrain loads about twice as fast on machines with many cores.** The client kept at most 192 far columns
