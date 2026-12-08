@@ -109,6 +109,15 @@ the player or the world. A pack that sets `remoteListUrl` should say on its page
 | `/survey admin unplace <id>` | operators | Places it again next time (its old blocks stay). |
 | `/survey admin forget <player> <id>` | operators | Lets that player log it again. |
 
+## Advancements
+
+Packs can reward finds with the criterion `survey:found`. Both conditions are optional: `id` matches one point and
+`count` needs that many points logged in all.
+
+```json
+{"criteria": {"found": {"trigger": "survey:found", "conditions": {"id": "001"}}}}
+```
+
 ## Building
 
 ```sh

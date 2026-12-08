@@ -65,9 +65,14 @@ public final class SurveyCommand {
         c.getSource().sendSuccess(() -> Component.literal(Discrepancies.all().size() + " loaded"), false);
         for (Discrepancy d : Discrepancies.all()) {
             SurveyData.Placed at = data.placed(d.id());
-            String state = at == null ? "not placed" : "placed at " + at.pos().toShortString() + " in " + at.dimension();
-            c.getSource().sendSuccess(() -> Component.literal(String.format(Locale.ROOT, "%s  s%d  %s  %.5f, %.5f  %s",
-                    d.id(), d.season(), d.kind().name().toLowerCase(Locale.ROOT), d.latitude(), d.longitude(), state)), false);
+            SurveyData.Building b = data.building(d.id());
+            String state = at == null ? (b == null ? "not placed" : "building at " + b.base().toShortString() + ", step "
+                    + b.stepsDone() + " of " + d.steps().size()) : "placed at " + at.pos().toShortString() + " in " + at.dimension();
+            if (at != null && b != null) state += " (" + b.debts().size() + " cubes still to fill in)";
+            String where = d.anchor() != null ? "in " + d.anchor() + " at " + d.anchorOffset().toShortString()
+                    : String.format(Locale.ROOT, "%.5f, %.5f", d.latitude(), d.longitude());
+            String line = String.format(Locale.ROOT, "%s  s%d  %s  %s  %s", d.id(), d.season(), d.kind().name().toLowerCase(Locale.ROOT), where, state);
+            c.getSource().sendSuccess(() -> Component.literal(line), false);
         }
         return Discrepancies.all().size();
     }
@@ -82,6 +87,13 @@ public final class SurveyCommand {
     private static int where(CommandContext<CommandSourceStack> c) {
         Discrepancy d = byId(c);
         if (d == null) return 0;
+        if (d.anchor() != null) {
+            SurveyData.Placed a = SurveyData.of(c.getSource().getServer()).placed(d.anchor());
+            String text = d.id() + ": inside " + d.anchor() + ", offset " + d.anchorOffset().toShortString()
+                    + (a == null ? " (" + d.anchor() + " is not placed yet)" : ", at " + a.pos().offset(d.anchorOffset()).toShortString());
+            c.getSource().sendSuccess(() -> Component.literal(text), false);
+            return 1;
+        }
         String go = String.format(Locale.ROOT, "/earth goto %.5f %.5f", d.latitude(), d.longitude());
         double[] xz = Placer.xz(c.getSource().getLevel(), d);
         String blocks = xz == null ? "not an Earth world" : String.format(Locale.ROOT, "x %d, z %d", (long) Math.floor(xz[0]), (long) Math.floor(xz[1]));
