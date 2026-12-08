@@ -28,6 +28,14 @@ class DiscrepancyTest {
                 {"id": "c2", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}}""")).conditions().released(java.time.Instant.EPOCH));
         assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
                 {"id": "c3", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}, "conditions": {"moon": "full"}}""")));
+        Discrepancy chained = Discrepancy.parse(json("""
+                {"id": "c4", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}, "conditions": {"found": ["001", "a_2"]}}"""));
+        assertEquals(List.of("001", "a_2"), chained.conditions().found());
+        assertFalse(chained.conditions().unlocked(java.util.Set.of("001")));
+        assertTrue(chained.conditions().unlocked(java.util.Set.of("001", "A_2", "009")));
+        assertTrue(d.conditions().unlocked(java.util.Set.of()));
+        assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
+                {"id": "c5", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}, "conditions": {"found": "001"}}""")));
     }
 
     @Test

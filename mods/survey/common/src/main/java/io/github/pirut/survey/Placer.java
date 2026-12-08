@@ -92,6 +92,10 @@ public final class Placer {
             for (Discrepancy d : Discrepancies.all()) {
                 if (!d.conditions().released(now)) continue;
                 SurveyData.Placed at = data.placed(d.id());
+                // A point that waits on other finds is built only once someone who has made them comes near, and
+                // only they can log it. A site that has started keeps building for anyone.
+                boolean unlocked = d.conditions().unlocked(data.finds(player.getUUID()));
+                if (!unlocked && at == null && data.building(d.id()) == null) continue;
                 if (d.kind() == Discrepancy.Kind.SITE && (at == null || data.building(d.id()) != null)) {
                     startSite(level, dim, player, d, data);
                 }
@@ -101,7 +105,7 @@ public final class Placer {
                     tryPlace(level, dim, player, d, data);
                 } else if (at.dimension().equals(dim)) {
                     BlockPos heart = at.pos().offset(d.findOffset());
-                    boolean findable = d.conditions().findable(level);
+                    boolean findable = unlocked && d.conditions().findable(level);
                     if (findable && near(player, heart, d.findRadius())) found(player, d, data);
                     Sound s = d.sound();
                     if (s != null && findable && s.due(d.id(), clock / EVERY_TICKS) && near(player, heart, s.radius())

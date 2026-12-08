@@ -10,7 +10,7 @@
   lecterns and shelves of written books, built a slice at a time. `anchor` builds a point inside another one.
 - Optional public list file (`remoteListUrl`, off unless set) and a Bug Courier report link (`reportUrl`).
 - Sites build cube by cube, so the parts out of view distance fill in later instead of stalling the whole site.
-- `conditions`: `after` (a release date), `time` (day or night) and `weather` (clear, rain or thunder).
+- `conditions`: `after` (a release date), `time` (day or night) and `weather` (clear, rain or thunder), and `found` (other points a player must have logged first).
 - Advancement criterion `survey:found` (optional `id` and `count`), so a pack can reward finds.
 - Optional find reports (`findUrl`): the player's name and code are posted when they log a point.
 - `sound`: any point can make a sound at its heart every so often, and a `sound` point is nothing but that sound.

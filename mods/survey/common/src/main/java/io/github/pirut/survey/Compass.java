@@ -83,7 +83,7 @@ public final class Compass {
         Discrepancy best = null;
         double bestD = Double.MAX_VALUE;
         for (Discrepancy d : Discrepancies.all()) {
-            if (!d.compass() || finds.contains(d.id()) || !d.conditions().released(now)) continue;
+            if (!d.compass() || finds.contains(d.id()) || !d.conditions().released(now) || !d.conditions().unlocked(finds)) continue;
             BlockPos pos = target(player, d);
             if (pos == null) continue;
             double dx = pos.getX() - player.getX(), dz = pos.getZ() - player.getZ();
