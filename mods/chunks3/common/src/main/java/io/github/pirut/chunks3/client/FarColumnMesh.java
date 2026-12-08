@@ -166,13 +166,13 @@ final class FarColumnMesh {
         if (!smooth) emitBottomCap();
         IntArrayList[] groups = new IntArrayList[GROUPS];
         for (int g = 0; g < GROUPS; g++) groups[g] = new IntArrayList();
-        int[] grid = null;
+        int[] grid = null, colours = null;
         if (smooth) {
             grid = new FarSmoothGround(this).emit(groups);
         } else {
             opaqueFlat.emitQuads(this, groups);
             emitSides(groups);
-            if (FarShaders.GRADIENT_ON && job.level() >= FarShaders.GRADIENT_FROM) grid = colours();
+            if (FarShaders.GRADIENT_ON && job.level() >= FarShaders.GRADIENT_FROM) colours = colours();
         }
         waterFlat.emitWater(this);
         int total = 0;
@@ -184,7 +184,7 @@ final class FarColumnMesh {
         Part waterPart = part(water, waterMemory);
         Part[] wallParts = new Part[4];
         for (int wall = 0; wall < 4; wall++) wallParts[wall] = part(waterWalls[wall], wallMemory[wall]);
-        return new Built(job.key(), job.version(), quads, counts, grid, waterPart, wallParts, waterMinY, waterMaxY);
+        return new Built(job.key(), job.version(), quads, counts, grid, colours, waterPart, wallParts, waterMinY, waterMaxY);
     }
 
     /** The ints of {@link #colours}: 18 x 18 voxel columns, uploaded four to a texel. */

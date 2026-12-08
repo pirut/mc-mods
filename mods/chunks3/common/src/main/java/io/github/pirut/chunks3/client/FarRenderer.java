@@ -2067,7 +2067,7 @@ public final class FarRenderer {
             bytes = result.version() > 0 ? result.bytes() : 0;
         }
 
-        @Override void begin() { faces = gpu.reserve(result.quads(), result.counts(), result.grid()); }
+        @Override void begin() { faces = gpu.reserve(result.quads(), result.counts(), result.points()); }
 
         private FarMesher.Part waterPart(int part) {
             return part == 2 ? result.water() : result.waterWalls()[part - 3];
@@ -2075,7 +2075,7 @@ public final class FarRenderer {
 
         @Override int units(int part) {
             if (part < 2) {
-                int[] data = part == 0 ? result.quads() : result.grid();
+                int[] data = part == 0 ? result.quads() : result.points();
                 return data == null || faces == null ? 0 : data.length / 4;
             }
             FarMesher.Part mesh = waterPart(part);
@@ -2088,7 +2088,7 @@ public final class FarRenderer {
 
         @Override void write(Column column, int part, int offset, int count) {
             if (part < 2) {
-                gpu.write(faces, part == 0 ? result.quads() : result.grid(), offset, count,
+                gpu.write(faces, part == 0 ? result.quads() : result.points(), offset, count,
                         part == 0 ? 0 : result.quads().length / 4, part == 0 && result.grid() != null);
             } else {
                 FarMesher.Part mesh = waterPart(part);
