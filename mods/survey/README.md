@@ -34,12 +34,13 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 | `season` | no | A number, recorded for the archive. |
 | `lat`, `lon` | yes | Degrees, as `earthplatform:reached_place` uses them. |
 | `elevation_m` | no | Real metres above sea level for the point's base. Without it the point sits on the ground. |
-| `kind` | yes | `sign`, `structure` or `site`. (`terrain`, `far` and `sound` are refused until they exist.) |
-| `payload` | yes | `sign`: `text`, 1 to 4 lines. `structure`: `structure`, a structure template id (`data/<ns>/structure/<path>.nbt`), centred on the point. `site`: `steps` (below). |
+| `kind` | yes | `sign`, `structure`, `site` or `sound`. (`terrain` and `far` are refused until they exist.) |
+| `payload` | yes | `sign`: `text`, 1 to 4 lines. `structure`: `structure`, a structure template id (`data/<ns>/structure/<path>.nbt`), centred on the point. `site`: `steps` (below). `sound`: none (it builds nothing and needs `sound`). |
 | `anchor` | no | Another point's id. This point is built at that point's base (plus `anchor_offset`, `[x, y, z]`) once that point is built, and may leave out `lat` and `lon`. |
 | `find_offset` | no | `[x, y, z]` from the base where a player logs it (default the base itself). |
 | `find_radius` | no | How close, in blocks, a player must come to log it (1 to 64, default 6). |
 | `code` | no | A fixed code for this point, used only when no code key is loaded (see below). |
+| `sound` | no (yes for `sound`) | A sound the point makes once it is in the world, heard at its heart (base plus `find_offset`). `id` (any sound event id, including one only a resource pack defines), `every` (seconds, 2 to 3600, default 30), `radius` (blocks, 1 to 256, default 48), `volume` (above 0 to 16, default 1; above 1 carries further), `pitch` (0.5 to 2, default 1), `until_found` (default true: silent for a player once they have logged it). It sounds only while `conditions` let the point be logged. |
 | `conditions` | no | When it shows itself. `after` (a UTC date like `2026-12-18` or an instant like `2026-12-18T17:00:00Z`) holds the whole point back: it is not built or found before then. `time` (`day` or `night`) and `weather` (`clear`, `rain` or `thunder`) only gate the find: the point stands there, but is logged only then. Other keys are an error. |
 
 ### Sites

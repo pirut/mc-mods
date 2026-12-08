@@ -29,21 +29,24 @@ import java.util.OptionalDouble;
  *                    that point is built, instead of at its own latitude and longitude
  * @param code        a fixed code for this point, used when no code key is loaded (see {@link Codes}), or null
  * @param conditions  when it shows itself and when it can be logged (see {@link Conditions})
+ * @param sound       a sound it makes once it is in the world, or null (see {@link Sound})
  */
 public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
                           List<String> text, @Nullable ResourceLocation structure, List<Site.Step> steps, int findRadius,
                           @Nullable String code, @Nullable String anchor, BlockPos anchorOffset, BlockPos findOffset,
-                          Conditions conditions) {
+                          Conditions conditions, @Nullable Sound sound) {
 
     public enum Kind {
-        SIGN, STRUCTURE, SITE;
+        /** A sign, a structure template, a site built in steps, or nothing at all but a {@link Sound}. */
+        SIGN, STRUCTURE, SITE, SOUND;
 
         static Kind parse(String s) {
             return switch (s) {
                 case "sign" -> SIGN;
                 case "structure" -> STRUCTURE;
                 case "site" -> SITE;
-                case "terrain", "far", "sound" -> throw new IllegalArgumentException("kind \"" + s + "\" is not supported yet");
+                case "sound" -> SOUND;
+                case "terrain", "far" -> throw new IllegalArgumentException("kind \"" + s + "\" is not supported yet");
                 default -> throw new IllegalArgumentException("unknown kind \"" + s + "\"");
             };
         }
@@ -98,13 +101,21 @@ public record Discrepancy(String id, int season, double latitude, double longitu
                 if (structure == null) throw new IllegalArgumentException("payload.structure is not a valid id");
             }
             case SITE -> steps = Site.parse(payload);
+            case SOUND -> {
+            }
         }
         int radius = o.has("find_radius") ? o.get("find_radius").getAsInt() : DEFAULT_FIND_RADIUS;
         if (radius < 1 || radius > 64) throw new IllegalArgumentException("find_radius must be 1 to 64");
         String code = o.has("code") ? string(o, "code") : null;
         Conditions conditions = o.has("conditions") ? Conditions.parse(o.getAsJsonObject("conditions")) : Conditions.NONE;
+        Sound sound = null;
+        if (o.has("sound")) {
+            if (!o.get("sound").isJsonObject()) throw new IllegalArgumentException("sound must be an object");
+            sound = Sound.parse(o.getAsJsonObject("sound"));
+        }
+        if (kind == Kind.SOUND && sound == null) throw new IllegalArgumentException("a sound point needs \"sound\"");
         return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset, findOffset,
-                conditions);
+                conditions, sound);
     }
 
     private static String string(JsonObject o, String key) {

@@ -99,9 +99,13 @@ public final class Placer {
                     // still being built
                 } else if (at == null) {
                     tryPlace(level, dim, player, d, data);
-                } else if (at.dimension().equals(dim) && near(player, at.pos().offset(d.findOffset()), d.findRadius())
-                        && d.conditions().findable(level)) {
-                    found(player, d, data);
+                } else if (at.dimension().equals(dim)) {
+                    BlockPos heart = at.pos().offset(d.findOffset());
+                    boolean findable = d.conditions().findable(level);
+                    if (findable && near(player, heart, d.findRadius())) found(player, d, data);
+                    Sound s = d.sound();
+                    if (s != null && findable && s.due(d.id(), clock / EVERY_TICKS) && near(player, heart, s.radius())
+                            && !(s.untilFound() && data.finds(player.getUUID()).contains(d.id()))) s.play(player, heart);
                 }
             }
         }
@@ -362,6 +366,7 @@ public final class Placer {
             case SIGN -> sign(level, d, pos);
             case STRUCTURE -> structure(level, d, pos);
             case SITE -> false; // built step by step, see startSite
+            case SOUND -> true; // nothing to build: it is only heard
         };
     }
 
