@@ -637,8 +637,10 @@ public final class Smoke implements ClientModInitializer {
         var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
         if (terrain == null) return 999;
         // Under any part of it: a thing half over a step lies on the step, a block higher than the ground under its middle.
+        // Only for what lies on the ground: a snowball or an arrow that struck the side of a step has its middle clear and its sides in the step.
         double reach = thing.getBbWidth() / 2 * 0.99, least = 999;
-        for (int corner = 0; corner < 5; corner++) {
+        int corners = thing instanceof net.minecraft.world.entity.projectile.Projectile ? 1 : 5;
+        for (int corner = 0; corner < corners; corner++) {
             double x = thing.getX() + (corner == 0 ? 0 : corner % 2 == 0 ? reach : -reach), z = thing.getZ() + (corner == 0 ? 0 : corner > 2 ? reach : -reach);
             int ix = (int) Math.floor(x * 128), iz = (int) Math.floor(z * 128), top = (int) Math.floor(thing.getY() * 128 + 0.3);
             if (io.github.pirut.microcosm.InPlace.solid(level, terrain, ix, top, iz)) return -99;
