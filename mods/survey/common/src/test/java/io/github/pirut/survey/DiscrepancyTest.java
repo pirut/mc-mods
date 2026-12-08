@@ -31,6 +31,34 @@ class DiscrepancyTest {
     }
 
     @Test
+    void readsSounds() {
+        Discrepancy d = Discrepancy.parse(json("""
+                {"id": "s1", "lat": 1, "lon": 2, "kind": "sound",
+                 "sound": {"id": "minecraft:block.bell.resonate", "every": 20, "radius": 96, "volume": 4, "pitch": 0.6}}"""));
+        assertEquals(Discrepancy.Kind.SOUND, d.kind());
+        assertEquals(ResourceLocation.withDefaultNamespace("block.bell.resonate"), d.sound().id());
+        assertEquals(20, d.sound().every());
+        assertEquals(96, d.sound().radius());
+        assertTrue(d.sound().untilFound());
+        int beats = 0;
+        for (int second = 0; second < 200; second++) if (d.sound().due("s1", second)) beats++;
+        assertEquals(10, beats);
+        Discrepancy sign = Discrepancy.parse(json("""
+                {"id": "s2", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]},
+                 "sound": {"id": "pack:hum", "until_found": false}}"""));
+        assertEquals(30, sign.sound().every());
+        assertFalse(sign.sound().untilFound());
+        assertNull(Discrepancy.parse(json("""
+                {"id": "s3", "lat": 1, "lon": 2, "kind": "sign", "payload": {"text": ["x"]}}""")).sound());
+        assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
+                {"id": "s4", "lat": 1, "lon": 2, "kind": "sound"}""")));
+        assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
+                {"id": "s5", "lat": 1, "lon": 2, "kind": "sound", "sound": {"id": "x:y", "every": 1}}""")));
+        assertThrows(IllegalArgumentException.class, () -> Discrepancy.parse(json("""
+                {"id": "s6", "lat": 1, "lon": 2, "kind": "sound", "sound": {"id": "x:y", "loud": true}}""")));
+    }
+
+    @Test
     void readsASign() {
         Discrepancy d = Discrepancy.parse(json("""
                 {"id": "001", "season": 1, "lat": 48.8584, "lon": 2.2945, "kind": "sign",
