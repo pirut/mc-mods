@@ -670,6 +670,26 @@ public final class Smoke implements ClientModInitializer {
         });
         LOG.info("[smoke] small things: item size {} (this game sees {}), {} small blocks wide, {} small blocks over the small ground, on the ground {}, {} small blocks from the player, there {} {}",
                 item[0], seen, item[1], item[2], item[3] == 1, item[4], item[5] == 1, where());
+        LOG.info("[smoke] small things: item {}", server.submit(() -> {
+            var level = dropped.level();
+            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
+            var p = server.getPlayerList().getPlayers().get(0);
+            int ix = (int) Math.floor(dropped.getX() * 128), iy = (int) Math.floor(dropped.getY() * 128 + 0.3), iz = (int) Math.floor(dropped.getZ() * 128);
+            StringBuilder said = new StringBuilder("at " + dropped.position().scale(128) + " box " + dropped.getBoundingBox() + " moving " + dropped.getDeltaMovement().scale(128)
+                    + ", player at " + p.position().scale(128) + "; small blocks round it, rows " + (iy + 2) + " down to " + (iy - 3) + ":");
+            for (int dy = 2; dy >= -3; dy--) {
+                said.append(" [");
+                for (int dz = -1; dz <= 1; dz++) {
+                    for (int dx = -1; dx <= 1; dx++) {
+                        var state = io.github.pirut.microcosm.InPlace.block(level, terrain, ix + dx, iy + dy, iz + dz);
+                        said.append(state == null ? "null" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath()).append(dx < 1 ? "," : "");
+                    }
+                    said.append(dz < 1 ? " | " : "");
+                }
+                said.append("]");
+            }
+            return said.toString();
+        }).get(60, TimeUnit.SECONDS));
         shot("fabric-0691-small-item");
         server.submit(dropped::discard).get(60, TimeUnit.SECONDS);
         if (item[0] > 0.01) throw new IllegalStateException("the item a small player threw down is not small");
