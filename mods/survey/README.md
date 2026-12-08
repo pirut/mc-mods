@@ -109,6 +109,16 @@ the player or the world. A pack that sets `remoteListUrl` should say on its page
 | `/survey admin build <id>` | operators | Builds it where you stand, in any world, without recording it: for checking content. Parts that are not loaded fill in when they load. |
 | `/survey admin unplace <id>` | operators | Places it again next time (its old blocks stay). |
 | `/survey admin forget <player> <id>` | operators | Lets that player log it again. |
+| `/survey admin compass <players> [<id>]` | operators, functions | Gives a Survey compass (below). |
+
+## The Survey compass
+
+`/survey admin compass <players> [<id>]` gives each player a compass that points, like a lodestone compass, at `<id>`
+or at the nearest point they have not logged yet (in their world, released, built or not: an unbuilt point inside
+another is aimed at through that one). When the player logs the point it aims at, every Survey compass they carry turns
+to the next nearest; with nothing left, the needle spins. It is a plain compass with custom data `survey_compass`, so a
+pack can hand it out from a function, quest reward or loot table command. Name and lore are the translation keys
+`survey.compass.name`, `survey.compass.lore` and `survey.compass.dead`.
 
 ## Advancements
 
