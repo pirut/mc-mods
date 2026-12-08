@@ -875,7 +875,11 @@ public final class FarRenderer {
     }
 
     // Separate lanes keep a burst of stand-ins from occupying the real-column decoder.
-    private static final int DECODE_AHEAD = Math.clamp(Integer.getInteger("chunks3.far.decodeAhead", 32), 1, 256);
+    // What is started in one tick is installed in the next, so this is also the most columns read per tick. It was 32:
+    // 640 columns a second however fast the server and the decoder were (a decode is about 0.025 ms). On a 14-core Mac
+    // thousands of columns then waited to be read while still counting as asked for, the request window stayed full,
+    // the far workers sat idle every other few seconds, and a Cubic world's far view took 78 s to fill instead of 28.
+    private static final int DECODE_AHEAD = Math.clamp(Integer.getInteger("chunks3.far.decodeAhead", 512), 1, 4096);
     private static final DecodeLane REAL_DECODER = new DecodeLane("Far column decoder");
     private static final DecodeLane PREVIEW_DECODER = new DecodeLane("Far preview decoder");
 
@@ -1498,6 +1502,7 @@ public final class FarRenderer {
         // everything else it sharpened only once the whole far view had loaded.
         plan = out.plan;
         planned = 0;
+        replanned = true;
         previewPlan = out.previews;
         previewCursor = 0;
         previewsAsked.long2IntEntrySet().removeIf(entry -> ticks - entry.getIntValue() > RETRY_TICKS
@@ -1573,8 +1578,42 @@ public final class FarRenderer {
     /** Stand-ins received and how many of them their real columns have replaced, for diagnostics. */
     public String previews() { return previewsOffered ? previewsReceived + " stand-ins, " + previewsReplaced + " replaced" : "no stand-ins"; }
 
+    /**
+     * The most columns at the head of a new plan asked for once more though they are asked for already, {@code
+     * -Dchunks3.far.refresh}, 0 for none. The server makes what waits in the order of the latest plan it was told of
+     * (see {@code FarSchedule}), so after a turn or a move what the player looks at now is made before what was asked
+     * for earlier. A server without that ignores columns asked for twice.
+     */
+    private static final int REFRESH = Math.max(0, Integer.getInteger("chunks3.far.refresh", 2048));
+    /** Set when a new plan takes over, until the server is told of it. */
+    private boolean replanned;
+
+    /**
+     * Tells the server the plan is new, then asks in the plan's order for the head of it: columns asked for and not
+     * back once more, and between them the columns the new plan puts ahead that were never asked for. For those there
+     * is room for a second window over the usual one, or after a turn the old view's columns, all still asked for,
+     * would leave none for the new view until they came.
+     */
+    private void refresh() {
+        if (requested.isEmpty()) return;
+        LongArrayList keys = new LongArrayList();
+        LongArrayList fresh = new LongArrayList();
+        int room = fillingPatch() ? 0 : Math.min(MOST_IN_FLIGHT, 2 * requestWindow()) - requested.size();
+        planned = FarRequests.again(plan, REFRESH, room, key -> requested.containsKey(key) && !decodes.waitingReal(key),
+                FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, decodes), keys, fresh);
+        if (keys.isEmpty()) return;
+        for (int i = 0; i < fresh.size(); i++) requested.put(fresh.getLong(i), ticks);
+        Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(new long[0]));
+        for (int from = 0; from < keys.size(); from += CubePayloads.FarRequest.MAX_KEYS)
+            Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(keys.subList(from, Math.min(keys.size(), from + CubePayloads.FarRequest.MAX_KEYS)).toLongArray()));
+    }
+
     /** Tops the columns asked of the server back up to {@link #IN_FLIGHT}, in the plan's order; the server makes them in the order asked. */
     private void request() {
+        if (replanned) {
+            replanned = false;
+            if (REFRESH > 0) refresh();
+        }
         int room = requestWindow() - requested.size();
         if (planned >= plan.size() || room <= 0) return;
         LongArrayList keys = new LongArrayList();
