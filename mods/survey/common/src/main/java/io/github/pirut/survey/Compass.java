@@ -23,7 +23,8 @@ import java.util.Set;
  * The Survey compass: a vanilla compass aimed (like a lodestone compass) at a point the player has not logged yet.
  * When they log it, every Survey compass they carry turns to the nearest point they still have not logged, and goes
  * dead once there is nothing left. A pack hands it out with {@code /survey admin compass}; its name and lore are
- * translation keys a resource pack can reword.
+ * translation keys a resource pack can reword. A point with {@code "compass": false} is never chosen as the nearest;
+ * a compass aimed at it by id still points there.
  */
 public final class Compass {
     /** The custom data key that marks a Survey compass and holds the id it points at ("" when it points nowhere). */
@@ -82,7 +83,7 @@ public final class Compass {
         Discrepancy best = null;
         double bestD = Double.MAX_VALUE;
         for (Discrepancy d : Discrepancies.all()) {
-            if (finds.contains(d.id()) || !d.conditions().released(now)) continue;
+            if (!d.compass() || finds.contains(d.id()) || !d.conditions().released(now) || !d.conditions().unlocked(finds)) continue;
             BlockPos pos = target(player, d);
             if (pos == null) continue;
             double dx = pos.getX() - player.getX(), dz = pos.getZ() - player.getZ();

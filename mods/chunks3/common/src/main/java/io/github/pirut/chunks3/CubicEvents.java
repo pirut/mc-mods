@@ -90,7 +90,7 @@ public final class CubicEvents {
         if (level.dimension() != Level.OVERWORLD || !(CubicLevel.of(level) instanceof ServerCubeWorld cubes)) return null;
         int border = net.minecraft.util.Mth.floor(level.getWorldBorder().getDistanceToBorder(spawn.getX(), spawn.getZ()));
         int radius = Math.max(0, Math.min(level.getServer().getSpawnRadius(level), border - 1));
-        int[] spot = scatter(cubes, new int[]{spawn.getX(), spawn.getZ()}, radius);
+        int[] spot = scatter(cubes, new int[]{spawn.getX(), spawn.getZ()}, radius, level.random);
         int moved = Math.max(Math.abs(spot[0] - spawn.getX()), Math.abs(spot[1] - spawn.getZ()));
         // The radius bounds where the spot is scattered; the search round it stays local, however wide the radius.
         Vec3 stand = standOn(cubes, spot[0], spot[1], Math.min(STAND_REACH, radius - moved), true);
@@ -295,19 +295,28 @@ public final class CubicEvents {
      */
     public static int[] scatter(ServerCubeWorld cubes, int[] spot) {
         if (!(cubes.level() instanceof ServerLevel level)) return spot;
+        return scatter(cubes, spot, level.random);
+    }
+
+    /**
+     * As {@link #scatter(ServerCubeWorld, int[])}, drawing from {@code random}: off the server thread, a source of the
+     * caller's own, as the level's may only be drawn from on its thread.
+     */
+    public static int[] scatter(ServerCubeWorld cubes, int[] spot, net.minecraft.util.RandomSource random) {
+        if (!(cubes.level() instanceof ServerLevel level)) return spot;
         // An Earth world sets the rule to 0 so vanilla never searches the stand-in overworld for a
         // spawn; the Earth then scatters over vanilla's default instead.
         int rule = level.getServer().getSpawnRadius(level);
-        return scatter(cubes, spot, rule > 0 ? rule : DEFAULT_SPAWN_RADIUS);
+        return scatter(cubes, spot, rule > 0 ? rule : DEFAULT_SPAWN_RADIUS, random);
     }
 
     /** A random dry column within {@code radius} blocks of a spot, as {@link #scatter(ServerCubeWorld, int[])}; the spot itself for 0. */
-    private static int[] scatter(ServerCubeWorld cubes, int[] spot, int radius) {
-        if (radius <= 0 || !(cubes.level() instanceof ServerLevel level)) return spot;
+    private static int[] scatter(ServerCubeWorld cubes, int[] spot, int radius, net.minecraft.util.RandomSource random) {
+        if (radius <= 0) return spot;
         CubeGenerator generator = cubes.generator();
         int ground = generator.surfaceY(spot[0], spot[1]);
         for (int attempt = 0; attempt < 16; attempt++) {
-            int x = spot[0] + level.random.nextInt(radius * 2 + 1) - radius, z = spot[1] + level.random.nextInt(radius * 2 + 1) - radius;
+            int x = spot[0] + random.nextInt(radius * 2 + 1) - radius, z = spot[1] + random.nextInt(radius * 2 + 1) - radius;
             int y = generator.surfaceY(x, z);
             if (generator.waterY(x, z) < y && Math.abs(y - ground) <= Math.max(2, radius / 2)) return new int[]{x, z};
         }
@@ -526,12 +535,29 @@ public final class CubicEvents {
             source.sendFailure(Component.literal("The cubic world is missing from this save."));
             return 0;
         }
-        Vec3 spot = arrival(cubes);
-        if (spot == null) { source.sendFailure(Component.literal("Could not make the cubes there; see the log.")); return 0; }
-        player.teleportTo(level, spot.x, spot.y, spot.z, player.getYRot(), player.getXRot());
-        tellPlace(source, cubes, BlockPos.containing(spot));
-        String credits = cubes.generator().credits();
-        if (!credits.isEmpty()) source.sendSuccess(() -> Component.literal(credits).withStyle(ChatFormatting.GRAY), false);
+        // The landing search reads ground kilometres out, which a generator may fetch over the network, and the cubes
+        // there may be new: the search runs on the IO pool and the player lands as an arrival once the workers have
+        // made the cubes, so neither holds the server thread (any player may run this command).
+        ResourceKey<Level> from = player.level().dimension();
+        net.minecraft.util.RandomSource random = net.minecraft.util.RandomSource.create(level.random.nextLong());
+        source.sendSuccess(() -> Component.literal("Finding ground in the cubic world...").withStyle(ChatFormatting.GRAY), false);
+        java.util.concurrent.CompletableFuture.supplyAsync(() -> scatter(cubes, landing(cubes, null), random), Util.ioPool())
+                .whenComplete((spot, failure) -> source.getServer().execute(() -> {
+                    if (CubicLevel.of(level) != cubes) return; // the world closed meanwhile
+                    if (failure != null) {
+                        Cubic.LOGGER.warn("No landing in the cubic world to be had now: {}", failure.toString());
+                        source.sendFailure(Component.literal("Could not load the ground there yet. Try again in a minute."));
+                        return;
+                    }
+                    String why = Trips.whyCalledOff(player.isRemoved(), player.isDeadOrDying(), from, player.level().dimension());
+                    if (why != null) {
+                        if (!player.isRemoved()) source.sendFailure(Component.literal(why));
+                        return;
+                    }
+                    arriveWhenReady(source, player, level, spot[0], spot[1], null);
+                    String credits = cubes.generator().credits();
+                    if (!credits.isEmpty()) source.sendSuccess(() -> Component.literal(credits).withStyle(ChatFormatting.GRAY), false);
+                }));
         return 1;
     }
 

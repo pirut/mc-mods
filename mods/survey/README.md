@@ -41,7 +41,8 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 | `find_radius` | no | How close, in blocks, a player must come to log it (1 to 64, default 6). |
 | `code` | no | A fixed code for this point, used only when no code key is loaded (see below). |
 | `sound` | no (yes for `sound`) | A sound the point makes once it is in the world, heard at its heart (base plus `find_offset`). `id` (any sound event id, including one only a resource pack defines), `every` (seconds, 2 to 3600, default 30), `radius` (blocks, 1 to 256, default 48), `volume` (above 0 to 16, default 1; above 1 carries further), `pitch` (0.5 to 2, default 1), `until_found` (default true: silent for a player once they have logged it). It sounds only while `conditions` let the point be logged. |
-| `conditions` | no | When it shows itself. `after` (a UTC date like `2026-12-18` or an instant like `2026-12-18T17:00:00Z`) holds the whole point back: it is not built or found before then. `time` (`day` or `night`) and `weather` (`clear`, `rain` or `thunder`) only gate the find: the point stands there, but is logged only then. Other keys are an error. |
+| `compass` | no | `false` keeps the Survey compass from leading anyone here (default `true`). A compass given for this id still points at it. |
+| `conditions` | no | When it shows itself. `after` (a UTC date like `2026-12-18` or an instant like `2026-12-18T17:00:00Z`) holds the whole point back: it is not built or found before then. `time` (`day` or `night`) and `weather` (`clear`, `rain` or `thunder`) only gate the find: the point stands there, but is logged only then. `found` (a list of point ids) chains points per player: the point is not built until a player who has logged all of them comes near, and nobody logs it, hears its sound or is led to it by a compass before they have logged them too. Other keys are an error (older builds of this mod refuse `found`). |
 
 ### Sites
 
@@ -51,6 +52,14 @@ and a cube that is not loaded keeps its steps for later and gets them, in order,
 larger than the view distance still builds near the player and fills in as they walk round it. The point counts as
 placed (and can be found) once every step has gone through. Every step is safe to repeat, so a restart only redoes
 the cube it was on. Offsets are `[x, y, z]` from the base.
+
+**Built with the terrain.** With an Earth Platform that can decorate cubes as they generate (`EarthPlaces.decorateCubes`),
+a site that stands on its own (no `anchor`) and is always there (no `after` date and no `found`), loaded from a
+datapack, has its shapes built into the ground as it generates. Players never see the plain terrain first, and the
+site is there however fast they arrive. Its base is the block above the generated ground (or its `elevation_m`).
+Its structures, lecterns and shelves are still placed once the ground is loaded. `fill_below` fills each column
+under the shape's lowest row down to the first solid block. Ground generated before the site was added (or before
+this version) is left as it is.
 
 | Step | Fields |
 | --- | --- |
@@ -114,7 +123,7 @@ the player or the world. A pack that sets `remoteListUrl` should say on its page
 ## The Survey compass
 
 `/survey admin compass <players> [<id>]` gives each player a compass that points, like a lodestone compass, at `<id>`
-or at the nearest point they have not logged yet (in their world, released, built or not: an unbuilt point inside
+or at the nearest point they have not logged yet (in their world, released, not `"compass": false`, built or not: an unbuilt point inside
 another is aimed at through that one). When the player logs the point it aims at, every Survey compass they carry turns
 to the next nearest; with nothing left, the needle spins. It is a plain compass with custom data `survey_compass`, so a
 pack can hand it out from a function, quest reward or loot table command. Name and lore are the translation keys
