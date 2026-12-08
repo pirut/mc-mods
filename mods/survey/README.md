@@ -34,11 +34,29 @@ One JSON file per point, at `data/<namespace>/survey/discrepancy/<name>.json` in
 | `season` | no | A number, recorded for the archive. |
 | `lat`, `lon` | yes | Degrees, as `earthplatform:reached_place` uses them. |
 | `elevation_m` | no | Real metres above sea level for the point's base. Without it the point sits on the ground. |
-| `kind` | yes | `sign` or `structure`. (`terrain`, `far` and `sound` are refused until they exist.) |
-| `payload` | yes | `sign`: `text`, 1 to 4 lines. `structure`: `structure`, a structure template id (`data/<ns>/structure/<path>.nbt`), centred on the point. |
+| `kind` | yes | `sign`, `structure` or `site`. (`terrain`, `far` and `sound` are refused until they exist.) |
+| `payload` | yes | `sign`: `text`, 1 to 4 lines. `structure`: `structure`, a structure template id (`data/<ns>/structure/<path>.nbt`), centred on the point. `site`: `steps` (below). |
+| `anchor` | no | Another point's id. This point is built at that point's base (plus `anchor_offset`, `[x, y, z]`) once that point is built, and may leave out `lat` and `lon`. |
 | `find_radius` | no | How close, in blocks, a player must come to log it (1 to 64, default 6). |
 | `code` | no | A fixed code for this point, used only when no code key is loaded (see below). |
 | `conditions` | no | Not supported yet: ignored with a warning. |
+
+### Sites
+
+A `site` is built in order from the ground at its place (or its `elevation_m`, or its anchor), a slice per tick while
+a player is within 256 blocks and the blocks it touches are loaded. Every step is safe to repeat, so a restart only
+redoes the step it was on. Offsets are `[x, y, z]` from the base.
+
+| Step | Fields |
+| --- | --- |
+| Shape | `shape`: `box` (`size`), `cylinder`, `ring` (`inner` required), `sphere`, `dome` (upper half sphere), `cone` (narrows to a point `height` above, or below if negative). `radius`, `inner` (hollows it), `height`, `offset` (centre of the bottom; a box's lowest corner). `block`: a block state (`"minecraft:ladder[facing=north]"`) or a weighted mix `["minecraft:sandstone", {"block": "minecraft:sand", "weight": 3}]`. `mode`: `fill` (default), `carve` (air) or `replace_solid` (only where there is already a block). `decay`: 0 to under 1, the share of blocks left out, the same every time, for ruins. `fill_below`: fill each column down to the ground. At most 4,000,000 blocks per shape. |
+| Structure | `structure` (template id), `offset` (lowest corner), `rotation` (`none`, `clockwise_90`, `180`, `counterclockwise_90`). |
+| Lectern | `lectern` (`[x, y, z]`), `facing`, `book`. |
+| Shelf | `shelf` (`[x, y, z]`), `facing`, `books` (up to 6): a chiseled bookshelf. |
+
+A book is written in place, `{"title": "...", "author": "...", "pages": ["text", ...]}`, or names a datapack book:
+`"pack:catalogue"` is `data/pack/survey/book/catalogue.json` in the same format. Everything except structures fits in
+the entry itself, so a remote list can carry whole sites.
 
 A bad file is skipped and the log says why; the others still load. Ids are unique ignoring case. `/reload` reloads
 them.

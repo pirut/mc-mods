@@ -25,6 +25,21 @@ public final class SurveyData extends SavedData {
     /** Points placed in this world: id to dimension and position. */
     private final Map<String, Placed> placed = new HashMap<>();
     private final Map<UUID, Set<String>> finds = new HashMap<>();
+    /** Sites being built: id to where, and how many of its steps are done. */
+    private final Map<String, Building> building = new HashMap<>();
+
+    public record Building(String dimension, BlockPos base, int stepsDone) {
+    }
+
+    public Building building(String id) {
+        return building.get(id);
+    }
+
+    public void build(String id, Building b) {
+        if (b == null) building.remove(id);
+        else building.put(id, b);
+        setDirty();
+    }
 
     public record Placed(String dimension, BlockPos pos) {
     }
@@ -44,7 +59,7 @@ public final class SurveyData extends SavedData {
 
     /** Forgets that a point was placed (operators, for testing). Blocks already in the world stay. */
     public boolean unplace(String id) {
-        boolean had = placed.remove(id) != null;
+        boolean had = placed.remove(id) != null | building.remove(id) != null;
         if (had) setDirty();
         return had;
     }
@@ -84,6 +99,15 @@ public final class SurveyData extends SavedData {
             f.put(uuid.toString(), list);
         });
         tag.put("finds", f);
+        CompoundTag b = new CompoundTag();
+        building.forEach((id, at) -> {
+            CompoundTag t = new CompoundTag();
+            t.putString("dim", at.dimension());
+            t.putLong("pos", at.base().asLong());
+            t.putInt("done", at.stepsDone());
+            b.put(id, t);
+        });
+        tag.put("building", b);
         return tag;
     }
 
@@ -93,6 +117,11 @@ public final class SurveyData extends SavedData {
         for (String id : p.getAllKeys()) {
             CompoundTag t = p.getCompound(id);
             d.placed.put(id, new Placed(t.getString("dim"), BlockPos.of(t.getLong("pos"))));
+        }
+        CompoundTag b = tag.getCompound("building");
+        for (String id : b.getAllKeys()) {
+            CompoundTag t = b.getCompound(id);
+            d.building.put(id, new Building(t.getString("dim"), BlockPos.of(t.getLong("pos")), t.getInt("done")));
         }
         CompoundTag f = tag.getCompound("finds");
         for (String key : f.getAllKeys()) {

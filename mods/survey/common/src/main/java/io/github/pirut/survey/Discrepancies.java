@@ -20,6 +20,9 @@ public final class Discrepancies {
     public static final String FOLDER = "survey";
     public static final String POINTS = "discrepancy/";
     public static final String CODE_KEY = "code_key";
+    public static final String BOOKS = "book/";
+
+    private static volatile Map<ResourceLocation, Book> books = Map.of();
 
     private static volatile Map<String, Discrepancy> local = Map.of();
     private static volatile Map<String, Discrepancy> remote = Map.of();
@@ -36,14 +39,26 @@ public final class Discrepancies {
         return all.get(id);
     }
 
+    /** A datapack book ({@code data/<ns>/survey/book/<name>.json} is {@code <ns>:<name>}), or null. */
+    public static Book book(ResourceLocation id) {
+        return id == null ? null : books.get(id);
+    }
+
     /** Reads everything a datapack reload found under {@code survey/}. A bad file is skipped and logged, never fatal. */
     public static void loadDatapacks(Map<ResourceLocation, JsonElement> files) {
         Map<String, JsonElement> points = new TreeMap<>();
+        Map<ResourceLocation, Book> readBooks = new HashMap<>();
         String key = null;
         for (Map.Entry<ResourceLocation, JsonElement> e : files.entrySet()) {
             String path = e.getKey().getPath();
             if (path.startsWith(POINTS)) {
                 points.put(e.getKey().toString(), e.getValue());
+            } else if (path.startsWith(BOOKS)) {
+                try {
+                    readBooks.put(ResourceLocation.fromNamespaceAndPath(e.getKey().getNamespace(), path.substring(BOOKS.length())), Book.parse(e.getValue()));
+                } catch (RuntimeException ex) {
+                    Survey.LOG.error("Skipped book {}: {}", e.getKey(), ex.getMessage());
+                }
             } else if (path.equals(CODE_KEY)) {
                 try {
                     String k = e.getValue().getAsJsonObject().get("key").getAsString();
@@ -55,6 +70,7 @@ public final class Discrepancies {
             }
         }
         Codes.setKey(key);
+        books = Map.copyOf(readBooks);
         local = read(points, "datapack");
         merge();
     }

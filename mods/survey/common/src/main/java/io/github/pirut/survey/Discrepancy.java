@@ -3,6 +3,7 @@ package io.github.pirut.survey;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,19 +22,24 @@ import java.util.OptionalDouble;
  * @param kind        what it is
  * @param text        a sign's lines (up to four)
  * @param structure   a structure template, for {@link Kind#STRUCTURE}
+ * @param steps       a site's build steps, for {@link Kind#SITE}
  * @param findRadius  how close, in blocks, a player must come to log it
+ * @param anchor      another point's id: this one is built at that point's base (plus {@code anchorOffset}) once
+ *                    that point is built, instead of at its own latitude and longitude
  * @param code        a fixed code for this point, used when no code key is loaded (see {@link Codes}), or null
  */
 public record Discrepancy(String id, int season, double latitude, double longitude, OptionalDouble elevation, Kind kind,
-                          List<String> text, @Nullable ResourceLocation structure, int findRadius, @Nullable String code) {
+                          List<String> text, @Nullable ResourceLocation structure, List<Site.Step> steps, int findRadius,
+                          @Nullable String code, @Nullable String anchor, BlockPos anchorOffset) {
 
     public enum Kind {
-        SIGN, STRUCTURE;
+        SIGN, STRUCTURE, SITE;
 
         static Kind parse(String s) {
             return switch (s) {
                 case "sign" -> SIGN;
                 case "structure" -> STRUCTURE;
+                case "site" -> SITE;
                 case "terrain", "far", "sound" -> throw new IllegalArgumentException("kind \"" + s + "\" is not supported yet");
                 default -> throw new IllegalArgumentException("unknown kind \"" + s + "\"");
             };
@@ -49,7 +55,18 @@ public record Discrepancy(String id, int season, double latitude, double longitu
         String id = string(o, "id");
         if (!id.matches("[A-Za-z0-9_-]{1,32}")) throw new IllegalArgumentException("id must be 1-32 letters, digits, - or _");
         int season = o.has("season") ? o.get("season").getAsInt() : 0;
-        double lat = number(o, "lat"), lon = number(o, "lon");
+        String anchor = o.has("anchor") ? string(o, "anchor") : null;
+        if (anchor != null && anchor.equals(id)) throw new IllegalArgumentException("a point cannot anchor to itself");
+        BlockPos anchorOffset = BlockPos.ZERO;
+        if (o.has("anchor_offset")) {
+            JsonArray a = o.getAsJsonArray("anchor_offset");
+            if (a.size() != 3) throw new IllegalArgumentException("anchor_offset must be [x, y, z]");
+            anchorOffset = new BlockPos(a.get(0).getAsInt(), a.get(1).getAsInt(), a.get(2).getAsInt());
+            if (Math.abs(anchorOffset.getX()) > 1024 || Math.abs(anchorOffset.getY()) > 1024 || Math.abs(anchorOffset.getZ()) > 1024)
+                throw new IllegalArgumentException("anchor_offset is too far");
+        }
+        // An anchored point may leave out lat and lon (the archive can show its anchor's).
+        double lat = anchor != null && !o.has("lat") ? 0 : number(o, "lat"), lon = anchor != null && !o.has("lon") ? 0 : number(o, "lon");
         if (lat < -90 || lat > 90) throw new IllegalArgumentException("lat must be -90 to 90");
         if (lon < -180 || lon > 180) throw new IllegalArgumentException("lon must be -180 to 180");
         OptionalDouble elevation = o.has("elevation_m") ? OptionalDouble.of(number(o, "elevation_m")) : OptionalDouble.empty();
@@ -57,6 +74,7 @@ public record Discrepancy(String id, int season, double latitude, double longitu
         JsonObject payload = o.has("payload") && o.get("payload").isJsonObject() ? o.getAsJsonObject("payload") : new JsonObject();
         List<String> text = new ArrayList<>();
         ResourceLocation structure = null;
+        List<Site.Step> steps = List.of();
         switch (kind) {
             case SIGN -> {
                 if (!payload.has("text") || !payload.get("text").isJsonArray()) throw new IllegalArgumentException("a sign needs payload.text, a list of lines");
@@ -68,12 +86,13 @@ public record Discrepancy(String id, int season, double latitude, double longitu
                 structure = ResourceLocation.tryParse(string(payload, "structure"));
                 if (structure == null) throw new IllegalArgumentException("payload.structure is not a valid id");
             }
+            case SITE -> steps = Site.parse(payload);
         }
         int radius = o.has("find_radius") ? o.get("find_radius").getAsInt() : DEFAULT_FIND_RADIUS;
         if (radius < 1 || radius > 64) throw new IllegalArgumentException("find_radius must be 1 to 64");
         String code = o.has("code") ? string(o, "code") : null;
         if (o.has("conditions")) Survey.LOG.warn("Discrepancy {}: conditions are not supported yet and are ignored", id);
-        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, radius, code);
+        return new Discrepancy(id, season, lat, lon, elevation, kind, List.copyOf(text), structure, steps, radius, code, anchor, anchorOffset);
     }
 
     private static String string(JsonObject o, String key) {

@@ -36,6 +36,12 @@ public final class Placer {
     private static final Map<String, double[]> XZ = new HashMap<>();
     /** Points already reported as unplaceable, so the log says it once. */
     private static final Set<String> COMPLAINED = new HashSet<>();
+    /** The step each site is laying now. */
+    private static final Map<String, Site.Job> JOBS = new HashMap<>();
+    /** Blocks a site may lay per tick, across all sites. */
+    private static final int BLOCKS_PER_TICK = 16_384;
+    /** A site keeps building while a player is this close to its base. */
+    private static final int SITE_RANGE = 256;
     private static int clock;
 
     private Placer() {
@@ -44,18 +50,23 @@ public final class Placer {
     public static void reset() {
         XZ.clear();
         COMPLAINED.clear();
+        JOBS.clear();
     }
 
     public static void tick(MinecraftServer server) {
-        if (++clock % EVERY_TICKS != 0 || !Earth.present() || Discrepancies.all().isEmpty()) return;
+        if (!Earth.present() || Discrepancies.all().isEmpty()) return;
         SurveyData data = SurveyData.of(server);
+        if (!JOBS.isEmpty()) runJobs(server, data);
+        if (++clock % EVERY_TICKS != 0) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.isSpectator()) continue;
             ServerLevel level = player.serverLevel();
             String dim = level.dimension().location().toString();
             for (Discrepancy d : Discrepancies.all()) {
                 SurveyData.Placed at = data.placed(d.id());
-                if (at == null) {
+                if (at == null && d.kind() == Discrepancy.Kind.SITE) {
+                    startSite(level, dim, player, d, data);
+                } else if (at == null) {
                     tryPlace(level, dim, player, d, data);
                 } else if (at.dimension().equals(dim) && near(player, at.pos(), d.findRadius())) {
                     found(player, d, data);
@@ -74,6 +85,12 @@ public final class Placer {
     }
 
     private static void tryPlace(ServerLevel level, String dim, ServerPlayer player, Discrepancy d, SurveyData data) {
+        if (d.anchor() != null) {
+            BlockPos base = anchoredBase(data, dim, d);
+            if (base == null || !near(player, base, PLACE_RANGE) || !level.isLoaded(base)) return;
+            if (place(level, d, base)) data.place(d.id(), dim, base);
+            return;
+        }
         double[] xz = xz(level, d);
         if (xz == null) return;
         int x = (int) Math.floor(xz[0]), z = (int) Math.floor(xz[1]);
@@ -86,6 +103,85 @@ public final class Placer {
             data.place(d.id(), dim, pos);
             Survey.LOG.debug("Placed discrepancy {} at {} in {}", d.id(), pos.toShortString(), dim);
         }
+    }
+
+    /**
+     * An anchored point's base: its anchor's base plus its offset, once the anchor is built in this level; else null.
+     */
+    private static BlockPos anchoredBase(SurveyData data, String dim, Discrepancy d) {
+        SurveyData.Placed a = data.placed(d.anchor());
+        return a == null || !a.dimension().equals(dim) ? null : a.pos().offset(d.anchorOffset());
+    }
+
+    /** Starts (or picks up) a site's next step once a player is near its base. */
+    private static void startSite(ServerLevel level, String dim, ServerPlayer player, Discrepancy d, SurveyData data) {
+        if (JOBS.containsKey(d.id())) return;
+        SurveyData.Building b = data.building(d.id());
+        if (b == null && d.anchor() != null) {
+            BlockPos base = anchoredBase(data, dim, d);
+            if (base == null || !near(player, base, PLACE_RANGE)) return;
+            b = new SurveyData.Building(dim, base, 0);
+            data.build(d.id(), b);
+            Survey.LOG.info("Building site {} at {} on {} ({} steps)", d.id(), base.toShortString(), d.anchor(), d.steps().size());
+        }
+        if (b == null) {
+            double[] xz = xz(level, d);
+            if (xz == null) return;
+            int x = (int) Math.floor(xz[0]), z = (int) Math.floor(xz[1]);
+            double dx = player.getX() - x, dz = player.getZ() - z;
+            if (dx * dx + dz * dz > (double) PLACE_RANGE * PLACE_RANGE) return;
+            Integer y = baseY(level, d, x, z);
+            if (y == null) return;
+            b = new SurveyData.Building(dim, new BlockPos(x, y, z), 0);
+            data.build(d.id(), b);
+            Survey.LOG.info("Building site {} at {} ({} steps)", d.id(), b.base().toShortString(), d.steps().size());
+        }
+        if (!b.dimension().equals(dim) || !near(player, b.base(), SITE_RANGE)) return;
+        if (b.stepsDone() >= d.steps().size()) {
+            finishSite(d, b, data);
+            return;
+        }
+        Site.Step step = d.steps().get(b.stepsDone());
+        BlockPos[] bounds = Site.bounds(level, step, b.base());
+        if (bounds == null) {
+            if (COMPLAINED.add(d.id())) Survey.LOG.error("Site {} step {}: {} is missing", d.id(), b.stepsDone() + 1, Site.describe(step));
+            return;
+        }
+        if (!Site.loaded(level, bounds[0], bounds[1])) return;
+        JOBS.put(d.id(), new Site.Job(step, b.base(), bounds[0], bounds[1]));
+    }
+
+    private static void runJobs(MinecraftServer server, SurveyData data) {
+        int budget = BLOCKS_PER_TICK;
+        for (var it = JOBS.entrySet().iterator(); it.hasNext() && budget > 0; ) {
+            var e = it.next();
+            Discrepancy d = Discrepancies.get(e.getKey());
+            SurveyData.Building b = data.building(e.getKey());
+            ServerLevel level = b == null ? null : server.getLevel(net.minecraft.resources.ResourceKey.create(
+                    net.minecraft.core.registries.Registries.DIMENSION, net.minecraft.resources.ResourceLocation.parse(b.dimension())));
+            if (d == null || b == null || level == null) {
+                it.remove();
+                continue;
+            }
+            Boolean done = e.getValue().run(level, budget);
+            budget -= BLOCKS_PER_TICK / Math.max(1, JOBS.size());
+            if (done == null) {
+                if (COMPLAINED.add(d.id())) Survey.LOG.error("Site {} step {} ({}) could not be built; it will be tried again",
+                        d.id(), b.stepsDone() + 1, Site.describe(e.getValue().step));
+                it.remove();
+            } else if (done) {
+                it.remove();
+                SurveyData.Building next = new SurveyData.Building(b.dimension(), b.base(), b.stepsDone() + 1);
+                data.build(d.id(), next);
+                if (next.stepsDone() >= d.steps().size()) finishSite(d, next, data);
+            }
+        }
+    }
+
+    private static void finishSite(Discrepancy d, SurveyData.Building b, SurveyData data) {
+        data.build(d.id(), null);
+        data.place(d.id(), b.dimension(), b.base());
+        Survey.LOG.info("Site {} is built", d.id());
     }
 
     /** Where the point's base goes: its elevation if it has one, or the ground; null while that is not loaded. */
@@ -107,6 +203,7 @@ public final class Placer {
         return switch (d.kind()) {
             case SIGN -> sign(level, d, pos);
             case STRUCTURE -> structure(level, d, pos);
+            case SITE -> false; // built step by step, see startSite
         };
     }
 
