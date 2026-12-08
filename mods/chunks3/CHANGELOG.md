@@ -35,6 +35,16 @@
   up to 1,024 a tick. On a 14-core M4 Pro the whole far view was loaded about 20 seconds after arriving, against 37.
 - Sorting the list of missing far columns no longer looks two ranks up in a map at every comparison (about a seventh
   of the render thread while a far view filled).
+- **`/cubes enter` and Nether portals into a cubic world no longer stall the server.** `/cubes enter`, which any
+  player may run, searched for a landing and made the cubes there on the server thread; in a new place, with a
+  generator that fetches its data, that could hold the server for many seconds. The search now runs aside and the
+  player lands once the cubes are made, as `CubicEvents.arriveWhenReady` does ("Finding ground in the cubic
+  world..." meanwhile). A Nether portal leading back into a cubic world also made the cubes at its exit, and read the
+  ground there, on the server thread, often where nobody had been at eight times the Nether's scale. Now the player
+  stays in the portal ("Loading the ground past the portal...") while they are made off the server thread, and goes
+  through once they are in; one whose ground can't be had in five minutes is told to step out and try again.
+  `CubicPortals.fromNether` returns an `Exit`, whose move is null while it waits.
+
 - **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
   smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
   off unless you turn it on ("Smooth far ground" in the settings, or `-Dchunks3.far.smooth=true`); a settings file
