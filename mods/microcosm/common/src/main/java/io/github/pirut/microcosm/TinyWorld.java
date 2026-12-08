@@ -75,7 +75,7 @@ public final class TinyWorld {
 
     static void tick(MinecraftServer server, ServerLevel level, MicroGenerator generator) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!GREETED.containsKey(player) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed()))) GREETED.put(player, Boolean.TRUE);
+            if (!GREETED.containsKey(player) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed(), Extras.flags()))) GREETED.put(player, Boolean.TRUE);
         }
         if (!SENT.isEmpty() && server.getTickCount() % 200 == 0) SENT.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         Builds builds = generator.builds();

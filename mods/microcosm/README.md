@@ -63,6 +63,18 @@ thing the size of a flower. Up to 8,192 placed or dug small blocks are kept for 
 
 Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike rock down there. Normal blocks from Y -64 to 191 are covered; anything higher is left out for now.
 
+## Turning the extras off
+
+Everything Microcosm adds that the game has nothing like has its own switch in `config/microcosm.properties` (written
+the first time the game starts; read when it starts). `vanilla_friendly=true` turns them all off at once.
+
+- The server's say, the same for everybody on it: `villages`, `castles`, `pyramids`, `towers`, `ruins`, `camps`,
+  `standing_stones`, `giant_swords`, `grown_plants`, `animals`, `monsters`, `villagers`, `small_items`, `small_sounds`.
+- Each player's own: `small_rain`, `fish`, `bees`, `giant_steps`, `night_glow`, `shadows`.
+
+Shrinking, the small ground with its seas and cliffs, digging and building, and everything being the right size are
+not extras and are always there.
+
 ## Not in this version
 
 - The small world is drawn as cubes meshed by the Chunks3 cube mesher for five blocks round you, finer the nearer

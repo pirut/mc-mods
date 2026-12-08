@@ -241,14 +241,22 @@ public final class Wonders {
             int roll = (int) (Noise.hash(out.seed ^ WONDERS ^ 1, out.bx, out.by, out.bz) % 100);
             // Nothing tall where the ground is so high already that there is no room over it.
             if (floor < 1 || floor > 34) return;
-            if (roll < 26) stones();
-            else if (roll < 42) ruin();
-            else if (roll < 54) camp();
-            else if (roll < 70) village();
-            else if (roll < 79) tower();
-            else if (roll < 87) pyramid();
-            else if (roll < 95) castle();
-            else sword();
+            // What is turned off leaves its place empty: nothing else moves for it.
+            if (roll < 26) {
+                if (io.github.pirut.microcosm.Extras.STANDING_STONES.on()) stones();
+            } else if (roll < 42) {
+                if (io.github.pirut.microcosm.Extras.RUINS.on()) ruin();
+            } else if (roll < 54) {
+                if (io.github.pirut.microcosm.Extras.CAMPS.on()) camp();
+            } else if (roll < 70) {
+                if (io.github.pirut.microcosm.Extras.VILLAGES.on()) village();
+            } else if (roll < 79) {
+                if (io.github.pirut.microcosm.Extras.TOWERS.on()) tower();
+            } else if (roll < 87) {
+                if (io.github.pirut.microcosm.Extras.PYRAMIDS.on()) pyramid();
+            } else if (roll < 95) {
+                if (io.github.pirut.microcosm.Extras.CASTLES.on()) castle();
+            } else if (io.github.pirut.microcosm.Extras.GIANT_SWORDS.on()) sword();
         }
 
         /** A ring of standing stones, each on its own ground, round a low altar with something buried under it. */

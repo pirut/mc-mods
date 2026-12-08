@@ -60,6 +60,7 @@ public final class Flora {
 
     /** What grows in a plant's block space; null where the block is no plant. */
     public static @Nullable Grown of(MicroTerrain terrain, int bx, int by, int bz) {
+        if (!io.github.pirut.microcosm.Extras.GROWN_PLANTS.on()) return null;
         Cells cells = terrain.cells();
         Cells.Cell cell = cells.at(bx, by, bz);
         if (cell.kind() != Cells.Kind.PLANT) return null;

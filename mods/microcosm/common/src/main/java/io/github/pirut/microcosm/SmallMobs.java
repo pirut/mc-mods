@@ -61,7 +61,7 @@ public final class SmallMobs {
                 if (!Shrinking.small(player) || player.isSpectator() || Shrinking.onTrip(player)) continue;
                 try {
                     spawnNear(level, terrain, player);
-                    settle(level, terrain, player);
+                    if (Extras.VILLAGERS.on()) settle(level, terrain, player);
                 } catch (RuntimeException failure) {
                     Microcosm.LOGGER.debug("No small mob could be made near {}", player.getScoreboardName(), failure);
                 }
@@ -98,6 +98,7 @@ public final class SmallMobs {
             Vec3 spot = standing(level, terrain, x, player.getY(), z);
             if (spot == null) continue;
             List<EntityType<? extends Mob>> kinds = dark ? BY_NIGHT : BY_DAY;
+            if (!(dark ? Extras.MONSTERS : Extras.ANIMALS).on()) return;
             Mob mob = spawn(level, kinds.get(random.nextInt(kinds.size())), spot, random.nextFloat() * 360);
             if (mob != null) return;
         }

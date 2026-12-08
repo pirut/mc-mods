@@ -128,6 +128,11 @@ public final class MiniWorlds {
     }
 
     /** The terrain's seed from the server. Client thread. */
+    public static void handle(long terrainSeed, int extras) {
+        io.github.pirut.microcosm.Extras.told(extras);
+        handle(terrainSeed);
+    }
+
     public static void handle(long terrainSeed) {
         seed = terrainSeed;
         known = true;

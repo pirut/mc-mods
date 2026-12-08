@@ -87,3 +87,7 @@
   through the small waves.
 - Two more things to find on the small ground: a stepped pyramid with a way in and a lit chamber, and a castle with
   a wall walk, four corner towers, a gate and a keep.
+- Every extra has its own switch in `config/microcosm.properties`: each kind of thing built on the small ground,
+  grown plants, small animals, monsters and villagers, small rain, fish, bees, giants' steps, the glow by night and
+  more. `vanilla_friendly=true` turns them all off at once. A server's switches for the small world itself reach its
+  players' games, so both make the same world.

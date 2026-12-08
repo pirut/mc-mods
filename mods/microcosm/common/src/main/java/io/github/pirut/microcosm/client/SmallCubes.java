@@ -300,7 +300,7 @@ public final class SmallCubes {
             float most = Math.max(sky, lamp), bright = Math.max(0.05F, most / (4 - 3 * most));
             float warm = Math.clamp((lamp - sky) * 2, 0, 1);
             float red = bright, green = bright * (1 - 0.1F * warm), blue = bright * (1 - 0.28F * warm);
-            if (volume.lamps && night > 0) {
+            if (volume.lamps && night > 0 && io.github.pirut.microcosm.Extras.NIGHT_GLOW.on()) {
                 // Lamplight: what stands here is brighter and warmer than the dark round it, the more the darker it is.
                 red *= 1 + 1.7F * night;
                 green *= 1 + 1.15F * night;

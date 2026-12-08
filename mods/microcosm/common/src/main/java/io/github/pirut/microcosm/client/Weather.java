@@ -59,14 +59,14 @@ public final class Weather {
     /** Whether the game's own rain is left out: the eye is small. */
     public static boolean small() {
         Minecraft mc = Minecraft.getInstance();
-        return mc.getCameraEntity() instanceof net.minecraft.world.entity.LivingEntity eye && eye.getScale() <= 0.2F;
+        return io.github.pirut.microcosm.Extras.SMALL_RAIN.on() && mc.getCameraEntity() instanceof net.minecraft.world.entity.LivingEntity eye && eye.getScale() <= 0.2F;
     }
 
     /** Run once a client tick. */
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (player == null || mc.level == null || mc.level != world || player.getScale() > 0.2F) {
+        if (player == null || mc.level == null || mc.level != world || player.getScale() > 0.2F || !io.github.pirut.microcosm.Extras.SMALL_RAIN.on()) {
             DROPS.clear();
             world = mc.level;
             return;
