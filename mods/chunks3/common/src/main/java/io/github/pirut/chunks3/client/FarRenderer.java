@@ -2144,6 +2144,7 @@ public final class FarRenderer {
             column.bytes = result.bytes();
             gpu.free(column.faces);
             column.faces = upload.faces;
+            gpu.colours(column.slot, column.faces);
             column.meshedCubes = column.buildingCubes;
             waterBuffers.free(column.water);
             column.water = upload.water[0];

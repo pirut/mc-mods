@@ -10,6 +10,10 @@
   Loading grass, stone, sand and snow get the same care: where blocks can be told apart they show the block's
   average color, a touch lighter or darker from block to block, instead of one texture stretched over many blocks.
   `-Dchunks3.far.crowns=false` brings the old look back.
+- **Far block colors blend into each other.** Far terrain is drawn from blocks 8 to 256 blocks wide, and each one
+  ended in a hard square of its own color, so far grass, sand, stone and snow looked like a mosaic. Without a
+  shader pack their colors now run into each other across the edges, the way biome colors blend up close; the
+  blocks themselves keep their shape, and trees keep their outline. `-Dchunks3.far.gradient=false` turns it off.
 - **Far terrain is blocks all the way out again.** In Cubic worlds far hills from 32-block voxels out were drawn as
   smooth ramps by default, which read as a flat height map next to the blocks nearer in. Smooth far ground is now
   off unless you turn it on ("Smooth far ground" in the settings, or `-Dchunks3.far.smooth=true`); a settings file

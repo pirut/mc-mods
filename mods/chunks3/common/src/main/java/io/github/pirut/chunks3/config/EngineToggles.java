@@ -63,6 +63,7 @@ public final class EngineToggles {
             on(Group.FAR_TERRAIN, "far.relief"),
             on(Group.FAR_TERRAIN, "far.faceLight"),
             on(Group.FAR_TERRAIN, "far.crowns"),
+            on(Group.FAR_TERRAIN, "far.gradient"),
             on(Group.FAR_TERRAIN, "far.closeTextures"),
             on(Group.FAR_TERRAIN, "far.curvature"),
             new Toggle(Group.FAR_TERRAIN, "far.atmosphere", false, false),
