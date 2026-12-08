@@ -108,6 +108,8 @@ public final class SmallCubes {
         float red = 1, green = 1, blue = 1;
         /** Whether a plant of the normal world is grown here in small blocks: the game's own flat one is then not drawn. */
         volatile boolean grown;
+        /** Whether lamps or a fire burn here, in a village, a camp or a tower: by night the space is lit by them. */
+        volatile boolean lamps;
 
         @SuppressWarnings("unchecked")
         Volume(long space, int stamp, int step) {
@@ -283,6 +285,8 @@ public final class SmallCubes {
      */
     private static void light(ClientLevel level) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        // How dark the sky is: nothing by day, one in the dead of night.
+        float night = Math.clamp((1 - level.getSkyDarken(1.0F)) / 0.8F, 0, 1);
         for (Long2ObjectOpenHashMap<Volume> held : List.of(SHOWN, COMING)) for (Volume volume : held.values()) {
             pos.set(volume.bx, volume.by, volume.bz);
             float sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) / 15.0F;
@@ -290,6 +294,12 @@ public final class SmallCubes {
             float most = Math.max(sky, lamp), bright = Math.max(0.05F, most / (4 - 3 * most));
             float warm = Math.clamp((lamp - sky) * 2, 0, 1);
             float red = bright, green = bright * (1 - 0.1F * warm), blue = bright * (1 - 0.28F * warm);
+            if (volume.lamps && night > 0) {
+                // Lamplight: what stands here is brighter and warmer than the dark round it, the more the darker it is.
+                red *= 1 + 1.7F * night;
+                green *= 1 + 1.15F * night;
+                blue *= 1 + 0.45F * night;
+            }
             // Eased, so a torch set down or a door opened does not snap the small world to a new colour.
             volume.red += (red - volume.red) * 0.5F;
             volume.green += (green - volume.green) * 0.5F;
@@ -477,6 +487,7 @@ public final class SmallCubes {
     private static void wonders(MicroTerrain made, Volume volume) {
         io.github.pirut.microcosm.gen.Wonders.Built built = io.github.pirut.microcosm.gen.Wonders.of(made, volume.bx, volume.by, volume.bz);
         if (built == null) return;
+        volume.lamps = built.kind != io.github.pirut.microcosm.gen.Wonders.Kind.SWORD;
         int step = volume.step, n = volume.n;
         byte[] clear = built.clear;
         if (clear != null) for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) {

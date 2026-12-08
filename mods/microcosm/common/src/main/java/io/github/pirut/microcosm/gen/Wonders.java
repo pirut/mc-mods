@@ -200,10 +200,27 @@ public final class Wonders {
             clear(x, z, floor);
         }
 
+        /** How far out from levelled ground the land is eased back to its own height, in small blocks. */
+        static final int SKIRT = 7;
+
         void disc(int cx, int cz, double radius, BlockState top) {
-            int reach = (int) Math.ceil(radius);
+            int reach = (int) Math.ceil(radius) + SKIRT;
             for (int dz = -reach; dz <= reach; dz++) for (int dx = -reach; dx <= reach; dx++) {
-                if (dx * dx + dz * dz <= radius * radius) level(cx + dx, cz + dz, top);
+                double far = Math.sqrt(dx * dx + dz * dz);
+                if (far <= radius) {
+                    level(cx + dx, cz + dz, top);
+                    continue;
+                }
+                if (far > radius + SKIRT) continue;
+                // Round the level ground the land comes up or down to meet it, a step at a time: no wall or pit at its rim.
+                int x = cx + dx, z = cz + dz, own = ground(x, z);
+                if (own == Integer.MIN_VALUE) continue;
+                double out = (far - radius) / SKIRT;
+                int high = (int) Math.round((floor - 1) * (1 - out) + own * out);
+                if (high == own) continue;
+                put(x, high, z, top);
+                for (int down = 1; down <= 9; down++) soft(x, high - down, z, this.out.profile.filler());
+                clear(x, z, high + 1);
             }
         }
 

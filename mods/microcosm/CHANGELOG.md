@@ -18,6 +18,8 @@
   still lit, a village of houses round a well, a round tower with a stair winding up inside it to a light at the top,
   and now and then a giant's sword stuck point down in the ground. Each hides a small block of ore to dig out. They
   are built of what suits the ground: sandstone in deserts, nether brick in the Nether, purpur in the End.
+- By night a village, camp, ruin or tower is lit by its lamps and fires: a warm glow in the dark, seen from blocks away.
+  The land round a village or camp eases up or down to its level ground instead of ending in a wall.
 - Small villagers live in the small villages, each with a trade, ambling about between the houses. Small sheep, cows,
   pigs and chickens graze the small meadows by day; small zombies and spiders come out on them in the dark.
 - The small world keeps every small block within three quarters of a block of where you stand, measured from you and
