@@ -613,7 +613,11 @@ public final class Smoke implements ClientModInitializer {
                 serverPlayer().setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
                 return null;
             });
-            run(() -> mc().player.setXRot(40));
+            // Seen from behind and a little above, as anyone watching a splash would: the eye's own view is under the water a frame after meeting it.
+            run(() -> {
+                mc().player.setXRot(25);
+                mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            });
             Thread.sleep(1000);
             int before = call(() -> Integer.parseInt(mc().particleEngine.countParticles()));
             onServer(() -> serverPlayer().serverLevel().setBlock(perch, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2));
@@ -630,6 +634,7 @@ public final class Smoke implements ClientModInitializer {
                 Thread.sleep(30);
             }
             LOG.info("[smoke] underwater: met the water at frame {}, particles {} before and {} at the most after", met, before, most);
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
             waitFor("the player in the water", 20_000, () -> mc().player != null && mc().player.isInWater());
 
             // Down under it.
@@ -730,6 +735,7 @@ public final class Smoke implements ClientModInitializer {
             run(() -> {
                 mc().options.keyShift.setDown(false);
                 mc().options.keyJump.setDown(false);
+                mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON);
             });
             onServer(() -> {
                 var p = serverPlayer();
