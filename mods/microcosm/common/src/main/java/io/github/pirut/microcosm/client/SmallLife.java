@@ -288,7 +288,7 @@ public final class SmallLife {
                 double x = Mth.lerp(partialTick, animal.oldX, animal.x) * SMALL, y = Mth.lerp(partialTick, animal.oldY, animal.y) * SMALL,
                         z = Mth.lerp(partialTick, animal.oldZ, animal.z) * SMALL;
                 if (Depths.beyond(x - eye.x - SMALL, y - eye.y - SMALL, z - eye.z - SMALL, 2 * SMALL)) continue;
-                int light = LevelRenderer.getLightColor(mc.level, at.set(Mth.floor(x), Mth.floor(y), Mth.floor(z)));
+                int light = SmallLight.at(mc.level, x, y, z);
                 pose.pushPose();
                 pose.translate(x - eye.x, y - eye.y, z - eye.z);
                 pose.scale((float) SMALL, (float) SMALL, (float) SMALL);
