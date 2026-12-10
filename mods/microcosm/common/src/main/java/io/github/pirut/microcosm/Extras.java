@@ -18,34 +18,43 @@ import java.util.Properties;
  * player's own choice.
  */
 public enum Extras {
-    VILLAGES(true, "villages of small houses round a well (server)"),
-    CASTLES(true, "castles (server)"),
-    PYRAMIDS(true, "stepped pyramids (server)"),
-    TOWERS(true, "watchtowers with a stair inside (server)"),
-    RUINS(true, "ruined halls (server)"),
-    CAMPS(true, "camps of tents round a fire (server)"),
-    STANDING_STONES(true, "rings of standing stones (server)"),
-    GIANT_SWORDS(true, "a giant's sword stuck in the ground (server)"),
+    VILLAGES(true, true, "villages of small houses round a well (server)"),
+    CASTLES(true, true, "castles (server)"),
+    PYRAMIDS(true, true, "stepped pyramids (server)"),
+    TOWERS(true, true, "watchtowers with a stair inside (server)"),
+    RUINS(true, true, "ruined halls (server)"),
+    CAMPS(true, true, "camps of tents round a fire (server)"),
+    STANDING_STONES(true, true, "rings of standing stones (server)"),
+    GIANT_SWORDS(true, true, "a giant's sword stuck in the ground (server)"),
     GROWN_PLANTS(true, "the game's grass, flowers and mushrooms grown tall in small blocks; off, they stay flat and huge (server)"),
     ANIMALS(false, "small sheep, cows, pigs and chickens near small players (server)"),
     MONSTERS(false, "small zombies and spiders near small players in the dark (server)"),
-    VILLAGERS(false, "small villagers who trade, in the villages (server)"),
+    VILLAGERS(false, true, "small villagers who trade, in the villages (server)"),
     SMALL_ITEMS(true, "dropped items, arrows, snowballs and loot of a small player's own size (server)"),
     SMALL_SOUNDS(false, "a small player's sounds carry only a small way (server)"),
     SMALL_RAIN(false, "rain as great drops for a small player, in place of the game's own rain (client)"),
     FISH(false, "small fish in the small seas, only seen (client)"),
     BEES(false, "small bees over the small ground, only seen (client)"),
     GIANT_STEPS(false, "full-size creatures' steps thud and shake the ground for a small player (client)"),
-    NIGHT_GLOW(false, "villages, camps and the rest glow warm at night (client)"),
+    NIGHT_GLOW(false, true, "villages, camps and the rest glow warm at night (client)"),
     SHADOWS(false, "a small player's shadow on the small ground (client)"),
     SMALL_FALLS(false, "a small player is hurt by falls measured in small blocks: a fall off a block's edge kills; off, only full-size falls hurt (server)");
 
     /** Whether client and server must agree on it: a client goes by what its server says. */
     private final boolean shared;
+    /**
+     * Taken out for now: never on, and not in the settings file. The things somebody "built long ago" in the small worlds
+     * (villages, castles, towers and the rest, with their villagers and lamplight) are out of the first release at JR's
+     * word (2026-12-10): the small worlds are the land itself. The code is kept, should they come back.
+     */
+    private final boolean retired;
     private final String note;
 
-    Extras(boolean shared, String note) {
+    Extras(boolean shared, String note) { this(shared, false, note); }
+
+    Extras(boolean shared, boolean retired, String note) {
         this.shared = shared;
+        this.retired = retired;
         this.note = note;
     }
 
@@ -73,6 +82,7 @@ public enum Extras {
         int flags = 0;
         boolean complete = read;
         for (Extras extra : values()) {
+            if (extra.retired) continue;
             String set = properties.getProperty(extra.key());
             if (set == null) complete = false;
             if (!plain && (set == null || Boolean.parseBoolean(set.trim()))) flags |= 1 << extra.ordinal();
@@ -85,6 +95,7 @@ public enum Extras {
                 text.append("# vanilla_friendly=true turns all of these off at once, whatever they say.\n");
                 text.append("vanilla_friendly=").append(plain).append("\n\n");
                 for (Extras extra : values()) {
+                    if (extra.retired) continue;
                     String set = properties.getProperty(extra.key());
                     text.append("# ").append(extra.note).append('\n');
                     text.append(extra.key()).append('=').append(set == null || Boolean.parseBoolean(set.trim())).append('\n');
@@ -107,6 +118,7 @@ public enum Extras {
 
     /** Whether this is on here. */
     public boolean on() {
+        if (retired) return false;
         int flags = shared ? told : -1;
         return ((flags < 0 ? OWN : flags) & 1 << ordinal()) != 0;
     }

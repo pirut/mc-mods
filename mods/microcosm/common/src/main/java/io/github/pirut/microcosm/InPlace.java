@@ -168,50 +168,117 @@ public final class InPlace {
      */
     public static @Nullable BlockState cliff(MicroTerrain terrain, int ix, int iy, int iz) {
         int lx = ix & MASK, lz = iz & MASK, top = MASK - CLIFF;
-        if (lx >= CLIFF && lx <= top && lz >= CLIFF && lz <= top) return null;
+        boolean west = lx < CLIFF, east = lx > top, north = lz < CLIFF, south = lz > top;
+        if (!west && !east && !north && !south) return null;
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
         BlockState rock = null;
-        if (lx < CLIFF) rock = face(terrain, bx - 1, by, bz, 0, bx << SHIFT, lx, iz, iy);
-        if (rock == null && lx > top) rock = face(terrain, bx + 1, by, bz, 0, bx + 1 << SHIFT, MASK - lx, iz, iy);
-        if (rock == null && lz < CLIFF) rock = face(terrain, bx, by, bz - 1, 1, bz << SHIFT, lz, ix, iy);
-        if (rock == null && lz > top) rock = face(terrain, bx, by, bz + 1, 1, bz + 1 << SHIFT, MASK - lz, ix, iy);
+        if (west) rock = face(terrain, bx - 1, by, bz, 0, bx << SHIFT, lx, iz, iy, (ix & ~MASK) - 1, iz);
+        if (rock == null && east) rock = face(terrain, bx + 1, by, bz, 0, bx + 1 << SHIFT, MASK - lx, iz, iy, (ix | MASK) + 1, iz);
+        if (rock == null && north) rock = face(terrain, bx, by, bz - 1, 1, bz << SHIFT, lz, ix, iy, ix, (iz & ~MASK) - 1);
+        if (rock == null && south) rock = face(terrain, bx, by, bz + 1, 1, bz + 1 << SHIFT, MASK - lz, ix, iy, ix, (iz | MASK) + 1);
+        if (rock == null && (west || east) && (north || south)) rock = corner(terrain, bx, by, bz, west, north, ix, iy, iz);
         return rock;
     }
 
-    /** Whether any side of a block space is the face of a full block, so the space has cliffs in it. */
+    /** Whether any side of a block space is the face of a full block, or the edge of a block's ground or corner, so the space has cliffs in it. */
     public static boolean cliffs(MicroTerrain terrain, int bx, int by, int bz) {
-        return terrain.cells().at(bx - 1, by, bz).kind() == Cells.Kind.SOLID || terrain.cells().at(bx + 1, by, bz).kind() == Cells.Kind.SOLID
-                || terrain.cells().at(bx, by, bz - 1).kind() == Cells.Kind.SOLID || terrain.cells().at(bx, by, bz + 1).kind() == Cells.Kind.SOLID;
+        Cells cells = terrain.cells();
+        boolean bare = !grounded(cells.at(bx, by - 1, bz));
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dz == 0) continue;
+            if (cells.at(bx + dx, by, bz + dz).kind() == Cells.Kind.SOLID) return true;
+            // The ground on a block beside this space, where this space has none of its own: its edge is a cliff too.
+            if (bare && (dx == 0 || dz == 0) && grounded(cells.at(bx + dx, by - 1, bz + dz))) return true;
+        }
+        return false;
+    }
+
+    /** Whether a block has small ground standing on its top. */
+    private static boolean grounded(Cells.Cell cell) {
+        return cell.kind() == Cells.Kind.SOLID && cell.openTop() && cell.profile() != null;
     }
 
     /**
-     * The cliff of one face at a small block {@code out} small blocks out from it, or null. {@code axis} is 0 for a face
-     * across x and 1 for one across z, {@code plane} where the face is, {@code along} the small block along the face.
+     * How far the rock of a face stands out from it at a place on it, in small blocks, 1 to 8. The same face of rock
+     * runs on along a wall of several blocks, and on up it from block to block, so the noise is of the plane the face is in.
      */
-    private static @Nullable BlockState face(MicroTerrain terrain, int nx, int ny, int nz, int axis, int plane, int out, int along, int iy) {
-        Cells.Cell cell = terrain.cells().at(nx, ny, nz);
-        if (cell.kind() != Cells.Kind.SOLID) return null;
-        // The same face of rock runs on along a wall of several blocks, so the noise is of the plane the face is in.
-        long seed = Noise.hash(terrain.seed() ^ 0x5C1FFL, plane, axis);
+    private static int depth(long seed, int along, int iy) {
         double broad = Noise.smooth(seed, along / 11.0, iy / 7.0);
         double fine = Noise.smooth(seed ^ 0x51L, along / 3.0, iy / 2.5);
         double ledges = Noise.smooth(seed ^ 0x1ED6EL, 0.5, iy / 5.0);
         // Smooth noise keeps near its middle: stretched, so the face has deep dents and bold bulges.
         broad = Math.max(0, Math.min(1, (broad - 0.5) * 2.0 + 0.5));
-        int depth = 1 + (int) (broad * 4.5 + fine * 1.8 + ledges * 2.0);
-        if (out >= Math.min(depth, CLIFF)) return null;
+        return Math.min(CLIFF, 1 + (int) (broad * 4.5 + fine * 1.8 + ledges * 2.0));
+    }
+
+    private static long faceSeed(MicroTerrain terrain, int plane, int axis) { return Noise.hash(terrain.seed() ^ 0x5C1FFL, plane, axis); }
+
+    /**
+     * The cliff of one face at a small block {@code out} small blocks out from it, or null. {@code axis} is 0 for a face
+     * across x and 1 for one across z, {@code plane} where the face is, {@code along} the small block along the face;
+     * {@code ex}, {@code ez} is the column just inside the face, in the block space beside this one.
+     *
+     * <p>A face does not stop at the top of its block. The small ground on the block stands up to 28 small blocks over
+     * the block's top, and where the space beside it has no ground of its own (a step down in the land) that ground
+     * would end in a sheer flat wall right on the block's edge. The rock face runs on up it instead: the same dents and
+     * bulges, made of the ground's own edge, falling away outwards, so that a block's edge is one hillside from the foot
+     * of the block to the grass on top.
+     */
+    private static @Nullable BlockState face(MicroTerrain terrain, int nx, int ny, int nz, int axis, int plane, int out, int along, int iy, int ex, int ez) {
+        Cells.Cell cell = terrain.cells().at(nx, ny, nz);
+        if (cell.kind() != Cells.Kind.SOLID) {
+            if ((iy & MASK) >= RELIEF || cell.kind() == Cells.Kind.SHAPED || cell.kind() == Cells.Kind.FLUID) return null;
+            if (!grounded(terrain.cells().at(nx, ny - 1, nz))) return null;
+            // Only where this space has no ground of its own to meet the other's with.
+            int bx = axis == 0 ? (ex >= plane ? nx - 1 : nx + 1) : nx, bz = axis == 1 ? (ez >= plane ? nz - 1 : nz + 1) : nz;
+            if (grounded(terrain.cells().at(bx, ny - 1, bz))) return null;
+            if (out >= depth(faceSeed(terrain, plane, axis), along, iy)) return null;
+            // The edge of the ground itself, lower the further out: its top block (grass, sand) is the top of the slope.
+            BlockState edge = ground(terrain, ex, iy + out / 2, ez);
+            if (!edge.blocksMotion() || edge.is(net.minecraft.tags.BlockTags.LOGS) || edge.is(net.minecraft.tags.BlockTags.LEAVES)) return null;
+            return edge;
+        }
+        long seed = faceSeed(terrain, plane, axis);
+        if (out >= depth(seed, along, iy)) return null;
+        return rock(cell, seed, along, iy, out);
+    }
+
+    /** What the rock of a full block's face is made of at a place: its top hanging a little over its filler, its core and veins low down. */
+    private static BlockState rock(Cells.Cell cell, long seed, int along, int iy, int out) {
         int down = MASK - (iy & MASK);
         Profile profile = cell.profile();
         if (cell.hollow() || profile == null) {
             BlockState sparse = cell.sparse();
             return sparse != null && Noise.hash(seed, along / 2, iy / 2, out) % 1000 < 25 ? sparse : cell.bulk();
         }
-        // A grass block's side is a lip of grass over dirt: the cliff is the block's own top hanging a little way
-        // over its filler, with clumps of its core and what runs through that showing low down.
-        if (cell.openTop() && down < 1 + (int) (Noise.smooth(seed ^ 0x7095L, along / 4.0, 0.5) * 3)) return profile.top();
+        // A grass block's side is dirt with grass on top: the top row of the face is the block's own top, where it shows
+        // as a ledge (the face runs on up the ground that stands on the block, see face), and under it its filler,
+        // with clumps of its core and what runs through that showing low down.
+        if (cell.openTop() && down == 0) return profile.top();
         if (down < 80 || Noise.smooth(seed ^ 0xC0BEL, along / 6.0, iy / 6.0) < 0.62) return profile.filler();
         BlockState vein = Profile.pick(profile.veins(), (int) (Noise.hash(seed, along / 3, iy / 3, out / 3) % 1000));
         return vein != null ? vein : profile.core();
+    }
+
+    /**
+     * The corner of a full block that stands cornerwise to a space, with open air on both sides of the corner: the rock
+     * of its two faces met each other's ends in mid air there, each cut off square at the block's edge. The corner is
+     * filled out as far as each face stands out at its end, so the two faces turn the corner as one.
+     */
+    private static @Nullable BlockState corner(MicroTerrain terrain, int bx, int by, int bz, boolean west, boolean north, int ix, int iy, int iz) {
+        int nx = west ? bx - 1 : bx + 1, nz = north ? bz - 1 : bz + 1;
+        Cells.Cell cell = terrain.cells().at(nx, by, nz);
+        if (cell.kind() != Cells.Kind.SOLID) return null;
+        // With a full block on either side there is a face there already, and no corner in the open.
+        if (terrain.cells().at(nx, by, bz).kind() == Cells.Kind.SOLID || terrain.cells().at(bx, by, nz).kind() == Cells.Kind.SOLID) return null;
+        int lx = ix & MASK, lz = iz & MASK;
+        int planeX = west ? bx << SHIFT : bx + 1 << SHIFT, planeZ = north ? bz << SHIFT : bz + 1 << SHIFT;
+        int outX = west ? lx : MASK - lx, outZ = north ? lz : MASK - lz;
+        // Each face as it is at its last small block before the corner.
+        int endZ = north ? planeZ - 1 : planeZ, endX = west ? planeX - 1 : planeX;
+        long seedX = faceSeed(terrain, planeX, 0), seedZ = faceSeed(terrain, planeZ, 1);
+        if (outX >= depth(seedX, endZ, iy) || outZ >= depth(seedZ, endX, iy)) return null;
+        return outX <= outZ ? rock(cell, seedX, endZ, iy, outX) : rock(cell, seedZ, endX, iy, outZ);
     }
 
     /** The small block at a place, with what players placed and dug; null where there is no small world. */
@@ -245,16 +312,18 @@ public final class InPlace {
     /** How far a small player reaches, in small blocks: checked with a little to spare. */
     private static final double REACH = 7;
     /** When each player last broke a small block, in game time. */
-    private static final java.util.Map<java.util.UUID, Long> BROKE = new java.util.HashMap<>();
+    private static final java.util.Map<ServerPlayer, Long> BROKE = new java.util.WeakHashMap<>();
 
     /**
      * A small player places the block in their hand at a small block, or breaks the small block there. The player's own
      * game has shown it already; whatever comes of it here is sent back, so the two agree.
      */
-    public static void edit(ServerPlayer player, int ix, int iy, int iz, boolean place) {
+    public static void edit(ServerPlayer player, io.github.pirut.microcosm.net.TinyEditPayload asked) {
+        int ix = asked.x(), iy = asked.y(), iz = asked.z();
+        boolean place = asked.action() == io.github.pirut.microcosm.net.TinyEditPayload.PLACE;
         ServerLevel level = player.serverLevel();
         MicroGenerator generator = Microcosm.generator(level);
-        if (generator == null || player.getScale() > WALKS || player.isSpectator()) return;
+        if (generator == null || player.getScale() > WALKS || player.isSpectator() || !player.isAlive()) return;
         int scale = MicroSpace.SCALE;
         long space = BlockPos.asLong(ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
         int local = Builds.local(ix & MASK, iy & MASK, iz & MASK);
@@ -262,12 +331,23 @@ public final class InPlace {
         double dx = (ix + 0.5) / scale - eye.x, dy = (iy + 0.5) / scale - eye.y, dz = (iz + 0.5) / scale - eye.z;
         boolean done = false;
         BlockState now = dx * dx + dy * dy + dz * dz > REACH * REACH / (scale * scale) ? null : block(level, generator.terrain(), ix, iy, iz);
+        if (asked.action() == io.github.pirut.microcosm.net.TinyEditPayload.USE) {
+            if (now != null && SmallBlocks.works(now)) SmallBlocks.use(player, now);
+            return;
+        }
+        if (now != null && generator.builds().full(space, local)) {
+            // Told why, and told what is really there: their game has shown the change already.
+            SmallBlocks.say(player, SmallBlocks.FULL);
+            TinyWorld.changed(level, generator, space, local, false, player);
+            return;
+        }
         if (now != null && place) {
             AABB cube = new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) (ix + 1) / scale, (double) (iy + 1) / scale, (double) (iz + 1) / scale);
             // Into open air, or over what gives way to a block at full size too (grass, ferns, water): not over a flower.
-            if ((now.isAir() || now.canBeReplaced()) && player.getMainHandItem().getItem() instanceof BlockItem item) {
-                BlockState state = item.getBlock().defaultBlockState();
-                if (state.getRenderShape() == RenderShape.MODEL && !(state.blocksMotion() && cube.intersects(player.getBoundingBox()))) {
+            if ((now.isAir() || now.canBeReplaced()) && player.getMainHandItem().getItem() instanceof BlockItem) {
+                BlockState state = SmallBlocks.placed(player.getMainHandItem(), SmallBlocks.face(asked.face()), asked.upper(), player);
+                if (state == null) SmallBlocks.say(player, SmallBlocks.WONT_WORK);
+                else if (!(state.blocksMotion() && cube.intersects(player.getBoundingBox()))) {
                     done = generator.builds().set(space, local, state);
                     if (done) {
                         sound(level, player, cube, state.getSoundType(), state.getSoundType().getPlaceSound());
@@ -283,14 +363,14 @@ public final class InPlace {
             // soon after the last is refused, and the player's game is told the block is still there.
             float pace = free ? 1 : now.getDestroyProgress(player, level, at);
             long time = level.getGameTime();
-            Long last = BROKE.get(player.getUUID());
+            Long last = BROKE.get(player);
             boolean soon = !free && pace < 1 && last != null && time - last < Math.ceil(1 / pace) * 0.7 - 2;
             if (pace > 0 && !soon) {
                 // What was put there goes; what the ground itself has there is marked as dug away.
                 done = generator.builds().set(space, local, made(generator.terrain(), ix, iy, iz).isAir() ? null : AIR);
             }
             if (done) {
-                BROKE.put(player.getUUID(), time);
+                BROKE.put(player, time);
                 sound(level, player, new AABB((double) ix / scale, (double) iy / scale, (double) iz / scale, (double) ix / scale, (double) iy / scale, (double) iz / scale),
                         now.getSoundType(), now.getSoundType().getBreakSound());
                 if (!free) {

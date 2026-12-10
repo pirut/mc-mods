@@ -152,7 +152,8 @@ public final class MicroTerrain {
         if (cell.hollow() && lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && ly < MicroSpace.SCALE - SHELL
                 && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) return AIR;
         // A crown is not a lid: shafts of open air run down through its shell, and daylight with them.
-        if (cell.hollow() && Noise.hash(seed ^ SHAFTS, x >> 1, z >> 1) % 3 == 0) return AIR;
+        // (Not through its top, which is the small ground a small player walks on: they would fall through every third step.)
+        if (cell.hollow() && ly < MicroSpace.SCALE - Profile.DEEPEST && Noise.hash(seed ^ SHAFTS, x >> 1, z >> 1) % 3 == 0) return AIR;
         Profile profile = cell.profile();
         if (profile == null) {
             return cell.sparse() != null && Noise.hash(seed ^ VEINS, x, y, z) % Cells.SPARSE_ONE_IN == 0 ? cell.sparse() : cell.bulk();
@@ -248,7 +249,7 @@ public final class MicroTerrain {
     private @Nullable Ground groundUnder(int x, int z, int y) {
         int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z), ny = MicroSpace.normalY(y);
         if (!MicroSpace.covers(nx, nz)) return null;
-        for (int layer = ny; layer >= ny - 1 && layer >= MicroSpace.NORMAL_MIN_Y; layer--) {
+        for (int layer = ny; layer >= ny - 1 && layer >= MicroSpace.PLACE_MIN_Y; layer--) {
             Cell cell = cells.at(nx, layer, nz);
             if (cell.kind() == Kind.SOLID && cell.openTop()) {
                 Ground ground = ground(x, z, nx, layer, nz, cell.profile());

@@ -30,8 +30,28 @@ public final class TinyWorld {
     /** How a build reaches a player's game: set by the loader. */
     public static BiConsumer<ServerPlayer, TinyBuildPayload> sender = (player, payload) -> {};
 
-    /** Per full-size player: the version of each block space they were last sent. */
-    private static final Map<UUID, Long2IntOpenHashMap> SENT = new HashMap<>();
+    /**
+     * Per player: the version of each block space they were last sent. Kept by the player as the server has them now: one
+     * who died or left and came back is a new one, whose game has forgotten what it was sent, and is sent it all again.
+     */
+    private static final Map<UUID, Sent> SENT = new HashMap<>();
+
+    /** What one player was sent, and the player it was sent to (told apart by being the same object: a respawned player has the old one's id). */
+    private record Sent(java.lang.ref.WeakReference<ServerPlayer> to, Long2IntOpenHashMap versions) {}
+
+    /** What a player was sent, started afresh for a player the server has made anew; null with {@code make} off where there is none. */
+    private static Long2IntOpenHashMap sent(ServerPlayer player, boolean make) {
+        Sent sent = SENT.get(player.getUUID());
+        if (sent != null && sent.to.get() == player) return sent.versions;
+        if (!make) {
+            SENT.remove(player.getUUID());
+            return null;
+        }
+        Long2IntOpenHashMap map = new Long2IntOpenHashMap();
+        map.defaultReturnValue(-1);
+        SENT.put(player.getUUID(), new Sent(new java.lang.ref.WeakReference<>(player), map));
+        return map;
+    }
 
     /** A player placed or broke a block: where it is in the micro-world, it is noted for the normal world to show. */
     public static void built(ServerLevel level, BlockPos pos) {
@@ -60,7 +80,7 @@ public final class TinyWorld {
         for (ServerPlayer player : level.players()) {
             double dx = BlockPos.getX(pos) + 0.5 - player.getX(), dy = BlockPos.getY(pos) + 0.5 - player.getY(), dz = BlockPos.getZ(pos) + 0.5 - player.getZ();
             if (dx * dx + dy * dy + dz * dz > REACH * REACH) continue;
-            Long2IntOpenHashMap sent = SENT.get(player.getUUID());
+            Long2IntOpenHashMap sent = sent(player, false);
             boolean current = sent != null && sent.get(pos) == space.version - 1;
             // Anyone behind is sent the whole block space on their next turn instead.
             if (current) sent.put(pos, space.version);
@@ -82,12 +102,13 @@ public final class TinyWorld {
         if (server.getTickCount() % 6000 == 0) builds.save();
         if (builds.spaces().isEmpty()) return;
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if ((player.tickCount + player.getId()) % EVERY != 0 || player.level() != level || MicroSpace.inZone(player.getX())) continue;
-            Long2IntOpenHashMap sent = SENT.computeIfAbsent(player.getUUID(), id -> {
-                Long2IntOpenHashMap map = new Long2IntOpenHashMap();
-                map.defaultReturnValue(-1);
-                return map;
-            });
+            if (player.level() != level) {
+                // Gone to another dimension: their game dropped what it had of this one.
+                SENT.remove(player.getUUID());
+                continue;
+            }
+            if ((player.tickCount + player.getId()) % EVERY != 0) continue;
+            Long2IntOpenHashMap sent = sent(player, true);
             int left = AT_ONCE;
             for (var entry : builds.spaces().long2ObjectEntrySet()) {
                 long pos = entry.getLongKey();

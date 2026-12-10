@@ -37,7 +37,7 @@ public final class MicrocosmNeoForge {
         modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional()
                 .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload)))
                 .playToServer(io.github.pirut.microcosm.net.TinyEditPayload.TYPE, io.github.pirut.microcosm.net.TinyEditPayload.CODEC, (payload, context) -> context.enqueueWork(() -> {
-                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer player) io.github.pirut.microcosm.InPlace.edit(player, payload.x(), payload.y(), payload.z(), payload.place());
+                    if (context.player() instanceof net.minecraft.server.level.ServerPlayer player) io.github.pirut.microcosm.InPlace.edit(player, payload);
                 }))
                 .playToClient(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.tinyBuild(payload)))
                 .playToClient(io.github.pirut.microcosm.net.SeedPayload.TYPE, io.github.pirut.microcosm.net.SeedPayload.CODEC,

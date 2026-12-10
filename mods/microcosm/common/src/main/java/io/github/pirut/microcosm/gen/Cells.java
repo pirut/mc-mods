@@ -101,6 +101,13 @@ public final class Cells {
 
         /** A block of this column changed: forget what was worked out about it. */
         default void changed(int x, int z) {}
+
+        /**
+         * Whether what {@link #block} says of a place is the last word on it. Where it is only a guess for now (a part
+         * of the world not loaded yet, read from how it was first made), the cell is worked out but not kept, so that it
+         * is read again from the world itself once that is there.
+         */
+        default boolean settled(int x, int y, int z) { return true; }
     }
 
     public Cells(Normal source) { this.source = source; }
@@ -108,7 +115,7 @@ public final class Cells {
     public int epoch() { return epoch; }
 
     private static long key(int x, int y, int z) {
-        return ((long) (x + (1 << 20)) << 30) | ((long) (z + (1 << 20)) << 9) | (y - MicroSpace.NORMAL_MIN_Y);
+        return ((long) (x + (1 << 20)) << 33) | ((long) (z + (1 << 20)) << 12) | (y - MicroSpace.PLACE_MIN_Y);
     }
 
     /** What a normal block is to the micro-world; nothing outside the part of the world that has one. */
@@ -126,6 +133,7 @@ public final class Cells {
         cell = cells.get(key);
         if (cell == null) {
             cell = classify(source.block(x, y, z), source.block(x, y + 1, z));
+            if (!source.settled(x, y, z) || !source.settled(x, y + 1, z)) return cell;
             if (cells.size() >= KEPT) cells.clear();
             cells.put(key, cell);
         }
@@ -182,7 +190,9 @@ public final class Cells {
             BlockState bulk = hollow ? leaves(state) : profile != null ? profile.core() : Bulk.of(state);
             BlockState sparse = profile == null && !hollow ? Bulk.sparse(state) : null;
             // A block with no world of its own still gets gentle ground, made of whatever its region is made of.
-            if (profile == null && !hollow && sparse == null) profile = Profile.plain(bulk);
+            // Leaves and ores too: the top of a tree's crown is rolling ground of its own leaves, an ore's is its rock.
+            // Every whole block in the game has ground to stand on when small, not a flat plane 128 blocks wide.
+            if (profile == null) profile = Profile.plain(bulk);
             boolean aboveOpen = open(above);
             boolean covered = !aboveOpen && above.getFluidState().isEmpty() && wholeCube(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
             return new Cell(Kind.SOLID, bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);

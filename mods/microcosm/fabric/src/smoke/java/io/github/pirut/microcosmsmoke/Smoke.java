@@ -332,6 +332,7 @@ public final class Smoke implements ClientModInitializer {
         step("small things", this::smallThings);
         step("rain", this::rain);
         step("wonders", this::wonders);
+        step("benches", this::benches);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -347,6 +348,8 @@ public final class Smoke implements ClientModInitializer {
             LOG.info("[smoke] grown {}", where());
             shot("fabric-06-grown");
         });
+        step("deep", this::deep);
+        step("death", this::death);
     }
 
     /**
@@ -1156,5 +1159,243 @@ public final class Smoke implements ClientModInitializer {
         shot("fabric-059-plant-gone-with-its-ground");
         if (ground == null || !ground.isAir()) throw new IllegalStateException("the ground under the plant was not dug");
         if (above == null || !above.isAir() || seen == null || !seen.isAir()) throw new IllegalStateException("the plant floats over the hole");
+    }
+
+    /** The player on the server. */
+    private static net.minecraft.server.level.ServerPlayer serverPlayer() {
+        return mc().getSingleplayerServer().getPlayerList().getPlayers().get(0);
+    }
+
+    private static <T> T onServer(Callable<T> c) throws Exception {
+        var server = mc().getSingleplayerServer();
+        return server.submit(() -> {
+            try {
+                return c.call();
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }).get(60, TimeUnit.SECONDS);
+    }
+
+    private static void edit(int[] at, int action, int face, boolean upper, net.minecraft.world.item.Item inHand) throws Exception {
+        onServer(() -> {
+            var p = serverPlayer();
+            p.getInventory().setItem(2, new ItemStack(inHand, 4));
+            p.getInventory().selected = 2;
+            io.github.pirut.microcosm.InPlace.edit(p, new io.github.pirut.microcosm.net.TinyEditPayload(at[0], at[1], at[2], action, face, upper));
+            return null;
+        });
+        Thread.sleep(600);
+    }
+
+    /**
+     * What a small player handles: a small crafting table opens the crafting screen and makes things, a log lies the way
+     * it was put, a slab put against the upper half of a side goes in at the top, and a chest stays in the hand.
+     */
+    private void benches() throws Exception {
+        // Three open small blocks in a row on the ground east of the feet, within reach.
+        int[] feet = onServer(() -> {
+            var p = serverPlayer();
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            return new int[] {(int) Math.floor(p.getX() * 128), (int) Math.floor(p.getY() * 128 + 0.01), (int) Math.floor(p.getZ() * 128)};
+        });
+        int[][] spots = new int[3][];
+        for (int i = 0; i < 3; i++) {
+            int x = feet[0] + 2 + i, z = feet[2];
+            int[] found = null;
+            for (int y = feet[1] + 3; y >= feet[1] - 3 && found == null; y--) {
+                var here = serverBlock(x, y, z);
+                var under = serverBlock(x, y - 1, z);
+                if (here != null && under != null && (here.isAir() || here.canBeReplaced()) && under.blocksMotion()) found = new int[] {x, y, z};
+            }
+            if (found == null) throw new IllegalStateException("no open ground " + (2 + i) + " small blocks east of the feet");
+            spots[i] = found;
+        }
+        var items = net.minecraft.world.item.Items.class;
+        edit(spots[0], io.github.pirut.microcosm.net.TinyEditPayload.PLACE, 1, false, net.minecraft.world.item.Items.CRAFTING_TABLE);
+        var table = serverBlock(spots[0][0], spots[0][1], spots[0][2]);
+        if (table == null || !table.is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE)) throw new IllegalStateException("no small crafting table was put down: " + name(table));
+        Thread.sleep(800);
+        if (clientBlock(spots[0][0], spots[0][1], spots[0][2]) != table) throw new IllegalStateException("the client does not have the small crafting table");
+        edit(spots[0], io.github.pirut.microcosm.net.TinyEditPayload.USE, 1, false, net.minecraft.world.item.Items.OAK_LOG);
+        boolean open = onServer(() -> serverPlayer().containerMenu instanceof net.minecraft.world.inventory.CraftingMenu);
+        Thread.sleep(1500);
+        String screen = call(() -> mc().screen == null ? "(none)" : mc().screen.getClass().getSimpleName());
+        // A log in the grid makes planks, on the server's own say.
+        String made = onServer(() -> {
+            var p = serverPlayer();
+            if (!(p.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu menu)) return "(no menu)";
+            menu.getSlot(1).set(new ItemStack(net.minecraft.world.item.Items.OAK_LOG));
+            menu.slotsChanged(null);
+            menu.broadcastChanges();
+            return menu.getSlot(0).getItem().toString();
+        });
+        Thread.sleep(1500);
+        boolean still = onServer(() -> serverPlayer().containerMenu instanceof net.minecraft.world.inventory.CraftingMenu);
+        LOG.info("[smoke] benches: small crafting table opened {}, screen {}, a log makes {}, still open after a while {} {}", open, screen, made, still, where());
+        shot("fabric-082-small-crafting-table");
+        run(() -> mc().player.closeContainer());
+        Thread.sleep(800);
+        if (!open || !still) throw new IllegalStateException("the small crafting table did not open and stay open");
+        if (!made.contains("oak_planks")) throw new IllegalStateException("the small crafting table made " + made + " of a log");
+
+        // A log put against an east side lies east-west; a slab against the upper half of a side is a top slab.
+        edit(spots[1], io.github.pirut.microcosm.net.TinyEditPayload.PLACE, net.minecraft.core.Direction.EAST.get3DDataValue(), false, net.minecraft.world.item.Items.OAK_LOG);
+        var log = serverBlock(spots[1][0], spots[1][1], spots[1][2]);
+        edit(spots[2], io.github.pirut.microcosm.net.TinyEditPayload.PLACE, net.minecraft.core.Direction.NORTH.get3DDataValue(), true, net.minecraft.world.item.Items.STONE_SLAB);
+        var slab = serverBlock(spots[2][0], spots[2][1], spots[2][2]);
+        // A chest is not put down, and is not used up.
+        int[] over = {spots[1][0], spots[1][1] + 1, spots[1][2]};
+        edit(over, io.github.pirut.microcosm.net.TinyEditPayload.PLACE, 1, false, net.minecraft.world.item.Items.CHEST);
+        var chest = serverBlock(over[0], over[1], over[2]);
+        int chests = onServer(() -> serverPlayer().getInventory().getItem(2).getCount());
+        LOG.info("[smoke] benches: log {} slab {} over the log after a chest was tried {} with {} chests still in hand {}", log, slab, name(chest), chests, where());
+        shot("fabric-083-log-and-slab");
+        onServer(() -> {
+            serverPlayer().setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            serverPlayer().getInventory().selected = 0;
+            return null;
+        });
+        run(() -> mc().player.getInventory().selected = 0);
+        if (log == null || !log.is(net.minecraft.world.level.block.Blocks.OAK_LOG)
+                || log.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS) != net.minecraft.core.Direction.Axis.X) {
+            throw new IllegalStateException("a log put against an east side is " + log);
+        }
+        if (slab == null || !slab.is(net.minecraft.world.level.block.Blocks.STONE_SLAB)
+                || slab.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.SLAB_TYPE) != net.minecraft.world.level.block.state.properties.SlabType.TOP) {
+            throw new IllegalStateException("a slab put against the upper half of a side is " + slab);
+        }
+        if (chest == null || !chest.isAir() || chests != 4) throw new IllegalStateException("a chest was put down in the small world, or used up: " + name(chest) + ", " + chests + " left");
+    }
+
+    private void waitForScale(boolean small) throws Exception {
+        waitFor(small ? "small" : "full size", 120_000, () -> {
+            try {
+                return small ? scale() <= 1.0 / 128 * 1.01 : scale() >= 0.999;
+            } catch (Exception e) {
+                return false;
+            }
+        });
+        Thread.sleep(2500);
+    }
+
+    /**
+     * Far below the heights the small world once stopped at: a room 300 blocks under sea level has its small world too,
+     * the same on client and server. And growing back: refused under a roof one block up, and eased clear of a wall.
+     */
+    private void deep() throws Exception {
+        int[] room = onServer(() -> {
+            var p = serverPlayer();
+            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            int x = p.getBlockX(), z = p.getBlockZ(), y = -300;
+            p.teleportTo(p.serverLevel(), x + 0.5, y + 1, z + 0.5, 0, 20);
+            return new int[] {x, y, z};
+        });
+        Thread.sleep(8000);
+        int x = room[0], y = room[1], z = room[2];
+        onServer(() -> {
+            var level = serverPlayer().serverLevel();
+            // A room five by five and four high, walled and roofed in stone, with a mossy floor and a lamp in the roof.
+            for (int dx = -3; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) for (int dy = 0; dy <= 5; dy++) {
+                boolean shell = Math.abs(dx) == 3 || Math.abs(dz) == 3 || dy == 0 || dy == 5;
+                var block = !shell ? net.minecraft.world.level.block.Blocks.AIR : dy == 0 ? net.minecraft.world.level.block.Blocks.MOSS_BLOCK
+                        : dy == 5 && (dx + dz) % 2 == 0 ? net.minecraft.world.level.block.Blocks.GLOWSTONE : net.minecraft.world.level.block.Blocks.STONE;
+                level.setBlock(new net.minecraft.core.BlockPos(x + dx, y + dy, z + dz), block.defaultBlockState(), 3);
+            }
+            var p = serverPlayer();
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, x + 0.5, y + 1, z + 0.5, 0, 20);
+            return null;
+        });
+        Thread.sleep(3000);
+        shot("fabric-084-deep-before");
+        boolean started = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
+        if (!started) throw new IllegalStateException("the ray would not shrink a player at Y " + (y + 1));
+        waitForScale(true);
+        int sx = (x << 7) + 64, sz = (z << 7) + 64, top = (y + 1) << 7;
+        int ground = -1;
+        for (int up = 40; up >= 0 && ground < 0; up--) {
+            var block = serverBlock(sx, top + up, sz);
+            if (block != null && block.blocksMotion()) ground = up;
+        }
+        double feet = onServer(() -> serverPlayer().getY());
+        int same = 0, differ = 0;
+        for (int dx = -20; dx <= 20; dx += 4) for (int dz = -20; dz <= 20; dz += 4) for (int up = 0; up <= 36; up += 3) {
+            if (clientBlock(sx + dx, top + up, sz + dz) == serverBlock(sx + dx, top + up, sz + dz)) same++;
+            else differ++;
+        }
+        LOG.info("[smoke] deep: small ground {} small blocks up from the floor at Y {}, feet {} small blocks up, client and server agree at {} places and differ at {} {}",
+                ground, y + 1, (feet - (y + 1)) * 128, same, differ, where());
+        shot("fabric-085-deep-small");
+        if (ground < 0) throw new IllegalStateException("no small ground on the floor of a room at Y " + y);
+        if (differ > 0) throw new IllegalStateException("client and server small worlds differ deep down at " + differ + " places");
+        if (feet < y + 1 + (ground + 0.5) / 128.0) throw new IllegalStateException("the player is not standing on the small ground deep down");
+
+        // A roof one block over the head: no room to grow, and the player is left small.
+        onServer(() -> {
+            var level = serverPlayer().serverLevel();
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) level.setBlock(new net.minecraft.core.BlockPos(x + dx, y + 2, z + dz), net.minecraft.world.level.block.Blocks.GLASS.defaultBlockState(), 3);
+            return null;
+        });
+        Thread.sleep(1000);
+        boolean grew = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
+        Thread.sleep(1500);
+        double held = scale();
+        LOG.info("[smoke] deep: under a roof one block up the ray started growing {} and the player's size is {}", grew, held);
+        if (grew || held > 0.01) throw new IllegalStateException("a small player grew where there is no room to");
+
+        // The roof gone, and the player right against the west wall: they grow, eased clear of it.
+        onServer(() -> {
+            var level = serverPlayer().serverLevel();
+            for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) level.setBlock(new net.minecraft.core.BlockPos(x + dx, y + 2, z + dz), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+            var p = serverPlayer();
+            p.teleportTo(level, x - 2 + 12.0 / 128, p.getY() + 4.0 / 128, z + 0.5, 0, 20);
+            return null;
+        });
+        Thread.sleep(2500);
+        double before = onServer(() -> serverPlayer().getX());
+        grew = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
+        if (!grew) throw new IllegalStateException("the ray would not grow a player beside a wall with room a step away");
+        waitForScale(false);
+        Thread.sleep(1500);
+        double[] after = onServer(() -> {
+            var p = serverPlayer();
+            return new double[] {p.getX(), p.serverLevel().noCollision(p.getBoundingBox().deflate(1.0E-3)) ? 1 : 0, p.getHealth()};
+        });
+        LOG.info("[smoke] deep: grew beside the wall from x {} to x {} (wall at {}), clear of blocks {}, health {} {}", before, after[0], x - 2, after[1] == 1, after[2], where());
+        shot("fabric-086-deep-grown");
+        if (after[1] != 1 || after[0] < x - 2 + 0.29) throw new IllegalStateException("a player who grew beside a wall ended in it");
+    }
+
+    /** A player who dies small comes back at full size. */
+    private void death() throws Exception {
+        boolean started = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
+        if (!started) throw new IllegalStateException("the ray would not shrink the player for the last step");
+        waitForScale(true);
+        onServer(() -> {
+            var p = serverPlayer();
+            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+            p.kill();
+            return null;
+        });
+        Thread.sleep(3000);
+        String screen = call(() -> mc().screen == null ? "(none)" : mc().screen.getClass().getSimpleName());
+        run(() -> {
+            mc().player.respawn();
+            mc().setScreen(null);
+        });
+        waitFor("the player back alive", 60_000, () -> {
+            try {
+                return call(() -> mc().player != null && mc().player.isAlive() && mc().player.getHealth() > 0);
+            } catch (Exception e) {
+                return false;
+            }
+        });
+        Thread.sleep(4000);
+        double size = onServer(() -> (double) serverPlayer().getScale());
+        LOG.info("[smoke] death: died small (screen {}), came back at size {} (this game sees {}) {}", screen, size, scale(), where());
+        shot("fabric-087-back-from-death");
+        if (size < 0.999 || scale() < 0.999) throw new IllegalStateException("a player who died small came back at size " + size);
     }
 }

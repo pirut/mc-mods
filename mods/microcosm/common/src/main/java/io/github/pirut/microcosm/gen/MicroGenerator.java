@@ -57,7 +57,16 @@ public final class MicroGenerator implements CubeGenerator {
         this.main = main;
         this.edits = edits;
         this.source = new Source(main, edits);
-        this.cells = new Cells(source);
+        this.cells = new Cells(new Cells.Normal() {
+            @Override public BlockState block(int x, int y, int z) {
+                BlockState there = loaded(x, y, z);
+                return there != null ? there : source.block(x, y, z);
+            }
+
+            @Override public void changed(int x, int z) { source.changed(x, z); }
+
+            @Override public boolean settled(int x, int y, int z) { return loaded(x, y, z) != null; }
+        });
         this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed));
         this.biomes = biomes;
         this.biomeIds = biomes.asHolderIdMap();
@@ -69,6 +78,25 @@ public final class MicroGenerator implements CubeGenerator {
         MicroGenerator generator = new MicroGenerator(level.getSeed(), level.registryAccess().registryOrThrow(Registries.BIOME), main, Edits.load(folder));
         generator.builds = Builds.load(folder);
         return generator;
+    }
+
+    /**
+     * The block that is in the world itself at a place, for the small world where it is: what a small player stands
+     * beside is the world as it is now, whatever was built there before this mod came or changed without a word. Null
+     * off the server thread and where the world is not loaded: there the world as it was first made, with what is
+     * known to have changed since, stands in (see {@link Source}).
+     */
+    private @Nullable BlockState loaded(int x, int y, int z) {
+        ServerLevel level = this.level;
+        if (level == null || !CubeWorld.inRange(y)) return null;
+        try {
+            CubeWorld world = io.github.pirut.chunks3.CubicLevel.of(level);
+            if (world == null || !world.isOwnerThread()) return null;
+            BlockPos pos = new BlockPos(x, y, z);
+            return world.isLoaded(pos) ? world.getBlockState(pos) : null;
+        } catch (RuntimeException failure) {
+            return null;
+        }
     }
 
     public MicroTerrain terrain() { return terrain; }

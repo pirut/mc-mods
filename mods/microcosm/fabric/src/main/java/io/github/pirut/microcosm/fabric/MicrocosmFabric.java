@@ -30,7 +30,7 @@ public final class MicrocosmFabric implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(io.github.pirut.microcosm.net.SeedPayload.TYPE, io.github.pirut.microcosm.net.SeedPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(io.github.pirut.microcosm.net.TinyEditPayload.TYPE, io.github.pirut.microcosm.net.TinyEditPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(io.github.pirut.microcosm.net.TinyEditPayload.TYPE, (payload, context) -> context.server().execute(
-                () -> io.github.pirut.microcosm.InPlace.edit(context.player(), payload.x(), payload.y(), payload.z(), payload.place())));
+                () -> io.github.pirut.microcosm.InPlace.edit(context.player(), payload)));
         TinyWorld.seedSender = (player, payload) -> {
             if (!ServerPlayNetworking.canSend(player, io.github.pirut.microcosm.net.SeedPayload.TYPE)) return false;
             ServerPlayNetworking.send(player, payload);

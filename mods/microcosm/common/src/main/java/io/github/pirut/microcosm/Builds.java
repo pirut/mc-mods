@@ -31,7 +31,7 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class Builds {
     private static final String FILE = "microcosm-builds.nbt";
     /** The most blocks kept for one normal block space: a full-size player could not tell more apart. */
-    public static final int MOST = 8192;
+    public static final int MOST = 32_768;
 
     /** One normal block space's placed blocks, by place in it ({@link #local}). */
     public static final class Space {
@@ -70,6 +70,12 @@ public final class Builds {
         space.version++;
         dirty = true;
         return true;
+    }
+
+    /** Whether a block space has as many changes as it can take, so that one more at a new place would be refused. */
+    public boolean full(long pos, int local) {
+        Space space = spaces.get(pos);
+        return space != null && space.blocks.size() >= MOST && !space.blocks.containsKey(local);
     }
 
     /** Builds that are kept in memory only. */

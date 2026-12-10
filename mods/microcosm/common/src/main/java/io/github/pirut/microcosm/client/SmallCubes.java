@@ -105,7 +105,9 @@ public final class SmallCubes {
         int waiting;
         boolean closed;
         /** How the light of the normal world where this space is colours it: a cave's small world is as dark as the cave. */
-        float red = 1, green = 1, blue = 1;
+        /** The light at the space's eight corners, 0 to 1 (see {@link #cornerLight}), and whether it has been looked up yet. */
+        final float[] sky = {1, 1, 1, 1, 1, 1, 1, 1}, lamp = new float[8];
+        boolean lit;
         /** Whether a plant of the normal world is grown here in small blocks: the game's own flat one is then not drawn. */
         volatile boolean grown;
         /** Whether this is a small sea in a block of water or lava: the game's own flat sheet of it is then not drawn. */
@@ -247,7 +249,7 @@ public final class SmallCubes {
         try {
             takeSampled();
             if (mc.player.tickCount % 5 == 0) plan(mc.player.position());
-            if (mc.player.tickCount % 5 == 2) light(level);
+            if (mc.player.tickCount % 5 == 2 || fresh) light(level);
             if (mc.player.tickCount % 5 == 3) hide();
             mesh();
         } catch (RuntimeException failure) {
@@ -290,27 +292,94 @@ public final class SmallCubes {
      * cubes are drawn as much darker as that place is than open daylight, and warmer by torchlight.
      */
     private static void light(ClientLevel level) {
+        fresh = false;
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        // How dark the sky is: nothing by day, one in the dead of night.
-        float night = Math.clamp((1 - level.getSkyDarken(1.0F)) / 0.8F, 0, 1);
+        LIGHTS.clear();
+        CORNER_LIGHTS.clear();
         for (Long2ObjectOpenHashMap<Volume> held : List.of(SHOWN, COMING)) for (Volume volume : held.values()) {
-            pos.set(volume.bx, volume.by, volume.bz);
-            float sky = level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) / 15.0F;
-            float lamp = level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos) / 15.0F;
-            float most = Math.max(sky, lamp), bright = Math.max(0.05F, most / (4 - 3 * most));
-            float warm = Math.clamp((lamp - sky) * 2, 0, 1);
-            float red = bright, green = bright * (1 - 0.1F * warm), blue = bright * (1 - 0.28F * warm);
-            if (volume.lamps && night > 0 && io.github.pirut.microcosm.Extras.NIGHT_GLOW.on()) {
-                // Lamplight: what stands here is brighter and warmer than the dark round it, the more the darker it is.
-                red *= 1 + 1.7F * night;
-                green *= 1 + 1.15F * night;
-                blue *= 1 + 0.45F * night;
+            for (int corner = 0; corner < 8; corner++) {
+                int x = volume.bx + (corner & 1), y = volume.by + (corner >> 1 & 1), z = volume.bz + (corner >> 2 & 1);
+                int light = cornerLight(level, pos, x, y, z, volume.bx, volume.by, volume.bz);
+                float sky = (light >> 8) / 255.0F, lamp = (light & 255) / 255.0F;
+                // Eased, so a torch set down or a door opened does not snap the small world to a new colour.
+                float ease = volume.lit ? 0.5F : 1;
+                volume.sky[corner] += (sky - volume.sky[corner]) * ease;
+                volume.lamp[corner] += (lamp - volume.lamp[corner]) * ease;
             }
-            // Eased, so a torch set down or a door opened does not snap the small world to a new colour.
-            volume.red += (red - volume.red) * 0.5F;
-            volume.green += (green - volume.green) * 0.5F;
-            volume.blue += (blue - volume.blue) * 0.5F;
+            volume.lit = true;
         }
+    }
+
+    /** Set when a space's cubes are new, so they are lit before they are first drawn and not five ticks after. */
+    private static volatile boolean fresh;
+    /** The light of the spaces and of their corners, as looked up in one round of {@link #light}: each is asked for by several spaces. */
+    private static final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap LIGHTS = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(),
+            CORNER_LIGHTS = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+
+    static {
+        LIGHTS.defaultReturnValue(Integer.MIN_VALUE);
+        CORNER_LIGHTS.defaultReturnValue(Integer.MIN_VALUE);
+    }
+
+    /** The light the normal world has in a block space, sky light and lamp light each 0 to 15 in a byte; less than nothing inside a block light does not enter. */
+    private static int spaceLight(ClientLevel level, BlockPos.MutableBlockPos pos, int bx, int by, int bz) {
+        long key = BlockPos.asLong(bx, by, bz);
+        int light = LIGHTS.get(key);
+        if (light != Integer.MIN_VALUE) return light;
+        pos.set(bx, by, bz);
+        light = level.getBlockState(pos).isSolidRender(level, pos) ? -1
+                : level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) << 8 | level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
+        LIGHTS.put(key, light);
+        return light;
+    }
+
+    /**
+     * The light at a corner where eight block spaces meet: the mean of those light enters, as the game's own smooth
+     * lighting has it. Sky light and lamp light each 0 to 255 in a byte. A space is lit from its eight corners, so the
+     * light runs evenly from one block space into the next: before, each space was one brightness all through, and under
+     * an overhang or a tree the small world was a patchwork of dark and light squares a block wide.
+     */
+    private static int cornerLight(ClientLevel level, BlockPos.MutableBlockPos pos, int x, int y, int z, int ownX, int ownY, int ownZ) {
+        long key = BlockPos.asLong(x, y, z);
+        int known = CORNER_LIGHTS.get(key);
+        if (known != Integer.MIN_VALUE) return known;
+        int sky = 0, lamp = 0, count = 0;
+        for (int dy = -1; dy <= 0; dy++) for (int dz = -1; dz <= 0; dz++) for (int dx = -1; dx <= 0; dx++) {
+            int light = spaceLight(level, pos, x + dx, y + dy, z + dz);
+            if (light < 0) continue;
+            sky += light >> 8;
+            lamp += light & 255;
+            count++;
+        }
+        if (count == 0) {
+            int own = spaceLight(level, pos, ownX, ownY, ownZ);
+            return own < 0 ? 0 : (own >> 8) * 17 << 8 | (own & 255) * 17;
+        }
+        int light = sky * 17 / count << 8 | lamp * 17 / count;
+        CORNER_LIGHTS.put(key, light);
+        return light;
+    }
+
+    /** The colour a cube of a space is drawn in, from the light at the cube's middle: darker than open daylight by as much as the place is, warmer by torchlight. */
+    private static void colour(Volume volume, float u, float v, float w, float night) {
+        float sky = mix(volume.sky, u, v, w), lamp = mix(volume.lamp, u, v, w);
+        float most = Math.max(sky, lamp), bright = Math.max(0.05F, most / (4 - 3 * most));
+        float warm = Math.clamp((lamp - sky) * 2, 0, 1);
+        float red = bright, green = bright * (1 - 0.1F * warm), blue = bright * (1 - 0.28F * warm);
+        if (volume.lamps && night > 0 && io.github.pirut.microcosm.Extras.NIGHT_GLOW.on()) {
+            // Lamplight: what stands here is brighter and warmer than the dark round it, the more the darker it is.
+            red *= 1 + 1.7F * night;
+            green *= 1 + 1.15F * night;
+            blue *= 1 + 0.45F * night;
+        }
+        RenderSystem.setShaderColor(red, green, blue, 1);
+    }
+
+    /** A value between those at a space's eight corners (x, then y, then z in the corner's number). */
+    private static float mix(float[] at, float u, float v, float w) {
+        float low = (at[0] * (1 - u) + at[1] * u) * (1 - v) + (at[2] * (1 - u) + at[3] * u) * v;
+        float high = (at[4] * (1 - u) + at[5] * u) * (1 - v) + (at[6] * (1 - u) + at[7] * u) * v;
+        return low * (1 - w) + high * w;
     }
 
     /** What a space's cubes depend on, other than single blocks placed and dug, which are put into them as they come. */
@@ -320,6 +389,9 @@ public final class SmallCubes {
         stamp = (stamp + Block.getId(level.getBlockState(pos.move(0, -1, 0)))) * 31;
         // The blocks beside it, whose sides are the cliffs at its edges.
         for (int[] side : SIDES) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
+        // The blocks cornerwise to it, whose corners stand in its own, and those a step down beside it, whose ground's edge does.
+        for (int[] side : CORNERS) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
+        for (int[] side : SIDES) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by - 1, bz + side[1])))) * 31;
         // A block of water is a sea, whose shores and bed come from every block round it, over it and under it.
         if (!level.getFluidState(pos.set(bx, by, bz)).isEmpty()) {
             for (int[] side : CORNERS) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
@@ -354,6 +426,7 @@ public final class SmallCubes {
             made.cells().changed(bx, by, bz);
             made.cells().changed(bx, by - 1, bz);
             for (int[] side : SIDES) made.cells().changed(bx + side[0], by, bz + side[1]);
+            for (int[] side : CORNERS) made.cells().changed(bx + side[0], by, bz + side[1]);
             int scale = MicroSpace.SCALE;
             boolean sea = made.cells().at(bx, by, bz).kind() == Cells.Kind.FLUID;
             if (sea) {
@@ -375,7 +448,8 @@ public final class SmallCubes {
             SAMPLING.add(space);
             Registry<Biome> biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
             Profile profile = made.cells().at(bx, by - 1, bz).profile();
-            Holder<Biome> biome = profile == null ? null : biomes.getHolder(profile.biome()).orElse(null);
+            // Plain ground of the block itself (planks, leaves, wool) has the colours of the place it is in.
+            Holder<Biome> biome = profile == null || "plain".equals(profile.name()) ? null : biomes.getHolder(profile.biome()).orElse(null);
             if (biome == null) biome = level.getBiome(new BlockPos(bx, by, bz));
             Holder<Biome> coloured = biome;
             POOL.execute(() -> {
@@ -758,6 +832,8 @@ public final class SmallCubes {
                 if (seen.intersectAab(x, y, z, x + 1, y + 1, z + 1, SIDES_OF_VIEW) < 0) IN_VIEW.add(volume);
             }
             drawnLast = 0;
+            // How dark the sky is: nothing by day, one in the dead of night.
+            float night = world == null ? 0 : Math.clamp((1 - world.getSkyDarken(1.0F)) / 0.8F, 0, 1);
             for (int layer = 0; layer < types.size(); layer++) {
                 RenderType type = types.get(layer);
                 boolean set = false;
@@ -766,7 +842,6 @@ public final class SmallCubes {
                     int N = volume.c;
                     float size = small * volume.step;
                     double cube = 16.0 * volume.step / MicroSpace.SCALE;
-                    boolean coloured = false;
                     for (int i = 0; i < volume.drawn.length; i++) {
                         VertexBuffer[] layers = volume.drawn[i];
                         if (layers == null || layers[layer] == null) continue;
@@ -781,10 +856,7 @@ public final class SmallCubes {
                         // The near slice of a small eye's view (see Depths) is only the cubes right by the eye.
                         if (Depths.beyond(x, y, z, cube)) continue;
                         if (N > 1 && seen.intersectAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube), SIDES_OF_VIEW) >= 0) continue;
-                        if (!coloured) {
-                            RenderSystem.setShaderColor(volume.red, volume.green, volume.blue, 1);
-                            coloured = true;
-                        }
+                        colour(volume, (cx + 0.5F) / N, (cy + 0.5F) / N, (cz + 0.5F) / N, night);
                         pose.pushPose();
                         pose.translate(x, y, z);
                         pose.scale(size, size, size);

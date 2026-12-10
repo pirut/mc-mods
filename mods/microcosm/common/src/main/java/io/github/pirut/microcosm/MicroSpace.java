@@ -33,9 +33,15 @@ public final class MicroSpace {
         return normalX >= -REACH && normalX < REACH && normalZ >= -REACH && normalZ < REACH;
     }
 
-    /** Whether a normal block has a micro-world. */
+    /**
+     * The heights that have a small world where they are: every height a block space can be filed under
+     * ({@code BlockPos.asLong} keeps twelve bits of Y), so deep caves and high peaks of a Cubic world have theirs too.
+     */
+    public static final int PLACE_MIN_Y = -2048, PLACE_MAX_Y = 2047;
+
+    /** Whether a normal block has a small world on and in it. */
     public static boolean covers(int normalX, int normalY, int normalZ) {
-        return covers(normalX, normalZ) && normalY >= NORMAL_MIN_Y && normalY <= NORMAL_MAX_Y;
+        return covers(normalX, normalZ) && normalY >= PLACE_MIN_Y && normalY <= PLACE_MAX_Y;
     }
 
     /** The normal block a micro block lies in. */

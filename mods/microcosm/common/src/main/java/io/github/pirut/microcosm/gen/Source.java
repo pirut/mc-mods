@@ -35,7 +35,7 @@ public final class Source implements Cells.Normal {
 
     /** The block at a normal position; air outside the heights that have a micro-world. */
     @Override public BlockState block(int x, int y, int z) {
-        if (y < MicroSpace.NORMAL_MIN_Y || y > MicroSpace.NORMAL_MAX_Y) return AIR;
+        if (y < MicroSpace.PLACE_MIN_Y || y > MicroSpace.PLACE_MAX_Y + 1) return AIR;
         BlockState edited = edits.get(x, y, z);
         if (edited != null) return edited;
         return cube(x >> 4, y >> 4, z >> 4).getBlockState(x & 15, y & 15, z & 15);

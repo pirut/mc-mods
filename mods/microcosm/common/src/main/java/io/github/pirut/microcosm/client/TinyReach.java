@@ -46,6 +46,8 @@ public final class TinyReach {
     private static boolean has;
     /** The small block looked at, and the empty one in front of it. */
     private static int tx, ty, tz, px, py, pz;
+    /** Whether the look lands on the upper half of the small block looked at: a slab put against it there goes in at the top. */
+    private static boolean upper;
     private static int wait;
     /** How far through the tick the frame being aimed for is. */
     private static float partial = 1.0F;
@@ -124,6 +126,8 @@ public final class TinyReach {
             }
             if (hit) {
                 has = true;
+                double height = oy + way.y * far - y;
+                upper = height > 0.5;
                 tx = x;
                 ty = y;
                 tz = z;
@@ -194,11 +198,30 @@ public final class TinyReach {
     /** A click of the use button with a block in hand: puts it against the small block looked at. True when used up here. */
     public static boolean use() {
         Minecraft mc = Minecraft.getInstance();
-        if (!has || mc.player == null || mc.level == null || !(mc.player.getMainHandItem().getItem() instanceof BlockItem item)) return false;
+        if (!has || mc.player == null || mc.level == null) return false;
+        MicroTerrain terrain = InPlace.terrain(mc.level);
+        BlockState aimed = terrain == null ? null : InPlace.block(mc.level, terrain, tx, ty, tz);
+        // A small crafting table (or stonecutter, anvil and the like) is used, as at full size; sneak to build against it.
+        if (aimed != null && !mc.player.isShiftKeyDown() && io.github.pirut.microcosm.SmallBlocks.works(aimed)) {
+            if (wait > 0) return true;
+            wait = 4;
+            sender.accept(new TinyEditPayload(tx, ty, tz, TinyEditPayload.USE, 1, false));
+            mc.player.swing(InteractionHand.MAIN_HAND);
+            return true;
+        }
+        if (!(mc.player.getMainHandItem().getItem() instanceof BlockItem)) return false;
         if (wait > 0) return true;
         wait = 4;
-        BlockState state = item.getBlock().defaultBlockState();
-        if (state.getRenderShape() != RenderShape.MODEL) return true;
+        net.minecraft.core.Direction face = net.minecraft.core.Direction.getNearest((float) (px - tx), (float) (py - ty), (float) (pz - tz));
+        BlockState state = io.github.pirut.microcosm.SmallBlocks.placed(mc.player.getMainHandItem(), face, upper, mc.player);
+        if (state == null) {
+            // A chest, a furnace, a door: it would be a dead thing here, so it stays in the hand, and the player is told.
+            io.github.pirut.microcosm.SmallBlocks.say(mc.player, io.github.pirut.microcosm.SmallBlocks.WONT_WORK);
+            return true;
+        }
+        // Only into open air, or over what gives way (grass, water), as the server will have it.
+        BlockState there = terrain == null ? null : InPlace.block(mc.level, terrain, px, py, pz);
+        if (there == null || !(there.isAir() || there.canBeReplaced())) return true;
         // Not into the player's own body, as the game refuses at full size (and the server refuses here): pillaring
         // places the block once the feet have jumped clear of it.
         double size = 1.0 / MicroSpace.SCALE;
@@ -207,7 +230,7 @@ public final class TinyReach {
             return false;
         }
         TinyBuilds.predict(mc.level, space(px, py, pz), local(px, py, pz), state);
-        sender.accept(new TinyEditPayload(px, py, pz, true));
+        sender.accept(new TinyEditPayload(px, py, pz, TinyEditPayload.PLACE, face.get3DDataValue(), upper));
         sound(state.getSoundType().getPlaceSound(), state.getSoundType(), px, py, pz);
         mc.player.swing(InteractionHand.MAIN_HAND);
         has = false;
