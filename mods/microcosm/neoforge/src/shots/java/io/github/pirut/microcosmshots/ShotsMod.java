@@ -903,6 +903,9 @@ public final class ShotsMod {
     /** Where the player first stood in the small world: the middle of the patch's middle block. */
     private double[] home;
 
+    /** Where the player stood in the small world the second time down, on the ground: the tower is built from there. */
+    private volatile double[] stood;
+
     // ---------------------------------------------------------------------------------------------------------------
     // Two players on a real dedicated server (.github/workflows/microcosm-duo.yml). "Small" shrinks and is handed into
     // the small world, where they dig and build as the game itself does it; "Big" watches from full size, and must see
@@ -1504,13 +1507,21 @@ public final class ShotsMod {
                 p.teleportTo(level, before[0], before[1], before[2], p.getYRot(), p.getXRot());
             });
             Thread.sleep(1500);
+            stood = before;
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
-                p.teleportTo(level, p.getX() + 40, p.getY() + 150, p.getZ(), 90, 45);
+                p.teleportTo(level, before[0] + 40, before[1] + 150, before[2], 90, 45);
+            });
+            // The player's own game lets go of flight when it has them on the ground: told again once they are up there.
+            Thread.sleep(300);
+            run(() -> {
+                mc().player.getAbilities().flying = true;
+                mc().player.onUpdateAbilities();
             });
             Thread.sleep(15_000);
+            LOG.info("[shots] from above {}", where());
             shot("45-changes-from-above");
             look(-90, 10);
             shot("49-giants-from-above");
@@ -1520,10 +1531,12 @@ public final class ShotsMod {
         // 9. Build a tower while small, grow back, and look down at it from full size.
         stage("builds show at full size", () -> {
             BlockPos start = this.start;
+            double[] stood = this.stood;
+            if (stood == null) throw new IllegalStateException("the stage before this one did not get as far as the small world");
             server((level, p) -> {
                 p.getAbilities().flying = false;
                 p.onUpdateAbilities();
-                p.teleportTo(level, p.getX() - 40, p.getY() - 150, p.getZ(), -45, 0);
+                p.teleportTo(level, stood[0], stood[1], stood[2], -45, 0);
             });
             Thread.sleep(6000);
             server((level, p) -> {
