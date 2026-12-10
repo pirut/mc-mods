@@ -76,20 +76,15 @@ public final class ZoneLight {
     }
 
     /**
-     * Every small cube a block space's light reaches: its own and those next to them, in the slot of its sector and in
-     * each slot beside that has it in its margin.
+     * Every small cube a block space's light reaches: its own and those next to them, in the slot of its sector. (Where
+     * the small world runs on into the next slot, that slot lies next to this one, and the cubes beside are its own.)
      */
     public static void cubes(Slots slots, long space, CubeTaker each) {
         int x = BlockPos.getX(space), y = BlockPos.getY(space), z = BlockPos.getZ(space), cubes = MicroSpace.SCALE >> 4;
-        // The same slot comes up for most of the 27 ways to look: each is worked through once.
-        java.util.ArrayList<Slots.Slot> seen = new java.util.ArrayList<>(2);
-        for (int sy = -1; sy <= 1; sy++) for (int sz = -1; sz <= 1; sz++) for (int sx = -1; sx <= 1; sx++) {
-            Slots.Slot slot = slots.of(x + sx * Slots.MARGIN, y + sy * Slots.MARGIN_Y, z + sz * Slots.MARGIN);
-            if (slot == null || seen.contains(slot) || !slot.holds(x, y, z)) continue;
-            seen.add(slot);
-            int cx = slot.realX(x * MicroSpace.SCALE) >> 4, cy = slot.realY(y * MicroSpace.SCALE) >> 4, cz = slot.realZ(z * MicroSpace.SCALE) >> 4;
-            for (int dy = -1; dy <= cubes; dy++) for (int dz = -1; dz <= cubes; dz++) for (int dx = -1; dx <= cubes; dx++) each.cube(cx + dx, cy + dy, cz + dz);
-        }
+        Slots.Slot slot = slots.of(x, y, z);
+        if (slot == null) return;
+        int cx = slot.realX(x * MicroSpace.SCALE) >> 4, cy = slot.realY(y * MicroSpace.SCALE) >> 4, cz = slot.realZ(z * MicroSpace.SCALE) >> 4;
+        for (int dy = -1; dy <= cubes; dy++) for (int dz = -1; dz <= cubes; dz++) for (int dx = -1; dx <= cubes; dx++) each.cube(cx + dx, cy + dy, cz + dz);
     }
 
     @FunctionalInterface
@@ -102,7 +97,8 @@ public final class ZoneLight {
     /** Chunks3 asks, for every cube it lights on either side. */
     public static @Nullable AmbientLight.Seeds seeds(Level level, int cx, int cy, int cz) {
         int x0 = (cx - 1) << 4, y0 = (cy - 1) << 4, z0 = (cz - 1) << 4;
-        if (!MicroSpace.inZone(x0)) return null;
+        // Asked for every cube of the world: the normal world's are turned away at once.
+        if (Slots.indexAt(x0, z0) < 0 && Slots.indexAt(x0 + 47, z0 + 47) < 0) return null;
         Slots slots = slots(level);
         if (slots == null) return null;
         long[] lights = new long[8];
