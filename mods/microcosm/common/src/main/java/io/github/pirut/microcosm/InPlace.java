@@ -85,8 +85,9 @@ public final class InPlace {
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
         if (!MicroSpace.covers(bx, by, bz) || !MicroSpace.covers(bx, by - 1, bz)) return false;
         Cells.Kind kind = terrain.cells().at(bx, by, bz).kind();
-        // Water and lava are part of it too: a block of water is a sea, with a bed and shores.
-        return kind == Cells.Kind.AIR || kind == Cells.Kind.PLANT || kind == Cells.Kind.FLUID;
+        // Water and lava are part of it too: a block of water is a sea, with a bed and shores. And a slab's, stairs' or
+        // chest's own block: the thing itself is small blocks there, with ground on its tops and open air round it.
+        return kind == Cells.Kind.AIR || kind == Cells.Kind.PLANT || kind == Cells.Kind.FLUID || kind == Cells.Kind.SHAPED;
     }
 
     /**
@@ -122,8 +123,14 @@ public final class InPlace {
      */
     public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT;
-        Cells.Kind kind = terrain.cells().at(bx, by, bz).kind();
+        Cells.Cell cell = terrain.cells().at(bx, by, bz);
+        Cells.Kind kind = cell.kind();
         if (kind == Cells.Kind.FLUID) return sea(terrain, ix, iy, iz);
+        // The thing a block space holds, where it is not a whole cube: a slab, stairs or a chest, or a thin thing
+        // standing in open air (a fence, a wall, a pane, a torch). Its own shape, in small blocks of what it is made of.
+        if (cell.boxes().length > 0 && cell.inside(ix & MASK, iy & MASK, iz & MASK)) {
+            return cell.glowTop() && (iy & MASK) >= cell.shapeTop() - 16 ? Blocks.GLOWSTONE.defaultBlockState() : cell.bulk();
+        }
         BlockState rock = cliff(terrain, ix, iy, iz);
         if (rock != null) return rock;
         // Something built here long ago, or lost here: there whatever the ground is, or filling in under itself where the ground falls away.
@@ -149,10 +156,22 @@ public final class InPlace {
     /** The small ground, trees and small plants at a place in the open. */
     private static BlockState ground(MicroTerrain terrain, int ix, int iy, int iz) {
         int bx = ix >> SHIFT, by = iy >> SHIFT, bz = iz >> SHIFT, ly = iy & MASK;
+        int mx = MicroSpace.microX(bx) + (ix & MASK), mz = MicroSpace.microZ(bz) + (iz & MASK);
+        Cells.Cell here = terrain.cells().at(bx, by, bz);
+        // The ground on the tops of a slab, stairs or a chest in this very space.
+        BlockState ledge = io.github.pirut.microcosm.gen.Ledges.at(terrain, here, mx, mz, ly);
+        if (ledge != null) return ledge;
         if (ly < RELIEF) {
-            // The ground of the block underneath, standing up from its top.
+            // The ground of the block underneath, standing up from its top: or from the tops of the slab or stairs underneath.
             Cells.Cell below = terrain.cells().at(bx, by - 1, bz);
+            if (below.kind() == Cells.Kind.SHAPED) {
+                BlockState over = io.github.pirut.microcosm.gen.Ledges.at(terrain, below, mx, mz, ly + MicroSpace.SCALE);
+                return over != null ? over : AIR;
+            }
             if (below.kind() != Cells.Kind.SOLID || !below.openTop() || below.profile() == null) return AIR;
+        } else if (here.kind() == Cells.Kind.SHAPED) {
+            // The open part of a slab's own space, higher up: only what reaches in from trees on the ground below or beside.
+            return terrain.reaching(mx, MicroSpace.microY(by) + ly - RELIEF, mz);
         }
         return terrain.at(MicroSpace.microX(bx) + (ix & MASK), MicroSpace.microY(by) + ly - RELIEF, MicroSpace.microZ(bz) + (iz & MASK), true);
     }
