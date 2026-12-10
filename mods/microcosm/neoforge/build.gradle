@@ -19,6 +19,13 @@ neoForge {
             loadedMods = [mods."${mod_id}", mods.chunks3]
         }
     }
+    // The tests in common/src/test that look at the made small world need Minecraft's blocks: they run here as
+    // NeoForge unit tests, in a game set up without a window (as Axis Mundi's do), and in the Fabric project as they are.
+    unitTest {
+        enable()
+        testedMod = mods."${mod_id}"
+        loadedMods = [mods."${mod_id}", mods.chunks3]
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
