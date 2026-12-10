@@ -76,7 +76,7 @@ public final class Seas {
         private int bx = Integer.MIN_VALUE, by, bz, epoch = -1;
         private Cells cells;
         private final SeaShape.Shape shape = new SeaShape.Shape();
-        private final SeaShape.World world = (x, y, z) -> what(cells.at(x, y, z), lava);
+        private final SeaShape.World world = (x, y, z) -> what(this.cells.at(x, y, z), this.lava);
         /** Whether the fluid ends in this block, under the block's top. */
         public boolean surface;
         /** The highest row of fluid in this block, 0 to 127; -1 where there is none (a waterfall run dry). */
