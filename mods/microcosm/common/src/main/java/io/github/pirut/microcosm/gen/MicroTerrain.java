@@ -34,24 +34,88 @@ public final class MicroTerrain {
 
     private final Cells cells;
     private final long seed;
+    /**
+     * Where this view of the terrain looks: small-block ints wrap round every 2^25 normal blocks, and a view takes each
+     * for the normal block nearest this one. The first view looks at X 0, Z 0, which is right for everything within
+     * 2^24 blocks of there; {@link #near} gives the view for anywhere else.
+     */
+    private final int nearX, nearZ;
+    /** Every view of this terrain, by where it looks: they share the cells and the memo. */
+    private final MicroTerrain[] views;
+    private static final int VIEW_SHIFT = 22, VIEW_REACH = 8, VIEW_SPAN = VIEW_REACH * 2 + 1;
 
     /** The open ground of one micro column in one normal layer: its height and which profile's ground it is. */
     private static final class Ground {
-        int x, z, layer, epoch = -1;
+        int x, z, nx, nz, layer, epoch = -1;
         /** Absolute micro Y of the ground's top block. */
         int y;
         Profile surface;
     }
-    private final ThreadLocal<Ground[]> memo = ThreadLocal.withInitial(() -> {
-        Ground[] grounds = new Ground[MEMO];
-        for (int i = 0; i < MEMO; i++) grounds[i] = new Ground();
-        return grounds;
-    });
+    private final ThreadLocal<Ground[]> memo;
 
     public MicroTerrain(Cells cells, long seed) {
         this.cells = cells;
         this.seed = seed;
+        this.nearX = 0;
+        this.nearZ = 0;
+        this.views = new MicroTerrain[VIEW_SPAN * VIEW_SPAN];
+        this.views[VIEW_REACH * VIEW_SPAN + VIEW_REACH] = this;
+        this.memo = ThreadLocal.withInitial(() -> {
+            Ground[] grounds = new Ground[MEMO];
+            for (int i = 0; i < MEMO; i++) grounds[i] = new Ground();
+            return grounds;
+        });
     }
+
+    private MicroTerrain(MicroTerrain first, int nearX, int nearZ) {
+        this.cells = first.cells;
+        this.seed = first.seed;
+        this.nearX = nearX;
+        this.nearZ = nearZ;
+        this.views = first.views;
+        this.memo = first.memo;
+    }
+
+    /**
+     * This terrain as seen from near a normal column: the view to ask about small blocks there. The same terrain; only
+     * which normal block a wrapped small-block int is taken for differs. Views are kept, one to each 2^22 blocks each
+     * way, so this is cheap to call for every block.
+     */
+    public MicroTerrain near(int normalX, int normalZ) {
+        int qx = Math.clamp(normalX + (1 << VIEW_SHIFT - 1) >> VIEW_SHIFT, -VIEW_REACH, VIEW_REACH);
+        int qz = Math.clamp(normalZ + (1 << VIEW_SHIFT - 1) >> VIEW_SHIFT, -VIEW_REACH, VIEW_REACH);
+        if (qx << VIEW_SHIFT == nearX && qz << VIEW_SHIFT == nearZ) return this;
+        int at = (qx + VIEW_REACH) * VIEW_SPAN + qz + VIEW_REACH;
+        MicroTerrain view = views[at];
+        // Two threads may each make one: they are the same in all that matters, and either will do.
+        if (view == null) views[at] = view = new MicroTerrain(this, qx << VIEW_SHIFT, qz << VIEW_SHIFT);
+        return view;
+    }
+
+    /** Whether this view will do for small blocks round a normal column: it lies well within the view's reach. */
+    public boolean sees(int normalX, int normalZ) {
+        return Math.abs((long) normalX - nearX) < 1 << 23 && Math.abs((long) normalZ - nearZ) < 1 << 23;
+    }
+
+    /** The normal block a micro block lies in, for this view. */
+    public int normalX(int microX) { return MicroSpace.near(MicroSpace.normalX(microX), nearX); }
+    public int normalZ(int microZ) { return MicroSpace.near(MicroSpace.normalZ(microZ), nearZ); }
+
+    /** The normal block (block space) a small block numbered in place ({@code normal * 128 + local}) lies in, for this view. */
+    public int spaceX(int ix) { return MicroSpace.near(ix >> MicroSpace.SHIFT, nearX); }
+    public int spaceZ(int iz) { return MicroSpace.near(iz >> MicroSpace.SHIFT, nearZ); }
+
+    /**
+     * A micro column's number along X or Z counted on past where the int wraps, for a column in a known normal block:
+     * what smooth noise and the plots of trees are laid out by, so that the land runs on unbroken over the lines where
+     * the ints start again. The same number as the int wherever the int has not wrapped.
+     */
+    private static long wideX(int microX, int nx) { return ((long) nx << MicroSpace.SHIFT) + MicroSpace.local(microX) + MicroSpace.ORIGIN_X; }
+    private static long wideZ(int microZ, int nz) { return ((long) nz << MicroSpace.SHIFT) + MicroSpace.local(microZ); }
+
+    /** Where the low corner of a small block numbered in place is in the normal world, for this view. */
+    public double placeX(int ix) { return spaceX(ix) + (double) MicroSpace.local(ix) / MicroSpace.SCALE; }
+    public double placeZ(int iz) { return spaceZ(iz) + (double) MicroSpace.local(iz) / MicroSpace.SCALE; }
 
     public Cells cells() { return cells; }
 
@@ -104,12 +168,15 @@ public final class MicroTerrain {
     public void trees(int nx, int ny, int nz, TreeBlocks out) {
         Cell cell = cells.at(nx, ny, nz);
         if (cell.kind() != Kind.SOLID || !cell.openTop() || cell.profile() == null) return;
-        int x0 = MicroSpace.microX(nx), z0 = MicroSpace.microZ(nz), last = MicroSpace.SCALE - 1;
-        for (int plotX = Math.floorDiv(x0 - TREE_REACH, PLOT); plotX <= Math.floorDiv(x0 + last + TREE_REACH, PLOT); plotX++) {
-            for (int plotZ = Math.floorDiv(z0 - TREE_REACH, PLOT); plotZ <= Math.floorDiv(z0 + last + TREE_REACH, PLOT); plotZ++) {
-                long roll = Noise.hash(seed ^ TREES, plotX, plotZ);
-                int treeX = plotX * PLOT + 3 + (int) (roll % 6), treeZ = plotZ * PLOT + 3 + (int) ((roll >> 8) % 6);
-                int tnx = MicroSpace.normalX(treeX), tnz = MicroSpace.normalZ(treeZ);
+        int last = MicroSpace.SCALE - 1;
+        // Plots are counted in longs: the same plots as the ints give, and on past where the ints wrap.
+        long x0 = wideX(0, nx), z0 = wideZ(0, nz);
+        for (long plotX = Math.floorDiv(x0 - TREE_REACH, PLOT); plotX <= Math.floorDiv(x0 + last + TREE_REACH, PLOT); plotX++) {
+            for (long plotZ = Math.floorDiv(z0 - TREE_REACH, PLOT); plotZ <= Math.floorDiv(z0 + last + TREE_REACH, PLOT); plotZ++) {
+                long roll = Noise.hash(seed ^ TREES, (int) plotX, (int) plotZ);
+                long wideTreeX = plotX * PLOT + 3 + (int) (roll % 6), wideTreeZ = plotZ * PLOT + 3 + (int) ((roll >> 8) % 6);
+                int treeX = (int) wideTreeX, treeZ = (int) wideTreeZ;
+                int tnx = MicroSpace.near(MicroSpace.normalX(treeX), nx), tnz = MicroSpace.near(MicroSpace.normalZ(treeZ), nz);
                 Cell under = cells.at(tnx, ny, tnz);
                 if (under.kind() != Kind.SOLID || !under.openTop() || under.profile() == null) continue;
                 Ground ground = ground(treeX, treeZ, tnx, ny, tnz, under.profile());
@@ -118,7 +185,7 @@ public final class MicroTerrain {
                 int sunk = MicroSpace.microY(ny) + last - ground.y;
                 int size = (int) (roll >> 28);
                 for (int dx = -TREE_REACH; dx <= TREE_REACH; dx++) for (int dz = -TREE_REACH; dz <= TREE_REACH; dz++) {
-                    int lx = treeX + dx - x0, lz = treeZ + dz - z0;
+                    int lx = (int) (wideTreeX + dx - x0), lz = (int) (wideTreeZ + dz - z0);
                     if (lx < 0 || lx > last || lz < 0 || lz > last) continue;
                     for (int dy = 1; dy <= TREE_HEIGHT; dy++) {
                         BlockState part = part(tree, dx, dy, dz, size);
@@ -131,7 +198,7 @@ public final class MicroTerrain {
 
     /** The block at a micro position. {@code plants} leaves out the small plants, which far terrain cannot show. */
     public BlockState at(int x, int y, int z, boolean plants) {
-        int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
+        int nx = normalX(x), ny = MicroSpace.normalY(y), nz = normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return AIR;
         Cell cell = cells.at(nx, ny, nz);
         int lx = MicroSpace.local(x), ly = MicroSpace.local(y), lz = MicroSpace.local(z);
@@ -195,7 +262,7 @@ public final class MicroTerrain {
         Ground[] grounds = memo.get();
         Ground ground = grounds[(int) ((Noise.hash(ny, x, z)) & (MEMO - 1))];
         int epoch = cells.epoch();
-        if (ground.epoch == epoch && ground.x == x && ground.z == z && ground.layer == ny) return ground;
+        if (ground.epoch == epoch && ground.x == x && ground.z == z && ground.nx == nx && ground.nz == nz && ground.layer == ny) return ground;
         double fx = (MicroSpace.local(x) + 0.5) / MicroSpace.SCALE - 0.5, fz = (MicroSpace.local(z) + 0.5) / MicroSpace.SCALE - 0.5;
         int sx = fx < 0 ? -1 : 1, sz = fz < 0 ? -1 : 1;
         Profile besideX = open(nx + sx, ny, nz), besideZ = open(nx, ny, nz + sz), corner = open(nx + sx, ny, nz + sz);
@@ -205,8 +272,10 @@ public final class MicroTerrain {
                 corner != null, corner == null ? 0 : corner.depth(), wx, wz);
         double relief = GroundShape.blend(own.relief(), besideX != null, besideX == null ? 0 : besideX.relief(), besideZ != null, besideZ == null ? 0 : besideZ.relief(),
                 corner != null, corner == null ? 0 : corner.relief(), wx, wz);
-        double sunk = GroundShape.sunk(seed, x, z, wx, wz, depth, relief, kindX, kindZ, kindCorner, Profile.DEEPEST);
-        double beach = GroundShape.beach(seed, x, z, GroundShape.toward(GroundShape.WATER, kindX, kindZ, kindCorner, wx, wz));
+        // Smooth noise by the column's number counted on past where the int wraps: no break in the land there.
+        double tx = wideX(x, nx), tz = wideZ(z, nz);
+        double sunk = GroundShape.sunk(seed, tx, tz, wx, wz, depth, relief, kindX, kindZ, kindCorner, Profile.DEEPEST);
+        double beach = GroundShape.beach(seed, tx, tz, GroundShape.toward(GroundShape.WATER, kindX, kindZ, kindCorner, wx, wz));
         if (besideX == null) besideX = own;
         if (besideZ == null) besideZ = own;
         if (corner == null) corner = own;
@@ -216,15 +285,17 @@ public final class MicroTerrain {
         // tongues, some tens of small blocks deep, that break up into patches and then into single blocks: the
         // two kinds of ground are mixed over a broad band, and there is no line between them to see.
         long speck = Noise.hash(seed ^ SEAM, x, z);
-        double nudgeX = fx + (Noise.smooth(seed ^ SEAM ^ 7, x / 26.0, z / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM, x / 9.0, z / 9.0) - 0.5) * 0.24
-                + (Noise.smooth(seed ^ SEAM ^ 5, x / 3.0, z / 3.0) - 0.5) * 0.16 + ((speck & 0xFF) / 255.0 - 0.5) * 0.16;
-        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 8, x / 26.0, z / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM ^ 1, x / 9.0, z / 9.0) - 0.5) * 0.24
-                + (Noise.smooth(seed ^ SEAM ^ 6, x / 3.0, z / 3.0) - 0.5) * 0.16 + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.16;
+        double nudgeX = fx + (Noise.smooth(seed ^ SEAM ^ 7, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM, tx / 9.0, tz / 9.0) - 0.5) * 0.24
+                + (Noise.smooth(seed ^ SEAM ^ 5, tx / 3.0, tz / 3.0) - 0.5) * 0.16 + ((speck & 0xFF) / 255.0 - 0.5) * 0.16;
+        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 8, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM ^ 1, tx / 9.0, tz / 9.0) - 0.5) * 0.24
+                + (Noise.smooth(seed ^ SEAM ^ 6, tx / 3.0, tz / 3.0) - 0.5) * 0.16 + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.16;
         boolean overX = Math.abs(nudgeX) > 0.5, overZ = Math.abs(nudgeZ) > 0.5;
         ground.surface = beach > 0.45 ? Profile.BEACH : overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
         ground.y = MicroSpace.microY(ny) + MicroSpace.SCALE - 1 - under;
         ground.x = x;
         ground.z = z;
+        ground.nx = nx;
+        ground.nz = nz;
         ground.layer = ny;
         ground.epoch = epoch;
         return ground;
@@ -236,7 +307,8 @@ public final class MicroTerrain {
      * ground on the planks beside it.
      */
     public int plainSunk(int x, int z) {
-        double hills = Noise.smooth(seed ^ HILLS, x / 60.0, z / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, x / 17.0, z / 17.0) * 0.14;
+        double tx = wideX(x, normalX(x)), tz = wideZ(z, normalZ(z));
+        double hills = Noise.smooth(seed ^ HILLS, tx / 60.0, tz / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, tx / 17.0, tz / 17.0) * 0.14;
         return (int) Math.round(Math.clamp(2 + 5 * hills, 0, Profile.DEEPEST));
     }
 
@@ -265,7 +337,7 @@ public final class MicroTerrain {
 
     /** The open ground a thing at height {@code y} of a micro column could stand on: in its own layer or the one below. Null for none. */
     private @Nullable Ground groundUnder(int x, int z, int y) {
-        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z), ny = MicroSpace.normalY(y);
+        int nx = normalX(x), nz = normalZ(z), ny = MicroSpace.normalY(y);
         if (!MicroSpace.covers(nx, nz)) return null;
         for (int layer = ny; layer >= ny - 1 && layer >= MicroSpace.PLACE_MIN_Y; layer--) {
             Cell cell = cells.at(nx, layer, nz);
@@ -281,10 +353,10 @@ public final class MicroTerrain {
 
     /** What stands in the air at a micro position: part of a tree on open ground nearby, a plant on the ground right under it, or nothing. */
     private BlockState standing(int x, int y, int z, boolean plants) {
-        int plotX = Math.floorDiv(x, PLOT), plotZ = Math.floorDiv(z, PLOT);
+        long plotX = Math.floorDiv(wideX(x, normalX(x)), PLOT), plotZ = Math.floorDiv(wideZ(z, normalZ(z)), PLOT);
         for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-            long roll = Noise.hash(seed ^ TREES, plotX + i, plotZ + j);
-            int treeX = (plotX + i) * PLOT + 3 + (int) (roll % 6), treeZ = (plotZ + j) * PLOT + 3 + (int) ((roll >> 8) % 6);
+            long roll = Noise.hash(seed ^ TREES, (int) (plotX + i), (int) (plotZ + j));
+            int treeX = (int) ((plotX + i) * PLOT + 3 + (int) (roll % 6)), treeZ = (int) ((plotZ + j) * PLOT + 3 + (int) ((roll >> 8) % 6));
             int dx = x - treeX, dz = z - treeZ;
             if (Math.abs(dx) > TREE_REACH || Math.abs(dz) > TREE_REACH) continue;
             Ground ground = groundUnder(treeX, treeZ, y);
@@ -423,7 +495,7 @@ public final class MicroTerrain {
      * by block: {@code x}, {@code y}, {@code z} are the cube's lowest corner.
      */
     public @Nullable BlockState uniform(int x, int y, int z) {
-        int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
+        int nx = normalX(x), ny = MicroSpace.normalY(y), nz = normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return AIR;
         Cell cell = cells.at(nx, ny, nz);
         int ly = MicroSpace.local(y);

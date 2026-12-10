@@ -294,12 +294,19 @@ public final class MicroGenerator implements CubeGenerator {
     public BlockState real(Slots.Slot slot, int x, int y, int z, boolean plants) {
         if (edge(slot, x, z)) return WALL;
         int ix = slot.ix(x), iy = slot.iy(y), iz = slot.iz(z);
+        MicroTerrain terrain = terrain(slot);
         if (InPlace.open(terrain, ix, iy, iz)) {
             BlockState made = InPlace.made(terrain, ix, iy, iz);
             return plants || made.blocksMotion() || !made.getFluidState().isEmpty() ? made : AIR;
         }
-        return inside(ix, iy, iz);
+        return inside(terrain, ix, iy, iz);
     }
+
+    /**
+     * The terrain as seen from a slot's part of the world: a slot's small blocks are numbered by ints that wrap far
+     * from X 0 and Z 0, and the view takes each for the normal block of the slot's own sector.
+     */
+    private MicroTerrain terrain(Slots.Slot slot) { return terrain.near(slot.baseX() + Slots.SPAN / 2, slot.baseZ() + Slots.SPAN / 2); }
 
     /** What stands between one slot and the next, which holds another part of the world: nothing is seen of it, and no water passes. */
     private static final BlockState WALL = Blocks.BARRIER.defaultBlockState();
@@ -312,8 +319,8 @@ public final class MicroGenerator implements CubeGenerator {
                 || dz == 0 && !slots.joined(slot, 0, -1) || dz == Slots.SIZE - 1 && !slots.joined(slot, 0, 1);
     }
 
-    private BlockState inside(int ix, int iy, int iz) {
-        int bx = ix >> MicroSpace.SHIFT, by = iy >> MicroSpace.SHIFT, bz = iz >> MicroSpace.SHIFT;
+    private static BlockState inside(MicroTerrain terrain, int ix, int iy, int iz) {
+        int bx = terrain.spaceX(ix), by = iy >> MicroSpace.SHIFT, bz = terrain.spaceZ(iz);
         if (!MicroSpace.covers(bx, by, bz)) return AIR;
         return terrain.at(MicroSpace.microX(bx) + MicroSpace.local(ix), MicroSpace.microY(by) + MicroSpace.local(iy) - InPlace.RELIEF, MicroSpace.microZ(bz) + MicroSpace.local(iz), true);
     }
@@ -321,7 +328,8 @@ public final class MicroGenerator implements CubeGenerator {
     /** What a whole cube is, where that is known without looking at each block; else null. */
     private @Nullable BlockState uniform(Slots.Slot slot, int x0, int y0, int z0) {
         if (edge(slot, x0, z0) || edge(slot, x0 + 15, z0 + 15)) return null;
-        int ix = slot.ix(x0), iy = slot.iy(y0), iz = slot.iz(z0), bx = ix >> MicroSpace.SHIFT, by = iy >> MicroSpace.SHIFT, bz = iz >> MicroSpace.SHIFT;
+        MicroTerrain terrain = terrain(slot);
+        int ix = slot.ix(x0), iy = slot.iy(y0), iz = slot.iz(z0), bx = terrain.spaceX(ix), by = iy >> MicroSpace.SHIFT, bz = terrain.spaceZ(iz);
         if (!MicroSpace.covers(bx, by, bz)) return AIR;
         Cell cell = cells.at(bx, by, bz);
         int ly = MicroSpace.local(iy);

@@ -102,7 +102,7 @@ public final class Weather {
             if (!down) {
                 // The first small block it meets on the way down this tick: ground, a roof, a leaf, the sea.
                 for (int iy = Mth.floor(drop.y); iy >= Mth.floor(to); iy--) {
-                    BlockState state = InPlace.block(mc.level, terrain, Mth.floor(drop.x), iy, Mth.floor(drop.z));
+                    BlockState state = InPlace.block(mc.level, terrain, MicroSpace.wrap(drop.x), iy, MicroSpace.wrap(drop.z));
                     if (state == null || state.isAir() || !state.blocksMotion() && state.getFluidState().isEmpty()) continue;
                     down = true;
                     at = iy + 1;

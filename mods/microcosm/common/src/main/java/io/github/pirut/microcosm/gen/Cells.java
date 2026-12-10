@@ -119,7 +119,8 @@ public final class Cells {
     public int epoch() { return epoch; }
 
     private static long key(int x, int y, int z) {
-        return ((long) (x + (1 << 20)) << 33) | ((long) (z + (1 << 20)) << 12) | (y - MicroSpace.PLACE_MIN_Y);
+        // 26 bits of X, 26 of Z, 12 of Y: every column of a world, each with a key of its own.
+        return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y - MicroSpace.PLACE_MIN_Y);
     }
 
     /** What a normal block is to the micro-world; nothing outside the part of the world that has one. */

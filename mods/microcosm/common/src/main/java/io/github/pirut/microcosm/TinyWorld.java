@@ -60,7 +60,8 @@ public final class TinyWorld {
         Slots.Slot slot = generator.slots().atReal(pos.getX(), pos.getZ());
         if (slot == null) return;
         int ix = slot.ix(pos.getX()), iy = slot.iy(pos.getY()), iz = slot.iz(pos.getZ());
-        int nx = ix >> MicroSpace.SHIFT, ny = iy >> MicroSpace.SHIFT, nz = iz >> MicroSpace.SHIFT;
+        // The small block's numbers wrap far from X 0 and Z 0: the slot says which normal block it is in.
+        int nx = slot.normalX(pos.getX()), ny = iy >> MicroSpace.SHIFT, nz = slot.normalZ(pos.getZ());
         if (!MicroSpace.covers(nx, ny, nz)) return;
         BlockState state = level.getBlockState(pos);
         long space = Builds.at(nx, ny, nz);
@@ -68,7 +69,7 @@ public final class TinyWorld {
         // What was built is kept for the normal world to show; what was dug is kept only where the ground itself was.
         if (!state.isAir()) generator.builds().set(space, local, state);
         else if (generator.builds().full(space, local)) return;
-        else generator.builds().set(space, local, InPlace.made(generator.terrain(), ix, iy, iz).isAir() ? null : state);
+        else generator.builds().set(space, local, InPlace.made(generator.terrain().near(nx, nz), ix, iy, iz).isAir() ? null : state);
     }
 
     /**

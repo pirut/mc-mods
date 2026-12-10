@@ -169,7 +169,9 @@ class SlotsTest {
     @Test void placesGoToASlotAndBack() {
         Slots.layout(EARTH_ZONE);
         Slots slots = new Slots(null);
-        int[][] spots = {{0, 64, 0}, {-1, -64, -1}, {15_849_013, 300, -15_849_014}, {-9_000_000, -2000, 12_345_678}};
+        int[][] spots = {{0, 64, 0}, {-1, -64, -1}, {15_849_013, 300, -15_849_014}, {-9_000_000, -2000, 12_345_678},
+                // Past 2^24 blocks, where a slot's small-block ints have wrapped: an Earth with its home on the equator.
+                {19_000_000, 64, -20_037_508}, {-20_037_508, 0, 20_037_507}, {1 << 24, 64, (1 << 24) - 1}, {16_646_144, 70, -(1 << 24)}};
         for (int[] spot : spots) {
             Slots.Slot slot = slots.give(spot[0], spot[1], spot[2]);
             assertNotNull(slot);
@@ -186,8 +188,13 @@ class SlotsTest {
             int ix = slot.ix((int) Math.floor(rx)), iz = slot.iz((int) Math.floor(rz));
             assertEquals((int) Math.floor(rx), slot.realX(ix));
             assertEquals((int) Math.floor(rz), slot.realZ(iz));
+            // The ints say which normal block only to one who knows about where the slot's sector is.
+            assertEquals(spot[0], MicroSpace.near(ix >> MicroSpace.SHIFT, slot.baseX() + Slots.SPAN / 2));
+            assertEquals(spot[2], MicroSpace.near(iz >> MicroSpace.SHIFT, slot.baseZ() + Slots.SPAN / 2));
+            assertEquals(MicroSpace.small(spot[0] + 0.5), ix);
+            assertEquals(MicroSpace.small(spot[2] + 0.75), iz);
         }
-        assertEquals(4, slots.all().length / 4);
+        assertEquals(8, slots.all().length / 4);
     }
 
     @Test void everySlotCanBeGivenOutAndThenThereAreNoMore() {

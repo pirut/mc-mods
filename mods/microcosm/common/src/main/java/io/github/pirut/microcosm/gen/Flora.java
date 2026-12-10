@@ -54,7 +54,7 @@ public final class Flora {
 
     /** The small block of the plant in a plant's block space at a small block, or null where there is none of it. */
     public static @Nullable BlockState at(MicroTerrain terrain, int ix, int iy, int iz) {
-        Grown grown = of(terrain, ix >> 7, iy >> 7, iz >> 7);
+        Grown grown = of(terrain, terrain.spaceX(ix), iy >> 7, terrain.spaceZ(iz));
         return grown == null ? null : grown.blocks.get(ix & LAST | (iz & LAST) << 7 | (iy & LAST) << 14);
     }
 

@@ -19,7 +19,7 @@ public final class SmallShots {
     /** The first point of this tick's flight that is inside a solid small block, or null when the way is clear. */
     public static @Nullable Vec3 hit(Entity shot) {
         if (Sized.of(shot) > InPlace.WALKS) return null;
-        MicroTerrain terrain = InPlace.terrain(shot.level());
+        MicroTerrain terrain = InPlace.terrain(shot.level(), shot.getX(), shot.getZ());
         if (terrain == null) return null;
         Vec3 from = shot.position(), by = shot.getDeltaMovement();
         int scale = MicroSpace.SCALE;
@@ -28,7 +28,7 @@ public final class SmallShots {
             for (int i = 0; i <= steps; i++) {
                 double t = (double) i / steps;
                 double x = from.x + by.x * t, y = from.y + by.y * t, z = from.z + by.z * t;
-                if (InPlace.solid(shot.level(), terrain, Mth.floor(x * scale), Mth.floor(y * scale), Mth.floor(z * scale))) {
+                if (InPlace.solid(shot.level(), terrain, MicroSpace.small(x), Mth.floor(y * scale), MicroSpace.small(z))) {
                     // Just outside the block, on the side it came from.
                     double back = i == 0 ? 0 : (double) (i - 1) / steps;
                     return new Vec3(from.x + by.x * back, from.y + by.y * back, from.z + by.z * back);
@@ -43,10 +43,10 @@ public final class SmallShots {
     /** Whether a small thing lies against a solid small block: an arrow stuck in the small ground stays stuck. */
     public static boolean held(Entity shot) {
         if (Sized.of(shot) > InPlace.WALKS) return false;
-        MicroTerrain terrain = InPlace.terrain(shot.level());
+        MicroTerrain terrain = InPlace.terrain(shot.level(), shot.getX(), shot.getZ());
         if (terrain == null) return false;
         int scale = MicroSpace.SCALE;
-        int ix = Mth.floor(shot.getX() * scale), iy = Mth.floor(shot.getY() * scale), iz = Mth.floor(shot.getZ() * scale);
+        int ix = MicroSpace.small(shot.getX()), iy = Mth.floor(shot.getY() * scale), iz = MicroSpace.small(shot.getZ());
         try {
             for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) {
                 if (InPlace.solid(shot.level(), terrain, ix + dx, iy + dy, iz + dz)) return true;

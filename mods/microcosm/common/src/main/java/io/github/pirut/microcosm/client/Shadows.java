@@ -53,9 +53,10 @@ public final class Shadows {
                         z = Mth.lerp(partialTick, player.zo, player.getZ()) * scale;
                 int feet = Mth.floor(y + 0.01);
                 float bright = LightTexture.getBrightness(mc.level.dimensionType(), mc.level.getMaxLocalRawBrightness(BlockPos.containing(player.getX(), player.getY() + 0.01, player.getZ())));
-                for (int ix = Mth.floor(x - RADIUS); ix <= Mth.floor(x + RADIUS); ix++) for (int iz = Mth.floor(z - RADIUS); iz <= Mth.floor(z + RADIUS); iz++) {
+                // Counted in longs: far from X 0 and Z 0 there are more small blocks than an int counts.
+                for (long ix = Mth.lfloor(x - RADIUS); ix <= Mth.lfloor(x + RADIUS); ix++) for (long iz = Mth.lfloor(z - RADIUS); iz <= Mth.lfloor(z + RADIUS); iz++) {
                     for (int iy = feet; iy >= feet - 3; iy--) {
-                        if (InPlace.solid(mc.level, terrain, ix, iy, iz) || !InPlace.solid(mc.level, terrain, ix, iy - 1, iz)) continue;
+                        if (InPlace.solid(mc.level, terrain, (int) ix, iy, (int) iz) || !InPlace.solid(mc.level, terrain, (int) ix, iy - 1, (int) iz)) continue;
                         // The top of small block (ix, iy - 1, iz): fainter the further under the feet it lies.
                         float alpha = Math.min(1.0F, (float) (1.0 - (y - iy) * 0.5) * 0.5F * bright);
                         if (alpha <= 0) break;

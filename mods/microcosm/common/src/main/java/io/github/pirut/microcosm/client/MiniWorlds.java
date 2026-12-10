@@ -133,9 +133,23 @@ public final class MiniWorlds {
     private static ClientLevel world;
     private static Cells cells;
     private static MicroTerrain terrain;
+    /** The terrain as seen from where the player is, and the terrain it is a view of. */
+    private static volatile MicroTerrain seen, viewOf;
 
     static {
-        io.github.pirut.microcosm.InPlace.clientTerrain = level -> known && !broken && level == world ? terrain : null;
+        io.github.pirut.microcosm.InPlace.clientTerrain = level -> {
+            if (!known || broken || level != world) return null;
+            // As seen from where the player is: small-block ints wrap far from X 0 and Z 0.
+            net.minecraft.client.player.LocalPlayer player = Minecraft.getInstance().player;
+            MicroTerrain all = terrain, view = seen;
+            if (player == null || all == null) return all;
+            // The same view for as long as it will do, so that what was made with it stays good.
+            if (view == null || viewOf != all || !view.sees(player.getBlockX(), player.getBlockZ())) {
+                seen = view = all.near(player.getBlockX(), player.getBlockZ());
+                viewOf = all;
+            }
+            return view;
+        };
     }
 
     /** The terrain's seed from the server. Client thread. */
@@ -189,8 +203,8 @@ public final class MiniWorlds {
             // The ground of the block the player stands on, under the very spot.
             BlockPos on = BlockPos.containing(mc.player.getX(), mc.player.getY() - 0.25, mc.player.getZ());
             topUnderfoot = on.getY() + 1;
-            int mx = (int) Math.floor(MicroSpace.toMicroX(mc.player.getX())), mz = (int) Math.floor(MicroSpace.toMicroZ(mc.player.getZ()));
-            int top = MicroSpace.microY(on.getY()) + MicroSpace.SCALE - 1, ground = terrain.groundY(mx, mz, top + 2);
+            int mx = MicroSpace.ORIGIN_X + MicroSpace.small(mc.player.getX()), mz = MicroSpace.small(mc.player.getZ());
+            int top = MicroSpace.microY(on.getY()) + MicroSpace.SCALE - 1, ground = terrain.near(on.getX(), on.getZ()).groundY(mx, mz, top + 2);
             sunkUnderfoot = ground == Integer.MIN_VALUE || ground > top ? -1 : Math.min(top - ground, Profile.DEEPEST);
         } catch (RuntimeException failure) {
             sunkUnderfoot = -1;
