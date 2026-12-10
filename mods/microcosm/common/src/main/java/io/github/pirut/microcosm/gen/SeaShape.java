@@ -125,8 +125,6 @@ public final class SeaShape {
         /** Blocks of water over this one (3 at the most), and blocks of water under it before the floor; whether there is a floor that near. */
         private int above, below;
         private boolean floor;
-        /** Whether the lowest row of this block has nothing firm under it: its bed must not be of sand or gravel, which fall. */
-        private boolean hangs;
         private int memoX = Integer.MIN_VALUE, memoZ, memoBed;
         /** The block over this one, looked at only for the top row of a falling column. */
         private Shape over, under;
@@ -143,7 +141,7 @@ public final class SeaShape {
             overKnown = underKnown = false;
             int what = world.what(bx, by, bz);
             mode = !watery(world, bx, by, bz) ? NONE : what == FALL ? FALLS : POOL;
-            anyBank = anyLand = floor = hangs = false;
+            anyBank = anyLand = floor = false;
             above = below = 0;
             line = -1;
             plunge = false;
@@ -163,7 +161,6 @@ public final class SeaShape {
             while (above < 3 && watery(world, bx, by + above + 1, bz)) above++;
             while (below < 3 && watery(world, bx, by - below - 1, bz)) below++;
             floor = !watery(world, bx, by - below - 1, bz);
-            hangs = world.what(bx, by - 1, bz) != ROCK;
             return this;
         }
 
@@ -179,8 +176,13 @@ public final class SeaShape {
         /** Blocks of water over this one, 3 at the most. */
         public int above() { return above; }
 
-        /** Whether a bed block in a row of this block must be one that does not fall. */
-        public boolean firm(int ly) { return ly == 0 && hangs; }
+        /**
+         * Whether a bed block in a row of this block must be one that does not fall: the lowest row, always. Under it
+         * may be a whole firm block, but the small world of that block is made at another time than this one's (and
+         * made again when the normal world changes), and for as long as it is not there a bed of sand or gravel would
+         * drop out and the water after it.
+         */
+        public boolean firm(int ly) { return ly == 0; }
 
         private static double slope(double out) { return out < 26 ? out * 0.62 : 16.1 + (out - 26) * 1.5; }
 

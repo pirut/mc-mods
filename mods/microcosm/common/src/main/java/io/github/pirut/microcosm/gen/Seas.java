@@ -116,7 +116,7 @@ public final class Seas {
                     break;
             }
             int deep = bed - ly;
-            // With nothing firm under this block, the lowest row of its bed is of what does not fall.
+            // The lowest row of a block's bed is of what does not fall, whatever is under it: see SeaShape.firm.
             if (shape.firm(ly)) return lava ? BLACKSTONE : SANDSTONE;
             if (lava) return deep > 0 ? BLACKSTONE : Noise.hash(seed ^ SEA ^ 4, ix, iz) % 7 == 0 ? MAGMA : BASALT;
             if (deep >= 12) return STONE;
