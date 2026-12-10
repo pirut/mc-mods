@@ -175,6 +175,8 @@ public final class Shrinking {
         ServerLevel overworld = server.overworld();
         MicroGenerator generator = Microcosm.generator(overworld);
         if (generator != null) TinyWorld.tick(server, overworld, generator);
+        // Blocks of the normal world that changed: the small world of real blocks made from them is made again.
+        if (generator != null && cubes(overworld) instanceof io.github.pirut.chunks3.ServerCubeWorld world) generator.tick(world);
         if (generator != null) SmallMobs.tick(server, overworld, generator.terrain());
         Giants.tick(server);
         for (Iterator<Map.Entry<UUID, Trip>> it = TRIPS.entrySet().iterator(); it.hasNext(); ) {

@@ -96,7 +96,18 @@ public final class MiniWorlds {
         Minecraft mc = Minecraft.getInstance();
         // Against the feet as drawn this frame (between ticks), not the last tick's: the ground rises every frame,
         // the player only steps up each tick, and the gap between the two showed as a shudder.
-        return mc.player == null ? 0 : lift(mc.player, net.minecraft.util.Mth.lerp(partialTick, mc.player.yo, mc.player.getY()));
+        if (mc.player == null) return 0;
+        // A player small enough to walk the small world stands on it where it truly is, while it is drawn as far under
+        // that as it has still to rise (or has sunk already, for one who grows): the eye goes down with what is drawn.
+        // Else the eye stood too high until the player outgrew the small ground, and dropped on to the drawn one.
+        float size = mc.player.getScale();
+        double under = Math.max(0, (double) Profile.DEEPEST / MicroSpace.SCALE - rise());
+        if (known && !broken && size <= io.github.pirut.microcosm.InPlace.WALKS && size >= io.github.pirut.microcosm.InPlace.SMALL * 1.02) return -under;
+        // Past that size a growing player comes down on to the drawn ground over a few ticks: the eye is there already.
+        double feet = net.minecraft.util.Mth.lerp(partialTick, mc.player.yo, mc.player.getY()), lift = lift(mc.player, feet);
+        if (lift > 0 || !known || broken || sunkUnderfoot < 0 || mc.player.level() != world || size > 0.999F || size < io.github.pirut.microcosm.InPlace.SMALL * 1.02) return lift;
+        double ground = topUnderfoot + Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
+        return Math.clamp(ground - feet, -under, 0);
     }
 
     /**

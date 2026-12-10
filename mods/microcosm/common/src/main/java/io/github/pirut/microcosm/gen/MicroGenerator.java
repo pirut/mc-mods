@@ -257,7 +257,8 @@ public final class MicroGenerator implements CubeGenerator {
             if (cell.profile() == null) return cell.bulk();
             return cell.covered() && cell.profile().veins().length == 0 ? cell.profile().core() : null;
         }
-        if (cell.kind() == Kind.AIR && InPlace.open(terrain, ix, iy, iz)) {
+        // Not a space with a fence, a wall or a torch standing in it: that has its post to make.
+        if (cell.kind() == Kind.AIR && cell.boxes().length == 0 && InPlace.open(terrain, ix, iy, iz)) {
             // Over the ground and the trees on it, away from any cliff: open air.
             if (ly < InPlace.RELIEF + MicroTerrain.TREE_HEIGHT + 16 || InPlace.cliffs(terrain, bx, by, bz)) return null;
             return InPlace.made(terrain, ix, iy, iz).isAir() && InPlace.made(terrain, ix + 15, iy + 15, iz + 15).isAir() ? AIR : null;
