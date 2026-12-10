@@ -440,8 +440,24 @@ public final class MicroGenerator implements CubeGenerator {
         int nx = slot.normalX(x), nz = slot.normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
         int top = source.top(nx, nz);
-        while (top > MicroSpace.NORMAL_MIN_Y && cells.at(nx, top, nz).kind() == Kind.PLANT) top--;
-        return Math.min(CubeWorld.MAX_Y, regionTop(slot, top) + InPlace.RELIEF);
+        while (top > MicroSpace.NORMAL_MIN_Y && leavesNothing(cells.at(nx, top, nz))) top--;
+        int high = regionTop(slot, top) + InPlace.RELIEF;
+        // A block with a shape of its own (a layer of snow, a slab, a torch) fills its space only as high as its shape
+        // stands, with its ground on that. Counted as a whole block, the top lay a hundred small blocks over a small
+        // player standing on snow, above every cube loaded round them, so nothing brought it down: no sky at noon.
+        Cells.Cell cell = cells.at(nx, top, nz);
+        if (cell.kind() == Kind.SHAPED) high = Math.min(high, slot.realY(top << MicroSpace.SHIFT) + cell.shapeTop() + InPlace.RELIEF);
+        return Math.min(CubeWorld.MAX_Y, high);
+    }
+
+    /**
+     * Whether a block of the normal world that is not air leaves no block in the small world: a plant, or a thing with
+     * no shape to walk into (a single layer of snow, a rail's own space, a pressure plate). The sky reaches down
+     * through it: counted as the column's top, it shut the sky a whole block's height over open ground, and all the
+     * snowy land was dark when small. (From the zone thread's PR 195.)
+     */
+    private static boolean leavesNothing(Cell cell) {
+        return cell.kind() == Kind.PLANT || cell.kind() == Kind.AIR && cell.boxes().length == 0;
     }
 
     @Override public int seaLevel() { return main.seaLevel(); }
