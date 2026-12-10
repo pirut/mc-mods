@@ -2347,6 +2347,16 @@ public final class ServerCubeWorld extends CubeWorld {
         if (light.containsKey(key) || lightPending.contains(key)) lightStamps.addTo(key, 1);
     }
 
+    /**
+     * Server thread. A cube is lit again though none of its blocks changed: the {@linkplain AmbientLight light let in
+     * from elsewhere} did. Until the new light is worked out the cube keeps the light it had.
+     */
+    public void relight(int cx, int cy, int cz) {
+        long key = CubeKey.pack(cx, cy, cz);
+        staleLight(key);
+        if (cubes.containsKey(key) && !lightPending.contains(key)) lightWanted.add(key);
+    }
+
     private void staleLightAround(int cx, int cy, int cz) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) staleLight(CubeKey.pack(cx + dx, cy + dy, cz + dz));
     }
@@ -2406,10 +2416,11 @@ public final class ServerCubeWorld extends CubeWorld {
                 states[c] = near == null ? null : near.section.getStates().copy();
             }
             int stamp = lightStamps.get(key), cy = cube.y;
+            AmbientLight.Seeds ambient = Cubic.ambientSeeds(level(), cube.x, cube.y, cube.z);
             lightPending.add(key);
             workers.execute(() -> {
                 byte[] values = null;
-                try { values = CubeLight.centre(CubeLight.light(states, columns, cy, skylight)); }
+                try { values = CubeLight.centre(CubeLight.light(states, columns, cy, CubeLight.FAST_LIGHT, skylight, null, ambient)); }
                 catch (RuntimeException failure) { Cubic.LOGGER.error("Could not light cube {}", CubeKey.toString(key), failure); }
                 finally { lit.add(new Lit(key, stamp, values)); }
             });

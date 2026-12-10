@@ -143,7 +143,7 @@ public final class Weather {
             pose.scale(wide, high, wide);
             pose.translate(-0.5, 0, -0.5);
             try {
-                blocks.renderSingleBlock(WATER, pose, buffers, LevelRenderer.getLightColor(mc.level, BlockPos.containing(x, y, z)), OverlayTexture.NO_OVERLAY);
+                blocks.renderSingleBlock(WATER, pose, buffers, SmallLight.at(mc.level, x, y, z), OverlayTexture.NO_OVERLAY);
             } catch (RuntimeException ignored) {
                 // Left out this frame.
             }

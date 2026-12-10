@@ -124,6 +124,24 @@ public final class Cubic {
         worldTypeZone = new WorldTypeZone(minX, java.util.Objects.requireNonNull(generators));
     }
 
+    @Nullable private static volatile AmbientLight ambientLight;
+
+    /**
+     * Lets light into cubic worlds from elsewhere (see {@link AmbientLight}): the one given is asked for every cube lit,
+     * in every cubic dimension, and answers null wherever it has nothing to say. Call it once, from a mod's constructor
+     * or initializer on both client and server; one mod at a time can.
+     */
+    public static synchronized void ambientLight(AmbientLight ambient) {
+        if (ambientLight != null) throw new IllegalStateException("Cubic worlds' ambient light is taken");
+        ambientLight = java.util.Objects.requireNonNull(ambient);
+    }
+
+    /** The light let into a cube's neighbourhood from elsewhere, or null: for the engine, on the level's own thread. */
+    public static @Nullable AmbientLight.Seeds ambientSeeds(@Nullable Level level, int cx, int cy, int cz) {
+        AmbientLight ambient = ambientLight;
+        return ambient == null || level == null ? null : ambient.seeds(level, cx, cy, cz);
+    }
+
     /** Where the Cubic world type's {@linkplain #worldTypeZone zone} starts (block X), or null when no mod set one. */
     public static @Nullable Integer worldTypeZoneMinX() {
         WorldTypeZone zone = worldTypeZone;

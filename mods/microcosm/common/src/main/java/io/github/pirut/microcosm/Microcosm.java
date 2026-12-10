@@ -35,7 +35,10 @@ public final class Microcosm {
     public static ResourceLocation id(String path) { return ResourceLocation.fromNamespaceAndPath(MOD_ID, path); }
 
     public static void init(String loader) {
-        if (STARTED.compareAndSet(false, true)) Cubic.worldTypeZone(MicroSpace.ZONE_MIN_X, MicroGenerator::open);
+        if (STARTED.compareAndSet(false, true)) {
+            Cubic.worldTypeZone(MicroSpace.ZONE_MIN_X, MicroGenerator::open);
+            Cubic.ambientLight(ZoneLight::seeds);
+        }
         ((io.github.pirut.microcosm.mixin.RangedAttributeAccess) net.minecraft.world.entity.ai.attributes.Attributes.SCALE.value()).microcosm$setMinValue(InPlace.SMALL / 2);
         LOGGER.info("Microcosm loaded on {}", loader);
     }
