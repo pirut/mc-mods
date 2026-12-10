@@ -529,10 +529,11 @@ public final class Smoke implements ClientModInitializer {
     }
 
     /**
-     * Water in the small world of real blocks: a pool three blocks square and two deep is laid in the normal world, walled
-     * with sandstone, well away from anything seen so far. The small player is hung over the middle of it, let fall
-     * into it in survival (the splash), sinks under it (the game's own water fog and overlay, breath running down),
-     * meets fish, and swims back up. The water must be the game's own still water all through: none of it running.
+     * Water in the small world of real blocks: a pool three blocks square and one deep is laid in the normal world, walled
+     * with sandstone, well away from anything seen so far. The small player is stood on a block over the middle of it,
+     * the block is taken away and they fall into it in survival (the splash, frame by frame from before the fall), sink
+     * under it (the game's own water fog and overlay, breath running down), meet fish, go down to the bed, and swim back
+     * up. The water must be the game's own still water all through: none of it running.
      */
     private void underwater(double[] start) throws Exception {
         if (!inZone()) throw new IllegalStateException("not in the small world");
@@ -548,9 +549,9 @@ public final class Smoke implements ClientModInitializer {
             var level = serverPlayer().serverLevel();
             var sandstone = net.minecraft.world.level.block.Blocks.SANDSTONE.defaultBlockState();
             var water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
-            // A basin of sandstone, five blocks by five and three high, and the water in the three by three inside it, two deep.
+            // A basin of sandstone, five blocks by five and three high, and the water in the three by three of its top layer.
             for (int y = y0 - 2; y <= y0; y++) for (int x = x0 - 1; x <= x0 + 3; x++) for (int z = z0 - 1; z <= z0 + 3; z++) {
-                boolean inside = y > y0 - 2 && x >= x0 && x <= x0 + 2 && z >= z0 && z <= z0 + 2;
+                boolean inside = y == y0 && x >= x0 && x <= x0 + 2 && z >= z0 && z <= z0 + 2;
                 var pos = new net.minecraft.core.BlockPos(x, y, z);
                 level.setBlock(pos, inside ? water : sandstone, 2);
                 laid.add(pos);
@@ -561,14 +562,17 @@ public final class Smoke implements ClientModInitializer {
         if (slot == null) throw new IllegalStateException("no slot for the pool built at " + x0 + " " + y0 + " " + z0);
         // The middle of the pool, and the height its water stands to in the small world.
         double x = slot.toRealX(x0 + 1.5), z = slot.toRealZ(z0 + 1.5), top = slot.toRealY(y0) + io.github.pirut.microcosm.gen.Seas.TOP + 1;
+        // A block of the small world to stand on, three over the water: taken away again for the fall.
+        var perch = net.minecraft.core.BlockPos.containing(x, top + 3, z);
         LOG.info("[smoke] underwater: pool built at {} {} {}, slot {}, its middle {} {} {} in the small world", x0, y0, z0, slot, x, top, z);
         try {
             onServer(() -> {
                 var p = serverPlayer();
                 p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
-                p.getAbilities().flying = true;
+                p.getAbilities().flying = false;
                 p.onUpdateAbilities();
-                p.teleportTo(p.serverLevel(), x, top + 7, z, 0, 60);
+                p.serverLevel().setBlock(perch, net.minecraft.world.level.block.Blocks.BARRIER.defaultBlockState(), 2);
+                p.teleportTo(p.serverLevel(), perch.getX() + 0.5, perch.getY() + 1, perch.getZ() + 0.5, 0, 60);
                 return null;
             });
             var under = net.minecraft.core.BlockPos.containing(x, top - 3, z);
@@ -591,68 +595,87 @@ public final class Smoke implements ClientModInitializer {
                 }
                 Thread.sleep(500);
             }
+            // The perch may have been made over when the pool came: laid again, and the player stood on it again.
+            onServer(() -> {
+                var p = serverPlayer();
+                p.serverLevel().setBlock(perch, net.minecraft.world.level.block.Blocks.BARRIER.defaultBlockState(), 2);
+                p.teleportTo(p.serverLevel(), perch.getX() + 0.5, perch.getY() + 1, perch.getZ() + 0.5, 0, 60);
+                return null;
+            });
             Thread.sleep(5000);
-            LOG.info("[smoke] underwater: over the pool, the water there is {} {}", call(() -> mc().level.getBlockState(under)), where());
+            double over = call(() -> mc().player.getY()) - top;
+            LOG.info("[smoke] underwater: stood {} over the pool, the water there is {} {}", String.format("%.2f", over), call(() -> mc().level.getBlockState(under)), where());
             shot("fabric-19-water-from-above");
+            if (over < 1 || call(() -> mc().player.isInWater())) throw new IllegalStateException("the player was to stand over the pool before the fall, and is " + over + " over its top");
 
-            // Let fall into it, in survival: the frames as the player meets the water are the splash.
+            // The block taken from under them, in survival: the frames from here on are the fall and the splash.
             onServer(() -> {
                 serverPlayer().setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
                 return null;
             });
-            run(() -> mc().player.setXRot(35));
-            int kept = 0;
-            boolean wet = false;
-            for (int i = 0; i < 250 && kept < 14; i++) {
-                double[] now = call(() -> new double[] {mc().player.getY(), mc().player.isInWater() ? 1 : 0});
-                wet |= now[1] > 0;
-                if (now[0] < top + 2.5) {
-                    String name = String.format("fabric-19-water-splash-%02d", kept++);
-                    LOG.info("[smoke] underwater: {} feet {} over the water, in water {}", name, String.format("%.2f", now[0] - top), now[1] > 0);
-                    run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
-                }
-                Thread.sleep(40);
+            run(() -> mc().player.setXRot(40));
+            Thread.sleep(1000);
+            int before = call(() -> Integer.parseInt(mc().particleEngine.countParticles()));
+            onServer(() -> serverPlayer().serverLevel().setBlock(perch, net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 2));
+            int most = before, met = -1;
+            for (int i = 0; i < 45; i++) {
+                double[] now = call(() -> new double[] {mc().player.getY(), mc().player.isInWater() ? 1 : 0, Integer.parseInt(mc().particleEngine.countParticles())});
+                if (now[1] > 0 && met < 0) met = i;
+                most = Math.max(most, (int) now[2]);
+                String name = String.format("fabric-19-water-splash-%02d", i);
+                LOG.info("[smoke] underwater: {} feet {} over the water, in water {}, {} particles", name, String.format("%.2f", now[0] - top), now[1] > 0, (int) now[2]);
+                run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
+                // Once in, a dozen frames more is the whole of a splash.
+                if (met >= 0 && i > met + 12) break;
+                Thread.sleep(30);
             }
+            LOG.info("[smoke] underwater: met the water at frame {}, particles {} before and {} at the most after", met, before, most);
             waitFor("the player in the water", 20_000, () -> mc().player != null && mc().player.isInWater());
 
             // Down under it.
             run(() -> mc().options.keyShift.setDown(true));
             waitFor("the player's eyes under the water", 30_000, () -> mc().player != null && mc().player.isUnderWater());
-            Thread.sleep(3000);
+            Thread.sleep(2500);
             run(() -> {
                 mc().options.keyShift.setDown(false);
                 mc().player.setYRot(0);
                 mc().player.setXRot(0);
             });
-            String seen = call(() -> mc().gameRenderer.getMainCamera().getFluidInCamera() + " fog " + com.mojang.blaze3d.systems.RenderSystem.getShaderFogStart() + ".." + com.mojang.blaze3d.systems.RenderSystem.getShaderFogEnd());
+            // Breath runs down, as anywhere. Read now, and the rest done in creative: the way to the bed is longer than a breath.
+            int[] air = onServer(() -> {
+                var p = serverPlayer();
+                int[] breath = {p.getAirSupply(), p.getMaxAirSupply()};
+                p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+                return breath;
+            });
+            LOG.info("[smoke] underwater: breath {} of {}", air[0], air[1]);
+            // The fog's far end only: its near end is not kept by the game once the world is drawn.
+            String seen = call(() -> mc().gameRenderer.getMainCamera().getFluidInCamera() + ", fog to " + com.mojang.blaze3d.systems.RenderSystem.getShaderFogEnd());
             boolean inWater = call(() -> mc().gameRenderer.getMainCamera().getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER);
-            LOG.info("[smoke] underwater: the camera is in {} {} under the top {}", seen, String.format("%.2f", top - call(() -> mc().player.getEyeY())), where());
+            LOG.info("[smoke] underwater: the camera is in {}, {} under the top, biome {} {}", seen, String.format("%.2f", top - call(() -> mc().player.getEyeY())),
+                    call(() -> mc().level.getBiome(mc().player.blockPosition()).unwrapKey().map(key -> key.location().toString()).orElse("?")), where());
             shot("fabric-19-underwater");
             run(() -> mc().player.setXRot(-60));
             shot("fabric-19-underwater-looking-up");
-            run(() -> mc().player.setXRot(45));
-            shot("fabric-19-underwater-looking-down");
             if (!inWater) throw new IllegalStateException("under the water the camera is in " + seen);
 
-            // Fish of the game's own, put in the water ahead.
+            // Fish of the game's own, put in the water close ahead.
             run(() -> mc().player.setXRot(5));
             int alive = onServer(() -> {
                 var p = serverPlayer();
                 for (int i = 0; i < 4; i++) {
-                    var at = net.minecraft.core.BlockPos.containing(p.getX() - 2 + i, p.getEyeY(), p.getZ() + 4);
+                    var at = net.minecraft.core.BlockPos.containing(p.getX() - 1.5 + i, p.getEyeY(), p.getZ() + 2);
                     var one = (i % 2 == 0 ? net.minecraft.world.entity.EntityType.TROPICAL_FISH : net.minecraft.world.entity.EntityType.COD).spawn(p.serverLevel(), at, net.minecraft.world.entity.MobSpawnType.COMMAND);
                     if (one != null) fish.add(one);
                 }
                 return fish.size();
             });
-            Thread.sleep(2500);
+            Thread.sleep(1500);
             int still = onServer(() -> (int) fish.stream().filter(one -> one.isAlive() && one.isInWater()).count());
             LOG.info("[smoke] underwater: {} fish put in the water, {} alive and swimming after", alive, still);
             shot("fabric-19-underwater-fish");
-
-            // Breath runs down, as anywhere.
-            int[] air = onServer(() -> new int[] {serverPlayer().getAirSupply(), serverPlayer().getMaxAirSupply()});
-            LOG.info("[smoke] underwater: breath {} of {}", air[0], air[1]);
 
             // All of the water round the player is still water: none of it has begun to run anywhere.
             int[] waters = call(() -> {
@@ -669,19 +692,37 @@ public final class Smoke implements ClientModInitializer {
             });
             LOG.info("[smoke] underwater: of the water looked at round the player, {} blocks still and {} running", waters[0], waters[1]);
 
+            // Down to the bed, which the fog hides from higher up, as it would in any sea so deep.
+            run(() -> {
+                mc().player.setXRot(35);
+                mc().options.keyShift.setDown(true);
+            });
+            boolean landed = true;
+            try {
+                waitFor("the player on the bed of the pool", 90_000, () -> mc().player != null && mc().player.onGround());
+            } catch (IllegalStateException slow) {
+                landed = false;
+            }
+            run(() -> mc().options.keyShift.setDown(false));
+            LOG.info("[smoke] underwater: on the bed {}, {} under the top {}", landed, String.format("%.2f", top - call(() -> mc().player.getY())), where());
+            shot("fabric-19-underwater-bed");
+            run(() -> mc().player.setXRot(0));
+            shot("fabric-19-underwater-along-the-bed");
+
             // And up again.
             run(() -> {
                 mc().player.setXRot(-30);
                 mc().options.keyJump.setDown(true);
             });
-            waitFor("the player's head out of the water", 90_000, () -> mc().player != null && !mc().player.isUnderWater());
+            waitFor("the player's head out of the water", 120_000, () -> mc().player != null && !mc().player.isUnderWater());
             Thread.sleep(1500);
             run(() -> mc().player.setXRot(10));
             LOG.info("[smoke] underwater: up again, eyes {} over the top {}", String.format("%.2f", call(() -> mc().player.getEyeY()) - top), where());
             shot("fabric-19-water-swimming");
             run(() -> mc().options.keyJump.setDown(false));
 
-            if (!wet) LOG.warn("[smoke] underwater: the player was not seen meeting the water in the frames kept for the splash");
+            if (met < 0) throw new IllegalStateException("the player was not seen meeting the water in the frames kept for the splash");
+            if (most < before + 5) throw new IllegalStateException("no splash: " + before + " particles before the fall into the water and at the most " + most + " after");
             if (air[0] >= air[1]) throw new IllegalStateException("under the water in survival the player's breath stayed at " + air[0] + " of " + air[1]);
             if (waters[0] < 1000) throw new IllegalStateException("only " + waters[0] + " blocks of still water found round a player under a pool");
             if (waters[1] > 0) throw new IllegalStateException(waters[1] + " blocks of the pool's water are running: the small world's water must stay where it is made");
@@ -695,8 +736,9 @@ public final class Smoke implements ClientModInitializer {
                 for (var one : fish) one.discard();
                 p.setGameMode(net.minecraft.world.level.GameType.byId((int) back[5]));
                 p.setAirSupply(p.getMaxAirSupply());
-                p.teleportTo(p.serverLevel(), back[0], back[1] + 0.2, back[2], (float) back[3], (float) back[4]);
                 var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+                if (p.serverLevel().getBlockState(perch).is(net.minecraft.world.level.block.Blocks.BARRIER)) p.serverLevel().setBlock(perch, air, 2);
+                p.teleportTo(p.serverLevel(), back[0], back[1] + 0.2, back[2], (float) back[3], (float) back[4]);
                 for (int i = laid.size() - 1; i >= 0; i--) p.serverLevel().setBlock(laid.get(i), air, 2);
                 return null;
             });
