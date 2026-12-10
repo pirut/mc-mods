@@ -908,10 +908,36 @@ public final class Smoke implements ClientModInitializer {
                 var p = server.getPlayerList().getPlayers().get(0);
                 var level = server.overworld();
                 int x = net.minecraft.util.Mth.floor(at[0]), z = net.minecraft.util.Mth.floor(at[1]);
-                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+                // Dry land to stand on: the asked column, or the nearest along Z (north and south by turns, so a start
+                // just short of a line across X stays just short of it), or failing that the first to the east.
+                boolean found = dry(level, x, z);
+                for (int far = 1; !found && far <= 4096; far += far < 8 ? 1 : 16) {
+                    for (int side = -1; side <= 1 && !found; side += 2) {
+                        if (dry(level, x, z + side * far)) {
+                            at[1] = z + side * far + 0.5;
+                            found = true;
+                        }
+                    }
+                }
+                for (int far = 1; !found && far <= 16384; far += far < 8 ? 1 : 64) {
+                    if (dry(level, x + far, z)) {
+                        at[0] = x + far + 0.5;
+                        found = true;
+                    }
+                }
+                int fx = net.minecraft.util.Mth.floor(at[0]), fz = net.minecraft.util.Mth.floor(at[1]);
+                // Still in the air over it: moved a long way, the land there is still to come.
+                p.teleportTo(level, at[0], 320, at[1], -45, 30);
+                if (!found) LOG.info("[smoke] no dry land found near {} {}: standing where asked", x, z);
+                else if (fx != x || fz != z) LOG.info("[smoke] the place asked for is no dry land: moved {} east, {} south", fx - x, fz - z);
+            }).get(600, TimeUnit.SECONDS);
+            Thread.sleep(15_000);
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                int y = server.overworld().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, net.minecraft.util.Mth.floor(at[0]), net.minecraft.util.Mth.floor(at[1]));
                 p.getAbilities().flying = false;
                 p.onUpdateAbilities();
-                p.teleportTo(level, at[0], y, at[1], -45, 30);
+                p.teleportTo(server.overworld(), at[0], y, at[1], -45, 30);
                 LOG.info("[smoke] started far out as asked: {} {} {}", at[0], y, at[1]);
             }).get(60, TimeUnit.SECONDS);
             Thread.sleep(6000);
@@ -945,6 +971,17 @@ public final class Smoke implements ClientModInitializer {
     }
 
     /** The player on the server. */
+    /**
+     * Whether a column of the normal world is dry land by what the world's generator says of it: ground over the sea
+     * and over any water of its own. Asked of the generator, so columns far off need not be loaded. Server thread.
+     */
+    private static boolean dry(net.minecraft.server.level.ServerLevel level, int x, int z) {
+        if (!(io.github.pirut.chunks3.CubicLevel.at(level, x, z) instanceof io.github.pirut.chunks3.ServerCubeWorld world)) return false;
+        var generator = world.generator();
+        int ground = generator.surfaceY(x, z), water = generator.waterY(x, z);
+        return ground > generator.seaLevel() && (water == Integer.MIN_VALUE || ground > water);
+    }
+
     /** Where MICROCOSM_SMOKE_AT says to start, as normal X and Z; null when it is not set. */
     private static double[] startAt() {
         String at = System.getenv("MICROCOSM_SMOKE_AT");
