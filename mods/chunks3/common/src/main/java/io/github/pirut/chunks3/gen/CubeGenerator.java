@@ -234,6 +234,15 @@ public interface CubeGenerator {
      * its home latitude; the far terrain then scales its haze to ground distance. 0 for a flat world.
      */
     default double mercatorMetresPerBlock() { return 0; }
+    /**
+     * Where this generator's world leaves room for a zone of another generator's terrain (see {@link ZonedGenerator}):
+     * nothing of the world's own is there, and nobody playing the world as it is meant comes there. By default the
+     * bands from block Z 16,777,216 out, north and south. A world that reaches further from Z 0 than that says so
+     * here, with {@link ZoneArea#beyond} of the furthest block its own terrain comes to: a Web Mercator Earth comes to
+     * half the equator's length in blocks, {@code Math.PI * 6_378_137 / mercatorMetresPerBlock()}. The answer must be
+     * the same every time a world is opened: what a mod keeps in the zone is saved by where it is.
+     */
+    default ZoneArea zoneArea() { return ZoneArea.DEFAULT; }
     /** Credits for the data the world is made from, shown to players entering it, or empty. */
     default String credits() { return ""; }
     /**

@@ -682,6 +682,21 @@ public final class FarServer {
         }
     }
 
+    /**
+     * The generator's own terrain changed under a square of cube columns (see {@link CubeGenerator#revision}), saved
+     * cubes or none: the far columns over it, up to the level {@code coarsest}, are remade for everyone holding them.
+     */
+    public void changed(int cubeX0, int cubeZ0, int cubeX1, int cubeZ1, int coarsest) {
+        for (int level = Far.FINEST_LEVEL; level <= Math.min(coarsest, Far.MAX_LEVEL); level++) {
+            for (int z = cubeZ0 >> level; z <= cubeZ1 >> level; z++) for (int x = cubeX0 >> level; x <= cubeX1 >> level; x++) {
+                long key = Far.key(level, x, z);
+                forget(key);
+                prints.edited(key);
+                stale.add(key);
+            }
+        }
+    }
+
     /** A damaged save file was set aside: what was built there is gone from the ground, so from the far columns kept too. */
     public void savesLost() { if (store != null) store.empty(); }
 

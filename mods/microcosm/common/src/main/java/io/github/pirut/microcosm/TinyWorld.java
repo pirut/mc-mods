@@ -56,7 +56,7 @@ public final class TinyWorld {
     /** A player placed or broke a block: where it is in the micro-world, it is noted for the normal world to show. */
     public static void built(ServerLevel level, BlockPos pos) {
         MicroGenerator generator = Microcosm.generator(level);
-        if (generator == null || !MicroSpace.inZone(pos.getX())) return;
+        if (generator == null || !MicroSpace.inZone(pos.getX(), pos.getZ())) return;
         Slots.Slot slot = generator.slots().atReal(pos.getX(), pos.getZ());
         if (slot == null) return;
         int ix = slot.ix(pos.getX()), iy = slot.iy(pos.getY()), iz = slot.iz(pos.getZ());
@@ -104,7 +104,7 @@ public final class TinyWorld {
             // Told again whenever a slot was given out since: a game must know where the small world of a place is kept.
             Integer told = GREETED.get(player);
             int version = generator.slots().version();
-            if ((told == null || told != version) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed(), Extras.flags(), generator.slots().all()))) GREETED.put(player, version);
+            if ((told == null || told != version) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed(), Extras.flags(), generator.slots().all(), Slots.zoneStart()))) GREETED.put(player, version);
         }
         if (!SENT.isEmpty() && server.getTickCount() % 200 == 0) SENT.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         Builds builds = generator.builds();

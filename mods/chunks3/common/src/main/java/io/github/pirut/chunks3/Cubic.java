@@ -95,10 +95,8 @@ public final class Cubic {
     /** How an adopted dimension's cubes are made: vanilla's overworld, with the ground going on down to a deep bedrock floor. */
     public static final CubicDimension.Generators WORLD_TYPE = (level, folder) -> {
         CubeGenerator main = new OverworldGenerator(level.getSeed(), level.registryAccess());
-        WorldTypeZone zone = Cubic.worldTypeZone;
         // Only the overworld carries the zone: another adopted dimension is the plain world type.
-        if (zone == null || !Level.OVERWORLD.equals(level.dimension())) return main;
-        return new io.github.pirut.chunks3.gen.ZonedGenerator(main, zone.generators().open(level, folder, main), zone.minX());
+        return Level.OVERWORLD.equals(level.dimension()) ? withZone(main, level, folder) : main;
     };
 
     /** Opens the generator of a {@linkplain #worldTypeZone zone} of a Cubic world's overworld, given the generator of the rest of it. */
@@ -107,21 +105,21 @@ public final class Cubic {
         CubeGenerator open(net.minecraft.server.level.ServerLevel level, java.nio.file.Path folder, CubeGenerator main);
     }
 
-    private record WorldTypeZone(int minX, ZoneGenerators generators) {}
-    @Nullable private static volatile WorldTypeZone worldTypeZone;
+    @Nullable private static volatile ZoneGenerators worldTypeZone;
 
     /**
-     * Gives a Cubic world's overworld a zone of its own terrain: everything at block X {@code minX} and beyond is made by
-     * the zone's generator, the rest by {@link OverworldGenerator} as ever (see
-     * {@link io.github.pirut.chunks3.gen.ZonedGenerator}). {@code minX} must be a multiple of 4,096 and far from where
-     * anyone plays. Call it once, from a mod's constructor or initializer on both client and server, before any world
-     * loads; one mod at a time can have the zone. Worlds made before the mod was added keep whatever cubes were saved
-     * in the zone.
+     * Gives a Cubic world's overworld a zone of its own terrain: everything in the part of the world its generator
+     * leaves free ({@link CubeGenerator#zoneArea}: by default the bands from block Z 16,777,216 out, north and south)
+     * is made by the zone's generator, the rest by {@link OverworldGenerator} as ever (see
+     * {@link io.github.pirut.chunks3.gen.ZonedGenerator}). The zone's generator is handed the main one: it asks it
+     * where the zone is ({@code main.zoneArea()}) and builds from its terrain. Call it once, from a mod's constructor
+     * or initializer on both client and server, before any world loads; one mod at a time can have the zone. Worlds
+     * made before the mod was added keep whatever cubes were saved in the zone. A dimension a mod registers itself
+     * carries the zone when it is registered {@linkplain #zoned zoned}.
      */
-    public static synchronized void worldTypeZone(int minX, ZoneGenerators generators) {
+    public static synchronized void worldTypeZone(ZoneGenerators generators) {
         if (worldTypeZone != null) throw new IllegalStateException("The Cubic world type's zone is taken");
-        if (Math.floorMod(minX, io.github.pirut.chunks3.gen.ZonedGenerator.GRID) != 0) throw new IllegalArgumentException("A zone must start on a multiple of 4096 blocks, not " + minX);
-        worldTypeZone = new WorldTypeZone(minX, java.util.Objects.requireNonNull(generators));
+        worldTypeZone = java.util.Objects.requireNonNull(generators);
     }
 
     @Nullable private static volatile AmbientLight ambientLight;
@@ -142,10 +140,24 @@ public final class Cubic {
         return ambient == null || level == null ? null : ambient.seeds(level, cx, cy, cz);
     }
 
-    /** Where the Cubic world type's {@linkplain #worldTypeZone zone} starts (block X), or null when no mod set one. */
-    public static @Nullable Integer worldTypeZoneMinX() {
-        WorldTypeZone zone = worldTypeZone;
-        return zone == null ? null : zone.minX();
+    /** Whether a mod has taken the {@linkplain #worldTypeZone zone}. */
+    public static boolean hasWorldTypeZone() { return worldTypeZone != null; }
+
+    /**
+     * A registered dimension's generators, with the {@linkplain #worldTypeZone zone} a mod took laid where the
+     * dimension's own generator leaves room ({@link CubeGenerator#zoneArea}), as the Cubic world type's overworld has
+     * it. For a mod whose world is to carry other mods' zones: {@code Cubic.register(key, Cubic.zoned(generators))}.
+     * Without a zone taken, the dimension is as its own generators make it.
+     */
+    public static CubicDimension.Generators zoned(CubicDimension.Generators generators) {
+        java.util.Objects.requireNonNull(generators);
+        return (level, folder) -> withZone(generators.open(level, folder), level, folder);
+    }
+
+    private static CubeGenerator withZone(CubeGenerator main, net.minecraft.server.level.ServerLevel level, java.nio.file.Path folder) {
+        ZoneGenerators zone = worldTypeZone;
+        if (zone == null || main instanceof io.github.pirut.chunks3.gen.ZonedGenerator) return main;
+        return new io.github.pirut.chunks3.gen.ZonedGenerator(main, zone.open(level, folder, main));
     }
 
     /**
