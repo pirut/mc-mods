@@ -368,6 +368,99 @@ public final class ShotsMod {
         return now.is(block) ? put : null;
     }
 
+    /** The player's feet as a block. */
+    private static BlockPos feet() {
+        var p = mc().player;
+        return BlockPos.containing(p.getX(), p.getY() + 0.01, p.getZ());
+    }
+
+    /**
+     * The way, of the four straight ones, in which the ground ahead is a level floor three blocks long and three wide
+     * with nothing standing on it but plants: {@code {x, z}} of one step that way, or null where there is none.
+     */
+    private static int[] levelWay() {
+        var level = mc().player.level();
+        BlockPos feet = feet();
+        for (int[] way : new int[][] {{0, 1}, {1, 0}, {0, -1}, {-1, 0}}) {
+            boolean level3 = true;
+            for (int ahead = 1; ahead <= 3 && level3; ahead++) for (int aside = -1; aside <= 1 && level3; aside++) {
+                BlockPos at = feet.offset(way[0] * ahead - way[1] * aside, 0, way[1] * ahead + way[0] * aside);
+                level3 = level.getBlockState(at.below()).isCollisionShapeFullBlock(level, at.below())
+                        && level.getBlockState(at).getCollisionShape(level, at).isEmpty() && level.getBlockState(at.above()).getCollisionShape(level, at.above()).isEmpty();
+            }
+            if (level3) return way;
+        }
+        return null;
+    }
+
+    /** Looks at the middle of a block's top, a hair under it, so the crosshair is on that face. */
+    private static void aimAtTop(BlockPos block) throws Exception {
+        lookAt(block.getX() + 0.5, block.getY() + 0.98, block.getZ() + 0.5);
+        Thread.sleep(500);
+    }
+
+    /**
+     * Digs and builds as a player does, in a way that does not hang on where exactly they stand: steps to the middle of
+     * their block, digs the ground block two ahead (not the one under their feet), lays three planks in a row on the
+     * ground three blocks ahead and two more on top of them, well clear of their own body, and requires every one.
+     * The hotbar slots of the digging tool and of the planks are given. What the dug block was.
+     */
+    private BlockState digAndBuild(int tool, int planks, String shotDug, String shotBuilt) throws Exception {
+        // On a block's corner a player's body is in four columns at once, and blocks beside them cannot be placed.
+        double[] at = call(() -> new double[] {Math.floor(mc().player.getX()) + 0.5, mc().player.getY(), Math.floor(mc().player.getZ()) + 0.5});
+        command(String.format(java.util.Locale.ROOT, "tp @s %.1f %.3f %.1f", at[0], at[1], at[2]));
+        Thread.sleep(1500);
+        int[] way = call(ShotsMod::levelWay);
+        if (way == null) {
+            // No level ground beside them: a floor is laid, as an operator may, so that the digging and building are what is tried.
+            LOG.info("[shots] no level ground round {}: laying a floor to dig and build on", where());
+            command("fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 minecraft:dirt");
+            command("fill ~-4 ~ ~-4 ~4 ~2 ~4 minecraft:air");
+            Thread.sleep(1500);
+            way = call(ShotsMod::levelWay);
+            if (way == null) throw new IllegalStateException("no level ground to dig and build on, even laid: " + where());
+        }
+        int wx = way[0], wz = way[1];
+        BlockPos feet = call(ShotsMod::feet), ground = feet.below();
+        LOG.info("[shots] digging and building from {} towards {} {}", feet.toShortString(), wx, wz);
+
+        // Dig: two blocks ahead. A plant standing on it is in the way of the crosshair, and goes first.
+        select(tool);
+        BlockPos target = ground.offset(wx * 2, 0, wz * 2);
+        BlockState dug = null;
+        for (int tries = 0; tries < 4 && dug == null; tries++) {
+            aimAtTop(target);
+            BlockHitResult hit = call(ShotsMod::aimed);
+            if (hit == null) throw new IllegalStateException("nothing under the crosshair when aiming at " + target.toShortString());
+            boolean on = hit.getBlockPos().equals(target);
+            boolean soft = ShotsMod.<Boolean>call(() -> mc().level.getBlockState(hit.getBlockPos()).getCollisionShape(mc().level, hit.getBlockPos()).isEmpty());
+            if (!on && !soft)
+                throw new IllegalStateException("aimed at " + target.toShortString() + " but " + hit.getBlockPos().toShortString() + " is in the way");
+            BlockState was = dig(60_000);
+            if (on) dug = was;
+        }
+        if (dug == null) throw new IllegalStateException("could not get at the block to dig at " + target.toShortString());
+        shot(shotDug);
+
+        // Build: a row of three on the ground three ahead, then two on top of it.
+        select(planks);
+        BlockPos middle = ground.offset(wx * 3, 0, wz * 3);
+        BlockPos[] bases = {middle.offset(wz, 0, -wx), middle, middle.offset(-wz, 0, wx), middle.above(), middle.offset(-wz, 1, wx)};
+        int built = 0;
+        StringBuilder missed = new StringBuilder();
+        for (BlockPos base : bases) {
+            aimAtTop(base);
+            BlockPos put = place(Blocks.OAK_PLANKS);
+            if (base.above().equals(put)) built++;
+            else missed.append(" on ").append(base.toShortString()).append(put == null ? " (not placed)" : " (went to " + put.toShortString() + ")");
+        }
+        lookAt(middle.getX() + 0.5, middle.getY() + 1.5, middle.getZ() + 0.5);
+        Thread.sleep(500);
+        shot(shotBuilt);
+        if (built < bases.length) throw new IllegalStateException("only " + built + " of " + bases.length + " planks could be placed:" + missed);
+        return dug;
+    }
+
     /** Whether the blocks at the player's feet and head and under them are in the way, as this game has them. */
     private static String stuck() throws Exception {
         return call(() -> {
@@ -1077,25 +1170,9 @@ public final class ShotsMod {
         // Small digs and builds, by the game's own rules; Big should see what was built, from full size.
         if (small) {
             stage("small digs and builds", () -> {
-                float facing = call(() -> openWay());
-                select(2);
-                run(() -> lookNow(facing, 60));
-                Thread.sleep(600);
                 String had = call(() -> carrying());
-                BlockState dug = dig(60_000);
-                shot("duo-06a-small-dug");
-                select(1);
-                int built = 0;
-                // At the ground a little ahead: right below, the block would go where the player stands, which the game refuses.
-                for (int turn : new int[] {-24, -12, 0, 12, 24}) {
-                    run(() -> lookNow(facing + turn, 40));
-                    Thread.sleep(500);
-                    if (place(Blocks.OAK_PLANKS) != null) built++;
-                }
-                LOG.info("[shots] duo: small dug {} and built {} of 5; carried {} before, carries {} now", dug.getBlock(), built, had, call(() -> carrying()));
-                run(() -> lookNow(facing, 45));
-                shot("duo-06-small-dug-and-built");
-                if (built < 2) throw new IllegalStateException("only " + built + " of 5 planks could be placed");
+                BlockState dug = digAndBuild(2, 1, "duo-06a-small-dug", "duo-06-small-dug-and-built");
+                LOG.info("[shots] duo: small dug {} and built 5 of 5; carried {} before, carries {} now", dug.getBlock(), had, call(() -> carrying()));
             });
             mark("dug");
         } else {
@@ -1314,26 +1391,14 @@ public final class ShotsMod {
                 p.getInventory().setItem(3, new ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL));
             });
             Thread.sleep(1000);
-            float facing = call(() -> openWay());
-            select(3);
-            run(() -> lookNow(facing, 60));
-            Thread.sleep(600);
-            BlockState dug = dig(60_000);
-            shot("13-dug");
-            select(2);
-            int built = 0;
-            // At the ground a little ahead: right below, the block would go where the player stands, which the game refuses.
-            for (int turn : new int[] {-24, -12, 0, 12, 24}) {
-                run(() -> lookNow(facing + turn, 40));
-                Thread.sleep(500);
-                if (place(Blocks.OAK_PLANKS) != null) built++;
+            try {
+                BlockState dug = digAndBuild(3, 2, "13-dug", "14-built");
+                LOG.info("[shots] dug {} and built 5 of 5 planks in survival; carrying {}", dug.getBlock(), call(() -> carrying()));
+            } finally {
+                // Whatever came of it, the tour goes on in creative: the stages after this one fly.
+                server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.CREATIVE));
+                select(0);
             }
-            run(() -> lookNow(facing, 45));
-            shot("14-built");
-            LOG.info("[shots] dug {} and built {} of 5 planks in survival; carrying {}", dug.getBlock(), built, call(() -> carrying()));
-            server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.CREATIVE));
-            select(0);
-            if (built < 2) throw new IllegalStateException("only " + built + " of 5 planks could be placed");
         });
         stage("from above", () -> {
             home = call(() -> new double[]{mc().player.getX(), mc().player.getY(), mc().player.getZ()});
