@@ -28,14 +28,12 @@ import org.junit.jupiter.api.Test;
 
 /** Every block in the game, in every state it has, is something sensible to the small world. */
 class EveryBlockTest {
-    private static final BlockState AIR = Blocks.AIR.defaultBlockState();
-
     @BeforeAll static void registries() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
     }
 
-    private static Cell cell(BlockState state) { return Cells.classifyUnsafe(state, AIR); }
+    private static Cell cell(BlockState state) { return Cells.classifyUnsafe(state, Blocks.AIR.defaultBlockState()); }
 
     private static Cell cell(Block block) { return cell(block.defaultBlockState()); }
 
