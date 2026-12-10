@@ -420,7 +420,13 @@ public final class MicroGenerator implements CubeGenerator {
         if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
         int top = source.top(nx, nz);
         while (top > MicroSpace.NORMAL_MIN_Y && cells.at(nx, top, nz).kind() == Kind.PLANT) top--;
-        return Math.min(CubeWorld.MAX_Y, regionTop(slot, top) + InPlace.RELIEF);
+        int high = regionTop(slot, top) + InPlace.RELIEF;
+        // A block with a shape of its own (a layer of snow, a slab, a torch) fills its space only as high as its shape
+        // stands, with its ground on that. Counted as a whole block, the top lay a hundred small blocks over a small
+        // player standing on snow, above every cube loaded round them, so nothing brought it down: no sky at noon.
+        Cells.Cell cell = cells.at(nx, top, nz);
+        if (cell.kind() == Kind.SHAPED) high = Math.min(high, slot.realY(top << MicroSpace.SHIFT) + cell.shapeTop() + InPlace.RELIEF);
+        return Math.min(CubeWorld.MAX_Y, high);
     }
 
     @Override public int seaLevel() { return main.seaLevel(); }

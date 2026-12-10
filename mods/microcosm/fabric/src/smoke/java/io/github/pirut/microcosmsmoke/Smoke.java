@@ -408,13 +408,17 @@ public final class Smoke implements ClientModInitializer {
             onServer(() -> {
                 var level = serverPlayer().serverLevel();
                 level.setDayTime(18000);
-                var pos = new net.minecraft.core.BlockPos(nx + 1, ny, nz);
-                if (level.getBlockState(pos).isAir()) {
+                // In the first block space beside the player's that is open: east, west, south, north.
+                for (var side : new net.minecraft.core.Direction[] {net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.WEST, net.minecraft.core.Direction.SOUTH, net.minecraft.core.Direction.NORTH}) {
+                    var pos = new net.minecraft.core.BlockPos(nx, ny, nz).relative(side);
+                    if (!level.getBlockState(pos).isAir()) continue;
                     // No word to its neighbours: it stays whatever it stands on.
                     level.setBlock(pos, net.minecraft.world.level.block.Blocks.TORCH.defaultBlockState(), 2 | 16);
                     laid.add(pos);
+                    LOG.info("[smoke] zone light: a torch stands at {} {} {} of the normal world", pos.getX(), pos.getY(), pos.getZ());
+                    return null;
                 }
-                return null;
+                throw new IllegalStateException("no open block space beside " + nx + " " + ny + " " + nz + " of the normal world to stand a torch in");
             });
             run(() -> mc().player.setYRot(-90));
             int[] lit = shade;
