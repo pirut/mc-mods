@@ -1,7 +1,9 @@
 name: Microcosm screenshots
 
-# Opens a real NeoForge client on a GitHub-hosted runner (Xvfb + Mesa llvmpipe), plays Microcosm (shrink, look around, glide, grow back) with the
-# CI-only microcosmshots driver (mods/microcosm/neoforge/src/shots), and uploads the screenshots. Runs when a pull request touching the mod has the screenshots:microcosm label, or by hand.
+# Opens a real NeoForge client on a GitHub-hosted runner (Xvfb + Mesa llvmpipe), plays Microcosm (shrink, be handed into
+# the small world of real blocks, look around, dig and build in survival, grow back, see the small world follow the
+# normal one and the builds from full size) with the CI-only microcosmshots driver (mods/microcosm/neoforge/src/shots),
+# and uploads the screenshots. Runs when a pull request touching the mod has the screenshots:microcosm label, or by hand.
 
 on:
   workflow_dispatch:
