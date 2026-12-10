@@ -173,7 +173,7 @@ public final class Smoke implements ClientModInitializer {
             shot("fabric-02-shrinking");
             waitFor("nearly small", 120_000, () -> {
                 try {
-                    return scale() <= 0.012 || inZone();
+                    return scale() <= 0.02 || inZone();
                 } catch (Exception e) {
                     return false;
                 }
@@ -181,13 +181,20 @@ public final class Smoke implements ClientModInitializer {
             // The hand-off, frame after frame: the last of the shrink where it stands, and the first of the small world itself.
             boolean in = false;
             int after = 0;
-            for (int i = 0; i < 40 && after < 8; i++) {
+            for (int i = 0; i < 200 && after < 12; i++) {
                 boolean now = inZone();
                 if (now && !in) LOG.info("[smoke] hand-off at shot {} after {} ms {}", i, System.currentTimeMillis() - began, where());
                 in = now;
                 if (in) after++;
-                shot(String.format("fabric-10-handoff-%02d-%s", i, in ? "in" : "out"));
-                Thread.sleep(150);
+                // Only the frames either side of the hand-off are kept: the slow part of the shrink before it is all alike.
+                String name = String.format("fabric-10-handoff-%03d-%s", i, in ? "in" : "out");
+                double[] eye = call(() -> {
+                    var camera = mc().gameRenderer.getMainCamera().getPosition();
+                    return new double[] {camera.x, camera.y, camera.z, mc().player.getY(), mc().player.getScale(), mc().options.fov().get()};
+                });
+                LOG.info("[smoke] {} camera {} {} {} feet {} scale {} fov {}", name, eye[0], eye[1], eye[2], eye[3], eye[4], eye[5]);
+                run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
+                Thread.sleep(40);
             }
             waitFor("the small world", 60_000, () -> {
                 try {

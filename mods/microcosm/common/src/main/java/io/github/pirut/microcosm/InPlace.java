@@ -259,22 +259,40 @@ public final class InPlace {
         }
         long seed = faceSeed(terrain, plane, axis);
         if (out >= depth(seed, along, iy)) return null;
-        return rock(cell, seed, along, iy, out);
+        // The grass on a block's top edge is that block's own, right to its corners.
+        if (cell.openTop() && cell.profile() != null && !cell.hollow() && (iy & MASK) == MASK) return cell.profile().top();
+        // What the rock is made of is asked a little way off along the face and up or down it, the way wandering with
+        // smooth noise: where a block of sand stands beside or on a block of dirt, the one runs into the other in
+        // tongues, and the wall has no straight line down it at a block's edge.
+        int far = along + (int) Math.round((Noise.smooth(seed ^ 0xA10L, along / 8.0, iy / 10.0) - 0.5) * 2 * SMEAR);
+        int high = iy + (int) Math.round((Noise.smooth(seed ^ 0xB17L, along / 10.0, iy / 7.0) - 0.5) * 2 * SMEAR);
+        if (far >> SHIFT != along >> SHIFT || high >> SHIFT != iy >> SHIFT) {
+            Cells.Cell other = axis == 0 ? terrain.cells().at(nx, high >> SHIFT, far >> SHIFT) : terrain.cells().at(far >> SHIFT, high >> SHIFT, nz);
+            if (other.kind() == Cells.Kind.SOLID && !other.hollow() && !cell.hollow()) return rock(other, seed, along, high, out, false);
+        }
+        return rock(cell, seed, along, iy, out, false);
     }
 
-    /** What the rock of a full block's face is made of at a place: its top hanging a little over its filler, its core and veins low down. */
-    private static BlockState rock(Cells.Cell cell, long seed, int along, int iy, int out) {
+    /** How far, in small blocks, what a face is made of reaches across the edge of its block into the face of the next. */
+    private static final int SMEAR = 10;
+
+    /**
+     * What the rock of a full block's face is made of at a place: its filler high up, and clumps of its core and what
+     * runs through that showing more and more further down. A block with another on top of it is deep rock all the
+     * way, so a wall several blocks high is one face and not a band to each block. {@code lip} gives the top row of a
+     * block with open ground its top block (grass over dirt).
+     */
+    private static BlockState rock(Cells.Cell cell, long seed, int along, int iy, int out, boolean lip) {
         int down = MASK - (iy & MASK);
         Profile profile = cell.profile();
         if (cell.hollow() || profile == null) {
             BlockState sparse = cell.sparse();
             return sparse != null && Noise.hash(seed, along / 2, iy / 2, out) % 1000 < 25 ? sparse : cell.bulk();
         }
-        // A grass block's side is dirt with grass on top: the top row of the face is the block's own top, where it shows
-        // as a ledge (the face runs on up the ground that stands on the block, see face), and under it its filler,
-        // with clumps of its core and what runs through that showing low down.
-        if (cell.openTop() && down == 0) return profile.top();
-        if (down < 80 || Noise.smooth(seed ^ 0xC0BEL, along / 6.0, iy / 6.0) < 0.62) return profile.filler();
+        if (lip && cell.openTop() && down == 0) return profile.top();
+        if (cell.covered()) down += MASK + 1;
+        double fillers = 0.62 + Math.clamp((96 - down) / 64.0, 0.0, 0.5);
+        if (Noise.smooth(seed ^ 0xC0BEL, along / 6.0, iy / 6.0) < fillers) return profile.filler();
         BlockState vein = Profile.pick(profile.veins(), (int) (Noise.hash(seed, along / 3, iy / 3, out / 3) % 1000));
         return vein != null ? vein : profile.core();
     }
@@ -297,7 +315,7 @@ public final class InPlace {
         int endZ = north ? planeZ - 1 : planeZ, endX = west ? planeX - 1 : planeX;
         long seedX = faceSeed(terrain, planeX, 0), seedZ = faceSeed(terrain, planeZ, 1);
         if (outX >= depth(seedX, endZ, iy) || outZ >= depth(seedZ, endX, iy)) return null;
-        return outX <= outZ ? rock(cell, seedX, endZ, iy, outX) : rock(cell, seedZ, endX, iy, outZ);
+        return outX <= outZ ? rock(cell, seedX, endZ, iy, outX, true) : rock(cell, seedZ, endX, iy, outZ, true);
     }
 
     /** The small block at a place, with what players placed and dug; null where there is no small world. */
