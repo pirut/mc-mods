@@ -185,16 +185,11 @@ public final class MicroTerrain {
         return cell.kind() == Kind.SOLID && cell.openTop() ? cell.profile() : null;
     }
 
-    /** Whether a normal block is water with nothing over it: the sea, to the land beside it. */
-    private boolean water(int nx, int ny, int nz) {
-        Cell cell = cells.at(nx, ny, nz);
-        return cell.kind() == Kind.FLUID && cell.surface() && cell.bulk().is(Blocks.WATER);
-    }
-
     /**
-     * The shaped ground of a micro column on a normal block whose top is open. The hills' depth and size blend
-     * toward each neighbouring block that also has open ground at this height, so the ground runs on across the seam;
-     * and the seam itself wanders, so one block's grass reaches a little into the next block's sand.
+     * The shaped ground of a micro column on a normal block whose top is open. {@link GroundShape} lays it so that it
+     * meets whatever is beside the block with no seam: it runs on into ground at the same height, rounds off where the
+     * land steps down, banks up against a higher block and runs down to a beach at water. Which block's ground it is
+     * made of wanders across the edge, so one block's grass reaches into the next block's sand.
      */
     private Ground ground(int x, int z, int nx, int ny, int nz, Profile own) {
         Ground[] grounds = memo.get();
@@ -204,27 +199,26 @@ public final class MicroTerrain {
         double fx = (MicroSpace.local(x) + 0.5) / MicroSpace.SCALE - 0.5, fz = (MicroSpace.local(z) + 0.5) / MicroSpace.SCALE - 0.5;
         int sx = fx < 0 ? -1 : 1, sz = fz < 0 ? -1 : 1;
         Profile besideX = open(nx + sx, ny, nz), besideZ = open(nx, ny, nz + sz), corner = open(nx + sx, ny, nz + sz);
+        int kindX = beside(besideX, nx + sx, ny, nz), kindZ = beside(besideZ, nx, ny, nz + sz), kindCorner = beside(corner, nx + sx, ny, nz + sz);
+        double wx = Math.abs(fx), wz = Math.abs(fz);
+        double depth = GroundShape.blend(own.depth(), besideX != null, besideX == null ? 0 : besideX.depth(), besideZ != null, besideZ == null ? 0 : besideZ.depth(),
+                corner != null, corner == null ? 0 : corner.depth(), wx, wz);
+        double relief = GroundShape.blend(own.relief(), besideX != null, besideX == null ? 0 : besideX.relief(), besideZ != null, besideZ == null ? 0 : besideZ.relief(),
+                corner != null, corner == null ? 0 : corner.relief(), wx, wz);
+        double sunk = GroundShape.sunk(seed, x, z, wx, wz, depth, relief, kindX, kindZ, kindCorner, Profile.DEEPEST);
+        double beach = GroundShape.beach(seed, x, z, GroundShape.toward(GroundShape.WATER, kindX, kindZ, kindCorner, wx, wz));
         if (besideX == null) besideX = own;
         if (besideZ == null) besideZ = own;
         if (corner == null) corner = own;
-        double wx = Math.abs(fx), wz = Math.abs(fz);
-        double depth = blend(own.depth(), besideX.depth(), besideZ.depth(), corner.depth(), wx, wz);
-        double relief = blend(own.relief(), besideX.relief(), besideZ.relief(), corner.relief(), wx, wz);
-        // Long, easy slopes with a little unevenness on them: ground to walk over, not to climb.
-        double hills = Noise.smooth(seed ^ HILLS, x / 60.0, z / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, x / 17.0, z / 17.0) * 0.14;
-        double sunk = Math.clamp(depth + relief * hills, 0, Profile.DEEPEST);
-        // Toward water the land runs down to a beach level with the block's top, where the sea's own beach takes over.
-        double strand = Math.max(Math.max(water(nx + sx, ny, nz) ? wx : 0, water(nx, ny, nz + sz) ? wz : 0), water(nx + sx, ny, nz + sz) ? Math.min(wx, wz) : 0);
-        double beach = 0;
-        if (strand > 0.2) {
-            beach = Math.min(1, (strand - 0.2) / 0.3 + (Noise.smooth(seed ^ SEAM ^ 2, x / 11.0, z / 11.0) - 0.5) * 0.25);
-            beach = beach <= 0 ? 0 : beach * beach * (3 - 2 * beach);
-            sunk += (Profile.DEEPEST - 1 - sunk) * beach;
-        }
         int under = (int) Math.round(sunk);
-        // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise.
-        double nudgeX = fx + (Noise.smooth(seed ^ SEAM, x / 9.0, z / 9.0) - 0.5) * 0.14;
-        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 1, x / 9.0, z / 9.0) - 0.5) * 0.14;
+        // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise, broad and
+        // fine, and a little at random from column to column: one block's grass runs into the next block's sand in
+        // tongues that break up into patches, and there is no line between them to see.
+        long speck = Noise.hash(seed ^ SEAM, x, z);
+        double nudgeX = fx + (Noise.smooth(seed ^ SEAM, x / 9.0, z / 9.0) - 0.5) * 0.16 + (Noise.smooth(seed ^ SEAM ^ 5, x / 3.0, z / 3.0) - 0.5) * 0.07
+                + ((speck & 0xFF) / 255.0 - 0.5) * 0.05;
+        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 1, x / 9.0, z / 9.0) - 0.5) * 0.16 + (Noise.smooth(seed ^ SEAM ^ 6, x / 3.0, z / 3.0) - 0.5) * 0.07
+                + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.05;
         boolean overX = Math.abs(nudgeX) > 0.5, overZ = Math.abs(nudgeZ) > 0.5;
         ground.surface = beach > 0.45 ? Profile.BEACH : overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
         ground.y = MicroSpace.microY(ny) + MicroSpace.SCALE - 1 - under;
@@ -235,8 +229,15 @@ public final class MicroTerrain {
         return ground;
     }
 
-    private static double blend(double own, double besideX, double besideZ, double corner, double wx, double wz) {
-        return (own * (1 - wx) + besideX * wx) * (1 - wz) + (besideZ * (1 - wx) + corner * wx) * wz;
+    /**
+     * What the block beside a block with open ground is to that ground (see {@link GroundShape}): ground like it, the
+     * sea, a block standing higher, or nothing at its height, where the ground ends.
+     */
+    private int beside(@Nullable Profile peer, int nx, int ny, int nz) {
+        if (peer != null) return GroundShape.PEER;
+        Cell cell = cells.at(nx, ny, nz);
+        if (cell.kind() != Kind.SOLID) return cell.kind() == Kind.FLUID && cell.surface() && cell.bulk().is(Blocks.WATER) ? GroundShape.WATER : GroundShape.BRINK;
+        return cell.covered() ? GroundShape.WALL : GroundShape.NONE;
     }
 
     /** The height of the top block of the ground under a micro block (see {@link #groundUnder}), or {@link Integer#MIN_VALUE} for none. */
