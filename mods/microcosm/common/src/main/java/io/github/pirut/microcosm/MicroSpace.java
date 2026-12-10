@@ -18,8 +18,13 @@ public final class MicroSpace {
     public static final int SCALE = 128, SHIFT = 7;
     /** Micro X of normal X 0: a power of two, so far terrain columns of every level line up in both worlds. */
     public static final int ORIGIN_X = 1 << 24;
-    /** Normal blocks from X 0 and Z 0, each way, that have a micro-world. */
-    public static final int REACH = 16_000_000;
+    /**
+     * Normal blocks from X 0 and Z 0, each way, that have a micro-world: the whole of a world, out to where the game
+     * itself ends (and Z only up to the zone). Small-block numbers are ints and wrap round every 2^25 normal blocks,
+     * so past 2^24 a small block's number alone no longer says which normal block it lies in: {@link #near} does,
+     * given any normal block within 2^24 of the right one.
+     */
+    public static final int REACH = 30_000_000;
     /** The normal heights that have a micro-world. */
     public static final int NORMAL_MIN_Y = -64, NORMAL_MAX_Y = 191;
     /** The normal height whose block starts at micro Y 0. */
@@ -50,6 +55,19 @@ public final class MicroSpace {
     public static int normalX(int microX) { return (microX - ORIGIN_X) >> SHIFT; }
     public static int normalY(int microY) { return (microY >> SHIFT) + Y_ZERO; }
     public static int normalZ(int microZ) { return microZ >> SHIFT; }
+
+    /**
+     * The normal coordinate a wrapped one stands for: {@code wrapped} is right only in its low 25 bits (it was worked
+     * out from a small-block int, which wraps every 2^32 small blocks), {@code near} is any normal coordinate less
+     * than 2^24 from the true one.
+     */
+    public static int near(int wrapped, int near) { return near + (wrapped - near << SHIFT >> SHIFT); }
+
+    /** The small-block number of a point of the normal world along one axis, as an int: it wraps, and does not stick at the largest int. */
+    public static int small(double normal) { return wrap(normal * SCALE); }
+
+    /** The small block a point measured in small blocks lies in, as an int that wraps. */
+    public static int wrap(double small) { return (int) (long) Math.floor(small); }
 
     /** The lowest micro coordinate of a normal block's region. */
     public static int microX(int normalX) { return ORIGIN_X + (normalX << SHIFT); }

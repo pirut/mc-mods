@@ -144,7 +144,8 @@ public final class SmallMobs {
     /** A place to stand near a spot: on solid small ground, in the open, with room for a body; null where there is none. */
     private static @Nullable Vec3 standing(ServerLevel level, MicroTerrain terrain, double x, double y, double z) {
         int scale = MicroSpace.SCALE;
-        int ix = (int) Math.floor(x * scale), iz = (int) Math.floor(z * scale), feet = (int) Math.floor(y * scale);
+        terrain = terrain.near(net.minecraft.util.Mth.floor(x), net.minecraft.util.Mth.floor(z));
+        int ix = MicroSpace.small(x), iz = MicroSpace.small(z), feet = (int) Math.floor(y * scale);
         for (int iy = feet + 14; iy >= feet - 14; iy--) {
             BlockState under = InPlace.block(level, terrain, ix, iy - 1, iz);
             if (under == null || !under.blocksMotion()) continue;
@@ -153,7 +154,7 @@ public final class SmallMobs {
                 // Not in the sea, a wall or a plant's stalk.
                 if (here == null || here.blocksMotion() || !here.getFluidState().isEmpty()) return null;
             }
-            return new Vec3((ix + 0.5) / scale, (double) iy / scale, (iz + 0.5) / scale);
+            return new Vec3(terrain.placeX(ix) + 0.5 / scale, (double) iy / scale, terrain.placeZ(iz) + 0.5 / scale);
         }
         return null;
     }

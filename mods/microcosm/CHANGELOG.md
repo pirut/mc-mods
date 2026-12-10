@@ -14,8 +14,8 @@ First version.
   by its own rules in survival and creative, water and lava that flow, redstone, crafting tables, chests and
   furnaces, mobs, light. What you build is saved with the world and has no size limit of its own.
 - It is kept in a hidden part of the same Cubic world and handed out as it is needed, a piece 2,048 normal blocks
-  wide and 256 high at a time; pieces next to each other join into one unbroken stretch, at any height and out to
-  16 million blocks from the middle of the world. You are handed into it at the end of the shrink and out of it at
+  wide and 256 high at a time; pieces next to each other join into one unbroken stretch, at any height and anywhere
+  in the world, however far from its middle. You are handed into it at the end of the shrink and out of it at
   the start of growing, without a break in what you see.
 - The side of a full block next to you is a rough cliff of small blocks of the block's own kind (a grass lip over
   dirt, sand over sandstone, stone with its veins), and the small worlds of neighbouring blocks run into each other

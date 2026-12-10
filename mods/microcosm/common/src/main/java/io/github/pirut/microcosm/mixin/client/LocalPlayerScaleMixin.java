@@ -41,14 +41,14 @@ abstract class LocalPlayerScaleMixin {
         wz /= length;
         try {
             int scale = MicroSpace.SCALE;
-            int feet = Mth.floor(self.getY() * scale + 1.0E-4), x = Mth.floor(self.getX() * scale), z = Mth.floor(self.getZ() * scale);
+            int feet = Mth.floor(self.getY() * scale + 1.0E-4), x = MicroSpace.small(self.getX()), z = MicroSpace.small(self.getZ());
             // Room over the head to jump in.
             if (InPlace.solid(self.level(), terrain, x, feet + 2, z)) return;
             double reach = self.getBbWidth() / 2 + 0.6 / scale;
             double[][] ways = {{wx, wz}, {Math.abs(wx) > 0.3 ? Math.signum(wx) : 0, 0}, {0, Math.abs(wz) > 0.3 ? Math.signum(wz) : 0}};
             for (double[] way : ways) {
                 if (way[0] == 0 && way[1] == 0) continue;
-                int tx = Mth.floor((self.getX() + way[0] * reach) * scale), tz = Mth.floor((self.getZ() + way[1] * reach) * scale);
+                int tx = MicroSpace.small(self.getX() + way[0] * reach), tz = MicroSpace.small(self.getZ() + way[1] * reach);
                 if (tx == x && tz == z) continue;
                 // One small block to step up on to, with room to stand on it.
                 if (InPlace.solid(self.level(), terrain, tx, feet, tz) && !InPlace.solid(self.level(), terrain, tx, feet + 1, tz)

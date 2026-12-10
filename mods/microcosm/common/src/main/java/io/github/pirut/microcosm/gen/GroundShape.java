@@ -44,7 +44,7 @@ public final class GroundShape {
      * From 0 to 1 as {@code toward} goes from {@code from} to a half (the block's edge), easing in and out, along a
      * line that wanders with smooth noise in between but is exact at both ends.
      */
-    private static double ease(long seed, int x, int z, double scale, double from, double toward) {
+    private static double ease(long seed, double x, double z, double scale, double from, double toward) {
         double t = (toward - from) / (0.5 - from);
         if (t <= 0) return 0;
         if (t < 1) t = Math.clamp(t + (Noise.smooth(seed, x / scale, z / scale) - 0.5) * 1.0 * t * (1 - t), 0, 1);
@@ -53,7 +53,7 @@ public final class GroundShape {
     }
 
     /** How much of a beach a column is, 0 to 1, for how far it is toward water. */
-    public static double beach(long seed, int x, int z, double strand) {
+    public static double beach(long seed, double x, double z, double strand) {
         return ease(seed ^ SEAM ^ 2, x, z, 16.0, 0.2, strand);
     }
 
@@ -63,7 +63,7 @@ public final class GroundShape {
      * @param depth  how deep the ground lies on average here, already blended with the blocks beside
      * @param relief how much it rises and falls here, already blended
      */
-    public static double sunk(long seed, int x, int z, double wx, double wz, double depth, double relief, int besideX, int besideZ, int corner, int deepest) {
+    public static double sunk(long seed, double x, double z, double wx, double wz, double depth, double relief, int besideX, int besideZ, int corner, int deepest) {
         // Long, easy slopes with a little unevenness on them: ground to walk over, not to climb.
         double hills = Noise.smooth(seed ^ HILLS, x / 60.0, z / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, x / 17.0, z / 17.0) * 0.14;
         double sunk = Math.clamp(depth + relief * hills, 0, deepest);

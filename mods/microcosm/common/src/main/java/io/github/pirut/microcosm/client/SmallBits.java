@@ -145,8 +145,8 @@ public final class SmallBits {
             if (bit.landed) continue;
             bit.yd -= 0.04;
             double nx = bit.x + bit.xd, ny = bit.y + bit.yd, nz = bit.z + bit.zd;
-            if (InPlace.solid(mc.level, terrain, Mth.floor(nx), Mth.floor(ny), Mth.floor(nz))) {
-                if (!InPlace.solid(mc.level, terrain, Mth.floor(nx), Mth.floor(bit.y), Mth.floor(nz)) && bit.yd < 0) {
+            if (InPlace.solid(mc.level, terrain, MicroSpace.wrap(nx), Mth.floor(ny), MicroSpace.wrap(nz))) {
+                if (!InPlace.solid(mc.level, terrain, MicroSpace.wrap(nx), Mth.floor(bit.y), MicroSpace.wrap(nz)) && bit.yd < 0) {
                     // Lands: lies on the top of the small block under it.
                     bit.x = nx;
                     bit.z = nz;

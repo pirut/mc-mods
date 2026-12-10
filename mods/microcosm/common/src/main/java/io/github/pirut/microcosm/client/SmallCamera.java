@@ -34,7 +34,7 @@ public final class SmallCamera {
         try {
             for (double d = step; d <= length + margin; d += step) {
                 Vec3 at = eye.add(way.scale(d / length));
-                if (InPlace.solid(level, terrain, (int) Math.floor(at.x * scale), (int) Math.floor((at.y + sink) * scale), (int) Math.floor(at.z * scale))) {
+                if (InPlace.solid(level, terrain, MicroSpace.wrap(at.x * scale), (int) Math.floor((at.y + sink) * scale), MicroSpace.wrap(at.z * scale))) {
                     return eye.add(way.scale(Math.max(0, d - margin) / length));
                 }
             }

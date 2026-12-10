@@ -78,8 +78,8 @@ From below, the players, mobs and dropped things of the normal world are giants:
 
 Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike rock down there.
 
-Every block has its small world, at any height from Y -2048 to 2047 and out to 16 million blocks from the middle of
-the world. Change a block of the normal world and its small world is made again from the new block.
+Every block has its small world, at any height from Y -2048 to 2047 and anywhere in the world, however far from
+its middle (a world as wide as an Earth at one block to the metre is covered to its edges). Change a block of the normal world and its small world is made again from the new block.
 
 ## Turning the extras off
 

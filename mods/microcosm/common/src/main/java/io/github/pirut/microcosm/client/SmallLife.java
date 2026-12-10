@@ -128,12 +128,12 @@ public final class SmallLife {
     }
 
     private static boolean water(ClientLevel level, MicroTerrain terrain, double x, double y, double z) {
-        BlockState state = InPlace.block(level, terrain, Mth.floor(x), Mth.floor(y), Mth.floor(z));
+        BlockState state = InPlace.block(level, terrain, MicroSpace.wrap(x), Mth.floor(y), MicroSpace.wrap(z));
         return state != null && state.getFluidState().is(FluidTags.WATER);
     }
 
     private static boolean air(ClientLevel level, MicroTerrain terrain, double x, double y, double z) {
-        BlockState state = InPlace.block(level, terrain, Mth.floor(x), Mth.floor(y), Mth.floor(z));
+        BlockState state = InPlace.block(level, terrain, MicroSpace.wrap(x), Mth.floor(y), MicroSpace.wrap(z));
         return state != null && state.isAir();
     }
 

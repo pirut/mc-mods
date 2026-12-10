@@ -90,7 +90,7 @@ public final class TinyReach {
         int scale = MicroSpace.SCALE;
         Vec3 eye = mc.player.getEyePosition(partial), way = mc.player.getViewVector(partial);
         double ox = eye.x * scale, oy = eye.y * scale, oz = eye.z * scale;
-        int x = (int) Math.floor(ox), y = (int) Math.floor(oy), z = (int) Math.floor(oz);
+        int x = MicroSpace.wrap(ox), y = (int) Math.floor(oy), z = MicroSpace.wrap(oz);
         int sx = way.x > 0 ? 1 : -1, sy = way.y > 0 ? 1 : -1, sz = way.z > 0 ? 1 : -1;
         double never = Double.POSITIVE_INFINITY;
         double dx = way.x == 0 ? never : Math.abs(1 / way.x), dy = way.y == 0 ? never : Math.abs(1 / way.y), dz = way.z == 0 ? never : Math.abs(1 / way.z);
