@@ -41,7 +41,7 @@ public final class ClientCubeWorld extends CubeWorld {
         super(level, true);
         this.client = level;
         this.biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
-        this.localPipeToken = LocalPipe.attach(level.dimension());
+        this.localPipeToken = LocalPipe.attach(level.dimension(), () -> Minecraft.getInstance().execute(this::drainLocalPipe));
         this.renderer = new CubeRenderer(this);
         this.far = new FarRenderer(this);
     }
@@ -86,16 +86,6 @@ public final class ClientCubeWorld extends CubeWorld {
         renderer.blockChanged(pos, old, state);
     }
 
-    @Override public int loadedCubes() {
-        if (isOwnerThread() && LocalPipe.hasCubes(localPipeToken)) drainLocalPipe();
-        return super.loadedCubes();
-    }
-
-    @Override @Nullable public Cube cubeAtBlock(int x, int y, int z) {
-        if (isOwnerThread() && LocalPipe.hasCubes(localPipeToken)) drainLocalPipe();
-        return super.cubeAtBlock(x, y, z);
-    }
-
     @Override public int getBrightness(LightLayer layer, BlockPos pos) {
         int light = renderer.light(pos, layer);
         return light >= 0 ? light : super.getBrightness(layer, pos);
@@ -104,6 +94,7 @@ public final class ClientCubeWorld extends CubeWorld {
     /** Client thread: drains zero-copy singleplayer near-cube events delivered via {@link LocalPipe}. */
     public void drainLocalPipe() {
         if (drainingLocalPipe || !isOwnerThread() || renderer.isScheduling()) return;
+        LocalPipe.clearWake(localPipeToken);
         if (!LocalPipe.hasCubes(localPipeToken)) return;
         drainingLocalPipe = true;
         try {
