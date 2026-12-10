@@ -261,6 +261,7 @@ public final class Smoke implements ClientModInitializer {
             shot("fabric-16-built");
             if (!built.is(net.minecraft.world.level.block.Blocks.OAK_PLANKS)) throw new IllegalStateException("the planks were not placed");
         });
+        step("kinds", () -> Kinds.run(LOG, this::shot));
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);

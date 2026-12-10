@@ -149,8 +149,13 @@ public final class MicroTerrain {
             default:
                 break;
         }
-        if (cell.hollow() && lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && ly < MicroSpace.SCALE - SHELL
-                && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) return AIR;
+        if (cell.hollow() && lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) {
+            // The hollow of a crown lies under its roof, and the roof is the ground on top of it where that is open:
+            // as thick as the shell under wherever the ground's top is, not a flat lid the ground is then cut out of.
+            int roof = MicroSpace.SCALE - SHELL;
+            if (cell.openTop() && cell.profile() != null) roof = ground(x, z, nx, ny, nz, cell.profile()).y - MicroSpace.microY(ny) - SHELL + 1;
+            if (ly < roof) return AIR;
+        }
         // A crown is not a lid: shafts of open air run down through its shell, and daylight with them.
         // (Not through its top, which is the small ground a small player walks on: they would fall through every third step.)
         if (cell.hollow() && ly < MicroSpace.SCALE - Profile.DEEPEST && Noise.hash(seed ^ SHAFTS, x >> 1, z >> 1) % 3 == 0) return AIR;
