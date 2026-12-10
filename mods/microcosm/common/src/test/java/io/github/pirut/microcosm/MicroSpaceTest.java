@@ -8,10 +8,33 @@ import io.github.pirut.microcosm.gen.Noise;
 import org.junit.jupiter.api.Test;
 
 class MicroSpaceTest {
-    @Test void theZoneStartsOnTheEnginesGridAndHoldsTheWholeReach() {
-        assertEquals(0, MicroSpace.ZONE_MIN_X % 4096);
-        assertTrue(MicroSpace.inZone(MicroSpace.ZONE_MIN_X));
-        assertFalse(MicroSpace.inZone(MicroSpace.ZONE_MIN_X - 1));
+    @Test void theZoneIsTheBandsNorthAndSouthAtEveryX() {
+        Slots.layout(Slots.DEFAULT_ZONE_START);
+        int start = Slots.zoneStart();
+        assertEquals(0, start % 4096);
+        for (double x : new double[]{-29_999_984, 0, 1 << 24, 20_037_508, 29_999_983}) {
+            assertTrue(MicroSpace.inZone(x, start));
+            assertFalse(MicroSpace.inZone(x, start - 0.01));
+            assertFalse(MicroSpace.inZone(x, 0));
+            assertFalse(MicroSpace.inZone(x, -start));
+            assertTrue(MicroSpace.inZone(x, -start - 0.01));
+        }
+        // Everywhere a small world can be is outside the zone.
+        assertTrue(MicroSpace.REACH <= start);
+        assertTrue(MicroSpace.covers(MicroSpace.REACH - 1, MicroSpace.REACH - 1));
+        assertTrue(MicroSpace.covers(-MicroSpace.REACH, -MicroSpace.REACH));
+    }
+
+    @Test void aZoneThatStartsNearerLeavesNoSmallWorldInside() {
+        try {
+            Slots.layout(1 << 20);
+            assertTrue(MicroSpace.covers(0, (1 << 20) - 1));
+            assertFalse(MicroSpace.covers(0, 1 << 20));
+            assertTrue(MicroSpace.covers(0, -(1 << 20)));
+            assertFalse(MicroSpace.covers(0, -(1 << 20) - 1));
+        } finally {
+            Slots.layout(Slots.DEFAULT_ZONE_START);
+        }
     }
 
     @Test void theNormalHeightsFillACubicWorldsHeightExactly() {

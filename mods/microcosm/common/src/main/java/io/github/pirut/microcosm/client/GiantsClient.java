@@ -165,7 +165,7 @@ public final class GiantsClient {
         Weather.tick();
         if (GHOSTS.isEmpty()) return;
         // Giants are seen from the micro-world, specks from the normal one.
-        if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX()) == tiny) {
+        if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX(), mc.player.getZ()) == tiny) {
             GHOSTS.clear();
             return;
         }
@@ -230,7 +230,7 @@ public final class GiantsClient {
         SmallCubes.render(pose, eye);
         MiniWorlds.render(pose, eye);
         boolean drew = false;
-        if (!MicroSpace.inZone(mc.player.getX()) && TinyBuilds.count() > 0) {
+        if (!MicroSpace.inZone(mc.player.getX(), mc.player.getZ()) && TinyBuilds.count() > 0) {
             TinyBuilds.render(pose, eye, buffers);
             drew = true;
         }
@@ -238,7 +238,7 @@ public final class GiantsClient {
         if (SmallBits.render(pose, eye, buffers, partialTick)) drew = true;
         if (Weather.render(pose, eye, buffers, partialTick)) drew = true;
         if (drew) buffers.endBatch();
-        if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX()) == tiny) return;
+        if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX(), mc.player.getZ()) == tiny) return;
         // Giants and specks are told of in the normal world's places: a small player sees them through their slot.
         io.github.pirut.microcosm.Slots.Slot slot = tiny ? null : io.github.pirut.microcosm.Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
         if (!tiny && slot == null) return;

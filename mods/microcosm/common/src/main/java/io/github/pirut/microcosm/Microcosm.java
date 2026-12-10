@@ -35,7 +35,7 @@ public final class Microcosm {
     public static ResourceLocation id(String path) { return ResourceLocation.fromNamespaceAndPath(MOD_ID, path); }
 
     public static void init(String loader) {
-        if (STARTED.compareAndSet(false, true)) Cubic.worldTypeZone(MicroSpace.ZONE_MIN_X, MicroGenerator::open);
+        if (STARTED.compareAndSet(false, true)) Cubic.worldTypeZone(MicroGenerator::open);
         ((io.github.pirut.microcosm.mixin.RangedAttributeAccess) net.minecraft.world.entity.ai.attributes.Attributes.SCALE.value()).microcosm$setMinValue(InPlace.SMALL / 2);
         LOGGER.info("Microcosm loaded on {}", loader);
     }
@@ -52,7 +52,7 @@ public final class Microcosm {
     /** Called for every block change the server tells clients about: changes to the normal world reshape the micro-world. */
     public static void blockChanged(ServerLevel level, BlockPos pos, BlockState state) {
         MicroGenerator generator = active;
-        if (generator == null || generator.level() != level || MicroSpace.inZone(pos.getX())) return;
+        if (generator == null || generator.level() != level || MicroSpace.inZone(pos.getX(), pos.getZ())) return;
         generator.normalBlockChanged(pos, state);
     }
 }

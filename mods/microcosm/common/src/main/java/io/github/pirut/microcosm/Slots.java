@@ -11,8 +11,8 @@ import javax.annotation.Nullable;
 
 /**
  * Where the small world of each part of the normal world is kept. The small world is real blocks, 128 to a block of the
- * normal world each way, far too many to keep one whole copy of the world: so the hidden zone of a Cubic world (block X
- * {@link MicroSpace#ZONE_MIN_X} and beyond) is cut into <em>slots</em>, and a slot is given to a piece of the normal
+ * normal world each way, far too many to keep one whole copy of the world: so the hidden zone of a Cubic world (the bands
+ * north and south that the world's own generator leaves free, see {@link #layout}) is cut into <em>slots</em>, and a slot is given to a piece of the normal
  * world the first time anyone shrinks there. A slot holds a piece {@link #SPAN} blocks wide and {@link #SPAN_Y} high,
  * at any height and any distance: its middle (the <em>sector</em>, {@link #CORE} wide and {@link #CORE_Y} high) is its
  * own, and the rest is a margin it shares with the slots of the sectors beside it, so a small player near the edge of
@@ -33,9 +33,76 @@ public final class Slots {
     public static final int CORE_Y = 128, MARGIN_Y = 64;
     /** The lowest block of a Cubic world: every slot starts there. */
     public static final int FLOOR = -16384;
-    /** Slots along X and Z, and the real block Z of the first. */
-    public static final int COUNT_X = 48, COUNT_Z = 224, MIN_Z = -(COUNT_Z / 2) << SHIFT;
-    public static final int COUNT = COUNT_X * COUNT_Z;
+    /**
+     * Slots along X, in every row: from the world's edge in the west to its edge in the east (the last slot ends at
+     * block 29,884,416, short of vanilla's border at 29,999,984).
+     */
+    public static final int COUNT_X = 228;
+    /** The real block X and Z no slot goes past, either way. */
+    public static final int EDGE = COUNT_X / 2 << SHIFT;
+    /** The most slots any layout has: rows from the nearest a zone can start out to the edge, north and south. */
+    private static final int MOST = COUNT_X * 2 * (COUNT_X / 2);
+
+    /**
+     * Where the slots lie in a world: the world's zone starts {@code zoneStart} blocks north and south of Z 0, the
+     * first row of slots {@code start} blocks out (the first multiple of a slot's size in the zone), and there are
+     * {@code rows} rows each way.
+     */
+    private record Layout(int zoneStart, int start, int rows) {
+        static Layout of(int zoneStart) {
+            if (zoneStart <= 0) throw new IllegalArgumentException("The hidden zone starts north and south of Z 0, not at " + zoneStart);
+            long start = ((long) zoneStart + SIZE - 1 >> SHIFT) << SHIFT;
+            return new Layout(zoneStart, (int) Math.min(start, EDGE), (int) Math.max(0, EDGE - start >> SHIFT));
+        }
+    }
+
+    /** As a Cubic world has it when its generator says nothing else: the zone from Z 16,777,216 out. */
+    public static final int DEFAULT_ZONE_START = 1 << 24;
+    private static volatile Layout layout = Layout.of(DEFAULT_ZONE_START);
+
+    /**
+     * Lays the slots out in a world's hidden zone: the bands of every column whose block Z is {@code zoneStart} or
+     * more from Z 0, north and south (Chunks3's {@code CubeGenerator.zoneArea().minAbsZ()} for the world's own
+     * generator, so a world that reaches further than most, such as an Earth, keeps its small world past its own
+     * edge). The server says it when the world opens, before its table is read, and tells its clients.
+     *
+     * <p>Slots fill the bands row by row going out from the zone's start, north and south by turns, and within a row
+     * from X 0 out, east and west by turns: so a slot's number means the same place however far the rows go, and the
+     * first slots given out are the nearest to X 0. Numbers do depend on where the zone starts: a table kept under
+     * another start is not this layout's (see {@link #load}).
+     */
+    public static void layout(int zoneStart) {
+        Layout next = Layout.of(zoneStart);
+        if (next.equals(layout)) return;
+        layout = next;
+        // What a client was told of another world's slots is of no use in this one.
+        CLIENT.clear();
+    }
+
+    /** Block Z, north and south of 0, where the hidden zone starts. */
+    public static int zoneStart() { return layout.zoneStart; }
+    /** Block Z, north and south of 0, where the first row of slots starts. */
+    public static int rowStart() { return layout.start; }
+    /** Rows of slots in each band, and slots in all. */
+    public static int rows() { return layout.rows; }
+    public static int count() { return layout.rows * 2 * COUNT_X; }
+
+    /** Whether a block Z lies in the hidden zone. */
+    public static boolean inZone(double z) {
+        int start = layout.zoneStart;
+        return z >= start || z < -start;
+    }
+
+    /** The real block a slot starts at. */
+    public static int originX(int index) {
+        int column = index % COUNT_X;
+        return ((column & 1) == 0 ? column >> 1 : -(column + 1 >> 1)) << SHIFT;
+    }
+
+    public static int originZ(int index) {
+        int band = index / COUNT_X, row = band >> 1, start = layout.start;
+        return (band & 1) == 0 ? start + (row << SHIFT) : -start - (row + 1 << SHIFT);
+    }
     /** A client's copy of the slots of the world it is in, as the server told them. */
     public static final Slots CLIENT = new Slots(null);
     private static final String FILE = "microcosm-slots.txt";
@@ -43,8 +110,8 @@ public final class Slots {
     /** One slot and the sector it was given to. */
     public record Slot(int index, int sx, int sy, int sz) {
         /** The real block the slot starts at. */
-        public int originX() { return MicroSpace.ZONE_MIN_X + (index % COUNT_X << SHIFT); }
-        public int originZ() { return MIN_Z + (index / COUNT_X << SHIFT); }
+        public int originX() { return Slots.originX(index); }
+        public int originZ() { return Slots.originZ(index); }
         /** The lowest normal block the slot holds, margins and all. */
         public int baseX() { return sx * CORE - MARGIN; }
         public int baseY() { return (sy - 1) * CORE_Y; }
@@ -96,11 +163,17 @@ public final class Slots {
 
     /** The slot index a real block column lies in, or -1 outside the slots. */
     public static int indexAt(int realX, int realZ) {
-        int x = realX - MicroSpace.ZONE_MIN_X >> SHIFT, z = realZ - MIN_Z >> SHIFT;
-        return realX < MicroSpace.ZONE_MIN_X || x >= COUNT_X || z < 0 || z >= COUNT_Z ? -1 : z * COUNT_X + x;
+        Layout layout = Slots.layout;
+        int x = realX >> SHIFT;
+        // South of Z 0 the bands mirror the north: block -1 is to the south what block 0 is to the north.
+        int out = realZ >= 0 ? realZ : -realZ - 1;
+        if (x < -(COUNT_X / 2) || x >= COUNT_X / 2 || out < layout.start) return -1;
+        int row = out - layout.start >> SHIFT;
+        if (row >= layout.rows) return -1;
+        return (row * 2 + (realZ >= 0 ? 0 : 1)) * COUNT_X + (x >= 0 ? x * 2 : -x * 2 - 1);
     }
 
-    private final AtomicReferenceArray<Slot> byIndex = new AtomicReferenceArray<>(COUNT);
+    private final AtomicReferenceArray<Slot> byIndex = new AtomicReferenceArray<>(MOST);
     private final ConcurrentHashMap<Long, Slot> bySector = new ConcurrentHashMap<>();
     @Nullable private final Path file;
     private int next;
@@ -110,13 +183,30 @@ public final class Slots {
 
     public Slots(@Nullable Path folder) { this.file = folder == null ? null : folder.resolve(FILE); }
 
-    /** The slots of a world, read from its folder. */
+    private static final String HEADER = "zone ";
+
+    /**
+     * The slots of a world, read from its folder: call {@link #layout} first. A table kept under another layout (the
+     * zone started elsewhere, or it is from before the zone was the world's to place) says nothing of where this
+     * layout's slots are, so it is set aside as {@code microcosm-slots.txt.old} and the world starts a new one: the
+     * small world of a place is then made afresh the next time someone shrinks there.
+     */
     public static Slots load(Path folder) {
         Slots slots = new Slots(folder);
         try {
-            if (Files.exists(slots.file)) for (String line : Files.readAllLines(slots.file)) {
-                String[] parts = line.trim().split(" ");
-                if (parts.length == 4) slots.put(new Slot(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])));
+            if (Files.exists(slots.file)) {
+                List<String> lines = Files.readAllLines(slots.file);
+                String kept = lines.isEmpty() ? "" : lines.get(0).trim();
+                if (kept.equals(HEADER + zoneStart())) {
+                    for (String line : lines) {
+                        String[] parts = line.trim().split(" ");
+                        if (parts.length == 4) slots.put(new Slot(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])));
+                    }
+                } else if (!lines.isEmpty()) {
+                    Microcosm.LOGGER.warn("The small world's slots in {} were kept for another place ({}), not for a zone from Z {}: set aside, starting anew",
+                            slots.file, kept.startsWith(HEADER) ? "a zone from Z " + kept.substring(HEADER.length()) : "the zone east of X 16,777,216", zoneStart());
+                    Files.move(slots.file, slots.file.resolveSibling(FILE + ".old"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
             }
         } catch (IOException | RuntimeException failure) {
             Microcosm.LOGGER.error("Could not read the small world's slots from {}", slots.file, failure);
@@ -128,6 +218,7 @@ public final class Slots {
     public synchronized void save() {
         if (!dirty || file == null) return;
         List<String> lines = new ArrayList<>();
+        lines.add(HEADER + zoneStart());
         for (Slot slot : bySector.values()) lines.add(slot.index + " " + slot.sx + " " + slot.sy + " " + slot.sz);
         try {
             Files.createDirectories(file.getParent());
@@ -140,7 +231,7 @@ public final class Slots {
 
     /** Takes a slot as told by the server (a client's table) or read from the world. */
     public synchronized void put(Slot slot) {
-        if (slot.index < 0 || slot.index >= COUNT) return;
+        if (slot.index < 0 || slot.index >= count()) return;
         byIndex.set(slot.index, slot);
         bySector.put(key(slot.sx, slot.sy, slot.sz), slot);
         next = Math.max(next, slot.index + 1);
@@ -149,6 +240,14 @@ public final class Slots {
     }
 
     public int version() { return version; }
+
+    /** Forgets every slot: the table of another world. */
+    private synchronized void clear() {
+        for (Slot slot : bySector.values()) byIndex.set(slot.index, null);
+        bySector.clear();
+        next = 0;
+        version++;
+    }
 
     /** Every slot given out, four numbers each: index and sector. */
     public int[] all() {
@@ -184,7 +283,7 @@ public final class Slots {
         int sx = sectorX(normalX), sy = sectorY(normalY), sz = sectorZ(normalZ);
         Slot slot = bySector.get(key(sx, sy, sz));
         if (slot != null) return slot;
-        if (next >= COUNT) return null;
+        if (next >= count()) return null;
         slot = new Slot(next, sx, sy, sz);
         put(slot);
         return slot;

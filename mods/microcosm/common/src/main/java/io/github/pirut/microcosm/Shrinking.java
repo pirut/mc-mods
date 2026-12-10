@@ -65,7 +65,7 @@ public final class Shrinking {
      * is where a shrunken player lives; they are {@link #small} in the normal world only while they change size.
      */
     public static boolean inside(net.minecraft.world.entity.Entity entity) {
-        return MicroSpace.inZone(entity.getX()) && Level.OVERWORLD.equals(entity.level().dimension());
+        return MicroSpace.inZone(entity.getX(), entity.getZ()) && Level.OVERWORLD.equals(entity.level().dimension());
     }
 
     /** What keeps the cubes a shrinking player is bound for loaded while they shrink. */

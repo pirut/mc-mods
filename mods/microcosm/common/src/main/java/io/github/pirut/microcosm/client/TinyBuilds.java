@@ -122,7 +122,7 @@ public final class TinyBuilds {
             MODELS.clear();
             return;
         }
-        if (mc.player.tickCount % 40 != 0 || MicroSpace.inZone(mc.player.getX())) return;
+        if (mc.player.tickCount % 40 != 0 || MicroSpace.inZone(mc.player.getX(), mc.player.getZ())) return;
         Vec3 at = mc.player.position();
         MODELS.keySet().removeIf(pos -> at.distanceToSqr(BlockPos.getX(pos) + 0.5, BlockPos.getY(pos) + 0.5, BlockPos.getZ(pos) + 0.5) > KEPT * KEPT);
     }
