@@ -93,6 +93,13 @@ public final class Edits {
         column.low = Math.min(column.low, y);
         column.high = Math.max(column.high, y);
         if (!state.isAir()) column.highSolid = Math.max(column.highSolid, y);
+        else if (y == column.highSolid) {
+            // The highest was taken away again: the next one down that is not air, if any. (It stayed, and the sky
+            // over the small world stayed shut under a roof that was gone.)
+            int highest = Integer.MIN_VALUE;
+            for (var entry : column.blocks.int2ObjectEntrySet()) if (!entry.getValue().isAir() && entry.getIntKey() > highest) highest = entry.getIntKey();
+            column.highSolid = highest;
+        }
     }
 
     /** Reads a dimension's changes from its folder; none when there is no file yet or it cannot be read. */

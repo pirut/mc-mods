@@ -154,25 +154,61 @@ public final class MicroGenerator implements CubeGenerator {
      */
     private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet retop = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
 
+    /** When each column in {@link #retop} was first looked at, in this generator's ticks; and those ticks. */
+    private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap retopSince = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+    private int ticks;
+    /** The longest the sky over a column is left open for the normal world's shade to be known first: five seconds. */
+    private static final int RETOP_WAIT = 100;
+
+    /**
+     * Whether reading a column's sky tops again now would shut the sky over small ground that has no shade let into
+     * it yet: a roof was laid over it in the normal world, and the light under the roof there is still being worked
+     * out. Shut now, the small world under it would be black until it is. Opening the sky never waits.
+     */
+    private boolean shutsUnlit(ServerCubeWorld world, Slots.Slot slot, int nx, int nz) {
+        int x = slot.realX((nx << MicroSpace.SHIFT) + MicroSpace.SCALE / 2), z = slot.realZ((nz << MicroSpace.SHIFT) + MicroSpace.SCALE / 2);
+        if (skyTopY(x, z) - world.skyTop(x, z) < MicroSpace.SCALE / 2) return false;
+        // The space under the new roof: the first air under the highest block of the column.
+        int y = source.top(nx, nz);
+        for (int down = 0; down < 16 && !source.block(nx, y, nz).isAir(); down++) y--;
+        return source.block(nx, y, nz).isAir() && !io.github.pirut.microcosm.ZoneLight.shaded(nx, y, nz);
+    }
+
     /**
      * Run once a server tick: remakes the loaded cubes of a few regions whose normal blocks changed, and has the sky
      * tops and the far terrain of one changed column of the normal world made again.
      */
     public void tick(ServerCubeWorld world) {
-        if (!retop.isEmpty()) {
+        ticks++;
+        // The first changed column that need not wait; those that wait go to the back of the line.
+        for (int looked = retop.size(); looked > 0; looked--) {
             long column = retop.removeFirstLong();
             int nx = BlockPos.getX(column), nz = BlockPos.getZ(column), across = MicroSpace.SCALE >> 4;
+            int since = retopSince.get(column);
+            if (since == 0) retopSince.put(column, since = ticks);
+            boolean waits = false;
+            java.util.ArrayList<Slots.Slot> held = new java.util.ArrayList<>(1);
             // Every slot that holds the column: one for each sector up the world that has been given one.
             int[] all = slots.all();
             for (int i = 0; i + 3 < all.length; i += 4) {
                 if (all[i + 1] != Slots.sectorX(nx) || all[i + 3] != Slots.sectorZ(nz)) continue;
                 Slots.Slot slot = slots.ofSector(all[i + 1], all[i + 2], all[i + 3]);
                 if (slot == null) continue;
+                held.add(slot);
+                waits |= ticks - since < RETOP_WAIT && shutsUnlit(world, slot, nx, nz);
+            }
+            if (waits) {
+                retop.add(column);
+                continue;
+            }
+            retopSince.remove(column);
+            for (Slots.Slot slot : held) {
                 int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
                 // The far terrain too, to the level whose voxels are a normal block: a roof 128 small blocks up is only ever seen so.
                 world.terrainChanged(cx, cz, cx + across - 1, cz + across - 1, NORMAL_LEVEL);
-                if (TRACE) Microcosm.LOGGER.info("[trace] sky tops and far terrain of normal column {} {} made again (cube columns from {} {}): now {} at its middle", nx, nz, cx, cz, skyTopY((cx << 4) + 64, (cz << 4) + 64));
+                if (TRACE) Microcosm.LOGGER.info("[trace] sky tops and far terrain of normal column {} {} made again after {} ticks (cube columns from {} {}): now {} at its middle", nx, nz, ticks - since, cx, cz, skyTopY((cx << 4) + 64, (cz << 4) + 64));
             }
+            break;
         }
         int cubes = MicroSpace.SCALE >> 4;
         long[] keys = new long[cubes * cubes * cubes];
