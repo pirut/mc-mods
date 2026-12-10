@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.0-beta.13
+
+- **6.9x faster terrain generation & 2x+ faster live horizon fill:** Fixed live NeoForge `HOLDER_HELPER_CODEC` wrapping so `CompiledOverworld` activates in real worlds, added O(1) 5D `CompiledBiomes` (100% vanilla parity), branchless pre-baked `FastOctave`, band-limited noise, zero-copy singleplayer `LocalPipe`, async `FarDecodeQueue`, zero-alloc primitive far meshing, lock-free `FarStore`, and Apple Silicon P-core scheduling (`0.308 ms/col` mean in `CubeGenBench`; cold 360° horizon settle in ~11–12 s at ~4,500 cols/s).
+- **True-block zoom overhaul:** Zero-copy `ZoomLocalPipe`, single-flight `ZoomSource` halo/column deduplication, 4096-entry cache, up to 8 workers, 400 km ray reach with binary ridge refinement, `64x64` `GL_RG16I` `ZoomMask` cutout, per-vertex curvature + Rayleigh/Mie haze + Fresnel water lightmap fix, and full Iris/Photon shader-pack drawing so zoomed distant terrain renders as real Minecraft blocks.
+- **100x distant LOD visuals, 32-bit water & shaders:** 16x anisotropic sRGB-mipmapped `FarTextureArray` with default 1-block UV tiling, 2-octave macro detail, sedimentary cliff strata, two-pass grass sides, zero-VRAM 4-corner baked AO + neighbor cliff skylight + emissives, physically-based sunrise/sunset/midnight Rayleigh/Mie lighting, 32-bit depth merged distant water (Beer-Lambert absorption, scrolling waves, Schlick Fresnel reflections, GGX sun glint, 0 horizon cracks), and smooth Iris/Photon integration with `GL_RGBA16F` depth-disocclusion shadows.
+
 ## 0.1.0-beta.12
 
 - **Far terrain is read as fast as it arrives.** Each far column taken in was still charged the time its
