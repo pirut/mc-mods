@@ -87,7 +87,7 @@ Everything Microcosm adds that the game has nothing like has its own switch in `
 the first time the game starts; read when it starts). `vanilla_friendly=true` turns them all off at once.
 
 - The server's say, the same for everybody on it: `grown_plants`, `animals`, `monsters`, `small_items`,
-  `small_sounds`, `small_falls`.
+  `small_sounds`, `small_falls`, `deep_shade`.
 - Each player's own: `small_rain`, `fish`, `bees`, `giant_steps`, `shadows`.
 - How a small eye sees, each player's own too: `macro_focus` (sharp close up, the giant world far behind soft, and
   what you look at comes into focus), `wide_lens` (a wider view, so near things stand taller), `looming_haze` (big

@@ -280,14 +280,15 @@ public final class MicroTerrain {
         if (besideZ == null) besideZ = own;
         if (corner == null) corner = own;
         int under = (int) Math.round(sunk);
-        // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise, broad and
-        // fine, and a little at random from column to column: one block's grass runs into the next block's sand in
-        // tongues that break up into patches, and there is no line between them to see.
+        // Which block's ground this is: the nearest block's, measured from a point nudged by smooth noise, broad, middling
+        // and fine, and at random from column to column. One block's grass runs into the next block's sand in long
+        // tongues, some tens of small blocks deep, that break up into patches and then into single blocks: the
+        // two kinds of ground are mixed over a broad band, and there is no line between them to see.
         long speck = Noise.hash(seed ^ SEAM, x, z);
-        double nudgeX = fx + (Noise.smooth(seed ^ SEAM, tx / 9.0, tz / 9.0) - 0.5) * 0.16 + (Noise.smooth(seed ^ SEAM ^ 5, tx / 3.0, tz / 3.0) - 0.5) * 0.07
-                + ((speck & 0xFF) / 255.0 - 0.5) * 0.05;
-        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 1, tx / 9.0, tz / 9.0) - 0.5) * 0.16 + (Noise.smooth(seed ^ SEAM ^ 6, tx / 3.0, tz / 3.0) - 0.5) * 0.07
-                + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.05;
+        double nudgeX = fx + (Noise.smooth(seed ^ SEAM ^ 7, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM, tx / 9.0, tz / 9.0) - 0.5) * 0.24
+                + (Noise.smooth(seed ^ SEAM ^ 5, tx / 3.0, tz / 3.0) - 0.5) * 0.16 + ((speck & 0xFF) / 255.0 - 0.5) * 0.16;
+        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 8, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM ^ 1, tx / 9.0, tz / 9.0) - 0.5) * 0.24
+                + (Noise.smooth(seed ^ SEAM ^ 6, tx / 3.0, tz / 3.0) - 0.5) * 0.16 + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.16;
         boolean overX = Math.abs(nudgeX) > 0.5, overZ = Math.abs(nudgeZ) > 0.5;
         ground.surface = beach > 0.45 ? Profile.BEACH : overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
         ground.y = MicroSpace.microY(ny) + MicroSpace.SCALE - 1 - under;

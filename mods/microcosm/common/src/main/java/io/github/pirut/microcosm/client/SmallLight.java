@@ -75,8 +75,8 @@ public final class SmallLight {
     private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
     private static ClientLevel world;
     private static long looked;
-    /** A space light does not enter: a full block. */
-    private static final int SOLID = -1;
+    /** A space light does not enter: a full block. And one this client has not been sent: nothing is known of it. */
+    private static final int SOLID = -1, UNKNOWN = -2;
 
     static {
         SPACES.defaultReturnValue(Integer.MIN_VALUE);
@@ -107,7 +107,8 @@ public final class SmallLight {
             if (light == SOLID) {
                 // Shut in by full blocks on every side of this corner: the space's own light, such as it is.
                 int own = space(level, bx, by, bz);
-                light = own == SOLID ? 0 : (own >> 8 & 15) * 17 << 8 | (own & 15) * 17;
+                // (Nothing known round it at all: the open sky, until the world arrives.)
+                light = own == UNKNOWN ? 255 << 8 : own == SOLID ? 0 : (own >> 8 & 15) * 17 << 8 | (own & 15) * 17;
             }
             field.sky[corner] = (light >> 8 & 255) / 255.0F;
             field.lamp[corner] = (light & 255) / 255.0F;
@@ -124,7 +125,11 @@ public final class SmallLight {
         int light = SPACES.get(key);
         if (light != Integer.MIN_VALUE) return light;
         POS.set(bx, by, bz);
-        light = level.getBlockState(POS).isSolidRender(level, POS) ? SOLID
+        // A space not sent yet reads as air in the dark, the ground itself too: a small player just handed back out of
+        // the small world was drawn half in the dark until the ground under them arrived. It is left out of the reckoning.
+        if (io.github.pirut.chunks3.CubicLevel.at(level, bx, bz) instanceof io.github.pirut.chunks3.CubeWorld cubes
+                && cubes.cube(io.github.pirut.chunks3.CubeKey.pack(bx >> 4, by >> 4, bz >> 4)) == null) light = UNKNOWN;
+        else light = level.getBlockState(POS).isSolidRender(level, POS) ? SOLID
                 : level.getBrightness(LightLayer.SKY, POS) << 8 | level.getBrightness(LightLayer.BLOCK, POS);
         SPACES.put(key, light);
         return light;
@@ -141,7 +146,7 @@ public final class SmallLight {
         int sky = 0, lamp = 0, count = 0;
         for (int dy = -1; dy <= 0; dy++) for (int dz = -1; dz <= 0; dz++) for (int dx = -1; dx <= 0; dx++) {
             int light = space(level, x + dx, y + dy, z + dz);
-            if (light == SOLID) continue;
+            if (light < 0) continue;
             sky += light >> 8 & 15;
             lamp += light & 15;
             count++;
