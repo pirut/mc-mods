@@ -9,6 +9,11 @@
   forests, a soul sand valley, End highlands and more) with their own trees and plants.
 - While you shrink, the small ground, flowers and trees rise out of the blocks round you, and you end up standing on
   them. The mobs, plants, dropped items and blocks of the normal world are simply still there, now huge.
+- Every block in the game is something when you are small, not only whole cubes. A slab is a plateau half a block
+  up, stairs are two terraces, and a carpet, a chest, a bed or a closed trapdoor has ground on its top, made of what
+  it is made of. Thin things (fences, walls, panes, doors, chains, torches) stand as giant posts with the land going
+  on round their feet, and the block under a fence or under a slab in the upper half keeps its ground. Powder snow is
+  a block of snow. Blocks nothing is known of, from other mods too, get ground of their own shape in their own colour.
 - Small players walk, jump, fall, step and reach in proportion, and full-size mobs do not shove them.
 - The side of a full block next to the small world is a rough cliff of small blocks of the block's own kind (a grass
   lip over dirt, sand over sandstone, stone with its veins), with dents, bulges and ledges, not a flat giant wall. It

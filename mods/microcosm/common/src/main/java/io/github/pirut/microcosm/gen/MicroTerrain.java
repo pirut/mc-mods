@@ -235,6 +235,22 @@ public final class MicroTerrain {
         return ground;
     }
 
+    /**
+     * How far the gentle ground of a block with no world of its own lies under the most it could stand at, at a micro
+     * column: the same rolling of the land as {@link Profile#plain} ground has, so the ground on a slab runs on from the
+     * ground on the planks beside it.
+     */
+    public int plainSunk(int x, int z) {
+        double hills = Noise.smooth(seed ^ HILLS, x / 60.0, z / 60.0) * 0.86 + Noise.smooth(seed ^ FINE, x / 17.0, z / 17.0) * 0.14;
+        return (int) Math.round(Math.clamp(2 + 5 * hills, 0, Profile.DEEPEST));
+    }
+
+    /**
+     * What of a tree on open ground nearby reaches a micro position, or air: for the open part of a slab's or stairs'
+     * own block, which has no ground of its own under it but may have the ground of the block below, or a tree beside it.
+     */
+    public BlockState reaching(int x, int y, int z) { return standing(x, y, z, false); }
+
     private static double blend(double own, double besideX, double besideZ, double corner, double wx, double wz) {
         return (own * (1 - wx) + besideX * wx) * (1 - wz) + (besideZ * (1 - wx) + corner * wx) * wz;
     }
@@ -255,7 +271,8 @@ public final class MicroTerrain {
                 Ground ground = ground(x, z, nx, layer, nz, cell.profile());
                 return ground.y < y ? ground : null;
             }
-            if (cell.kind() != Kind.AIR && cell.kind() != Kind.PLANT) return null;
+            // A thing in the open part of a slab's or stairs' own block stands on the ground under that block.
+            if (cell.kind() != Kind.AIR && cell.kind() != Kind.PLANT && !(layer == ny && cell.kind() == Kind.SHAPED)) return null;
         }
         return null;
     }

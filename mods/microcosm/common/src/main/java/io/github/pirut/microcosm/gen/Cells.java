@@ -15,10 +15,13 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.LiquidBlock;
+import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.Fluids;
+import net.minecraft.world.level.material.MapColor;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
@@ -158,8 +161,12 @@ public final class Cells {
         }
     }
 
+    /** Whether the block on top of a block leaves its top open: air, a thing walked through, a thin thing (a fence), or one that does not reach down to it (a slab in the upper half). */
     private static boolean open(BlockState above) {
-        return above.isAir() || above.getFluidState().isEmpty() && above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+        if (above.isAir()) return true;
+        if (!above.getFluidState().isEmpty() || above.is(Blocks.POWDER_SNOW)) return false;
+        VoxelShape shape = above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        return shape.isEmpty() || !wholeCube(shape) && !Ledges.floors(boxes(shape));
     }
 
     /** A whole cube, or as good as one: soul sand, mud and farmland stop a little short of the top. */
@@ -170,15 +177,18 @@ public final class Cells {
                 && shape.max(Direction.Axis.Z) >= 0.999 && shape.min(Direction.Axis.Y) <= 0.001 && shape.max(Direction.Axis.Y) >= 0.85;
     }
 
-    private static Cell classifyUnsafe(BlockState state, BlockState above) {
+    /** As {@link #classify}, but a block that cannot say its shape throws: for the test that walks every block. */
+    static Cell classifyUnsafe(BlockState state, BlockState above) {
         if (state.isAir()) return EMPTY;
         boolean wet = !state.getFluidState().isEmpty();
         if (state.getBlock() instanceof LiquidBlock) return fluid(state, above);
-        VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+        // Powder snow lets everything sink in, so it says it has no shape: to the small world it is a block of snow.
+        VoxelShape shape = state.is(Blocks.POWDER_SNOW) ? Shapes.block() : state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
         if (shape.isEmpty()) {
             if (state.getBlock() instanceof BaseTorchBlock) {
+                // A torch is a post of wood with a glowing head, standing in open air: the land goes on round its foot.
                 int[] boxes = boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
-                return new Cell(Kind.SHAPED, Blocks.STRIPPED_OAK_WOOD.defaultBlockState(), null, false, false, false, null, false, boxes, false, true);
+                return new Cell(Kind.AIR, Blocks.STRIPPED_OAK_WOOD.defaultBlockState(), null, false, false, false, null, false, boxes, false, true);
             }
             // Plants and other things you walk through: water plants leave their water, the rest leave nothing.
             if (wet) return fluid(state, above);
@@ -198,7 +208,12 @@ public final class Cells {
             return new Cell(Kind.SOLID, bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);
         }
         BlockState bulk = state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
-        return new Cell(Kind.SHAPED, bulk, null, false, false, false, null, false, boxes(shape), wet && state.getFluidState().is(Fluids.WATER), false);
+        int[] boxes = boxes(shape);
+        boolean inWater = wet && state.getFluidState().is(Fluids.WATER);
+        // A thin thing (a fence, a wall, a pane, a door) is no ground of its own: it stands in open air, and whatever
+        // the block under it has for ground runs on round its foot, trees and all. In water it stays a thing in water.
+        if (!inWater && !Ledges.ledge(boxes)) return new Cell(Kind.AIR, bulk, null, false, false, false, null, false, boxes, false, false);
+        return new Cell(Kind.SHAPED, bulk, null, false, false, false, null, false, boxes, inWater, false);
     }
 
     private static Cell fluid(BlockState state, BlockState above) {
@@ -251,8 +266,46 @@ public final class Cells {
         private static String path(BlockState state) { return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath(); }
 
         private static boolean plain(BlockState state) {
-            return !state.hasBlockEntity() && wholeCube(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO))
-                    && !(state.getBlock() instanceof LeavesBlock);
+            return !state.hasBlockEntity() && state.getRenderShape() == RenderShape.MODEL
+                    && wholeCube(state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)) && !(state.getBlock() instanceof LeavesBlock);
+        }
+
+        /** Plain whole blocks of every colour, to stand in for a block nothing else is known of. */
+        private static final Block[] PALETTE = {
+                Blocks.WHITE_CONCRETE, Blocks.ORANGE_CONCRETE, Blocks.MAGENTA_CONCRETE, Blocks.LIGHT_BLUE_CONCRETE, Blocks.YELLOW_CONCRETE,
+                Blocks.LIME_CONCRETE, Blocks.PINK_CONCRETE, Blocks.GRAY_CONCRETE, Blocks.LIGHT_GRAY_CONCRETE, Blocks.CYAN_CONCRETE,
+                Blocks.PURPLE_CONCRETE, Blocks.BLUE_CONCRETE, Blocks.BROWN_CONCRETE, Blocks.GREEN_CONCRETE, Blocks.RED_CONCRETE,
+                Blocks.BLACK_CONCRETE, Blocks.TERRACOTTA, Blocks.WHITE_TERRACOTTA, Blocks.ORANGE_TERRACOTTA, Blocks.MAGENTA_TERRACOTTA,
+                Blocks.LIGHT_BLUE_TERRACOTTA, Blocks.YELLOW_TERRACOTTA, Blocks.LIME_TERRACOTTA, Blocks.PINK_TERRACOTTA, Blocks.GRAY_TERRACOTTA,
+                Blocks.LIGHT_GRAY_TERRACOTTA, Blocks.CYAN_TERRACOTTA, Blocks.PURPLE_TERRACOTTA, Blocks.BLUE_TERRACOTTA, Blocks.BROWN_TERRACOTTA,
+                Blocks.GREEN_TERRACOTTA, Blocks.RED_TERRACOTTA, Blocks.BLACK_TERRACOTTA, Blocks.SMOOTH_STONE, Blocks.OAK_PLANKS,
+                Blocks.SPRUCE_PLANKS, Blocks.BIRCH_PLANKS, Blocks.DARK_OAK_PLANKS, Blocks.SMOOTH_SANDSTONE, Blocks.QUARTZ_BLOCK,
+                Blocks.OBSIDIAN, Blocks.NETHERRACK, Blocks.END_STONE, Blocks.SNOW_BLOCK, Blocks.MOSS_BLOCK, Blocks.PRISMARINE_BRICKS};
+        private static final Map<MapColor, BlockState> COLOURED = new ConcurrentHashMap<>();
+
+        /**
+         * A plain whole block of about the colour a block has on a map: what a bed, a chest of another mod's or any
+         * block nothing else is known of is made of when it is 128 blocks wide. Smooth stone for a block with no colour.
+         */
+        static BlockState coloured(BlockState state) {
+            MapColor colour = state.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+            if (colour == MapColor.NONE) return FALLBACK;
+            return COLOURED.computeIfAbsent(colour, Bulk::nearest);
+        }
+
+        private static BlockState nearest(MapColor colour) {
+            BlockState best = FALLBACK;
+            long least = Long.MAX_VALUE;
+            for (Block block : PALETTE) {
+                int have = block.defaultMapColor().col, want = colour.col;
+                long red = (have >> 16 & 255) - (want >> 16 & 255), green = (have >> 8 & 255) - (want >> 8 & 255), blue = (have & 255) - (want & 255);
+                long off = red * red + green * green + blue * blue;
+                if (off < least) {
+                    least = off;
+                    best = block.defaultBlockState();
+                }
+            }
+            return best;
         }
 
         /** What a whole-cube block's region is made of. */
@@ -289,7 +342,7 @@ public final class Cells {
                     return again != null ? again.defaultBlockState() : found;
                 }
             }
-            return FALLBACK;
+            return coloured(state);
         }
     }
 }
