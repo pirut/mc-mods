@@ -823,6 +823,7 @@ public final class SmallCubes {
             upload();
             if (SHOWN.isEmpty()) return;
             List<RenderType> types = CubeMeshes.layers();
+            Waters.begin();
             float small = 1.0F / MicroSpace.SCALE;
             // Only what is in view is drawn: most of the small world round a player is behind them or off to a side.
             org.joml.FrustumIntersection seen = new org.joml.FrustumIntersection(
@@ -858,11 +859,7 @@ public final class SmallCubes {
                         if (Depths.beyond(x, y, z, cube)) continue;
                         if (N > 1 && seen.intersectAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube), SIDES_OF_VIEW) >= 0) continue;
                         colour(volume, (cx + 0.5F) / N, (cy + 0.5F) / N, (cz + 0.5F) / N, night);
-                        pose.pushPose();
-                        pose.translate(x, y, z);
-                        pose.scale(size, size, size);
-                        Matrix4f view = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(pose.last().pose());
-                        pose.popPose();
+                        Matrix4f view = Waters.place(shader, pose, x, y, z, size);
                         layers[layer].bind();
                         layers[layer].drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);
                         drawnLast++;
@@ -870,13 +867,16 @@ public final class SmallCubes {
                 }
                 if (set) {
                     VertexBuffer.unbind();
+                    Waters.placed(shader);
                     type.clearRenderState();
                 }
             }
+            Waters.done();
             RenderSystem.setShaderColor(1, 1, 1, 1);
         } catch (RuntimeException failure) {
             broken = true;
             active = false;
+            Waters.done();
             RenderSystem.setShaderColor(1, 1, 1, 1);
             Microcosm.LOGGER.warn("The small world's cubes cannot be drawn here; drawing it the plain way", failure);
         }

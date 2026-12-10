@@ -443,6 +443,7 @@ public final class MiniWorlds {
         try {
             ShaderInstance shader = RenderSystem.getShader();
             if (shader == null) return;
+            Waters.begin();
             float size = 1.0F / MicroSpace.SCALE, rise = rise();
             for (var entry : MINIS.long2ObjectEntrySet()) {
                 Mini mini = entry.getValue();
@@ -453,11 +454,7 @@ public final class MiniWorlds {
                 // Close to a small player the space over the block is drawn as true cubes of blocks instead.
                 if (SmallCubes.covers(BlockPos.asLong(BlockPos.getX(at), BlockPos.getY(at) + 1, BlockPos.getZ(at)))) continue;
                 if (Depths.beyond(BlockPos.getX(at) - eye.x, BlockPos.getY(at) + rise - eye.y, BlockPos.getZ(at) - eye.z, 2)) continue;
-                pose.pushPose();
-                pose.translate(BlockPos.getX(at) - eye.x, BlockPos.getY(at) + 1 + rise - eye.y, BlockPos.getZ(at) - eye.z);
-                pose.scale(size, size, size);
-                Matrix4f view = new Matrix4f(RenderSystem.getModelViewMatrix()).mul(pose.last().pose());
-                pose.popPose();
+                Matrix4f view = Waters.place(shader, pose, BlockPos.getX(at) - eye.x, BlockPos.getY(at) + 1 + rise - eye.y, BlockPos.getZ(at) - eye.z, size);
                 if (mini.mesh != null) {
                     mini.mesh.bind();
                     mini.mesh.drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);
@@ -472,6 +469,8 @@ public final class MiniWorlds {
             broken = true;
             Microcosm.LOGGER.warn("The tiny worlds cannot be drawn here; leaving them out", failure);
         } finally {
+            Waters.placed(RenderSystem.getShader());
+            Waters.done();
             type.clearRenderState();
         }
     }
