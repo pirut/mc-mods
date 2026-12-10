@@ -77,5 +77,7 @@ public final class HighlandsGenerator extends SurfaceGenerator {
         return new Surface(b, top, under, trees, spruce, birches, grass, flowers, b == taiga);
     }
 
+    @Override public boolean farBlocks() { return true; }
+
     @Override public boolean zoomSnapshotsOffThread() { return true; }
 }

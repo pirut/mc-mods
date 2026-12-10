@@ -8,8 +8,11 @@ import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.CubePending;
 import io.github.pirut.chunks3.net.CubePayloads;
+import io.github.pirut.chunks3.net.LocalPipe;
 import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.platform.Platform;
+import io.netty.buffer.Unpooled;
+import net.minecraft.network.FriendlyByteBuf;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -63,10 +66,12 @@ import javax.annotation.Nullable;
 import net.minecraft.util.Mth;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
@@ -75,13 +80,16 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.NaturalSpawner;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
+import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.material.FluidState;
@@ -179,7 +187,11 @@ public final class ServerCubeWorld extends CubeWorld {
     private final ColumnSurveys surveys;
     /** Whether any player flew over the ground at the last plan; see {@link #quietCap}. */
     private boolean anyFlying;
+    private final PalettedContainer<BlockState> standInStates;
+    private final PalettedContainer<Holder<Biome>> standInBiomes;
     private final byte[] standIn;
+    /** Lock-free live-cube count per cube column so off-thread readers (e.g. ZoomSource) can skip server-thread hops when empty. */
+    private final ConcurrentHashMap<Long, Integer> loadedColumns = new ConcurrentHashMap<>();
     /**
      * Cubes at or above this cube Y hold nothing the generator made (see {@link JetStream#CLEAR_SKY}), so only players
      * build there. A glider in the jet stream gets no other cubes, so it gets these: they are few, and without them it
@@ -254,9 +266,9 @@ public final class ServerCubeWorld extends CubeWorld {
         this.prefetch = new NearPrefetch(generator);
         this.codec = new CubeCodec(level.registryAccess().registryOrThrow(Registries.BIOME), generator::savedBlockStates);
         var biomes = level.registryAccess().registryOrThrow(Registries.BIOME);
-        this.standIn = CubeCodec.sectionBytes(new LevelChunkSection(
-                new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES),
-                new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES)));
+        this.standInStates = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
+        this.standInBiomes = new PalettedContainer<>(biomes.asHolderIdMap(), biomes.getHolderOrThrow(net.minecraft.world.level.biome.Biomes.PLAINS), PalettedContainer.Strategy.SECTION_BIOMES);
+        this.standIn = CubeCodec.sectionBytes(new LevelChunkSection(this.standInStates, this.standInBiomes));
         this.storage = new CubeStorage(DimensionType.getStorageFolder(level.dimension(),
                 level.getServer().getWorldPath(LevelResource.ROOT)).resolve("cubes"));
         storage.onProblem(problem -> {
@@ -269,7 +281,8 @@ public final class ServerCubeWorld extends CubeWorld {
         });
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
-        int threads = Math.clamp(Integer.getInteger("chunks3.cubes.threads", Math.min(4, Runtime.getRuntime().availableProcessors() - 2)), 1, 32);
+        int threads = Math.clamp(Integer.getInteger("chunks3.cubes.threads",
+                Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 2, 8)), 1, 32);
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
         this.reads = Executors.newFixedThreadPool(2, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));
@@ -382,14 +395,38 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    @Override protected void adopt(Cube cube) {
+        boolean isNew = cubes.get(cube.key) != cube;
+        super.adopt(cube);
+        if (isNew) loadedColumns.merge(CubeKey.column(cube.x, cube.z), 1, Integer::sum);
+    }
+
     @Override protected void forget(Cube cube) {
+        boolean existed = cubes.get(cube.key) == cube;
         super.forget(cube);
         long col = CubeKey.column(cube.x, cube.z);
+        if (existed) loadedColumns.computeIfPresent(col, (k, count) -> count <= 1 ? null : count - 1);
         LongOpenHashSet editedSet = liveEditedByColumn.get(col);
         if (editedSet != null) { editedSet.remove(cube.key); if (editedSet.isEmpty()) liveEditedByColumn.remove(col); }
         owedExtras.remove(cube.key);
         light.remove(cube.key);
         lightStamps.remove(cube.key);
+    }
+
+    /** Any thread. Lock-free check whether any live cube is loaded in cube column {@code (cubeX, cubeZ)}. */
+    public boolean hasLoadedColumn(int cubeX, int cubeZ) {
+        return loadedColumns.containsKey(CubeKey.column(cubeX, cubeZ));
+    }
+
+    /** Any thread. Lock-free check whether any live cube is loaded in {@code [minX, maxX] x [minZ, maxZ]}. */
+    public boolean hasLoadedIn(int minX, int maxX, int minZ, int maxZ) {
+        if (loadedColumns.isEmpty()) return false;
+        for (int cz = minZ; cz <= maxZ; cz++) {
+            for (int cx = minX; cx <= maxX; cx++) {
+                if (loadedColumns.containsKey(CubeKey.column(cx, cz))) return true;
+            }
+        }
+        return false;
     }
 
     @Override public void blockChanged(BlockPos pos) {
@@ -1902,6 +1939,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private void send(Watcher watcher, int cx, int cz, int cap) {
         int budget = SEND_CUBES_PER_TICK, standIns = 4 * SEND_CUBES_PER_TICK, bytes = Throttle.allowance(watcher.player);
         SurfaceFlight.Plan plan = watcher.plan;
+        ResourceKey<Level> dimension = server.dimension();
+        boolean local = LocalPipe.isLocal(watcher.player, dimension);
         for (int i = 0; i < plan.size() && budget > 0 && bytes > 0; i++) {
             long key = plan.key(i);
             int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key), dx = x - cx, dz = z - cz;
@@ -1911,6 +1950,12 @@ public final class ServerCubeWorld extends CubeWorld {
             if (cube == null) {
                 // Buried rock not made yet goes as a stand-in, replaced by the real cube once it is made.
                 if (standIns <= 0 || watcher.stood.contains(key) || near(dx, dz, NEAR) || buried(x, y, z, cap) != 1) continue;
+                if (local && LocalPipe.sendCube(dimension, x, y, z, copyStandInSection(), List.of())) {
+                    watcher.stood.add(key);
+                    bytes -= standIn.length + 12;
+                    standIns--;
+                    continue;
+                }
                 CubePayloads.CubeData data = new CubePayloads.CubeData(x, y, z, standIn, List.of());
                 Platform.INSTANCE.sendToPlayer(watcher.player, data);
                 watcher.stood.add(key);
@@ -1918,7 +1963,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 standIns--;
                 continue;
             }
-            bytes -= sendCube(watcher, cube);
+            bytes -= sendCube(watcher, cube, dimension, local);
             budget--;
         }
     }
@@ -1963,14 +2008,67 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /** Sends a loaded cube, and its column's tops if the player has not had them; the bytes sent. */
     private int sendCube(Watcher watcher, Cube cube) {
+        ResourceKey<Level> dimension = server.dimension();
+        return sendCube(watcher, cube, dimension, LocalPipe.isLocal(watcher.player, dimension));
+    }
+
+    private int sendCube(Watcher watcher, Cube cube, ResourceKey<Level> dimension, boolean local) {
         if (watcher.columns.add(CubeKey.column(cube.x, cube.z))) {
-            Platform.INSTANCE.sendToPlayer(watcher.player, new CubePayloads.ColumnTops(cube.x, cube.z, topsFor(cube.x, cube.z).clone()));
+            CubePayloads.ColumnTops topsPayload = new CubePayloads.ColumnTops(cube.x, cube.z, topsFor(cube.x, cube.z).clone());
+            if (!local || !LocalPipe.sendTops(dimension, topsPayload)) {
+                Platform.INSTANCE.sendToPlayer(watcher.player, topsPayload);
+            }
+        }
+        if (local) {
+            List<CompoundTag> entities = blockEntityTags(cube);
+            LevelChunkSection copy = copySection(cube.section);
+            if (LocalPipe.sendCube(dimension, cube.x, cube.y, cube.z, copy, entities)) {
+                watcher.sent.add(cube.key);
+                watcher.stood.remove(cube.key);
+                return copy.getSerializedSize() + 12;
+            }
+            CubePayloads.CubeData data = new CubePayloads.CubeData(cube.x, cube.y, cube.z, CubeCodec.sectionBytes(copy), entities);
+            Platform.INSTANCE.sendToPlayer(watcher.player, data);
+            watcher.sent.add(cube.key);
+            watcher.stood.remove(cube.key);
+            return data.size();
         }
         CubePayloads.CubeData data = data(cube);
         Platform.INSTANCE.sendToPlayer(watcher.player, data);
         watcher.sent.add(cube.key);
         watcher.stood.remove(cube.key);
         return data.size();
+    }
+
+    private static final ThreadLocal<FriendlyByteBuf> LOCAL_COPY_BUF =
+            ThreadLocal.withInitial(() -> new FriendlyByteBuf(Unpooled.buffer(4096)));
+
+    /**
+     * Deep-copies a {@link PalettedContainerRO} with its own {@code PaletteResize} bound to the new
+     * container. Vanilla's {@link PalettedContainer#copy()} copies the palette's resize callback by
+     * reference (still pointing at the source container), so mutating the copy past a bit-width boundary
+     * resizes the server container and throws {@code IllegalArgumentException} on the client's storage.
+     */
+    static <T> PalettedContainer<T> deepCopyContainer(PalettedContainerRO<T> source) {
+        PalettedContainer<T> copy = source.recreate();
+        FriendlyByteBuf buf = LOCAL_COPY_BUF.get();
+        buf.clear();
+        source.write(buf);
+        copy.read(buf);
+        return copy;
+    }
+
+    private LevelChunkSection copyStandInSection() {
+        LevelChunkSection section = new LevelChunkSection(standInStates.recreate(), standInBiomes.recreate());
+        section.recalcBlockCounts();
+        return section;
+    }
+
+    /** Deep-copies a live section's states and biomes so the local client never races with server mutations. */
+    static LevelChunkSection copySection(LevelChunkSection source) {
+        LevelChunkSection copy = new LevelChunkSection(deepCopyContainer(source.getStates()), deepCopyContainer(source.getBiomes()));
+        copy.recalcBlockCounts();
+        return copy;
     }
 
     private static boolean skyNear(long key, int cx, int cy, int cz, int slack) {
@@ -1992,13 +2090,18 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
-    private CubePayloads.CubeData data(Cube cube) {
-        List<CompoundTag> entities = new ArrayList<>();
+    private List<CompoundTag> blockEntityTags(Cube cube) {
+        if (cube.blockEntities.isEmpty()) return List.of();
+        List<CompoundTag> entities = new ArrayList<>(cube.blockEntities.size());
         for (BlockEntity entity : cube.blockEntities.values()) {
             CompoundTag tag = updateTag(entity);
             if (tag != null) entities.add(tag);
         }
-        return new CubePayloads.CubeData(cube.x, cube.y, cube.z, CubeCodec.sectionBytes(cube.section), entities);
+        return entities;
+    }
+
+    private CubePayloads.CubeData data(Cube cube) {
+        return new CubePayloads.CubeData(cube.x, cube.y, cube.z, CubeCodec.sectionBytes(cube.section), blockEntityTags(cube));
     }
 
     private CompoundTag updateTag(BlockEntity entity) {
@@ -2035,10 +2138,17 @@ public final class ServerCubeWorld extends CubeWorld {
             int dx = CubeKey.columnX(column) - cx, dz = CubeKey.columnZ(column) - cz;
             if (dx * dx + dz * dz > (columns + 1) * (columns + 1)) it.remove();
         }
-        if (!dropped.isEmpty()) Platform.INSTANCE.sendToPlayer(watcher.player, new CubePayloads.CubeUnload(dropped.toLongArray()));
+        if (!dropped.isEmpty()) {
+            long[] keys = dropped.toLongArray();
+            ResourceKey<Level> dimension = server.dimension();
+            if (!LocalPipe.isLocal(watcher.player, dimension) || !LocalPipe.sendUnload(dimension, keys)) {
+                Platform.INSTANCE.sendToPlayer(watcher.player, new CubePayloads.CubeUnload(keys));
+            }
+        }
     }
 
     private void flushChanges() {
+        ResourceKey<Level> dimension = server.dimension();
         if (!changed.isEmpty()) {
             for (BlockPos pos : changed) {
                 Cube cube = cubes.get(CubeKey.ofBlock(pos));
@@ -2053,7 +2163,10 @@ public final class ServerCubeWorld extends CubeWorld {
             for (Watcher watcher : watchers.values()) {
                 if (watcher.changes.isEmpty()) continue;
                 if (Cubic.TRACE) Cubic.LOGGER.info("cubic: sending {} block changes to {}", watcher.changes.size(), watcher.player.getScoreboardName());
-                Platform.INSTANCE.sendToPlayer(watcher.player, new CubePayloads.BlockChanges(List.copyOf(watcher.changes)));
+                CubePayloads.BlockChanges packet = new CubePayloads.BlockChanges(List.copyOf(watcher.changes));
+                if (!LocalPipe.isLocal(watcher.player, dimension) || !LocalPipe.sendBlockChanges(dimension, packet)) {
+                    Platform.INSTANCE.sendToPlayer(watcher.player, packet);
+                }
                 watcher.changes.clear();
             }
         }
@@ -2063,7 +2176,12 @@ public final class ServerCubeWorld extends CubeWorld {
                 int[] values = tops.get(column);
                 if (values == null) continue;
                 CubePayloads.ColumnTops payload = new CubePayloads.ColumnTops(CubeKey.columnX(column), CubeKey.columnZ(column), values.clone());
-                for (Watcher watcher : watchers.values()) if (watcher.columns.contains(column)) Platform.INSTANCE.sendToPlayer(watcher.player, payload);
+                for (Watcher watcher : watchers.values()) {
+                    if (!watcher.columns.contains(column)) continue;
+                    if (!LocalPipe.isLocal(watcher.player, dimension) || !LocalPipe.sendTops(dimension, payload)) {
+                        Platform.INSTANCE.sendToPlayer(watcher.player, payload);
+                    }
+                }
             }
             changedColumns.clear();
         }
@@ -2490,7 +2608,9 @@ public final class ServerCubeWorld extends CubeWorld {
             workers.shutdownNow();
             syncWorkers.shutdownNow();
             far.close();
+            LocalPipe.clear(server.dimension());
             for (Cube cube : new ArrayList<>(cubes.values())) forget(cube);
+            loadedColumns.clear();
         } finally {
             if (interrupted) Thread.currentThread().interrupt();
         }

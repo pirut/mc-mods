@@ -63,17 +63,27 @@ class FarGpuGl32Test {
     /** The header a 3.2 context emits, linked against the real far-terrain shaders. */
     @Test void glsl150HeaderLinksTheFarTerrainShaders() {
         String header = FarGpu.glslVersion(false, false, false, false, false, false, false, false, true, true) + "#define EARTH_INDEXED\n";
-        String[] flags = {"", "#define EARTH_CURVATURE\nconst float earth_Flat = 2000.0;\n", "#define EARTH_ATMOSPHERE\n",
-                "#define EARTH_BLOCK_TEXTURES\n"};
-        for (String flag : flags) {
+        String[][] flags = {
+                {"", ""},
+                {"#define EARTH_CURVATURE", "#define EARTH_CURVATURE\nconst float earth_Flat = 2000.0;\n"},
+                {"#define EARTH_ATMOSPHERE", "#define EARTH_ATMOSPHERE\n"},
+                {"#define EARTH_BLOCK_TEXTURES", "#define EARTH_BLOCK_TEXTURES\n"},
+                {"", FarShaders.TEX_ARRAY},
+                {"", FarShaders.TEX_ARRAY + FarShaders.PATCH_MASK},
+        };
+        for (String[] flag : flags) {
+            String vFlag = !flag[0].isEmpty() && FarShaders.VERTEX.contains(flag[0]) ? "" : flag[1];
+            String fFlag = !flag[0].isEmpty() && FarShaders.FRAGMENT.contains(flag[0]) ? "" : flag[1];
+            String pFlag = !flag[0].isEmpty() && FarShaders.PACK_FALLBACK.contains(flag[0]) ? "" : flag[1];
             for (int fade = 0; fade < 3; fade++) {
                 for (String mode : new String[] {"", FarShaders.GROUND, FarShaders.PRECISE_DEPTH}) {
-                    String full = header + flag + mode + FarShaders.fade(fade);
-                    GL20C.glDeleteProgram(GlShaders.link(full + FarShaders.VERTEX, full + FarShaders.FRAGMENT, "150 " + flag + mode + fade));
+                    String common = header + mode + FarShaders.fade(fade);
+                    GL20C.glDeleteProgram(GlShaders.link(common + vFlag + FarShaders.VERTEX,
+                            common + fFlag + FarShaders.FRAGMENT, "150 " + flag[0] + mode + fade));
                 }
             }
-            String full = header + flag;
-            GL20C.glDeleteProgram(GlShaders.link(full + FarShaders.VERTEX, full + FarShaders.PACK_FALLBACK, "150 pack fallback " + flag));
+            GL20C.glDeleteProgram(GlShaders.link(header + vFlag + FarShaders.VERTEX,
+                    header + pFlag + FarShaders.PACK_FALLBACK, "150 pack fallback " + flag[0]));
         }
         String patch = """
                 layout(location = 0) out vec4 gbuffer_data_0;
@@ -82,6 +92,14 @@ class FarGpuGl32Test {
                 }
                 """;
         GL20C.glDeleteProgram(GlShaders.link(FarShaders.packVertex(header, null), FarShaders.packFragment(header, patch, true), "150 pack own depth"));
+        String maskedHeader = header + FarShaders.PATCH_MASK;
+        String texMaskedHeader = header + FarShaders.TEX_ARRAY + FarShaders.PATCH_MASK;
+        GL20C.glDeleteProgram(GlShaders.link(FarShaders.packVertex(maskedHeader, null),
+                FarShaders.packFragment(texMaskedHeader, patch, true), "150 pack own depth texArray+patchMask"));
+        GL20C.glDeleteProgram(GlShaders.link(FarShaders.packVertex(maskedHeader + FarShaders.INVARIANT, null),
+                FarShaders.packPrepassFragment(maskedHeader, patch, FarGpu.NO_FADE), "150 pack prepass patchMask"));
+        GL20C.glDeleteProgram(GlShaders.link(FarShaders.packVertex(maskedHeader + FarShaders.INVARIANT, null),
+                FarShaders.packShadeFragment(texMaskedHeader, patch, FarGpu.NO_FADE), "150 pack shade texArray+patchMask"));
         String terrainVert = """
                 #version 150 core
                 uniform mat4 iris_ProjMat;
@@ -130,9 +148,9 @@ class FarGpuGl32Test {
         FarShaders.PackPatch terrain = FarShaders.terrainPatch(terrainVert, terrainFrag, 4);
         for (int fade = 0; fade < 3; fade++) {
             for (boolean ground : new boolean[] {false, true}) {
-                String h = header + FarShaders.fade(fade);
+                String h = header + FarShaders.PATCH_MASK + FarShaders.fade(fade);
                 GL20C.glDeleteProgram(GlShaders.link(FarShaders.terrainVertex(h, terrain),
-                        FarShaders.terrainFragment(header, terrain, fade, ground), "150 terrain " + fade + " " + ground));
+                        FarShaders.terrainFragment(header + FarShaders.PATCH_MASK, terrain, fade, ground), "150 terrain " + fade + " " + ground));
             }
         }
         assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());

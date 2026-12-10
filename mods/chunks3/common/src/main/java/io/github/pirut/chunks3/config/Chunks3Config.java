@@ -125,17 +125,17 @@ public final class Chunks3Config {
     public static final IntValue FAR_TARGET_FPS = new IntValue("farTargetFps", 0, 0, 240);
     /** How many far levels are drawn with block textures; coarser ones use flat colours. Read at start. */
     public static final IntValue FAR_TEXTURED_LEVELS = new IntValue("farTexturedLevels", Far.MAX_LEVEL, 0, Far.MAX_LEVEL);
-    /** Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64, clamped by server ceiling). Applies at once. */
-    public static final IntValue ZOOM_PATCH_RADIUS = new IntValue("zoomPatchRadius", 48, 16, 64);
+    /** Radius in blocks of the real-cube zoom patch around the crosshair (16 to 128, clamped by server ceiling). Applies at once. */
+    public static final IntValue ZOOM_PATCH_RADIUS = new IntValue("zoomPatchRadius", 80, 16, 128);
 
-    public static final int DEFAULT_ZOOM_MAX_RADIUS = 64;
+    public static final int DEFAULT_ZOOM_MAX_RADIUS = 128;
     public static final int DEFAULT_ZOOM_MAX_HEIGHT = 12;
-    public static final int DEFAULT_ZOOM_BYTES_PER_PLAYER = 48 * 1024;
-    public static final int DEFAULT_ZOOM_BYTES_PER_WORLD = 192 * 1024;
+    public static final int DEFAULT_ZOOM_BYTES_PER_PLAYER = 96 * 1024;
+    public static final int DEFAULT_ZOOM_BYTES_PER_WORLD = 384 * 1024;
     /** Server admin toggle for real-cube zoom patches ({@code config/chunks3-server.properties}). */
     public static final BooleanValue SERVER_ZOOM_ENABLED = new BooleanValue("zoomCubesEnabled", true);
     /** Server ceiling on zoom patch radius in blocks ({@code config/chunks3-server.properties}). */
-    public static final IntValue SERVER_ZOOM_MAX_RADIUS = new IntValue("zoomMaxPatchRadius", DEFAULT_ZOOM_MAX_RADIUS, 16, 64);
+    public static final IntValue SERVER_ZOOM_MAX_RADIUS = new IntValue("zoomMaxPatchRadius", DEFAULT_ZOOM_MAX_RADIUS, 16, 128);
     /** Server ceiling on zoom tile height in cubes ({@code config/chunks3-server.properties}). */
     public static final IntValue SERVER_ZOOM_MAX_HEIGHT = new IntValue("zoomMaxTileHeight", DEFAULT_ZOOM_MAX_HEIGHT, 2, 16);
     /** Server zoom wire budget per player per tick in bytes ({@code config/chunks3-server.properties}). */
@@ -232,13 +232,13 @@ public final class Chunks3Config {
                 "# Real-cube zoom patches: allow clients to receive real block snapshots around their zoomed crosshair.",
                 "# Anti-xray filtering is always applied; no block-entity NBT is ever sent. Default true.",
                 SERVER_ZOOM_ENABLED.key + "=" + SERVER_ZOOM_ENABLED.get(),
-                "# Maximum zoom patch radius in blocks a client may request (16 to 64). Default " + DEFAULT_ZOOM_MAX_RADIUS + ".",
+                "# Maximum zoom patch radius in blocks a client may request (16 to 128). Default " + DEFAULT_ZOOM_MAX_RADIUS + ".",
                 SERVER_ZOOM_MAX_RADIUS.key + "=" + SERVER_ZOOM_MAX_RADIUS.get(),
-                "# Maximum height in cubes (16 blocks each) per zoom tile (2 to 16); taller tiles stay LOD. Default " + DEFAULT_ZOOM_MAX_HEIGHT + ".",
+                "# Maximum height in cubes (16 blocks each) per zoom tile (2 to 16); taller cliffs clamp around crosshair. Default " + DEFAULT_ZOOM_MAX_HEIGHT + ".",
                 SERVER_ZOOM_MAX_HEIGHT.key + "=" + SERVER_ZOOM_MAX_HEIGHT.get(),
-                "# Bandwidth cap per player per tick in bytes for zoom tiles (default " + DEFAULT_ZOOM_BYTES_PER_PLAYER + " = 48 KiB).",
+                "# Bandwidth cap per player per tick in bytes for zoom tiles (default " + DEFAULT_ZOOM_BYTES_PER_PLAYER + " = 96 KiB).",
                 SERVER_ZOOM_BYTES_PER_PLAYER.key + "=" + SERVER_ZOOM_BYTES_PER_PLAYER.get(),
-                "# World-wide bandwidth cap per tick in bytes for zoom tiles across all players (default " + DEFAULT_ZOOM_BYTES_PER_WORLD + " = 192 KiB).",
+                "# World-wide bandwidth cap per tick in bytes for zoom tiles across all players (default " + DEFAULT_ZOOM_BYTES_PER_WORLD + " = 384 KiB).",
                 SERVER_ZOOM_BYTES_PER_WORLD.key + "=" + SERVER_ZOOM_BYTES_PER_WORLD.get());
         try {
             Files.createDirectories(at.getParent());
@@ -326,7 +326,7 @@ public final class Chunks3Config {
         lines.add(FAR_TARGET_FPS.key + "=" + FAR_TARGET_FPS.get());
         lines.add("# How many far levels are drawn with block textures (0 to " + Far.MAX_LEVEL + "); coarser ones use flat colours. Applies at the next start.");
         lines.add(FAR_TEXTURED_LEVELS.key + "=" + FAR_TEXTURED_LEVELS.get());
-        lines.add("# Radius in blocks of the real-cube zoom patch around the crosshair (16 to 64; clamped by server ceiling). Applies at once.");
+        lines.add("# Radius in blocks of the real-cube zoom patch around the crosshair (16 to 128; clamped by server ceiling). Applies at once.");
         lines.add(ZOOM_PATCH_RADIUS.key + "=" + ZOOM_PATCH_RADIUS.get());
         for (EngineToggles.Group group : EngineToggles.Group.values()) {
             lines.add("");
