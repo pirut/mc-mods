@@ -8,7 +8,9 @@ import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
 import io.github.pirut.microcosm.Builds;
 import io.github.pirut.microcosm.MicroSpace;
+import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.Slots;
 import io.github.pirut.microcosm.gen.Cells.Cell;
 import io.github.pirut.microcosm.gen.Cells.Kind;
 import java.nio.file.Path;
@@ -45,6 +47,7 @@ public final class MicroGenerator implements CubeGenerator {
     private final CubeGenerator main;
     private final Edits edits;
     private Builds builds = Builds.none();
+    private Slots slots = new Slots(null);
     private final Source source;
     private final Cells cells;
     private final MicroTerrain terrain;
@@ -77,6 +80,7 @@ public final class MicroGenerator implements CubeGenerator {
     public static CubeGenerator open(ServerLevel level, Path folder, CubeGenerator main) {
         MicroGenerator generator = new MicroGenerator(level.getSeed(), level.registryAccess().registryOrThrow(Registries.BIOME), main, Edits.load(folder));
         generator.builds = Builds.load(folder);
+        generator.slots = Slots.load(folder);
         return generator;
     }
 
@@ -100,6 +104,8 @@ public final class MicroGenerator implements CubeGenerator {
     }
 
     public MicroTerrain terrain() { return terrain; }
+    /** Which piece of the normal world each slot of the hidden zone holds. */
+    public Slots slots() { return slots; }
     /** What players built in the micro-world, for the normal world to show. */
     public Builds builds() { return builds; }
 
@@ -124,7 +130,7 @@ public final class MicroGenerator implements CubeGenerator {
         // Every region whose terrain reads this block (see revision): remade where it is loaded, a few a tick.
         for (int dy = BELOW; dy >= -ABOVE; dy--) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int y = pos.getY() + dy;
-            if (y >= MicroSpace.NORMAL_MIN_Y && y <= MicroSpace.NORMAL_MAX_Y) stale.add(BlockPos.asLong(pos.getX() + dx, y, pos.getZ() + dz));
+            if (MicroSpace.covers(pos.getX() + dx, y, pos.getZ() + dz)) stale.add(BlockPos.asLong(pos.getX() + dx, y, pos.getZ() + dz));
         }
     }
 
@@ -141,11 +147,18 @@ public final class MicroGenerator implements CubeGenerator {
         long[] keys = new long[cubes * cubes * cubes];
         for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty(); done++) {
             long region = stale.removeFirstLong();
-            int cx = MicroSpace.microX(BlockPos.getX(region)) >> 4, cy = MicroSpace.microY(BlockPos.getY(region)) >> 4, cz = MicroSpace.microZ(BlockPos.getZ(region)) >> 4;
-            int i = 0;
-            for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
+            int nx = BlockPos.getX(region), ny = BlockPos.getY(region), nz = BlockPos.getZ(region), remade = 0;
+            // The block may be in the margins of the slots beside its own: every slot that holds it.
+            for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+                Slots.Slot slot = slots.of(nx + dx * Slots.MARGIN, ny + dy * Slots.MARGIN_Y, nz + dz * Slots.MARGIN);
+                if (slot == null || !slot.holds(nx, ny, nz) || (dx != 0 || dy != 0 || dz != 0) && slot == slots.of(nx, ny, nz)) continue;
+                int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cy = slot.realY(ny << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
+                int i = 0;
+                for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
+                remade += world.remakeStale(keys);
+            }
             // A region that had cubes to remake is enough work for one tick.
-            if (world.remakeStale(keys) > 0) break;
+            if (remade > 0) break;
         }
     }
 
@@ -154,7 +167,9 @@ public final class MicroGenerator implements CubeGenerator {
      * it (the ground runs on across their edges) and a few above and below. When one changes, the cube is made again.
      */
     @Override public int revision(int cubeX, int cubeY, int cubeZ) {
-        int nx = MicroSpace.normalX(cubeX << 4), ny = MicroSpace.normalY(cubeY << 4), nz = MicroSpace.normalZ(cubeZ << 4);
+        Slots.Slot slot = slots.atReal(cubeX << 4, cubeZ << 4);
+        if (slot == null) return 0;
+        int nx = slot.normalX(cubeX << 4), ny = slot.normalY(cubeY << 4), nz = slot.normalZ(cubeZ << 4);
         if (!MicroSpace.covers(nx, nz)) return 0;
         int hash = 1;
         for (int dy = -BELOW; dy <= ABOVE; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
@@ -171,12 +186,14 @@ public final class MicroGenerator implements CubeGenerator {
     @Override public void detach() {
         edits.save();
         builds.save();
+        slots.save();
         Microcosm.detached(this);
         level = null;
     }
     @Override public void serverStopping() {
         edits.save();
         builds.save();
+        slots.save();
     }
 
     // Cubes ----------------------------------------------------------------------------------
@@ -189,21 +206,67 @@ public final class MicroGenerator implements CubeGenerator {
         return section;
     }
 
+    /**
+     * The small block at a real block of a slot. In the open it is the small world as it stands in place (see
+     * {@link InPlace#made}): the ground on each block, the cliffs of the blocks beside it, seas and plants. Inside a
+     * full block of the normal world it is that block's own stuff, the same ground carried on down.
+     */
+    public BlockState real(Slots.Slot slot, int x, int y, int z, boolean plants) {
+        int ix = slot.ix(x), iy = slot.iy(y), iz = slot.iz(z);
+        if (InPlace.open(terrain, ix, iy, iz)) {
+            BlockState made = InPlace.made(terrain, ix, iy, iz);
+            return plants || made.blocksMotion() || !made.getFluidState().isEmpty() ? made : AIR;
+        }
+        return inside(ix, iy, iz);
+    }
+
+    private BlockState inside(int ix, int iy, int iz) {
+        int bx = ix >> MicroSpace.SHIFT, by = iy >> MicroSpace.SHIFT, bz = iz >> MicroSpace.SHIFT;
+        if (!MicroSpace.covers(bx, by, bz)) return AIR;
+        return terrain.at(MicroSpace.microX(bx) + MicroSpace.local(ix), MicroSpace.microY(by) + MicroSpace.local(iy) - InPlace.RELIEF, MicroSpace.microZ(bz) + MicroSpace.local(iz), true);
+    }
+
+    /** What a whole cube is, where that is known without looking at each block; else null. */
+    private @Nullable BlockState uniform(Slots.Slot slot, int x0, int y0, int z0) {
+        int ix = slot.ix(x0), iy = slot.iy(y0), iz = slot.iz(z0), bx = ix >> MicroSpace.SHIFT, by = iy >> MicroSpace.SHIFT, bz = iz >> MicroSpace.SHIFT;
+        if (!MicroSpace.covers(bx, by, bz)) return AIR;
+        Cell cell = cells.at(bx, by, bz);
+        int ly = MicroSpace.local(iy);
+        if (cell.kind() == Kind.SOLID) {
+            // Clear of the block below's ground, which stands up into the foot of this one's space as rock does.
+            if (ly < 32 || cell.hollow() || cell.sparse() != null) return null;
+            if (cell.profile() == null) return cell.bulk();
+            return cell.covered() && cell.profile().veins().length == 0 ? cell.profile().core() : null;
+        }
+        if (cell.kind() == Kind.AIR && InPlace.open(terrain, ix, iy, iz)) {
+            // Over the ground and the trees on it, away from any cliff: open air.
+            if (ly < InPlace.RELIEF + MicroTerrain.TREE_HEIGHT + 16 || InPlace.cliffs(terrain, bx, by, bz)) return null;
+            return InPlace.made(terrain, ix, iy, iz).isAir() && InPlace.made(terrain, ix + 15, iy + 15, iz + 15).isAir() ? AIR : null;
+        }
+        return null;
+    }
+
     @Override public LevelChunkSection generate(int cubeX, int cubeY, int cubeZ) {
         int x0 = cubeX << 4, y0 = cubeY << 4, z0 = cubeZ << 4;
+        Slots.Slot slot = slots.atReal(x0, z0);
+        // No part of the normal world has this slot yet: nothing is here.
+        if (slot == null) return section(AIR, plains);
         Holder<Biome> biome = biomeAt(x0, y0, z0);
-        BlockState uniform = terrain.uniform(x0, y0, z0);
+        BlockState uniform = uniform(slot, x0, y0, z0);
         if (uniform != null) return section(uniform, biome);
         LevelChunkSection section = section(AIR, biome);
         for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 0; y < 16; y++) {
-            BlockState state = terrain.at(x0 + x, y0 + y, z0 + z, true);
+            BlockState state = real(slot, x0 + x, y0 + y, z0 + z, true);
             if (!state.isAir()) section.setBlockState(x, y, z, state, false);
         }
         return section;
     }
 
     private Holder<Biome> biomeAt(int x, int y, int z) {
-        int nx = MicroSpace.normalX(x), ny = MicroSpace.normalY(y), nz = MicroSpace.normalZ(z);
+        Slots.Slot slot = slots.atReal(x, z);
+        if (slot == null) return plains;
+        int nx = slot.normalX(x), ny = slot.normalY(y), nz = slot.normalZ(z);
+        if (!MicroSpace.covers(nx, ny, nz)) return plains;
         Cell cell = cells.at(nx, ny, nz);
         // The air over a block belongs to the world on that block.
         if (cell.kind() == Kind.AIR || cell.kind() == Kind.PLANT) cell = cells.at(nx, ny - 1, nz);
@@ -215,46 +278,56 @@ public final class MicroGenerator implements CubeGenerator {
 
     // Heights --------------------------------------------------------------------------------
 
-    private static int clampNormal(int y) { return Math.clamp(y, MicroSpace.NORMAL_MIN_Y, MicroSpace.NORMAL_MAX_Y); }
-    private static int regionTop(int normalY) { return MicroSpace.microY(clampNormal(normalY)) + MicroSpace.SCALE - 1; }
+    /** The real height of the top small block of a normal block's space in a slot, kept inside the world. */
+    private static int regionTop(Slots.Slot slot, int normalY) {
+        return Math.clamp((long) slot.realY((normalY + 1) << MicroSpace.SHIFT) - 1, CubeWorld.MIN_Y, CubeWorld.MAX_Y);
+    }
 
-    /** The lowest the ground of a micro column can lie: its normal block's top, less the deepest hills can cut. */
+    /** The lowest the ground of a column can lie: its normal block's top, less the deepest hills can cut. */
     @Override public int surfaceY(int x, int z) {
-        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
+        Slots.Slot slot = slots.atReal(x, z);
+        if (slot == null) return CubeWorld.MIN_Y;
+        int nx = slot.normalX(x), nz = slot.normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
-        return regionTop(source.ground(nx, nz)) - Profile.DEEPEST;
+        return Math.max(CubeWorld.MIN_Y, regionTop(slot, source.ground(nx, nz)) - Profile.DEEPEST);
     }
     @Override public int lowestGround(int cubeX, int cubeZ) { return surfaceY(cubeX << 4, cubeZ << 4); }
     @Override public int lowestSurface(int cubeX, int cubeZ) { return surfaceY(cubeX << 4, cubeZ << 4); }
     @Override public int highestSurface(int cubeX, int cubeZ) { return skyTopY(cubeX << 4, cubeZ << 4); }
 
     @Override public int waterY(int x, int z) {
-        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
+        Slots.Slot slot = slots.atReal(x, z);
+        if (slot == null) return Integer.MIN_VALUE;
+        int nx = slot.normalX(x), nz = slot.normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return Integer.MIN_VALUE;
         int water = main.waterY(nx, nz);
-        if (water == Integer.MIN_VALUE || water < MicroSpace.NORMAL_MIN_Y || water > MicroSpace.NORMAL_MAX_Y) return Integer.MIN_VALUE;
-        return MicroSpace.microY(water) + MicroTerrain.FLUID_TOP - 1;
+        if (water == Integer.MIN_VALUE || water < slot.baseY() || water >= slot.baseY() + Slots.SPAN_Y) return Integer.MIN_VALUE;
+        return slot.realY(water << MicroSpace.SHIFT) + Seas.TOP;
     }
 
     /**
-     * The top of the highest normal block of the column that is not air. A small plant does not count: it is no
-     * block of the small world, and the sky reaches the ground under it.
+     * The top of the highest normal block of the column that is not air, and the ground that stands on it. A small
+     * plant does not count: it is no block of the small world, and the sky reaches the ground under it.
      */
     @Override public int skyTopY(int x, int z) {
-        int nx = MicroSpace.normalX(x), nz = MicroSpace.normalZ(z);
+        Slots.Slot slot = slots.atReal(x, z);
+        if (slot == null) return CubeWorld.MIN_Y;
+        int nx = slot.normalX(x), nz = slot.normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
         int top = source.top(nx, nz);
         while (top > MicroSpace.NORMAL_MIN_Y && cells.at(nx, top, nz).kind() == Kind.PLANT) top--;
-        return regionTop(top);
+        return Math.min(CubeWorld.MAX_Y, regionTop(slot, top) + InPlace.RELIEF);
     }
 
-    @Override public int seaLevel() { return MicroSpace.microY(main.seaLevel()) + MicroTerrain.FLUID_TOP - 1; }
+    @Override public int seaLevel() { return main.seaLevel(); }
     @Override public int highestGenerated() { return CubeWorld.MAX_Y; }
     @Override public boolean zoomSnapshotsOffThread() { return true; }
     @Override public boolean farBlocks() { return true; }
 
     @Override public String describe(BlockPos feet) {
-        int nx = MicroSpace.normalX(feet.getX()), ny = MicroSpace.normalY(feet.getY()), nz = MicroSpace.normalZ(feet.getZ());
+        Slots.Slot slot = slots.atReal(feet.getX(), feet.getZ());
+        if (slot == null) return "In the small world's space, where nothing is yet";
+        int nx = slot.normalX(feet.getX()), ny = slot.normalY(feet.getY()), nz = slot.normalZ(feet.getZ());
         return "In the micro-world, on the block at " + nx + ", " + ny + ", " + nz + " of the normal world";
     }
 
@@ -275,19 +348,22 @@ public final class MicroGenerator implements CubeGenerator {
      */
     private void normalColumn(int level, int columnX, int columnZ, FarColumn out) {
         int normalLevel = level - NORMAL_LEVEL, width = 16 << normalLevel;
-        // The micro-world's origin is 2^17 normal blocks along X, a whole number of columns at every level.
-        int normalColumnX = columnX - ((MicroSpace.ORIGIN_X >> MicroSpace.SHIFT) >> (normalLevel + 4));
-        int x0 = normalColumnX * width, z0 = columnZ * width;
         // Nothing here unless filled below: no ground at any height.
         out.bottom = CubeWorld.MIN_Y >> (level + 4);
+        Slots.Slot slot = slots.atReal(columnX << (level + 4), columnZ << (level + 4));
+        if (slot == null) return;
+        int x0 = slot.normalX(columnX << (level + 4)), z0 = slot.normalZ(columnZ << (level + 4));
+        // A slot starts on a multiple of 128 normal blocks: columns wider than that do not line up with the normal world's.
+        if (Math.floorMod(x0, width) != 0 || Math.floorMod(z0, width) != 0 || Math.floorMod(slot.baseY(), width) != 0) return;
         if (!MicroSpace.covers(x0, z0) || !MicroSpace.covers(x0 + width - 1, z0 + width - 1)) return;
+        int normalColumnX = Math.floorDiv(x0, width), normalColumnZ = Math.floorDiv(z0, width);
         FarColumn normal = new FarColumn();
-        main.farColumn(normalLevel, normalColumnX, columnZ, normal);
+        main.farColumn(normalLevel, normalColumnX, normalColumnZ, normal);
         List<LevelChunkSection> sections = new ArrayList<>(normal.sections);
         int bottom = normal.bottom;
-        if (normalLevel == 0) bottom = overlay(normalColumnX, columnZ, bottom, sections);
-        // Normal Y 64 is micro Y 0: so many sections of this level down.
-        int shift = 64 >> (normalLevel + 4);
+        if (normalLevel == 0) bottom = overlay(normalColumnX, normalColumnZ, bottom, sections);
+        // The slot's lowest normal block is the world's floor: so many sections of this level down.
+        int shift = Math.floorDiv(slot.baseY(), width) - (CubeWorld.MIN_Y >> (level + 4));
         int lowest = CubeWorld.MIN_Y >> (level + 4), highest = CubeWorld.MAX_Y >> (level + 4);
         int first = Math.max(0, lowest - (bottom - shift));
         int last = Math.min(sections.size(), highest - (bottom - shift) + 1);
@@ -323,9 +399,11 @@ public final class MicroGenerator implements CubeGenerator {
     /** A far column whose voxels are smaller than a normal block: sampled from the micro-world itself, without its small plants. */
     private void sampledColumn(int level, int columnX, int columnZ, FarColumn out) {
         int voxel = 1 << level, width = 16 * voxel, x0 = columnX * width, z0 = columnZ * width, half = voxel >> 1;
-        int nx0 = MicroSpace.normalX(x0), nx1 = MicroSpace.normalX(x0 + width - 1), nz0 = MicroSpace.normalZ(z0), nz1 = MicroSpace.normalZ(z0 + width - 1);
         // Nothing here unless filled below: no ground at any height.
         out.bottom = CubeWorld.MIN_Y >> (level + 4);
+        Slots.Slot slot = slots.atReal(x0, z0);
+        if (slot == null) return;
+        int nx0 = slot.normalX(x0), nx1 = slot.normalX(x0 + width - 1), nz0 = slot.normalZ(z0), nz1 = slot.normalZ(z0 + width - 1);
         if (!MicroSpace.covers(nx0, nz0) || !MicroSpace.covers(nx1, nz1)) return;
         // From the lowest ground in and beside the column (a cliff's foot shows its face) to the highest thing in it.
         int low = Integer.MAX_VALUE, high = Integer.MIN_VALUE;
@@ -334,19 +412,19 @@ public final class MicroGenerator implements CubeGenerator {
             low = Math.min(low, source.ground(nx, nz));
             if (nx >= nx0 && nx <= nx1 && nz >= nz0 && nz <= nz1) high = Math.max(high, source.top(nx, nz));
         }
-        int minY = MicroSpace.microY(clampNormal(low)) + MicroSpace.SCALE - 1 - Profile.DEEPEST - voxel;
-        int maxY = Math.min(regionTop(high) + MicroTerrain.TREE_HEIGHT + 1, CubeWorld.MAX_Y);
-        minY = Math.max(minY, CubeWorld.MIN_Y);
+        int minY = Math.max(regionTop(slot, low) - Profile.DEEPEST - voxel, CubeWorld.MIN_Y);
+        int maxY = Math.min(regionTop(slot, high) + InPlace.RELIEF + MicroTerrain.TREE_HEIGHT + 1, CubeWorld.MAX_Y);
+        if (maxY < minY) return;
         int bottom = minY >> (level + 4), highest = maxY >> (level + 4);
         // Columns taller than the section budget keep their top, where the view is.
         bottom = Math.max(bottom, highest - Far.MAX_SECTIONS + 1);
         out.bottom = bottom;
-        Holder<Biome> biome = biomeAt(x0 + width / 2, MicroSpace.microY(clampNormal(high)), z0 + width / 2);
+        Holder<Biome> biome = biomeAt(x0 + width / 2, regionTop(slot, high), z0 + width / 2);
         for (int index = 0; index <= highest - bottom; index++) {
             int y0 = (bottom + index) * width;
             LevelChunkSection section = null;
             for (int cz = 0; cz < 16; cz++) for (int cx = 0; cx < 16; cx++) for (int vy = 0; vy < 16; vy++) {
-                BlockState state = terrain.at(x0 + cx * voxel + half, y0 + vy * voxel + half, z0 + cz * voxel + half, level == Far.FINEST_LEVEL);
+                BlockState state = real(slot, x0 + cx * voxel + half, y0 + vy * voxel + half, z0 + cz * voxel + half, level == Far.FINEST_LEVEL);
                 if (state.isAir()) continue;
                 if (section == null) section = section(AIR, biome);
                 section.setBlockState(cx, vy, cz, state, false);

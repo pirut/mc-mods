@@ -15,9 +15,9 @@ public final class MicroSpace {
     /** Micro X of normal X 0: a power of two, so far terrain columns of every level line up in both worlds. */
     public static final int ORIGIN_X = 1 << 24;
     /** Normal blocks from X 0 and Z 0, each way, that have a micro-world. */
-    public static final int REACH = 100_000;
+    public static final int REACH = 16_000_000;
     /** Block X where the micro-world's zone starts: a multiple of 4,096, as the engine asks. */
-    public static final int ZONE_MIN_X = ORIGIN_X - REACH * SCALE;
+    public static final int ZONE_MIN_X = 1 << 24;
     /** The normal heights that have a micro-world. */
     public static final int NORMAL_MIN_Y = -64, NORMAL_MAX_Y = 191;
     /** The normal height whose block starts at micro Y 0. */

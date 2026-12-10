@@ -57,12 +57,18 @@ public final class TinyWorld {
     public static void built(ServerLevel level, BlockPos pos) {
         MicroGenerator generator = Microcosm.generator(level);
         if (generator == null || !MicroSpace.inZone(pos.getX())) return;
-        int nx = MicroSpace.normalX(pos.getX()), nz = MicroSpace.normalZ(pos.getZ());
-        if (!MicroSpace.covers(nx, nz)) return;
-        int y = generator.shownY(pos.getX(), pos.getY(), pos.getZ());
+        Slots.Slot slot = generator.slots().atReal(pos.getX(), pos.getZ());
+        if (slot == null) return;
+        int ix = slot.ix(pos.getX()), iy = slot.iy(pos.getY()), iz = slot.iz(pos.getZ());
+        int nx = ix >> MicroSpace.SHIFT, ny = iy >> MicroSpace.SHIFT, nz = iz >> MicroSpace.SHIFT;
+        if (!MicroSpace.covers(nx, ny, nz)) return;
         BlockState state = level.getBlockState(pos);
-        generator.builds().set(Builds.at(nx, MicroSpace.normalY(y), nz), Builds.local(MicroSpace.local(pos.getX()), MicroSpace.local(y), MicroSpace.local(pos.getZ())),
-                state.isAir() ? null : state);
+        long space = Builds.at(nx, ny, nz);
+        int local = Builds.local(MicroSpace.local(ix), MicroSpace.local(iy), MicroSpace.local(iz));
+        // What was built is kept for the normal world to show; what was dug is kept only where the ground itself was.
+        if (!state.isAir()) generator.builds().set(space, local, state);
+        else if (generator.builds().full(space, local)) return;
+        else generator.builds().set(space, local, InPlace.made(generator.terrain(), ix, iy, iz).isAir() ? null : state);
     }
 
     /**
@@ -91,11 +97,14 @@ public final class TinyWorld {
     /** How the terrain's seed reaches a player's game, and whether it could be sent yet: set by the loader. */
     public static java.util.function.BiPredicate<ServerPlayer, io.github.pirut.microcosm.net.SeedPayload> seedSender = (player, payload) -> false;
     /** The players told the terrain's seed since they joined. */
-    private static final Map<ServerPlayer, Boolean> GREETED = new java.util.WeakHashMap<>();
+    private static final Map<ServerPlayer, Integer> GREETED = new java.util.WeakHashMap<>();
 
     static void tick(MinecraftServer server, ServerLevel level, MicroGenerator generator) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (!GREETED.containsKey(player) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed(), Extras.flags()))) GREETED.put(player, Boolean.TRUE);
+            // Told again whenever a slot was given out since: a game must know where the small world of a place is kept.
+            Integer told = GREETED.get(player);
+            int version = generator.slots().version();
+            if ((told == null || told != version) && seedSender.test(player, new io.github.pirut.microcosm.net.SeedPayload(generator.terrain().seed(), Extras.flags(), generator.slots().all()))) GREETED.put(player, version);
         }
         if (!SENT.isEmpty() && server.getTickCount() % 200 == 0) SENT.keySet().removeIf(id -> server.getPlayerList().getPlayer(id) == null);
         Builds builds = generator.builds();
