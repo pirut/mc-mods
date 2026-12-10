@@ -59,13 +59,13 @@ public final class MicroGenerator implements CubeGenerator {
         this.source = new Source(main, edits);
         this.cells = new Cells(new Cells.Normal() {
             @Override public BlockState block(int x, int y, int z) {
-                BlockState there = loaded(x, y, z);
+                BlockState there = live(x, y, z);
                 return there != null ? there : source.block(x, y, z);
             }
 
             @Override public void changed(int x, int z) { source.changed(x, z); }
 
-            @Override public boolean settled(int x, int y, int z) { return loaded(x, y, z) != null; }
+            @Override public boolean settled(int x, int y, int z) { return live(x, y, z) != null; }
         });
         this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed));
         this.biomes = biomes;
@@ -86,7 +86,7 @@ public final class MicroGenerator implements CubeGenerator {
      * off the server thread and where the world is not loaded: there the world as it was first made, with what is
      * known to have changed since, stands in (see {@link Source}).
      */
-    private @Nullable BlockState loaded(int x, int y, int z) {
+    private @Nullable BlockState live(int x, int y, int z) {
         ServerLevel level = this.level;
         if (level == null || !CubeWorld.inRange(y)) return null;
         try {
