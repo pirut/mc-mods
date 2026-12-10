@@ -852,6 +852,13 @@ public final class Smoke implements ClientModInitializer {
                     String block = onServer(() -> serverPlayer().serverLevel().getBlockState(net.minecraft.core.BlockPos.containing(x, at, z)).getBlock().toString());
                     under.append(down == 0 ? "" : ", ").append(down).append(" down ").append(block);
                 }
+                String server = onServer(() -> {
+                    var p = serverPlayer();
+                    var at = net.minecraft.core.BlockPos.containing(x, top, z);
+                    return "the server has the player at " + p.getX() + " " + p.getY() + " " + p.getZ() + ", inside the zone " + io.github.pirut.microcosm.Shrinking.inside(p)
+                            + ", the spot loaded there " + p.serverLevel().isLoaded(at) + ", the player's own place loaded " + p.serverLevel().isLoaded(p.blockPosition());
+                });
+                LOG.warn("[smoke] seams: {}", server);
                 LOG.warn("[smoke] seams: no ground within 5 s for {} (in water: {}); under the spot: {} {}", name, wet, under, where());
                 onServer(() -> {
                     serverPlayer().getAbilities().flying = true;
