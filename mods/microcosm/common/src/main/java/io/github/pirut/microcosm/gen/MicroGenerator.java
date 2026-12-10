@@ -147,6 +147,7 @@ public final class MicroGenerator implements CubeGenerator {
     /** Regions looked at in a tick: most have no cube loaded and cost next to nothing. */
     /** One changed normal block makes 27 or more regions stale; all of them go in one tick, so water never stands a tick beside a neighbour's old air. */
     private static final int REGIONS_A_TICK = 48;
+    private static final long REMAKE_NANOS = 30_000_000L;
 
     /**
      * Columns of the normal world (as block positions at height 0) in which a block changed: the sky over their small
@@ -213,7 +214,9 @@ public final class MicroGenerator implements CubeGenerator {
         }
         int cubes = MicroSpace.SCALE >> 4;
         long[] keys = new long[cubes * cubes * cubes];
-        for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty(); done++) {
+        // Regions of one change go together where they are quick, but a tick is never held for long: making cubes again is done at once.
+        long until = System.nanoTime() + REMAKE_NANOS;
+        for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty() && (done == 0 || System.nanoTime() < until); done++) {
             long region = stale.removeFirstLong();
             int nx = BlockPos.getX(region), ny = BlockPos.getY(region), nz = BlockPos.getZ(region), remade = 0;
             Slots.Slot slot = slots.of(nx, ny, nz);
