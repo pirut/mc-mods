@@ -101,10 +101,13 @@ public final class MiniWorlds {
         // that as it has still to rise (or has sunk already, for one who grows): the eye goes down with what is drawn.
         // Else the eye stood too high until the player outgrew the small ground, and dropped on to the drawn one.
         float size = mc.player.getScale();
-        if (known && !broken && size <= io.github.pirut.microcosm.InPlace.WALKS && size >= io.github.pirut.microcosm.InPlace.SMALL * 1.02) {
-            return -Math.max(0, (double) Profile.DEEPEST / MicroSpace.SCALE - rise());
-        }
-        return lift(mc.player, net.minecraft.util.Mth.lerp(partialTick, mc.player.yo, mc.player.getY()));
+        double under = Math.max(0, (double) Profile.DEEPEST / MicroSpace.SCALE - rise());
+        if (known && !broken && size <= io.github.pirut.microcosm.InPlace.WALKS && size >= io.github.pirut.microcosm.InPlace.SMALL * 1.02) return -under;
+        // Past that size a growing player comes down on to the drawn ground over a few ticks: the eye is there already.
+        double feet = net.minecraft.util.Mth.lerp(partialTick, mc.player.yo, mc.player.getY()), lift = lift(mc.player, feet);
+        if (lift > 0 || !known || broken || sunkUnderfoot < 0 || mc.player.level() != world || size > 0.999F || size < io.github.pirut.microcosm.InPlace.SMALL * 1.02) return lift;
+        double ground = topUnderfoot + Math.max(0, weight() * Profile.DEEPEST - sunkUnderfoot) / MicroSpace.SCALE;
+        return Math.clamp(ground - feet, -under, 0);
     }
 
     /**
