@@ -16,6 +16,7 @@ public final class ChickenBurgerFabric implements ModInitializer {
     @Override
     public void onInitialize() {
         Registry.register(BuiltInRegistries.ITEM, ResourceLocation.fromNamespaceAndPath(ChickenBurger.MOD_ID, "chicken_burger"), CHICKEN_BURGER);
+        Registry.register(BuiltInRegistries.SOUND_EVENT, ChickenBurger.CHICKEN_BURGAH.getLocation(), ChickenBurger.CHICKEN_BURGAH);
         ItemGroupEvents.modifyEntriesEvent(CreativeModeTabs.FOOD_AND_DRINKS).register(entries -> entries.accept(CHICKEN_BURGER));
     }
 }

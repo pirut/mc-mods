@@ -45,8 +45,7 @@ public class ChickenBurgerItem extends Item {
         }
         if (!level.isClientSide) {
             entity.addEffect(new MobEffectInstance(MobEffects.SLOW_FALLING, FLUTTER_TICKS, 0, false, true, true));
-            level.playSound(null, entity.getX(), entity.getY(), entity.getZ(), SoundEvents.CHICKEN_AMBIENT, SoundSource.PLAYERS, 1.0f,
-                    0.9f + level.random.nextFloat() * 0.3f);
+            level.playSound(null, entity.getX(), entity.getY(), entity.getZ(), ChickenBurger.CHICKEN_BURGAH, SoundSource.PLAYERS, 1.0f, 1.0f);
             if (level instanceof ServerLevel server) {
                 server.sendParticles(new ItemParticleOption(ParticleTypes.ITEM, new ItemStack(Items.FEATHER)),
                         entity.getX(), entity.getY() + entity.getBbHeight() * 0.6, entity.getZ(), 16, 0.3, 0.3, 0.3, 0.05);
