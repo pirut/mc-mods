@@ -2,6 +2,7 @@ package io.github.pirut.chunks3.client;
 
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import io.github.pirut.chunks3.util.NamedThreads;
 import io.github.pirut.chunks3.CubeCodec;
@@ -171,9 +172,11 @@ public final class FarRenderer {
     private volatile double metresPerBlock;
     private final ClientCubeWorld world;
     private final Registry<Biome> biomes;
-    private final FarFaces faces = new FarFaces();
+    private final FarTextureArray textureArray = new FarTextureArray();
+    private final FarFaces faces = new FarFaces(textureArray);
     private final FarLooks looks = new FarLooks();
     @Nullable private FarGpu gpu;
+    private final PoseStack patchPose = new PoseStack();
     /** Every column's water, in shared buffers (see {@link FarWaterBuffers}). */
     private final FarWaterBuffers waterBuffers = new FarWaterBuffers();
     private final float[] waterViewBounds = new float[4];
@@ -824,6 +827,7 @@ public final class FarRenderer {
             gpu = new FarGpu();
             waterBuffers.attach(gpu);
             gpu.looks(looks);
+            gpu.textureArray(textureArray);
         }
         return gpu;
     }
@@ -1218,8 +1222,11 @@ public final class FarRenderer {
         lookZ = Math.cos(yaw);
         int bx = player.getBlockX(), bz = player.getBlockZ();
         zoom(player);
-        if (patch != null && ViewHeights.far(player.getEyePosition().y) != null) patch.drawsThisFrame("vertical view");
-        else if (patch != null) patch.tick(zoomView != null, player.getEyePosition(), player.getLookAngle(), zoomFovFactor, curvature, FarLod.nearReach());
+        if (patch != null) {
+            patch.setShaderPackActive(ShaderBlocks.packInUse());
+            if (ViewHeights.far(player.getEyePosition().y) != null) patch.drawsThisFrame("vertical view");
+            else patch.tick(zoomView != null, Minecraft.getInstance().gameRenderer.getMainCamera(), zoomFovFactor, curvature, FarLod.nearReach());
+        }
         if (submittedFrame != frame) {
             submittedFrame = frame;
             submitDue(bx, bz);
@@ -2634,7 +2641,12 @@ public final class FarRenderer {
         var heights = ViewHeights.far(position.y);
         boolean pack = ShaderBlocks.packInUse();
         if (shown == 0) {
-            if (patch != null) patch.notDrawnThisFrame(pack ? "shader pack" : heights != null ? "vertical view" : patch.shaderFailed() ? "its shader failed to build" : null);
+            if (patch != null) {
+                patch.setShaderPackActive(pack);
+                patch.notDrawnThisFrame(pack && !patch.supportsShaderPack() ? "shader pack"
+                        : heights != null ? "vertical view"
+                        : !pack && patch.shaderFailed() ? "its shader failed to build" : null);
+            }
             return;
         }
         // Where the view was worked out from: what the passes queue is placed from there (see VIEW_MARGIN).
@@ -2668,12 +2680,12 @@ public final class FarRenderer {
                 try { drawEach(gpu, nearDraws, again, near, seen, setting); }
                 finally { FarGpuTimers.end(timer, gpu.ranges, -1); }
             }
-            var patch = ShaderBlocks.voxyPatch();
-            FarLod.beginDraw(modelView, position.x, position.y, position.z, patch, gpu.voxyDrawBuffers(patch));
+            var voxyPatch = ShaderBlocks.voxyPatch();
+            FarLod.beginDraw(modelView, position.x, position.y, position.z, voxyPatch, gpu.voxyDrawBuffers(voxyPatch));
         }
         if (own && gpu.depthPrepass && FarLod.prepassReady() && gpu.prepassReady(ShaderBlocks.voxyPatch())) {
-            // No zoom patch under a shader pack (see ZoomPatch).
-            if (patch != null) patch.drawsThisFrame("shader pack");
+            LevelPasses.active().patchDraws = patch != null && patchGate(patch, true, true, camera, heights == null);
+            if (LevelPasses.active().patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
             // Depth first, then shading only the faces it kept (see FarGpu#DEPTH_PREPASS).
             long setting = Float.floatToIntBits(reach) & 0xFFFFFFFFL | PREPASSED;
             // The shading pass draws again what the pre-pass drew, so without that it needs the columns.
@@ -2717,6 +2729,7 @@ public final class FarRenderer {
             gpu.cullDone();
             gpu.phase(FarGpu.ONE_PASS);
             FarLod.endShade();
+            if (LevelPasses.active().patchDraws) gpu.patchMask(null);
         } else {
             // Without far terrain's own depth, the columns inside the reach go first and on their own
             // while they leave the game's blocks alone; the rest draw as ever.
@@ -2740,8 +2753,9 @@ public final class FarRenderer {
                 gpu.plainDepth(plainDepth);
                 plainDepthPass = LevelPasses.current();
             }
-            // The zoom patch draws, and far terrain leaves its tiles to it, only in far terrain's own depth and with an unrestricted vertical view (see ZoomMask#gate).
-            LevelPasses.active().patchDraws = patch != null && patchGate(patch, precise, pack, camera, heights == null);
+            // The zoom patch draws, and far terrain leaves its tiles to it, in FarPlainDepth (plain mode) or Iris terrain buffers (shader pack) with an unrestricted vertical view.
+            boolean ownDepthForPatch = pack || precise;
+            LevelPasses.active().patchDraws = patch != null && patchGate(patch, ownDepthForPatch, pack, camera, heights == null);
             if (LevelPasses.active().patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
             if (gpu.begin(pack, pack ? ShaderBlocks.voxyPatch() : null, modelView, farProjection, position, shade, frame, false, false)) {
                 long timer = FarGpuTimers.begin("far opaque");
@@ -2762,9 +2776,13 @@ public final class FarRenderer {
             }
             if (LevelPasses.active().patchDraws) {
                 gpu.patchMask(null);
-                long timer = FarGpuTimers.begin("zoom patch");
-                try { patch.draw(modelView, plainDepth, position, curvature, gpu.atmosphere()); }
-                finally { FarGpuTimers.end(timer); }
+                if (!pack) {
+                    long timer = FarGpuTimers.begin("zoom patch");
+                    patchPose.last().pose().set(modelView);
+                    float partialTick = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+                    try { patch.drawOpaqueAndCutout(patchPose, farProjection, camera, partialTick, false); }
+                    finally { FarGpuTimers.end(timer); }
+                }
             }
         }
         if (precise) {
@@ -2788,6 +2806,15 @@ public final class FarRenderer {
         FarGpuTimers.end(deepenTimer);
         shader.clear();
         type.clearRenderState();
+        // Under an active shader pack, draw real zoom-patch cubes through Iris's terrain RenderTypes AFTER FarLod.endDraw()
+        // using the game projection (matching Iris's depthtex0 and gbufferProjectionInverse).
+        if (pack && LevelPasses.active().patchDraws && patch != null) {
+            long timer = FarGpuTimers.begin("zoom patch");
+            patchPose.last().pose().set(modelView);
+            float partialTick = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+            try { patch.drawOpaqueAndCutout(patchPose, projection, camera, partialTick, true); }
+            finally { FarGpuTimers.end(timer); }
+        }
     }
 
     /**
@@ -3857,21 +3884,28 @@ public final class FarRenderer {
     private float zoomFovFactor = 1.0f;
 
     /**
-     * Whether the zoom patch draws this frame (see {@link ZoomMask#gate}), uploading its meshes first; otherwise it is
-     * told why not, for the debug screen.
+     * Whether the zoom patch draws this frame (in {@link FarPlainDepth} for plain mode or {@link FarLod} for shader
+     * packs when {@link ZoomPatch#supportsShaderPack()}), uploading its meshes first; otherwise it is told why not.
      */
-    private static boolean patchGate(ZoomPatch patch, boolean precise, boolean pack, Camera camera, boolean unrestrictedView) {
+    private static boolean patchGate(ZoomPatch patch, boolean ownDepth, boolean pack, Camera camera, boolean unrestrictedView) {
+        patch.setShaderPackActive(pack);
         if (!unrestrictedView) {
             patch.drawsThisFrame("vertical view");
             return false;
         }
-        boolean ready = !pack && patch.shaderReady();
-        if (ZoomMask.gate(true, precise, pack, ready)) {
+        boolean ready = pack ? patch.supportsShaderPack() : patch.shaderReady();
+        if (pack) {
+            if (ownDepth && ready) {
+                patch.upload();
+                patch.drawsThisFrame(null);
+                return true;
+            }
+        } else if (ZoomMask.gate(true, ownDepth, false, ready)) {
             patch.upload();
             patch.drawsThisFrame(null);
             return true;
         }
-        patch.drawsThisFrame(pack ? "shader pack" : !ready ? "its shader failed to build"
+        patch.drawsThisFrame(pack && !ready ? "shader pack" : !ready ? "its shader failed to build"
                 : camera.getFluidInCamera() != FogType.NONE ? "camera in a fluid" : "far terrain not in its own depth this frame");
         return false;
     }
@@ -3967,157 +4001,169 @@ public final class FarRenderer {
                 Column column = shownColumn(i);
                 any = column.fade != FarGpu.FADE_IN && (column.water != null || column.hasWaterWalls());
             }
-        if (!any) return;
+        boolean drawPatchTranslucent = patch != null && LevelPasses.active().patchDraws;
+        if (!any && !drawPatchTranslucent) return;
         long start = System.nanoTime();
-        try { drawWaterColumns(camera, modelView, projection); }
+        try { drawWaterColumns(camera, modelView, projection, any, drawPatchTranslucent); }
         finally { Timings.FAR_WATER.since(start); }
     }
 
-    private void drawWaterColumns(Camera camera, Matrix4f modelView, Matrix4f projection) {
+    private void drawWaterColumns(Camera camera, Matrix4f modelView, Matrix4f projection, boolean drawFarWater, boolean drawPatchTranslucent) {
         Vec3 position = camera.getPosition();
-        RenderType type = RenderType.translucent();
-        type.setupRenderState();
-        ShaderInstance shader = RenderSystem.getShader();
-        // A vertical view leaves out columns whose water mesh lies wholly outside it, and without a pack clips and
-        // fades straddling water in colour and depth (using ViewShader when flat, or chunks3_water when curved).
+        boolean pack = ShaderBlocks.packInUse();
         io.github.pirut.chunks3.VerticalView heights = ViewHeights.far(position.y);
-        // Under the Earth's curve far water bends with far terrain, and is drawn nearer in depth instead of shrunk (see FarWaterShader).
-        ShaderInstance curved = curvature > 0 ? FarWaterShader.get() : null;
-        // With zoom cubes (only when vertical view is unrestricted), far water leaves the tiles whose water the patch drew to it,
-        // through the same shader, flat when there is no curve; with none, the game's own shader as ever.
-        ZoomMask waterMask = patch != null && LevelPasses.active().patchDraws && heights == null ? patch.mask(position, curvature, true) : null;
-        // Without a pack far water hazes with its distance as far ground does (see FarShaders#RELIEF_ON), through the same shader too.
-        boolean hazed = FarShaders.RELIEF_ON && !ShaderBlocks.packInUse();
-        ShaderInstance masked = curved == null && (waterMask != null || hazed) ? FarWaterShader.get() : null;
-        if (curved != null) {
-            shader = curved;
-            shader.safeGetUniform("EarthCurvature").set(curvature);
-            shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
-            shader.safeGetUniform("EarthDepthBias").set((float) WATER_LIFT);
-        } else if (masked != null) {
-            shader = masked;
-            shader.safeGetUniform("EarthCurvature").set(0.0F);
-            shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
-            shader.safeGetUniform("EarthDepthBias").set(0.0F);
-        }
-        float[] waterView = ViewHeights.relative(heights, position.y, waterViewBounds);
-        ShaderInstance farWater = curved != null ? curved : masked;
-        ShaderInstance viewed = heights != null && farWater == null && !ShaderBlocks.packInUse() ? ViewShader.get() : null;
-        boolean clipped = false;
-        if (viewed != null) {
-            shader = viewed;
-            ViewShader.set(shader, waterView, 0.0F, true);
-            clipped = true;
-        } else if (farWater != null) {
-            shader.safeGetUniform("EarthHaze").set(hazed ? 2.5F / Math.max(1.0F, edge()) : 0.0F);
-            shader.safeGetUniform("VerticalView").set(waterView[0], waterView[1], waterView[2], waterView[3]);
-            clipped = heights != null;
-        }
-        int clipWas = clipped ? ViewHeights.clip(true) : 0;
-        shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
-        shader.apply();
-        boolean waterMasked = waterMask != null && (curved != null || masked != null);
+        // Without a shader pack, draw plain far water in FarPlainDepth's 32-bit float depth (eliminating octave-scaling
+        // cracks and seabed z-fighting) using chunks3_water for depth absorption, waves, Fresnel, sun glint, and scattering.
+        ShaderInstance farWater = !pack ? FarWaterShader.get() : null;
+        boolean plainWaterDepth = !pack && plainDepthTexture() != 0
+                && (farWater != null || !drawFarWater) && FarWaterShader.beginPlainDepth(plainDepth);
+        Matrix4f waterProjection = plainWaterDepth ? plainDepth.projection() : projection;
         try {
-        if (waterMasked) FarWaterShader.mask(shader, waterMask);
-        // With far terrain in its own depth, far hills hide the water behind them this way instead.
-        boolean packWaterClip = ShaderBlocks.packInUse() && heights != null;
-        boolean own = ShaderBlocks.packInUse() && FarLod.active() && FarLod.beginWater();
-        long colourTimer = FarGpuTimers.begin("far water colour");
-        Uniform offset = shader.CHUNK_OFFSET, view = own || curved != null ? null : shader.MODEL_VIEW_MATRIX;
-        Matrix4f nearer = new Matrix4f();
-        double lift = WATER_LIFT / nearPlane(projection);
-        float lastX = Float.NaN, lastY = Float.NaN, lastZ = Float.NaN, lastScale = Float.NaN;
-        long place = NO_PLACE;
-        waterBuffers.begin();
-        for (int pass = 0; pass < 2; pass++) {
-            // Water walls go last: where the next level's water stands as high, its surface is
-            // already in the depth buffer and hides them, so they only show across a step.
-            IntArrayList water = pass == 0 ? waterSurfaces : waterEdges;
-            for (int i = (FAST_WATER ? water.size() : shown) - 1; i >= 0; i--) {
-                int at = FAST_WATER ? water.getInt(i) : i;
-                Column column = shownColumn(at);
-                if (!column.hasVisibleWater(heights)) continue;
-                // Water stays with the finer level where two levels fade into each other.
-                if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || (pass == 0 ? column.water == null : !column.hasWaterWalls()))) continue;
-                if (offset != null && FarWaterBuffers.BATCH) {
-                    place = waterPlace(column, position, place, (x, y, z) -> {
-                        offset.set(x, y, z);
-                        offset.upload();
-                    });
-                } else if (offset != null) {
-                    float x = (float) (column.x0 - position.x), y = (float) (column.baseY() - position.y), z = (float) (column.z0 - position.z);
-                    if (!FAST_WATER || x != lastX || y != lastY || z != lastZ) {
-                        offset.set(x, y, z);
-                        offset.upload();
-                        lastX = x; lastY = y; lastZ = z;
-                    }
+            if (drawFarWater) {
+                RenderType type = RenderType.translucent();
+                type.setupRenderState();
+                ShaderInstance shader = RenderSystem.getShader();
+                ZoomMask waterMask = patch != null && LevelPasses.active().patchDraws && heights == null ? patch.mask(position, curvature, true) : null;
+                boolean hazed = FarShaders.RELIEF_ON && !pack;
+                float[] waterView = ViewHeights.relative(heights, position.y, waterViewBounds);
+                ShaderInstance viewed = heights != null && farWater == null && !pack ? ViewShader.get() : null;
+                boolean clipped = false;
+                if (viewed != null) {
+                    shader = viewed;
+                    ViewShader.set(shader, waterView, 0.0F, true);
+                    clipped = true;
+                } else if (farWater != null) {
+                    shader = farWater;
+                    shader.safeGetUniform("EarthCurvature").set(curvature);
+                    shader.safeGetUniform("EarthFlat").set((float) EarthView.FLAT);
+                    shader.safeGetUniform("EarthDepthBias").set(plainWaterDepth ? 0.0F : (float) WATER_LIFT);
+                    shader.safeGetUniform("EarthHaze").set(hazed ? 2.5F / Math.max(1.0F, edge()) : 0.0F);
+                    shader.safeGetUniform("VerticalView").set(waterView[0], waterView[1], waterView[2], waterView[3]);
+                    clipped = heights != null;
                 }
-                if (view != null) {
-                    // In the shared depth buffer a step of depth spans hundreds of blocks kilometres
-                    // off, and a lake's bed a few blocks under its water showed through it in dark
-                    // stripes. Drawn shrunk toward the camera the water covers the same pixels, at a
-                    // depth nearer by a couple of those steps.
-                    // The box's center as AABB.getCenter() works it out, without making a Vec3 for each column.
-                    double distance = Math.sqrt(shownDistance[at] + square(column.box.minY + 0.5 * (column.box.maxY - column.box.minY) - position.y));
-                    // Batched, columns about as far away share a scale, so they can share a draw: the farthest
-                    // of their sixteenth of an octave of distance, two depth steps nearer at most 4% more.
-                    if (FarWaterBuffers.BATCH) distance = Math.pow(2.0, Math.ceil(Math.log(Math.max(distance, 1.0)) / LN2 * 16.0) / 16.0);
-                    float scale = (float) Math.max(0.8, 1.0 - distance * lift);
-                    if (!FAST_WATER || scale != lastScale) {
+                int clipWas = clipped ? ViewHeights.clip(true) : 0;
+                shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, waterProjection, Minecraft.getInstance().getWindow());
+                shader.apply();
+                if (farWater != null) {
+                    FarWaterShader.environment(shader, position, edge(), gpu == null ? 0.0F : gpu.atmosphere(),
+                            faces.waterSpriteBounds(), plainWaterDepth ? plainDepth : null);
+                }
+                boolean waterMaskBound = false;
+                try {
+                    if (farWater != null) {
+                        if (waterMask != null) {
+                            FarWaterShader.mask(shader, waterMask, position);
+                            waterMaskBound = true;
+                        } else {
+                            FarWaterShader.bindEmptyMaskIfNeeded(shader);
+                            waterMaskBound = true;
+                        }
+                    }
+                    // With far terrain in its own depth, far hills hide the water behind them this way instead.
+                    boolean packWaterClip = pack && heights != null;
+                    boolean own = pack && FarLod.active() && FarLod.beginWater();
+                    long colourTimer = FarGpuTimers.begin("far water colour");
+                    Uniform offset = shader.CHUNK_OFFSET;
+                    // No ModelViewMat octave-scaling when using 32-bit float plain depth, curved water, or FarLod!
+                    Uniform view = own || plainWaterDepth || farWater != null ? null : shader.MODEL_VIEW_MATRIX;
+                    Matrix4f nearer = new Matrix4f();
+                    double lift = WATER_LIFT / nearPlane(projection);
+                    float lastX = Float.NaN, lastY = Float.NaN, lastZ = Float.NaN, lastScale = Float.NaN;
+                    long place = NO_PLACE;
+                    waterBuffers.begin();
+                    for (int pass = 0; pass < 2; pass++) {
+                        // Water walls go last: where the next level's water stands as high, its surface is
+                        // already in the depth buffer and hides them, so they only show across a step.
+                        IntArrayList water = pass == 0 ? waterSurfaces : waterEdges;
+                        for (int i = (FAST_WATER ? water.size() : shown) - 1; i >= 0; i--) {
+                            int at = FAST_WATER ? water.getInt(i) : i;
+                            Column column = shownColumn(at);
+                            if (!column.hasVisibleWater(heights)) continue;
+                            // Water stays with the finer level where two levels fade into each other.
+                            if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || (pass == 0 ? column.water == null : !column.hasWaterWalls()))) continue;
+                            if (offset != null && FarWaterBuffers.BATCH) {
+                                place = waterPlace(column, position, place, (x, y, z) -> {
+                                    offset.set(x, y, z);
+                                    offset.upload();
+                                });
+                            } else if (offset != null) {
+                                float x = (float) (column.x0 - position.x), y = (float) (column.baseY() - position.y), z = (float) (column.z0 - position.z);
+                                if (!FAST_WATER || x != lastX || y != lastY || z != lastZ) {
+                                    offset.set(x, y, z);
+                                    offset.upload();
+                                    lastX = x; lastY = y; lastZ = z;
+                                }
+                            }
+                            if (view != null) {
+                                double distance = Math.sqrt(shownDistance[at] + square(column.box.minY + 0.5 * (column.box.maxY - column.box.minY) - position.y));
+                                if (FarWaterBuffers.BATCH) distance = Math.pow(2.0, Math.ceil(Math.log(Math.max(distance, 1.0)) / LN2 * 16.0) / 16.0);
+                                float scale = (float) Math.max(0.8, 1.0 - distance * lift);
+                                if (!FAST_WATER || scale != lastScale) {
+                                    waterBuffers.flush();
+                                    view.set(nearer.set(modelView).scale(scale));
+                                    view.upload();
+                                    lastScale = scale;
+                                }
+                            }
+                            boolean clipColumn = packWaterClip && column.waterStraddles(heights);
+                            int originY = FarWaterBuffers.BATCH ? FarWaterBuffers.region(column.baseY()) : column.baseY();
+                            float clipMinY = clipColumn ? (float) (heights.hiddenBelow() - originY) : 0.0F;
+                            float clipMaxY = clipColumn ? (float) (heights.hiddenAbove() - originY) : 0.0F;
+                            if (pass == 0) {
+                                if (clipColumn) waterBuffers.drawClipped(column.water, clipMinY, clipMaxY);
+                                else waterBuffers.draw(column.water);
+                                continue;
+                            }
+                            for (int side = 0; side < 4; side++) {
+                                FarWaterBuffers.Mesh wall = column.waterWalls[side];
+                                if (FAST_WATER ? (waterSides(at) & 1 << side) == 0 : wall == null || waterDrawn(beside(column, side))) continue;
+                                if (clipColumn) waterBuffers.drawClipped(wall, clipMinY, clipMaxY);
+                                else waterBuffers.draw(wall);
+                            }
+                        }
+                    }
+                    waterBuffers.flush();
+                    FarGpuTimers.end(colourTimer);
+                    if (offset != null) offset.set(0.0F, 0.0F, 0.0F);
+                    if (view != null) view.set(modelView);
+                    if (own) FarLod.endWater(modelView, heights, position.y, () -> {
+                        waterBuffers.begin();
+                        long at0 = NO_PLACE;
+                        for (int i = 0, count = FAST_WATER ? waterVisible.size() : shown; i < count; i++) {
+                            int at = FAST_WATER ? waterVisible.getInt(i) : i;
+                            Column column = shownColumn(at);
+                            if (!column.hasVisibleWater(heights)) continue;
+                            if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || column.water == null && !column.hasWaterWalls())) continue;
+                            at0 = waterPlace(column, position, at0, FarLod::offset);
+                            if (column.water != null) {
+                                waterBuffers.draw(column.water);
+                            }
+                            for (int side = 0; side < 4; side++) {
+                                FarWaterBuffers.Mesh wall = column.waterWalls[side];
+                                if (FAST_WATER ? (waterSides(at) & 1 << side) == 0 : wall == null || waterDrawn(beside(column, side))) continue;
+                                waterBuffers.draw(wall);
+                            }
+                        }
                         waterBuffers.flush();
-                        view.set(nearer.set(modelView).scale(scale));
-                        view.upload();
-                        lastScale = scale;
-                    }
+                    });
+                } finally {
+                    if (waterMaskBound) FarWaterShader.mask(shader, null, position);
                 }
-                boolean clipColumn = packWaterClip && column.waterStraddles(heights);
-                int originY = FarWaterBuffers.BATCH ? FarWaterBuffers.region(column.baseY()) : column.baseY();
-                float clipMinY = clipColumn ? (float) (heights.hiddenBelow() - originY) : 0.0F;
-                float clipMaxY = clipColumn ? (float) (heights.hiddenAbove() - originY) : 0.0F;
-                if (pass == 0) {
-                    if (clipColumn) waterBuffers.drawClipped(column.water, clipMinY, clipMaxY);
-                    else waterBuffers.draw(column.water);
-                    continue;
-                }
-                for (int side = 0; side < 4; side++) {
-                    FarWaterBuffers.Mesh wall = column.waterWalls[side];
-                    if (FAST_WATER ? (waterSides(at) & 1 << side) == 0 : wall == null || waterDrawn(beside(column, side))) continue;
-                    if (clipColumn) waterBuffers.drawClipped(wall, clipMinY, clipMaxY);
-                    else waterBuffers.draw(wall);
-                }
+                shader.clear();
+                if (clipped) ViewHeights.restoreClip(clipWas);
+                waterBuffers.end();
+                type.clearRenderState();
             }
-        }
-        waterBuffers.flush();
-        FarGpuTimers.end(colourTimer);
-        if (offset != null) offset.set(0.0F, 0.0F, 0.0F);
-        if (view != null) view.set(modelView);
-        if (own) FarLod.endWater(modelView, heights, position.y, () -> {
-            waterBuffers.begin();
-            long at0 = NO_PLACE;
-            for (int i = 0, count = FAST_WATER ? waterVisible.size() : shown; i < count; i++) {
-                int at = FAST_WATER ? waterVisible.getInt(i) : i;
-                Column column = shownColumn(at);
-                if (!column.hasVisibleWater(heights)) continue;
-                if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || column.water == null && !column.hasWaterWalls())) continue;
-                at0 = waterPlace(column, position, at0, FarLod::offset);
-                if (column.water != null) {
-                    waterBuffers.draw(column.water);
-                }
-                for (int side = 0; side < 4; side++) {
-                    FarWaterBuffers.Mesh wall = column.waterWalls[side];
-                    if (FAST_WATER ? (waterSides(at) & 1 << side) == 0 : wall == null || waterDrawn(beside(column, side))) continue;
-                    waterBuffers.draw(wall);
-                }
+            if (drawPatchTranslucent && heights == null) {
+                long timer = FarGpuTimers.begin("zoom patch translucent");
+                patchPose.last().pose().set(modelView);
+                float partialTick = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+                try { patch.drawTranslucent(patchPose, waterProjection, camera, partialTick, pack); }
+                finally { FarGpuTimers.end(timer); }
             }
-            waterBuffers.flush();
-        });
         } finally {
-            if (waterMasked) FarWaterShader.mask(shader, null);
+            if (plainWaterDepth) FarWaterShader.endPlainDepth();
         }
-        shader.clear();
-        if (clipped) ViewHeights.restoreClip(clipWas);
-        waterBuffers.end();
-        type.clearRenderState();
     }
 
     /**
@@ -4451,6 +4497,8 @@ public final class FarRenderer {
     void close() {
         if (plainDepth != null) plainDepth.close();
         if (patch != null) patch.close();
+        FarWaterShader.closeResources();
+        textureArray.close();
         FarGovernor.left();
         FarGpuTimers.close();
         closed = true;

@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.gen;
 
 import com.google.gson.JsonObject;
+import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.JsonOps;
 import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.doubles.DoubleList;
@@ -35,6 +36,7 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.biome.Climate;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
 import net.minecraft.world.level.levelgen.DensityFunction;
 import net.minecraft.world.level.levelgen.DensityFunctions;
@@ -74,10 +76,10 @@ final class VanillaTerrain {
      */
     private static final boolean AIR_BOUND = !"false".equals(System.getProperty("chunks3.gen.airBound"));
     /**
-     * Drops sub-voxel 3D noise octaves at far levels 3 (8-block voxels, top 8/16 octaves) and 4 (16-block voxels,
-     * top 6/16 octaves), preserving >98.4% of noise energy while skipping sub-block aliasing octaves.
+     * Drops sub-voxel 3D/2D noise octaves at coarse far levels and enables coarse-grid climate interpolation
+     * at L1/L2, preserving >98.4% of noise energy while skipping sub-voxel aliasing octaves.
      */
-    private static final boolean BAND_LIMIT = !"false".equals(System.getProperty("chunks3.cubic.bandLimit"));
+    static final boolean BAND_LIMIT = !"false".equals(System.getProperty("chunks3.cubic.bandLimit"));
 
     private static final VarHandle DOUBLE_ARRAY = MethodHandles.arrayElementVarHandle(double[].class);
     /** Exact {@code YClampedGradient(-64, 320, 1.5, -1.5)} values at each cell height. */
@@ -100,6 +102,8 @@ final class VanillaTerrain {
     @Nullable private final BlendedNoise noise;
     /** Compiled primitive evaluator for standard vanilla overworld terrain & climate; null if a datapack changes structure or airBound is off. */
     @Nullable private final CompiledOverworld compiled;
+    /** O(1) exact 5D axis-partitioned multi-noise biome lookup table; null if disabled or incompatible datapack. */
+    @Nullable private final CompiledBiomes compiledBiomes;
 
     private final Climate.Sampler climate;
     private final MultiNoiseBiomeSource biomes;
@@ -113,8 +117,8 @@ final class VanillaTerrain {
     private static final int CORNER_SIZE = 1 << 16, CORNER_MASK = CORNER_SIZE - 1;
     private static final int HEIGHT_SIZE = 1 << 18, HEIGHT_MASK = HEIGHT_SIZE - 1;
     private static final int BIOME_SIZE = 1 << 16, BIOME_MASK = BIOME_SIZE - 1;
-    /** Packs tag (bits 62..63), height+65 (bits 52..61, nonzero), x (bits 26..51), z (bits 0..25). */
-    private static final long HEIGHT_KEY_MASK = 0xC00FFFFFFFFFFFFFL;
+    /** Packs tag (bits 61..63, 0..7), height+65 (bits 52..60, 1..321), x (bits 26..51), z (bits 0..25). */
+    private static final long HEIGHT_KEY_MASK = 0xE00FFFFFFFFFFFFFL;
     private static final int HEIGHT_BIAS = 65;
 
     private final AtomicReferenceArray<CornerSlot> corners = new AtomicReferenceArray<>(CORNER_SIZE);
@@ -127,6 +131,7 @@ final class VanillaTerrain {
         Arrays.fill(a, Double.NaN);
         return a;
     });
+    private static final ThreadLocal<BatchScratch> BATCH_SCRATCH = ThreadLocal.withInitial(BatchScratch::new);
 
     /**
      * Vanilla's overworld for a seed, from the worldgen data in {@code lookup} (the server's registries, data
@@ -158,8 +163,10 @@ final class VanillaTerrain {
         this.climate = new Climate.Sampler(router.temperature().mapAll(wiring), router.vegetation().mapAll(wiring),
                 router.continents().mapAll(wiring), router.erosion().mapAll(wiring), depth, router.ridges().mapAll(wiring),
                 state.sampler().spawnTarget());
-        this.biomes = MultiNoiseBiomeSource.createFromPreset(lookup.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
-                .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD));
+        Holder<MultiNoiseBiomeSourceParameterList> preset = lookup
+                .lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+                .getOrThrow(MultiNoiseBiomeSourceParameterLists.OVERWORLD);
+        this.biomes = MultiNoiseBiomeSource.createFromPreset(preset);
         this.biomeRegistry = biomeRegistry;
         IdentityHashMap<Holder<Biome>, Holder<Biome>> resolved = new IdentityHashMap<>();
         Holder<Biome> lush = null, drip = null, deep = null;
@@ -180,17 +187,24 @@ final class VanillaTerrain {
         this.compiled = airBound && sum != null && wiring.noise != null && this.ground != null
                 ? CompiledOverworld.of(sum, router, state, wiring.noise, this.ground, this.depth, this.climate)
                 : null;
+        this.compiledBiomes = airBound
+                ? CompiledBiomes.of(preset.value().parameters(), this.biomes, this)
+                : null;
         if (airBound) {
-            LOGGER.info("Cubic terrain height reads: {}", this.compiled != null
-                    ? (BAND_LIMIT ? "compiled analytic + fused progressive + band-limited L3/L4" : "compiled analytic + fused progressive")
+            LOGGER.info("Cubic terrain height reads: {} (biomes: {})", this.compiled != null
+                    ? (BAND_LIMIT ? "compiled analytic + fused progressive + band-limited" : "compiled analytic + fused progressive")
                     : ground == null ? "every cell (the terrain is not ground plus 3D noise)"
                     : octaves == null ? "skip air by the noise's whole bound (its octaves could not be reached)"
-                    : "skip air by the noise's largest octaves");
+                    : "skip air by the noise's largest octaves",
+                    this.compiledBiomes != null ? "compiled 5D table" : "vanilla RTree");
         }
     }
 
     /** Whether the compiled analytic & fused evaluator is active (for tests). */
     boolean compiledFastPath() { return compiled != null; }
+
+    /** Whether the O(1) compiled 5D biome lookup table is active (for tests). */
+    boolean compiledBiomesActive() { return compiledBiomes != null; }
 
     /**
      * Wires a density function to the world's noises as {@link RandomState} wires its router, and swaps
@@ -321,7 +335,7 @@ final class VanillaTerrain {
     }
 
     private static long heightKey(int tag, int x, int z) {
-        return ((long) tag << 62) | ((long) (x & 0x3FFFFFF) << 26) | (z & 0x3FFFFFFL);
+        return ((long) (tag & 7) << 61) | ((long) (x & 0x3FFFFFF) << 26) | (z & 0x3FFFFFFL);
     }
 
     private static int heightSlot(long key) {
@@ -333,7 +347,7 @@ final class VanillaTerrain {
         long key = heightKey(tag, x, z);
         long entry = table.getOpaque(heightSlot(key));
         if ((entry & HEIGHT_KEY_MASK) == key) {
-            int biased = (int) ((entry >>> 52) & 0x3FFL);
+            int biased = (int) ((entry >>> 52) & 0x1FFL);
             if (biased != 0) return biased - HEIGHT_BIAS;
         }
         return Integer.MIN_VALUE;
@@ -347,7 +361,7 @@ final class VanillaTerrain {
 
     // Corner columns (near terrain & fine LODs) ---------------------------------------------------
 
-    /** Immutable-header cache entry for one 4x8x4 cell corner column, with lazy per-cell densities. */
+    /** Immutable-header cache entry for one 4x8x4 cell corner column, with lazy per-cell densities and climate. */
     static final class CornerSlot {
         final int x, z;
         final boolean has2D;
@@ -355,6 +369,8 @@ final class VanillaTerrain {
         final int startCell;
         final double[] densities;
         volatile int airFrom = -1;
+        double tempVal, vegVal;
+        volatile boolean hasClimate;
 
         CornerSlot(int x, int z, boolean has2D, double shiftX, double shiftZ, double cont, double erosion,
                    double ridges, double offset, double factor, double jaggedTerm, int startCell) {
@@ -372,6 +388,70 @@ final class VanillaTerrain {
             this.startCell = startCell;
             this.densities = new double[CELLS + 1];
             Arrays.fill(this.densities, Double.NaN);
+        }
+    }
+
+    /** Per-thread reusable primitive scratch arrays for octave-major batch 2D noise evaluation. */
+    private static final class BatchScratch {
+        final int[] ix = new int[400], iz = new int[400], idx = new int[400], slots = new int[400];
+        final double[] sx = new double[400], sz = new double[400];
+        final double[] qx = new double[400], qz = new double[400];
+        final double[] cont = new double[400], ero = new double[400], rid = new double[400];
+        final double[] temp = new double[256], veg = new double[256];
+        final double[] off = new double[400];
+        final int[] cornerH = new int[19 * 19];
+    }
+
+    /**
+     * Populates an {@code nx * nz} regular corner lattice starting at {@code (x0, z0)} with spacing {@code step},
+     * batch-evaluating all cache-missed corners in octave-major order so every Perlin table stays hot in L1 cache.
+     */
+    void fillCorners(int x0, int z0, int step, int nx, int nz, CornerSlot[] out) {
+        CompiledOverworld c = this.compiled;
+        if (c == null) {
+            for (int cj = 0; cj < nz; cj++) {
+                int cz = z0 + cj * step, row = cj * nx;
+                for (int ci = 0; ci < nx; ci++) out[row + ci] = corner(x0 + ci * step, cz);
+            }
+            return;
+        }
+        BatchScratch s = BATCH_SCRATCH.get();
+        int miss = 0;
+        for (int cj = 0; cj < nz; cj++) {
+            int cz = z0 + cj * step, row = cj * nx;
+            for (int ci = 0; ci < nx; ci++) {
+                int cx = x0 + ci * step;
+                int slot = (int) HashCommon.mix(((long) cx << 32) | (cz & 0xFFFFFFFFL)) & CORNER_MASK;
+                CornerSlot cached = corners.getAcquire(slot);
+                if (cached != null && cached.x == cx && cached.z == cz) {
+                    out[row + ci] = cached;
+                } else {
+                    s.ix[miss] = cx;
+                    s.iz[miss] = cz;
+                    s.idx[miss] = row + ci;
+                    s.slots[miss] = slot;
+                    miss++;
+                }
+            }
+        }
+        if (miss == 0) return;
+        if (miss < 4) {
+            for (int m = 0; m < miss; m++) out[s.idx[m]] = corner(s.ix[m], s.iz[m]);
+            return;
+        }
+        c.eval2DPoints(s.ix, s.iz, miss, 0, s.sx, s.sz, s.qx, s.qz, s.cont, s.ero, s.rid);
+        for (int m = 0; m < miss; m++) {
+            int cx = s.ix[m], cz = s.iz[m];
+            double cont = s.cont[m], ero = s.ero[m], rid = s.rid[m];
+            float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
+            double off = c.offset(fc, fe, fw, fpv);
+            double fac = c.factor(fc, fe, fw, fpv);
+            double jag = c.jaggedTerm(cx, cz, fc, fe, fw, fpv);
+            double yMax = 128.0 * (1.0 + off + jag + noiseMost / fac);
+            int startCell = Mth.clamp(Math.max(3, (int) Math.floor((yMax - MIN_Y) / CELL_HEIGHT) + 1), 0, CELLS);
+            CornerSlot fresh = new CornerSlot(cx, cz, true, s.sx[m], s.sz[m], cont, ero, rid, off, fac, jag, startCell);
+            corners.setRelease(s.slots[m], fresh);
+            out[s.idx[m]] = fresh;
         }
     }
 
@@ -571,24 +651,35 @@ final class VanillaTerrain {
         return MIN_Y;
     }
 
-    /** Fast analytic smooth height (no 3D noise), cached in the primitive {@link #smoothHeights} table. */
+    /** Fast exact analytic smooth height (no 3D noise), cached in the primitive {@link #smoothHeights} table. */
     int farHeightSmooth(int x, int z) {
-        int cached = lookupHeight(smoothHeights, 0, x, z);
+        return farHeightSmooth(x, z, 0);
+    }
+
+    /** Level-aware analytic smooth height: exact for {@code level <= 2} (or band-limit off), band-limited for L3–L8. */
+    int farHeightSmooth(int x, int z, int level) {
+        int eff = BAND_LIMIT && level >= 3 ? Math.min(level, 8) : 0;
+        int tag = eff == 0 ? 0 : eff - 2; // 0=exact, 1..6=L3..L8
+        int cached = lookupHeight(smoothHeights, tag, x, z);
         if (cached != Integer.MIN_VALUE) return cached;
         CompiledOverworld c = this.compiled;
         int found;
         if (c != null) {
-            double sx = c.shiftX(x, z), sz = c.shiftZ(x, z);
-            double cont = c.cont(x, z, sx, sz), ero = c.erosion(x, z, sx, sz), rid = c.ridges(x, z, sx, sz);
+            boolean skipShift = c.skipShift(eff);
+            double sx = skipShift ? 0.0 : c.shiftX(x, z);
+            double sz = skipShift ? 0.0 : c.shiftZ(x, z);
+            double cont = c.cont(x, z, sx, sz, eff);
+            double ero = c.erosion(x, z, sx, sz, eff);
+            double rid = c.ridges(x, z, sx, sz, eff);
             float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
             double off = c.offset(fc, fe, fw, fpv);
             double fac = c.factor(fc, fe, fw, fpv);
-            double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv);
+            double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv, eff);
             found = analyticSmoothHeight(off, fac, jag);
         } else {
             found = farHeightFallback(x, z, true);
         }
-        storeHeight(smoothHeights, 0, x, z, found);
+        storeHeight(smoothHeights, tag, x, z, found);
         return found;
     }
 
@@ -603,22 +694,27 @@ final class VanillaTerrain {
 
     /**
      * Level-aware far terrain height: analytic smooth for level >= 5, band-limited 3D (when enabled) for
-     * levels 3 and 4, cached per column in primitive lock-free tables.
+     * levels 2, 3 and 4, cached per column in primitive lock-free tables.
      */
     int farHeight(int x, int z, int level) {
-        if (level >= OverworldGenerator.SMOOTH_LEVEL) return farHeightSmooth(x, z);
-        int tag = (BAND_LIMIT && level == 4) ? 2 : 1;
+        if (level >= OverworldGenerator.SMOOTH_LEVEL) return farHeightSmooth(x, z, level);
+        int eff = BAND_LIMIT ? Math.max(0, Math.min(level, 4)) : 0;
+        int tag = eff == 4 ? 2 : eff == 2 ? 3 : 1;
         int cached = lookupHeight(farHeights, tag, x, z);
         if (cached != Integer.MIN_VALUE) return cached;
         CompiledOverworld c = this.compiled;
         int found;
         if (c != null) {
-            double sx = c.shiftX(x, z), sz = c.shiftZ(x, z);
-            double cont = c.cont(x, z, sx, sz), ero = c.erosion(x, z, sx, sz), rid = c.ridges(x, z, sx, sz);
+            boolean skipShift = c.skipShift(eff);
+            double sx = skipShift ? 0.0 : c.shiftX(x, z);
+            double sz = skipShift ? 0.0 : c.shiftZ(x, z);
+            double cont = c.cont(x, z, sx, sz, eff);
+            double ero = c.erosion(x, z, sx, sz, eff);
+            double rid = c.ridges(x, z, sx, sz, eff);
             float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
             double off = c.offset(fc, fe, fw, fpv);
             double fac = c.factor(fc, fe, fw, fpv);
-            double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv);
+            double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv, eff);
             found = farHeight3DCompiled(c, x, z, level, off, fac, jag);
         } else {
             found = farHeightFallback(x, z, false);
@@ -628,7 +724,7 @@ final class VanillaTerrain {
     }
 
     private int farHeight3DCompiled(CompiledOverworld c, int x, int z, int level, double offset, double factor, double jaggedTerm) {
-        int limitOcts = !BAND_LIMIT ? 16 : level >= 4 ? 6 : 8;
+        int limitOcts = !BAND_LIMIT ? 16 : level >= 4 ? 6 : level == 3 ? 8 : 10;
         int mainOcts = !BAND_LIMIT ? 8 : level >= 4 ? 5 : 6;
         double[] buf = FAR_CELL_BUF.get();
         double yZero = 128.0 * (1.0 + offset + jaggedTerm);
@@ -682,107 +778,398 @@ final class VanillaTerrain {
         return MIN_Y + top * CELL_HEIGHT + Math.min(CELL_HEIGHT - 1, (int) (t * CELL_HEIGHT));
     }
 
-    // Fused height + biome sampling for batch farGrid ---------------------------------------------
+    // Octave-major batch grid evaluators for farGrid ----------------------------------------------
 
     /**
-     * Fused smooth height + biome evaluation at {@code (x, z)} in a single 2D noise pass.
-     * Stores height in {@code outHeight[0]} and returns the resolved biome at {@code max(height, sea)}.
+     * Batch smooth 18x18 heights + 16x16 biomes for preview columns (and smooth 3D columns).
+     * Evaluates each 2D noise octave-major so Perlin tables stay L1-resident; returns false if compiled path is off.
      */
-    Holder<Biome> sampleSmoothAndBiome(int x, int z, int sea, int[] outHeight) {
+    boolean fillSmoothGrid(int level, int x0, int z0, int v, int half, int sea, int seaFloor,
+                           int[] ground, int[] water, Holder<Biome>[] interiorBiomes, @Nullable int[] centres) {
         CompiledOverworld c = this.compiled;
-        if (c == null || ((x | z) & 3) != 0) {
-            int h = farHeightSmooth(x, z);
-            outHeight[0] = h;
-            return biome(x, Math.max(h, sea), z);
+        if (c == null) return false;
+        int eff = BAND_LIMIT && level >= 3 ? Math.min(level, 8) : 0;
+        int tag = eff == 0 ? 0 : eff - 2;
+        BatchScratch s = BATCH_SCRATCH.get();
+        int gx0 = x0 - v + half, gz0 = z0 - v + half;
+        if (c.skipShift(eff)) {
+            c.eval2DGrid(gx0, gz0, v, 18, 18, eff, s.cont, s.ero, s.rid);
+            c.evalTempVegGrid(x0 + half, z0 + half, v, 16, 16, eff, s.temp, s.veg);
+        } else {
+            int p = 0;
+            for (int j = 0; j < 18; j++) {
+                int wz = gz0 + j * v;
+                for (int i = 0; i < 18; i++, p++) { s.ix[p] = gx0 + i * v; s.iz[p] = wz; }
+            }
+            c.eval2DPoints(s.ix, s.iz, 324, eff, s.sx, s.sz, s.qx, s.qz, s.cont, s.ero, s.rid);
+            int ip = 0;
+            for (int cz = 0; cz < 16; cz++) {
+                int row = (cz + 1) * 18 + 1;
+                for (int cx = 0; cx < 16; cx++, ip++) {
+                    int g = row + cx;
+                    s.qx[ip] = s.ix[g] * c.tempScale + s.sx[g];
+                    s.qz[ip] = s.iz[g] * c.tempScale + s.sz[g];
+                }
+            }
+            c.temp.samplePointsXZ(s.qx, s.qz, 256, c.tempOcts[eff], s.temp);
+            if (c.vegScale != c.tempScale) {
+                ip = 0;
+                for (int cz = 0; cz < 16; cz++) {
+                    int row = (cz + 1) * 18 + 1;
+                    for (int cx = 0; cx < 16; cx++, ip++) {
+                        int g = row + cx;
+                        s.qx[ip] = s.ix[g] * c.vegScale + s.sx[g];
+                        s.qz[ip] = s.iz[g] * c.vegScale + s.sz[g];
+                    }
+                }
+            }
+            c.veg.samplePointsXZ(s.qx, s.qz, 256, c.vegOcts[eff], s.veg);
         }
-        int cachedH = lookupHeight(smoothHeights, 0, x, z);
-        if (cachedH != Integer.MIN_VALUE) {
-            outHeight[0] = cachedH;
-            return biome(x, Math.max(cachedH, sea), z);
+        for (int j = 0; j < 18; j++) {
+            int wz = gz0 + j * v;
+            boolean inZ = j >= 1 && j <= 16;
+            int row = j * 18;
+            for (int i = 0; i < 18; i++) {
+                int g = row + i, wx = gx0 + i * v;
+                double cont = s.cont[g], ero = s.ero[g], rid = s.rid[g];
+                float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
+                double off = c.offset(fc, fe, fw, fpv);
+                double fac = c.factor(fc, fe, fw, fpv);
+                double jag = c.jaggedTerm(wx, wz, fc, fe, fw, fpv, eff);
+                int raw = analyticSmoothHeight(off, fac, jag);
+                storeHeight(smoothHeights, tag, wx, wz, raw);
+                if (raw < sea) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = sea;
+                } else {
+                    ground[g] = raw;
+                    water[g] = SurfaceGenerator.DRY;
+                }
+                if (inZ && i >= 1 && i <= 16) {
+                    int cell = (j - 1) * 16 + (i - 1);
+                    if (centres != null) centres[cell] = raw;
+                    int by = QuartPos.toBlock(QuartPos.fromBlock(Math.max(raw, sea)));
+                    interiorBiomes[cell] = lookupBiomeDirect(s.temp[cell], s.veg[cell], cont, ero, rid, off, by);
+                }
+            }
         }
-        double sx = c.shiftX(x, z), sz = c.shiftZ(x, z);
-        double cont = c.cont(x, z, sx, sz), ero = c.erosion(x, z, sx, sz), rid = c.ridges(x, z, sx, sz);
-        float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
-        double off = c.offset(fc, fe, fw, fpv);
-        double fac = c.factor(fc, fe, fw, fpv);
-        double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv);
-        int h = analyticSmoothHeight(off, fac, jag);
-        storeHeight(smoothHeights, 0, x, z, h);
-        outHeight[0] = h;
-        return biomeWith2D(c, x, Math.max(h, sea), z, sx, sz, cont, ero, rid, off);
+        return true;
     }
 
     /**
-     * Fused centre height + biome evaluation for multisampled far levels (L5–L8) whose diagonal corners
-     * {@code a, b} are already known. Writes the centre height to {@code outCentre[0]}.
+     * Batch multisampled 18x18 + checkerboard 19x19 heights and 16x16 biomes for L5–L8.
+     * Reuses cached checkerboard corners and evaluates all missed corners + 18x18 centers octave-major.
      */
-    Holder<Biome> sampleMultisampleAndBiome(int x, int z, int level, boolean smooth, int a, int b, int sea, int[] outCentre) {
+    boolean fillMultisampleGrid(int level, int x0, int z0, int v, int half, int sea, int seaFloor,
+                                int[] ground, int[] water, int[] centres, int[] diagSlope, Holder<Biome>[] interiorBiomes) {
         CompiledOverworld c = this.compiled;
-        if (c == null || ((x | z) & 3) != 0) {
-            int centre = smooth ? farHeightSmooth(x, z) : farHeight(x, z, level);
-            outCentre[0] = centre;
-            boolean wet = (centre < sea ? 1 : 0) + (a < sea ? 1 : 0) + (b < sea ? 1 : 0) >= 2;
-            return biome(x, wet ? sea : Math.max(centre, sea), z);
+        if (c == null) return false;
+        int eff = BAND_LIMIT && level >= 3 ? Math.min(level, 8) : 0;
+        int tag = eff == 0 ? 0 : eff - 2;
+        BatchScratch s = BATCH_SCRATCH.get();
+        int parity = ((x0 >> level) + (z0 >> level)) & 1;
+        int[] corner = s.cornerH;
+        int miss = 0;
+        for (int cj = 0; cj < 19; cj++) {
+            int cz = z0 + (cj - 1) * v;
+            int startCi = (cj & 1) == parity ? 0 : 1;
+            int row = cj * 19;
+            for (int ci = startCi; ci < 19; ci += 2) {
+                int cx = x0 + (ci - 1) * v;
+                int cached = lookupHeight(smoothHeights, tag, cx, cz);
+                if (cached != Integer.MIN_VALUE) {
+                    corner[row + ci] = cached;
+                } else {
+                    s.ix[miss] = cx;
+                    s.iz[miss] = cz;
+                    s.idx[miss] = row + ci;
+                    miss++;
+                }
+            }
         }
-        int tag = smooth ? 0 : (BAND_LIMIT && level == 4) ? 2 : 1;
-        int cachedH = lookupHeight(smooth ? smoothHeights : farHeights, tag, x, z);
-        if (cachedH != Integer.MIN_VALUE) {
-            outCentre[0] = cachedH;
-            boolean wet = (cachedH < sea ? 1 : 0) + (a < sea ? 1 : 0) + (b < sea ? 1 : 0) >= 2;
-            return biome(x, wet ? sea : Math.max(cachedH, sea), z);
+        if (miss > 0) {
+            c.eval2DPoints(s.ix, s.iz, miss, eff, s.sx, s.sz, s.qx, s.qz, s.cont, s.ero, s.rid);
+            for (int m = 0; m < miss; m++) {
+                int cx = s.ix[m], cz = s.iz[m];
+                double cont = s.cont[m], ero = s.ero[m], rid = s.rid[m];
+                float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
+                double off = c.offset(fc, fe, fw, fpv);
+                double fac = c.factor(fc, fe, fw, fpv);
+                double jag = c.jaggedTerm(cx, cz, fc, fe, fw, fpv, eff);
+                int h = analyticSmoothHeight(off, fac, jag);
+                corner[s.idx[m]] = h;
+                storeHeight(smoothHeights, tag, cx, cz, h);
+            }
         }
-        double sx = c.shiftX(x, z), sz = c.shiftZ(x, z);
-        double cont = c.cont(x, z, sx, sz), ero = c.erosion(x, z, sx, sz), rid = c.ridges(x, z, sx, sz);
-        float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
-        double off = c.offset(fc, fe, fw, fpv);
-        double fac = c.factor(fc, fe, fw, fpv);
-        double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv);
-        int centre = smooth ? analyticSmoothHeight(off, fac, jag) : farHeight3DCompiled(c, x, z, level, off, fac, jag);
-        storeHeight(smooth ? smoothHeights : farHeights, tag, x, z, centre);
-        outCentre[0] = centre;
-        boolean wet = (centre < sea ? 1 : 0) + (a < sea ? 1 : 0) + (b < sea ? 1 : 0) >= 2;
-        return biomeWith2D(c, x, wet ? sea : Math.max(centre, sea), z, sx, sz, cont, ero, rid, off);
+
+        int gx0 = x0 - v + half, gz0 = z0 - v + half;
+        if (c.skipShift(eff)) {
+            c.eval2DGrid(gx0, gz0, v, 18, 18, eff, s.cont, s.ero, s.rid);
+            c.evalTempVegGrid(x0 + half, z0 + half, v, 16, 16, eff, s.temp, s.veg);
+        } else {
+            int p = 0;
+            for (int j = 0; j < 18; j++) {
+                int wz = gz0 + j * v;
+                for (int i = 0; i < 18; i++, p++) { s.ix[p] = gx0 + i * v; s.iz[p] = wz; }
+            }
+            c.eval2DPoints(s.ix, s.iz, 324, eff, s.sx, s.sz, s.qx, s.qz, s.cont, s.ero, s.rid);
+            int ip = 0;
+            for (int cz = 0; cz < 16; cz++) {
+                int row = (cz + 1) * 18 + 1;
+                for (int cx = 0; cx < 16; cx++, ip++) {
+                    int g = row + cx;
+                    s.qx[ip] = s.ix[g] * c.tempScale + s.sx[g];
+                    s.qz[ip] = s.iz[g] * c.tempScale + s.sz[g];
+                }
+            }
+            c.temp.samplePointsXZ(s.qx, s.qz, 256, c.tempOcts[eff], s.temp);
+            if (c.vegScale != c.tempScale) {
+                ip = 0;
+                for (int cz = 0; cz < 16; cz++) {
+                    int row = (cz + 1) * 18 + 1;
+                    for (int cx = 0; cx < 16; cx++, ip++) {
+                        int g = row + cx;
+                        s.qx[ip] = s.ix[g] * c.vegScale + s.sx[g];
+                        s.qz[ip] = s.iz[g] * c.vegScale + s.sz[g];
+                    }
+                }
+            }
+            c.veg.samplePointsXZ(s.qx, s.qz, 256, c.vegOcts[eff], s.veg);
+        }
+
+        for (int j = 0; j < 18; j++) {
+            int wz = gz0 + j * v;
+            boolean inZ = j >= 1 && j <= 16;
+            int row = j * 18, cRow0 = j * 19, cRow1 = (j + 1) * 19;
+            for (int i = 0; i < 18; i++) {
+                int g = row + i, wx = gx0 + i * v;
+                int a, b;
+                if (((parity + i + j) & 1) == 0) {
+                    a = corner[cRow0 + i];
+                    b = corner[cRow1 + i + 1];
+                } else {
+                    a = corner[cRow1 + i];
+                    b = corner[cRow0 + i + 1];
+                }
+                double cont = s.cont[g], ero = s.ero[g], rid = s.rid[g];
+                float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
+                double off = c.offset(fc, fe, fw, fpv);
+                double fac = c.factor(fc, fe, fw, fpv);
+                double jag = c.jaggedTerm(wx, wz, fc, fe, fw, fpv, eff);
+                int centre = analyticSmoothHeight(off, fac, jag);
+                storeHeight(smoothHeights, tag, wx, wz, centre);
+                int mean = (2 * centre + a + b + 2) >> 2;
+                int peak = Math.max(centre, Math.max(a, b));
+                int y = mean + (peak - mean) / 4;
+                boolean wet = (centre < sea ? 1 : 0) + (a < sea ? 1 : 0) + (b < sea ? 1 : 0) >= 2;
+                if (wet) {
+                    ground[g] = Math.max(Math.min(sea - 1, y), seaFloor);
+                    water[g] = sea;
+                } else {
+                    ground[g] = Math.max(sea, y);
+                    water[g] = SurfaceGenerator.DRY;
+                }
+                if (inZ && i >= 1 && i <= 16) {
+                    int cell = (j - 1) * 16 + (i - 1);
+                    centres[cell] = centre;
+                    diagSlope[cell] = (Math.abs(a - centre) + Math.abs(b - centre)) / half;
+                    int by = QuartPos.toBlock(QuartPos.fromBlock(wet ? sea : Math.max(centre, sea)));
+                    interiorBiomes[cell] = lookupBiomeDirect(s.temp[cell], s.veg[cell], cont, ero, rid, off, by);
+                }
+            }
+        }
+        return true;
     }
 
     /**
-     * Fused 3D far height + biome evaluation for levels 3 and 4 at {@code (x, z)}.
-     * Writes height to {@code outHeight[0]} and returns the resolved biome at {@code max(height, sea)}.
+     * Batch 3D band-limited 18x18 heights + 16x16 biomes for L2 (when band-limited), L3 and L4.
+     * At L2, evaluates {@code (temp, veg)} on a 5x5 coarse grid (every 4 voxels = 16 blocks) and bilinearly interpolates.
      */
-    Holder<Biome> sampleFar3DAndBiome(int x, int z, int level, int sea, int[] outHeight) {
+    boolean fillFar3DGrid(int level, int x0, int z0, int v, int half, int sea, int seaFloor,
+                          int[] ground, int[] water, int[] centres, Holder<Biome>[] interiorBiomes) {
         CompiledOverworld c = this.compiled;
-        if (c == null || ((x | z) & 3) != 0) {
-            int h = farHeight(x, z, level);
-            outHeight[0] = h;
-            return biome(x, Math.max(h, sea), z);
+        if (c == null) return false;
+        int eff = BAND_LIMIT ? Math.max(0, Math.min(level, 4)) : 0;
+        int tag = eff == 4 ? 2 : eff == 2 ? 3 : 1;
+        BatchScratch s = BATCH_SCRATCH.get();
+        int gx0 = x0 - v + half, gz0 = z0 - v + half;
+        boolean coarseTempVeg = BAND_LIMIT && level == 2;
+        if (c.skipShift(eff)) {
+            c.eval2DGrid(gx0, gz0, v, 18, 18, eff, s.cont, s.ero, s.rid);
+            c.evalTempVegGrid(x0 + half, z0 + half, v, 16, 16, eff, s.temp, s.veg);
+        } else {
+            int p = 0;
+            for (int j = 0; j < 18; j++) {
+                int wz = gz0 + j * v;
+                for (int i = 0; i < 18; i++, p++) { s.ix[p] = gx0 + i * v; s.iz[p] = wz; }
+            }
+            c.eval2DPoints(s.ix, s.iz, 324, eff, s.sx, s.sz, s.qx, s.qz, s.cont, s.ero, s.rid);
+            if (coarseTempVeg) {
+                // 5x5 coarse grid on existing 18x18 points {1, 5, 9, 13, 17} (every 4 voxels = 16 blocks).
+                int k = 0;
+                for (int gj = 0; gj < 5; gj++) {
+                    int row = (1 + (gj << 2)) * 18;
+                    for (int gi = 0; gi < 5; gi++, k++) {
+                        int g = row + 1 + (gi << 2);
+                        s.qx[k] = s.ix[g] * c.tempScale + s.sx[g];
+                        s.qz[k] = s.iz[g] * c.tempScale + s.sz[g];
+                    }
+                }
+                c.temp.samplePointsXZ(s.qx, s.qz, 25, c.tempOcts[eff], s.temp);
+                if (c.vegScale != c.tempScale) {
+                    k = 0;
+                    for (int gj = 0; gj < 5; gj++) {
+                        int row = (1 + (gj << 2)) * 18;
+                        for (int gi = 0; gi < 5; gi++, k++) {
+                            int g = row + 1 + (gi << 2);
+                            s.qx[k] = s.ix[g] * c.vegScale + s.sx[g];
+                            s.qz[k] = s.iz[g] * c.vegScale + s.sz[g];
+                        }
+                    }
+                }
+                c.veg.samplePointsXZ(s.qx, s.qz, 25, c.vegOcts[eff], s.veg);
+            } else {
+                int ip = 0;
+                for (int cz = 0; cz < 16; cz++) {
+                    int row = (cz + 1) * 18 + 1;
+                    for (int cx = 0; cx < 16; cx++, ip++) {
+                        int g = row + cx;
+                        s.qx[ip] = s.ix[g] * c.tempScale + s.sx[g];
+                        s.qz[ip] = s.iz[g] * c.tempScale + s.sz[g];
+                    }
+                }
+                c.temp.samplePointsXZ(s.qx, s.qz, 256, c.tempOcts[eff], s.temp);
+                if (c.vegScale != c.tempScale) {
+                    ip = 0;
+                    for (int cz = 0; cz < 16; cz++) {
+                        int row = (cz + 1) * 18 + 1;
+                        for (int cx = 0; cx < 16; cx++, ip++) {
+                            int g = row + cx;
+                            s.qx[ip] = s.ix[g] * c.vegScale + s.sx[g];
+                            s.qz[ip] = s.iz[g] * c.vegScale + s.sz[g];
+                        }
+                    }
+                }
+                c.veg.samplePointsXZ(s.qx, s.qz, 256, c.vegOcts[eff], s.veg);
+            }
         }
-        int tag = (BAND_LIMIT && level == 4) ? 2 : 1;
-        int cachedH = lookupHeight(farHeights, tag, x, z);
-        if (cachedH != Integer.MIN_VALUE) {
-            outHeight[0] = cachedH;
-            return biome(x, Math.max(cachedH, sea), z);
+
+        for (int j = 0; j < 18; j++) {
+            int wz = gz0 + j * v;
+            boolean inZ = j >= 1 && j <= 16;
+            int row = j * 18;
+            for (int i = 0; i < 18; i++) {
+                int g = row + i, wx = gx0 + i * v;
+                double cont = s.cont[g], ero = s.ero[g], rid = s.rid[g];
+                float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
+                double off = c.offset(fc, fe, fw, fpv);
+                int raw = lookupHeight(farHeights, tag, wx, wz);
+                if (raw == Integer.MIN_VALUE) {
+                    double fac = c.factor(fc, fe, fw, fpv);
+                    double jag = c.jaggedTerm(wx, wz, fc, fe, fw, fpv, eff);
+                    raw = farHeight3DCompiled(c, wx, wz, level, off, fac, jag);
+                    storeHeight(farHeights, tag, wx, wz, raw);
+                }
+                if (raw < sea) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = sea;
+                } else {
+                    ground[g] = raw;
+                    water[g] = SurfaceGenerator.DRY;
+                }
+                if (inZ && i >= 1 && i <= 16) {
+                    int cx = i - 1, cz = j - 1, cell = cz * 16 + cx;
+                    centres[cell] = raw;
+                    double tVal, vVal;
+                    if (coarseTempVeg) {
+                        int gi = cx >> 2, gj = cz >> 2;
+                        double fx = (cx & 3) * 0.25, fz = (cz & 3) * 0.25;
+                        int r0 = gj * 5 + gi, r1 = r0 + 5;
+                        tVal = Mth.lerp2(fx, fz, s.temp[r0], s.temp[r0 + 1], s.temp[r1], s.temp[r1 + 1]);
+                        vVal = Mth.lerp2(fx, fz, s.veg[r0], s.veg[r0 + 1], s.veg[r1], s.veg[r1 + 1]);
+                    } else {
+                        tVal = s.temp[cell];
+                        vVal = s.veg[cell];
+                    }
+                    int by = QuartPos.toBlock(QuartPos.fromBlock(Math.max(raw, sea)));
+                    interiorBiomes[cell] = lookupBiomeDirect(tVal, vVal, cont, ero, rid, off, by);
+                }
+            }
         }
-        double sx = c.shiftX(x, z), sz = c.shiftZ(x, z);
-        double cont = c.cont(x, z, sx, sz), ero = c.erosion(x, z, sx, sz), rid = c.ridges(x, z, sx, sz);
-        float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
-        double off = c.offset(fc, fe, fw, fpv);
-        double fac = c.factor(fc, fe, fw, fpv);
-        double jag = c.jaggedTerm(x, z, fc, fe, fw, fpv);
-        int h = farHeight3DCompiled(c, x, z, level, off, fac, jag);
-        storeHeight(farHeights, tag, x, z, h);
-        outHeight[0] = h;
-        return biomeWith2D(c, x, Math.max(h, sea), z, sx, sz, cont, ero, rid, off);
+        return true;
+    }
+
+    /** Evaluates and caches {@code (temp, veg)} on {@code corner}, writing into {@code outT[idx], outV[idx]}. */
+    boolean cornerClimate(CornerSlot corner, double[] outT, double[] outV, int idx) {
+        CompiledOverworld c = this.compiled;
+        if (c == null || !corner.has2D) return false;
+        double t, v;
+        if (corner.hasClimate) {
+            t = corner.tempVal;
+            v = corner.vegVal;
+        } else {
+            t = c.temp(corner.x, corner.z, corner.shiftX, corner.shiftZ);
+            v = c.veg(corner.x, corner.z, corner.shiftX, corner.shiftZ);
+            corner.tempVal = t;
+            corner.vegVal = v;
+            corner.hasClimate = true;
+        }
+        outT[idx] = t;
+        outV[idx] = v;
+        return true;
+    }
+
+    /** Biome at {@code (corner.x, y, corner.z)} using interpolated {@code (temp, veg)} and corner's cached 2D terrain. */
+    Holder<Biome> biomeFromCornerClimate(CornerSlot corner, int y, double temp, double veg) {
+        if (compiled != null && corner.has2D) {
+            return lookupBiomeDirect(temp, veg, corner.cont, corner.erosion, corner.ridges, corner.offset,
+                    QuartPos.toBlock(QuartPos.fromBlock(y)));
+        }
+        return biome(corner.x, y, corner.z);
     }
 
     /** Biome at {@code (corner.x, y, corner.z)}, reusing the 2D climate already cached on {@code corner}. */
     Holder<Biome> biomeFromCorner(CornerSlot corner, int y) {
         CompiledOverworld c = this.compiled;
         if (c != null && corner.has2D) {
-            return biomeWith2D(c, corner.x, y, corner.z, corner.shiftX, corner.shiftZ, corner.cont, corner.erosion, corner.ridges, corner.offset);
+            double t, v;
+            if (corner.hasClimate) {
+                t = corner.tempVal;
+                v = corner.vegVal;
+            } else {
+                t = c.temp(corner.x, corner.z, corner.shiftX, corner.shiftZ);
+                v = c.veg(corner.x, corner.z, corner.shiftX, corner.shiftZ);
+                corner.tempVal = t;
+                corner.vegVal = v;
+                corner.hasClimate = true;
+            }
+            return lookupBiomeDirect(t, v, corner.cont, corner.erosion, corner.ridges, corner.offset,
+                    QuartPos.toBlock(QuartPos.fromBlock(y)));
         }
         return biome(corner.x, y, corner.z);
     }
 
     // Biomes --------------------------------------------------------------------------------------
+
+    /** Level-aware far biome: exact for L0–L3 (or band-limit off), band-limited 2D climate for L4–L8. */
+    Holder<Biome> farBiome(int x, int y, int z, int level) {
+        CompiledOverworld c = this.compiled;
+        if (!BAND_LIMIT || level < 3 || c == null) return biome(x, y, z);
+        int eff = Math.min(level, 8);
+        int bx = QuartPos.toBlock(QuartPos.fromBlock(x));
+        int by = QuartPos.toBlock(QuartPos.fromBlock(y));
+        int bz = QuartPos.toBlock(QuartPos.fromBlock(z));
+        boolean skipShift = c.skipShift(eff);
+        double sx = skipShift ? 0.0 : c.shiftX(bx, bz);
+        double sz = skipShift ? 0.0 : c.shiftZ(bx, bz);
+        double cont = c.cont(bx, bz, sx, sz, eff);
+        double ero = c.erosion(bx, bz, sx, sz, eff);
+        double rid = c.ridges(bx, bz, sx, sz, eff);
+        double off = c.offset((float) cont, (float) ero, (float) rid, CompiledOverworld.peaksAndValleys(rid));
+        double t = c.temp(bx, bz, sx, sz, eff);
+        double v = c.veg(bx, bz, sx, sz, eff);
+        return lookupBiomeDirect(t, v, cont, ero, rid, off, by);
+    }
 
     /**
      * Vanilla's biome at a block, by its 4-block quart as vanilla's biome source gives it. Near the
@@ -803,15 +1190,24 @@ final class VanillaTerrain {
             // Reuse 2D climate if this quart corner is already hot in the corner cache.
             int cSlot = (int) HashCommon.mix(((long) bx << 32) | (bz & 0xFFFFFFFFL)) & CORNER_MASK;
             CornerSlot cs = corners.getAcquire(cSlot);
-            double sx, sz, cont, ero, rid, off;
+            double t, v, cont, ero, rid, off;
             if (cs != null && cs.x == bx && cs.z == bz && cs.has2D) {
-                sx = cs.shiftX; sz = cs.shiftZ; cont = cs.cont; ero = cs.erosion; rid = cs.ridges; off = cs.offset;
+                cont = cs.cont; ero = cs.erosion; rid = cs.ridges; off = cs.offset;
+                if (cs.hasClimate) {
+                    t = cs.tempVal; v = cs.vegVal;
+                } else {
+                    t = c.temp(bx, bz, cs.shiftX, cs.shiftZ);
+                    v = c.veg(bx, bz, cs.shiftX, cs.shiftZ);
+                    cs.tempVal = t; cs.vegVal = v; cs.hasClimate = true;
+                }
             } else {
-                sx = c.shiftX(bx, bz); sz = c.shiftZ(bx, bz);
+                double sx = c.shiftX(bx, bz), sz = c.shiftZ(bx, bz);
                 cont = c.cont(bx, bz, sx, sz); ero = c.erosion(bx, bz, sx, sz); rid = c.ridges(bx, bz, sx, sz);
                 off = c.offset((float) cont, (float) ero, (float) rid, CompiledOverworld.peaksAndValleys(rid));
+                t = c.temp(bx, bz, sx, sz);
+                v = c.veg(bx, bz, sx, sz);
             }
-            resolved = lookupBiomeWith2D(c, bx, QuartPos.toBlock(qy), bz, sx, sz, cont, ero, rid, off);
+            resolved = lookupBiomeDirect(t, v, cont, ero, rid, off, QuartPos.toBlock(qy));
         } else {
             Holder<Biome> raw = biomes.getNoiseBiome(qx, qy, qz, climate);
             for (int up = 1; up <= 8 && isCaveRaw(raw); up++) raw = biomes.getNoiseBiome(qx, qy + up * 2, qz, climate);
@@ -821,27 +1217,23 @@ final class VanillaTerrain {
         return resolved;
     }
 
-    /** Looks up and caches the biome at {@code (bx, y, bz)} where {@code bx, bz} are quart-aligned (multiples of 4). */
-    private Holder<Biome> biomeWith2D(CompiledOverworld c, int bx, int y, int bz,
-                                      double sx, double sz, double cont, double ero, double rid, double off) {
-        int qx = bx >> 2, qy = QuartPos.fromBlock(y), qz = bz >> 2;
-        long key = SectionPos.asLong(qx, qy, qz);
-        int slot = (int) HashCommon.mix(key) & BIOME_MASK;
-        BiomeSlot cached = biomeCache.getAcquire(slot);
-        if (cached != null && cached.key == key) return cached.biome;
-        Holder<Biome> resolved = lookupBiomeWith2D(c, bx, QuartPos.toBlock(qy), bz, sx, sz, cont, ero, rid, off);
-        biomeCache.setRelease(slot, new BiomeSlot(key, resolved));
-        return resolved;
-    }
-
-    private Holder<Biome> lookupBiomeWith2D(CompiledOverworld c, int bx, int by, int bz,
-                                            double sx, double sz, double cont, double ero, double rid, double off) {
-        long tq = Climate.quantizeCoord((float) c.temp(bx, bz, sx, sz));
-        long hq = Climate.quantizeCoord((float) c.veg(bx, bz, sx, sz));
+    /** Direct 5D biome lookup from evaluated climate channels using {@link CompiledBiomes}, falling back to RTree. */
+    private Holder<Biome> lookupBiomeDirect(double temp, double veg, double cont, double ero, double rid, double off, int by) {
+        long tq = Climate.quantizeCoord((float) temp);
+        long hq = Climate.quantizeCoord((float) veg);
         long cq = Climate.quantizeCoord((float) cont);
         long eq = Climate.quantizeCoord((float) ero);
         long wq = Climate.quantizeCoord((float) rid);
         long dq = Climate.quantizeCoord((float) (Mth.clampedMap((double) by, -64.0, 320.0, 1.5, -1.5) + off));
+        CompiledBiomes cb = this.compiledBiomes;
+        if (cb != null) {
+            Holder<Biome> hit = cb.lookup(tq, hq, cq, eq, dq, wq, by, off);
+            if (hit != null) return hit;
+        }
+        return lookupBiomeRTree(tq, hq, cq, eq, dq, wq, by, off);
+    }
+
+    Holder<Biome> lookupBiomeRTree(long tq, long hq, long cq, long eq, long dq, long wq, int by, double off) {
         Holder<Biome> raw = biomes.getNoiseBiome(new Climate.TargetPoint(tq, hq, cq, eq, dq, wq));
         for (int up = 1; up <= 8 && isCaveRaw(raw); up++) {
             long raisedDepth = Climate.quantizeCoord((float) (Mth.clampedMap((double) (by + up * 8), -64.0, 320.0, 1.5, -1.5) + off));
@@ -850,11 +1242,11 @@ final class VanillaTerrain {
         return resolveBiome(raw);
     }
 
-    private boolean isCaveRaw(Holder<Biome> b) {
+    boolean isCaveRaw(Holder<Biome> b) {
         return b == rawLush || b == rawDripstone || b == rawDeepDark;
     }
 
-    private Holder<Biome> resolveBiome(Holder<Biome> source) {
+    Holder<Biome> resolveBiome(Holder<Biome> source) {
         Holder<Biome> mapped = resolvedHolders.get(source);
         if (mapped != null) return mapped;
         return source.unwrapKey().flatMap(biomeRegistry::getHolder)
@@ -999,29 +1391,35 @@ final class VanillaTerrain {
     // Compiled primitive Overworld evaluator ------------------------------------------------------
 
     /**
-     * Inline Perlin octave matching {@link ImprovedNoise} bit-for-bit, with doubled permutation table,
-     * branchless gradient dot product, and precomputed {@code y=0} and {@code z=0} 2D slices.
+     * Inline Perlin octave matching {@link ImprovedNoise} bit-for-bit, with pre-baked branchless gradient tables
+     * (zero 16-way switches), precomputed {@code y=0} permutation tables, and octave-major batch evaluators.
      */
     private static final class FastOctave {
         private static final Field PERM_FIELD = findField(ImprovedNoise.class, byte[].class);
+        private static final double[] GX = { 1, -1,  1, -1,  1, -1,  1, -1,  0,  0,  0,  0,  1,  0, -1,  0 };
+        private static final double[] GY = { 1,  1, -1, -1,  0,  0,  0,  0,  1, -1,  1, -1,  1, -1,  1, -1 };
+        private static final double[] GZ = { 0,  0,  0,  0,  1,  1, -1, -1,  1,  1, -1, -1,  0,  1,  0, -1 };
 
-        final int[] perm;
+        @Nullable final int[] perm;
+        final double[] px, pz;
+        @Nullable final double[] py, py0, py1, pz0, pz1;
+        @Nullable final int[] k0Table, l0Table;
         final double xo, yo, zo;
-        final int pY0, pY1;
-        final double dy0, dy1, sy0;
-        final int pZ0, pZ1;
-        final double dz0, dz1, sz0;
+        final int pY0, pY1, pZ0, pZ1;
+        final double dy0, dy1, sy0, dz0, dz1, sz0;
 
-        private FastOctave(ImprovedNoise noise, byte[] rawP) {
+        private FastOctave(ImprovedNoise noise, byte[] rawP, boolean for2D, boolean forXY) {
             this.xo = noise.xo;
             this.yo = noise.yo;
             this.zo = noise.zo;
-            this.perm = new int[512];
+            int[] p = new int[512];
             for (int i = 0; i < 256; i++) {
                 int v = rawP[i] & 0xFF;
-                perm[i] = v;
-                perm[i + 256] = v;
+                p[i] = v;
+                p[i + 256] = v;
             }
+            this.perm = (!for2D || forXY) ? p : null;
+
             int j = Mth.floor(yo);
             this.pY0 = j & 255;
             this.pY1 = (j + 1) & 255;
@@ -1035,11 +1433,48 @@ final class VanillaTerrain {
             this.dz0 = zo - k;
             this.dz1 = dz0 - 1.0;
             this.sz0 = dz0 * dz0 * dz0 * (dz0 * (dz0 * 6.0 - 15.0) + 10.0);
+
+            this.px = new double[512];
+            this.pz = new double[512];
+            this.py = (!for2D || forXY) ? new double[512] : null;
+            this.py0 = for2D ? new double[512] : null;
+            this.py1 = for2D ? new double[512] : null;
+            this.pz0 = forXY ? new double[512] : null;
+            this.pz1 = forXY ? new double[512] : null;
+            for (int i = 0; i < 512; i++) {
+                int g = p[i] & 15;
+                px[i] = GX[g];
+                pz[i] = GZ[g];
+                if (py != null) py[i] = GY[g];
+                if (py0 != null) {
+                    py0[i] = GY[g] * dy0;
+                    py1[i] = GY[g] * dy1;
+                }
+                if (pz0 != null) {
+                    pz0[i] = GZ[g] * dz0;
+                    pz1[i] = GZ[g] * dz1;
+                }
+            }
+            if (for2D) {
+                int[] k0T = new int[257], l0T = new int[257];
+                for (int ix = 0; ix < 256; ix++) {
+                    int pi = p[ix];
+                    k0T[ix] = p[pi + pY0];
+                    l0T[ix] = p[pi + pY1];
+                }
+                k0T[256] = k0T[0];
+                l0T[256] = l0T[0];
+                this.k0Table = k0T;
+                this.l0Table = l0T;
+            } else {
+                this.k0Table = null;
+                this.l0Table = null;
+            }
         }
 
-        @Nullable static FastOctave of(@Nullable ImprovedNoise noise) throws ReflectiveOperationException {
+        @Nullable static FastOctave of(@Nullable ImprovedNoise noise, boolean for2D, boolean forXY) throws ReflectiveOperationException {
             if (noise == null || PERM_FIELD == null) return null;
-            return new FastOctave(noise, (byte[]) PERM_FIELD.get(noise));
+            return new FastOctave(noise, (byte[]) PERM_FIELD.get(noise), for2D, forXY);
         }
 
         @Nullable private static Field findField(Class<?> owner, Class<?> type) {
@@ -1052,29 +1487,11 @@ final class VanillaTerrain {
             return null;
         }
 
-        private static double wrap(double v) {
+        static double wrap(double v) {
             return (v > -16777216.0 && v < 16777216.0) ? v : PerlinNoise.wrap(v);
         }
 
-        private static double gradDot(int g, double x, double y, double z) {
-            return switch (g & 15) {
-                case 0, 12 -> x + y;
-                case 1, 14 -> -x + y;
-                case 2 -> x - y;
-                case 3 -> -x - y;
-                case 4 -> x + z;
-                case 5 -> -x + z;
-                case 6 -> x - z;
-                case 7 -> -x - z;
-                case 8 -> y + z;
-                case 9, 13 -> -y + z;
-                case 10 -> y - z;
-                case 11, 15 -> -y - z;
-                default -> 0.0;
-            };
-        }
-
-        /** Exact match to {@code ImprovedNoise.noise(x, 0.0, z, 0.0, 0.0)}. */
+        /** Exact bit-for-bit match to {@code ImprovedNoise.noise(x, 0.0, z, 0.0, 0.0)} with zero branches. */
         double noiseXZ(double x, double z) {
             double d0 = x + xo;
             double d2 = z + zo;
@@ -1082,19 +1499,19 @@ final class VanillaTerrain {
             int k = (int) d2; if (d2 < k) k--;
             double dx = d0 - i, dz = d2 - k;
             int ix = i & 255, kz = k & 255;
-            int[] p = this.perm;
-            int pi = p[ix], pj = p[ix + 1];
-            int k0 = p[pi + pY0], l0 = p[pi + pY1];
-            int i1 = p[pj + pY0], j1 = p[pj + pY1];
+            int[] k0T = this.k0Table, l0T = this.l0Table;
+            int h0 = k0T[ix] + kz, h1 = k0T[ix + 1] + kz;
+            int h2 = l0T[ix] + kz, h3 = l0T[ix + 1] + kz;
             double dx1 = dx - 1.0, dz1 = dz - 1.0;
-            double c0 = gradDot(p[k0 + kz], dx, dy0, dz);
-            double c1 = gradDot(p[i1 + kz], dx1, dy0, dz);
-            double c2 = gradDot(p[l0 + kz], dx, dy1, dz);
-            double c3 = gradDot(p[j1 + kz], dx1, dy1, dz);
-            double c4 = gradDot(p[k0 + kz + 1], dx, dy0, dz1);
-            double c5 = gradDot(p[i1 + kz + 1], dx1, dy0, dz1);
-            double c6 = gradDot(p[l0 + kz + 1], dx, dy1, dz1);
-            double c7 = gradDot(p[j1 + kz + 1], dx1, dy1, dz1);
+            double[] px = this.px, pz = this.pz, py0 = this.py0, py1 = this.py1;
+            double c0 = px[h0] * dx + py0[h0] + pz[h0] * dz;
+            double c1 = px[h1] * dx1 + py0[h1] + pz[h1] * dz;
+            double c2 = px[h2] * dx + py1[h2] + pz[h2] * dz;
+            double c3 = px[h3] * dx1 + py1[h3] + pz[h3] * dz;
+            double c4 = px[h0 + 1] * dx + py0[h0 + 1] + pz[h0 + 1] * dz1;
+            double c5 = px[h1 + 1] * dx1 + py0[h1 + 1] + pz[h1 + 1] * dz1;
+            double c6 = px[h2 + 1] * dx + py1[h2 + 1] + pz[h2 + 1] * dz1;
+            double c7 = px[h3 + 1] * dx1 + py1[h3 + 1] + pz[h3 + 1] * dz1;
             double sx = dx * dx * dx * (dx * (dx * 6.0 - 15.0) + 10.0);
             double sz = dz * dz * dz * (dz * (dz * 6.0 - 15.0) + 10.0);
             double lx0 = c0 + sx * (c1 - c0);
@@ -1106,7 +1523,105 @@ final class VanillaTerrain {
             return ly0 + sz * (ly1 - ly0);
         }
 
-        /** Exact match to {@code ImprovedNoise.noise(x, y, 0.0, 0.0, 0.0)} (used by ShiftB). */
+        /** Octave-major regular 2D grid evaluation with hoisted Z per row and L1-hot gradient tables. */
+        void addGridXZ(int x0, int z0, int step, int nx, int nz, double scale, double freq, double weight, double[] out, boolean init) {
+            double[] px = this.px, pz = this.pz, py0 = this.py0, py1 = this.py1;
+            int[] k0T = this.k0Table, l0T = this.l0Table;
+            double xo = this.xo, zo = this.zo, sy0 = this.sy0;
+            double xMin = x0 * scale * freq, xMax = (x0 + (nx - 1) * step) * scale * freq;
+            double zMin = z0 * scale * freq, zMax = (z0 + (nz - 1) * step) * scale * freq;
+            boolean noWrap = xMin > -16777216.0 && xMax < 16777216.0 && zMin > -16777216.0 && zMax < 16777216.0;
+            int idx = 0;
+            if (noWrap) {
+                for (int j = 0; j < nz; j++) {
+                    double d2 = (z0 + j * step) * scale * freq + zo;
+                    int k = (int) d2; if (d2 < k) k--;
+                    double dz = d2 - k, dz1 = dz - 1.0;
+                    int kz = k & 255;
+                    double sz = dz * dz * dz * (dz * (dz * 6.0 - 15.0) + 10.0);
+                    for (int i = 0; i < nx; i++, idx++) {
+                        double d0 = (x0 + i * step) * scale * freq + xo;
+                        int ii = (int) d0; if (d0 < ii) ii--;
+                        double dx = d0 - ii, dx1 = dx - 1.0;
+                        int ix = ii & 255;
+                        int h0 = k0T[ix] + kz, h1 = k0T[ix + 1] + kz;
+                        int h2 = l0T[ix] + kz, h3 = l0T[ix + 1] + kz;
+                        double c0 = px[h0] * dx + py0[h0] + pz[h0] * dz;
+                        double c1 = px[h1] * dx1 + py0[h1] + pz[h1] * dz;
+                        double c2 = px[h2] * dx + py1[h2] + pz[h2] * dz;
+                        double c3 = px[h3] * dx1 + py1[h3] + pz[h3] * dz;
+                        double c4 = px[h0 + 1] * dx + py0[h0 + 1] + pz[h0 + 1] * dz1;
+                        double c5 = px[h1 + 1] * dx1 + py0[h1 + 1] + pz[h1 + 1] * dz1;
+                        double c6 = px[h2 + 1] * dx + py1[h2 + 1] + pz[h2 + 1] * dz1;
+                        double c7 = px[h3 + 1] * dx1 + py1[h3 + 1] + pz[h3 + 1] * dz1;
+                        double sx = dx * dx * dx * (dx * (dx * 6.0 - 15.0) + 10.0);
+                        double lx0 = c0 + sx * (c1 - c0);
+                        double lx1 = c2 + sx * (c3 - c2);
+                        double lx2 = c4 + sx * (c5 - c4);
+                        double lx3 = c6 + sx * (c7 - c6);
+                        double ly0 = lx0 + sy0 * (lx1 - lx0);
+                        double ly1 = lx2 + sy0 * (lx3 - lx2);
+                        double val = (ly0 + sz * (ly1 - ly0)) * weight;
+                        out[idx] = init ? val : out[idx] + val;
+                    }
+                }
+            } else {
+                for (int j = 0; j < nz; j++) {
+                    double rz = wrap((z0 + j * step) * scale * freq);
+                    for (int i = 0; i < nx; i++, idx++) {
+                        double val = noiseXZ(wrap((x0 + i * step) * scale * freq), rz) * weight;
+                        out[idx] = init ? val : out[idx] + val;
+                    }
+                }
+            }
+        }
+
+        /** Octave-major scattered 2D XZ evaluation keeping this octave's tables hot in L1 cache. */
+        void addPointsXZ(double[] xs, double[] zs, int count, double freq, double weight, double[] out, boolean init) {
+            double[] px = this.px, pz = this.pz, py0 = this.py0, py1 = this.py1;
+            int[] k0T = this.k0Table, l0T = this.l0Table;
+            double xo = this.xo, zo = this.zo, sy0 = this.sy0;
+            for (int m = 0; m < count; m++) {
+                double rx = xs[m] * freq, rz = zs[m] * freq;
+                double d0 = (rx > -16777216.0 && rx < 16777216.0 ? rx : PerlinNoise.wrap(rx)) + xo;
+                double d2 = (rz > -16777216.0 && rz < 16777216.0 ? rz : PerlinNoise.wrap(rz)) + zo;
+                int ii = (int) d0; if (d0 < ii) ii--;
+                int kk = (int) d2; if (d2 < kk) kk--;
+                double dx = d0 - ii, dz = d2 - kk;
+                int ix = ii & 255, kz = kk & 255;
+                int h0 = k0T[ix] + kz, h1 = k0T[ix + 1] + kz;
+                int h2 = l0T[ix] + kz, h3 = l0T[ix + 1] + kz;
+                double dx1 = dx - 1.0, dz1 = dz - 1.0;
+                double c0 = px[h0] * dx + py0[h0] + pz[h0] * dz;
+                double c1 = px[h1] * dx1 + py0[h1] + pz[h1] * dz;
+                double c2 = px[h2] * dx + py1[h2] + pz[h2] * dz;
+                double c3 = px[h3] * dx1 + py1[h3] + pz[h3] * dz;
+                double c4 = px[h0 + 1] * dx + py0[h0 + 1] + pz[h0 + 1] * dz1;
+                double c5 = px[h1 + 1] * dx1 + py0[h1 + 1] + pz[h1 + 1] * dz1;
+                double c6 = px[h2 + 1] * dx + py1[h2 + 1] + pz[h2 + 1] * dz1;
+                double c7 = px[h3 + 1] * dx1 + py1[h3 + 1] + pz[h3 + 1] * dz1;
+                double sx = dx * dx * dx * (dx * (dx * 6.0 - 15.0) + 10.0);
+                double sz = dz * dz * dz * (dz * (dz * 6.0 - 15.0) + 10.0);
+                double lx0 = c0 + sx * (c1 - c0);
+                double lx1 = c2 + sx * (c3 - c2);
+                double lx2 = c4 + sx * (c5 - c4);
+                double lx3 = c6 + sx * (c7 - c6);
+                double ly0 = lx0 + sy0 * (lx1 - lx0);
+                double ly1 = lx2 + sy0 * (lx3 - lx2);
+                double val = (ly0 + sz * (ly1 - ly0)) * weight;
+                out[m] = init ? val : out[m] + val;
+            }
+        }
+
+        /** Octave-major scattered 2D XY evaluation (used by ShiftB). */
+        void addPointsXY(double[] xs, double[] ys, int count, double freq, double weight, double[] out, boolean init) {
+            for (int m = 0; m < count; m++) {
+                double val = noiseXY(wrap(xs[m] * freq), wrap(ys[m] * freq)) * weight;
+                out[m] = init ? val : out[m] + val;
+            }
+        }
+
+        /** Exact bit-for-bit match to {@code ImprovedNoise.noise(x, y, 0.0, 0.0, 0.0)} (used by ShiftB). */
         double noiseXY(double x, double y) {
             double d0 = x + xo;
             double d1 = y + yo;
@@ -1119,14 +1634,17 @@ final class VanillaTerrain {
             int k0 = p[pi + jy], l0 = p[pi + jy + 1];
             int i1 = p[pj + jy], j1 = p[pj + jy + 1];
             double dx1 = dx - 1.0, dy1 = dy - 1.0;
-            double c0 = gradDot(p[k0 + pZ0], dx, dy, dz0);
-            double c1 = gradDot(p[i1 + pZ0], dx1, dy, dz0);
-            double c2 = gradDot(p[l0 + pZ0], dx, dy1, dz0);
-            double c3 = gradDot(p[j1 + pZ0], dx1, dy1, dz0);
-            double c4 = gradDot(p[k0 + pZ1], dx, dy, dz1);
-            double c5 = gradDot(p[i1 + pZ1], dx1, dy, dz1);
-            double c6 = gradDot(p[l0 + pZ1], dx, dy1, dz1);
-            double c7 = gradDot(p[j1 + pZ1], dx1, dy1, dz1);
+            double[] px = this.px, py = this.py, pz0 = this.pz0, pz1 = this.pz1;
+            int h0 = k0 + pZ0, h1 = i1 + pZ0, h2 = l0 + pZ0, h3 = j1 + pZ0;
+            int h4 = k0 + pZ1, h5 = i1 + pZ1, h6 = l0 + pZ1, h7 = j1 + pZ1;
+            double c0 = px[h0] * dx + py[h0] * dy + pz0[h0];
+            double c1 = px[h1] * dx1 + py[h1] * dy + pz0[h1];
+            double c2 = px[h2] * dx + py[h2] * dy1 + pz0[h2];
+            double c3 = px[h3] * dx1 + py[h3] * dy1 + pz0[h3];
+            double c4 = px[h4] * dx + py[h4] * dy + pz1[h4];
+            double c5 = px[h5] * dx1 + py[h5] * dy + pz1[h5];
+            double c6 = px[h6] * dx + py[h6] * dy1 + pz1[h6];
+            double c7 = px[h7] * dx1 + py[h7] * dy1 + pz1[h7];
             double sx = dx * dx * dx * (dx * (dx * 6.0 - 15.0) + 10.0);
             double sy = dy * dy * dy * (dy * (dy * 6.0 - 15.0) + 10.0);
             double lx0 = c0 + sx * (c1 - c0);
@@ -1138,7 +1656,7 @@ final class VanillaTerrain {
             return ly0 + sz0 * (ly1 - ly0);
         }
 
-        /** Exact match to {@code ImprovedNoise.noise(x, y, z, yScale, yMax)}. */
+        /** Exact bit-for-bit match to {@code ImprovedNoise.noise(x, y, z, yScale, yMax)} with zero branches. */
         double noise3D(double x, double y, double z, double yScale, double yMax) {
             double d0 = x + xo;
             double d1 = y + yo;
@@ -1162,14 +1680,16 @@ final class VanillaTerrain {
             int k0 = p[pi + jy], l0 = p[pi + jy + 1];
             int i1 = p[pj + jy], j1 = p[pj + jy + 1];
             double dx1 = dx - 1.0, wy1 = wy - 1.0, dz1 = dz - 1.0;
-            double c0 = gradDot(p[k0 + kz], dx, wy, dz);
-            double c1 = gradDot(p[i1 + kz], dx1, wy, dz);
-            double c2 = gradDot(p[l0 + kz], dx, wy1, dz);
-            double c3 = gradDot(p[j1 + kz], dx1, wy1, dz);
-            double c4 = gradDot(p[k0 + kz + 1], dx, wy, dz1);
-            double c5 = gradDot(p[i1 + kz + 1], dx1, wy, dz1);
-            double c6 = gradDot(p[l0 + kz + 1], dx, wy1, dz1);
-            double c7 = gradDot(p[j1 + kz + 1], dx1, wy1, dz1);
+            int h0 = k0 + kz, h1 = i1 + kz, h2 = l0 + kz, h3 = j1 + kz;
+            double[] px = this.px, py = this.py, pz = this.pz;
+            double c0 = px[h0] * dx + py[h0] * wy + pz[h0] * dz;
+            double c1 = px[h1] * dx1 + py[h1] * wy + pz[h1] * dz;
+            double c2 = px[h2] * dx + py[h2] * wy1 + pz[h2] * dz;
+            double c3 = px[h3] * dx1 + py[h3] * wy1 + pz[h3] * dz;
+            double c4 = px[h0 + 1] * dx + py[h0 + 1] * wy + pz[h0 + 1] * dz1;
+            double c5 = px[h1 + 1] * dx1 + py[h1 + 1] * wy + pz[h1 + 1] * dz1;
+            double c6 = px[h2 + 1] * dx + py[h2 + 1] * wy1 + pz[h2 + 1] * dz1;
+            double c7 = px[h3 + 1] * dx1 + py[h3 + 1] * wy1 + pz[h3 + 1] * dz1;
             double sx = dx * dx * dx * (dx * (dx * 6.0 - 15.0) + 10.0);
             double sy = dy * dy * dy * (dy * (dy * 6.0 - 15.0) + 10.0);
             double sz = dz * dz * dz * (dz * (dz * 6.0 - 15.0) + 10.0);
@@ -1183,21 +1703,23 @@ final class VanillaTerrain {
         }
     }
 
-    /** Compacted non-zero octaves of a {@link NormalNoise} for zero-overhead 2D sampling. */
+    /**
+     * Flattened non-zero octaves of a {@link NormalNoise} ordered by ascending frequency with {@code INPUT_FACTOR}
+     * and {@code valueFactor} pre-baked into {@link #freq} and {@link #weight} for single-loop & band-limited 2D sampling.
+     */
     private static final class FastNormalNoise {
         private static final double INPUT_FACTOR = 1.0181268882175227;
-        final FastOctave[] firstOcts, secondOcts;
-        final double[] firstFreq, firstWeight, secondFreq, secondWeight;
-        final double valueFactor;
+        final FastOctave[] octs;
+        final double[] freq, baseFreq, weight;
 
-        private FastNormalNoise(FastOctave[] firstOcts, double[] firstFreq, double[] firstWeight,
-                                FastOctave[] secondOcts, double[] secondFreq, double[] secondWeight, double valueFactor) {
-            this.firstOcts = firstOcts; this.firstFreq = firstFreq; this.firstWeight = firstWeight;
-            this.secondOcts = secondOcts; this.secondFreq = secondFreq; this.secondWeight = secondWeight;
-            this.valueFactor = valueFactor;
+        private FastNormalNoise(FastOctave[] octs, double[] freq, double[] baseFreq, double[] weight) {
+            this.octs = octs;
+            this.freq = freq;
+            this.baseFreq = baseFreq;
+            this.weight = weight;
         }
 
-        @Nullable static FastNormalNoise of(NormalNoise noise) {
+        @Nullable static FastNormalNoise of(NormalNoise noise, boolean needsXY) {
             try {
                 List<PerlinNoise> perlins = new ArrayList<>(2);
                 for (Field f : NormalNoise.class.getDeclaredFields()) {
@@ -1230,28 +1752,28 @@ final class VanillaTerrain {
                 }
                 double lowestFreq = Math.pow(2.0, firstOctave);
                 double lowestVal = Math.pow(2.0, n - 1) / (Math.pow(2.0, n) - 1.0);
-                List<FastOctave> fo = new ArrayList<>(), so = new ArrayList<>();
-                List<Double> ff = new ArrayList<>(), fw = new ArrayList<>(), sf = new ArrayList<>(), sw = new ArrayList<>();
+                List<FastOctave> octList = new ArrayList<>();
+                List<Double> fList = new ArrayList<>(), bfList = new ArrayList<>(), wList = new ArrayList<>();
                 double d1 = lowestFreq, d2 = lowestVal;
                 for (int i = 0; i < n; i++) {
                     double amp = amps.getDouble(i);
                     if (amp != 0.0) {
-                        FastOctave o1 = FastOctave.of(first.getOctaveNoise(n - 1 - i));
-                        FastOctave o2 = FastOctave.of(second.getOctaveNoise(n - 1 - i));
+                        FastOctave o1 = FastOctave.of(first.getOctaveNoise(n - 1 - i), true, needsXY);
+                        FastOctave o2 = FastOctave.of(second.getOctaveNoise(n - 1 - i), true, needsXY);
                         if (o1 == null || o2 == null) return null;
-                        fo.add(o1); ff.add(d1); fw.add(amp * d2);
-                        so.add(o2); sf.add(d1); sw.add(amp * d2);
+                        double w = amp * d2 * valueFactor;
+                        octList.add(o1); fList.add(d1); bfList.add(d1); wList.add(w);
+                        octList.add(o2); fList.add(d1 * INPUT_FACTOR); bfList.add(d1); wList.add(w);
                     }
                     d1 *= 2.0;
                     d2 /= 2.0;
                 }
                 FastNormalNoise fast = new FastNormalNoise(
-                        fo.toArray(FastOctave[]::new), toArray(ff), toArray(fw),
-                        so.toArray(FastOctave[]::new), toArray(sf), toArray(sw), valueFactor);
-                // Verify both XZ (y=0) and XY (z=0) slices against NormalNoise.getValue.
+                        octList.toArray(FastOctave[]::new), toArray(fList), toArray(bfList), toArray(wList));
+                // Verify XZ (y=0) and, when needed, XY (z=0) slices against NormalNoise.getValue.
                 for (double[] p : new double[][] {{0.0, 0.0}, {123.45, -678.9}, {-9999.25, 4321.75}}) {
                     if (Math.abs(fast.sampleXZ(p[0], p[1]) - noise.getValue(p[0], 0.0, p[1])) > 1e-11) return null;
-                    if (Math.abs(fast.sampleXY(p[0], p[1]) - noise.getValue(p[0], p[1], 0.0)) > 1e-11) return null;
+                    if (needsXY && Math.abs(fast.sampleXY(p[0], p[1]) - noise.getValue(p[0], p[1], 0.0)) > 1e-11) return null;
                 }
                 return fast;
             } catch (ReflectiveOperationException | RuntimeException failure) {
@@ -1265,32 +1787,79 @@ final class VanillaTerrain {
             return a;
         }
 
+        /** Even paired octave count whose world frequency {@code baseFreq * scale <= maxWorldFreq}. */
+        int countForMaxFreq(double scale, double maxWorldFreq, int minOcts) {
+            int count = 0;
+            for (int i = 0; i < baseFreq.length; i += 2) {
+                if (baseFreq[i] * scale <= maxWorldFreq) count = i + 2;
+                else break;
+            }
+            return Math.min(octs.length, Math.max(minOcts, count));
+        }
+
         double sampleXZ(double x, double z) {
-            double s1 = 0.0;
-            for (int i = 0; i < firstOcts.length; i++) {
-                double f = firstFreq[i];
-                s1 += firstOcts[i].noiseXZ(FastOctave.wrap(x * f), FastOctave.wrap(z * f)) * firstWeight[i];
+            return sampleXZ(x, z, octs.length);
+        }
+
+        double sampleXZ(double x, double z, double maxFreq) {
+            double sum = 0.0;
+            FastOctave[] o = this.octs;
+            double[] fr = this.freq, bf = this.baseFreq, wt = this.weight;
+            for (int i = 0; i < o.length; i++) {
+                if (bf[i] > maxFreq) break;
+                double f = fr[i];
+                sum += o[i].noiseXZ(FastOctave.wrap(x * f), FastOctave.wrap(z * f)) * wt[i];
             }
-            double sx = x * INPUT_FACTOR, sz = z * INPUT_FACTOR, s2 = 0.0;
-            for (int i = 0; i < secondOcts.length; i++) {
-                double f = secondFreq[i];
-                s2 += secondOcts[i].noiseXZ(FastOctave.wrap(sx * f), FastOctave.wrap(sz * f)) * secondWeight[i];
+            return sum;
+        }
+
+        double sampleXZ(double x, double z, int count) {
+            double sum = 0.0;
+            FastOctave[] o = this.octs;
+            double[] fr = this.freq, wt = this.weight;
+            for (int i = 0; i < count; i++) {
+                double f = fr[i];
+                sum += o[i].noiseXZ(FastOctave.wrap(x * f), FastOctave.wrap(z * f)) * wt[i];
             }
-            return (s1 + s2) * valueFactor;
+            return sum;
         }
 
         double sampleXY(double x, double y) {
-            double s1 = 0.0;
-            for (int i = 0; i < firstOcts.length; i++) {
-                double f = firstFreq[i];
-                s1 += firstOcts[i].noiseXY(FastOctave.wrap(x * f), FastOctave.wrap(y * f)) * firstWeight[i];
+            double sum = 0.0;
+            FastOctave[] o = this.octs;
+            double[] fr = this.freq, wt = this.weight;
+            for (int i = 0; i < o.length; i++) {
+                double f = fr[i];
+                sum += o[i].noiseXY(FastOctave.wrap(x * f), FastOctave.wrap(y * f)) * wt[i];
             }
-            double sx = x * INPUT_FACTOR, sy = y * INPUT_FACTOR, s2 = 0.0;
-            for (int i = 0; i < secondOcts.length; i++) {
-                double f = secondFreq[i];
-                s2 += secondOcts[i].noiseXY(FastOctave.wrap(sx * f), FastOctave.wrap(sy * f)) * secondWeight[i];
+            return sum;
+        }
+
+        void sampleGridXZ(int x0, int z0, int step, int nx, int nz, double scale, int count, double[] out) {
+            if (count <= 0) { Arrays.fill(out, 0, nx * nz, 0.0); return; }
+            FastOctave[] o = this.octs;
+            double[] fr = this.freq, wt = this.weight;
+            for (int i = 0; i < count; i++) {
+                o[i].addGridXZ(x0, z0, step, nx, nz, scale, fr[i], wt[i], out, i == 0);
             }
-            return (s1 + s2) * valueFactor;
+        }
+
+        void samplePointsXZ(double[] xs, double[] zs, int n, int count, double[] out) {
+            if (count <= 0) { Arrays.fill(out, 0, n, 0.0); return; }
+            FastOctave[] o = this.octs;
+            double[] fr = this.freq, wt = this.weight;
+            for (int i = 0; i < count; i++) {
+                o[i].addPointsXZ(xs, zs, n, fr[i], wt[i], out, i == 0);
+            }
+        }
+
+        void samplePointsXY(double[] xs, double[] ys, int n, int count, double[] out) {
+            if (count <= 0) { Arrays.fill(out, 0, n, 0.0); return; }
+            FastOctave[] o = this.octs;
+            double[] fr = this.freq, wt = this.weight;
+            for (int i = 0; i < count; i++) {
+                o[i].addPointsXY(xs, ys, n, fr[i], wt[i], out, i == 0);
+            }
         }
     }
 
@@ -1424,11 +1993,11 @@ final class VanillaTerrain {
                 }
                 if (mainPerlin == null || limits.size() != 2) return null;
                 FastOctave[] mainOcts = new FastOctave[8];
-                for (int i = 0; i < 8; i++) mainOcts[i] = FastOctave.of(mainPerlin.getOctaveNoise(i));
+                for (int i = 0; i < 8; i++) mainOcts[i] = FastOctave.of(mainPerlin.getOctaveNoise(i), false, false);
                 FastOctave[] limA = new FastOctave[16], limB = new FastOctave[16];
                 for (int k = 0; k < 16; k++) {
-                    limA[k] = FastOctave.of(limits.get(0).getOctaveNoise(15 - k));
-                    limB[k] = FastOctave.of(limits.get(1).getOctaveNoise(15 - k));
+                    limA[k] = FastOctave.of(limits.get(0).getOctaveNoise(15 - k), false, false);
+                    limB[k] = FastOctave.of(limits.get(1).getOctaveNoise(15 - k), false, false);
                 }
                 FastBlendedNoise cand0 = new FastBlendedNoise(limA, limB, mainOcts, sum);
                 FastBlendedNoise cand1 = new FastBlendedNoise(limB, limA, mainOcts, sum);
@@ -1565,10 +2134,11 @@ final class VanillaTerrain {
         }
 
         /**
-         * Band-limited 3D evaluation for far levels 3 and 4: evaluates only the top {@code limitOcts} limit octaves
+         * Band-limited 3D evaluation for far levels 2, 3 and 4: evaluates only the top {@code limitOcts} limit octaves
          * and top {@code mainOcts} main octaves. When {@code signOnly} is true, returns {@link Double#NEGATIVE_INFINITY}
-         * (proven air) or {@link Double#POSITIVE_INFINITY} (proven solid) as early as the upper/lower bounds settle the
-         * sign; otherwise returns the exact band-limited slid density (never re-evaluating already-computed octaves).
+         * (proven air) or {@link Double#POSITIVE_INFINITY} (proven solid) in 0 octaves whenever {@code bandMost} settles
+         * the sign; otherwise evaluates {@code main} first and only the active limit noise(s), returning the exact finite
+         * band-limited density directly so {@code exactFarCell} hits cache with zero re-evaluation.
          */
         double evalBandLimited(double base, int x, int y, int z, int limitOcts, int mainOcts, boolean signOnly) {
             int droppedWeight = (1 << (16 - limitOcts)) - 1;
@@ -1578,36 +2148,10 @@ final class VanillaTerrain {
                 if (slide(base - bandMost, y) > 0.0) return Double.POSITIVE_INFINITY;
             }
             double d0 = x * xzMultiplier, d1 = y * yMultiplier, d2 = z * xzMultiplier;
-            double minHi = 0.0, maxHi = 0.0;
-            int done = 0;
-            if (signOnly) {
-                int probe = Math.min(3, limitOcts);
-                for (int k = 0; k < probe; k++) {
-                    double d11 = D11[k], inv = INV_D11[k];
-                    double wx = FastOctave.wrap(d0 * d11), wy = FastOctave.wrap(d1 * d11), wz = FastOctave.wrap(d2 * d11);
-                    double ys = smear * d11, ym = d1 * d11;
-                    FastOctave oMin = minOcts[k], oMax = maxOcts[k];
-                    if (oMin != null) minHi += oMin.noise3D(wx, wy, wz, ys, ym) * inv;
-                    if (oMax != null) maxHi += oMax.noise3D(wx, wy, wz, ys, ym) * inv;
-                    done = k + 1;
-                    double rem = octaveMost * ((1 << (15 - k)) - (1 << (16 - limitOcts)));
-                    double upper = (Math.max(minHi, maxHi) + rem) / 65536.0;
-                    if (slide(base + upper + Math.abs(upper) * 1e-9 + 1e-9, y) <= 0.0) return Double.NEGATIVE_INFINITY;
-                    double lower = (Math.min(minHi, maxHi) - rem) / 65536.0;
-                    if (slide(base + lower - Math.abs(lower) * 1e-9 - 1e-9, y) > 0.0) return Double.POSITIVE_INFINITY;
-                }
-            }
             double blend = evalMain(d0, d1, d2, mainOcts);
-            double remAfter = done > 0 ? octaveMost * ((1 << (16 - done)) - (1 << (16 - limitOcts))) : 0.0;
             if (blend <= 0.0) {
-                if (signOnly && done > 0) {
-                    double upper = (minHi + remAfter) / 65536.0;
-                    if (slide(base + upper + Math.abs(upper) * 1e-9 + 1e-9, y) <= 0.0) return Double.NEGATIVE_INFINITY;
-                    double lower = (minHi - remAfter) / 65536.0;
-                    if (slide(base + lower - Math.abs(lower) * 1e-9 - 1e-9, y) > 0.0) return Double.POSITIVE_INFINITY;
-                }
-                double sum = minHi;
-                for (int k = done; k < limitOcts; k++) {
+                double sum = 0.0;
+                for (int k = 0; k < limitOcts; k++) {
                     FastOctave o = minOcts[k];
                     if (o != null) {
                         double d11 = D11[k];
@@ -1618,14 +2162,8 @@ final class VanillaTerrain {
                 return slide(base + sum / 65536.0, y);
             }
             if (blend >= 1.0) {
-                if (signOnly && done > 0) {
-                    double upper = (maxHi + remAfter) / 65536.0;
-                    if (slide(base + upper + Math.abs(upper) * 1e-9 + 1e-9, y) <= 0.0) return Double.NEGATIVE_INFINITY;
-                    double lower = (maxHi - remAfter) / 65536.0;
-                    if (slide(base + lower - Math.abs(lower) * 1e-9 - 1e-9, y) > 0.0) return Double.POSITIVE_INFINITY;
-                }
-                double sum = maxHi;
-                for (int k = done; k < limitOcts; k++) {
+                double sum = 0.0;
+                for (int k = 0; k < limitOcts; k++) {
                     FastOctave o = maxOcts[k];
                     if (o != null) {
                         double d11 = D11[k];
@@ -1635,15 +2173,8 @@ final class VanillaTerrain {
                 }
                 return slide(base + sum / 65536.0, y);
             }
-            if (signOnly && done > 0) {
-                double blendedHi = Mth.lerp(blend, minHi, maxHi);
-                double upper = (blendedHi + remAfter) / 65536.0;
-                if (slide(base + upper + Math.abs(upper) * 1e-9 + 1e-9, y) <= 0.0) return Double.NEGATIVE_INFINITY;
-                double lower = (blendedHi - remAfter) / 65536.0;
-                if (slide(base + lower - Math.abs(lower) * 1e-9 - 1e-9, y) > 0.0) return Double.POSITIVE_INFINITY;
-            }
-            double minSum = minHi, maxSum = maxHi;
-            for (int k = done; k < limitOcts; k++) {
+            double minSum = 0.0, maxSum = 0.0;
+            for (int k = 0; k < limitOcts; k++) {
                 double d11 = D11[k], inv = INV_D11[k];
                 double wx = FastOctave.wrap(d0 * d11), wy = FastOctave.wrap(d1 * d11), wz = FastOctave.wrap(d2 * d11);
                 double ys = smear * d11, ym = d1 * d11;
@@ -1677,6 +2208,8 @@ final class VanillaTerrain {
     private static final class CompiledOverworld {
         final FastNormalNoise shift, temp, veg, cont, erosion, ridges, jagged;
         final double tempScale, vegScale, contScale, erosionScale, ridgesScale, jaggedScale;
+        final int[] tempOcts = new int[9], vegOcts = new int[9], contOcts = new int[9],
+                eroOcts = new int[9], ridOcts = new int[9], jagOcts = new int[9];
         final double offsetBias;
         final CompiledSpline offsetSpline, factorSpline, jaggedSpline;
         final FastBlendedNoise blended;
@@ -1694,8 +2227,27 @@ final class VanillaTerrain {
             this.offsetBias = offsetBias;
             this.offsetSpline = offsetSpline; this.factorSpline = factorSpline; this.jaggedSpline = jaggedSpline;
             this.blended = blended;
+            for (int lv = 0; lv <= 8; lv++) {
+                if (lv <= 2) {
+                    tempOcts[lv] = temp.octs.length;
+                    vegOcts[lv] = veg.octs.length;
+                    contOcts[lv] = cont.octs.length;
+                    eroOcts[lv] = erosion.octs.length;
+                    ridOcts[lv] = ridges.octs.length;
+                    jagOcts[lv] = jagged.octs.length;
+                } else {
+                    double maxFreq = 2.0 / (double) (1 << lv);
+                    tempOcts[lv] = temp.countForMaxFreq(tempScale, maxFreq, 2);
+                    vegOcts[lv] = veg.countForMaxFreq(vegScale, maxFreq, 2);
+                    contOcts[lv] = cont.countForMaxFreq(contScale, maxFreq, 2);
+                    eroOcts[lv] = erosion.countForMaxFreq(erosionScale, maxFreq, 2);
+                    ridOcts[lv] = ridges.countForMaxFreq(ridgesScale, maxFreq, 2);
+                    jagOcts[lv] = jagged.countForMaxFreq(jaggedScale, maxFreq, 0);
+                }
+            }
         }
 
+        boolean skipShift(int eff) { return eff >= 4; }
         double shiftX(int x, int z) { return shift.sampleXZ(x * 0.25, z * 0.25) * 4.0; }
         double shiftZ(int x, int z) { return shift.sampleXY(z * 0.25, x * 0.25) * 4.0; }
         double temp(int x, int z, double sx, double sz) { return temp.sampleXZ(x * tempScale + sx, z * tempScale + sz); }
@@ -1703,6 +2255,59 @@ final class VanillaTerrain {
         double cont(int x, int z, double sx, double sz) { return cont.sampleXZ(x * contScale + sx, z * contScale + sz); }
         double erosion(int x, int z, double sx, double sz) { return erosion.sampleXZ(x * erosionScale + sx, z * erosionScale + sz); }
         double ridges(int x, int z, double sx, double sz) { return ridges.sampleXZ(x * ridgesScale + sx, z * ridgesScale + sz); }
+
+        double temp(int x, int z, double sx, double sz, int eff) { return temp.sampleXZ(x * tempScale + sx, z * tempScale + sz, tempOcts[eff]); }
+        double veg(int x, int z, double sx, double sz, int eff) { return veg.sampleXZ(x * vegScale + sx, z * vegScale + sz, vegOcts[eff]); }
+        double cont(int x, int z, double sx, double sz, int eff) { return cont.sampleXZ(x * contScale + sx, z * contScale + sz, contOcts[eff]); }
+        double erosion(int x, int z, double sx, double sz, int eff) { return erosion.sampleXZ(x * erosionScale + sx, z * erosionScale + sz, eroOcts[eff]); }
+        double ridges(int x, int z, double sx, double sz, int eff) { return ridges.sampleXZ(x * ridgesScale + sx, z * ridgesScale + sz, ridOcts[eff]); }
+
+        void eval2DGrid(int x0, int z0, int step, int nx, int nz, int eff, double[] outCont, double[] outEro, double[] outRid) {
+            cont.sampleGridXZ(x0, z0, step, nx, nz, contScale, contOcts[eff], outCont);
+            erosion.sampleGridXZ(x0, z0, step, nx, nz, erosionScale, eroOcts[eff], outEro);
+            ridges.sampleGridXZ(x0, z0, step, nx, nz, ridgesScale, ridOcts[eff], outRid);
+        }
+
+        void evalTempVegGrid(int x0, int z0, int step, int nx, int nz, int eff, double[] outTemp, double[] outVeg) {
+            temp.sampleGridXZ(x0, z0, step, nx, nz, tempScale, tempOcts[eff], outTemp);
+            veg.sampleGridXZ(x0, z0, step, nx, nz, vegScale, vegOcts[eff], outVeg);
+        }
+
+        void eval2DPoints(int[] ix, int[] iz, int n, int eff, double[] sx, double[] sz, double[] qx, double[] qz,
+                          double[] outCont, double[] outEro, double[] outRid) {
+            if (skipShift(eff)) {
+                for (int m = 0; m < n; m++) { qx[m] = ix[m] * contScale; qz[m] = iz[m] * contScale; }
+                cont.samplePointsXZ(qx, qz, n, contOcts[eff], outCont);
+                if (erosionScale != contScale) {
+                    for (int m = 0; m < n; m++) { qx[m] = ix[m] * erosionScale; qz[m] = iz[m] * erosionScale; }
+                }
+                erosion.samplePointsXZ(qx, qz, n, eroOcts[eff], outEro);
+                if (ridgesScale != erosionScale) {
+                    for (int m = 0; m < n; m++) { qx[m] = ix[m] * ridgesScale; qz[m] = iz[m] * ridgesScale; }
+                }
+                ridges.samplePointsXZ(qx, qz, n, ridOcts[eff], outRid);
+            } else {
+                for (int m = 0; m < n; m++) { qx[m] = ix[m] * 0.25; qz[m] = iz[m] * 0.25; }
+                shift.samplePointsXZ(qx, qz, n, shift.octs.length, sx);
+                shift.samplePointsXY(qz, qx, n, shift.octs.length, sz);
+                for (int m = 0; m < n; m++) {
+                    double sxi = sx[m] * 4.0, szi = sz[m] * 4.0;
+                    sx[m] = sxi;
+                    sz[m] = szi;
+                    qx[m] = ix[m] * contScale + sxi;
+                    qz[m] = iz[m] * contScale + szi;
+                }
+                cont.samplePointsXZ(qx, qz, n, contOcts[eff], outCont);
+                if (erosionScale != contScale) {
+                    for (int m = 0; m < n; m++) { qx[m] = ix[m] * erosionScale + sx[m]; qz[m] = iz[m] * erosionScale + sz[m]; }
+                }
+                erosion.samplePointsXZ(qx, qz, n, eroOcts[eff], outEro);
+                if (ridgesScale != erosionScale) {
+                    for (int m = 0; m < n; m++) { qx[m] = ix[m] * ridgesScale + sx[m]; qz[m] = iz[m] * ridgesScale + sz[m]; }
+                }
+                ridges.samplePointsXZ(qx, qz, n, ridOcts[eff], outRid);
+            }
+        }
 
         static float peaksAndValleys(double r) {
             return (float) ((Math.abs(Math.abs(r) - 0.6666666666666666) - 0.3333333333333333) * -3.0);
@@ -1712,9 +2317,15 @@ final class VanillaTerrain {
         double factor(float c, float e, float w, float pv) { return (double) factorSpline.eval(c, e, w, pv); }
 
         double jaggedTerm(int x, int z, float c, float e, float w, float pv) {
+            return jaggedTerm(x, z, c, e, w, pv, 0);
+        }
+
+        double jaggedTerm(int x, int z, float c, float e, float w, float pv, int eff) {
+            int octs = jagOcts[eff];
+            if (octs == 0) return 0.0;
             float jag = jaggedSpline.eval(c, e, w, pv);
             if (jag == 0.0F) return 0.0;
-            double v = jagged.sampleXZ(x * jaggedScale, z * jaggedScale);
+            double v = jagged.sampleXZ(x * jaggedScale, z * jaggedScale, octs);
             return (double) jag * (v > 0.0 ? v : v * 0.5);
         }
 
@@ -1995,13 +2606,13 @@ final class VanillaTerrain {
                 CompiledSpline jagSpline = CompiledSpline.compile(jaggedSplineDf.spline());
                 if (offSpline == null || facSpline == null || jagSpline == null) return null;
 
-                FastNormalNoise fShift = FastNormalNoise.of(state.getOrCreateNoise(shiftKey));
-                FastNormalNoise fTemp = FastNormalNoise.of(state.getOrCreateNoise(tempSpec.noiseKey));
-                FastNormalNoise fVeg = FastNormalNoise.of(state.getOrCreateNoise(vegSpec.noiseKey));
-                FastNormalNoise fCont = FastNormalNoise.of(state.getOrCreateNoise(contSpec.noiseKey));
-                FastNormalNoise fEro = FastNormalNoise.of(state.getOrCreateNoise(eroSpec.noiseKey));
-                FastNormalNoise fRid = FastNormalNoise.of(state.getOrCreateNoise(ridSpec.noiseKey));
-                FastNormalNoise fJag = FastNormalNoise.of(state.getOrCreateNoise(jaggedNoiseKey));
+                FastNormalNoise fShift = FastNormalNoise.of(state.getOrCreateNoise(shiftKey), true);
+                FastNormalNoise fTemp = FastNormalNoise.of(state.getOrCreateNoise(tempSpec.noiseKey), false);
+                FastNormalNoise fVeg = FastNormalNoise.of(state.getOrCreateNoise(vegSpec.noiseKey), false);
+                FastNormalNoise fCont = FastNormalNoise.of(state.getOrCreateNoise(contSpec.noiseKey), false);
+                FastNormalNoise fEro = FastNormalNoise.of(state.getOrCreateNoise(eroSpec.noiseKey), false);
+                FastNormalNoise fRid = FastNormalNoise.of(state.getOrCreateNoise(ridSpec.noiseKey), false);
+                FastNormalNoise fJag = FastNormalNoise.of(state.getOrCreateNoise(jaggedNoiseKey), false);
                 FastBlendedNoise fBlended = FastBlendedNoise.of(wiredBlended, sum);
                 if (fShift == null || fTemp == null || fVeg == null || fCont == null
                         || fEro == null || fRid == null || fJag == null || fBlended == null) return null;
@@ -2030,6 +2641,439 @@ final class VanillaTerrain {
             } catch (ReflectiveOperationException | RuntimeException failure) {
                 return null;
             }
+        }
+    }
+
+    /**
+     * Exact O(1) 5D axis-partitioned lookup table compiled from {@link Climate.ParameterList} (15.9 KB in L1 cache
+     * for vanilla Overworld), with exact primitive cave-biome fitness resolution and RTree fallback on ties/boundaries.
+     * Self-tested against {@link MultiNoiseBiomeSource#getNoiseBiome} on 2,000 diverse points at construction.
+     */
+    private static final class CompiledBiomes {
+        private static final int MAX_CELLS = 250_000;
+        private static final int MAX_CAVES = 32;
+
+        final long[] tPts, hPts, cPts, ePts, wPts;
+        final long tMin, tMax, hMin, hMax, cMin, cMax, eMin, eMax, wMin, wMax;
+        final int nH, nC, nE, nW;
+        final Holder<Biome>[] palette;
+        @Nullable final byte[] byteCells;
+        @Nullable final short[] shortCells;
+        final boolean canClampOut, allHaveDeepCopy;
+        final long safeDepthMin, safeDepthMax;
+
+        // Compact primitive arrays for non-surface/cave entries (just 3 entries in vanilla Overworld).
+        final int caveCount;
+        final long[] caveTMin, caveTMax, caveHMin, caveHMax, caveCMin, caveCMax,
+                caveEMin, caveEMax, caveDMin, caveDMax, caveWMin, caveWMax, caveOffsetSq;
+        final Holder<Biome>[] caveResolved;
+        final boolean[] caveIsCave;
+
+        private CompiledBiomes(long[] tPts, long[] hPts, long[] cPts, long[] ePts, long[] wPts,
+                               Holder<Biome>[] palette, @Nullable byte[] byteCells, @Nullable short[] shortCells,
+                               boolean canClampOut, boolean allHaveDeepCopy, long safeDepthMin, long safeDepthMax,
+                               int caveCount, long[] caveTMin, long[] caveTMax, long[] caveHMin, long[] caveHMax,
+                               long[] caveCMin, long[] caveCMax, long[] caveEMin, long[] caveEMax,
+                               long[] caveDMin, long[] caveDMax, long[] caveWMin, long[] caveWMax,
+                               long[] caveOffsetSq, Holder<Biome>[] caveResolved, boolean[] caveIsCave) {
+            this.tPts = tPts; this.hPts = hPts; this.cPts = cPts; this.ePts = ePts; this.wPts = wPts;
+            this.tMin = tPts[0]; this.tMax = tPts[tPts.length - 1];
+            this.hMin = hPts[0]; this.hMax = hPts[hPts.length - 1];
+            this.cMin = cPts[0]; this.cMax = cPts[cPts.length - 1];
+            this.eMin = ePts[0]; this.eMax = ePts[ePts.length - 1];
+            this.wMin = wPts[0]; this.wMax = wPts[wPts.length - 1];
+            this.nH = hPts.length - 1;
+            this.nC = cPts.length - 1;
+            this.nE = ePts.length - 1;
+            this.nW = wPts.length - 1;
+            this.palette = palette;
+            this.byteCells = byteCells;
+            this.shortCells = shortCells;
+            this.canClampOut = canClampOut;
+            this.allHaveDeepCopy = allHaveDeepCopy;
+            this.safeDepthMin = safeDepthMin;
+            this.safeDepthMax = safeDepthMax;
+            this.caveCount = caveCount;
+            this.caveTMin = caveTMin; this.caveTMax = caveTMax;
+            this.caveHMin = caveHMin; this.caveHMax = caveHMax;
+            this.caveCMin = caveCMin; this.caveCMax = caveCMax;
+            this.caveEMin = caveEMin; this.caveEMax = caveEMax;
+            this.caveDMin = caveDMin; this.caveDMax = caveDMax;
+            this.caveWMin = caveWMin; this.caveWMax = caveWMax;
+            this.caveOffsetSq = caveOffsetSq;
+            this.caveResolved = caveResolved;
+            this.caveIsCave = caveIsCave;
+        }
+
+        @SuppressWarnings("unchecked")
+        @Nullable static CompiledBiomes of(Climate.ParameterList<Holder<Biome>> paramList,
+                                           MultiNoiseBiomeSource biomes, VanillaTerrain owner) {
+            try {
+                List<Pair<Climate.ParameterPoint, Holder<Biome>>> all = paramList.values();
+                if (all.isEmpty()) return null;
+
+                List<Pair<Climate.ParameterPoint, Holder<Biome>>> surf = new ArrayList<>(all.size() / 2);
+                List<Pair<Climate.ParameterPoint, Holder<Biome>>> deep = new ArrayList<>(all.size() / 2);
+                List<Pair<Climate.ParameterPoint, Holder<Biome>>> others = new ArrayList<>();
+
+                for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : all) {
+                    Climate.ParameterPoint p = entry.getFirst();
+                    Holder<Biome> raw = entry.getSecond();
+                    boolean nonDegenerate = p.temperature().min() < p.temperature().max()
+                            && p.humidity().min() < p.humidity().max()
+                            && p.continentalness().min() < p.continentalness().max()
+                            && p.erosion().min() < p.erosion().max()
+                            && p.weirdness().min() < p.weirdness().max();
+                    if (!owner.isCaveRaw(raw) && p.offset() == 0L && nonDegenerate
+                            && p.depth().min() == 0L && p.depth().max() == 0L) {
+                        surf.add(entry);
+                    } else if (!owner.isCaveRaw(raw) && p.offset() == 0L && nonDegenerate
+                            && p.depth().min() == 10000L && p.depth().max() == 10000L) {
+                        deep.add(entry);
+                    } else {
+                        others.add(entry);
+                    }
+                }
+                if (surf.isEmpty() || others.size() > MAX_CAVES) return null;
+
+                int sn = surf.size();
+                long[] tBuf = new long[sn * 2], hBuf = new long[sn * 2], cBuf = new long[sn * 2],
+                        eBuf = new long[sn * 2], wBuf = new long[sn * 2];
+                for (int i = 0; i < sn; i++) {
+                    Climate.ParameterPoint p = surf.get(i).getFirst();
+                    int k = i << 1;
+                    tBuf[k] = p.temperature().min(); tBuf[k + 1] = p.temperature().max();
+                    hBuf[k] = p.humidity().min(); hBuf[k + 1] = p.humidity().max();
+                    cBuf[k] = p.continentalness().min(); cBuf[k + 1] = p.continentalness().max();
+                    eBuf[k] = p.erosion().min(); eBuf[k + 1] = p.erosion().max();
+                    wBuf[k] = p.weirdness().min(); wBuf[k + 1] = p.weirdness().max();
+                }
+                long[] tPts = uniqueSorted(tBuf), hPts = uniqueSorted(hBuf), cPts = uniqueSorted(cBuf),
+                        ePts = uniqueSorted(eBuf), wPts = uniqueSorted(wBuf);
+                int nT = tPts.length - 1, nH = hPts.length - 1, nC = cPts.length - 1, nE = ePts.length - 1, nW = wPts.length - 1;
+                long totalL = (long) nT * nH * nC * nE * nW;
+                if (totalL <= 0 || totalL > MAX_CELLS) return null;
+                int total = (int) totalL;
+
+                IdentityHashMap<Holder<Biome>, Short> paletteIndex = new IdentityHashMap<>();
+                List<Holder<Biome>> paletteList = new ArrayList<>();
+                short[] cells = new short[total];
+                Arrays.fill(cells, (short) -1);
+
+                for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : surf) {
+                    Climate.ParameterPoint p = entry.getFirst();
+                    Holder<Biome> resolved = owner.resolveBiome(entry.getSecond());
+                    Short existing = paletteIndex.get(resolved);
+                    short id;
+                    if (existing != null) {
+                        id = existing;
+                    } else {
+                        if (paletteList.size() >= 32000) return null;
+                        id = (short) paletteList.size();
+                        paletteIndex.put(resolved, id);
+                        paletteList.add(resolved);
+                    }
+                    int t0 = Arrays.binarySearch(tPts, p.temperature().min()), t1 = Arrays.binarySearch(tPts, p.temperature().max());
+                    int h0 = Arrays.binarySearch(hPts, p.humidity().min()), h1 = Arrays.binarySearch(hPts, p.humidity().max());
+                    int c0 = Arrays.binarySearch(cPts, p.continentalness().min()), c1 = Arrays.binarySearch(cPts, p.continentalness().max());
+                    int e0 = Arrays.binarySearch(ePts, p.erosion().min()), e1 = Arrays.binarySearch(ePts, p.erosion().max());
+                    int w0 = Arrays.binarySearch(wPts, p.weirdness().min()), w1 = Arrays.binarySearch(wPts, p.weirdness().max());
+                    for (int it = t0; it < t1; it++) {
+                        int ot = it * nH;
+                        for (int ih = h0; ih < h1; ih++) {
+                            int oh = (ot + ih) * nC;
+                            for (int ic = c0; ic < c1; ic++) {
+                                int oc = (oh + ic) * nE;
+                                for (int ie = e0; ie < e1; ie++) {
+                                    int oe = (oc + ie) * nW;
+                                    for (int iw = w0; iw < w1; iw++) {
+                                        int idx = oe + iw;
+                                        short prev = cells[idx];
+                                        if (prev == -1) cells[idx] = id;
+                                        else if (prev != id) cells[idx] = -2;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Verify whether deep surface copies (D=10000) match the D=0 surface grid identically.
+                boolean allHaveDeepCopy = !deep.isEmpty();
+                if (allHaveDeepCopy) {
+                    short[] deepCells = new short[total];
+                    Arrays.fill(deepCells, (short) -1);
+                    for (Pair<Climate.ParameterPoint, Holder<Biome>> entry : deep) {
+                        Climate.ParameterPoint p = entry.getFirst();
+                        Holder<Biome> resolved = owner.resolveBiome(entry.getSecond());
+                        Short idObj = paletteIndex.get(resolved);
+                        if (idObj == null) { allHaveDeepCopy = false; break; }
+                        short id = idObj;
+                        int t0 = Arrays.binarySearch(tPts, p.temperature().min()), t1 = Arrays.binarySearch(tPts, p.temperature().max());
+                        int h0 = Arrays.binarySearch(hPts, p.humidity().min()), h1 = Arrays.binarySearch(hPts, p.humidity().max());
+                        int c0 = Arrays.binarySearch(cPts, p.continentalness().min()), c1 = Arrays.binarySearch(cPts, p.continentalness().max());
+                        int e0 = Arrays.binarySearch(ePts, p.erosion().min()), e1 = Arrays.binarySearch(ePts, p.erosion().max());
+                        int w0 = Arrays.binarySearch(wPts, p.weirdness().min()), w1 = Arrays.binarySearch(wPts, p.weirdness().max());
+                        if (t0 < 0 || t1 < 0 || h0 < 0 || h1 < 0 || c0 < 0 || c1 < 0 || e0 < 0 || e1 < 0 || w0 < 0 || w1 < 0) {
+                            allHaveDeepCopy = false; break;
+                        }
+                        for (int it = t0; it < t1; it++) {
+                            int ot = it * nH;
+                            for (int ih = h0; ih < h1; ih++) {
+                                int oh = (ot + ih) * nC;
+                                for (int ic = c0; ic < c1; ic++) {
+                                    int oc = (oh + ic) * nE;
+                                    for (int ie = e0; ie < e1; ie++) {
+                                        int oe = (oc + ie) * nW;
+                                        for (int iw = w0; iw < w1; iw++) {
+                                            int idx = oe + iw;
+                                            short prev = deepCells[idx];
+                                            if (prev == -1) deepCells[idx] = id;
+                                            else if (prev != id) deepCells[idx] = -2;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (allHaveDeepCopy) {
+                        for (int i = 0; i < total; i++) {
+                            if (deepCells[i] != cells[i]) { allHaveDeepCopy = false; break; }
+                        }
+                    }
+                }
+
+                int gapCount = 0;
+                for (int i = 0; i < total; i++) if (cells[i] == -1) gapCount++;
+
+                int caveCount = others.size();
+                long[] cTMin = new long[caveCount], cTMax = new long[caveCount];
+                long[] cHMin = new long[caveCount], cHMax = new long[caveCount];
+                long[] cCMin = new long[caveCount], cCMax = new long[caveCount];
+                long[] cEMin = new long[caveCount], cEMax = new long[caveCount];
+                long[] cDMin = new long[caveCount], cDMax = new long[caveCount];
+                long[] cWMin = new long[caveCount], cWMax = new long[caveCount];
+                long[] cOffSq = new long[caveCount];
+                Holder<Biome>[] cRes = new Holder[caveCount];
+                boolean[] cIsCave = new boolean[caveCount];
+                boolean allOthersInsideR = true;
+                long safeMin = Long.MIN_VALUE;
+                long safeMax = allHaveDeepCopy ? 4999L : Long.MAX_VALUE;
+                for (int k = 0; k < caveCount; k++) {
+                    Climate.ParameterPoint p = others.get(k).getFirst();
+                    Holder<Biome> raw = others.get(k).getSecond();
+                    cTMin[k] = p.temperature().min(); cTMax[k] = p.temperature().max();
+                    cHMin[k] = p.humidity().min(); cHMax[k] = p.humidity().max();
+                    cCMin[k] = p.continentalness().min(); cCMax[k] = p.continentalness().max();
+                    cEMin[k] = p.erosion().min(); cEMax[k] = p.erosion().max();
+                    cDMin[k] = p.depth().min(); cDMax[k] = p.depth().max();
+                    cWMin[k] = p.weirdness().min(); cWMax[k] = p.weirdness().max();
+                    cOffSq[k] = p.offset() * p.offset();
+                    cRes[k] = owner.resolveBiome(raw);
+                    cIsCave[k] = owner.isCaveRaw(raw);
+                    if (cTMin[k] < tPts[0] || cTMax[k] > tPts[nT]
+                            || cHMin[k] < hPts[0] || cHMax[k] > hPts[nH]
+                            || cCMin[k] < cPts[0] || cCMax[k] > cPts[nC]
+                            || cEMin[k] < ePts[0] || cEMax[k] > ePts[nE]
+                            || cWMin[k] < wPts[0] || cWMax[k] > wPts[nW]) {
+                        allOthersInsideR = false;
+                    }
+                    if (cDMin[k] > 0L) {
+                        safeMax = Math.min(safeMax, (cDMin[k] - 1L) >> 1);
+                    } else if (cDMax[k] < 0L) {
+                        safeMin = Math.max(safeMin, Math.floorDiv(cDMax[k], 2L) + 1L);
+                    } else {
+                        safeMin = 1L;
+                        safeMax = 0L;
+                    }
+                }
+                if (!deep.isEmpty() && !allHaveDeepCopy) {
+                    // Unmatched deep copies could compete for dq >= 5000.
+                    safeMax = Math.min(safeMax, 4999L);
+                }
+
+                Holder<Biome>[] palette = paletteList.toArray(Holder[]::new);
+                byte[] byteCells = null;
+                short[] shortCells = null;
+                if (palette.length <= 126) {
+                    byteCells = new byte[total];
+                    for (int i = 0; i < total; i++) byteCells[i] = (byte) cells[i];
+                } else {
+                    shortCells = cells;
+                }
+
+                CompiledBiomes cb = new CompiledBiomes(
+                        tPts, hPts, cPts, ePts, wPts, palette, byteCells, shortCells,
+                        gapCount == 0 && allOthersInsideR, allHaveDeepCopy, safeMin, safeMax,
+                        caveCount, cTMin, cTMax, cHMin, cHMax, cCMin, cCMax, cEMin, cEMax,
+                        cDMin, cDMax, cWMin, cWMax, cOffSq, cRes, cIsCave);
+
+                // Self-test on 2,000 diverse random points (surface, oceans, peaks, badlands, caves, boundaries, extremes).
+                java.util.Random rng = new java.util.Random(0x51C3B10EL);
+                int hits = 0;
+                for (int i = 0; i < 2000; i++) {
+                    long tq, hq, cq, eq, wq;
+                    int by;
+                    double off;
+                    if (i < 1000) {
+                        // Interior surface & near-surface climate points across full vanilla domain.
+                        tq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        hq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        cq = Climate.quantizeCoord((rng.nextFloat() * 2.2F) - 1.2F);
+                        eq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        wq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        by = (rng.nextInt(76) - 12) * 4;
+                        off = (rng.nextDouble() * 1.6) - 0.8;
+                    } else if (i < 1200) {
+                        // Out-of-bounds surface points verifying clamping proof against RTree.
+                        tq = Climate.quantizeCoord((rng.nextFloat() * 2.6F) - 1.3F);
+                        hq = Climate.quantizeCoord((rng.nextFloat() * 2.6F) - 1.3F);
+                        cq = Climate.quantizeCoord((rng.nextFloat() * 2.8F) - 1.4F);
+                        eq = Climate.quantizeCoord((rng.nextFloat() * 2.6F) - 1.3F);
+                        wq = Climate.quantizeCoord((rng.nextFloat() * 2.6F) - 1.3F);
+                        by = (rng.nextInt(40) + 24) * 4;
+                        off = -0.3 - rng.nextDouble() * 0.6;
+                    } else if (i < 1700) {
+                        // Shallow seabeds & underground cave depth regime (dq near 0.1..1.4).
+                        tq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        hq = Climate.quantizeCoord(rng.nextBoolean() ? (0.65F + rng.nextFloat() * 0.35F) : (rng.nextFloat() * 2.0F - 1.0F));
+                        cq = Climate.quantizeCoord(rng.nextBoolean() ? (0.75F + rng.nextFloat() * 0.25F) : (rng.nextFloat() * 2.2F - 1.2F));
+                        eq = Climate.quantizeCoord(rng.nextBoolean() ? (-1.0F + rng.nextFloat() * 0.65F) : (rng.nextFloat() * 2.0F - 1.0F));
+                        wq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        by = (rng.nextInt(40) - 16) * 4;
+                        off = (rng.nextDouble() * 1.4) - 0.5;
+                    } else if (i < 1900) {
+                        // Targeted mushroom fields, oceans, peaks, badlands.
+                        tq = Climate.quantizeCoord(i < 1800 ? (0.5F + rng.nextFloat() * 0.5F) : (rng.nextFloat() * 2.0F - 1.0F));
+                        hq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        cq = Climate.quantizeCoord(i < 1850 ? (-1.2F + rng.nextFloat() * 1.05F) : (rng.nextFloat() * 1.2F - 0.2F));
+                        eq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        wq = Climate.quantizeCoord((rng.nextFloat() * 2.0F) - 1.0F);
+                        by = (rng.nextInt(64) + 12) * 4;
+                        off = (rng.nextDouble() * 1.5) - 0.8;
+                    } else {
+                        // Exact breakpoints and out-of-bounds extremes.
+                        tq = rng.nextBoolean() ? tPts[rng.nextInt(tPts.length)] : Climate.quantizeCoord((rng.nextFloat() * 3.0F) - 1.5F);
+                        hq = rng.nextBoolean() ? hPts[rng.nextInt(hPts.length)] : Climate.quantizeCoord((rng.nextFloat() * 3.0F) - 1.5F);
+                        cq = rng.nextBoolean() ? cPts[rng.nextInt(cPts.length)] : Climate.quantizeCoord((rng.nextFloat() * 3.0F) - 1.5F);
+                        eq = rng.nextBoolean() ? ePts[rng.nextInt(ePts.length)] : Climate.quantizeCoord((rng.nextFloat() * 3.0F) - 1.5F);
+                        wq = rng.nextBoolean() ? wPts[rng.nextInt(wPts.length)] : Climate.quantizeCoord((rng.nextFloat() * 3.0F) - 1.5F);
+                        by = (rng.nextInt(80) - 16) * 4;
+                        off = (rng.nextDouble() * 2.0) - 1.0;
+                    }
+                    long dq = Climate.quantizeCoord((float) (Mth.clampedMap((double) by, -64.0, 320.0, 1.5, -1.5) + off));
+                    Holder<Biome> actual = cb.lookup(tq, hq, cq, eq, dq, wq, by, off);
+                    if (actual != null) {
+                        hits++;
+                        Holder<Biome> expected = owner.lookupBiomeRTree(tq, hq, cq, eq, dq, wq, by, off);
+                        if (actual != expected) {
+                            LOGGER.warn("CompiledBiomes self-test mismatch at probe {} ({},{},{},{},{},{}): got {} expected {}; falling back to RTree",
+                                    i, tq, hq, cq, eq, dq, wq, actual, expected);
+                            return null;
+                        }
+                    }
+                }
+                if (hits < 1500) {
+                    LOGGER.warn("CompiledBiomes low fast-path hit rate ({}/2000); falling back to RTree", hits);
+                    return null;
+                }
+                return cb;
+            } catch (RuntimeException failure) {
+                LOGGER.warn("CompiledBiomes construction failed; falling back to RTree", failure);
+                return null;
+            }
+        }
+
+        private static long[] uniqueSorted(long[] buf) {
+            Arrays.sort(buf);
+            int n = 0;
+            for (int i = 0; i < buf.length; i++) {
+                if (i == 0 || buf[i] != buf[i - 1]) buf[n++] = buf[i];
+            }
+            return Arrays.copyOf(buf, n);
+        }
+
+        /** Returns bin index in {@code [0, pts.length - 2]}, or {@code -1} if {@code v} equals an interior breakpoint. */
+        private static int findBin(long[] pts, long v) {
+            int last = pts.length - 1;
+            if (v <= pts[0]) return 0;
+            if (v >= pts[last]) return last - 1;
+            int lo = 0, hi = last;
+            while (lo + 1 < hi) {
+                int mid = (lo + hi) >>> 1;
+                long m = pts[mid];
+                if (v < m) hi = mid;
+                else if (v > m) lo = mid;
+                else return -1;
+            }
+            return lo;
+        }
+
+        private static long axisDist(long min, long max, long v) {
+            long a = v - max;
+            if (a > 0L) return a;
+            long b = min - v;
+            return b > 0L ? b : 0L;
+        }
+
+        /**
+         * Exact O(1) lookup matching {@link VanillaTerrain#lookupBiomeRTree} (including cave escape); returns
+         * {@code null} only on rare exact interior boundaries, ties, or ambiguous/uncovered cells for RTree fallback.
+         */
+        @Nullable Holder<Biome> lookup(long tq, long hq, long cq, long eq, long dq, long wq, int by, double off) {
+            boolean out = tq < tMin || tq > tMax || hq < hMin || hq > hMax
+                    || cq < cMin || cq > cMax || eq < eMin || eq > eMax || wq < wMin || wq > wMax;
+            boolean safeDepth = dq >= safeDepthMin && dq <= safeDepthMax;
+            if (out && (!canClampOut || !safeDepth)) return null;
+
+            int it = findBin(tPts, tq); if (it < 0) return null;
+            int ih = findBin(hPts, hq); if (ih < 0) return null;
+            int ic = findBin(cPts, cq); if (ic < 0) return null;
+            int ie = findBin(ePts, eq); if (ie < 0) return null;
+            int iw = findBin(wPts, wq); if (iw < 0) return null;
+            int idx = (((it * nH + ih) * nC + ic) * nE + ie) * nW + iw;
+            int id = byteCells != null ? byteCells[idx] : shortCells[idx];
+            if (id < 0) return null;
+            Holder<Biome> surface = palette[id];
+            if (safeDepth) return surface;
+
+            if (!allHaveDeepCopy) return null;
+            int cc = caveCount;
+            if (cc == 0) return surface;
+
+            // Exact 6D fitness competition against the compact cave entries (3 in vanilla), with up=1..8 escape.
+            long curDq = dq;
+            int bestIdx = -1;
+            for (int up = 0; up <= 8; up++) {
+                if (up > 0) {
+                    curDq = Climate.quantizeCoord((float) (Mth.clampedMap((double) (by + up * 8), -64.0, 320.0, 1.5, -1.5) + off));
+                    if (curDq >= safeDepthMin && curDq <= safeDepthMax) return surface;
+                }
+                long d0 = curDq, d1 = curDq - 10000L;
+                long bestFit = Math.min(d0 * d0, d1 * d1);
+                bestIdx = -1;
+                boolean tie = false;
+                for (int k = 0; k < cc; k++) {
+                    long dt = axisDist(caveTMin[k], caveTMax[k], tq);
+                    long dh = axisDist(caveHMin[k], caveHMax[k], hq);
+                    long dc = axisDist(caveCMin[k], caveCMax[k], cq);
+                    long de = axisDist(caveEMin[k], caveEMax[k], eq);
+                    long dd = axisDist(caveDMin[k], caveDMax[k], curDq);
+                    long dw = axisDist(caveWMin[k], caveWMax[k], wq);
+                    long fit = dt * dt + dh * dh + dc * dc + de * de + dd * dd + dw * dw + caveOffsetSq[k];
+                    if (fit < bestFit) {
+                        bestFit = fit;
+                        bestIdx = k;
+                        tie = false;
+                    } else if (fit == bestFit) {
+                        tie = true;
+                    }
+                }
+                if (tie) return null;
+                if (bestIdx < 0) return surface;
+                if (!caveIsCave[bestIdx]) return caveResolved[bestIdx];
+            }
+            return caveResolved[bestIdx];
         }
     }
 }

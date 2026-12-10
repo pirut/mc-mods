@@ -112,10 +112,17 @@ final class FarGpu {
      */
     @Nullable private Matrix4f gameProjection, farInverse;
     private float gameSteps;
-    /** Whether this draw bound the copy of the game's depth, to put back at its end. */
-    private boolean blocksBound;
+    /** Whether this draw bound the copy of the game's depth, a texture array, or the zoom-patch mask, to restore at {@link #end}. */
+    private boolean blocksBound, texArrayBound, patchMaskBound;
+    private int patchMaskBoundUnit, previousArrayTexture;
     /** 1x1 opaque white texture bound on unit 0 for Tier 3 terrain pack shaders, which receive far terrain colour through vertex colour. */
     private int whiteTexture;
+    /** 1x1 zero GL_RG16I texture bound when an active program declares {@code isampler2D earth_PatchMask} with no active mask (strict GL 4.1 compliance). */
+    private int emptyMaskTexture;
+    /** Mipmapped anisotropic 2D texture array for block sprites; null until attached by {@link FarRenderer}. */
+    @Nullable private FarTextureArray textureArray;
+    /** Whether cached plain/Voxy programs were compiled with {@link FarShaders#TEX_ARRAY}. */
+    private boolean compiledTexArray;
     /** The Earth's curve and the high-altitude haze for this frame (see {@link EarthView}, {@link FarAtmosphere}). */
     private float curvature, atmosphere;
     @Nullable private FarShaders.PackPatch packSource;
@@ -406,15 +413,14 @@ final class FarGpu {
      */
     boolean begin(boolean packMode, @Nullable FarShaders.PackPatch patch, Matrix4f modelView, Matrix4f projection, Vec3 camera, float[] shade,
             int frame, boolean near, boolean ground) {
+        if (textureArray != null) textureArray.uploadPending();
+        boolean useTexArray = textureArray != null && textureArray.ready();
+        if (useTexArray != compiledTexArray) {
+            invalidatePrograms();
+            compiledTexArray = useTexArray;
+        }
         this.near = near;
         this.ground = ground;
-        Program program = packMode ? packProgram(patch, NO_FADE) : vanillaProgram(NO_FADE);
-        if (program == null && ground) {
-            this.ground = false;
-            program = packMode ? packProgram(patch, NO_FADE) : vanillaProgram(NO_FADE);
-        }
-        if (program == null) return false;
-        uploadLooks();
         this.packMode = packMode;
         this.patch = patch;
         this.modelView = modelView;
@@ -422,6 +428,15 @@ final class FarGpu {
         this.camera = camera;
         this.shade = shade;
         this.frame = frame;
+        Program program = packMode ? packProgram(patch, NO_FADE) : vanillaProgram(NO_FADE);
+        if (program == null && ground) {
+            this.ground = false;
+            program = packMode ? packProgram(patch, NO_FADE) : vanillaProgram(NO_FADE);
+        }
+        if (program == null) return false;
+        uploadLooks();
+        if (patchMask != null) patchMask.syncMaskTexture();
+        blocksBound = this.ground || precise();
         previousProgram = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
         use(program);
         clipWas = viewing ? ViewHeights.clip(true) : 0;
@@ -429,10 +444,21 @@ final class FarGpu {
         int atlas = Minecraft.getInstance().getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId();
         int lightmap = RenderSystem.getShaderTexture(2);
         previousActive = GlStateManager._getActiveTexture();
-        bind2d(ATLAS_UNIT, program.terrain ? whiteTexture() : atlas, packMode);
+        texArrayBound = useTexArray && !program.terrain && !program.dh && program.uTextures >= 0;
+        if (texArrayBound) {
+            bindArray(ATLAS_UNIT, textureArray.texture(), packMode);
+        } else {
+            bind2d(ATLAS_UNIT, program.terrain ? whiteTexture() : atlas, packMode);
+        }
         bind2d(LIGHT_UNIT, lightmap, packMode);
-        blocksBound = this.ground || precise();
         if (blocksBound) bind2d(BLOCKS_UNIT, FarBlockDepth.texture(), packMode);
+        patchMaskBound = program.uPatchMask >= 0;
+        if (patchMaskBound) {
+            patchMaskBoundUnit = patchMaskUnit();
+            ZoomMask mask = patchMask;
+            int maskTex = mask != null && mask.maskSize() > 0 && mask.maskTexture() != 0 ? mask.maskTexture() : emptyMaskTexture();
+            bind2d(patchMaskBoundUnit, maskTex, packMode);
+        }
         bindBuffer(LOOK_UNIT, looks.texture);
         // A newly allocated slot also needs publication on frames that reuse the walk.
         if (mapRanges && BATCH_STAMPS) stamped.flush(columns, mapRanges);
@@ -535,16 +561,16 @@ final class FarGpu {
                 if (program.uGameProjection >= 0) GL20C.glUniformMatrix4fv(program.uGameProjection, false, gameProjection.get(matrix));
                 if (program.uFarInverse >= 0) GL20C.glUniformMatrix4fv(program.uFarInverse, false, farInverse.get(matrix));
                 if (program.uGameSteps >= 0) GL20C.glUniform1f(program.uGameSteps, gameSteps);
-                if (ZoomCubes.ENABLED) {
-                    ZoomMask mask = patchMask;
-                    int count = mask == null ? 0 : mask.count();
-                    if (program.uPatchCount >= 0) GL20C.glUniform1i(program.uPatchCount, count);
-                    if (count > 0) {
-                        if (program.uPatchBounds >= 0) GL20C.glUniform4f(program.uPatchBounds, mask.bounds()[0], mask.bounds()[1], mask.bounds()[2], mask.bounds()[3]);
-                        if (program.uPatchTiles >= 0) GL20C.glUniform4fv(program.uPatchTiles, stack.mallocFloat(count * 4).put(mask.tiles(), 0, count * 4).flip());
-                    }
+            }
+            if (program.uPatchInfo >= 0) {
+                ZoomMask mask = patchMask;
+                if (mask != null && mask.maskSize() > 0 && mask.maskTexture() != 0) {
+                    GL20C.glUniform4i(program.uPatchInfo, mask.maskOriginCx(), mask.maskOriginCz(), mask.maskSize(), 0);
+                } else {
+                    GL20C.glUniform4i(program.uPatchInfo, 0, 0, 0, 0);
                 }
             }
+            if (program.uPatchMask >= 0) GL20C.glUniform1i(program.uPatchMask, patchMaskUnit());
             if (program.uShade >= 0) GL20C.glUniform1fv(program.uShade, shade);
             if (program.dh) {
                 // What Iris sets on a pack's Distant Horizons program in place of the old built-in matrices.
@@ -584,15 +610,15 @@ final class FarGpu {
         if (program.uVerticalView >= 0) GL20C.glUniform4f(program.uVerticalView, verticalView[0], verticalView[1], verticalView[2], verticalView[3]);
         float[] fog = RenderSystem.getShaderFogColor(), colour = RenderSystem.getShaderColor();
         if (program.uFogColor >= 0) GL20C.glUniform4f(program.uFogColor, fog[0], fog[1], fog[2], fog[3]);
-        if (FarShaders.RELIEF_ON && !packMode && (program.uSun >= 0 || program.uHaze >= 0)) {
+        if (!packMode && (program.uSun >= 0 || program.uHaze >= 0)) {
             net.minecraft.client.multiplayer.ClientLevel level = net.minecraft.client.Minecraft.getInstance().level;
             float angle = level == null ? 0.0F : level.getSunAngle(net.minecraft.client.Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
-            // The sun's path, leant a little to the south so that noon still lights one side of a ridge; the moon by night, fainter.
-            float x = -(float) Math.sin(angle), y = (float) Math.cos(angle), strength = 0.9F;
-            if (y < 0.0F) { x = -x; y = -y; strength = 0.35F; }
-            float length = (float) Math.sqrt(x * x + y * y + 0.3F * 0.3F);
-            if (program.uSun >= 0) GL20C.glUniform4f(program.uSun, x / length, y / length, 0.3F / length, strength);
-            if (program.uHaze >= 0) GL20C.glUniform1f(program.uHaze, 2.5F / Math.max(1.0F, FarRenderer.edge()));
+            // Active directional light (sun by day, moon by night) in xyz (y >= 0), and signed sun elevation cos(angle) in w.
+            float sx = -(float) Math.sin(angle), sy = (float) Math.cos(angle);
+            float lx = sy < 0.0F ? -sx : sx, ly = Math.abs(sy), lz = 0.30F;
+            float length = (float) Math.sqrt(lx * lx + ly * ly + lz * lz);
+            if (program.uSun >= 0) GL20C.glUniform4f(program.uSun, lx / length, ly / length, lz / length, sy);
+            if (program.uHaze >= 0) GL20C.glUniform1f(program.uHaze, FarShaders.RELIEF_ON ? 2.5F / Math.max(1.0F, FarRenderer.edge()) : 0.0F);
         }
         if (program.uColorModulator >= 0) GL20C.glUniform4f(program.uColorModulator, colour[0], colour[1], colour[2], colour[3]);
         if (program.terrain && program.uIrisColorModulator >= 0) GL20C.glUniform4f(program.uIrisColorModulator, colour[0], colour[1], colour[2], colour[3]);
@@ -600,7 +626,8 @@ final class FarGpu {
         if (program.uLooks >= 0) GL20C.glUniform1i(program.uLooks, LOOK_UNIT);
         if (program.uColumns >= 0) GL20C.glUniform1i(program.uColumns, COLUMN_UNIT);
         if (FarShaders.GRADIENT_ON && !packMode && program.uGrids >= 0) GL20C.glUniform1i(program.uGrids, GRID_UNIT);
-        if (program.uAtlas >= 0) GL20C.glUniform1i(program.uAtlas, ATLAS_UNIT);
+        if (program.uTextures >= 0) GL20C.glUniform1i(program.uTextures, ATLAS_UNIT);
+        else if (program.uAtlas >= 0) GL20C.glUniform1i(program.uAtlas, ATLAS_UNIT);
         if (program.uLightmap >= 0) GL20C.glUniform1i(program.uLightmap, LIGHT_UNIT);
         if (program.uGameDepth >= 0) GL20C.glUniform1i(program.uGameDepth, FarLod.vanillaUnit());
         if (program.uBlocks >= 0) GL20C.glUniform1i(program.uBlocks, BLOCKS_UNIT);
@@ -704,9 +731,13 @@ final class FarGpu {
         bindBuffer(LOOK_UNIT, 0);
         bindBuffer(COLUMN_UNIT, 0);
         if (FarShaders.GRADIENT_ON && !packMode) bindBuffer(GRID_UNIT, 0);
-        restore2d(ATLAS_UNIT);
+        if (texArrayBound) restoreArray(ATLAS_UNIT);
+        else restore2d(ATLAS_UNIT);
         restore2d(LIGHT_UNIT);
         if (blocksBound) restore2d(BLOCKS_UNIT);
+        if (patchMaskBound) restore2d(patchMaskBoundUnit);
+        texArrayBound = false;
+        patchMaskBound = false;
         GlStateManager._activeTexture(previousActive);
         GL30C.glBindVertexArray(previousVao);
         BufferUploader.invalidate();
@@ -786,8 +817,12 @@ final class FarGpu {
         phase = was;
         if (main == null || !packPatched || !packOwnDepth) return null;
         String jitter = main.jittered && ShaderBlocks.IRIS ? FarIrisUniforms.jitter(patch.taaOffset()) : null;
-        String header = version + FarShaders.fade(fade) + FarShaders.INVARIANT;
-        String fragment = phase == PREPASS ? FarShaders.packPrepassFragment(version, packCode(patch), fade) : FarShaders.packShadeFragment(version, packCode(patch), fade);
+        String patchDefine = ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "";
+        String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
+        String header = version + patchDefine + FarShaders.fade(fade) + FarShaders.INVARIANT;
+        String fragVersion = version + (phase == PREPASS ? patchDefine : texDefine + patchDefine);
+        String fragment = phase == PREPASS ? FarShaders.packPrepassFragment(fragVersion, packCode(patch), fade)
+                : FarShaders.packShadeFragment(fragVersion, packCode(patch), fade);
         Program built = linkPack(jitter, fragment, phase == PREPASS ? "far terrain depth pre-pass" : "far terrain after its pre-pass", header,
                 phase != PREPASS && packSamplers);
         if (built != null && built.jittered != main.jittered) {
@@ -1147,6 +1182,42 @@ final class FarGpu {
         return whiteTexture;
     }
 
+    private int emptyMaskTexture() {
+        if (emptyMaskTexture != 0) return emptyMaskTexture;
+        emptyMaskTexture = GL11C.glGenTextures();
+        int active = GlStateManager._getActiveTexture();
+        int bound = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
+        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, emptyMaskTexture);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            java.nio.ShortBuffer zero = stack.callocShort(2);
+            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_RG16I, 1, 1, 0, GL30C.GL_RG_INTEGER, GL11C.GL_SHORT, zero);
+        }
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL13C.GL_CLAMP_TO_EDGE);
+        GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_T, GL13C.GL_CLAMP_TO_EDGE);
+        GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, bound);
+        GlStateManager._activeTexture(active);
+        return emptyMaskTexture;
+    }
+
+    /** Unit for {@code earth_PatchMask}: unit 6 when unit 1 holds {@code earth_Blocks}, else unit 1 (reserved in Iris OWN_UNITS). */
+    private int patchMaskUnit() {
+        return blocksBound ? 6 : BLOCKS_UNIT;
+    }
+
+    private void bindArray(int unit, int texture, boolean packMode) {
+        GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
+        previousArrayTexture = GL11C.glGetInteger(GL30C.GL_TEXTURE_BINDING_2D_ARRAY);
+        GL11C.glBindTexture(GL30C.GL_TEXTURE_2D_ARRAY, texture);
+        if (packMode) IrisSamplers.unbind(unit);
+    }
+
+    private void restoreArray(int unit) {
+        GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
+        GL11C.glBindTexture(GL30C.GL_TEXTURE_2D_ARRAY, previousArrayTexture);
+    }
+
     private void bind2d(int unit, int texture, boolean packMode) {
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + unit);
         previous2d[unit] = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
@@ -1172,14 +1243,37 @@ final class FarGpu {
         int count = source.count();
         looksRebinds = rebinds;
         if (count == from) return;
-        looks.ensure(count * 2);
-        looks.upload(from * 2, source.copy(from, count));
+        looks.ensure(count * FarLooks.TEXELS);
+        looks.upload(from * FarLooks.TEXELS, source.copy(from, count));
         looksUploaded = count;
     }
 
     private FarLooks lookSource;
 
     void looks(FarLooks source) { lookSource = source; }
+
+    void textureArray(@Nullable FarTextureArray array) { textureArray = array; }
+
+    private void invalidatePrograms() {
+        for (Program[] programs : new Program[][] {vanilla, precise, pack, packNear, vanillaGround, packGround, packNearGround}) {
+            if (programs == null) continue;
+            for (int i = 0; i < programs.length; i++) {
+                if (programs[i] != null) { programs[i].close(); programs[i] = null; }
+            }
+        }
+        Arrays.fill(vanillaFailed, false);
+        Arrays.fill(vanillaGroundFailed, false);
+        if (preciseFailed != null) Arrays.fill(preciseFailed, false);
+        Arrays.fill(packFailed, false);
+        Arrays.fill(packNearFailed, false);
+        Arrays.fill(packGroundFailed, false);
+        Arrays.fill(packNearGroundFailed, false);
+        for (int i = 0; i < prepass.length; i++) {
+            if (prepass[i] != null) { prepass[i].close(); prepass[i] = null; }
+            if (shading[i] != null) { shading[i].close(); shading[i] = null; }
+            phasedFailed[i] = false;
+        }
+    }
 
     private void uploadLooks() { if (lookSource != null) uploadLooks(lookSource); }
 
@@ -1189,7 +1283,8 @@ final class FarGpu {
         if (ground) return vanillaGroundProgram(fade);
         if (gameProjection != null) return preciseProgram(fade);
         if (vanilla[fade] == null && !vanillaFailed[fade]) {
-            String header = version + FarShaders.fade(fade);
+            String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
+            String header = version + texDefine + FarShaders.fade(fade);
             try { vanilla[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain"); }
             catch (IllegalStateException failure) {
                 vanillaFailed[fade] = true;
@@ -1210,7 +1305,8 @@ final class FarGpu {
             preciseFailed = new boolean[3];
         }
         if (precise[fade] == null && !preciseFailed[fade]) {
-            String header = version + FarShaders.PRECISE_DEPTH + (ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "") + FarShaders.fade(fade);
+            String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
+            String header = version + texDefine + FarShaders.PRECISE_DEPTH + (ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "") + FarShaders.fade(fade);
             try { precise[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain in its own depth"); }
             catch (IllegalStateException failure) {
                 preciseFailed[fade] = true;
@@ -1247,7 +1343,8 @@ final class FarGpu {
     /** The vanilla program drawing only where the game drew none of its blocks (see {@link FarShaders#GROUND}). */
     @Nullable private Program vanillaGroundProgram(int fade) {
         if (vanillaGround[fade] == null && !vanillaGroundFailed[fade]) {
-            String header = version + FarShaders.GROUND + FarShaders.fade(fade);
+            String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
+            String header = version + texDefine + FarShaders.GROUND + FarShaders.fade(fade);
             try { vanillaGround[fade] = Program.link(header + FarShaders.VERTEX, header + FarShaders.FRAGMENT, "far terrain under the game's blocks"); }
             catch (IllegalStateException failure) {
                 vanillaGroundFailed[fade] = true;
@@ -1290,11 +1387,13 @@ final class FarGpu {
         if (pack[fade] != null || packFailed[fade]) return pack[fade];
         // Every fade builds as the plain program did: the same patch, jittered or not.
         String jitter = packJittered && patch != null && ShaderBlocks.IRIS ? FarIrisUniforms.jitter(patch.taaOffset()) : null;
-        String header = version + FarShaders.fade(fade);
+        String patchDefine = ZoomCubes.ENABLED ? FarShaders.PATCH_MASK : "";
+        String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
+        String header = version + patchDefine + FarShaders.fade(fade);
         if (packPatched && patch.dh()) {
             // The pack's own vertex shader places far terrain, with whatever jitter the pack gives its terrain.
             pack[fade] = ownDepth && FarLod.dhFits(patch.outputs())
-                    ? linkPack(null, FarShaders.dhFragment(version, patch, true, fade, false), "far terrain (shader pack's Distant Horizons program)", header, true, patch)
+                    ? linkPack(null, FarShaders.dhFragment(version + patchDefine, patch, true, fade, false), "far terrain (shader pack's Distant Horizons program)", header, true, patch)
                     : null;
             if (pack[fade] != null) {
                 if (fade == NO_FADE) {
@@ -1314,7 +1413,7 @@ final class FarGpu {
             if (ShaderBlocks.IRIS) FarDhPack.failed(patch);
         } else if (packPatched && patch.terrain()) {
             // The pack's own solid terrain program draws into the already-bound G-buffer targets (see FarTerrainPack).
-            pack[fade] = linkPack(null, FarShaders.terrainFragment(version, patch, fade, false),
+            pack[fade] = linkPack(null, FarShaders.terrainFragment(version + patchDefine, patch, fade, false),
                     "far terrain (shader pack's terrain program)", header, true, patch);
             if (pack[fade] != null) {
                 if (fade == NO_FADE) {
@@ -1332,7 +1431,7 @@ final class FarGpu {
             Cubic.LOGGER.warn("The shader pack's solid terrain program does not build for far terrain; using plain colors");
             if (ShaderBlocks.IRIS) FarTerrainPack.failed(patch);
         } else if (packPatched) {
-            pack[fade] = linkPack(jitter, FarShaders.packFragment(version, packCode(patch), ownDepth, fade), "far terrain (shader pack)", header, packSamplers);
+            pack[fade] = linkPack(jitter, FarShaders.packFragment(version + texDefine + patchDefine, packCode(patch), ownDepth, fade), "far terrain (shader pack)", header, packSamplers);
             if (pack[fade] != null) {
                 if (fade == NO_FADE) {
                     packJittered = pack[fade].jittered;
@@ -1350,7 +1449,7 @@ final class FarGpu {
             // Plain colours in the pack's targets would read as its encoded data (purple and green noise); its terrain program writes them as the pack expects.
             ShaderBlocks.voxyFailed(patch);
         }
-        pack[fade] = linkPack(jitter, header + FarShaders.PACK_FALLBACK, "far terrain (plain, shader pack)", header, false);
+        pack[fade] = linkPack(jitter, header + texDefine + FarShaders.PACK_FALLBACK, "far terrain (plain, shader pack)", header, false);
         if (pack[fade] == null) {
             packFailed[fade] = true;
             if (fade == NO_FADE) {
@@ -1378,10 +1477,11 @@ final class FarGpu {
         ground = keep;
         if (main == null || patch == null || !packPatched || !packOwnDepth) { failed[fade] = true; return null; }
         String jitter = main.jittered && ShaderBlocks.IRIS ? FarIrisUniforms.jitter(patch.taaOffset()) : null;
+        String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
         programs[fade] = patch.dh()
                 // In the game's own depth a Distant Horizons program has no place; the pack's own terrain program, as under a pack with no far terrain support.
                 ? dhNearProgram(fade)
-                : linkPack(jitter, FarShaders.packNearFragment(version, packCode(patch), fade, ground),
+                : linkPack(jitter, FarShaders.packNearFragment(version + texDefine, packCode(patch), fade, ground),
                 ground ? "far terrain near by, under the game's blocks (shader pack)" : "far terrain near by (shader pack)", version + FarShaders.fade(fade), packSamplers);
         if (programs[fade] == null) {
             failed[fade] = true;
@@ -1422,6 +1522,7 @@ final class FarGpu {
         ground = true;
         if (main == null) { packGroundFailed[fade] = true; return null; }
         String jitter = main.jittered && patch != null && ShaderBlocks.IRIS ? FarIrisUniforms.jitter(patch.taaOffset()) : null;
+        String texDefine = compiledTexArray ? FarShaders.TEX_ARRAY : "";
         String header = version + FarShaders.GROUND + FarShaders.fade(fade);
         packGround[fade] = packPatched && patch != null && patch.dh()
                 ? linkPack(null, FarShaders.dhFragment(version, patch, packOwnDepth, fade, true), "far terrain under the game's blocks (shader pack's Distant Horizons program)",
@@ -1430,9 +1531,9 @@ final class FarGpu {
                 ? linkPack(null, FarShaders.terrainFragment(version, patch, fade, true), "far terrain under the game's blocks (shader pack's terrain program)",
                         header, true, patch)
                 : packPatched && patch != null
-                ? linkPack(jitter, FarShaders.packFragment(version, packCode(patch), packOwnDepth, fade, true), "far terrain under the game's blocks (shader pack)",
+                ? linkPack(jitter, FarShaders.packFragment(version + texDefine, packCode(patch), packOwnDepth, fade, true), "far terrain under the game's blocks (shader pack)",
                         header, packSamplers)
-                : linkPack(jitter, header + FarShaders.PACK_FALLBACK, "far terrain under the game's blocks (plain, shader pack)", header, false);
+                : linkPack(jitter, header + texDefine + FarShaders.PACK_FALLBACK, "far terrain under the game's blocks (plain, shader pack)", header, false);
         if (packGround[fade] == null) {
             packGroundFailed[fade] = true;
             if (fade == NO_FADE) Cubic.LOGGER.warn("Far terrain that leaves the game's blocks alone does not build with the shader pack; it may cover them while they load");
@@ -1542,6 +1643,7 @@ final class FarGpu {
         GL30C.glDeleteVertexArrays(vao);
         if (indices != 0) GL15C.glDeleteBuffers(indices);
         if (whiteTexture != 0) { GL11C.glDeleteTextures(whiteTexture); whiteTexture = 0; }
+        if (emptyMaskTexture != 0) { GL11C.glDeleteTextures(emptyMaskTexture); emptyMaskTexture = 0; }
     }
 
     /**
@@ -1581,7 +1683,7 @@ final class FarGpu {
     private static final class Program {
         final int id;
         final int uModelView, uProjection, uGameProjection, uFarInverse, uGameSteps;
-        final int uPatchCount, uPatchBounds, uPatchTiles, uShade;
+        final int uPatchInfo, uPatchMask, uShade;
         final int uIrisModelViewMatrix, uIrisModelViewMatrixInverse, uIrisProjectionMatrix, uIrisProjectionMatrixInverse;
         final int uIrisNormalMatrix, uMircoOffset, uClipDistance;
         final int uIrisModelViewMat, uIrisModelViewMatInverse, uIrisProjMat, uIrisProjMatInverse;
@@ -1589,7 +1691,7 @@ final class FarGpu {
         final int uCameraBlock, uCameraFraction, uGrow, uCurvature, uAtmosphere;
         final int uFogShape, uFogStart, uFogEnd, uVerticalView, uFogColor;
         final int uSun, uHaze, uColorModulator, uIrisColorModulator;
-        final int uQuads, uLooks, uColumns, uGrids, uAtlas, uLightmap, uGameDepth, uBlocks;
+        final int uQuads, uLooks, uColumns, uGrids, uAtlas, uTextures, uLightmap, uGameDepth, uBlocks;
         final int uFadeHole, uEdge, uNearReach, uNow, uFadeTicks, uDitherFrame;
         private final Map<String, Integer> locations = new java.util.HashMap<>();
         /** The shader pack's uniforms; only ever set with Iris, so FarIrisUniforms never loads without it. */
@@ -1607,9 +1709,8 @@ final class FarGpu {
             uGameProjection = GL20C.glGetUniformLocation(id, "earth_GameProjection");
             uFarInverse = GL20C.glGetUniformLocation(id, "earth_FarInverse");
             uGameSteps = GL20C.glGetUniformLocation(id, "earth_GameSteps");
-            uPatchCount = GL20C.glGetUniformLocation(id, "earth_PatchCount");
-            uPatchBounds = GL20C.glGetUniformLocation(id, "earth_PatchBounds");
-            uPatchTiles = GL20C.glGetUniformLocation(id, "earth_PatchTiles");
+            uPatchInfo = GL20C.glGetUniformLocation(id, "earth_PatchInfo");
+            uPatchMask = GL20C.glGetUniformLocation(id, "earth_PatchMask");
             uShade = GL20C.glGetUniformLocation(id, "earth_Shade");
             uIrisModelViewMatrix = GL20C.glGetUniformLocation(id, "iris_ModelViewMatrix");
             uIrisModelViewMatrixInverse = GL20C.glGetUniformLocation(id, "iris_ModelViewMatrixInverse");
@@ -1645,6 +1746,7 @@ final class FarGpu {
             uColumns = GL20C.glGetUniformLocation(id, "earth_Columns");
             uGrids = GL20C.glGetUniformLocation(id, "earth_Grids");
             uAtlas = GL20C.glGetUniformLocation(id, "earth_Atlas");
+            uTextures = GL20C.glGetUniformLocation(id, "earth_Textures");
             uLightmap = GL20C.glGetUniformLocation(id, "earth_Lightmap");
             uGameDepth = GL20C.glGetUniformLocation(id, "earth_GameDepth");
             uBlocks = GL20C.glGetUniformLocation(id, "earth_Blocks");

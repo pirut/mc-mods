@@ -56,7 +56,9 @@ class FarPlainDepthGlTest {
     @Test void everyFarTerrainVariantBuilds() {
         String curve = FarShaders.VERTEX.contains("EARTH_CURVATURE") ? "" : "#define EARTH_CURVATURE\nconst float earth_Flat = 2000.0;\n";
         String air = FarShaders.VERTEX.contains("EARTH_ATMOSPHERE") ? "" : "#define EARTH_ATMOSPHERE\n";
-        String[] flags = {"", curve, air, curve + air, curve + air + "#define EARTH_BLOCK_TEXTURES\n"};
+        String blocks = FarShaders.VERTEX.contains("EARTH_BLOCK_TEXTURES") ? "" : "#define EARTH_BLOCK_TEXTURES\n";
+        String[] flags = {"", curve, air, curve + air, curve + air + blocks, FarShaders.TEX_ARRAY,
+                curve + air + FarShaders.TEX_ARRAY, FarShaders.TEX_ARRAY + FarShaders.PATCH_MASK};
         for (String flag : flags) {
             for (int fade = 0; fade < 3; fade++)
                 for (String mode : new String[] {"", FarShaders.GROUND, FarShaders.PRECISE_DEPTH}) {
@@ -74,13 +76,21 @@ class FarPlainDepthGlTest {
         int program = GlShaders.link(vsh, fsh, "curved water");
         for (String uniform : new String[] {"EarthCurvature", "EarthFlat", "EarthDepthBias", "ChunkOffset", "ModelViewMat", "Sampler0", "Sampler2"})
             assertNotEquals(-1, GL20C.glGetUniformLocation(program, uniform), uniform);
-        assertEquals(-1, GL20C.glGetUniformLocation(program, "EarthPatchCount"), "flag-off water shader has no patch uniforms");
+        assertEquals(-1, GL20C.glGetUniformLocation(program, "EarthPatchInfo"), "flag-off water shader has no patch uniforms");
         GL20C.glDeleteProgram(program);
         int masked = GlShaders.link(FarWaterShader.injectDefine(vsh, FarShaders.PATCH_MASK),
                 FarWaterShader.injectDefine(fsh, FarShaders.PATCH_MASK), "curved water with zoom patch mask");
-        for (String uniform : new String[] {"EarthPatchCount", "EarthPatchBounds", "EarthPatchTiles"})
+        for (String uniform : new String[] {"EarthPatchInfo", "EarthPatchMask", "EarthPatchOrigin"})
             assertNotEquals(-1, GL20C.glGetUniformLocation(masked, uniform), uniform);
         GL20C.glDeleteProgram(masked);
+        int runtime = GlShaders.link(FarWaterShader.injectDefine(vsh, FarShaders.PATCH_MASK),
+                FarWaterShader.injectDefine(FarWaterShader.injectDefine(fsh, FarShaders.PATCH_MASK), FarWaterShader.RUNTIME_FSH_HEADER),
+                "runtime curved water with precise depth and zoom patch mask");
+        for (String uniform : new String[] {"EarthSun", "EarthTime", "EarthCamera", "EarthEdge", "EarthWaterSprite",
+                "EarthPrecise", "EarthBlocks", "EarthGameProjection", "EarthFarInverse", "EarthGameSteps",
+                "EarthPatchInfo", "EarthPatchMask", "EarthPatchOrigin"})
+            assertNotEquals(-1, GL20C.glGetUniformLocation(runtime, uniform), uniform);
+        GL20C.glDeleteProgram(runtime);
         assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
     }
 

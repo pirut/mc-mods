@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3.client;
 
+import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.far.Far;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -255,8 +256,10 @@ final class FarZoom {
         double vertical = column == null ? height : Math.max(0, Math.max(column.lowY() - drop(cx, cz, width) - y, y - column.highY()));
         double flat = Math.sqrt(ox * ox + oz * oz);
         if (Math.max(flat, vertical) > Far.hole(level) * width * zoom * SHARPER) return false;
-        // Single blocks only past the game's own: its nearest corner beyond them, camera's rounding and all.
-        if (level - 1 < Far.MIN_LEVEL && flat - width * 0.75 - CAMERA < nearBlocks) return false;
+        // 3D near-reach exclusion: single blocks only outside BOTH horizontal nearBlocks AND vertical near cubes.
+        boolean nearHoriz = flat - width * 0.75 - CAMERA < nearBlocks;
+        boolean nearVert = vertical - CAMERA < Cubic.VERTICAL_RADIUS * 16.0;
+        if (level - 1 < Far.MIN_LEVEL && nearHoriz && nearVert) return false;
         if (column == null) return true;
         return inView(cx, cz, width, column.lowY(), column.highY())
                 && (horizon == null || !horizon.hidden((cx + 0.5) * width, (cz + 0.5) * width, width / 2.0, column.highY() + 2 * column.voxel()));
@@ -481,7 +484,7 @@ final class FarZoom {
         while (!queue.isEmpty()) {
             Node at = queue.poll();
             int level = Far.level(at.key), cx = Far.x(at.key), cz = Far.z(at.key);
-            if (ring != null && ring.near(level, cx, cz) ? !ringed(level, cx, cz, ring) : !refined(level, cx, cz, at.box, horizon)) continue;
+            if (ring != null && ring.near(level, cx, cz) ? !ringed(level, cx, cz, at.box, ring) : !refined(level, cx, cz, at.box, horizon)) continue;
             int count = 0;
             for (int q = 0; q < 4; q++) {
                 kids[q] = Far.key(level - 1, 2 * cx + (q & 1), 2 * cz + (q >> 1));
@@ -501,14 +504,17 @@ final class FarZoom {
     }
 
     /**
-     * Whether a column in a zoom patch's ring is split: down to the finest level the server makes, not into the game's
-     * own blocks, and not where the patch draws all of its finest children.
+     * Whether a column in a zoom patch's ring is split: down to the finest level the server makes, not inside 3D near
+     * blocks (both horizontal and vertical near reach), and not where the patch draws all of its finest children.
      */
-    private boolean ringed(int level, int cx, int cz, Ring ring) {
+    private boolean ringed(int level, int cx, int cz, @Nullable Box column, Ring ring) {
         if (level <= finest) return false;
         int width = Far.width(level);
         double ox = (cx + 0.5) * width - x, oz = (cz + 0.5) * width - z;
-        if (level - 1 < Far.MIN_LEVEL && Math.sqrt(ox * ox + oz * oz) - width * 0.75 - CAMERA < nearBlocks) return false;
+        double vertical = column == null ? height : Math.max(0, Math.max(column.lowY() - drop(cx, cz, width) - y, y - column.highY()));
+        boolean nearHoriz = Math.sqrt(ox * ox + oz * oz) - width * 0.75 - CAMERA < nearBlocks;
+        boolean nearVert = vertical - CAMERA < Cubic.VERTICAL_RADIUS * 16.0;
+        if (level - 1 < Far.MIN_LEVEL && nearHoriz && nearVert) return false;
         return !(level - 1 == Far.FINEST_LEVEL && ring.covered(level, cx, cz));
     }
 
