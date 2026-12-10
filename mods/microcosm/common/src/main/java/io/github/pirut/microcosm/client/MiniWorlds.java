@@ -128,8 +128,13 @@ public final class MiniWorlds {
     }
 
     /** The terrain's seed from the server. Client thread. */
-    public static void handle(long terrainSeed, int extras) {
+    public static void handle(long terrainSeed, int extras) { handle(terrainSeed, extras, new int[0]); }
+
+    public static void handle(long terrainSeed, int extras, int[] slots) {
         io.github.pirut.microcosm.Extras.told(extras);
+        io.github.pirut.microcosm.Slots.CLIENT.told(slots);
+        // Told again only for a new slot: what is shown stays as it is.
+        if (known && seed == terrainSeed) return;
         handle(terrainSeed);
     }
 
