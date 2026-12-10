@@ -33,6 +33,10 @@ public final class MicrocosmNeoForge {
             }
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Shrinking.tick(event.getServer()));
+        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> io.github.pirut.microcosm.ZoneLight.tick(event.getServer()));
+        io.github.pirut.microcosm.ZoneLight.sender = (player, payload) -> {
+            if (player.connection.hasChannel(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);
+        };
         // Optional: a player without the mod could not use the ray anyway.
         modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional()
                 .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload)))
@@ -41,7 +45,9 @@ public final class MicrocosmNeoForge {
                 }))
                 .playToClient(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.tinyBuild(payload)))
                 .playToClient(io.github.pirut.microcosm.net.SeedPayload.TYPE, io.github.pirut.microcosm.net.SeedPayload.CODEC,
-                        (payload, context) -> context.enqueueWork(() -> ClientHooks.seed(payload))));
+                        (payload, context) -> context.enqueueWork(() -> ClientHooks.seed(payload)))
+                .playToClient(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE, io.github.pirut.microcosm.net.ZoneLightPayload.CODEC,
+                        (payload, context) -> context.enqueueWork(() -> ClientHooks.zoneLight(payload))));
         TinyWorld.seedSender = (player, payload) -> {
             if (!player.connection.hasChannel(io.github.pirut.microcosm.net.SeedPayload.TYPE)) return false;
             PacketDistributor.sendToPlayer(player, payload);

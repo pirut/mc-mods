@@ -35,6 +35,33 @@ public final class CubeLight {
         private int[] queue = new int[VOLUME];
         /** Each column's lowest sky block, or {@link #SIZE} with none. */
         private final int[] lowest = new int[AREA];
+        /** The light let in from elsewhere for the lighting under way, or null. */
+        @Nullable private AmbientLight.Seeds ambient;
+    }
+
+    /**
+     * Seeds one layer of ambient light, column by column from the top: a block light passes into that is to have more
+     * than it has is given it and queued to spread, and the light then falls on down through whatever is quite clear
+     * without fading, as the sky's own does. Returns the queue's new tail.
+     */
+    private static int seed(Field field, byte[] light, int shift, int tail, int low, int high, @Nullable byte[] opacities) {
+        AmbientLight.Seeds ambient = field.ambient;
+        if (ambient == null) return tail;
+        for (int z = 0; z < SIZE; z++) for (int x = 0; x < SIZE; x++) {
+            int falling = 0;
+            for (int y = high; y >= low; y--) {
+                int i = index(x, y, z), level = ambient.at(x, y, z) >> shift & 15;
+                if (level == 0 && falling == 0) continue;
+                int opacity = opacities != null ? opacities[i] & 0xFF : opacity(field.states[i]);
+                if (opacity > 0) falling = 0;
+                else falling = level = Math.max(level, falling);
+                if (opacity >= 15 || level <= light[i]) continue;
+                light[i] = (byte) level;
+                if (tail == field.queue.length) field.queue = Arrays.copyOf(field.queue, field.queue.length * 2);
+                field.queue[tail++] = i;
+            }
+        }
+        return tail;
     }
 
     public static int index(int x, int y, int z) { return (y * SIZE + z) * SIZE + x; }
@@ -73,7 +100,17 @@ public final class CubeLight {
      */
     public static Field light(@Nullable PalettedContainer<BlockState>[] states, @Nullable int[][] tops, int cy, boolean fast,
                               SkylightPolicy policy, @Nullable byte[][] reducedHalos) {
+        return light(states, tops, cy, fast, policy, reducedHalos, null);
+    }
+
+    /**
+     * As {@link #light(PalettedContainer[], int[][], int, boolean, SkylightPolicy, byte[][])}, with the light a mod
+     * lets in from elsewhere ({@link AmbientLight}) seeded beside the sky's and the lamps' and spread with them.
+     */
+    public static Field light(@Nullable PalettedContainer<BlockState>[] states, @Nullable int[][] tops, int cy, boolean fast,
+                              SkylightPolicy policy, @Nullable byte[][] reducedHalos, @Nullable AmbientLight.Seeds ambient) {
         Field field = FIELDS.get();
+        field.ambient = ambient;
         int baseY = (cy - 1) << 4;
         // The rows of the neighbourhood skylight may reach, as indices; low > high when none.
         int low = (int) Math.max(0, (long) policy.skyMinY() - baseY), high = (int) Math.min(SIZE - 1, (long) policy.skyMaxY() - baseY);
@@ -154,12 +191,14 @@ public final class CubeLight {
         for (int i = 0; i < VOLUME; i++) {
             if (sky[i] == 15 && hasDarkNeighbour(sky, i)) field.queue[tail++] = i;
         }
+        tail = seed(field, sky, 4, tail, skyLow, skyHigh, null);
         spread(field, sky, tail, skyLow, skyHigh);
         tail = 0;
         for (int i = 0; i < VOLUME; i++) {
             int emission = field.states[i].getLightEmission();
             if (emission > 0) { block[i] = (byte) emission; field.queue[tail++] = i; }
         }
+        tail = seed(field, block, 0, tail, 0, SIZE - 1, null);
         spread(field, block, tail, 0, SIZE - 1);
     }
 
@@ -196,6 +235,7 @@ public final class CubeLight {
             if (z < SIZE - 1) high = Math.max(high, lowest[(z + 1) * SIZE + x] - 1);
             for (int y = low, end = Math.min(high, skyHigh); y <= end; y++) field.queue[tail++] = index(x, y, z);
         }
+        tail = seed(field, sky, 4, tail, skyLow, skyHigh, null);
         spread(field, sky, tail, skyLow, skyHigh);
         tail = 0;
         for (int c = 0; c < 27; c++) {
@@ -210,6 +250,7 @@ public final class CubeLight {
                 }
             }
         }
+        tail = seed(field, block, 0, tail, 0, SIZE - 1, null);
         spread(field, block, tail, 0, SIZE - 1);
     }
 
@@ -324,6 +365,7 @@ public final class CubeLight {
                 }
             }
         }
+        blockTail = seed(field, block, 0, blockTail, 0, SIZE - 1, opacities);
         spreadReduced(field, block, blockTail, 0, SIZE - 1);
 
         int baseY = (cy - 1) << 4;
@@ -339,6 +381,7 @@ public final class CubeLight {
                 field.queue[skyTail++] = i;
             }
         }
+        skyTail = seed(field, sky, 4, skyTail, skyLow, skyHigh, opacities);
         spreadReduced(field, sky, skyTail, skyLow, skyHigh);
     }
 

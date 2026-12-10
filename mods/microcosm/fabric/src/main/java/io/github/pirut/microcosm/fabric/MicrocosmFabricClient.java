@@ -17,6 +17,8 @@ public final class MicrocosmFabricClient implements ClientModInitializer {
         ClientPlayNetworking.registerGlobalReceiver(TinyBuildPayload.TYPE, (payload, context) -> context.client().execute(() -> TinyBuilds.handle(payload)));
         ClientPlayNetworking.registerGlobalReceiver(io.github.pirut.microcosm.net.SeedPayload.TYPE,
                 (payload, context) -> context.client().execute(() -> io.github.pirut.microcosm.client.MiniWorlds.handle(payload.seed(), payload.extras())));
+        ClientPlayNetworking.registerGlobalReceiver(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE,
+                (payload, context) -> context.client().execute(() -> io.github.pirut.microcosm.client.ZoneLightClient.handle(payload)));
         io.github.pirut.microcosm.client.TinyReach.sender = payload -> {
             if (ClientPlayNetworking.canSend(io.github.pirut.microcosm.net.TinyEditPayload.TYPE)) ClientPlayNetworking.send(payload);
         };
