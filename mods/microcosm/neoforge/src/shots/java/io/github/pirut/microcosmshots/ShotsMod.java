@@ -400,6 +400,29 @@ public final class ShotsMod {
     }
 
     /**
+     * Brings the crosshair on to the top of a block: looks at it, and digs away any plant that the line of sight catches
+     * on the way (grass a block nearer takes the click otherwise). With {@code orOnIt}, a plant standing on the block
+     * itself will do, since a block built there takes its place. Whether the crosshair got there.
+     */
+    private static boolean clearTo(BlockPos block, boolean orOnIt) throws Exception {
+        for (int tries = 0; tries < 6; tries++) {
+            aimAtTop(block);
+            BlockHitResult hit = call(ShotsMod::aimed);
+            if (hit == null) return false;
+            BlockPos on = hit.getBlockPos();
+            if (on.equals(block)) return true;
+            boolean soft = ShotsMod.<Boolean>call(() -> mc().level.getBlockState(on).getCollisionShape(mc().level, on).isEmpty());
+            if (!soft) {
+                LOG.info("[shots] aimed at {} but {} is in the way", block.toShortString(), on.toShortString());
+                return false;
+            }
+            if (orOnIt && on.equals(block.above())) return true;
+            dig(20_000);
+        }
+        return false;
+    }
+
+    /**
      * Digs and builds as a player does, in a way that does not hang on where exactly they stand: steps to the middle of
      * their block, digs the ground block two ahead (not the one under their feet), lays three planks in a row on the
      * ground three blocks ahead and two more on top of them, well clear of their own body, and requires every one.
@@ -427,19 +450,8 @@ public final class ShotsMod {
         // Dig: two blocks ahead. A plant standing on it is in the way of the crosshair, and goes first.
         select(tool);
         BlockPos target = ground.offset(wx * 2, 0, wz * 2);
-        BlockState dug = null;
-        for (int tries = 0; tries < 4 && dug == null; tries++) {
-            aimAtTop(target);
-            BlockHitResult hit = call(ShotsMod::aimed);
-            if (hit == null) throw new IllegalStateException("nothing under the crosshair when aiming at " + target.toShortString());
-            boolean on = hit.getBlockPos().equals(target);
-            boolean soft = ShotsMod.<Boolean>call(() -> mc().level.getBlockState(hit.getBlockPos()).getCollisionShape(mc().level, hit.getBlockPos()).isEmpty());
-            if (!on && !soft)
-                throw new IllegalStateException("aimed at " + target.toShortString() + " but " + hit.getBlockPos().toShortString() + " is in the way");
-            BlockState was = dig(60_000);
-            if (on) dug = was;
-        }
-        if (dug == null) throw new IllegalStateException("could not get at the block to dig at " + target.toShortString());
+        if (!clearTo(target, false)) throw new IllegalStateException("could not get the crosshair on the block to dig at " + target.toShortString());
+        BlockState dug = dig(60_000);
         shot(shotDug);
 
         // Build: a row of three on the ground three ahead, then two on top of it.
@@ -449,8 +461,7 @@ public final class ShotsMod {
         int built = 0;
         StringBuilder missed = new StringBuilder();
         for (BlockPos base : bases) {
-            aimAtTop(base);
-            BlockPos put = place(Blocks.OAK_PLANKS);
+            BlockPos put = clearTo(base, true) ? place(Blocks.OAK_PLANKS) : null;
             if (base.above().equals(put)) built++;
             else missed.append(" on ").append(base.toShortString()).append(put == null ? " (not placed)" : " (went to " + put.toShortString() + ")");
         }
