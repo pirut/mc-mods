@@ -14,7 +14,7 @@ class ZoneLightTest {
     }
 
     @Test void openAirIsSeededAndTheGroundBandIsNot() {
-        int x0 = MicroSpace.microX(3), y0 = MicroSpace.microY(70), z0 = MicroSpace.microZ(-2);
+        int x0 = 3 << 7, y0 = 70 << 7, z0 = -2 << 7;
         long even = light(new int[] {12, 12, 12, 12, 12, 12, 12, 12}, new int[] {5, 5, 5, 5, 5, 5, 5, 5});
         AmbientLight.Seeds seeds = ZoneLight.lit(x0, y0, z0, new long[] {even, even, even, even, even, even, even, even});
         for (int y = 0; y < 48; y++) {
@@ -27,7 +27,7 @@ class ZoneLightTest {
         long west = light(new int[] {0, 15, 0, 15, 0, 15, 0, 15}, new int[8]);
         long east = light(new int[] {15, 15, 15, 15, 15, 15, 15, 15}, new int[8]);
         // The neighbourhood's 48 blocks: the last 24 of the west space, the first 24 of the east.
-        int x0 = MicroSpace.microX(0) + MicroSpace.SCALE - 24, y0 = MicroSpace.microY(64) + 32, z0 = MicroSpace.microZ(0) + 8;
+        int x0 = MicroSpace.SCALE - 24, y0 = 32, z0 = 8;
         AmbientLight.Seeds seeds = ZoneLight.lit(x0, y0, z0, new long[] {west, east, west, east, west, east, west, east});
         int before = -1;
         for (int x = 0; x < 48; x++) {

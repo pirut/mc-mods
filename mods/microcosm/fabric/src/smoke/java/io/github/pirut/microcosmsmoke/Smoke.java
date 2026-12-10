@@ -156,6 +156,126 @@ public final class Smoke implements ClientModInitializer {
         }
     }
 
+    /** The small world is real blocks in the hidden zone now: the steps written for small blocks drawn in place are not run. */
+    private static final boolean ZONE = !"1".equals(System.getenv("MICROCOSM_SMOKE_IN_PLACE"));
+
+    private static boolean inZone() throws Exception {
+        return call(() -> mc().player != null && io.github.pirut.microcosm.MicroSpace.inZone(mc().player.getX()));
+    }
+
+    /** Shrink, the hand-off into the small world, walking, digging and building among its real blocks, and growing back. */
+    private void zone() throws Exception {
+        double[] start = call(() -> new double[] {mc().player.getX(), mc().player.getY(), mc().player.getZ()});
+        step("shrink", () -> {
+            long began = System.currentTimeMillis();
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            Thread.sleep(4000);
+            shot("fabric-02-shrinking");
+            waitFor("nearly small", 120_000, () -> {
+                try {
+                    return scale() <= 0.012 || inZone();
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+            // The hand-off, frame after frame: the last of the shrink where it stands, and the first of the small world itself.
+            boolean in = false;
+            int after = 0;
+            for (int i = 0; i < 40 && after < 8; i++) {
+                boolean now = inZone();
+                if (now && !in) LOG.info("[smoke] hand-off at shot {} after {} ms {}", i, System.currentTimeMillis() - began, where());
+                in = now;
+                if (in) after++;
+                shot(String.format("fabric-10-handoff-%02d-%s", i, in ? "in" : "out"));
+                Thread.sleep(150);
+            }
+            waitFor("the small world", 60_000, () -> {
+                try {
+                    return inZone() && scale() >= 0.999;
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+            Thread.sleep(5000);
+            LOG.info("[smoke] in the small world {} slots {}", where(), java.util.Arrays.toString(io.github.pirut.microcosm.Slots.CLIENT.all()));
+            shot("fabric-11-small-world");
+        });
+        step("look", () -> {
+            for (int turn = 0; turn < 4; turn++) {
+                int yaw = turn * 90;
+                run(() -> {
+                    mc().player.setYRot(yaw);
+                    mc().player.setXRot(10);
+                });
+                Thread.sleep(1500);
+                shot("fabric-12-look-" + yaw);
+            }
+            run(() -> mc().player.setXRot(-40));
+            Thread.sleep(1500);
+            shot("fabric-13-look-up");
+        });
+        step("walk", () -> {
+            double[] from = call(() -> new double[] {mc().player.getX(), mc().player.getY(), mc().player.getZ()});
+            run(() -> {
+                mc().player.setXRot(20);
+                mc().options.keyUp.setDown(true);
+            });
+            Thread.sleep(3000);
+            run(() -> mc().options.keyUp.setDown(false));
+            Thread.sleep(1000);
+            double[] to = call(() -> new double[] {mc().player.getX(), mc().player.getY(), mc().player.getZ()});
+            double far = Math.hypot(to[0] - from[0], to[2] - from[2]);
+            LOG.info("[smoke] walked {} blocks of the small world {}", String.format("%.2f", far), where());
+            shot("fabric-14-walked");
+            if (far < 2) throw new IllegalStateException("walked only " + far + " blocks in 3 s");
+        });
+        step("dig and build", () -> {
+            run(() -> mc().player.setXRot(60));
+            Thread.sleep(1500);
+            var hit = call(() -> mc().hitResult instanceof net.minecraft.world.phys.BlockHitResult block && block.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK ? block : null);
+            if (hit == null) throw new IllegalStateException("nothing to dig under the crosshair");
+            var before = call(() -> mc().level.getBlockState(hit.getBlockPos()));
+            run(() -> mc().gameMode.startDestroyBlock(hit.getBlockPos(), hit.getDirection()));
+            Thread.sleep(1500);
+            var left = onServer(() -> serverPlayer().serverLevel().getBlockState(hit.getBlockPos()));
+            LOG.info("[smoke] dug {} at {}: now {} on the server", before, hit.getBlockPos(), left);
+            shot("fabric-15-dug");
+            if (!left.isAir()) throw new IllegalStateException("the block was not dug");
+            run(() -> mc().player.getInventory().selected = 1);
+            Thread.sleep(500);
+            var floor = call(() -> mc().hitResult instanceof net.minecraft.world.phys.BlockHitResult block && block.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK ? block : null);
+            if (floor == null) throw new IllegalStateException("nothing to build on under the crosshair");
+            run(() -> mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, floor));
+            Thread.sleep(1500);
+            var put = floor.getBlockPos().relative(floor.getDirection());
+            var built = onServer(() -> serverPlayer().serverLevel().getBlockState(put));
+            LOG.info("[smoke] built at {}: {} on the server", put, built);
+            shot("fabric-16-built");
+            if (!built.is(net.minecraft.world.level.block.Blocks.OAK_PLANKS)) throw new IllegalStateException("the planks were not placed");
+        });
+        step("grow", () -> {
+            run(() -> mc().player.getInventory().selected = 0);
+            Thread.sleep(500);
+            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+            for (int i = 0; i < 10; i++) {
+                shot(String.format("fabric-20-leaving-%02d-%s", i, inZone() ? "in" : "out"));
+                Thread.sleep(150);
+            }
+            waitFor("full size", 120_000, () -> {
+                try {
+                    return scale() >= 0.999 && !inZone();
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+            Thread.sleep(2000);
+            double[] end = call(() -> new double[] {mc().player.getX(), mc().player.getY(), mc().player.getZ()});
+            LOG.info("[smoke] grown {}, {} blocks from where the shrink began", where(), String.format("%.2f", Math.sqrt(Math.pow(end[0] - start[0], 2) + Math.pow(end[1] - start[1], 2) + Math.pow(end[2] - start[2], 2))));
+            shot("fabric-21-grown");
+            if (Math.abs(end[0] - start[0]) > 2 || Math.abs(end[2] - start[2]) > 2) throw new IllegalStateException("grew back somewhere else");
+        });
+    }
+
     private void script() throws Exception {
         run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
         waitFor("create world screen", 60_000, () -> mc().screen instanceof CreateWorldScreen);
@@ -222,6 +342,10 @@ public final class Smoke implements ClientModInitializer {
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(3000);
         step("before", () -> shot("fabric-01-before"));
+        if (ZONE) {
+            zone();
+            return;
+        }
         step("shrink", () -> {
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
             Thread.sleep(4000);

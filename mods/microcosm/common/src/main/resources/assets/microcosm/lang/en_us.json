@@ -3,6 +3,7 @@
   "item.microcosm.shrink_ray.hint": "Use to shrink into the world on the blocks. Use again to grow back.",
   "microcosm.ray.needs_cubic": "The Shrink Ray only works in the overworld of a Cubic world.",
   "microcosm.ray.out_of_reach": "There is no small world this far out, or this high or deep.",
+  "microcosm.ray.no_space": "This world has no room left for another small world.",
   "microcosm.ray.busy": "Stand on your own feet to use the Shrink Ray.",
   "microcosm.ray.no_room": "No room to grow here. Step out from under what is over you.",
   "microcosm.small.wont_work": "That block does nothing at this size, so it stays in your hand.",

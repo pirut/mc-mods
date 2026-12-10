@@ -13,7 +13,7 @@ public final class ZoneLightClient {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         for (int i = 0; i < payload.spaces().length; i++) {
-            if (ZoneLight.told(mc.level, payload.spaces()[i], payload.lights()[i])) ZoneLight.cubes(payload.spaces()[i], CubeMeshes::relight);
+            if (ZoneLight.told(mc.level, payload.spaces()[i], payload.lights()[i])) ZoneLight.cubes(io.github.pirut.microcosm.Slots.CLIENT, payload.spaces()[i], CubeMeshes::relight);
         }
     }
 }

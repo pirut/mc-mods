@@ -57,14 +57,45 @@ public final class ZoneLight {
     public static BiConsumer<ServerPlayer, ZoneLightPayload> sender = (player, payload) -> {};
 
     // Where things are ---------------------------------------------------------------------------
-    // All that is known here of how the small world maps to the normal one.
+    // All that is known here of how the small world's real blocks map to the normal world: through its slots.
 
-    private static boolean small(int microX) { return MicroSpace.inZone(microX); }
+    /** The slots of the world a level is of, on its own side; null where there is no small world. */
+    private static @Nullable Slots slots(Level level) {
+        if (level.dimension() != Level.OVERWORLD) return null;
+        if (level.isClientSide()) return Slots.CLIENT;
+        io.github.pirut.microcosm.gen.MicroGenerator generator = Microcosm.generator((ServerLevel) level);
+        return generator == null ? null : generator.slots();
+    }
 
-    /** The normal block space a small block lies in, or {@link #UNKNOWN} for none. */
-    private static long space(int microX, int microY, int microZ) {
-        int x = MicroSpace.normalX(microX), y = MicroSpace.normalY(microY), z = MicroSpace.normalZ(microZ);
-        return MicroSpace.covers(x, y, z) ? BlockPos.asLong(x, y, z) : UNKNOWN;
+    /** The normal block space a real small block lies in, or {@link #UNKNOWN} for none. */
+    private static long space(Slots slots, int realX, int realY, int realZ) {
+        Slots.Slot slot = slots.atReal(realX, realZ);
+        if (slot == null) return UNKNOWN;
+        int y = slot.normalY(realY);
+        return y < MicroSpace.PLACE_MIN_Y || y > MicroSpace.PLACE_MAX_Y ? UNKNOWN : BlockPos.asLong(slot.normalX(realX), y, slot.normalZ(realZ));
+    }
+
+    /**
+     * Every small cube a block space's light reaches: its own and those next to them, in the slot of its sector and in
+     * each slot beside that has it in its margin.
+     */
+    public static void cubes(Slots slots, long space, CubeTaker each) {
+        int x = BlockPos.getX(space), y = BlockPos.getY(space), z = BlockPos.getZ(space), cubes = MicroSpace.SCALE >> 4;
+        Slots.Slot seen = null;
+        for (int sy = -1; sy <= 1; sy++) for (int sz = -1; sz <= 1; sz++) for (int sx = -1; sx <= 1; sx++) {
+            Slots.Slot slot = slots.of(x + sx * Slots.MARGIN, y + sy * Slots.MARGIN_Y, z + sz * Slots.MARGIN);
+            if (slot == null || slot == seen || !slot.holds(x, y, z)) continue;
+            // The same slot comes up for most of the 27: only a change of slot is worked through again.
+            if (seen != null && sx == 0 && sy == 0 && sz == 0) continue;
+            seen = slot;
+            int cx = slot.realX(x * MicroSpace.SCALE) >> 4, cy = slot.realY(y * MicroSpace.SCALE) >> 4, cz = slot.realZ(z * MicroSpace.SCALE) >> 4;
+            for (int dy = -1; dy <= cubes; dy++) for (int dz = -1; dz <= cubes; dz++) for (int dx = -1; dx <= cubes; dx++) each.cube(cx + dx, cy + dy, cz + dz);
+        }
+    }
+
+    @FunctionalInterface
+    public interface CubeTaker {
+        void cube(int cx, int cy, int cz);
     }
 
     // The engine's side --------------------------------------------------------------------------
@@ -72,12 +103,14 @@ public final class ZoneLight {
     /** Chunks3 asks, for every cube it lights on either side. */
     public static @Nullable AmbientLight.Seeds seeds(Level level, int cx, int cy, int cz) {
         int x0 = (cx - 1) << 4, y0 = (cy - 1) << 4, z0 = (cz - 1) << 4;
-        if (!small(x0) || level.dimension() != Level.OVERWORLD) return null;
+        if (!MicroSpace.inZone(x0)) return null;
+        Slots slots = slots(level);
+        if (slots == null) return null;
         long[] lights = new long[8];
         boolean any = false;
         // 48 blocks span two block spaces each way at the most: those at the neighbourhood's eight corners.
         for (int i = 0; i < 8; i++) {
-            long space = space(x0 + (i & 1) * 47, y0 + (i >> 1 & 1) * 47, z0 + (i >> 2 & 1) * 47);
+            long space = space(slots, x0 + (i & 1) * 47, y0 + (i >> 1 & 1) * 47, z0 + (i >> 2 & 1) * 47);
             if (space == UNKNOWN) continue;
             lights[i] = level.isClientSide() ? client(level, space) : known((ServerLevel) level, space);
             any |= lights[i] != 0;
@@ -248,13 +281,14 @@ public final class ZoneLight {
             SERVER.clear();
             SENT.clear();
         }
+        Slots slots = slots(level);
+        if (slots == null) return;
         for (ServerPlayer player : level.players()) {
-            if (!small(player.getBlockX())) {
+            long own = Shrinking.inside(player) ? space(slots, player.getBlockX(), player.getBlockY(), player.getBlockZ()) : UNKNOWN;
+            if (own == UNKNOWN) {
                 SENT.remove(player.getUUID());
                 continue;
             }
-            long own = space(player.getBlockX(), player.getBlockY(), player.getBlockZ());
-            if (own == UNKNOWN) continue;
             Long2LongOpenHashMap sent = SENT.computeIfAbsent(player.getUUID(), id -> new Long2LongOpenHashMap());
             LongArrayList spaces = new LongArrayList(), lights = new LongArrayList();
             for (int dy = -REACH; dy <= REACH; dy++) for (int dz = -REACH; dz <= REACH; dz++) for (int dx = -REACH; dx <= REACH; dx++) {
@@ -262,7 +296,9 @@ public final class ZoneLight {
                 long space = BlockPos.asLong(x, y, z), light = light(level, x, y, z);
                 if (light == UNKNOWN) continue;
                 boolean had = SERVER.containsKey(space);
-                if (SERVER.put(space, light) != light && (had || light != 0)) relight(level, x, y, z);
+                if (SERVER.put(space, light) != light && (had || light != 0) && CubicLevel.at(level, player.getBlockX(), player.getBlockZ()) instanceof ServerCubeWorld world) {
+                    cubes(slots, space, world::relight);
+                }
                 if (sent.get(space) != light && spaces.size() < ZoneLightPayload.MOST) {
                     if (light == 0) sent.remove(space);
                     else sent.put(space, light);
@@ -272,25 +308,5 @@ public final class ZoneLight {
             }
             if (!spaces.isEmpty()) sender.accept(player, new ZoneLightPayload(spaces.toLongArray(), lights.toLongArray()));
         }
-    }
-
-    /** The small cubes of a block space, and those next to them its light reaches, are lit again. */
-    private static void relight(ServerLevel level, int x, int y, int z) {
-        int cx = MicroSpace.microX(x) >> 4, cy = MicroSpace.microY(y) >> 4, cz = MicroSpace.microZ(z) >> 4;
-        if (!(CubicLevel.at(level, cx << 4, cz << 4) instanceof ServerCubeWorld world)) return;
-        int cubes = MicroSpace.SCALE >> 4;
-        for (int dy = -1; dy <= cubes; dy++) for (int dz = -1; dz <= cubes; dz++) for (int dx = -1; dx <= cubes; dx++) world.relight(cx + dx, cy + dy, cz + dz);
-    }
-
-    /** For each small cube of a block space and those next to them: the client lights them again as {@link #relight} does. */
-    public static void cubes(long space, CubeTaker each) {
-        int cx = MicroSpace.microX(BlockPos.getX(space)) >> 4, cy = MicroSpace.microY(BlockPos.getY(space)) >> 4, cz = MicroSpace.microZ(BlockPos.getZ(space)) >> 4;
-        int cubes = MicroSpace.SCALE >> 4;
-        for (int dy = -1; dy <= cubes; dy++) for (int dz = -1; dz <= cubes; dz++) for (int dx = -1; dx <= cubes; dx++) each.cube(cx + dx, cy + dy, cz + dz);
-    }
-
-    @FunctionalInterface
-    public interface CubeTaker {
-        void cube(int cx, int cy, int cz);
     }
 }

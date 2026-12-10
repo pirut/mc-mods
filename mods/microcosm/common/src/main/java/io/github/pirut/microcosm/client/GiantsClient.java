@@ -199,8 +199,7 @@ public final class GiantsClient {
             place(ghost);
             // A speck is a centimetre tall: a glint now and then says someone is there.
             if (tiny && ghost.entity.tickCount % 30 == 0) {
-                mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.END_ROD, MicroSpace.toNormalX(ghost.x),
-                        MicroSpace.toNormalY(ghost.y) + 0.05, MicroSpace.toNormalZ(ghost.z), 0, 0.004, 0);
+                mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.END_ROD, ghost.x, ghost.y + 0.05, ghost.z, 0, 0.004, 0);
             }
             if (ghost.entity instanceof LivingEntity living) {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
@@ -240,6 +239,9 @@ public final class GiantsClient {
         if (Weather.render(pose, eye, buffers, partialTick)) drew = true;
         if (drew) buffers.endBatch();
         if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX()) == tiny) return;
+        // Giants and specks are told of in the normal world's places: a small player sees them through their slot.
+        io.github.pirut.microcosm.Slots.Slot slot = tiny ? null : io.github.pirut.microcosm.Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
+        if (!tiny && slot == null) return;
         // Daylight: a giant stands in the open sky of the micro-world, far above what is loaded round the player.
         int light = LightTexture.pack(0, 15);
         dispatcher.setRenderShadow(false);
@@ -250,8 +252,7 @@ public final class GiantsClient {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
                 double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
-                double x = tiny ? MicroSpace.toNormalX(gx) : MicroSpace.toMicroX(gx), y = tiny ? MicroSpace.toNormalY(gy) + MiniWorlds.rise() : MicroSpace.toMicroY(gy) - SUNK,
-                        z = tiny ? MicroSpace.toNormalZ(gz) : MicroSpace.toMicroZ(gz);
+                double x = tiny ? gx : slot.toRealX(gx), y = tiny ? gy : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
                 // A speck is lit by where it stands; a giant by the open sky.
                 int lit = tiny ? SmallLight.at(mc.level, x, y + 0.01, z) : light;
