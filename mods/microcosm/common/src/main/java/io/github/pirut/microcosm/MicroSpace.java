@@ -5,6 +5,10 @@ package io.github.pirut.microcosm;
  * scaled up {@link #SCALE} times, kept in a far zone of the same cubic world: one normal block is a region of
  * {@code SCALE} blocks each way. Plain arithmetic, no Minecraft classes.
  *
+ * <p>The zone is where the world's own generator leaves room for it (Chunks3's {@code CubeGenerator.zoneArea}): bands
+ * north and south of the world's own ground, see {@link Slots#layout}. The coordinates below are the terrain's own
+ * numbering of small blocks (the same for a small block wherever it is kept), not places in the zone.
+ *
  * <p>Normal block X maps to micro X {@code ORIGIN_X + x * SCALE}, Z to {@code z * SCALE}, and Y to
  * {@code (y - 64) * SCALE}, so the 256 normal heights from {@link #NORMAL_MIN_Y} to {@link #NORMAL_MAX_Y} fill a cubic
  * world's 32,768 blocks of height exactly.
@@ -16,8 +20,6 @@ public final class MicroSpace {
     public static final int ORIGIN_X = 1 << 24;
     /** Normal blocks from X 0 and Z 0, each way, that have a micro-world. */
     public static final int REACH = 16_000_000;
-    /** Block X where the micro-world's zone starts: a multiple of 4,096, as the engine asks. */
-    public static final int ZONE_MIN_X = 1 << 24;
     /** The normal heights that have a micro-world. */
     public static final int NORMAL_MIN_Y = -64, NORMAL_MAX_Y = 191;
     /** The normal height whose block starts at micro Y 0. */
@@ -25,12 +27,12 @@ public final class MicroSpace {
 
     private MicroSpace() {}
 
-    /** Whether block X lies in the micro-world's zone. */
-    public static boolean inZone(double x) { return x >= ZONE_MIN_X; }
+    /** Whether a block column lies in the micro-world's zone: the bands the world keeps free, north and south. */
+    public static boolean inZone(double x, double z) { return Slots.inZone(z); }
 
     /** Whether a normal column has a micro-world. */
     public static boolean covers(int normalX, int normalZ) {
-        return normalX >= -REACH && normalX < REACH && normalZ >= -REACH && normalZ < REACH;
+        return normalX >= -REACH && normalX < REACH && normalZ >= -REACH && normalZ < REACH && !Slots.inZone(normalZ);
     }
 
     /**

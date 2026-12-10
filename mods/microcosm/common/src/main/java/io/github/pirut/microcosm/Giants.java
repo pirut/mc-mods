@@ -61,10 +61,10 @@ public final class Giants {
     private static void specks(MinecraftServer server, ServerLevel level) {
         List<ServerPlayer> players = server.getPlayerList().getPlayers();
         List<ServerPlayer> small = new ArrayList<>();
-        for (ServerPlayer player : players) if (player.level() == level && MicroSpace.inZone(player.getX()) && !player.isSpectator()) small.add(player);
+        for (ServerPlayer player : players) if (player.level() == level && MicroSpace.inZone(player.getX(), player.getZ()) && !player.isSpectator()) small.add(player);
         if (small.isEmpty() && WATCHING.isEmpty()) return;
         for (ServerPlayer player : players) {
-            if (player.tickCount % EVERY != 0 || player.level() != level || MicroSpace.inZone(player.getX())) continue;
+            if (player.tickCount % EVERY != 0 || player.level() != level || MicroSpace.inZone(player.getX(), player.getZ())) continue;
             List<Giant> specks = new ArrayList<>();
             for (ServerPlayer other : small) {
                 io.github.pirut.microcosm.gen.MicroGenerator generator = Microcosm.generator(level);
@@ -120,7 +120,7 @@ public final class Giants {
         if (!KNOWN.isEmpty()) {
             KNOWN.keySet().removeIf(id -> {
                 ServerPlayer player = server.getPlayerList().getPlayer(id);
-                boolean small = world != null && player != null && player.level() == level && MicroSpace.inZone(player.getX());
+                boolean small = world != null && player != null && player.level() == level && MicroSpace.inZone(player.getX(), player.getZ());
                 if (!small) {
                     if (world != null) world.release(new Hold(id));
                     BRUSHED.remove(id);
@@ -132,7 +132,7 @@ public final class Giants {
         if (world == null) return;
         specks(server, level);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (player.level() != level || !MicroSpace.inZone(player.getX()) || !Level.OVERWORLD.equals(level.dimension())) continue;
+            if (player.level() != level || !MicroSpace.inZone(player.getX(), player.getZ()) || !Level.OVERWORLD.equals(level.dimension())) continue;
             io.github.pirut.microcosm.gen.MicroGenerator generator = Microcosm.generator(level);
             Slots.Slot slot = generator == null ? null : generator.slots().atReal(player.getBlockX(), player.getBlockZ());
             if (slot == null) continue;

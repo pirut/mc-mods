@@ -146,7 +146,7 @@ public final class Smoke implements ClientModInitializer {
     }
 
     private static boolean inZone() throws Exception {
-        return call(() -> mc().player != null && io.github.pirut.microcosm.MicroSpace.inZone(mc().player.getX()));
+        return call(() -> mc().player != null && io.github.pirut.microcosm.MicroSpace.inZone(mc().player.getX(), mc().player.getZ()));
     }
 
     /** Shrink, the hand-off into the small world, walking, digging and building among its real blocks, and growing back. */
