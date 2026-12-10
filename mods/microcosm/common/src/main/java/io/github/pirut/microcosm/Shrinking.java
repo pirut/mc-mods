@@ -278,18 +278,38 @@ public final class Shrinking {
         if (scale != null) player.connection.send(new net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket(player.getId(), List.of(scale)));
     }
 
-    /** A player in the small world who has come near the edge of their slot is handed on to the slot of where they are. */
+    /** How near the side of their sector, in normal blocks, a small player is when the sector beside it is given its slot. */
+    private static final int AHEAD = 512;
+
+    /**
+     * Keeps the small world unbroken round a player in it: the sectors beside theirs are given slots before they come
+     * near (beside their own slot wherever there is room, so they walk on without a break). A player who has all the
+     * same come to where their slot ends, or is past the top or bottom of it, is handed over to the slot of where they are.
+     */
     private static void cross(ServerPlayer player, ServerLevel level, MicroGenerator generator) {
-        Slots.Slot slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+        Slots slots = generator.slots();
+        Slots.Slot slot = slots.atReal(player.getBlockX(), player.getBlockZ());
         if (slot == null) return;
         double x = slot.toNormalX(player.getX()), y = slot.toNormalY(player.getY()), z = slot.toNormalZ(player.getZ());
-        if (slot.keeps(x, y, z)) return;
-        int bx = net.minecraft.util.Mth.floor(x), by = net.minecraft.util.Mth.floor(y), bz = net.minecraft.util.Mth.floor(z);
-        if (!MicroSpace.covers(bx, by, bz)) return;
-        Slots.Slot next = generator.slots().give(bx, by, bz);
-        if (next == null || next == slot || !next.keeps(x, y, z)) return;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dz == 0) continue;
+            int bx = net.minecraft.util.Mth.floor(x + dx * AHEAD), bz = net.minecraft.util.Mth.floor(z + dz * AHEAD);
+            if (MicroSpace.covers(bx, bz)) slots.giveSector(Slots.sectorX(bx), slot.sy(), Slots.sectorZ(bz));
+        }
+        // Within two small blocks of a side that is walled, or of the top or bottom of the world: over to where the small world goes on.
+        double edge = 2.0 / MicroSpace.SCALE;
+        double px = x - slot.baseX(), pz = z - slot.baseZ(), py = y - slot.baseY();
+        int sx = slot.sx() + (px < edge && !slots.joined(slot, -1, 0) ? -1 : px > Slots.SPAN - edge && !slots.joined(slot, 1, 0) ? 1 : 0);
+        int sz = slot.sz() + (pz < edge && !slots.joined(slot, 0, -1) ? -1 : pz > Slots.SPAN - edge && !slots.joined(slot, 0, 1) ? 1 : 0);
+        int sy = slot.sy() + (py < edge * 2 ? -1 : py > Slots.SPAN_Y - 2.5 / MicroSpace.SCALE * 2 ? 1 : 0);
+        if (sx == slot.sx() && sy == slot.sy() && sz == slot.sz()) return;
+        Slots.Slot next = slots.giveSector(sx, sy, sz);
+        if (next == null || next == slot) return;
+        // A little way in, so they are not handed straight back.
+        double nx = Math.clamp(x, next.baseX() + edge * 2, next.baseX() + Slots.SPAN - edge * 2), nz = Math.clamp(z, next.baseZ() + edge * 2, next.baseZ() + Slots.SPAN - edge * 2);
+        double ny = Math.clamp(y, next.baseY() + edge * 4, next.baseY() + Slots.SPAN_Y - edge * 6);
         Vec3 motion = player.getDeltaMovement();
-        player.teleportTo(level, next.toRealX(x), next.toRealY(y), next.toRealZ(z), player.getYRot(), player.getXRot());
+        player.teleportTo(level, next.toRealX(nx), next.toRealY(ny), next.toRealZ(nz), player.getYRot(), player.getXRot());
         player.setDeltaMovement(motion);
         player.hurtMarked = true;
     }

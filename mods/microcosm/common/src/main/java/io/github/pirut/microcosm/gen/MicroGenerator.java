@@ -150,10 +150,8 @@ public final class MicroGenerator implements CubeGenerator {
         for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty(); done++) {
             long region = stale.removeFirstLong();
             int nx = BlockPos.getX(region), ny = BlockPos.getY(region), nz = BlockPos.getZ(region), remade = 0;
-            // The block may be in the margins of the slots beside its own: every slot that holds it.
-            for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
-                Slots.Slot slot = slots.of(nx + dx * Slots.MARGIN, ny + dy * Slots.MARGIN_Y, nz + dz * Slots.MARGIN);
-                if (slot == null || !slot.holds(nx, ny, nz) || (dx != 0 || dy != 0 || dz != 0) && slot == slots.of(nx, ny, nz)) continue;
+            Slots.Slot slot = slots.of(nx, ny, nz);
+            if (slot != null) {
                 int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cy = slot.realY(ny << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
                 int i = 0;
                 for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
@@ -173,7 +171,13 @@ public final class MicroGenerator implements CubeGenerator {
         if (slot == null) return 0;
         int nx = slot.normalX(cubeX << 4), ny = slot.normalY(cubeY << 4), nz = slot.normalZ(cubeZ << 4);
         if (!MicroSpace.covers(nx, nz)) return 0;
-        int hash = 1;
+        // The wall at a slot's side goes when the sector beside it is given the slot beside this one.
+        // Only the cubes at that side hold any of the wall: the rest of the slot is left as it is.
+        int ox = (cubeX << 4) - slot.originX(), oz = (cubeZ << 4) - slot.originZ(), hash = 1;
+        if (ox == 0 && slots.joined(slot, -1, 0)) hash += 2;
+        if (ox == Slots.SIZE - 16 && slots.joined(slot, 1, 0)) hash += 4;
+        if (oz == 0 && slots.joined(slot, 0, -1)) hash += 8;
+        if (oz == Slots.SIZE - 16 && slots.joined(slot, 0, 1)) hash += 16;
         for (int dy = -BELOW; dy <= ABOVE; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             hash = hash * 31 + Block.getId(source.block(nx + dx, ny + dy, nz + dz));
         }
@@ -226,10 +230,12 @@ public final class MicroGenerator implements CubeGenerator {
     /** What stands between one slot and the next, which holds another part of the world: nothing is seen of it, and no water passes. */
     private static final BlockState WALL = Blocks.BARRIER.defaultBlockState();
 
-    /** Whether a real column is the outermost of its slot. No player comes near: they are handed on long before. */
-    private static boolean edge(Slots.Slot slot, int x, int z) {
+    /** Whether a real column is the outermost of its slot on a side where the small world does not run on into the next slot. */
+    private boolean edge(Slots.Slot slot, int x, int z) {
         int dx = x - slot.originX(), dz = z - slot.originZ();
-        return dx == 0 || dz == 0 || dx == Slots.SIZE - 1 || dz == Slots.SIZE - 1;
+        if (dx != 0 && dz != 0 && dx != Slots.SIZE - 1 && dz != Slots.SIZE - 1) return false;
+        return dx == 0 && !slots.joined(slot, -1, 0) || dx == Slots.SIZE - 1 && !slots.joined(slot, 1, 0)
+                || dz == 0 && !slots.joined(slot, 0, -1) || dz == Slots.SIZE - 1 && !slots.joined(slot, 0, 1);
     }
 
     private BlockState inside(int ix, int iy, int iz) {

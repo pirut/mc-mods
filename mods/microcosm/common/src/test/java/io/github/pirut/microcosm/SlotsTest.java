@@ -31,14 +31,67 @@ class SlotsTest {
         assertEquals(1 << 24, Slots.rowStart());
         assertEquals(50, Slots.rows());
         assertEquals(22_800, Slots.count());
-        // The first slots given out are the nearest to X 0, north then south by rows.
-        assertEquals(0, Slots.originX(0));
+        // Numbered west to east, row by row going out, north and south by turns.
+        assertEquals(-Slots.EDGE, Slots.originX(0));
         assertEquals(1 << 24, Slots.originZ(0));
-        assertEquals(-Slots.SIZE, Slots.originX(1));
-        assertEquals(Slots.SIZE, Slots.originX(2));
-        assertEquals(0, Slots.originX(Slots.COUNT_X));
+        assertEquals(-Slots.EDGE + Slots.SIZE, Slots.originX(1));
+        assertEquals(0, Slots.originX(Slots.COUNT_X / 2));
+        assertEquals(Slots.EDGE - Slots.SIZE, Slots.originX(Slots.COUNT_X - 1));
+        assertEquals(-Slots.EDGE, Slots.originX(Slots.COUNT_X));
         assertEquals(-(1 << 24) - Slots.SIZE, Slots.originZ(Slots.COUNT_X));
         assertEquals((1 << 24) + Slots.SIZE, Slots.originZ(2 * Slots.COUNT_X));
+        assertEquals(0, Slots.gridZ(0));
+        assertEquals(-2, Slots.gridZ(Slots.COUNT_X));
+        assertEquals(1, Slots.gridZ(2 * Slots.COUNT_X));
+    }
+
+    @Test void besideInTheGridIsBesideInTheWorldAndTheBandsDoNotTouch() {
+        for (int zone : new int[]{Slots.DEFAULT_ZONE_START, EARTH_ZONE, 29_000_000}) {
+            Slots.layout(zone);
+            for (int index = 0; index < Slots.count(); index++) {
+                int gx = Slots.gridX(index), gz = Slots.gridZ(index);
+                assertEquals(index, Slots.cell(gx, gz));
+                int east = Slots.cell(gx + 1, gz), north = Slots.cell(gx, gz + 1);
+                if (east >= 0) {
+                    assertEquals(Slots.originX(index) + Slots.SIZE, Slots.originX(east));
+                    assertEquals(Slots.originZ(index), Slots.originZ(east));
+                } else assertEquals(Slots.EDGE - Slots.SIZE, Slots.originX(index));
+                if (north >= 0) {
+                    assertEquals(Slots.originX(index), Slots.originX(north));
+                    assertEquals(Slots.originZ(index) + Slots.SIZE, Slots.originZ(north));
+                } else assertTrue(gz == -2 || gz == Slots.rows() - 1, "zone " + zone + " slot " + index);
+            }
+            // The row nearest Z 0 of each band has nothing on its inner side: the world itself lies between.
+            assertEquals(-1, Slots.cell(5, -1));
+            assertEquals(-1, Slots.cell(-1, 0));
+            assertEquals(-1, Slots.cell(Slots.COUNT_X, 0));
+            assertEquals(-1, Slots.cell(0, Slots.rows()));
+            assertEquals(-1, Slots.cell(0, -2 - Slots.rows()));
+        }
+    }
+
+    @Test void neighbouringSectorsGetNeighbouringSlotsInBothBands() {
+        Slots.layout(EARTH_ZONE);
+        Slots slots = new Slots(null);
+        // The first piece lies by X 0 and near the zone's start.
+        Slots.Slot first = slots.giveSector(10, 0, 10);
+        assertTrue(Math.abs(first.originX()) <= Slots.SIZE);
+        assertTrue(Math.abs(first.originZ()) < EARTH_ZONE + 8 * Slots.SIZE);
+        Slots.Slot east = slots.giveSector(11, 0, 10), north = slots.giveSector(10, 0, 11), west = slots.giveSector(9, 0, 10), south = slots.giveSector(10, 0, 9);
+        assertEquals(first.originX() + Slots.SIZE, east.originX());
+        assertEquals(first.originX() - Slots.SIZE, west.originX());
+        assertEquals(first.originZ() + Slots.SIZE, north.originZ());
+        assertEquals(first.originZ() - Slots.SIZE, south.originZ());
+        assertTrue(slots.joined(first, 1, 0) && slots.joined(first, -1, 0) && slots.joined(first, 0, 1) && slots.joined(first, 0, -1));
+        assertTrue(slots.joined(east, -1, 0));
+        assertFalse(slots.joined(east, 1, 0));
+        // A piece that starts far off in the world is put apart from the first, and is no neighbour of it.
+        Slots.Slot far = slots.giveSector(5000, 0, -5000);
+        assertTrue(Math.abs(far.gridX() - first.gridX()) > 3 || Math.abs(far.gridZ() - first.gridZ()) > 3);
+        for (Slots.Slot slot : List.of(first, east, north, west, south, far)) {
+            assertTrue(MicroSpace.inZone(slot.originX(), slot.originZ()));
+            assertTrue(MicroSpace.inZone(slot.originX() + Slots.SIZE - 1, slot.originZ() + Slots.SIZE - 1));
+        }
     }
 
     @Test void everySlotLiesInTheZoneInsideTheWorldAndOnItsOwnGround() {
@@ -173,7 +226,9 @@ class SlotsTest {
         assertNull(moved.of(100, 64, -100));
         assertFalse(Files.exists(file));
         assertTrue(Files.exists(folder.resolve("microcosm-slots.txt.old")));
-        assertEquals(0, moved.give(100, 64, -100).index());
+        Slots.Slot anew = moved.give(100, 64, -100);
+        assertTrue(MicroSpace.inZone(anew.originX(), anew.originZ()));
+        assertTrue(Math.abs(anew.originZ()) >= EARTH_ZONE);
     }
 
     @Test void aTableFromBeforeTheZoneWasTheWorldsToPlaceIsSetAside(@TempDir Path folder) throws Exception {
