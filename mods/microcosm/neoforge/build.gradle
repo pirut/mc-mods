@@ -10,6 +10,10 @@ dependencies {
     compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
 }
 
+// EveryBlockTest (common/src/test) needs the game's registries. The Fabric project's tests have the game on their
+// classpath and run it; this project's plain test classpath does not, so it leaves that one test out.
+sourceSets.test.java.exclude '**/gen/EveryBlockTest.java'
+
 neoForge {
     mods {
         chunks3 { sourceSet chunks3Project.sourceSets.main }
