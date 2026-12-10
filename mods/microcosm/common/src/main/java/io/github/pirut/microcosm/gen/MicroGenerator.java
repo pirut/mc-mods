@@ -212,12 +212,22 @@ public final class MicroGenerator implements CubeGenerator {
      * full block of the normal world it is that block's own stuff, the same ground carried on down.
      */
     public BlockState real(Slots.Slot slot, int x, int y, int z, boolean plants) {
+        if (edge(slot, x, z)) return WALL;
         int ix = slot.ix(x), iy = slot.iy(y), iz = slot.iz(z);
         if (InPlace.open(terrain, ix, iy, iz)) {
             BlockState made = InPlace.made(terrain, ix, iy, iz);
             return plants || made.blocksMotion() || !made.getFluidState().isEmpty() ? made : AIR;
         }
         return inside(ix, iy, iz);
+    }
+
+    /** What stands between one slot and the next, which holds another part of the world: nothing is seen of it, and no water passes. */
+    private static final BlockState WALL = Blocks.BARRIER.defaultBlockState();
+
+    /** Whether a real column is the outermost of its slot. No player comes near: they are handed on long before. */
+    private static boolean edge(Slots.Slot slot, int x, int z) {
+        int dx = x - slot.originX(), dz = z - slot.originZ();
+        return dx == 0 || dz == 0 || dx == Slots.SIZE - 1 || dz == Slots.SIZE - 1;
     }
 
     private BlockState inside(int ix, int iy, int iz) {
@@ -228,6 +238,7 @@ public final class MicroGenerator implements CubeGenerator {
 
     /** What a whole cube is, where that is known without looking at each block; else null. */
     private @Nullable BlockState uniform(Slots.Slot slot, int x0, int y0, int z0) {
+        if (edge(slot, x0, z0) || edge(slot, x0 + 15, z0 + 15)) return null;
         int ix = slot.ix(x0), iy = slot.iy(y0), iz = slot.iz(z0), bx = ix >> MicroSpace.SHIFT, by = iy >> MicroSpace.SHIFT, bz = iz >> MicroSpace.SHIFT;
         if (!MicroSpace.covers(bx, by, bz)) return AIR;
         Cell cell = cells.at(bx, by, bz);
