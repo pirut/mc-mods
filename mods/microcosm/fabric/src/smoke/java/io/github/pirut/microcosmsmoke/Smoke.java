@@ -173,7 +173,7 @@ public final class Smoke implements ClientModInitializer {
             shot("fabric-02-shrinking");
             waitFor("nearly small", 120_000, () -> {
                 try {
-                    return scale() <= 0.012 || inZone();
+                    return scale() <= 0.02 || inZone();
                 } catch (Exception e) {
                     return false;
                 }
@@ -181,13 +181,21 @@ public final class Smoke implements ClientModInitializer {
             // The hand-off, frame after frame: the last of the shrink where it stands, and the first of the small world itself.
             boolean in = false;
             int after = 0;
-            for (int i = 0; i < 40 && after < 8; i++) {
+            for (int i = 0; i < 300 && after < 40; i++) {
                 boolean now = inZone();
                 if (now && !in) LOG.info("[smoke] hand-off at shot {} after {} ms {}", i, System.currentTimeMillis() - began, where());
                 in = now;
                 if (in) after++;
-                shot(String.format("fabric-10-handoff-%02d-%s", i, in ? "in" : "out"));
-                Thread.sleep(150);
+                // Only the frames either side of the hand-off are kept: the slow part of the shrink before it is all alike.
+                String name = String.format("fabric-10-handoff-%03d-%s", i, in ? "in" : "out");
+                double[] eye = call(() -> {
+                    var camera = mc().gameRenderer.getMainCamera().getPosition();
+                    return new double[] {camera.x, camera.y, camera.z, mc().player.getY(), mc().player.getScale(), mc().options.fov().get()};
+                });
+                LOG.info("[smoke] {} camera {} {} {} feet {} scale {} fov {} held {} ({} frames)", name, eye[0], eye[1], eye[2], eye[3], eye[4], eye[5],
+                        io.github.pirut.microcosm.client.Handoff.holding(), io.github.pirut.microcosm.client.Handoff.shown);
+                run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
+                Thread.sleep(40);
             }
             waitFor("the small world", 60_000, () -> {
                 try {
@@ -257,9 +265,11 @@ public final class Smoke implements ClientModInitializer {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            for (int i = 0; i < 10; i++) {
-                shot(String.format("fabric-20-leaving-%02d-%s", i, inZone() ? "in" : "out"));
-                Thread.sleep(150);
+            for (int i = 0; i < 110; i++) {
+                String name = String.format("fabric-20-leaving-%03d-%s", i, inZone() ? "in" : "out");
+                LOG.info("[smoke] {} scale {} held {} ({} frames)", name, scale(), io.github.pirut.microcosm.client.Handoff.holding(), io.github.pirut.microcosm.client.Handoff.shown);
+                run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
+                Thread.sleep(40);
             }
             waitFor("full size", 120_000, () -> {
                 try {
@@ -472,6 +482,7 @@ public final class Smoke implements ClientModInitializer {
             shot("fabric-06-grown");
         });
         step("deep", this::deep);
+        step("light", this::light);
         step("death", this::death);
     }
 
@@ -1520,5 +1531,138 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] death: died small (screen {}), came back at size {} (this game sees {}) {}", screen, size, scale(), where());
         shot("fabric-087-back-from-death");
         if (size < 0.999 || scale() < 0.999) throw new IllegalStateException("a player who died small came back at size " + size);
+    }
+
+    /**
+     * The light of the normal world on the small one: under a roof of full blocks the small ground darkens evenly the
+     * further in it lies, with no line where one block space ends and the next begins; a torch lights it by night; and
+     * the small player and what they hold are in the light of the place they stand in.
+     */
+    private void light() throws Exception {
+        int[] spot = onServer(() -> {
+            var p = serverPlayer();
+            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            var level = p.serverLevel();
+            int x = p.getBlockX() + 40, z = p.getBlockZ();
+            int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, x, z) + 24;
+            level.setDayTime(6000);
+            p.getAbilities().flying = true;
+            p.onUpdateAbilities();
+            p.teleportTo(level, x + 2.5, y + 1, z + 0.5, 90, 10);
+            return new int[] {x, y, z};
+        });
+        Thread.sleep(8000);
+        int x = spot[0], y = spot[1], z = spot[2];
+        java.util.ArrayList<net.minecraft.core.BlockPos> built = new java.util.ArrayList<>();
+        onServer(() -> {
+            var level = serverPlayer().serverLevel();
+            // A grass floor, and over its west end a stone roof three blocks up, walled at the back and along both sides.
+            for (int dx = -12; dx <= 7; dx++) for (int dz = -5; dz <= 5; dz++) for (int dy = 0; dy <= 3; dy++) {
+                boolean under = dx <= 0, wall = under && (dx == -12 || Math.abs(dz) == 5);
+                var block = dy == 0 ? net.minecraft.world.level.block.Blocks.GRASS_BLOCK : dy == 3 ? (under ? net.minecraft.world.level.block.Blocks.STONE : null)
+                        : wall ? net.minecraft.world.level.block.Blocks.STONE : null;
+                if (block == null) continue;
+                var pos = new net.minecraft.core.BlockPos(x + dx, y + dy, z + dz);
+                level.setBlock(pos, block.defaultBlockState(), 3);
+                built.add(pos);
+            }
+            var p = serverPlayer();
+            p.getAbilities().flying = false;
+            p.onUpdateAbilities();
+            p.teleportTo(level, x + 2.5, y + 1, z + 0.5, 90, 10);
+            p.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND_PICKAXE));
+            return null;
+        });
+        Thread.sleep(4000);
+        shot("fabric-090-light-roof-full-size");
+        try {
+            boolean started = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
+            if (!started) throw new IllegalStateException("the ray would not shrink a player for the light step");
+            waitForScale(true);
+            double up = y + 1 + 34.0 / 128;
+            // From out in the sun, looking in under the roof.
+            stand(x + 1.6, up, z + 0.5, 90, 8);
+            int sun = entityLight();
+            shot("fabric-091-light-looking-in");
+            // Just inside, and then well inside, looking further in and back out.
+            stand(x - 0.5, up, z + 0.5, 90, 8);
+            shot("fabric-092-light-under-the-edge");
+            stand(x - 7.5, up, z + 0.5, -90, 8);
+            int shade = entityLight();
+            shot("fabric-093-light-looking-out");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
+            shot("fabric-094-light-player-in-the-shade");
+            stand(x + 1.6, up, z + 0.5, 90, 8);
+            shot("fabric-095-light-player-in-the-sun");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+
+            // The light along the floor, a quarter of a block at a time: it falls evenly, and never by a step.
+            int[] along = call(() -> {
+                int[] sky = new int[4 * 14 + 1];
+                for (int i = 0; i < sky.length; i++) sky[i] = io.github.pirut.microcosm.client.SmallLight.at(mc().level, x + 3 - i * 0.25, y + 1.2, z + 0.5) >> 16;
+                return sky;
+            });
+            int step = 0;
+            for (int i = 1; i < along.length; i++) step = Math.max(step, Math.abs(along[i] - along[i - 1]));
+            LOG.info("[smoke] light: sky light along the floor from the sun in under the roof (of 240) {}, greatest step {}; the player's own light in the sun {} and in the shade {}",
+                    java.util.Arrays.toString(along), step, sun >> 16, shade >> 16);
+            if (along[0] < 225) throw new IllegalStateException("the small world in the open sun has sky light " + along[0] + " of 240");
+            if (along[along.length - 1] > along[0] - 80) throw new IllegalStateException("the small world far under a roof is no darker than in the sun: " + along[along.length - 1]);
+            if (step > 8) throw new IllegalStateException("the light of the small world changes by a step of " + step + " in a quarter of a block");
+            if ((shade >> 16) > (sun >> 16) - 60) throw new IllegalStateException("a small player under a roof is lit " + (shade >> 16) + ", in the sun " + (sun >> 16));
+
+            // Night, and a torch on the floor under the roof.
+            onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                level.setDayTime(18000);
+                var pos = new net.minecraft.core.BlockPos(x - 5, y + 1, z + 2);
+                level.setBlock(pos, net.minecraft.world.level.block.Blocks.TORCH.defaultBlockState(), 3);
+                built.add(pos);
+                return null;
+            });
+            stand(x - 3.5, up, z - 0.5, 30, 10);
+            Thread.sleep(8000);
+            int lamp = call(() -> io.github.pirut.microcosm.client.SmallLight.at(mc().level, x - 4.5, y + 1.2, z + 1.5)) & 0xFFFF;
+            int torchlit = entityLight() & 0xFFFF;
+            LOG.info("[smoke] light: by the torch the small world has lamp light {} of 240, the player {}", lamp, torchlit);
+            shot("fabric-096-light-torch-by-night");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
+            shot("fabric-097-light-player-by-torchlight");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+            stand(x + 4.5, up, z + 0.5, 90, 5);
+            shot("fabric-098-light-night-outside");
+            if (lamp < 150) throw new IllegalStateException("a torch a block away lights the small world only " + lamp + " of 240");
+            if (torchlit < 100) throw new IllegalStateException("a torch two blocks away lights a small player only " + torchlit + " of 240");
+        } finally {
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+            onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                level.setDayTime(6000);
+                for (int i = built.size() - 1; i >= 0; i--) level.setBlock(built.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                var p = serverPlayer();
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                return null;
+            });
+            if (scale() < 0.5) {
+                onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
+                waitForScale(false);
+            }
+        }
+    }
+
+    /** Puts the small player down at a place, facing a way, and waits for them to land and the view to settle. */
+    private static void stand(double x, double y, double z, float yaw, float pitch) throws Exception {
+        onServer(() -> {
+            var p = serverPlayer();
+            p.teleportTo(p.serverLevel(), x, y, z, yaw, pitch);
+            return null;
+        });
+        Thread.sleep(3500);
+    }
+
+    /** The light the game draws the player and their hand in, as the light map's numbers. */
+    private static int entityLight() throws Exception {
+        return call(() -> mc().getEntityRenderDispatcher().getPackedLightCoords(mc().player, 1.0F));
     }
 }

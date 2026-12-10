@@ -193,7 +193,7 @@ public final class MiniWorlds {
                     pos.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
                     BlockState state = level.getBlockState(pos);
                     if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
-                    if (cubes && SmallCubes.covers(BlockPos.asLong(pos.getX(), pos.getY() + 1, pos.getZ()))) continue;
+                    // Blocks the cubes cover are made too, coarse: they are what is seen the moment the cubes are put away.
                     int stamp = stamp(level, pos, state);
                     Mini mini = MINIS.get(pos.asLong());
                     int step = !small ? 0 : cubes ? COARSE : step(dx, dy, dz);
@@ -237,7 +237,7 @@ public final class MiniWorlds {
     private static int stamp(ClientLevel level, BlockPos.MutableBlockPos pos, BlockState state) {
         int stamp = Block.getId(state) * 31;
         pos.move(0, 1, 0);
-        stamp = (stamp + Block.getId(level.getBlockState(pos))) * 31 + LevelRenderer.getLightColor(level, pos);
+        stamp = (stamp + Block.getId(level.getBlockState(pos))) * 31 + SmallLight.of(level, pos.getX(), pos.getY(), pos.getZ()).stamp();
         // And on what was dug out of it, which is kept with the space over the block.
         stamp = stamp * 31 + TinyBuilds.version(pos.asLong());
         pos.move(0, -1, 0);
@@ -283,7 +283,7 @@ public final class MiniWorlds {
         });
         if (blocks.isEmpty()) return null;
         Minecraft mc = Minecraft.getInstance();
-        int light = LevelRenderer.getLightColor(level, block.above());
+        SmallLight.Field light = SmallLight.of(level, block.getX(), block.getY() + 1, block.getZ());
         RandomSource random = RandomSource.create(42);
         PoseStack pose = new PoseStack();
         try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 18)) {
@@ -356,7 +356,7 @@ public final class MiniWorlds {
             }
         }
         Minecraft mc = Minecraft.getInstance();
-        int light = LevelRenderer.getLightColor(level, block.above());
+        SmallLight.Field light = SmallLight.of(level, block.getX(), block.getY() + 1, block.getZ());
         RandomSource random = RandomSource.create(42);
         PoseStack pose = new PoseStack();
         try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 21)) {
@@ -402,18 +402,33 @@ public final class MiniWorlds {
         }
     }
 
-    private static void quad(ClientLevel level, BlockPos block, BlockState state, BakedQuad quad, PoseStack pose, BufferBuilder builder, int light) {
-        float shade = level.getShade(quad.getDirection(), quad.isShade()), red = shade, green = shade, blue = shade;
+    private static final float[] BRIGHT = new float[4];
+    private static final int[] LIT = new int[4];
+    private static final org.joml.Vector3f CORNER = new org.joml.Vector3f();
+
+    /** One face, each corner of it in the light of the place in the block space where it is (see {@link SmallLight}). */
+    private static void quad(ClientLevel level, BlockPos block, BlockState state, BakedQuad quad, PoseStack pose, BufferBuilder builder, SmallLight.Field light) {
+        float shade = level.getShade(quad.getDirection(), quad.isShade()), red = 1, green = 1, blue = 1;
         if (quad.isTinted()) {
             // Leaves take the colour of the place the block is in.
             int tint = Minecraft.getInstance().getBlockColors().getColor(state, tints(level, block), block, quad.getTintIndex());
             if (tint != -1) {
-                red *= (tint >> 16 & 255) / 255.0F;
-                green *= (tint >> 8 & 255) / 255.0F;
-                blue *= (tint & 255) / 255.0F;
+                red = (tint >> 16 & 255) / 255.0F;
+                green = (tint >> 8 & 255) / 255.0F;
+                blue = (tint & 255) / 255.0F;
             }
         }
-        builder.putBulkData(pose.last(), quad, red, green, blue, 1.0F, light, OverlayTexture.NO_OVERLAY);
+        int[] vertices = quad.getVertices();
+        float small = 1.0F / MicroSpace.SCALE;
+        for (int i = 0; i < 4; i++) {
+            int at = i * (vertices.length / 4);
+            pose.last().pose().transformPosition(CORNER.set(Float.intBitsToFloat(vertices[at]), Float.intBitsToFloat(vertices[at + 1]), Float.intBitsToFloat(vertices[at + 2])));
+            // The ground lies in the space over its block, from the block's top up.
+            float u = CORNER.x * small, v = (CORNER.y + Profile.DEEPEST) * small, w = CORNER.z * small;
+            BRIGHT[i] = shade * light.shade(u, v, w);
+            LIT[i] = light.packed(u, v, w);
+        }
+        builder.putBulkData(pose.last(), quad, BRIGHT, red, green, blue, 1.0F, LIT, OverlayTexture.NO_OVERLAY, false);
     }
 
     private static BlockPos tintsFor;

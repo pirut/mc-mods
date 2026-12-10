@@ -104,10 +104,8 @@ public final class SmallCubes {
         /** Cubes with something in them that have never been meshed: the space is shown once there are none. */
         int waiting;
         boolean closed;
-        /** How the light of the normal world where this space is colours it: a cave's small world is as dark as the cave. */
-        /** The light at the space's eight corners, 0 to 1 (see {@link #cornerLight}), and whether it has been looked up yet. */
-        final float[] sky = {1, 1, 1, 1, 1, 1, 1, 1}, lamp = new float[8];
-        boolean lit;
+        /** The light of the normal world where this space is, as its meshes were last asked to be lit: null until looked up. */
+        volatile SmallLight.Field light;
         /** Whether a plant of the normal world is grown here in small blocks: the game's own flat one is then not drawn. */
         volatile boolean grown;
         /** Whether this is a small sea in a block of water or lava: the game's own flat sheet of it is then not drawn. */
@@ -226,13 +224,17 @@ public final class SmallCubes {
         NOTHING.clear();
     }
 
+    /** The size at and under which the cubes are drawn: where the small ground has risen all the way. */
+    private static final float DRAWN_UNDER = 0.01F;
+
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
         if (broken) return;
         ClientLevel level = mc.level;
         MicroTerrain now = level == null ? null : InPlace.terrain(level);
-        // Made ready from part of the way down, so they are there on arrival; drawn only for a player who is small for
-        // good: on the way down and up the ground is still rising or sinking.
+        // Made ready from part of the way down, so they are there on arrival; drawn once the small ground has risen all
+        // the way (a hundredth of full size and under, see MiniWorlds.weight): above that it is still rising or sinking.
+        // So a player who starts to grow keeps the very blocks they stood among until they are too small to tell apart.
         boolean wanted = mc.player != null && now != null && mc.player.getScale() <= 0.2F;
         if (level != world || now != terrain) {
             clear();
@@ -240,7 +242,7 @@ public final class SmallCubes {
             terrain = now;
         }
         running = wanted;
-        active = wanted && mc.player.getScale() <= InPlace.SMALL * 1.01;
+        active = wanted && mc.player.getScale() <= DRAWN_UNDER;
         if (!wanted) {
             if (!SHOWN.isEmpty() || !COMING.isEmpty()) clear();
             if (!HIDDEN.isEmpty()) hide();
@@ -288,84 +290,28 @@ public final class SmallCubes {
     public static int hidden() { return HIDDEN.size(); }
 
     /**
-     * The cubes are lit as if under the open sky. The light the normal world has where a space is does the rest: its
-     * cubes are drawn as much darker as that place is than open daylight, and warmer by torchlight.
+     * The cubes are lit and meshed as if under the open sky. The light the normal world has where a space is does the
+     * rest, vertex by vertex as each mesh is made (see {@link SmallLight}); here it is looked at again, and the cubes of
+     * a space whose light has changed (a torch set down by someone big, a door opened) are meshed again.
      */
     private static void light(ClientLevel level) {
         fresh = false;
-        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-        LIGHTS.clear();
-        CORNER_LIGHTS.clear();
+        SmallLight.fresh();
         for (Long2ObjectOpenHashMap<Volume> held : List.of(SHOWN, COMING)) for (Volume volume : held.values()) {
-            for (int corner = 0; corner < 8; corner++) {
-                int x = volume.bx + (corner & 1), y = volume.by + (corner >> 1 & 1), z = volume.bz + (corner >> 2 & 1);
-                int light = cornerLight(level, pos, x, y, z, volume.bx, volume.by, volume.bz);
-                float sky = (light >> 8) / 255.0F, lamp = (light & 255) / 255.0F;
-                // Eased, so a torch set down or a door opened does not snap the small world to a new colour.
-                float ease = volume.lit ? 0.5F : 1;
-                volume.sky[corner] += (sky - volume.sky[corner]) * ease;
-                volume.lamp[corner] += (lamp - volume.lamp[corner]) * ease;
-            }
-            volume.lit = true;
+            SmallLight.Field now = SmallLight.of(level, volume.bx, volume.by, volume.bz), before = volume.light;
+            if (before != null && before.same(now)) continue;
+            volume.light = now;
+            if (before == null) continue;
+            for (int cube = 0; cube < volume.cubes.length; cube++) if (volume.cubes[cube] != null) dirty(volume, cube);
         }
     }
 
-    /** Set when a space's cubes are new, so they are lit before they are first drawn and not five ticks after. */
+    /** Set when a space's cubes are new, so they are lit before they are first meshed. */
     private static volatile boolean fresh;
-    /** The light of the spaces and of their corners, as looked up in one round of {@link #light}: each is asked for by several spaces. */
-    private static final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap LIGHTS = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap(),
-            CORNER_LIGHTS = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
 
-    static {
-        LIGHTS.defaultReturnValue(Integer.MIN_VALUE);
-        CORNER_LIGHTS.defaultReturnValue(Integer.MIN_VALUE);
-    }
-
-    /** The light the normal world has in a block space, sky light and lamp light each 0 to 15 in a byte; less than nothing inside a block light does not enter. */
-    private static int spaceLight(ClientLevel level, BlockPos.MutableBlockPos pos, int bx, int by, int bz) {
-        long key = BlockPos.asLong(bx, by, bz);
-        int light = LIGHTS.get(key);
-        if (light != Integer.MIN_VALUE) return light;
-        pos.set(bx, by, bz);
-        light = level.getBlockState(pos).isSolidRender(level, pos) ? -1
-                : level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos) << 8 | level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos);
-        LIGHTS.put(key, light);
-        return light;
-    }
-
-    /**
-     * The light at a corner where eight block spaces meet: the mean of those light enters, as the game's own smooth
-     * lighting has it. Sky light and lamp light each 0 to 255 in a byte. A space is lit from its eight corners, so the
-     * light runs evenly from one block space into the next: before, each space was one brightness all through, and under
-     * an overhang or a tree the small world was a patchwork of dark and light squares a block wide.
-     */
-    private static int cornerLight(ClientLevel level, BlockPos.MutableBlockPos pos, int x, int y, int z, int ownX, int ownY, int ownZ) {
-        long key = BlockPos.asLong(x, y, z);
-        int known = CORNER_LIGHTS.get(key);
-        if (known != Integer.MIN_VALUE) return known;
-        int sky = 0, lamp = 0, count = 0;
-        for (int dy = -1; dy <= 0; dy++) for (int dz = -1; dz <= 0; dz++) for (int dx = -1; dx <= 0; dx++) {
-            int light = spaceLight(level, pos, x + dx, y + dy, z + dz);
-            if (light < 0) continue;
-            sky += light >> 8;
-            lamp += light & 255;
-            count++;
-        }
-        if (count == 0) {
-            int own = spaceLight(level, pos, ownX, ownY, ownZ);
-            return own < 0 ? 0 : (own >> 8) * 17 << 8 | (own & 255) * 17;
-        }
-        int light = sky * 17 / count << 8 | lamp * 17 / count;
-        CORNER_LIGHTS.put(key, light);
-        return light;
-    }
-
-    /** The colour a cube of a space is drawn in, from the light at the cube's middle: darker than open daylight by as much as the place is, warmer by torchlight. */
-    private static void colour(Volume volume, float u, float v, float w, float night) {
-        float sky = mix(volume.sky, u, v, w), lamp = mix(volume.lamp, u, v, w);
-        float most = Math.max(sky, lamp), bright = Math.max(0.05F, most / (4 - 3 * most));
-        float warm = Math.clamp((lamp - sky) * 2, 0, 1);
-        float red = bright, green = bright * (1 - 0.1F * warm), blue = bright * (1 - 0.28F * warm);
+    /** Lamps and fires of the small world itself glow by night; everything else is in the light its meshes were given. */
+    private static void colour(Volume volume, float night) {
+        float red = 1, green = 1, blue = 1;
         if (volume.lamps && night > 0 && io.github.pirut.microcosm.Extras.NIGHT_GLOW.on()) {
             // Lamplight: what stands here is brighter and warmer than the dark round it, the more the darker it is.
             red *= 1 + 1.7F * night;
@@ -375,11 +321,32 @@ public final class SmallCubes {
         RenderSystem.setShaderColor(red, green, blue, 1);
     }
 
-    /** A value between those at a space's eight corners (x, then y, then z in the corner's number). */
-    private static float mix(float[] at, float u, float v, float w) {
-        float low = (at[0] * (1 - u) + at[1] * u) * (1 - v) + (at[2] * (1 - u) + at[3] * u) * v;
-        float high = (at[4] * (1 - u) + at[5] * u) * (1 - v) + (at[6] * (1 - u) + at[7] * u) * v;
-        return low * (1 - w) + high * w;
+    /**
+     * How much of the sky's light the small world lets down to a place in it, 0 to 1: all of it where the column of
+     * small blocks is open to the sky, a fifteenth less for each small block to the nearest column that is, as the
+     * game's light creeps sideways. For lighting what moves through the small world; the cubes have their own.
+     */
+    static float sky(double x, double y, double z) {
+        if (!active) return 1;
+        int bx = net.minecraft.util.Mth.floor(x), by = net.minecraft.util.Mth.floor(y), bz = net.minecraft.util.Mth.floor(z);
+        Volume own = SHOWN.get(BlockPos.asLong(bx, by, bz));
+        if (own == null) return 1;
+        int n = own.n, reach = Math.max(2, 8 / own.step);
+        int gx = net.minecraft.util.Mth.floor(x * n), gy = net.minecraft.util.Mth.floor(y * n + 0.5 / own.step), gz = net.minecraft.util.Mth.floor(z * n);
+        int best = reach + 1;
+        for (int dz = -reach; dz <= reach; dz++) for (int dx = -reach; dx <= reach; dx++) {
+            int far = Math.abs(dx) + Math.abs(dz);
+            if (far >= best) continue;
+            int cx = gx + dx, cz = gz + dz, sx = Math.floorDiv(cx, n), sz = Math.floorDiv(cz, n);
+            Volume volume = sx == bx && sz == bz ? own : SHOWN.get(BlockPos.asLong(sx, by, sz));
+            if (volume != null && volume.step == own.step) {
+                int lx = Math.floorMod(cx, n), lz = Math.floorMod(cz, n);
+                int[] heights = volume.tops[(lz >> 4) * volume.c + (lx >> 4)];
+                if (heights != null && heights[(lz & 15) << 4 | lx & 15] > gy) continue;
+            }
+            best = far;
+        }
+        return Math.max(0.1F, (15 - best * own.step) / 15.0F);
     }
 
     /** What a space's cubes depend on, other than single blocks placed and dug, which are put into them as they come. */
@@ -704,10 +671,14 @@ public final class SmallCubes {
                 }
             }
             Volume of = volume;
+            if (volume.light == null && world != null) volume.light = SmallLight.of(world, volume.bx, volume.by, volume.bz);
+            SmallLight.Field lit = volume.light;
+            float per = 1.0F / volume.n;
             POOL.execute(() -> {
                 List<CubeMeshes.Layer> layers = List.of();
                 try {
                     layers = CubeMeshes.build(gx, gy, gz, states, biomes, tops, 8, 8, 8);
+                    if (lit != null) for (CubeMeshes.Layer layer : layers) SmallLight.bake(layer.mesh(), lit, cx * 16 * per, cy * 16 * per, cz * 16 * per, per);
                 } catch (Throwable failure) {
                     if (!warned) {
                         warned = true;
@@ -858,7 +829,7 @@ public final class SmallCubes {
                         // The near slice of a small eye's view (see Depths) is only the cubes right by the eye.
                         if (Depths.beyond(x, y, z, cube)) continue;
                         if (N > 1 && seen.intersectAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube), SIDES_OF_VIEW) >= 0) continue;
-                        colour(volume, (cx + 0.5F) / N, (cy + 0.5F) / N, (cz + 0.5F) / N, night);
+                        colour(volume, night);
                         Matrix4f view = Waters.place(shader, pose, x, y, z, size);
                         layers[layer].bind();
                         layers[layer].drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);

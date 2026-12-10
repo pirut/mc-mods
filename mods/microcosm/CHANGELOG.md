@@ -2,6 +2,12 @@
 
 ## 0.1.0-alpha.1
 
+- Being small looks small. A small eye sees as the cameras of films about tiny people do: sharp close up with the
+  giant world behind it soft, as through a macro lens (look at something far and it comes into focus); a wider view,
+  so that what is near towers and runs out of the top of the picture; air between you and big things, which pale and
+  loom; motes of dust drifting by. It all comes on as you shrink. Each has its own switch (`macro_focus`, `wide_lens`,
+  `looming_haze`, `dust_motes`), and `lens_edges` (bent, darkened picture edges) is there for who wants it, off to
+  start with. Blocks within building distance stay sharp.
 - First version: the Shrink Ray shrinks you to 1/128 of your size right where you stand, and grows you back on the
   same spot. You never leave: no loading screen, no other dimension, no other place.
 - Every block's top is a small world, 128 small blocks to a block, there in the normal world itself. About thirty

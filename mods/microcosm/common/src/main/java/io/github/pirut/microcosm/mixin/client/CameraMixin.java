@@ -15,6 +15,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Camera.class)
 public abstract class CameraMixin {
     @Shadow private Vec3 position;
+    @Shadow private float eyeHeight;
+    @Shadow private float eyeHeightOld;
+    @Shadow private Entity entity;
+
+    /** At a hand-off the eye is at its new height at once: the game would ease it there from the height it had at the other size. */
+    @Inject(method = "tick", at = @At("TAIL"))
+    private void microcosm$eyeAtOnce(CallbackInfo info) {
+        if (entity == null || net.minecraft.Util.getMillis() > io.github.pirut.microcosm.client.Handoff.snapEyeUntil) return;
+        eyeHeight = eyeHeightOld = entity.getEyeHeight();
+    }
 
     @Shadow
     protected abstract void setPosition(Vec3 pos);

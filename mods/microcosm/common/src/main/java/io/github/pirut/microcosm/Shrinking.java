@@ -32,6 +32,8 @@ import net.minecraft.world.phys.Vec3;
 public final class Shrinking {
     /** Ticks a change of size takes. */
     private static final int LENGTH = 160;
+    /** Ticks a player stands small where they are before they go into the small world, and after they come out of it. */
+    private static final int DWELL = 8, DWELL_OUT = 40;
     /** A tag on players in the middle of a change, so one cut short (a log-out, a crash) is put right when they are back. */
     private static final String TAG = "microcosm.trip";
     /** The modifier that holds a player still while they change size. */
@@ -110,9 +112,11 @@ public final class Shrinking {
             if (inside) {
                 // Out of the small world, small where they stood in it: the same place, seen from the normal world.
                 player.stopRiding();
+                size(player, InPlace.SMALL);
+                tellSize(player);
                 player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
                 player.setDeltaMovement(Vec3.ZERO);
-                size(player, InPlace.SMALL);
+                trip.tick = -DWELL_OUT;
             }
             if (room != null && room.distanceToSqr(at) > 1.0E-6) {
                 trip.from = at;
@@ -214,7 +218,7 @@ public final class Shrinking {
     private static boolean advance(ServerPlayer player, Trip trip) {
         trip.tick++;
         double from = trip.shrinking ? 1 : InPlace.SMALL, to = trip.shrinking ? InPlace.SMALL : 1;
-        double done = Math.min(1.0, trip.tick / (double) LENGTH);
+        double done = Math.clamp(trip.tick / (double) LENGTH, 0.0, 1.0);
         size(player, from * Math.pow(to / from, done));
         if (trip.from != null && trip.to != null) {
             // Eased over to where there is room, in step with the growing: a small step at first, the rest as they fill out.
@@ -226,7 +230,8 @@ public final class Shrinking {
         }
         player.resetFallDistance();
         sparkle(player.serverLevel(), player);
-        return trip.tick >= LENGTH;
+        // Small, a player stands a moment before they are put in the small world: their game shows them the size they are.
+        return trip.tick >= LENGTH + (trip.shrinking ? DWELL : 0);
     }
 
     /** Whether a player is on a trip: walls and the ground do not hurt them while they change size. */
@@ -258,6 +263,7 @@ public final class Shrinking {
     /** Puts a player in a slot of the small world, at the place that is {@code x, y, z} of the normal world. */
     private static void enter(ServerPlayer player, ServerLevel level, Slots.Slot slot, double x, double y, double z) {
         size(player, 1);
+        tellSize(player);
         player.teleportTo(level, slot.toRealX(x), slot.toRealY(y) + 0.01, slot.toRealZ(z), player.getYRot(), player.getXRot());
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
@@ -266,18 +272,44 @@ public final class Shrinking {
         Microcosm.LOGGER.debug("{} is in the small world of {} {} {}, slot {}", player.getScoreboardName(), x, y, z, slot.index());
     }
 
-    /** A player in the small world who has come near the edge of their slot is handed on to the slot of where they are. */
+    /** Tells a player's game their size now, ahead of a move that goes with it: the game would hear of it a tick after the move. */
+    private static void tellSize(ServerPlayer player) {
+        AttributeInstance scale = player.getAttribute(Attributes.SCALE);
+        if (scale != null) player.connection.send(new net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket(player.getId(), List.of(scale)));
+    }
+
+    /** How near the side of their sector, in normal blocks, a small player is when the sector beside it is given its slot. */
+    private static final int AHEAD = 512;
+
+    /**
+     * Keeps the small world unbroken round a player in it: the sectors beside theirs are given slots before they come
+     * near (beside their own slot wherever there is room, so they walk on without a break). A player who has all the
+     * same come to where their slot ends, or is past the top or bottom of it, is handed over to the slot of where they are.
+     */
     private static void cross(ServerPlayer player, ServerLevel level, MicroGenerator generator) {
-        Slots.Slot slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+        Slots slots = generator.slots();
+        Slots.Slot slot = slots.atReal(player.getBlockX(), player.getBlockZ());
         if (slot == null) return;
         double x = slot.toNormalX(player.getX()), y = slot.toNormalY(player.getY()), z = slot.toNormalZ(player.getZ());
-        if (slot.keeps(x, y, z)) return;
-        int bx = net.minecraft.util.Mth.floor(x), by = net.minecraft.util.Mth.floor(y), bz = net.minecraft.util.Mth.floor(z);
-        if (!MicroSpace.covers(bx, by, bz)) return;
-        Slots.Slot next = generator.slots().give(bx, by, bz);
-        if (next == null || next == slot || !next.keeps(x, y, z)) return;
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dz == 0) continue;
+            int bx = net.minecraft.util.Mth.floor(x + dx * AHEAD), bz = net.minecraft.util.Mth.floor(z + dz * AHEAD);
+            if (MicroSpace.covers(bx, bz)) slots.giveSector(Slots.sectorX(bx), slot.sy(), Slots.sectorZ(bz));
+        }
+        // Within two small blocks of a side that is walled, or of the top or bottom of the world: over to where the small world goes on.
+        double edge = 2.0 / MicroSpace.SCALE;
+        double px = x - slot.baseX(), pz = z - slot.baseZ(), py = y - slot.baseY();
+        int sx = slot.sx() + (px < edge && !slots.joined(slot, -1, 0) ? -1 : px > Slots.SPAN - edge && !slots.joined(slot, 1, 0) ? 1 : 0);
+        int sz = slot.sz() + (pz < edge && !slots.joined(slot, 0, -1) ? -1 : pz > Slots.SPAN - edge && !slots.joined(slot, 0, 1) ? 1 : 0);
+        int sy = slot.sy() + (py < edge * 2 ? -1 : py > Slots.SPAN_Y - 2.5 / MicroSpace.SCALE * 2 ? 1 : 0);
+        if (sx == slot.sx() && sy == slot.sy() && sz == slot.sz()) return;
+        Slots.Slot next = slots.giveSector(sx, sy, sz);
+        if (next == null || next == slot) return;
+        // A little way in, so they are not handed straight back.
+        double nx = Math.clamp(x, next.baseX() + edge * 2, next.baseX() + Slots.SPAN - edge * 2), nz = Math.clamp(z, next.baseZ() + edge * 2, next.baseZ() + Slots.SPAN - edge * 2);
+        double ny = Math.clamp(y, next.baseY() + edge * 4, next.baseY() + Slots.SPAN_Y - edge * 6);
         Vec3 motion = player.getDeltaMovement();
-        player.teleportTo(level, next.toRealX(x), next.toRealY(y), next.toRealZ(z), player.getYRot(), player.getXRot());
+        player.teleportTo(level, next.toRealX(nx), next.toRealY(ny), next.toRealZ(nz), player.getYRot(), player.getXRot());
         player.setDeltaMovement(motion);
         player.hurtMarked = true;
     }

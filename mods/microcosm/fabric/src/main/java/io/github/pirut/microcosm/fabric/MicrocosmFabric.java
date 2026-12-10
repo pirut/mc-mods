@@ -25,6 +25,11 @@ public final class MicrocosmFabric implements ModInitializer {
             entries.accept(shrinkRay);
         });
         ServerTickEvents.END_SERVER_TICK.register(Shrinking::tick);
+        ServerTickEvents.END_SERVER_TICK.register(io.github.pirut.microcosm.ZoneLight::tick);
+        PayloadTypeRegistry.playS2C().register(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE, io.github.pirut.microcosm.net.ZoneLightPayload.CODEC);
+        io.github.pirut.microcosm.ZoneLight.sender = (player, payload) -> {
+            if (ServerPlayNetworking.canSend(player, io.github.pirut.microcosm.net.ZoneLightPayload.TYPE)) ServerPlayNetworking.send(player, payload);
+        };
         PayloadTypeRegistry.playS2C().register(GiantsPayload.TYPE, GiantsPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(io.github.pirut.microcosm.net.SeedPayload.TYPE, io.github.pirut.microcosm.net.SeedPayload.CODEC);

@@ -180,7 +180,7 @@ public final class SmallBits {
             pose.pushPose();
             pose.translate(x - eye.x, y - eye.y, z - eye.z);
             if (bit.flat) {
-                scrap(bit, pose, buffers, size, LevelRenderer.getLightColor(mc.level, BlockPos.containing(x, y, z)));
+                scrap(bit, pose, buffers, size, SmallLight.at(mc.level, x, y, z));
                 pose.popPose();
                 continue;
             }
@@ -189,7 +189,7 @@ public final class SmallBits {
             pose.scale(size, size, size);
             pose.translate(-0.5, -0.5, -0.5);
             try {
-                blocks.renderSingleBlock(bit.state, pose, buffers, LevelRenderer.getLightColor(mc.level, BlockPos.containing(x, y, z)), OverlayTexture.NO_OVERLAY);
+                blocks.renderSingleBlock(bit.state, pose, buffers, SmallLight.at(mc.level, x, y, z), OverlayTexture.NO_OVERLAY);
             } catch (RuntimeException ignored) {
                 // A block whose model cannot be drawn this way is left out.
             }

@@ -13,24 +13,27 @@ import javax.annotation.Nullable;
  * Where the small world of each part of the normal world is kept. The small world is real blocks, 128 to a block of the
  * normal world each way, far too many to keep one whole copy of the world: so the hidden zone of a Cubic world (block X
  * {@link MicroSpace#ZONE_MIN_X} and beyond) is cut into <em>slots</em>, and a slot is given to a piece of the normal
- * world the first time anyone shrinks there. A slot holds a piece {@link #SPAN} blocks wide and {@link #SPAN_Y} high,
- * at any height and any distance: its middle (the <em>sector</em>, {@link #CORE} wide and {@link #CORE_Y} high) is its
- * own, and the rest is a margin it shares with the slots of the sectors beside it, so a small player near the edge of
- * a sector sees and stands on what lies beyond it. Which sector has which slot is kept with the world.
+ * world (a <em>sector</em>, {@link #SPAN} blocks wide and {@link #SPAN_Y} high, at any height and any distance) the
+ * first time anyone shrinks in or near it. Which sector has which slot is kept with the world.
+ *
+ * <p>A sector is given the slot beside its neighbour's wherever that slot is free, so the small world of a whole
+ * countryside is one unbroken piece of real blocks, however far it grows: a small player walks from sector to sector
+ * as they walk anywhere. Only where two such pieces that began far apart grow into each other, and between a sector
+ * and the one above or below it, is there an edge; a player who crosses one is handed over (see {@code Shrinking}).
  *
  * <p>Places in the small world are spoken of in two ways: <em>real</em>, the block of the hidden zone, and
- * <em>in place</em>, the normal world's own position times 128 (what {@link InPlace} and the terrain use), which is
- * the same for a small block whichever slot it is seen through. Plain arithmetic and a table, no Minecraft classes.
+ * <em>in place</em>, the normal world's own position times 128 (what {@link InPlace} and the terrain use). Plain
+ * arithmetic and a table, no Minecraft classes.
  */
 public final class Slots {
     /** Small blocks across a slot, and its power of two. */
     public static final int SHIFT = 18, SIZE = 1 << SHIFT;
     /** Normal blocks across a slot and up it: the whole height of a Cubic world is one slot high. */
     public static final int SPAN = SIZE / MicroSpace.SCALE, SPAN_Y = 256;
-    /** Normal blocks across a sector and the margin on each side of it. A multiple of 128 each: far terrain lines up. */
-    public static final int MARGIN = 128, CORE = SPAN - 2 * MARGIN;
-    /** Normal blocks up a sector, and the margin under and over it. */
-    public static final int CORE_Y = 128, MARGIN_Y = 64;
+    /** Normal blocks across a sector: all of its slot. (Slots once shared a margin with their neighbours.) */
+    public static final int MARGIN = 0, CORE = SPAN;
+    /** Normal blocks up a sector, and how far under a multiple of it sectors start: so the heights -64 to 191 are one sector. */
+    public static final int CORE_Y = SPAN_Y, MARGIN_Y = 64;
     /** The lowest block of a Cubic world: every slot starts there. */
     public static final int FLOOR = -16384;
     /** Slots along X and Z, and the real block Z of the first. */
@@ -47,7 +50,7 @@ public final class Slots {
         public int originZ() { return MIN_Z + (index / COUNT_X << SHIFT); }
         /** The lowest normal block the slot holds, margins and all. */
         public int baseX() { return sx * CORE - MARGIN; }
-        public int baseY() { return (sy - 1) * CORE_Y; }
+        public int baseY() { return sy * CORE_Y - MARGIN_Y; }
         public int baseZ() { return sz * CORE - MARGIN; }
 
         /** A real block as a small block in place. */
@@ -77,19 +80,14 @@ public final class Slots {
             return nx >= baseX() && nx < baseX() + SPAN && ny >= baseY() && ny < baseY() + SPAN_Y && nz >= baseZ() && nz < baseZ() + SPAN;
         }
 
-        /**
-         * Whether a point of the normal world is well inside what the slot holds: no nearer its edge than half a margin.
-         * A small player who is not is handed on to the slot of the sector they are in.
-         */
-        public boolean keeps(double normalX, double normalY, double normalZ) {
-            return normalX >= baseX() + MARGIN / 2.0 && normalX < baseX() + SPAN - MARGIN / 2.0
-                    && normalY >= baseY() + MARGIN_Y / 2.0 && normalY < baseY() + SPAN_Y - MARGIN_Y / 2.0
-                    && normalZ >= baseZ() + MARGIN / 2.0 && normalZ < baseZ() + SPAN - MARGIN / 2.0;
-        }
+        /** The slot's place in the grid of slots. */
+        public int gridX() { return index % COUNT_X; }
+        public int gridZ() { return index / COUNT_X; }
     }
 
     public static int sectorX(int normalX) { return Math.floorDiv(normalX, CORE); }
     public static int sectorY(int normalY) { return Math.floorDiv(normalY + MARGIN_Y, CORE_Y); }
+
     public static int sectorZ(int normalZ) { return Math.floorDiv(normalZ, CORE); }
 
     private static long key(int sx, int sy, int sz) { return ((long) sx & 0x1FFFFF) << 42 | ((long) sy & 0xFFFFF) << 22 | ((long) sz & 0x3FFFFF); }
@@ -103,7 +101,6 @@ public final class Slots {
     private final AtomicReferenceArray<Slot> byIndex = new AtomicReferenceArray<>(COUNT);
     private final ConcurrentHashMap<Long, Slot> bySector = new ConcurrentHashMap<>();
     @Nullable private final Path file;
-    private int next;
     private volatile boolean dirty;
     /** Counts every slot given out: those who tell others of the slots tell again when it moves. */
     private volatile int version;
@@ -143,7 +140,6 @@ public final class Slots {
         if (slot.index < 0 || slot.index >= COUNT) return;
         byIndex.set(slot.index, slot);
         bySector.put(key(slot.sx, slot.sy, slot.sz), slot);
-        next = Math.max(next, slot.index + 1);
         dirty = true;
         version++;
     }
@@ -179,14 +175,56 @@ public final class Slots {
         return bySector.get(key(sectorX(normalX), sectorY(normalY), sectorZ(normalZ)));
     }
 
+    /** The slot of a sector, or null when it has none yet. Any thread. */
+    public @Nullable Slot ofSector(int sx, int sy, int sz) { return bySector.get(key(sx, sy, sz)); }
+
+    /**
+     * Whether a slot's side runs straight on into the small world of the sector beside it: {@code dx}, {@code dz} is
+     * which side (one of them -1 or 1, the other 0). Where it does not, the slot ends in a wall there.
+     */
+    public boolean joined(Slot slot, int dx, int dz) {
+        int gx = slot.gridX() + dx, gz = slot.gridZ() + dz;
+        if (gx < 0 || gx >= COUNT_X || gz < 0 || gz >= COUNT_Z) return false;
+        Slot beside = byIndex.get(gz * COUNT_X + gx);
+        return beside != null && beside.sx == slot.sx + dx && beside.sz == slot.sz + dz && beside.sy == slot.sy;
+    }
+
     /** The slot of the sector a normal block is in, given out now if it had none. Null when every slot is taken. */
     public synchronized @Nullable Slot give(int normalX, int normalY, int normalZ) {
-        int sx = sectorX(normalX), sy = sectorY(normalY), sz = sectorZ(normalZ);
+        return giveSector(sectorX(normalX), sectorY(normalY), sectorZ(normalZ));
+    }
+
+    /** How far, in slots, a piece of the small world that starts afresh is put from every slot in use: room for both to grow. */
+    private static final int APART = 6;
+
+    public synchronized @Nullable Slot giveSector(int sx, int sy, int sz) {
         Slot slot = bySector.get(key(sx, sy, sz));
         if (slot != null) return slot;
-        if (next >= COUNT) return null;
-        slot = new Slot(next, sx, sy, sz);
+        int index = -1;
+        // Beside a neighbour that has a slot, where that slot's own neighbour is free: the small world runs on unbroken.
+        for (int side = 0; side < 4 && index < 0; side++) {
+            int dx = side == 0 ? -1 : side == 1 ? 1 : 0, dz = side == 2 ? -1 : side == 3 ? 1 : 0;
+            Slot beside = bySector.get(key(sx + dx, sy, sz + dz));
+            if (beside == null) continue;
+            int gx = beside.gridX() - dx, gz = beside.gridZ() - dz;
+            if (gx >= 0 && gx < COUNT_X && gz >= 0 && gz < COUNT_Z && byIndex.get(gz * COUNT_X + gx) == null) index = gz * COUNT_X + gx;
+        }
+        // Else a place of its own, far from every slot in use; else any free slot at all.
+        for (int apart = APART; apart >= 0 && index < 0; apart -= 3) {
+            for (int gz = apart; gz < COUNT_Z - apart && index < 0; gz += Math.max(1, apart)) for (int gx = apart; gx < COUNT_X - apart && index < 0; gx += Math.max(1, apart)) {
+                if (free(gx, gz, apart)) index = gz * COUNT_X + gx;
+            }
+        }
+        if (index < 0) return null;
+        slot = new Slot(index, sx, sy, sz);
         put(slot);
         return slot;
+    }
+
+    private boolean free(int gx, int gz, int apart) {
+        for (int z = gz - apart; z <= gz + apart; z++) for (int x = gx - apart; x <= gx + apart; x++) {
+            if (x >= 0 && x < COUNT_X && z >= 0 && z < COUNT_Z && byIndex.get(z * COUNT_X + x) != null) return false;
+        }
+        return true;
     }
 }
