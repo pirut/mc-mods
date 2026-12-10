@@ -455,8 +455,8 @@ public final class Smoke implements ClientModInitializer {
         if (slot == null) throw new IllegalStateException("no slot for the land built at " + x0 + " " + y0 + " " + z0);
         LOG.info("[smoke] seams: land built at {} {} {}, slot {}", x0, y0, z0, slot);
         try {
-            // On the grass, looking east across the line to the sand; and standing on the line, looking south along it.
-            seamShot(slot, x0 + 1.6, y0 + 1, z0 + 2.0, -90, 15, "fabric-17-seam-grass-to-sand");
+            // On the sand (fewer trees in the way), looking west across the line to the grass; and standing on the line, looking south along it.
+            seamShot(slot, x0 + 2.4, y0 + 1, z0 + 2.0, 90, 15, "fabric-17-seam-grass-to-sand");
             // The ground of the real blocks either side of the line between grass and sand, column by column along it:
             // measured from here, fifty blocks from the line, while the world round it is loaded.
             int line = (int) Math.floor(slot.toRealX(x0 + 2)), floor = (int) Math.floor(slot.toRealY(y0 + 1));
@@ -490,7 +490,7 @@ public final class Smoke implements ClientModInitializer {
             seamShot(slot, x0 + 2.0, y0, z0 + 4.7, 180, -25, "fabric-17-seam-step-from-below");
             seamShot(slot, x0 + 0.5, y0, z0 + 4.2, -90, -5, "fabric-17-seam-step-along-its-foot");
             // The sand running down into the block of water.
-            seamShot(slot, x0 + 3.6, y0 + 1, z0 + 1.5, -90, 15, "fabric-17-seam-shore");
+            seamShot(slot, x0 + 3.88, y0 + 1, z0 + 1.5, -90, 35, "fabric-17-seam-shore");
             if (wrong != null) throw new IllegalStateException(wrong);
         } finally {
             // Back to where the small player was, and the land taken away again, for the steps that follow.

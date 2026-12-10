@@ -264,8 +264,12 @@ public final class InPlace {
         // What the rock is made of is asked a little way off along the face and up or down it, the way wandering with
         // smooth noise: where a block of sand stands beside or on a block of dirt, the one runs into the other in
         // tongues, and the wall has no straight line down it at a block's edge.
-        int far = along + (int) Math.round((Noise.smooth(seed ^ 0xA10L, along / 8.0, iy / 10.0) - 0.5) * 2 * SMEAR);
-        int high = iy + (int) Math.round((Noise.smooth(seed ^ 0xB17L, along / 10.0, iy / 7.0) - 0.5) * 2 * SMEAR);
+        // Broad tongues, smaller ones on them, and single blocks at random along their edges.
+        long speck = Noise.hash(seed ^ 0x5BECL, along, iy);
+        int far = along + (int) Math.round((Noise.smooth(seed ^ 0xA10L, along / 34.0, iy / 44.0) - 0.5) * 2 * SMEAR
+                + (Noise.smooth(seed ^ 0xA11L, along / 8.0, iy / 10.0) - 0.5) * 2 * FINE_SMEAR + ((speck & 0xFF) / 255.0 - 0.5) * 2 * SPECK);
+        int high = iy + (int) Math.round((Noise.smooth(seed ^ 0xB17L, along / 30.0, iy / 22.0) - 0.5) * 2 * FINE_SMEAR
+                + (Noise.smooth(seed ^ 0xB18L, along / 10.0, iy / 7.0) - 0.5) * 2 * SPECK + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * SPECK);
         if (far >> SHIFT != along >> SHIFT || high >> SHIFT != iy >> SHIFT) {
             Cells.Cell other = axis == 0 ? terrain.cells().at(nx, high >> SHIFT, far >> SHIFT) : terrain.cells().at(far >> SHIFT, high >> SHIFT, nz);
             if (other.kind() == Cells.Kind.SOLID && !other.hollow() && !cell.hollow()) return rock(other, seed, along, high, out, false);
@@ -273,8 +277,11 @@ public final class InPlace {
         return rock(cell, seed, along, iy, out, false);
     }
 
-    /** How far, in small blocks, what a face is made of reaches across the edge of its block into the face of the next. */
-    private static final int SMEAR = 10;
+    /**
+     * How far, in small blocks, what a face is made of reaches across the edge of its block into the face of the next:
+     * in broad tongues, in the smaller ones on them, and block by block at random.
+     */
+    private static final int SMEAR = 30, FINE_SMEAR = 9, SPECK = 5;
 
     /**
      * What the rock of a full block's face is made of at a place: its filler high up, and clumps of its core and what
