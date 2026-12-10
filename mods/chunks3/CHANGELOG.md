@@ -6,6 +6,9 @@
   world's overworld a far-off zone (block X `minX` and beyond) made by a mod's own generator, while the rest stays
   the Cubic world type's. The zone's generator is handed the main one, so it can build from the main world's
   terrain. `gen.ZonedGenerator` is the generator that splits a world this way. Microcosm keeps its micro-world there.
+- **A quiet wait, for mods.** `client.CubicClient.quiet` lets a mod say when the "Loading terrain" line is not to
+  be shown to a player waiting for the cubes round them (they are held in place all the same). Microcosm covers the
+  moment a shrunken player is put into the small world with the last picture of the view they had.
 - **The cube mesher, for mods.** `client.CubeMeshes.build` lights and meshes one cube of blocks a mod keeps for
   itself, exactly as the world's own cubes are lit and meshed, and hands back the meshes measured from the cube's
   corner, to be drawn wherever and at whatever size the mod likes. Microcosm draws the small world near a small

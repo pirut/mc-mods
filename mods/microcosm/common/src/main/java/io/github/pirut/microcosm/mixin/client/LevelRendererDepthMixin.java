@@ -26,5 +26,6 @@ abstract class LevelRendererDepthMixin {
             Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo info) {
         io.github.pirut.microcosm.client.Shadows.render(frustumMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
         Depths.end(frustumMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
+        io.github.pirut.microcosm.client.Handoff.afterWorld();
     }
 }

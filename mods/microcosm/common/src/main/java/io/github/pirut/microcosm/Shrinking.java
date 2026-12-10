@@ -32,6 +32,8 @@ import net.minecraft.world.phys.Vec3;
 public final class Shrinking {
     /** Ticks a change of size takes. */
     private static final int LENGTH = 160;
+    /** Ticks a player stands small where they are before they go into the small world, and after they come out of it. */
+    private static final int DWELL = 8, DWELL_OUT = 20;
     /** A tag on players in the middle of a change, so one cut short (a log-out, a crash) is put right when they are back. */
     private static final String TAG = "microcosm.trip";
     /** The modifier that holds a player still while they change size. */
@@ -113,6 +115,7 @@ public final class Shrinking {
                 player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
                 player.setDeltaMovement(Vec3.ZERO);
                 size(player, InPlace.SMALL);
+                trip.tick = -DWELL_OUT;
             }
             if (room != null && room.distanceToSqr(at) > 1.0E-6) {
                 trip.from = at;
@@ -214,7 +217,7 @@ public final class Shrinking {
     private static boolean advance(ServerPlayer player, Trip trip) {
         trip.tick++;
         double from = trip.shrinking ? 1 : InPlace.SMALL, to = trip.shrinking ? InPlace.SMALL : 1;
-        double done = Math.min(1.0, trip.tick / (double) LENGTH);
+        double done = Math.clamp(trip.tick / (double) LENGTH, 0.0, 1.0);
         size(player, from * Math.pow(to / from, done));
         if (trip.from != null && trip.to != null) {
             // Eased over to where there is room, in step with the growing: a small step at first, the rest as they fill out.
@@ -226,7 +229,8 @@ public final class Shrinking {
         }
         player.resetFallDistance();
         sparkle(player.serverLevel(), player);
-        return trip.tick >= LENGTH;
+        // Small, a player stands a moment before they are put in the small world: their game shows them the size they are.
+        return trip.tick >= LENGTH + (trip.shrinking ? DWELL : 0);
     }
 
     /** Whether a player is on a trip: walls and the ground do not hurt them while they change size. */

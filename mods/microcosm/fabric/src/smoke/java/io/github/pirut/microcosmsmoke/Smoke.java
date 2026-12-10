@@ -181,7 +181,7 @@ public final class Smoke implements ClientModInitializer {
             // The hand-off, frame after frame: the last of the shrink where it stands, and the first of the small world itself.
             boolean in = false;
             int after = 0;
-            for (int i = 0; i < 200 && after < 12; i++) {
+            for (int i = 0; i < 300 && after < 40; i++) {
                 boolean now = inZone();
                 if (now && !in) LOG.info("[smoke] hand-off at shot {} after {} ms {}", i, System.currentTimeMillis() - began, where());
                 in = now;
@@ -192,7 +192,8 @@ public final class Smoke implements ClientModInitializer {
                     var camera = mc().gameRenderer.getMainCamera().getPosition();
                     return new double[] {camera.x, camera.y, camera.z, mc().player.getY(), mc().player.getScale(), mc().options.fov().get()};
                 });
-                LOG.info("[smoke] {} camera {} {} {} feet {} scale {} fov {}", name, eye[0], eye[1], eye[2], eye[3], eye[4], eye[5]);
+                LOG.info("[smoke] {} camera {} {} {} feet {} scale {} fov {} held {} ({} frames)", name, eye[0], eye[1], eye[2], eye[3], eye[4], eye[5],
+                        io.github.pirut.microcosm.client.Handoff.holding(), io.github.pirut.microcosm.client.Handoff.shown);
                 run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
                 Thread.sleep(40);
             }
@@ -264,9 +265,11 @@ public final class Smoke implements ClientModInitializer {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            for (int i = 0; i < 10; i++) {
-                shot(String.format("fabric-20-leaving-%02d-%s", i, inZone() ? "in" : "out"));
-                Thread.sleep(150);
+            for (int i = 0; i < 60; i++) {
+                String name = String.format("fabric-20-leaving-%03d-%s", i, inZone() ? "in" : "out");
+                LOG.info("[smoke] {} scale {} held {} ({} frames)", name, scale(), io.github.pirut.microcosm.client.Handoff.holding(), io.github.pirut.microcosm.client.Handoff.shown);
+                run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
+                Thread.sleep(40);
             }
             waitFor("full size", 120_000, () -> {
                 try {
