@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.2
+
+- **The creative inventory no longer crashes on multiplayer servers.** Broccolium 1.4.6, bundled in Turtlematic and
+  UnlimitedPeripheralWorks, looked registries up through the integrated server, which a client on a dedicated
+  server doesn't have. Tweakium then failed to start, so opening the creative inventory crashed the game and JEI
+  left out every Turtlematic item. On the client it now uses the registries the server sent.
+
 ## 0.1.0-beta.1
 
 First release on its own, moved here from the Pirut Pack. Every fix only applies when its mod is installed, and a

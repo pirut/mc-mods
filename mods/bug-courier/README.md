@@ -64,6 +64,10 @@ Then:
 If the mod's tracker can't be filled in through a link (a Discord invite or a forum, say), the page just opens.
 The report is on your clipboard, so paste it there.
 
+Some mods take reports straight from the game (a `post:` tracker). For those, step 3 is **Send report**: the
+report and the files you left ticked go to that mod's own address, and you get a reference number back. The zip
+is still saved, and **Copy report** puts the text on your clipboard if sending fails.
+
 ### Your privacy
 
 Before you see the preview, Bug Courier hides:
@@ -75,8 +79,9 @@ Before you see the preview, Bug Courier hides:
   `1.0.0.0`, stay as they are.
 - your Minecraft name and UUID, unless you tick **Include my player name**
 
-Nothing is uploaded by Bug Courier. Your browser only gets a link to the tracker's new-issue page, and the issue
-exists only once you press Submit there.
+For normal trackers nothing is uploaded by Bug Courier. Your browser only gets a link to the tracker's new-issue
+page, and the issue exists only once you press Submit there. For a `post:` tracker, the report you saw in the
+preview is sent to the address shown under the box, and only after you press **Send report**.
 
 ### Good to know
 
@@ -152,10 +157,39 @@ On Fabric, in the `"custom"` block of `fabric.mod.json`:
 | GitLab | `gitlab:group/project`, or `gitlab:host/group/project` for a self-hosted one | `https://gitlab.*/group/sub/project/...` | title, body |
 | Codeberg | `codeberg:owner/repo` | `https://codeberg.org/owner/repo/...` | title, body |
 | Gitea, Forgejo | `gitea:host/owner/repo`, `forgejo:host/owner/repo` | `https://gitea.*/...`, `https://forgejo.*/...`, `https://git.*/...` | title, body |
+| Your own server | `post:https://example.com/reports` | | sent directly, see below |
 | Anything else | | any other `http(s)` link | nothing: the page opens and the player pastes |
 
 GitHub quietly drops labels that the person filing the issue isn't allowed to set, so asking for labels is
 always safe.
+
+#### Sending reports to your own server
+
+`post:<url>` sends the report as JSON in one `POST` once the player presses **Send report**. The URL must be
+`https`, except for `localhost` and `127.0.0.1` while testing. The body is:
+
+```json
+{
+  "format": 1,
+  "type": "malfunction",
+  "summary": "Short title, at most 200 characters",
+  "details": "The whole report, as shown in the preview",
+  "source": "bugcourier",
+  "player": "Steve",
+  "mod": { "id": "yourmodid", "name": "Your Mod", "version": "1.2.0" },
+  "environment": { "Minecraft": "1.21.1", "Loader": "NeoForge 21.1.267" },
+  "labels": ["bug"],
+  "attachments": [ { "name": "latest.log", "text": "..." } ],
+  "client": "Bug Courier 0.2.0"
+}
+```
+
+`player` is only there when the player ticked **Include my player name**. `type` is the first of your labels that
+is `observation`, `malfunction`, `website` or `other`, else `malfunction`. Attachments are the files left ticked,
+redacted, with each cut to its last 200 KB and all of them to 400 KB together.
+
+Answer with a 2xx status. If the response is JSON with a `ref` field, the player is shown it; on an error, a
+JSON `error` field is shown instead. Bug Courier doesn't follow redirects and gives up after 30 seconds.
 
 ### Java API
 

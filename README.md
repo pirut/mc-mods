@@ -18,6 +18,7 @@ own version and changelog, and is released on its own.
 | [Pirut Lib](mods/pirutlib) | The shared library behind these mods: the same server hooks on NeoForge and Fabric, title cards, save data and spawn spots. Mods nest it, so players never install it by hand. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=pirutlib) |
 | [Bible Study](mods/biblestudy) | Craft a Holy Bible and read it in game: 98 downloadable public-domain translations in 41 languages, bookmarks, highlights, notes, verse of the day, reading plans and Bible studies. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=biblestudy) |
 | [Microcosm](mods/microcosm) | A Shrink Ray that shrinks you until every block is a landscape: one continuous small world, 128 times the size, in the same Cubic world. Early alpha. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=microcosm) |
+| [Survey](mods/survey) | Places datapack-defined points at real places in Earth Platform worlds and records who finds them. Ships only inside the Pirut Pack; never released on its own. | NeoForge | Pirut Pack only |
 | [Earth Platform](https://github.com/pirut/earth-platform) | The real Earth in Minecraft at true scale, with real terrain and climate and a far view to the horizon. Lives in its own repo. | NeoForge, Fabric | [Modrinth](https://modrinth.com/mod/earth-platform) |
 
 All mods are for Minecraft 1.21.1. Issues for any mod in this repo go to

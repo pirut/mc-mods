@@ -55,7 +55,8 @@ final class PreviewScreen extends Screen {
         view = addRenderableWidget(new TextView(font, margin, y, width - 2 * margin, Math.max(20, viewBottom - y)));
         int bw = Math.min(120, (width - 16) / 3 - 4);
         int bx = width / 2 - (3 * bw + 8) / 2;
-        send = addRenderableWidget(Button.builder(Component.translatable("bugcourier.preview.send"), b -> send()).bounds(bx, buttonY, bw, 20).build());
+        send = addRenderableWidget(Button.builder(Component.translatable(target.tracker().submitEndpoint() != null ? "bugcourier.preview.send_post"
+                : "bugcourier.preview.send"), b -> send()).bounds(bx, buttonY, bw, 20).build());
         if (!showHow) send.setTooltip(Tooltip.create(how()));
         addRenderableWidget(Button.builder(Component.translatable("bugcourier.preview.copy"), b -> minecraft.keyboardHandler.setClipboard(full))
                 .bounds(bx + bw + 4, buttonY, bw, 20).build());
@@ -64,6 +65,8 @@ final class PreviewScreen extends Screen {
     }
 
     private Component how() {
+        if (target.tracker().submitEndpoint() != null)
+            return Component.translatable("bugcourier.preview.how_post", target.tracker().displayName());
         return target.tracker().prefills()
                 ? Component.translatable("bugcourier.preview.how", target.tracker().displayName())
                 : Component.translatable("bugcourier.preview.how_paste", target.tracker().displayName());
@@ -84,7 +87,7 @@ final class PreviewScreen extends Screen {
     public void tick() {
         Duration wait = Sender.cooldownLeft(target.modId());
         send.active = wait.isZero();
-        send.setMessage(wait.isZero() ? Component.translatable("bugcourier.preview.send")
+        send.setMessage(wait.isZero() ? Component.translatable(target.tracker().submitEndpoint() != null ? "bugcourier.preview.send_post" : "bugcourier.preview.send")
                 : Component.translatable("bugcourier.preview.wait", wait.toMinutes(), String.format("%02d", wait.toSecondsPart())));
     }
 

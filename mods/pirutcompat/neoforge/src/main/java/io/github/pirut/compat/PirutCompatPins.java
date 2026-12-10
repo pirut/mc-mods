@@ -52,7 +52,8 @@ public final class PirutCompatPins {
         Map.entry("RadarCompassReequipMixin", "create_radar"),
         Map.entry("EmfFarPositionMixin", "entity_model_features"),
         Map.entry("NeruinaConditionalRunnableMixin", "neruina"),
-        Map.entry("QuarkTotemOfHoldingMixin", "quark")
+        Map.entry("QuarkTotemOfHoldingMixin", "quark"),
+        Map.entry("BroccoliumClientRegistriesMixin", "broccolium")
     );
 
     /**

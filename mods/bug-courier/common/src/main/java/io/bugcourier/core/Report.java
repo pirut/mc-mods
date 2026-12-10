@@ -16,6 +16,8 @@ public final class Report {
     private final Map<String, String> environment = new LinkedHashMap<>();
     private final List<Attachment> attachments = new ArrayList<>();
     private String crashSignature;
+    // Set only when the player ticks "Include my player name".
+    private String player;
 
     public Report(String modId, String modName, String modVersion) {
         this.modId = modId;
@@ -74,5 +76,13 @@ public final class Report {
 
     public void setCrashSignature(String crashSignature) {
         this.crashSignature = crashSignature;
+    }
+
+    public String player() {
+        return player;
+    }
+
+    public void setPlayer(String player) {
+        this.player = player;
     }
 }
