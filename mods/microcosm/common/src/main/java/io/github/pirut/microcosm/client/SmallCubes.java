@@ -224,8 +224,17 @@ public final class SmallCubes {
         NOTHING.clear();
     }
 
-    /** The size at and under which the cubes are drawn: where the small ground has risen all the way. */
-    private static final float DRAWN_UNDER = 0.01F;
+    /**
+     * The size at and under which the cubes are drawn: on the way down, where the small ground has risen all the way.
+     * A player who is growing keeps them much longer, sinking with the ground (see {@link #sunk}): what they built and
+     * dug is only in the cubes, and the plain ground that takes over knows nothing of it.
+     */
+    private static final float DRAWN_UNDER = 0.01F, DRAWN_GROWING_UNDER = 0.2F;
+    private static float sizeBefore;
+    private static boolean growing;
+
+    /** How far under their true place the cubes are drawn, in blocks: as far as the small ground has sunk back into its block. */
+    private static double sunk() { return Math.max(0, (double) InPlace.RELIEF / MicroSpace.SCALE - MiniWorlds.rise()); }
 
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -242,7 +251,11 @@ public final class SmallCubes {
             terrain = now;
         }
         running = wanted;
-        active = wanted && mc.player.getScale() <= DRAWN_UNDER;
+        float sizeNow = mc.player == null ? 1 : mc.player.getScale();
+        if (sizeNow > sizeBefore + 1.0e-6F) growing = true;
+        else if (sizeNow < sizeBefore - 1.0e-6F || sizeNow <= InPlace.SMALL * 1.001) growing = false;
+        sizeBefore = sizeNow;
+        active = wanted && sizeNow <= (growing ? DRAWN_GROWING_UNDER : DRAWN_UNDER);
         if (!wanted) {
             if (!SHOWN.isEmpty() || !COMING.isEmpty()) clear();
             if (!HIDDEN.isEmpty()) hide();
@@ -795,6 +808,7 @@ public final class SmallCubes {
             if (SHOWN.isEmpty()) return;
             List<RenderType> types = CubeMeshes.layers();
             float small = 1.0F / MicroSpace.SCALE;
+            double sunk = sunk();
             // Only what is in view is drawn: most of the small world round a player is behind them or off to a side.
             org.joml.FrustumIntersection seen = new org.joml.FrustumIntersection(
                     new Matrix4f(RenderSystem.getProjectionMatrix()).mul(RenderSystem.getModelViewMatrix()).mul(pose.last().pose()));
@@ -824,7 +838,7 @@ public final class SmallCubes {
                         }
                         if (shader == null) break;
                         int cx = i % N, cz = i / N % N, cy = i / (N * N);
-                        double x = volume.bx + cx * cube - eye.x, y = volume.by + cy * cube - eye.y, z = volume.bz + cz * cube - eye.z;
+                        double x = volume.bx + cx * cube - eye.x, y = volume.by + cy * cube - sunk - eye.y, z = volume.bz + cz * cube - eye.z;
                         // The near slice of a small eye's view (see Depths) is only the cubes right by the eye.
                         if (Depths.beyond(x, y, z, cube)) continue;
                         if (N > 1 && seen.intersectAab((float) x, (float) y, (float) z, (float) (x + cube), (float) (y + cube), (float) (z + cube), SIDES_OF_VIEW) >= 0) continue;
