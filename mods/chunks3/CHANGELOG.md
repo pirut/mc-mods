@@ -32,7 +32,8 @@
   besides what the sky over it and the lamps in it make it (`AmbientLight`): the light is seeded into the cube light
   on the server and in the client's meshes alike, falls straight down through clear air as the sky's does, and
   spreads from there as any light. `ServerCubeWorld.relight` and `client.CubeMeshes.relight` light a cube again
-  when what is let in changes. Microcosm lights the small world under an overhang or by a torch of the normal world
+  when what is let in changes (the cube goes to the head of the server's line, and `ServerCubeWorld.lightFirst`
+  moves a cube waiting for its light there without making any light out of date). Microcosm lights the small world under an overhang or by a torch of the normal world
   with it: a block there is 128 blocks across, far more than the 15 blocks light travels.
 - **Far cliffs and overhangs are lit.** A far face that looks out over the column beside it is in open sky, and is
   now lit by it however far below its own column's top it is; sky light also reaches a few steps sideways under an

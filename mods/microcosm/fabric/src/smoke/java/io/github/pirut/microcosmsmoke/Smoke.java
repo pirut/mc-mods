@@ -353,7 +353,8 @@ public final class Smoke implements ClientModInitializer {
                     return io.github.pirut.chunks3.CubicLevel.at(p.serverLevel(), p.getBlockX(), p.getBlockZ()) instanceof io.github.pirut.chunks3.CubeWorld cubes
                             && cubes.skyTop(p.getBlockX(), p.getBlockZ()) > p.getEyeY();
                 });
-                steady = roofed && java.util.Arrays.equals(now, shade) ? steady + 1 : 0;
+                // Steady only once both sides have the shade: the server works its light out some ticks after the client.
+                steady = roofed && now[0] < 15 && now[2] < 15 && java.util.Arrays.equals(now, shade) ? steady + 1 : 0;
                 shade = now;
                 LOG.info("[smoke] zone light: under the roof (the sky shut over the small world: {}): client sky {} lamp {}, server sky {} lamp {}", roofed, now[0], now[1], now[2], now[3]);
             }

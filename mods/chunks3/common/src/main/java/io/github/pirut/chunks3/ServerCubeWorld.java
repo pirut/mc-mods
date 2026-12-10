@@ -2422,6 +2422,18 @@ public final class ServerCubeWorld extends CubeWorld {
      * and they are asked for there ({@link #primeTops}): a held farm's edge sat beside columns nobody had
      * loaded, and working their tops out here read the terrain, waiting on map data.
      */
+    /**
+     * Server thread. A cube whose light is out of date, or was never worked out, goes to the head of the line; one
+     * whose light is right, or is being worked out now, is left alone. Unlike {@link #relight} this makes no light
+     * out of date: it only says which of the cubes waiting matter most, and may be called every tick.
+     */
+    public void lightFirst(int cx, int cy, int cz) {
+        long key = CubeKey.pack(cx, cy, cz);
+        if (!cubes.containsKey(key) || lightPending.contains(key)) return;
+        Lit values = light.get(key);
+        if (values == null || values.stamp != lightStamps.get(key)) lightWanted.addAndMoveToFirst(key);
+    }
+
     @Nullable private int[] readyTops(int cubeX, int cubeZ) {
         long column = CubeKey.column(cubeX, cubeZ);
         int[] known = tops.get(column);
