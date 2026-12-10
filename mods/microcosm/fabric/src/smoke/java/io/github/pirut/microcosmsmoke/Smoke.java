@@ -213,9 +213,14 @@ public final class Smoke implements ClientModInitializer {
             run(() -> {
                 mc().player.setXRot(20);
                 mc().options.keyUp.setDown(true);
+                // Up the terraces too, as anyone walking would: a step of one block stopped the walk before.
+                mc().options.keyJump.setDown(true);
             });
             Thread.sleep(3000);
-            run(() -> mc().options.keyUp.setDown(false));
+            run(() -> {
+                mc().options.keyUp.setDown(false);
+                mc().options.keyJump.setDown(false);
+            });
             Thread.sleep(1000);
             double[] to = call(() -> new double[] {mc().player.getX(), mc().player.getY(), mc().player.getZ()});
             double far = Math.hypot(to[0] - from[0], to[2] - from[2]);
