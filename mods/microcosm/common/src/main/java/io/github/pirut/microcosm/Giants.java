@@ -67,13 +67,13 @@ public final class Giants {
             if (player.tickCount % EVERY != 0 || player.level() != level || MicroSpace.inZone(player.getX())) continue;
             List<Giant> specks = new ArrayList<>();
             for (ServerPlayer other : small) {
-                double x = MicroSpace.toNormalX(other.getX()), y = MicroSpace.toNormalY(other.getY()), z = MicroSpace.toNormalZ(other.getZ());
-                if (player.distanceToSqr(x, y, z) > SPECK_REACH * SPECK_REACH) continue;
-                // Shown as high as builds are: standing on the block's top, not sunk in it with the micro ground.
                 io.github.pirut.microcosm.gen.MicroGenerator generator = Microcosm.generator(level);
-                int feet = net.minecraft.util.Mth.floor(other.getY());
-                double shown = generator == null ? other.getY() : other.getY() + generator.shownY(other.getBlockX(), feet, other.getBlockZ()) - feet;
-                specks.add(new Giant(other.getId(), other.getType(), other.getX(), shown, other.getZ(), other.getYRot(), other.getXRot(),
+                Slots.Slot slot = generator == null ? null : generator.slots().atReal(other.getBlockX(), other.getBlockZ());
+                if (slot == null) continue;
+                // Where they are in the normal world: a speck is told of in the normal world's own places.
+                double x = slot.toNormalX(other.getX()), y = slot.toNormalY(other.getY()), z = slot.toNormalZ(other.getZ());
+                if (player.distanceToSqr(x, y, z) > SPECK_REACH * SPECK_REACH) continue;
+                specks.add(new Giant(other.getId(), other.getType(), x, y, z, other.getYRot(), other.getXRot(),
                         other.getYHeadRot(), 0, other.getPose().ordinal(), null, other.getUUID(), other.getScoreboardName()));
             }
             // An empty list is sent once, to take the last speck away.
@@ -133,7 +133,10 @@ public final class Giants {
         specks(server, level);
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (player.level() != level || !MicroSpace.inZone(player.getX()) || !Level.OVERWORLD.equals(level.dimension())) continue;
-            double x = MicroSpace.toNormalX(player.getX()), y = MicroSpace.toNormalY(player.getY()), z = MicroSpace.toNormalZ(player.getZ());
+            io.github.pirut.microcosm.gen.MicroGenerator generator = Microcosm.generator(level);
+            Slots.Slot slot = generator == null ? null : generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+            if (slot == null) continue;
+            double x = slot.toNormalX(player.getX()), y = slot.toNormalY(player.getY()), z = slot.toNormalZ(player.getZ());
             boolean arrived = !KNOWN.containsKey(player.getUUID());
             IntOpenHashSet known = KNOWN.computeIfAbsent(player.getUUID(), id -> new IntOpenHashSet());
             if (player.tickCount % 20 == 0 || arrived) {
