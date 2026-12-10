@@ -770,6 +770,7 @@ public final class Smoke implements ClientModInitializer {
             serverPlayer().onUpdateAbilities();
             return null;
         });
+        boolean hovering = up > 0;
         Thread.sleep(500);
         // Dropped from just over the highest the small ground stands; the world there is made while they fall.
         stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3 + up, z, yaw, pitch);
@@ -780,12 +781,35 @@ public final class Smoke implements ClientModInitializer {
             });
         } else {
             // Down on the small ground, or in its water: a shot is taken either way, and the log says which it was.
+            // Five seconds is more than any fall onto small ground takes. With nothing there to land on, or water with no
+            // floor, the shot is taken hovering where they were dropped, and the log says what lies under that spot.
             boolean landed = false;
-            for (int i = 0; i < 300 && !landed; i++) {
-                landed = call(() -> mc().player != null && (mc().player.onGround() || mc().player.isInWater()));
+            for (int i = 0; i < 50 && !landed; i++) {
+                landed = call(() -> mc().player != null && mc().player.onGround());
                 if (!landed) Thread.sleep(100);
             }
-            if (!landed) LOG.warn("[smoke] seams: not standing on anything after 30 s for {} {}", name, where());
+            if (!landed) {
+                boolean wet = call(() -> mc().player.isInWater());
+                StringBuilder under = new StringBuilder();
+                double top = y + io.github.pirut.microcosm.InPlace.RELIEF + 3;
+                for (int down = 0; down <= 160; down += 8) {
+                    int at = (int) Math.floor(top) - down;
+                    String block = onServer(() -> serverPlayer().serverLevel().getBlockState(BlockPos.containing(x, at, z)).getBlock().toString());
+                    under.append(down == 0 ? "" : ", ").append(down).append(" down ").append(block);
+                }
+                LOG.warn("[smoke] seams: no ground within 5 s for {} (in water: {}); under the spot: {} {}", name, wet, under, where());
+                onServer(() -> {
+                    serverPlayer().getAbilities().flying = true;
+                    serverPlayer().onUpdateAbilities();
+                    return null;
+                });
+                stand(x, wet ? call(() -> mc().player.getY()) : top, z, yaw, pitch);
+                run(() -> {
+                    mc().player.getAbilities().flying = true;
+                    mc().player.setDeltaMovement(0, 0, 0);
+                });
+                hovering = true;
+            }
         }
         Thread.sleep(4000);
         run(() -> {
@@ -795,7 +819,7 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] seams: {} from {} blocks over the block's top, yaw {} pitch {} {}", name, String.format("%.1f", call(() -> mc().player.getY()) - y),
                 call(() -> mc().player.getYRot()), call(() -> mc().player.getXRot()), where());
         shot(name);
-        if (up > 0) {
+        if (hovering) {
             onServer(() -> {
                 serverPlayer().getAbilities().flying = false;
                 serverPlayer().onUpdateAbilities();
