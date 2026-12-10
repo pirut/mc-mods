@@ -54,7 +54,8 @@ public final class Cells {
      * @param openTop a solid block with a profile and open air above: its top is shaped ground
      * @param covered a solid block with another solid block on top: it has no top layer
      * @param hollow a solid block that is only a shell (leaves), so a crown is not a solid mass of leaf blocks
-     * @param sparse a block scattered through the bulk (an ore), or null
+     * @param sparse a block scattered through the bulk (an ore), or null; for a fluid that flows or falls in the normal
+     *     world, the fluid at the level it has there
      * @param surface a fluid with no fluid above it
      * @param boxes a shaped block's boxes, six numbers each from 0 to 128: min X, Y, Z then max X, Y, Z
      * @param waterlogged a shaped block standing in water
@@ -219,7 +220,9 @@ public final class Cells {
     private static Cell fluid(BlockState state, BlockState above) {
         boolean lava = state.getFluidState().is(Fluids.LAVA) || state.getFluidState().is(Fluids.FLOWING_LAVA);
         BlockState bulk = (lava ? Blocks.LAVA : Blocks.WATER).defaultBlockState();
-        return new Cell(Kind.FLUID, bulk, null, false, false, false, null, above.getFluidState().isEmpty(), NO_BOXES, false, false);
+        // How it lies or flows in the normal world (its level), kept beside the still fluid it is made of: see Seas.
+        BlockState flows = state.getBlock() instanceof LiquidBlock && state.getValue(LiquidBlock.LEVEL) != 0 ? bulk.setValue(LiquidBlock.LEVEL, state.getValue(LiquidBlock.LEVEL)) : null;
+        return new Cell(Kind.FLUID, bulk, null, false, false, false, flows, above.getFluidState().isEmpty(), NO_BOXES, false, false);
     }
 
     private static BlockState leaves(BlockState state) {
