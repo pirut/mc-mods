@@ -33,7 +33,7 @@ public final class Shrinking {
     /** Ticks a change of size takes. */
     private static final int LENGTH = 160;
     /** Ticks a player stands small where they are before they go into the small world, and after they come out of it. */
-    private static final int DWELL = 8, DWELL_OUT = 20;
+    private static final int DWELL = 8, DWELL_OUT = 40;
     /** A tag on players in the middle of a change, so one cut short (a log-out, a crash) is put right when they are back. */
     private static final String TAG = "microcosm.trip";
     /** The modifier that holds a player still while they change size. */
@@ -112,9 +112,10 @@ public final class Shrinking {
             if (inside) {
                 // Out of the small world, small where they stood in it: the same place, seen from the normal world.
                 player.stopRiding();
+                size(player, InPlace.SMALL);
+                tellSize(player);
                 player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
                 player.setDeltaMovement(Vec3.ZERO);
-                size(player, InPlace.SMALL);
                 trip.tick = -DWELL_OUT;
             }
             if (room != null && room.distanceToSqr(at) > 1.0E-6) {
@@ -262,12 +263,19 @@ public final class Shrinking {
     /** Puts a player in a slot of the small world, at the place that is {@code x, y, z} of the normal world. */
     private static void enter(ServerPlayer player, ServerLevel level, Slots.Slot slot, double x, double y, double z) {
         size(player, 1);
+        tellSize(player);
         player.teleportTo(level, slot.toRealX(x), slot.toRealY(y) + 0.01, slot.toRealZ(z), player.getYRot(), player.getXRot());
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
         io.github.pirut.chunks3.ServerCubeWorld world = cubes(level);
         if (world != null) world.release(new Bound(player.getUUID()));
         Microcosm.LOGGER.debug("{} is in the small world of {} {} {}, slot {}", player.getScoreboardName(), x, y, z, slot.index());
+    }
+
+    /** Tells a player's game their size now, ahead of a move that goes with it: the game would hear of it a tick after the move. */
+    private static void tellSize(ServerPlayer player) {
+        AttributeInstance scale = player.getAttribute(Attributes.SCALE);
+        if (scale != null) player.connection.send(new net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket(player.getId(), List.of(scale)));
     }
 
     /** A player in the small world who has come near the edge of their slot is handed on to the slot of where they are. */

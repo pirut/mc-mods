@@ -33,7 +33,7 @@ public final class Handoff {
     private static boolean wasInside, known, held;
     private static long since, ready;
     /** Set for the camera at a hand-off: the eye is at its height at once, not eased up from the height it had at the other size. */
-    public static volatile boolean snapEye;
+    public static volatile long snapEyeUntil;
     /** Counts hand-offs and the frames a kept picture was shown in: for tests. */
     public static volatile int count, shown;
 
@@ -61,7 +61,7 @@ public final class Handoff {
             held = true;
             since = now;
             ready = 0;
-            snapEye = true;
+            snapEyeUntil = now + 800;
             count++;
         }
         known = true;
@@ -86,6 +86,11 @@ public final class Handoff {
 
     /** Whether the blocks round the player have come from the server. */
     private static boolean there(Player player) {
+        // Out of the small world, small in the normal one: its small blocks are drawn by this mod, and must be made first.
+        if (!Shrinking.inside(player)) {
+            if (player.getScale() > 0.05F) return false;
+            if (!SmallCubes.covers(io.github.pirut.microcosm.Builds.at(player.getBlockX(), player.getBlockY(), player.getBlockZ()))) return false;
+        }
         ClientCubeWorld world = ClientCubeWorld.current();
         if (world == null) return true;
         for (int dy = -2; dy <= 2; dy += 2) {

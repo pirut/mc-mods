@@ -22,8 +22,7 @@ public abstract class CameraMixin {
     /** At a hand-off the eye is at its new height at once: the game would ease it there from the height it had at the other size. */
     @Inject(method = "tick", at = @At("TAIL"))
     private void microcosm$eyeAtOnce(CallbackInfo info) {
-        if (!io.github.pirut.microcosm.client.Handoff.snapEye || entity == null) return;
-        io.github.pirut.microcosm.client.Handoff.snapEye = false;
+        if (entity == null || net.minecraft.Util.getMillis() > io.github.pirut.microcosm.client.Handoff.snapEyeUntil) return;
         eyeHeight = eyeHeightOld = entity.getEyeHeight();
     }
 
