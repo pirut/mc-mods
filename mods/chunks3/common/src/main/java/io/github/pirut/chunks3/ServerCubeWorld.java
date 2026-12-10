@@ -2361,7 +2361,9 @@ public final class ServerCubeWorld extends CubeWorld {
      * Server thread. A column's sky tops are taken from the generator again, for a generator whose terrain changes
      * under it (see {@link CubeGenerator#revision}): where what changed lies above or below every loaded cube, no cube
      * is remade and nothing else would tell the column that the sky is shut, or open again. The cubes loaded round
-     * each player are folded back in after, so what was built over the generator's top still counts. Light is worked
+     * each player are folded back in after, so what was built over the generator's top still counts; but for those
+     * over the generator's tops that were made under another revision and are not remade yet: they show what the
+     * terrain was. Light is worked
      * out again where a top moved, and the players who hold the column are sent its tops. A column whose tops were
      * never asked for is left alone: they are read when they are.
      */
@@ -2370,10 +2372,13 @@ public final class ServerCubeWorld extends CubeWorld {
         topPrimer.forget(column);
         if (!tops.containsKey(column)) return;
         int x0 = cubeX << 4, z0 = cubeZ << 4;
+        int highest = Integer.MIN_VALUE;
         for (int i = 0; i < 256; i++) {
             int x = x0 + (i & 15), z = z0 + (i >> 4);
             if (baselineTop(x, z) == UNKNOWN_TOP) continue;
-            setTop(x, z, baseline(x, z));
+            int top = baseline(x, z);
+            highest = Math.max(highest, top);
+            setTop(x, z, top);
         }
         it.unimi.dsi.fastutil.longs.LongOpenHashSet folded = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
         for (Watcher watcher : watchers.values()) {
@@ -2381,7 +2386,11 @@ public final class ServerCubeWorld extends CubeWorld {
             for (int cy = around - Cubic.VERTICAL_RADIUS - 2; cy <= around + Cubic.VERTICAL_RADIUS + 2; cy++) {
                 long key = CubeKey.pack(cubeX, cy, cubeZ);
                 Cube cube = cubes.get(key);
-                if (cube != null && folded.add(key)) refreshTops(cube);
+                if (cube == null || !folded.add(key)) continue;
+                // One over the generator's tops and still as the generator made it before the change says nothing of
+                // the sky now: a roof's cubes stand until they are remade, and would shut again the sky just opened.
+                if (cy << 4 > highest && !cube.edited && revisions.getOrDefault(key, 0) != generator.revision(cubeX, cy, cubeZ)) continue;
+                refreshTops(cube);
             }
         }
     }

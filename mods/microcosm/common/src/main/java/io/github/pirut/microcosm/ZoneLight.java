@@ -173,8 +173,19 @@ public final class ZoneLight {
         if (now == server) return;
         server = now;
         SERVER.clear();
+        COVERED.clear();
         SENT.clear();
     }
+
+    /** The block spaces last seen under cover in the normal world. Server thread. */
+    private static final it.unimi.dsi.fastutil.longs.LongOpenHashSet COVERED = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+
+    /**
+     * Server thread. Whether a block space of the normal world is known to be under cover, so that its shade is let
+     * into the small world already. The sky over the small world is shut only then (see {@code MicroGenerator.tick}):
+     * shut before, the small world under a roof just laid was black until the normal world's light was worked out.
+     */
+    public static boolean shaded(int x, int y, int z) { return COVERED.contains(BlockPos.asLong(x, y, z)); }
 
     /** The light of single block spaces, looked up in one round: each is asked for by many corners. */
     private static final Long2IntOpenHashMap SPACES = new Long2IntOpenHashMap();
@@ -209,6 +220,8 @@ public final class ZoneLight {
         if (own == UNLOADED) return UNKNOWN;
         if (own == SOLID) return 0;
         boolean covered = own >> 4 < 15;
+        if (covered) COVERED.add(BlockPos.asLong(x, y, z));
+        else COVERED.remove(BlockPos.asLong(x, y, z));
         long packed = 0;
         for (int corner = 0; corner < 8; corner++) {
             int sky = 0, lamp = 0, count = 0;
@@ -237,6 +250,7 @@ public final class ZoneLight {
         SENT.keySet().removeIf(id -> running.getPlayerList().getPlayer(id) == null);
         if (SERVER.size() > 1 << 16) {
             SERVER.clear();
+            COVERED.clear();
             SENT.clear();
         }
         Slots slots = slots(level);
