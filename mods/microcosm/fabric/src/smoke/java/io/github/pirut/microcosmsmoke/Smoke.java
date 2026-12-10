@@ -452,14 +452,8 @@ public final class Smoke implements ClientModInitializer {
         try {
             // On the grass, looking east across the line to the sand; and standing on the line, looking south along it.
             seamShot(slot, x0 + 1.6, y0 + 1, z0 + 2.0, -90, 15, "fabric-17-seam-grass-to-sand");
-            seamShot(slot, x0 + 2.0, y0 + 1, z0 + 0.6, 0, 20, "fabric-17-seam-along-the-line");
-            // The step down: from its top looking south over the edge, from its foot looking back up, and along its foot.
-            seamShot(slot, x0 + 1.5, y0 + 1, z0 + 3.6, 0, 30, "fabric-17-seam-step-from-above");
-            seamShot(slot, x0 + 2.0, y0, z0 + 4.7, 180, -25, "fabric-17-seam-step-from-below");
-            seamShot(slot, x0 + 0.5, y0, z0 + 4.2, -90, -5, "fabric-17-seam-step-along-its-foot");
-            // The sand running down into the block of water.
-            seamShot(slot, x0 + 3.6, y0 + 1, z0 + 1.5, -90, 15, "fabric-17-seam-shore");
-            // The ground of the real blocks either side of the line between grass and sand, column by column along it.
+            // The ground of the real blocks either side of the line between grass and sand, column by column along it:
+            // measured from here, fifty blocks from the line, while the world round it is loaded.
             int line = (int) Math.floor(slot.toRealX(x0 + 2)), floor = (int) Math.floor(slot.toRealY(y0 + 1));
             int[] worst = onServer(() -> {
                 var level = serverPlayer().serverLevel();
@@ -474,6 +468,7 @@ public final class Smoke implements ClientModInitializer {
                                     && !state.is(net.minecraft.world.level.block.Blocks.CACTUS)) tops[side] = y;
                         }
                     }
+                    if (seen == 0 && z % 16 == 0) LOG.info("[smoke] seams: tops at {} {}: {} and {} (block's top {})", line, z, tops[0], tops[1], floor - 1);
                     if (tops[0] == Integer.MIN_VALUE || tops[1] == Integer.MIN_VALUE) continue;
                     seen++;
                     most = Math.max(most, Math.abs(tops[0] - tops[1]));
@@ -481,8 +476,17 @@ public final class Smoke implements ClientModInitializer {
                 return new int[] {most, seen};
             });
             LOG.info("[smoke] seams: the biggest step across the line between grass and sand is {} blocks, over {} columns", worst[0], worst[1]);
-            if (worst[1] < 20) throw new IllegalStateException("the small world at the line between grass and sand was not there to measure: " + worst[1] + " columns");
-            if (worst[0] > 3) throw new IllegalStateException("a step of " + worst[0] + " blocks at the line between two blocks at one height");
+            // Said once the shots are taken: they are what shows why.
+            String wrong = worst[1] < 20 ? "the small world at the line between grass and sand was not there to measure: " + worst[1] + " columns"
+                    : worst[0] > 3 ? "a step of " + worst[0] + " blocks at the line between two blocks at one height" : null;
+            seamShot(slot, x0 + 2.0, y0 + 1, z0 + 0.6, 0, 20, "fabric-17-seam-along-the-line");
+            // The step down: from its top looking south over the edge, from its foot looking back up, and along its foot.
+            seamShot(slot, x0 + 2.6, y0 + 1, z0 + 3.55, 0, 30, "fabric-17-seam-step-from-above");
+            seamShot(slot, x0 + 2.0, y0, z0 + 4.7, 180, -25, "fabric-17-seam-step-from-below");
+            seamShot(slot, x0 + 0.5, y0, z0 + 4.2, -90, -5, "fabric-17-seam-step-along-its-foot");
+            // The sand running down into the block of water.
+            seamShot(slot, x0 + 3.6, y0 + 1, z0 + 1.5, -90, 15, "fabric-17-seam-shore");
+            if (wrong != null) throw new IllegalStateException(wrong);
         } finally {
             // Back to where the small player was, and the land taken away again, for the steps that follow.
             onServer(() -> {
@@ -507,7 +511,13 @@ public final class Smoke implements ClientModInitializer {
             return null;
         });
         stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3, z, yaw, pitch);
-        waitFor("standing on the small ground for " + name, 30_000, () -> mc().player != null && mc().player.onGround());
+        // Down on the small ground, or in its water: a shot is taken either way, and the log says which it was.
+        boolean landed = false;
+        for (int i = 0; i < 300 && !landed; i++) {
+            landed = call(() -> mc().player != null && (mc().player.onGround() || mc().player.isInWater()));
+            if (!landed) Thread.sleep(100);
+        }
+        if (!landed) LOG.warn("[smoke] seams: not standing on anything after 30 s for {} {}", name, where());
         Thread.sleep(4000);
         run(() -> {
             mc().player.setYRot(yaw);
