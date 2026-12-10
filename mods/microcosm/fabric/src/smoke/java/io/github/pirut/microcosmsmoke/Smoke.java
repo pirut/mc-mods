@@ -265,7 +265,7 @@ public final class Smoke implements ClientModInitializer {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            for (int i = 0; i < 60; i++) {
+            for (int i = 0; i < 110; i++) {
                 String name = String.format("fabric-20-leaving-%03d-%s", i, inZone() ? "in" : "out");
                 LOG.info("[smoke] {} scale {} held {} ({} frames)", name, scale(), io.github.pirut.microcosm.client.Handoff.holding(), io.github.pirut.microcosm.client.Handoff.shown);
                 run(() -> Screenshot.grab(out.toFile(), name + ".png", mc().getMainRenderTarget(), m -> {}));
