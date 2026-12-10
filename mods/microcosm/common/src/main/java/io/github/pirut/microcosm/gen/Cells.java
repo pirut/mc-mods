@@ -173,8 +173,25 @@ public final class Cells {
 
     /** A whole cube, or as good as one: soul sand, mud and farmland stop a little short of the top. */
     static boolean wholeCube(VoxelShape shape) {
+        if (shape == Shapes.block()) return true;
+        if (shape.isEmpty()) return false;
+        Boolean known = WHOLE.get(shape);
+        if (known != null) return known;
+        boolean whole = wholeCubeUncached(shape);
+        // Blocks hand out the same shape objects again and again; the few that make a new one each time are not kept.
+        if (WHOLE.size() < 4096) WHOLE.put(shape, whole);
+        return whole;
+    }
+
+    /**
+     * Asked once a shape: Minecraft's own answer comes from one cache behind one lock, which the terrain workers, the
+     * cube workers and the server thread all queue for when it is asked for every cell.
+     */
+    private static final Map<VoxelShape, Boolean> WHOLE = new ConcurrentHashMap<>();
+
+    private static boolean wholeCubeUncached(VoxelShape shape) {
         if (Block.isShapeFullBlock(shape)) return true;
-        if (shape.isEmpty() || shape.toAabbs().size() != 1) return false;
+        if (shape.toAabbs().size() != 1) return false;
         return shape.min(Direction.Axis.X) <= 0.001 && shape.max(Direction.Axis.X) >= 0.999 && shape.min(Direction.Axis.Z) <= 0.001
                 && shape.max(Direction.Axis.Z) >= 0.999 && shape.min(Direction.Axis.Y) <= 0.001 && shape.max(Direction.Axis.Y) >= 0.85;
     }

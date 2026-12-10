@@ -251,8 +251,20 @@ public abstract class CubeWorld {
     }
 
     public boolean blocksSky(BlockState state, BlockPos pos) {
-        return !state.isAir() && !state.propagatesSkylightDown(level, pos);
+        if (state.isAir()) return false;
+        Boolean known = BLOCKS_SKY.get(state);
+        if (known != null) return known;
+        boolean blocks = !state.propagatesSkylightDown(level, pos);
+        BLOCKS_SKY.put(state, blocks);
+        return blocks;
     }
+
+    /**
+     * Asked once a block state. For a state Minecraft keeps no answer for (one whose shape can change), each asking goes
+     * through its cache of whole-block shapes, which is behind one lock: the server thread stood in line there behind
+     * the workers for seconds. A state's answer does not change with its place.
+     */
+    private static final Map<BlockState, Boolean> BLOCKS_SKY = new ConcurrentHashMap<>();
 
     /** Called when a column's top changed. */
     protected void topChanged(int x, int z, int oldTop, int top) {}

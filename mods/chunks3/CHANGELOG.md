@@ -2,6 +2,9 @@
 
 ## 0.1.0-beta.13
 
+- **The server no longer waits in line to ask whether a block shuts out the sky.** `CubeWorld.blocksSky` keeps
+  its answer for each block state. For states Minecraft keeps none for, every asking went through one locked
+  cache, and with many workers busy the server thread stood there for seconds.
 - **A zone of its own terrain in a Cubic world, for mods.** `Cubic.worldTypeZone(generators)` gives a Cubic
   world's overworld a far-off zone made by a mod's own generator, while the rest stays the Cubic world type's. The
   zone's generator is handed the main one, so it can build from the main world's terrain. `gen.ZonedGenerator` is
