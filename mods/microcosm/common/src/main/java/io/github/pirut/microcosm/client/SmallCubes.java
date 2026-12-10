@@ -226,13 +226,17 @@ public final class SmallCubes {
         NOTHING.clear();
     }
 
+    /** The size at and under which the cubes are drawn: where the small ground has risen all the way. */
+    private static final float DRAWN_UNDER = 0.01F;
+
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
         if (broken) return;
         ClientLevel level = mc.level;
         MicroTerrain now = level == null ? null : InPlace.terrain(level);
-        // Made ready from part of the way down, so they are there on arrival; drawn only for a player who is small for
-        // good: on the way down and up the ground is still rising or sinking.
+        // Made ready from part of the way down, so they are there on arrival; drawn once the small ground has risen all
+        // the way (a hundredth of full size and under, see MiniWorlds.weight): above that it is still rising or sinking.
+        // So a player who starts to grow keeps the very blocks they stood among until they are too small to tell apart.
         boolean wanted = mc.player != null && now != null && mc.player.getScale() <= 0.2F;
         if (level != world || now != terrain) {
             clear();
@@ -240,7 +244,7 @@ public final class SmallCubes {
             terrain = now;
         }
         running = wanted;
-        active = wanted && mc.player.getScale() <= InPlace.SMALL * 1.01;
+        active = wanted && mc.player.getScale() <= DRAWN_UNDER;
         if (!wanted) {
             if (!SHOWN.isEmpty() || !COMING.isEmpty()) clear();
             if (!HIDDEN.isEmpty()) hide();
