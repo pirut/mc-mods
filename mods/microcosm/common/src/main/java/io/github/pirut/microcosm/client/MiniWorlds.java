@@ -193,7 +193,7 @@ public final class MiniWorlds {
                     pos.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
                     BlockState state = level.getBlockState(pos);
                     if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
-                    if (cubes && SmallCubes.covers(BlockPos.asLong(pos.getX(), pos.getY() + 1, pos.getZ()))) continue;
+                    // Blocks the cubes cover are made too, coarse: they are what is seen the moment the cubes are put away.
                     int stamp = stamp(level, pos, state);
                     Mini mini = MINIS.get(pos.asLong());
                     int step = !small ? 0 : cubes ? COARSE : step(dx, dy, dz);
