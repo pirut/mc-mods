@@ -122,6 +122,8 @@ public final class Slots {
     /** A client's copy of the slots of the world it is in, as the server told them. */
     public static final Slots CLIENT = new Slots(null);
     private static final String FILE = "microcosm-slots.txt";
+    /** Its own, by the mod's name: this class knows nothing of the game, and is tested without it. */
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("microcosm");
 
     /** One slot and the sector it was given to. */
     public record Slot(int index, int sx, int sy, int sz) {
@@ -211,13 +213,13 @@ public final class Slots {
                         if (parts.length == 4) slots.put(new Slot(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])));
                     }
                 } else if (!lines.isEmpty()) {
-                    Microcosm.LOGGER.warn("The small world's slots in {} were kept for another place ({}), not for a zone from Z {}: set aside, starting anew",
+                    LOGGER.warn("The small world's slots in {} were kept for another place ({}), not for a zone from Z {}: set aside, starting anew",
                             slots.file, kept.startsWith(HEADER) ? "a zone from Z " + kept.substring(HEADER.length()) : "the zone east of X 16,777,216", zoneStart());
                     Files.move(slots.file, slots.file.resolveSibling(FILE + ".old"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 }
             }
         } catch (IOException | RuntimeException failure) {
-            Microcosm.LOGGER.error("Could not read the small world's slots from {}", slots.file, failure);
+            LOGGER.error("Could not read the small world's slots from {}", slots.file, failure);
         }
         slots.dirty = false;
         return slots;
@@ -233,7 +235,7 @@ public final class Slots {
             Files.write(file, lines);
             dirty = false;
         } catch (IOException failure) {
-            Microcosm.LOGGER.error("Could not save the small world's slots to {}", file, failure);
+            LOGGER.error("Could not save the small world's slots to {}", file, failure);
         }
     }
 
