@@ -2386,6 +2386,18 @@ public final class ServerCubeWorld extends CubeWorld {
         }
     }
 
+    /**
+     * Server thread. The generator's terrain changed under a square of cube columns, at whatever height: what
+     * {@link #remakeStale} does not reach, as no cube is loaded there, follows. The columns' sky tops are read again
+     * ({@link #retop}), and the far terrain over them is made again up to the far level {@code coarsest} (the level
+     * whose voxels are as large as what changed).
+     */
+    public void terrainChanged(int cubeX0, int cubeZ0, int cubeX1, int cubeZ1, int coarsest) {
+        for (int z = cubeZ0; z <= cubeZ1; z++) for (int x = cubeX0; x <= cubeX1; x++) retop(x, z);
+        for (int z = cubeZ0; z <= cubeZ1; z += 3) for (int x = cubeX0; x <= cubeX1; x += 3) zoom.noteEdit(Math.min(x + 1, cubeX1), Math.min(z + 1, cubeZ1));
+        far.changed(cubeX0, cubeZ0, cubeX1, cubeZ1, coarsest);
+    }
+
     private void staleLightAround(int cx, int cy, int cz) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) staleLight(CubeKey.pack(cx + dx, cy + dy, cz + dz));
     }

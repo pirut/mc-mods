@@ -19,9 +19,9 @@
 - **Terrain that follows what it is made from, for mods.** A generator can give each cube a `revision`. A cube saved
   untouched under one revision is generated again when it is next loaded under another, and
   `ServerCubeWorld.remakeStale` remakes loaded ones in place. Cubes players changed are never remade. Microcosm uses
-  it so the small world follows blocks placed and broken in the normal one. `ServerCubeWorld.retop` reads a
-  column's sky tops from the generator again, for a change that lies above or below every loaded cube: the sky
-  light under it follows.
+  it so the small world follows blocks placed and broken in the normal one. `ServerCubeWorld.terrainChanged`
+  is for a change that lies above or below every loaded cube: the columns' sky tops are read from the generator
+  again (`retop`), so the sky light under it follows, and the far terrain over them is made again.
 - **Light let in from elsewhere, for mods.** `Cubic.ambientLight` lets a mod say how bright the air of a place is
   besides what the sky over it and the lamps in it make it (`AmbientLight`): the light is seeded into the cube light
   on the server and in the client's meshes alike, falls straight down through clear air as the sky's does, and

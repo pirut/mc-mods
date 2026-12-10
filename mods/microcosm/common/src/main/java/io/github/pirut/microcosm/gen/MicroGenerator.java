@@ -154,7 +154,7 @@ public final class MicroGenerator implements CubeGenerator {
 
     /**
      * Run once a server tick: remakes the loaded cubes of a few regions whose normal blocks changed, and has the sky
-     * tops of one changed column of the normal world read again.
+     * tops and the far terrain of one changed column of the normal world made again.
      */
     public void tick(ServerCubeWorld world) {
         if (!retop.isEmpty()) {
@@ -167,8 +167,9 @@ public final class MicroGenerator implements CubeGenerator {
                 Slots.Slot slot = slots.ofSector(all[i + 1], all[i + 2], all[i + 3]);
                 if (slot == null) continue;
                 int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
-                for (int z = 0; z < across; z++) for (int x = 0; x < across; x++) world.retop(cx + x, cz + z);
-                if (TRACE) Microcosm.LOGGER.info("[trace] sky tops of normal column {} {} read again (cube columns from {} {}): now {} at its middle", nx, nz, cx, cz, skyTopY((cx << 4) + 64, (cz << 4) + 64));
+                // The far terrain too, to the level whose voxels are a normal block: a roof 128 small blocks up is only ever seen so.
+                world.terrainChanged(cx, cz, cx + across - 1, cz + across - 1, NORMAL_LEVEL);
+                if (TRACE) Microcosm.LOGGER.info("[trace] sky tops and far terrain of normal column {} {} made again (cube columns from {} {}): now {} at its middle", nx, nz, cx, cz, skyTopY((cx << 4) + 64, (cz << 4) + 64));
             }
         }
         int cubes = MicroSpace.SCALE >> 4;
