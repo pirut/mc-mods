@@ -20,8 +20,6 @@ import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
-import net.minecraft.world.entity.EntityDimensions;
-import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -60,6 +58,21 @@ public final class Shrinking {
     /** Whether something is small: at or near the size of the small world. */
     public static boolean small(net.minecraft.world.entity.LivingEntity entity) { return entity.getScale() <= InPlace.WALKS; }
 
+    /**
+     * Whether a player is in the small world itself: among its real blocks in the hidden zone, at their own size. That
+     * is where a shrunken player lives; they are {@link #small} in the normal world only while they change size.
+     */
+    public static boolean inside(net.minecraft.world.entity.Entity entity) {
+        return MicroSpace.inZone(entity.getX()) && Level.OVERWORLD.equals(entity.level().dimension());
+    }
+
+    /** What keeps the cubes a shrinking player is bound for loaded while they shrink. */
+    private record Bound(UUID player) {}
+
+    private static @Nullable io.github.pirut.chunks3.ServerCubeWorld cubes(ServerLevel level) {
+        return io.github.pirut.chunks3.CubicLevel.of(level) instanceof io.github.pirut.chunks3.ServerCubeWorld world ? world : null;
+    }
+
     /** Starts a player shrinking, or growing if they are small. False, with a message to the player, when it cannot start. */
     public static boolean start(ServerPlayer player) { return start(player, false); }
 
@@ -70,17 +83,39 @@ public final class Shrinking {
     private static boolean start(ServerPlayer player, boolean must) {
         if (TRIPS.containsKey(player.getUUID()) || !player.isAlive()) return false;
         ServerLevel level = player.serverLevel();
-        boolean shrinking = !small(player);
+        boolean inside = inside(player), shrinking = !inside && !small(player);
         if (shrinking && !hasSmallWorld(level)) return refuse(player, "microcosm.ray.needs_cubic");
         if (shrinking && !MicroSpace.covers(player.getBlockX(), player.getBlockY(), player.getBlockZ())) return refuse(player, "microcosm.ray.out_of_reach");
         if (!must && (player.isPassenger() || player.isSleeping())) return refuse(player, "microcosm.ray.busy");
+        MicroGenerator generator = Microcosm.generator(level);
         Trip trip = new Trip(shrinking);
-        if (!shrinking) {
+        if (shrinking) {
+            // The small world of this piece of the normal world has a place of its own, given out now if it had none.
+            Slots.Slot slot = generator == null ? null : generator.slots().give(player.getBlockX(), player.getBlockY(), player.getBlockZ());
+            if (slot == null) return refuse(player, "microcosm.ray.no_space");
+            // Made ready while they shrink, so it is there when they are small.
+            io.github.pirut.chunks3.ServerCubeWorld world = cubes(level);
+            if (world != null) world.keepAround(new Bound(player.getUUID()), net.minecraft.core.BlockPos.containing(slot.toRealX(player.getX()), slot.toRealY(player.getY()), slot.toRealZ(player.getZ())));
+        } else {
+            // Where they are in the normal world: there they grow.
+            Vec3 at = player.position();
+            if (inside) {
+                Slots.Slot slot = generator == null ? null : generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+                if (slot == null) return refuse(player, "microcosm.ray.out_of_reach");
+                at = new Vec3(slot.toNormalX(player.getX()), slot.toNormalY(player.getY()), slot.toNormalZ(player.getZ()));
+            }
             // Full size again takes a space 0.6 of a block wide and 1.8 high: beside a wall the nearest spot with room, a step away.
-            Vec3 room = room(level, player);
+            Vec3 room = room(level, at);
             if (room == null && !must) return refuse(player, SmallBlocks.NO_ROOM);
-            if (room != null && room.distanceToSqr(player.position()) > 1.0E-6) {
-                trip.from = player.position();
+            if (inside) {
+                // Out of the small world, small where they stood in it: the same place, seen from the normal world.
+                player.stopRiding();
+                player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
+                player.setDeltaMovement(Vec3.ZERO);
+                size(player, InPlace.SMALL);
+            }
+            if (room != null && room.distanceToSqr(at) > 1.0E-6) {
+                trip.from = at;
                 trip.to = room;
             }
         }
@@ -99,10 +134,8 @@ public final class Shrinking {
      * within a block that is free, at their own height or on the next block up. Null where there is none (under a low
      * roof, in a gap one block high): growing there would leave them stuck in the blocks round them.
      */
-    private static @Nullable Vec3 room(ServerLevel level, ServerPlayer player) {
-        Vec3 at = player.position();
-        EntityDimensions full = player.getDimensions(Pose.STANDING).scale(1.0F / Math.max(player.getScale(), 1.0E-4F));
-        double half = Math.max(0.3, Math.min(0.5, full.width() / 2)), height = Math.max(1.8, Math.min(2.0, full.height()));
+    private static @Nullable Vec3 room(ServerLevel level, Vec3 at) {
+        double half = 0.3, height = 1.8;
         Vec3 best = null;
         double nearest = Double.MAX_VALUE;
         int steps = (int) Math.round(ROOM_REACH / ROOM_STEP);
@@ -146,6 +179,8 @@ public final class Shrinking {
             Trip trip = entry.getValue();
             if (player == null || !player.isAlive()) {
                 // Dead on the way: the last loop below makes them their own size again.
+                io.github.pirut.chunks3.ServerCubeWorld world = cubes(overworld);
+                if (world != null) world.release(new Bound(entry.getKey()));
                 it.remove();
                 continue;
             }
@@ -167,6 +202,7 @@ public final class Shrinking {
             }
             // A change cut short: back to full size, wherever it stopped.
             else if (player.getTags().contains(TAG)) finish(player, false);
+            else if (generator != null && player.tickCount % 10 == 0 && inside(player) && player.level() == overworld) cross(player, overworld, generator);
             // Small somewhere with no small world (through a portal, say): they grow back.
             else if (player.tickCount % 20 == 0 && small(player) && !hasSmallWorld(player.serverLevel()) && !player.isSpectator()) start(player, true);
             // What makes a small player move as a small thing is not kept over a log-out: put back here.
@@ -208,8 +244,42 @@ public final class Shrinking {
         MicroGenerator generator = Microcosm.generator(level);
         if (generator == null) return;
         double floor = InPlace.floor(level, generator.terrain(), player.getX(), player.getY(), player.getZ());
-        if (floor > player.getY()) player.teleportTo(level, player.getX(), floor, player.getZ(), player.getYRot(), player.getXRot());
+        double x = player.getX(), y = Math.max(floor, player.getY()), z = player.getZ();
+        // And now into the small world itself: the same place among its real blocks, at their own size.
+        Slots.Slot slot = generator.slots().give(net.minecraft.util.Mth.floor(x), net.minecraft.util.Mth.floor(y), net.minecraft.util.Mth.floor(z));
+        if (slot == null) {
+            if (floor > player.getY()) player.teleportTo(level, x, y, z, player.getYRot(), player.getXRot());
+            player.resetFallDistance();
+            return;
+        }
+        enter(player, level, slot, x, y, z);
+    }
+
+    /** Puts a player in a slot of the small world, at the place that is {@code x, y, z} of the normal world. */
+    private static void enter(ServerPlayer player, ServerLevel level, Slots.Slot slot, double x, double y, double z) {
+        size(player, 1);
+        player.teleportTo(level, slot.toRealX(x), slot.toRealY(y) + 0.01, slot.toRealZ(z), player.getYRot(), player.getXRot());
+        player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
+        io.github.pirut.chunks3.ServerCubeWorld world = cubes(level);
+        if (world != null) world.release(new Bound(player.getUUID()));
+        Microcosm.LOGGER.debug("{} is in the small world of {} {} {}, slot {}", player.getScoreboardName(), x, y, z, slot.index());
+    }
+
+    /** A player in the small world who has come near the edge of their slot is handed on to the slot of where they are. */
+    private static void cross(ServerPlayer player, ServerLevel level, MicroGenerator generator) {
+        Slots.Slot slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+        if (slot == null) return;
+        double x = slot.toNormalX(player.getX()), y = slot.toNormalY(player.getY()), z = slot.toNormalZ(player.getZ());
+        if (slot.keeps(x, y, z)) return;
+        int bx = net.minecraft.util.Mth.floor(x), by = net.minecraft.util.Mth.floor(y), bz = net.minecraft.util.Mth.floor(z);
+        if (!MicroSpace.covers(bx, by, bz)) return;
+        Slots.Slot next = generator.slots().give(bx, by, bz);
+        if (next == null || next == slot || !next.keeps(x, y, z)) return;
+        Vec3 motion = player.getDeltaMovement();
+        player.teleportTo(level, next.toRealX(x), next.toRealY(y), next.toRealZ(z), player.getYRot(), player.getXRot());
+        player.setDeltaMovement(motion);
+        player.hurtMarked = true;
     }
 
     /**
