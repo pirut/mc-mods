@@ -2,6 +2,9 @@
 
 ## 0.1.0-beta.13
 
+- **Terrain can be made again without holding the server.** `ServerCubeWorld.beginRemake(keys)` starts making
+  stale cubes again on the engine's threads and returns at once; `finishRemake` puts them in when
+  `Remake.ready()` says so. `remakeStale` still waits, for callers that want it done on the spot.
 - **The server no longer waits in line to ask whether a block shuts out the sky.** `CubeWorld.blocksSky` keeps
   its answer for each block state. For states Minecraft keeps none for, every asking went through one locked
   cache, and with many workers busy the server thread stood there for seconds.

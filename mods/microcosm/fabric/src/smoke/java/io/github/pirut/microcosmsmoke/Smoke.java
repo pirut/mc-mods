@@ -821,14 +821,37 @@ public final class Smoke implements ClientModInitializer {
         onServer(() -> {
             var abilities = serverPlayer().getAbilities();
             abilities.mayfly = true;
-            abilities.flying = up > 0;
+            abilities.flying = true;
             serverPlayer().onUpdateAbilities();
             return null;
         });
         boolean hovering = up > 0;
         Thread.sleep(500);
-        // Dropped from just over the highest the small ground stands; the world there is made while they fall.
         stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3 + up, z, yaw, pitch);
+        run(() -> {
+            mc().player.getAbilities().flying = true;
+            mc().player.setDeltaMovement(0, 0, 0);
+        });
+        // Held in the air until the small world under the spot is there on both sides: dropped sooner, they fall through
+        // cubes not made yet, and the ground they were to land on is far overhead by the time it is.
+        long asked = System.currentTimeMillis();
+        boolean there = false;
+        while (!there && System.currentTimeMillis() - asked < 60_000) {
+            var under = net.minecraft.core.BlockPos.containing(x, y - 8, z);
+            boolean server = onServer(() -> serverPlayer().serverLevel().isLoaded(under) && !serverPlayer().serverLevel().getBlockState(under).is(net.minecraft.world.level.block.Blocks.VOID_AIR));
+            boolean client = call(() -> mc().level != null && !mc().level.getBlockState(under).is(net.minecraft.world.level.block.Blocks.VOID_AIR));
+            there = server && client;
+            if (!there) Thread.sleep(250);
+        }
+        LOG.info("[smoke] seams: the small world under {} was there after {} ms: {}", name, System.currentTimeMillis() - asked, there);
+        if (up == 0) {
+            onServer(() -> {
+                serverPlayer().getAbilities().flying = false;
+                serverPlayer().onUpdateAbilities();
+                return null;
+            });
+            run(() -> mc().player.getAbilities().flying = false);
+        }
         if (up > 0) {
             run(() -> {
                 mc().player.getAbilities().flying = true;

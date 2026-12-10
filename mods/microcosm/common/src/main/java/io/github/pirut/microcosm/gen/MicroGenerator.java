@@ -145,9 +145,7 @@ public final class MicroGenerator implements CubeGenerator {
     /** Says in the log what becomes of each change to the normal world, for finding out why one did not show (set MICROCOSM_TRACE). */
     private static final boolean TRACE = System.getenv("MICROCOSM_TRACE") != null;
     /** Regions looked at in a tick: most have no cube loaded and cost next to nothing. */
-    /** One changed normal block makes 27 or more regions stale; all of them go in one tick, so water never stands a tick beside a neighbour's old air. */
     private static final int REGIONS_A_TICK = 48;
-    private static final long REMAKE_NANOS = 30_000_000L;
 
     /**
      * Columns of the normal world (as block positions at height 0) in which a block changed: the sky over their small
@@ -212,31 +210,54 @@ public final class MicroGenerator implements CubeGenerator {
             }
             break;
         }
+        // The regions made again meanwhile on the engine's threads are put in; the server never waits for them.
+        for (java.util.Iterator<Remaking> each = remaking.iterator(); each.hasNext(); ) {
+            Remaking under = each.next();
+            if (!under.remake.ready()) continue;
+            each.remove();
+            int remade = 0;
+            try {
+                remade = world.finishRemake(under.remake);
+            } catch (RuntimeException failed) {
+                Microcosm.LOGGER.warn("A region of the small world could not be made again", failed);
+            }
+            if (TRACE) Microcosm.LOGGER.info("[trace] region {} {} {}: {} of {} stale cubes remade after {} ticks", BlockPos.getX(under.region), BlockPos.getY(under.region), BlockPos.getZ(under.region), remade, under.remake.size(), ticks - under.since);
+        }
         int cubes = MicroSpace.SCALE >> 4;
         long[] keys = new long[cubes * cubes * cubes];
-        // Regions of one change go together where they are quick, but a tick is never held for long: making cubes again is done at once.
-        long until = System.nanoTime() + REMAKE_NANOS;
-        for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty() && (done == 0 || System.nanoTime() < until); done++) {
+        for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty() && remaking.size() < REMAKES_AT_ONCE; done++) {
             long region = stale.removeFirstLong();
-            int nx = BlockPos.getX(region), ny = BlockPos.getY(region), nz = BlockPos.getZ(region), remade = 0;
+            boolean under = false;
+            for (Remaking each : remaking) under |= each.region == region;
+            // Changed again while it is being made: once more when that is done.
+            if (under) { stale.add(region); continue; }
+            int nx = BlockPos.getX(region), ny = BlockPos.getY(region), nz = BlockPos.getZ(region);
             Slots.Slot slot = slots.of(nx, ny, nz);
-            if (slot != null) {
-                int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cy = slot.realY(ny << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
-                int i = 0;
-                for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
-                remade += world.remakeStale(keys);
-                if (TRACE) {
-                    int loaded = 0;
-                    for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) if (world.isLoaded(new BlockPos(cx + x << 4, cy + y << 4, cz + z << 4))) loaded++;
-                    int mx = slot.realX((nx << MicroSpace.SHIFT) + 64), my = slot.realY((ny << MicroSpace.SHIFT) + 64), mz = slot.realZ((nz << MicroSpace.SHIFT) + 64);
-                    Microcosm.LOGGER.info("[trace] region {} {} {} (cubes from {} {} {}): {} of {} loaded, {} remade, revision {}, makes {} at its middle, normal block there {}",
-                            nx, ny, nz, cx, cy, cz, loaded, keys.length, remade, revision(cx, cy, cz), real(slot, mx, my, mz, true), live(nx, ny, nz) + " / " + source.block(nx, ny, nz));
-                }
-            } else if (TRACE) {
-                Microcosm.LOGGER.info("[trace] region {} {} {} has no slot", nx, ny, nz);
+            if (slot == null) {
+                if (TRACE) Microcosm.LOGGER.info("[trace] region {} {} {} has no slot", nx, ny, nz);
+                continue;
+            }
+            int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cy = slot.realY(ny << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
+            int i = 0;
+            for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
+            ServerCubeWorld.Remake remake = world.beginRemake(keys);
+            if (remake != null) remaking.add(new Remaking(region, remake, ticks));
+            if (TRACE) {
+                int loaded = 0;
+                for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) if (world.isLoaded(new BlockPos(cx + x << 4, cy + y << 4, cz + z << 4))) loaded++;
+                int mx = slot.realX((nx << MicroSpace.SHIFT) + 64), my = slot.realY((ny << MicroSpace.SHIFT) + 64), mz = slot.realZ((nz << MicroSpace.SHIFT) + 64);
+                Microcosm.LOGGER.info("[trace] region {} {} {} (cubes from {} {} {}): {} of {} loaded, {} stale and being remade, revision {}, makes {} at its middle, normal block there {}",
+                        nx, ny, nz, cx, cy, cz, loaded, keys.length, remake == null ? 0 : remake.size(), revision(cx, cy, cz), real(slot, mx, my, mz, true), live(nx, ny, nz) + " / " + source.block(nx, ny, nz));
             }
         }
     }
+
+    /** A region being made again, and since when. */
+    private record Remaking(long region, ServerCubeWorld.Remake remake, int since) {}
+
+    private final java.util.ArrayList<Remaking> remaking = new java.util.ArrayList<>();
+    /** Regions made again at the same time: each takes the engine's near workers for itself while it lasts. */
+    private static final int REMAKES_AT_ONCE = 3;
 
     /**
      * What a cube is made from: the normal blocks its region's terrain reads, which are its own block, the ones round

@@ -635,6 +635,37 @@ public final class ServerCubeWorld extends CubeWorld {
      * cubes as {@link #generateFresh} does, so ask for few at a time. Returns how many cubes changed.
      */
     public int remakeStale(long... keys) {
+        Remake remake = beginRemake(keys);
+        if (remake == null) return 0;
+        try {
+            if (server.getServer().isSameThread()) awaitServerTasks(remake.batch::isOver);
+            else remake.batch.await();
+        } finally {
+            remake.batch.cancel();
+        }
+        return finishRemake(remake);
+    }
+
+    /** A remake under way: see {@link #beginRemake}. */
+    public static final class Remake {
+        private final FreshBatch<LevelChunkSection> batch;
+        private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale;
+        private Remake(FreshBatch<LevelChunkSection> batch, it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale) {
+            this.batch = batch;
+            this.stale = stale;
+        }
+        /** Whether the new cubes are made, so that {@link #finishRemake} has them all. */
+        public boolean ready() { return batch.isOver(); }
+        /** How many cubes are being made again. */
+        public int size() { return stale.size(); }
+    }
+
+    /**
+     * Server thread. As {@link #remakeStale}, without waiting: the new cubes are made on the engine's threads while the
+     * server goes on, and {@link #finishRemake} puts them in once {@link Remake#ready} says so. Null when none of the
+     * cubes is stale. A cube changed by play in the meantime is left as it is.
+     */
+    @Nullable public Remake beginRemake(long... keys) {
         it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
         for (long key : keys) {
             Cube cube = cubes.get(key);
@@ -642,8 +673,18 @@ public final class ServerCubeWorld extends CubeWorld {
             int now = generator.revision(cube.x, cube.y, cube.z);
             if (revisions.getOrDefault(key, 0) != now) stale.put(key, now);
         }
-        if (stale.isEmpty()) return 0;
-        Map<Long, LevelChunkSection> fresh = generateFresh(stale.keySet().toLongArray());
+        if (stale.isEmpty()) return null;
+        FreshBatch<LevelChunkSection> batch = new FreshBatch<>(stale.keySet().toLongArray(),
+                key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
+                this::admitting).start(nearThreads, syncWorkers);
+        return new Remake(batch, stale);
+    }
+
+    /** Server thread. Puts the cubes of a remake in; before it is {@linkplain Remake#ready ready}, those made so far. Returns how many cubes changed. */
+    public int finishRemake(Remake remake) {
+        remake.batch.cancel();
+        Map<Long, LevelChunkSection> fresh = remake.batch.result();
+        it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale = remake.stale;
         int remade = 0;
         for (Map.Entry<Long, LevelChunkSection> entry : fresh.entrySet()) {
             long key = entry.getKey();
