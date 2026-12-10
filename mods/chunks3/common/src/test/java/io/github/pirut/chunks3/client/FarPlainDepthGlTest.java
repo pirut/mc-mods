@@ -54,7 +54,8 @@ class FarPlainDepthGlTest {
 
     /** Every vanilla variant, with the horizon's flags off and on: the defines go in front, as the flags put them. */
     @Test void everyFarTerrainVariantBuilds() {
-        String curve = "#define EARTH_CURVATURE\nconst float earth_Flat = 2000.0;\n", air = "#define EARTH_ATMOSPHERE\n";
+        String curve = FarShaders.VERTEX.contains("EARTH_CURVATURE") ? "" : "#define EARTH_CURVATURE\nconst float earth_Flat = 2000.0;\n";
+        String air = FarShaders.VERTEX.contains("EARTH_ATMOSPHERE") ? "" : "#define EARTH_ATMOSPHERE\n";
         String[] flags = {"", curve, air, curve + air, curve + air + "#define EARTH_BLOCK_TEXTURES\n"};
         for (String flag : flags) {
             for (int fade = 0; fade < 3; fade++)

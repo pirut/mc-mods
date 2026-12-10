@@ -9,12 +9,14 @@ import java.nio.FloatBuffer;
 import java.nio.IntBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
@@ -78,14 +80,18 @@ final class FarGpu {
      * -Dchunks3.far.batchStamps=false uploads each stamp as it is written, as before build 61.
      */
     private static final boolean BATCH_STAMPS = !"false".equals(System.getProperty("chunks3.far.batchStamps"));
-    private final DirtyTexels stamped = new DirtyTexels();
+    private final DirtySlots stamped = new DirtySlots();
     /**
      * By column slot, the texel its faces' grid of top colours starts at in their arena, or 0 for none (see
      * {@link #colours}): the far terrain's own shader blends coarse voxels' colours from it.
      */
     private final TextureBuffer grids = new TextureBuffer(GL30C.GL_RGBA32I, 4096, true);
-    private final DirtyTexels gridded = new DirtyTexels();
+    private final DirtySlots gridded = new DirtySlots();
     private boolean stamping;
+    /** Scratch matrices reused per draw to avoid per-frame allocations in uniform upload and occlusion passes. */
+    private final Matrix4f scratchMat = new Matrix4f();
+    private final Matrix4f identityMat = new Matrix4f();
+    private final Matrix3f scratchNormal = new Matrix3f();
     private final TextureBuffer looks = new TextureBuffer(GL30C.GL_RGBA32UI, 8192, true);
     private final it.unimi.dsi.fastutil.ints.IntArrayList freeSlots = new it.unimi.dsi.fastutil.ints.IntArrayList();
     private int nextSlot, looksUploaded, looksRebinds;
@@ -173,7 +179,7 @@ final class FarGpu {
         }
         int max = GL11C.glGetInteger(GL31C.GL_MAX_TEXTURE_BUFFER_SIZE);
         maxArenaQuads = Math.max(1 << 16, max);
-        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 512), 64, 65536) * 64 : ARENA_QUADS;
+        int page = mapRanges ? Math.clamp(Integer.getInteger("chunks3.far.appleArenaKb", 4096), 64, 65536) * 64 : ARENA_QUADS;
         arenaQuads = Math.min(page, maxArenaQuads);
         version = glslVersion() + (INDEXED ? "#define EARTH_INDEXED\n" : "");
         if (version.startsWith("#version 150"))
@@ -269,7 +275,7 @@ final class FarGpu {
             columns.contents[i + 2] = z0;
             columns.contents[i + 3] = level;
             stamped.mark(slot);
-        } else columns.upload(slot, new int[] {x0, baseY, z0, level});
+        } else columns.uploadTexel(slot, x0, baseY, z0, level);
         colours(slot, null);
         return slot;
     }
@@ -304,17 +310,16 @@ final class FarGpu {
      */
     void stamp(int slot, int now, boolean merging) {
         if (slot < 0) return;
+        int at = slot * 4 + 3;
+        int value = columns.contents[at] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
+        if (columns.contents[at] == value) return;
+        columns.contents[at] = value;
         if (stamping || mapRanges && BATCH_STAMPS) {
-            int at = slot * 4 + 3;
-            int value = columns.contents[at] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
-            if (columns.contents[at] == value) return;
-            columns.contents[at] = value;
             stamped.mark(slot);
             return;
         }
-        int[] texel = columns.texel(slot);
-        texel[3] = texel[3] & 15 | now << 4 | (merging && now != 0 ? MERGING : 0);
-        columns.upload(slot, texel);
+        int base = slot * 4;
+        columns.uploadTexel(slot, columns.contents[base], columns.contents[base + 1], columns.contents[base + 2], value);
     }
 
     /**
@@ -327,13 +332,12 @@ final class FarGpu {
         stamping = true;
     }
 
-    /** Uploads the stamps written since {@link #beginStamps}, each run of adjacent slots in one call. */
+    /** Uploads the stamps written since {@link #beginStamps}, coalescing adjacent dirty slots into range uploads or orphaning if >25% dirty. */
     void endStamps() {
         if (!BATCH_STAMPS) return;
         if (!stamping) throw new IllegalStateException("Column stamp batch not open");
         stamping = false;
-        if (mapRanges) stamped.flushWhole(columns::publish);
-        else stamped.flush(columns::uploadRange);
+        stamped.flush(columns, mapRanges);
     }
 
     /**
@@ -431,11 +435,10 @@ final class FarGpu {
         if (blocksBound) bind2d(BLOCKS_UNIT, FarBlockDepth.texture(), packMode);
         bindBuffer(LOOK_UNIT, looks.texture);
         // A newly allocated slot also needs publication on frames that reuse the walk.
-        if (mapRanges && BATCH_STAMPS) stamped.flushWhole(columns::publish);
+        if (mapRanges && BATCH_STAMPS) stamped.flush(columns, mapRanges);
         bindBuffer(COLUMN_UNIT, columns.texture);
         if (FarShaders.GRADIENT_ON && !packMode) {
-            if (mapRanges && BATCH_STAMPS) gridded.flushWhole(grids::publish);
-            else gridded.flush(grids::uploadRange);
+            gridded.flush(grids, mapRanges && BATCH_STAMPS);
             bindBuffer(GRID_UNIT, grids.texture);
         }
         GlStateManager._activeTexture(previousActive);
@@ -519,96 +522,96 @@ final class FarGpu {
         return (float) Math.min(FarNearSkip.GROW, GROW_PIXELS * 2.0 / (focal * height));
     }
 
-    /** Puts a program in use with this draw's uniforms. */
+    /** Puts a program in use with this draw's uniforms (using link-time cached primitive locations). */
     private void use(Program program) {
         GlStateManager._glUseProgram(program.id);
         current = program;
         if (program.irisUniforms != null) program.irisUniforms.apply();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matrix = stack.mallocFloat(16);
-            GL20C.glUniformMatrix4fv(program.location("earth_ModelView"), false, modelView.get(matrix));
-            GL20C.glUniformMatrix4fv(program.location("earth_Projection"), false, projection.get(matrix));
+            if (program.uModelView >= 0) GL20C.glUniformMatrix4fv(program.uModelView, false, modelView.get(matrix));
+            if (program.uProjection >= 0) GL20C.glUniformMatrix4fv(program.uProjection, false, projection.get(matrix));
             if (precise()) {
-                GL20C.glUniformMatrix4fv(program.location("earth_GameProjection"), false, gameProjection.get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("earth_FarInverse"), false, farInverse.get(matrix));
-                GL20C.glUniform1f(program.location("earth_GameSteps"), gameSteps);
+                if (program.uGameProjection >= 0) GL20C.glUniformMatrix4fv(program.uGameProjection, false, gameProjection.get(matrix));
+                if (program.uFarInverse >= 0) GL20C.glUniformMatrix4fv(program.uFarInverse, false, farInverse.get(matrix));
+                if (program.uGameSteps >= 0) GL20C.glUniform1f(program.uGameSteps, gameSteps);
                 if (ZoomCubes.ENABLED) {
                     ZoomMask mask = patchMask;
                     int count = mask == null ? 0 : mask.count();
-                    GL20C.glUniform1i(program.location("earth_PatchCount"), count);
+                    if (program.uPatchCount >= 0) GL20C.glUniform1i(program.uPatchCount, count);
                     if (count > 0) {
-                        GL20C.glUniform4f(program.location("earth_PatchBounds"), mask.bounds()[0], mask.bounds()[1], mask.bounds()[2], mask.bounds()[3]);
-                        GL20C.glUniform4fv(program.location("earth_PatchTiles"), stack.mallocFloat(count * 4).put(mask.tiles(), 0, count * 4).flip());
+                        if (program.uPatchBounds >= 0) GL20C.glUniform4f(program.uPatchBounds, mask.bounds()[0], mask.bounds()[1], mask.bounds()[2], mask.bounds()[3]);
+                        if (program.uPatchTiles >= 0) GL20C.glUniform4fv(program.uPatchTiles, stack.mallocFloat(count * 4).put(mask.tiles(), 0, count * 4).flip());
                     }
                 }
             }
-            GL20C.glUniform1fv(program.location("earth_Shade"), shade);
+            if (program.uShade >= 0) GL20C.glUniform1fv(program.uShade, shade);
             if (program.dh) {
                 // What Iris sets on a pack's Distant Horizons program in place of the old built-in matrices.
-                Matrix4f inverse = new Matrix4f();
-                GL20C.glUniformMatrix4fv(program.location("iris_ModelViewMatrix"), false, modelView.get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("iris_ModelViewMatrixInverse"), false, modelView.invert(inverse).get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("iris_ProjectionMatrix"), false, projection.get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("iris_ProjectionMatrixInverse"), false, projection.invert(inverse).get(matrix));
-                GL20C.glUniformMatrix3fv(program.location("iris_NormalMatrix"), false,
-                        modelView.invert(inverse).transpose3x3(new org.joml.Matrix3f()).get(stack.mallocFloat(9)));
-                GL20C.glUniform1f(program.location("mircoOffset"), 0.01F);
-                GL20C.glUniform1f(program.location("clipDistance"), FarLod.nearReach());
+                Matrix4f inverse = scratchMat;
+                if (program.uIrisModelViewMatrix >= 0) GL20C.glUniformMatrix4fv(program.uIrisModelViewMatrix, false, modelView.get(matrix));
+                if (program.uIrisModelViewMatrixInverse >= 0) GL20C.glUniformMatrix4fv(program.uIrisModelViewMatrixInverse, false, modelView.invert(inverse).get(matrix));
+                if (program.uIrisProjectionMatrix >= 0) GL20C.glUniformMatrix4fv(program.uIrisProjectionMatrix, false, projection.get(matrix));
+                if (program.uIrisProjectionMatrixInverse >= 0) GL20C.glUniformMatrix4fv(program.uIrisProjectionMatrixInverse, false, projection.invert(inverse).get(matrix));
+                if (program.uIrisNormalMatrix >= 0) GL20C.glUniformMatrix3fv(program.uIrisNormalMatrix, false,
+                        modelView.invert(inverse).transpose3x3(scratchNormal).get(stack.mallocFloat(9)));
+                if (program.uMircoOffset >= 0) GL20C.glUniform1f(program.uMircoOffset, 0.01F);
+                if (program.uClipDistance >= 0) GL20C.glUniform1f(program.uClipDistance, FarLod.nearReach());
             } else if (program.terrain) {
                 // What Iris sets on a pack's vanilla terrain program in place of the old built-in matrices and chunk state.
-                Matrix4f inverse = new Matrix4f();
-                GL20C.glUniformMatrix4fv(program.location("iris_ModelViewMat"), false, modelView.get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("iris_ModelViewMatInverse"), false, modelView.invert(inverse).get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("iris_ProjMat"), false, projection.get(matrix));
-                GL20C.glUniformMatrix4fv(program.location("iris_ProjMatInverse"), false, projection.invert(inverse).get(matrix));
-                GL20C.glUniformMatrix3fv(program.location("iris_NormalMat"), false,
-                        modelView.invert(inverse).transpose3x3(new org.joml.Matrix3f()).get(stack.mallocFloat(9)));
-                GL20C.glUniformMatrix4fv(program.location("iris_TextureMat"), false, new Matrix4f().get(matrix));
-                GL20C.glUniform3f(program.location("iris_ChunkOffset"), 0.0F, 0.0F, 0.0F);
-                GL20C.glUniform1f(program.location("iris_currentAlphaTest"), 0.0F);
+                Matrix4f inverse = scratchMat;
+                if (program.uIrisModelViewMat >= 0) GL20C.glUniformMatrix4fv(program.uIrisModelViewMat, false, modelView.get(matrix));
+                if (program.uIrisModelViewMatInverse >= 0) GL20C.glUniformMatrix4fv(program.uIrisModelViewMatInverse, false, modelView.invert(inverse).get(matrix));
+                if (program.uIrisProjMat >= 0) GL20C.glUniformMatrix4fv(program.uIrisProjMat, false, projection.get(matrix));
+                if (program.uIrisProjMatInverse >= 0) GL20C.glUniformMatrix4fv(program.uIrisProjMatInverse, false, projection.invert(inverse).get(matrix));
+                if (program.uIrisNormalMat >= 0) GL20C.glUniformMatrix3fv(program.uIrisNormalMat, false,
+                        modelView.invert(inverse).transpose3x3(scratchNormal).get(stack.mallocFloat(9)));
+                if (program.uIrisTextureMat >= 0) GL20C.glUniformMatrix4fv(program.uIrisTextureMat, false, identityMat.get(matrix));
+                if (program.uIrisChunkOffset >= 0) GL20C.glUniform3f(program.uIrisChunkOffset, 0.0F, 0.0F, 0.0F);
+                if (program.uIrisCurrentAlphaTest >= 0) GL20C.glUniform1f(program.uIrisCurrentAlphaTest, 0.0F);
             }
         }
         int bx = CameraSpace.block(camera.x), by = CameraSpace.block(camera.y), bz = CameraSpace.block(camera.z);
-        GL20C.glUniform3i(program.location("earth_CameraBlock"), bx, by, bz);
-        GL20C.glUniform3f(program.location("earth_CameraFraction"),
+        if (program.uCameraBlock >= 0) GL20C.glUniform3i(program.uCameraBlock, bx, by, bz);
+        if (program.uCameraFraction >= 0) GL20C.glUniform3f(program.uCameraFraction,
                 CameraSpace.fraction(camera.x, bx), CameraSpace.fraction(camera.y, by), CameraSpace.fraction(camera.z, bz));
-        GL20C.glUniform1f(program.location("earth_Grow"), grow(projection));
-        if (EarthView.ENABLED) GL20C.glUniform1f(program.location("earth_Curvature"), curvature);
-        if (FarAtmosphere.ENABLED) GL20C.glUniform1f(program.location("earth_Atmosphere"), atmosphere);
-        GL20C.glUniform1i(program.location("earth_FogShape"), RenderSystem.getShaderFogShape().getIndex());
-        GL20C.glUniform1f(program.location("earth_FogStart"), RenderSystem.getShaderFogStart());
-        GL20C.glUniform1f(program.location("earth_FogEnd"), RenderSystem.getShaderFogEnd());
-        GL20C.glUniform4f(program.location("earth_VerticalView"), verticalView[0], verticalView[1], verticalView[2], verticalView[3]);
+        if (program.uGrow >= 0) GL20C.glUniform1f(program.uGrow, grow(projection));
+        if (EarthView.ENABLED && program.uCurvature >= 0) GL20C.glUniform1f(program.uCurvature, curvature);
+        if (FarAtmosphere.ENABLED && program.uAtmosphere >= 0) GL20C.glUniform1f(program.uAtmosphere, atmosphere);
+        if (program.uFogShape >= 0) GL20C.glUniform1i(program.uFogShape, RenderSystem.getShaderFogShape().getIndex());
+        if (program.uFogStart >= 0) GL20C.glUniform1f(program.uFogStart, RenderSystem.getShaderFogStart());
+        if (program.uFogEnd >= 0) GL20C.glUniform1f(program.uFogEnd, RenderSystem.getShaderFogEnd());
+        if (program.uVerticalView >= 0) GL20C.glUniform4f(program.uVerticalView, verticalView[0], verticalView[1], verticalView[2], verticalView[3]);
         float[] fog = RenderSystem.getShaderFogColor(), colour = RenderSystem.getShaderColor();
-        GL20C.glUniform4f(program.location("earth_FogColor"), fog[0], fog[1], fog[2], fog[3]);
-        if (FarShaders.RELIEF_ON && !packMode) {
+        if (program.uFogColor >= 0) GL20C.glUniform4f(program.uFogColor, fog[0], fog[1], fog[2], fog[3]);
+        if (FarShaders.RELIEF_ON && !packMode && (program.uSun >= 0 || program.uHaze >= 0)) {
             net.minecraft.client.multiplayer.ClientLevel level = net.minecraft.client.Minecraft.getInstance().level;
             float angle = level == null ? 0.0F : level.getSunAngle(net.minecraft.client.Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false));
             // The sun's path, leant a little to the south so that noon still lights one side of a ridge; the moon by night, fainter.
             float x = -(float) Math.sin(angle), y = (float) Math.cos(angle), strength = 0.9F;
             if (y < 0.0F) { x = -x; y = -y; strength = 0.35F; }
             float length = (float) Math.sqrt(x * x + y * y + 0.3F * 0.3F);
-            GL20C.glUniform4f(program.location("earth_Sun"), x / length, y / length, 0.3F / length, strength);
-            GL20C.glUniform1f(program.location("earth_Haze"), 2.5F / Math.max(1.0F, FarRenderer.edge()));
+            if (program.uSun >= 0) GL20C.glUniform4f(program.uSun, x / length, y / length, 0.3F / length, strength);
+            if (program.uHaze >= 0) GL20C.glUniform1f(program.uHaze, 2.5F / Math.max(1.0F, FarRenderer.edge()));
         }
-        GL20C.glUniform4f(program.location("earth_ColorModulator"), colour[0], colour[1], colour[2], colour[3]);
-        if (program.terrain) GL20C.glUniform4f(program.location("iris_ColorModulator"), colour[0], colour[1], colour[2], colour[3]);
-        GL20C.glUniform1i(program.location("earth_Quads"), QUAD_UNIT);
-        GL20C.glUniform1i(program.location("earth_Looks"), LOOK_UNIT);
-        GL20C.glUniform1i(program.location("earth_Columns"), COLUMN_UNIT);
-        if (FarShaders.GRADIENT_ON && !packMode) GL20C.glUniform1i(program.location("earth_Grids"), GRID_UNIT);
-        GL20C.glUniform1i(program.location("earth_Atlas"), ATLAS_UNIT);
-        GL20C.glUniform1i(program.location("earth_Lightmap"), LIGHT_UNIT);
-        GL20C.glUniform1i(program.location("earth_GameDepth"), FarLod.vanillaUnit());
-        GL20C.glUniform1i(program.location("earth_Blocks"), BLOCKS_UNIT);
+        if (program.uColorModulator >= 0) GL20C.glUniform4f(program.uColorModulator, colour[0], colour[1], colour[2], colour[3]);
+        if (program.terrain && program.uIrisColorModulator >= 0) GL20C.glUniform4f(program.uIrisColorModulator, colour[0], colour[1], colour[2], colour[3]);
+        if (program.uQuads >= 0) GL20C.glUniform1i(program.uQuads, QUAD_UNIT);
+        if (program.uLooks >= 0) GL20C.glUniform1i(program.uLooks, LOOK_UNIT);
+        if (program.uColumns >= 0) GL20C.glUniform1i(program.uColumns, COLUMN_UNIT);
+        if (FarShaders.GRADIENT_ON && !packMode && program.uGrids >= 0) GL20C.glUniform1i(program.uGrids, GRID_UNIT);
+        if (program.uAtlas >= 0) GL20C.glUniform1i(program.uAtlas, ATLAS_UNIT);
+        if (program.uLightmap >= 0) GL20C.glUniform1i(program.uLightmap, LIGHT_UNIT);
+        if (program.uGameDepth >= 0) GL20C.glUniform1i(program.uGameDepth, FarLod.vanillaUnit());
+        if (program.uBlocks >= 0) GL20C.glUniform1i(program.uBlocks, BLOCKS_UNIT);
         if (packMode && packOwnDepth && !near) FarLod.shadowUniforms(program::location);
-        GL20C.glUniform1f(program.location("earth_FadeHole"), Far.hole());
-        GL20C.glUniform1f(program.location("earth_Edge"), FarRenderer.edge());
-        GL20C.glUniform1f(program.location("earth_NearReach"), FarLod.nearReach());
-        GL30C.glUniform1ui(program.location("earth_Now"), frozenNow != 0 ? frozenNow : now());
-        GL20C.glUniform1fv(program.location("earth_FadeTicks"), fadeTicks);
+        if (program.uFadeHole >= 0) GL20C.glUniform1f(program.uFadeHole, Far.hole());
+        if (program.uEdge >= 0) GL20C.glUniform1f(program.uEdge, FarRenderer.edge());
+        if (program.uNearReach >= 0) GL20C.glUniform1f(program.uNearReach, FarLod.nearReach());
+        if (program.uNow >= 0) GL30C.glUniform1ui(program.uNow, frozenNow != 0 ? frozenNow : now());
+        if (program.uFadeTicks >= 0) GL20C.glUniform1fv(program.uFadeTicks, fadeTicks);
         // Under a pack's TAA the dither moves every frame and blends into a smooth fade; without it, it holds still.
-        GL20C.glUniform1f(program.location("earth_DitherFrame"), program.jittered ? frame & 63 : 0);
+        if (program.uDitherFrame >= 0) GL20C.glUniform1f(program.uDitherFrame, program.jittered ? frame & 63 : 0);
     }
 
     /** Draws every group as a range of its own, as before build 52, to compare the two (-Dchunks3.far.splitRanges=true). */
@@ -697,7 +700,9 @@ final class FarGpu {
     void end() {
         flush();
         recording = null;
-        for (int unit : new int[] {QUAD_UNIT, LOOK_UNIT, COLUMN_UNIT}) bindBuffer(unit, 0);
+        bindBuffer(QUAD_UNIT, 0);
+        bindBuffer(LOOK_UNIT, 0);
+        bindBuffer(COLUMN_UNIT, 0);
         if (FarShaders.GRADIENT_ON && !packMode) bindBuffer(GRID_UNIT, 0);
         restore2d(ATLAS_UNIT);
         restore2d(LIGHT_UNIT);
@@ -1025,7 +1030,7 @@ final class FarGpu {
         int height = Math.max(1, Minecraft.getInstance().getMainRenderTarget().height);
         double focal = Math.abs(projection.m11());
         float share = grow(projection) * 1.5F + (focal > 0.0 ? (float) (4.0 / (focal * height)) : 0.0F);
-        cull.test(new Matrix4f(projection).mul(modelView).translate(shiftX, shiftY, shiftZ), share,
+        cull.test(scratchMat.set(projection).mul(modelView).translate(shiftX, shiftY, shiftZ), share,
                 (float) Math.sqrt(shiftX * shiftX + shiftY * shiftY + shiftZ * shiftZ), dropsNearReach());
         for (int i = 0; i < recording.count; i++) {
             int groups = cull.groups(i);
@@ -1065,7 +1070,7 @@ final class FarGpu {
             float shiftX, float shiftY, float shiftZ) {
         if (hiddenCull == null) return 0;
         secondPass = true;
-        return hiddenCull.rest(recording, faces, width, height, new Matrix4f(projection).mul(modelView).translate(shiftX, shiftY, shiftZ), grow(projection));
+        return hiddenCull.rest(recording, faces, width, height, scratchMat.set(projection).mul(modelView).translate(shiftX, shiftY, shiftZ), grow(projection));
     }
 
     /** After {@link #begin}: draws a recording through the indirect commands in {@code commands}, then ends as {@link #end} does. */
@@ -1116,7 +1121,7 @@ final class FarGpu {
             if (FarHiddenCull.ENABLED && INDEXED && FarHiddenCull.supported()) hiddenCull = new FarHiddenCull();
         }
         if (hiddenCull == null || recording.count == 0) return false;
-        return hiddenCull.cull(recording, faces, width, height, new Matrix4f(projection).mul(modelView).translate(shiftX, shiftY, shiftZ), grow(projection));
+        return hiddenCull.cull(recording, faces, width, height, scratchMat.set(projection).mul(modelView).translate(shiftX, shiftY, shiftZ), grow(projection));
     }
 
     /** After the shading pass: its culling was for that pass alone. */
@@ -1539,9 +1544,53 @@ final class FarGpu {
         if (whiteTexture != 0) { GL11C.glDeleteTextures(whiteTexture); whiteTexture = 0; }
     }
 
-    /** A linked program and its uniform locations. */
+    /**
+     * Tracks dirty slots for {@link TextureBuffer}: coalesces nearby slots into sub-range uploads
+     * when a small fraction of slots changed, falling back to whole-buffer orphan publish when more
+     * than 25% of the table is dirty (or after buffer growth).
+     */
+    private static final class DirtySlots {
+        private final BitSet dirty = new BitSet();
+        private int count;
+
+        void mark(int slot) {
+            if (!dirty.get(slot)) {
+                dirty.set(slot);
+                count++;
+            }
+        }
+
+        void flush(TextureBuffer buffer, boolean allowWholeOrphan) {
+            if (count == 0 && !buffer.needsWholePublish) return;
+            if (allowWholeOrphan && (buffer.needsWholePublish || count * 4 >= buffer.capacity)) {
+                dirty.clear();
+                count = 0;
+                buffer.publish();
+                return;
+            }
+            if (count > 0) {
+                buffer.uploadRanges(dirty);
+                dirty.clear();
+                count = 0;
+            }
+            buffer.needsWholePublish = false;
+        }
+    }
+
+    /** A linked program with all hot-path uniform locations cached as primitive ints at link time. */
     private static final class Program {
         final int id;
+        final int uModelView, uProjection, uGameProjection, uFarInverse, uGameSteps;
+        final int uPatchCount, uPatchBounds, uPatchTiles, uShade;
+        final int uIrisModelViewMatrix, uIrisModelViewMatrixInverse, uIrisProjectionMatrix, uIrisProjectionMatrixInverse;
+        final int uIrisNormalMatrix, uMircoOffset, uClipDistance;
+        final int uIrisModelViewMat, uIrisModelViewMatInverse, uIrisProjMat, uIrisProjMatInverse;
+        final int uIrisNormalMat, uIrisTextureMat, uIrisChunkOffset, uIrisCurrentAlphaTest;
+        final int uCameraBlock, uCameraFraction, uGrow, uCurvature, uAtmosphere;
+        final int uFogShape, uFogStart, uFogEnd, uVerticalView, uFogColor;
+        final int uSun, uHaze, uColorModulator, uIrisColorModulator;
+        final int uQuads, uLooks, uColumns, uGrids, uAtlas, uLightmap, uGameDepth, uBlocks;
+        final int uFadeHole, uEdge, uNearReach, uNow, uFadeTicks, uDitherFrame;
         private final Map<String, Integer> locations = new java.util.HashMap<>();
         /** The shader pack's uniforms; only ever set with Iris, so FarIrisUniforms never loads without it. */
         @Nullable FarIrisUniforms irisUniforms;
@@ -1551,7 +1600,61 @@ final class FarGpu {
         /** Whether this is a pack's solid terrain program (see {@link FarTerrainPack}), which takes Iris's vanilla terrain uniforms. */
         boolean terrain;
 
-        private Program(int id) { this.id = id; }
+        private Program(int id) {
+            this.id = id;
+            uModelView = GL20C.glGetUniformLocation(id, "earth_ModelView");
+            uProjection = GL20C.glGetUniformLocation(id, "earth_Projection");
+            uGameProjection = GL20C.glGetUniformLocation(id, "earth_GameProjection");
+            uFarInverse = GL20C.glGetUniformLocation(id, "earth_FarInverse");
+            uGameSteps = GL20C.glGetUniformLocation(id, "earth_GameSteps");
+            uPatchCount = GL20C.glGetUniformLocation(id, "earth_PatchCount");
+            uPatchBounds = GL20C.glGetUniformLocation(id, "earth_PatchBounds");
+            uPatchTiles = GL20C.glGetUniformLocation(id, "earth_PatchTiles");
+            uShade = GL20C.glGetUniformLocation(id, "earth_Shade");
+            uIrisModelViewMatrix = GL20C.glGetUniformLocation(id, "iris_ModelViewMatrix");
+            uIrisModelViewMatrixInverse = GL20C.glGetUniformLocation(id, "iris_ModelViewMatrixInverse");
+            uIrisProjectionMatrix = GL20C.glGetUniformLocation(id, "iris_ProjectionMatrix");
+            uIrisProjectionMatrixInverse = GL20C.glGetUniformLocation(id, "iris_ProjectionMatrixInverse");
+            uIrisNormalMatrix = GL20C.glGetUniformLocation(id, "iris_NormalMatrix");
+            uMircoOffset = GL20C.glGetUniformLocation(id, "mircoOffset");
+            uClipDistance = GL20C.glGetUniformLocation(id, "clipDistance");
+            uIrisModelViewMat = GL20C.glGetUniformLocation(id, "iris_ModelViewMat");
+            uIrisModelViewMatInverse = GL20C.glGetUniformLocation(id, "iris_ModelViewMatInverse");
+            uIrisProjMat = GL20C.glGetUniformLocation(id, "iris_ProjMat");
+            uIrisProjMatInverse = GL20C.glGetUniformLocation(id, "iris_ProjMatInverse");
+            uIrisNormalMat = GL20C.glGetUniformLocation(id, "iris_NormalMat");
+            uIrisTextureMat = GL20C.glGetUniformLocation(id, "iris_TextureMat");
+            uIrisChunkOffset = GL20C.glGetUniformLocation(id, "iris_ChunkOffset");
+            uIrisCurrentAlphaTest = GL20C.glGetUniformLocation(id, "iris_currentAlphaTest");
+            uCameraBlock = GL20C.glGetUniformLocation(id, "earth_CameraBlock");
+            uCameraFraction = GL20C.glGetUniformLocation(id, "earth_CameraFraction");
+            uGrow = GL20C.glGetUniformLocation(id, "earth_Grow");
+            uCurvature = GL20C.glGetUniformLocation(id, "earth_Curvature");
+            uAtmosphere = GL20C.glGetUniformLocation(id, "earth_Atmosphere");
+            uFogShape = GL20C.glGetUniformLocation(id, "earth_FogShape");
+            uFogStart = GL20C.glGetUniformLocation(id, "earth_FogStart");
+            uFogEnd = GL20C.glGetUniformLocation(id, "earth_FogEnd");
+            uVerticalView = GL20C.glGetUniformLocation(id, "earth_VerticalView");
+            uFogColor = GL20C.glGetUniformLocation(id, "earth_FogColor");
+            uSun = GL20C.glGetUniformLocation(id, "earth_Sun");
+            uHaze = GL20C.glGetUniformLocation(id, "earth_Haze");
+            uColorModulator = GL20C.glGetUniformLocation(id, "earth_ColorModulator");
+            uIrisColorModulator = GL20C.glGetUniformLocation(id, "iris_ColorModulator");
+            uQuads = GL20C.glGetUniformLocation(id, "earth_Quads");
+            uLooks = GL20C.glGetUniformLocation(id, "earth_Looks");
+            uColumns = GL20C.glGetUniformLocation(id, "earth_Columns");
+            uGrids = GL20C.glGetUniformLocation(id, "earth_Grids");
+            uAtlas = GL20C.glGetUniformLocation(id, "earth_Atlas");
+            uLightmap = GL20C.glGetUniformLocation(id, "earth_Lightmap");
+            uGameDepth = GL20C.glGetUniformLocation(id, "earth_GameDepth");
+            uBlocks = GL20C.glGetUniformLocation(id, "earth_Blocks");
+            uFadeHole = GL20C.glGetUniformLocation(id, "earth_FadeHole");
+            uEdge = GL20C.glGetUniformLocation(id, "earth_Edge");
+            uNearReach = GL20C.glGetUniformLocation(id, "earth_NearReach");
+            uNow = GL20C.glGetUniformLocation(id, "earth_Now");
+            uFadeTicks = GL20C.glGetUniformLocation(id, "earth_FadeTicks");
+            uDitherFrame = GL20C.glGetUniformLocation(id, "earth_DitherFrame");
+        }
 
         int location(String name) { return locations.computeIfAbsent(name, key -> GL20C.glGetUniformLocation(id, key)); }
 
@@ -1577,6 +1680,10 @@ final class FarGpu {
         int buffer, texture, capacity;
         /** What the buffer holds, for one that grows; null for a fixed-size one (the face arenas). */
         @Nullable private int[] contents;
+        /** Set when the buffer grows so the next dirty-slot flush publishes the grown table cleanly. */
+        boolean needsWholePublish;
+        /** Reusable direct staging buffer for coalesced dirty-range sub-uploads. */
+        @Nullable private IntBuffer uploadScratch;
 
         TextureBuffer(int format, int capacity, boolean grows) {
             this.format = format;
@@ -1617,6 +1724,7 @@ final class FarGpu {
             GL15C.glDeleteBuffers(buffer);
             buffer = bigger;
             capacity = grown;
+            needsWholePublish = true;
             attach();
         }
 
@@ -1624,6 +1732,7 @@ final class FarGpu {
          * already submitted. Subdata writes to scattered texels can serialize each walk
          * behind those draws on Apple GL. The CPU mirror includes untouched and reused slots. */
         void publish() {
+            needsWholePublish = false;
             GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
             try {
                 GL15C.glBufferData(GL31C.GL_COPY_WRITE_BUFFER, contents, GL15C.GL_STREAM_DRAW);
@@ -1665,6 +1774,57 @@ final class FarGpu {
             }
         }
 
+        /** Uploads a single 4-int texel without heap allocation. */
+        void uploadTexel(int texel, int a, int b, int c, int d) {
+            if (contents != null) {
+                int i = texel * 4;
+                contents[i] = a;
+                contents[i + 1] = b;
+                contents[i + 2] = c;
+                contents[i + 3] = d;
+            }
+            try (MemoryStack stack = MemoryStack.stackPush()) {
+                IntBuffer ints = stack.ints(a, b, c, d);
+                GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+                GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, texel * 16L, ints);
+                GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
+            }
+        }
+
+        private IntBuffer ensureUploadScratch(int intsNeeded) {
+            if (uploadScratch == null || uploadScratch.capacity() < intsNeeded) {
+                int cap = Math.max(intsNeeded, uploadScratch == null ? 256 : uploadScratch.capacity() * 2);
+                if (uploadScratch != null) MemoryUtil.memFree(uploadScratch);
+                uploadScratch = MemoryUtil.memAllocInt(cap);
+            }
+            return uploadScratch;
+        }
+
+        /** Uploads all dirty slots from {@code contents}, coalescing nearby runs (gap <= 16 texels) under one buffer bind. */
+        void uploadRanges(BitSet dirty) {
+            int start = dirty.nextSetBit(0);
+            if (start < 0) return;
+            GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, buffer);
+            try {
+                while (start >= 0) {
+                    int end = dirty.nextClearBit(start);
+                    while (true) {
+                        int next = dirty.nextSetBit(end);
+                        if (next < 0 || next - end > 16) break;
+                        end = dirty.nextClearBit(next);
+                    }
+                    int intsCount = (end - start) * 4;
+                    IntBuffer ints = ensureUploadScratch(intsCount);
+                    ints.clear().limit(intsCount);
+                    ints.put(contents, start * 4, intsCount).flip();
+                    GL15C.glBufferSubData(GL31C.GL_COPY_WRITE_BUFFER, start * 16L, ints);
+                    start = dirty.nextSetBit(end);
+                }
+            } finally {
+                GL15C.glBindBuffer(GL31C.GL_COPY_WRITE_BUFFER, 0);
+            }
+        }
+
         /** Uploads texels first up to end from what a buffer that grows holds. */
         void uploadRange(int first, int end) {
             IntBuffer ints = MemoryUtil.memAllocInt((end - first) * 4);
@@ -1679,6 +1839,7 @@ final class FarGpu {
         }
 
         void close() {
+            if (uploadScratch != null) { MemoryUtil.memFree(uploadScratch); uploadScratch = null; }
             GL11C.glDeleteTextures(texture);
             GL15C.glDeleteBuffers(buffer);
         }

@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.gen;
 
 import io.github.pirut.chunks3.far.Far;
+import java.util.IdentityHashMap;
 import javax.annotation.Nullable;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
@@ -48,7 +49,14 @@ public final class OverworldGenerator extends SurfaceGenerator {
     static final boolean SHARED_GROUND = !"false".equals(System.getProperty("chunks3.cubic.sharedGround"));
     private static final int COVER_CELL = 128, SPECIES_CELL = 64;
 
+    private static final BlockState PODZOL = Blocks.PODZOL.defaultBlockState(), MYCELIUM = Blocks.MYCELIUM.defaultBlockState(),
+            COARSE_DIRT = Blocks.COARSE_DIRT.defaultBlockState(), RED_SAND = Blocks.RED_SAND.defaultBlockState(),
+            SANDSTONE = Blocks.SANDSTONE.defaultBlockState(), TERRACOTTA = Blocks.TERRACOTTA.defaultBlockState(),
+            ORANGE_TERRACOTTA = Blocks.ORANGE_TERRACOTTA.defaultBlockState(), PACKED_ICE = Blocks.PACKED_ICE.defaultBlockState();
+
     private final VanillaTerrain vanilla;
+    /** Precomputed O(1) biome surface rules and immutable {@link Surface} singletons keyed by {@link Biome} identity. */
+    private final IdentityHashMap<Biome, BiomeRule> rules;
 
     public OverworldGenerator(long seed, RegistryAccess registries) {
         this(seed, registries.registryOrThrow(Registries.BIOME), registries);
@@ -62,6 +70,9 @@ public final class OverworldGenerator extends SurfaceGenerator {
     OverworldGenerator(long seed, Registry<Biome> biomes, VanillaTerrain vanilla) {
         super(seed, biomes, new LegacyRandomSource(seed ^ 0x4F56455257L));
         this.vanilla = vanilla;
+        IdentityHashMap<Biome, BiomeRule> map = new IdentityHashMap<>();
+        biomes.holders().forEach(h -> map.put(h.value(), BiomeRule.of(h)));
+        this.rules = map;
     }
 
     @Override public String id() { return ID; }
@@ -94,16 +105,17 @@ public final class OverworldGenerator extends SurfaceGenerator {
         if (level < 2) { ground(x, z, out); return; }
         boolean smooth = level >= SMOOTH_LEVEL;
         if (level < MULTISAMPLE_LEVEL) {
-            int y = level == 2 && SHARED_GROUND ? vanilla.height(x, z) : vanilla.farHeight(x, z, smooth);
+            int y = level == 2 && SHARED_GROUND ? vanilla.height(x, z)
+                    : smooth ? vanilla.farHeightSmooth(x, z) : vanilla.farHeight(x, z, level);
             out[0] = y;
             out[1] = y < SEA ? SEA : DRY;
             farBiome(x, z, y, out[1]);
             return;
         }
         int half = 1 << (level - 1), dz = diagonal(level, x, z, half);
-        int a = vanilla.farHeight(x - half, z - dz, smooth);
-        int b = vanilla.farHeight(x + half, z + dz, smooth);
-        int centre = vanilla.farHeight(x, z, smooth);
+        int a = smooth ? vanilla.farHeightSmooth(x - half, z - dz) : vanilla.farHeight(x - half, z - dz, level);
+        int b = smooth ? vanilla.farHeightSmooth(x + half, z + dz) : vanilla.farHeight(x + half, z + dz, level);
+        int centre = smooth ? vanilla.farHeightSmooth(x, z) : vanilla.farHeight(x, z, level);
         int mean = (2 * centre + a + b + 2) >> 2;
         int peak = Math.max(centre, Math.max(a, b));
         int y = mean + (peak - mean) / 4;
@@ -116,12 +128,6 @@ public final class OverworldGenerator extends SurfaceGenerator {
     }
 
     /**
-     * Quick stand-ins for every far level (Earth Platform's build 70), shown at once and replaced by the real
-     * columns as they come, so the whole far view stands within seconds: one sample at the voxel's centre, as
-     * {@link #farGround} takes its own, without vanilla's 3D noise and without the diagonal samples, a few times
-     * cheaper to read. {@code -Dchunks3.far.previews=false} turns them off.
-     */
-    /**
      * Level 0, for zoomed views: its far ground and cover below 4-block voxels are the near ground's own
      * ({@link #ground}, {@link #surface}), so these columns hold the blocks the cubes will, but for caves and structures.
      */
@@ -132,7 +138,7 @@ public final class OverworldGenerator extends SurfaceGenerator {
     private static final boolean PREVIEWS = !"false".equals(System.getProperty("chunks3.far.previews"));
 
     @Override protected void previewGround(int level, int x, int z, int[] out) {
-        int y = vanilla.farHeight(x, z, true);
+        int y = vanilla.farHeightSmooth(x, z);
         out[0] = y;
         out[1] = y < SEA ? SEA : DRY;
         farBiome(x, z, y, out[1]);
@@ -140,7 +146,7 @@ public final class OverworldGenerator extends SurfaceGenerator {
 
     /** A stand-in's cover from its one centre sample, the slope from its neighbours as the column found it. */
     @Override protected Surface previewSurface(int level, int x, int z, int ground, int water, int slope) {
-        return submerged(land(farBiome(x, z, ground, water), x, z, ground, slope, level >= 3), ground, water);
+        return resolveSurface(farBiome(x, z, ground, water), x, z, ground, ground, water, slope, level >= 3);
     }
 
     private static int diagonal(int level, int x, int z, int half) {
@@ -157,21 +163,366 @@ public final class OverworldGenerator extends SurfaceGenerator {
     @Override protected Surface farSurface(int level, int x, int z, int ground, int water, int slope) {
         if (level < 2) return surface(x, z, ground, water, slope);
         boolean smooth = level >= SMOOTH_LEVEL;
-        int centre = level == 2 && SHARED_GROUND ? vanilla.height(x, z) : vanilla.farHeight(x, z, smooth);
+        int centre = level == 2 && SHARED_GROUND ? vanilla.height(x, z)
+                : smooth ? vanilla.farHeightSmooth(x, z) : vanilla.farHeight(x, z, level);
         if (level >= MULTISAMPLE_LEVEL) {
             int half = 1 << (level - 1), dz = diagonal(level, x, z, half);
-            int a = vanilla.farHeight(x - half, z - dz, smooth);
-            int b = vanilla.farHeight(x + half, z + dz, smooth);
+            int a = smooth ? vanilla.farHeightSmooth(x - half, z - dz) : vanilla.farHeight(x - half, z - dz, level);
+            int b = smooth ? vanilla.farHeightSmooth(x + half, z + dz) : vanilla.farHeight(x + half, z + dz, level);
             int diagonalSlope = (Math.abs(a - centre) + Math.abs(b - centre)) / half;
             slope = Math.max(slope, diagonalSlope);
         } else if (level >= 3 && slope >= 4) {
-            // Check potential cliffs at vanilla cell spacing. Broad height changes can hide flat shelves.
+            // Check potential cliffs at vanilla cell spacing using fast analytic smooth heights.
             int d = VanillaTerrain.CELL_WIDTH;
-            int across = Math.abs(vanilla.farHeight(x + d, z, smooth) - vanilla.farHeight(x - d, z, smooth));
-            int along = Math.abs(vanilla.farHeight(x, z + d, smooth) - vanilla.farHeight(x, z - d, smooth));
+            int across = Math.abs(vanilla.farHeightSmooth(x + d, z) - vanilla.farHeightSmooth(x - d, z));
+            int along = Math.abs(vanilla.farHeightSmooth(x, z + d) - vanilla.farHeightSmooth(x, z - d));
             slope = (across + along) / d;
         }
-        return submerged(land(farBiome(x, z, centre, water), x, z, centre, slope, level >= 3), ground, water);
+        return resolveSurface(farBiome(x, z, centre, water), x, z, centre, ground, water, slope, level >= 3);
+    }
+
+    /**
+     * Batch 18x18 ground/water + 16x16 surface evaluation for far columns:
+     * skips biome reads on the 68 border cells, shares checkerboard diagonal corners at L5–L8,
+     * shares 4x4 {@link VanillaTerrain.CornerSlot}s at L0–L2, and fuses height + biome 2D noises.
+     */
+    @Override protected void farGrid(int level, int x0, int z0, boolean preview, int[] ground, int[] water, Surface[] surfaces) {
+        int v = 1 << level, width = 16 * v, half = v >> 1;
+        int seaFloor = SEA - width;
+        if (preview) {
+            farGridPreview(level, v, half, x0, z0, seaFloor, ground, water, surfaces);
+        } else if (level >= MULTISAMPLE_LEVEL) {
+            farGridMultisample(level, v, half, x0, z0, seaFloor, ground, water, surfaces);
+        } else if (level >= 3 || (level == 2 && !SHARED_GROUND)) {
+            farGrid3D(level, v, half, x0, z0, seaFloor, ground, water, surfaces);
+        } else if (level == 2) {
+            farGridLevel2Shared(x0, z0, seaFloor, ground, water, surfaces);
+        } else if (level == 1) {
+            farGridLevel1(x0, z0, seaFloor, ground, water, surfaces);
+        } else {
+            farGridLevel0(x0, z0, seaFloor, ground, water, surfaces);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void farGridPreview(int level, int v, int half, int x0, int z0, int seaFloor,
+                                int[] ground, int[] water, Surface[] surfaces) {
+        Holder<Biome>[] interiorBiomes = new Holder[256];
+        int[] outH = new int[1];
+        for (int j = 0; j < 18; j++) {
+            int wz = z0 + (j - 1) * v + half;
+            boolean inZ = j >= 1 && j <= 16;
+            for (int i = 0; i < 18; i++) {
+                int wx = x0 + (i - 1) * v + half;
+                int raw;
+                if (inZ && i >= 1 && i <= 16) {
+                    interiorBiomes[(j - 1) * 16 + (i - 1)] = vanilla.sampleSmoothAndBiome(wx, wz, SEA, outH);
+                    raw = outH[0];
+                } else {
+                    raw = vanilla.farHeightSmooth(wx, wz);
+                }
+                int g = j * 18 + i;
+                if (raw < SEA) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = SEA;
+                } else {
+                    ground[g] = raw;
+                    water[g] = DRY;
+                }
+            }
+        }
+        boolean dominant = level >= 3;
+        for (int cz = 0; cz < 16; cz++) {
+            int wz = z0 + cz * v + half;
+            for (int cx = 0; cx < 16; cx++) {
+                int g = (cz + 1) * 18 + cx + 1, cell = cz * 16 + cx;
+                int h = ground[g], w = water[g];
+                int slope = (Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18])) / v;
+                surfaces[cell] = resolveSurface(interiorBiomes[cell], x0 + cx * v + half, wz, h, h, w, slope, dominant);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void farGridMultisample(int level, int v, int half, int x0, int z0, int seaFloor,
+                                    int[] ground, int[] water, Surface[] surfaces) {
+        boolean smooth = level >= SMOOTH_LEVEL;
+        int parity = ((x0 >> level) + (z0 >> level)) & 1;
+        // Alternating diagonals across the 18x18 grid only ever touch half of the 19x19 corner lattice.
+        int[] corner = new int[19 * 19];
+        for (int cj = 0; cj < 19; cj++) {
+            int cz = z0 + (cj - 1) * v;
+            int startCi = (cj & 1) == parity ? 0 : 1;
+            for (int ci = startCi; ci < 19; ci += 2) {
+                int cx = x0 + (ci - 1) * v;
+                corner[cj * 19 + ci] = smooth ? vanilla.farHeightSmooth(cx, cz) : vanilla.farHeight(cx, cz, level);
+            }
+        }
+        Holder<Biome>[] interiorBiomes = new Holder[256];
+        int[] centres = new int[256], diagSlope = new int[256], outCentre = new int[1];
+        for (int j = 0; j < 18; j++) {
+            int wz = z0 + (j - 1) * v + half;
+            boolean inZ = j >= 1 && j <= 16;
+            for (int i = 0; i < 18; i++) {
+                int wx = x0 + (i - 1) * v + half;
+                int a, b;
+                if (((parity + i + j) & 1) == 0) {
+                    a = corner[j * 19 + i];
+                    b = corner[(j + 1) * 19 + i + 1];
+                } else {
+                    a = corner[(j + 1) * 19 + i];
+                    b = corner[j * 19 + i + 1];
+                }
+                int centre;
+                if (inZ && i >= 1 && i <= 16) {
+                    int cell = (j - 1) * 16 + (i - 1);
+                    interiorBiomes[cell] = vanilla.sampleMultisampleAndBiome(wx, wz, level, smooth, a, b, SEA, outCentre);
+                    centre = outCentre[0];
+                    centres[cell] = centre;
+                    diagSlope[cell] = (Math.abs(a - centre) + Math.abs(b - centre)) / half;
+                } else {
+                    centre = smooth ? vanilla.farHeightSmooth(wx, wz) : vanilla.farHeight(wx, wz, level);
+                }
+                int mean = (2 * centre + a + b + 2) >> 2;
+                int peak = Math.max(centre, Math.max(a, b));
+                int y = mean + (peak - mean) / 4;
+                boolean wet = wetSample(centre) + wetSample(a) + wetSample(b) >= 2;
+                int g = j * 18 + i;
+                if (wet) {
+                    ground[g] = Math.max(Math.min(SEA - 1, y), seaFloor);
+                    water[g] = SEA;
+                } else {
+                    ground[g] = Math.max(SEA, y);
+                    water[g] = DRY;
+                }
+            }
+        }
+        for (int cz = 0; cz < 16; cz++) {
+            int wz = z0 + cz * v + half;
+            for (int cx = 0; cx < 16; cx++) {
+                int g = (cz + 1) * 18 + cx + 1, cell = cz * 16 + cx;
+                int slope = Math.max((Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18])) / v,
+                        diagSlope[cell]);
+                surfaces[cell] = resolveSurface(interiorBiomes[cell], x0 + cx * v + half, wz, centres[cell], ground[g], water[g], slope, true);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void farGrid3D(int level, int v, int half, int x0, int z0, int seaFloor,
+                           int[] ground, int[] water, Surface[] surfaces) {
+        boolean smooth = level >= SMOOTH_LEVEL;
+        Holder<Biome>[] interiorBiomes = new Holder[256];
+        int[] centres = new int[256], outH = new int[1];
+        for (int j = 0; j < 18; j++) {
+            int wz = z0 + (j - 1) * v + half;
+            boolean inZ = j >= 1 && j <= 16;
+            for (int i = 0; i < 18; i++) {
+                int wx = x0 + (i - 1) * v + half;
+                int raw;
+                if (inZ && i >= 1 && i <= 16) {
+                    int cell = (j - 1) * 16 + (i - 1);
+                    interiorBiomes[cell] = smooth
+                            ? vanilla.sampleSmoothAndBiome(wx, wz, SEA, outH)
+                            : vanilla.sampleFar3DAndBiome(wx, wz, level, SEA, outH);
+                    raw = outH[0];
+                    centres[cell] = raw;
+                } else {
+                    raw = smooth ? vanilla.farHeightSmooth(wx, wz) : vanilla.farHeight(wx, wz, level);
+                }
+                int g = j * 18 + i;
+                if (raw < SEA) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = SEA;
+                } else {
+                    ground[g] = raw;
+                    water[g] = DRY;
+                }
+            }
+        }
+        boolean dominant = level >= 3;
+        int d = VanillaTerrain.CELL_WIDTH;
+        for (int cz = 0; cz < 16; cz++) {
+            int wz = z0 + cz * v + half;
+            for (int cx = 0; cx < 16; cx++) {
+                int g = (cz + 1) * 18 + cx + 1, cell = cz * 16 + cx;
+                int wx = x0 + cx * v + half;
+                int slope = (Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18])) / v;
+                if (dominant && slope >= 4) {
+                    int across = Math.abs(vanilla.farHeightSmooth(wx + d, wz) - vanilla.farHeightSmooth(wx - d, wz));
+                    int along = Math.abs(vanilla.farHeightSmooth(wx, wz + d) - vanilla.farHeightSmooth(wx, wz - d));
+                    slope = (across + along) / d;
+                }
+                surfaces[cell] = resolveSurface(interiorBiomes[cell], wx, wz, centres[cell], ground[g], water[g], slope, dominant);
+            }
+        }
+    }
+
+    private void farGridLevel2Shared(int x0, int z0, int seaFloor, int[] ground, int[] water, Surface[] surfaces) {
+        VanillaTerrain.CornerSlot[] slots = new VanillaTerrain.CornerSlot[19 * 19];
+        for (int cj = 0; cj < 19; cj++) {
+            int cz = z0 + (cj - 1) * 4;
+            for (int ci = 0; ci < 19; ci++) {
+                slots[cj * 19 + ci] = vanilla.corner(x0 + (ci - 1) * 4, cz);
+            }
+        }
+        int[] centres = new int[256];
+        for (int j = 0; j < 18; j++) {
+            boolean inZ = j >= 1 && j <= 16;
+            int row0 = j * 19, row1 = (j + 1) * 19;
+            for (int i = 0; i < 18; i++) {
+                int raw = vanilla.heightFromCorners(slots[row0 + i], slots[row0 + i + 1], slots[row1 + i], slots[row1 + i + 1], 0.5, 0.5);
+                if (inZ && i >= 1 && i <= 16) centres[(j - 1) * 16 + (i - 1)] = raw;
+                int g = j * 18 + i;
+                if (raw < SEA) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = SEA;
+                } else {
+                    ground[g] = raw;
+                    water[g] = DRY;
+                }
+            }
+        }
+        for (int cz = 0; cz < 16; cz++) {
+            int wz = z0 + cz * 4 + 2;
+            int slotRow = (cz + 1) * 19;
+            for (int cx = 0; cx < 16; cx++) {
+                int g = (cz + 1) * 18 + cx + 1, cell = cz * 16 + cx;
+                int centre = centres[cell], h = ground[g], w = water[g];
+                int slope = (Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18])) >> 2;
+                Holder<Biome> b = vanilla.biomeFromCorner(slots[slotRow + cx + 1], w == DRY ? Math.max(centre, SEA) : w);
+                surfaces[cell] = resolveSurface(b, x0 + cx * 4 + 2, wz, centre, h, w, slope, false);
+            }
+        }
+    }
+
+    private void farGridLevel1(int x0, int z0, int seaFloor, int[] ground, int[] water, Surface[] surfaces) {
+        VanillaTerrain.CornerSlot[] slots = new VanillaTerrain.CornerSlot[11 * 11];
+        for (int cj = 0; cj < 11; cj++) {
+            int cz = z0 - 4 + cj * 4;
+            for (int ci = 0; ci < 11; ci++) {
+                slots[cj * 11 + ci] = vanilla.corner(x0 - 4 + ci * 4, cz);
+            }
+        }
+        for (int j = 0; j < 18; j++) {
+            int cj = (j + 1) >> 1;
+            double tz = (j & 1) == 0 ? 0.75 : 0.25;
+            int row0 = cj * 11, row1 = (cj + 1) * 11;
+            for (int i = 0; i < 18; i++) {
+                int ci = (i + 1) >> 1;
+                double tx = (i & 1) == 0 ? 0.75 : 0.25;
+                int raw = vanilla.heightFromCorners(slots[row0 + ci], slots[row0 + ci + 1], slots[row1 + ci], slots[row1 + ci + 1], tx, tz);
+                int g = j * 18 + i;
+                if (raw < SEA) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = SEA;
+                } else {
+                    ground[g] = raw;
+                    water[g] = DRY;
+                }
+            }
+        }
+        for (int cz = 0; cz < 16; cz++) {
+            int wz = z0 + cz * 2 + 1;
+            int slotRow = ((cz + 2) >> 1) * 11;
+            for (int cx = 0; cx < 16; cx++) {
+                int g = (cz + 1) * 18 + cx + 1, cell = cz * 16 + cx;
+                int h = ground[g], w = water[g];
+                int slope = (Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18])) >> 1;
+                Holder<Biome> b = vanilla.biomeFromCorner(slots[slotRow + ((cx + 2) >> 1)], w == DRY ? h : Math.max(h, w));
+                surfaces[cell] = resolveSurface(b, x0 + cx * 2 + 1, wz, h, h, w, slope, false);
+            }
+        }
+    }
+
+    private void farGridLevel0(int x0, int z0, int seaFloor, int[] ground, int[] water, Surface[] surfaces) {
+        VanillaTerrain.CornerSlot[] slots = new VanillaTerrain.CornerSlot[6 * 6];
+        for (int cj = 0; cj < 6; cj++) {
+            int cz = z0 - 4 + cj * 4;
+            for (int ci = 0; ci < 6; ci++) {
+                slots[cj * 6 + ci] = vanilla.corner(x0 - 4 + ci * 4, cz);
+            }
+        }
+        for (int dz = -1; dz <= 16; dz++) {
+            int cj = (dz + 4) >> 2;
+            double tz = ((dz + 4) & 3) * 0.25;
+            int row0 = cj * 6, row1 = (cj + 1) * 6;
+            for (int dx = -1; dx <= 16; dx++) {
+                int ci = (dx + 4) >> 2;
+                double tx = ((dx + 4) & 3) * 0.25;
+                VanillaTerrain.CornerSlot a = slots[row0 + ci];
+                VanillaTerrain.CornerSlot b = tx == 0.0 ? null : slots[row0 + ci + 1];
+                VanillaTerrain.CornerSlot c = tz == 0.0 ? null : slots[row1 + ci];
+                VanillaTerrain.CornerSlot d = (tx == 0.0 || tz == 0.0) ? null : slots[row1 + ci + 1];
+                int raw = vanilla.heightFromCorners(a, b, c, d, tx, tz);
+                int g = (dz + 1) * 18 + dx + 1;
+                if (raw < SEA) {
+                    ground[g] = Math.max(raw, seaFloor);
+                    water[g] = SEA;
+                } else {
+                    ground[g] = raw;
+                    water[g] = DRY;
+                }
+            }
+        }
+        for (int dz = 0; dz < 16; dz++) {
+            int slotRow = ((dz >> 2) + 1) * 6;
+            for (int dx = 0; dx < 16; dx++) {
+                int g = (dz + 1) * 18 + dx + 1, cell = dz * 16 + dx;
+                int h = ground[g], w = water[g];
+                int slope = Math.abs(ground[g + 1] - ground[g - 1]) + Math.abs(ground[g + 18] - ground[g - 18]);
+                Holder<Biome> b = vanilla.biomeFromCorner(slots[slotRow + (dx >> 2) + 1], w == DRY ? h : Math.max(h, w));
+                surfaces[cell] = resolveSurface(b, x0 + dx, z0 + dz, h, h, w, slope, false);
+            }
+        }
+    }
+
+    /** Batch 18x18 heights + 16x16 surfaces for near cubes, sharing a 6x6 corner lattice. */
+    @Override protected void columnGrid(int x0, int z0, int[] height, int[] water, Surface[] surface, Strata.Layers[] layers) {
+        VanillaTerrain.CornerSlot[] slots = new VanillaTerrain.CornerSlot[6 * 6];
+        for (int cj = 0; cj < 6; cj++) {
+            int cz = z0 - 4 + cj * 4;
+            for (int ci = 0; ci < 6; ci++) {
+                slots[cj * 6 + ci] = vanilla.corner(x0 - 4 + ci * 4, cz);
+            }
+        }
+        for (int dz = -1; dz <= 16; dz++) {
+            int cj = (dz + 4) >> 2;
+            double tz = ((dz + 4) & 3) * 0.25;
+            int row0 = cj * 6, row1 = (cj + 1) * 6;
+            for (int dx = -1; dx <= 16; dx++) {
+                int ci = (dx + 4) >> 2;
+                double tx = ((dx + 4) & 3) * 0.25;
+                VanillaTerrain.CornerSlot a = slots[row0 + ci];
+                VanillaTerrain.CornerSlot b = tx == 0.0 ? null : slots[row0 + ci + 1];
+                VanillaTerrain.CornerSlot c = tz == 0.0 ? null : slots[row1 + ci];
+                VanillaTerrain.CornerSlot d = (tx == 0.0 || tz == 0.0) ? null : slots[row1 + ci + 1];
+                int y = vanilla.heightFromCorners(a, b, c, d, tx, tz);
+                int g = (dz + 1) * 18 + dx + 1;
+                height[g] = y;
+                water[g] = y < SEA ? SEA : DRY;
+            }
+        }
+        for (int dz = 0; dz < 16; dz++) {
+            int slotRow = ((dz >> 2) + 1) * 6;
+            for (int dx = 0; dx < 16; dx++) {
+                int g = (dz + 1) * 18 + dx + 1, cell = dz * 16 + dx;
+                int y = height[g], w = water[g];
+                int slope = Math.abs(height[g + 1] - height[g - 1]) + Math.abs(height[g + 18] - height[g - 18]);
+                Holder<Biome> b = vanilla.biomeFromCorner(slots[slotRow + (dx >> 2) + 1], w == DRY ? y : Math.max(y, w));
+                surface[cell] = resolveSurface(b, x0 + dx, z0 + dz, y, y, w, slope, false);
+                layers[cell] = null;
+            }
+        }
+    }
+
+    /** Fast biome-first tree roll upper bound, skipping 4-neighbour slope reads in {@link Trees#chunk}. */
+    @Override protected int maxTreeRoll(int x, int z, int ground, int water) {
+        if (water != DRY && water - ground > 5) return 0;
+        BiomeRule r = rule(biome(x, z, ground, water));
+        if (water > ground) return r.mangrove ? r.maxTreeRoll : 0;
+        if (r.kind == BiomeRule.KIND_WOODED_BADLANDS && ground <= 100) return 0;
+        return r.maxTreeRoll;
     }
 
     /** Interpolate tree cover in world space so whole stands and their clearings span several voxels. */
@@ -207,70 +558,188 @@ public final class OverworldGenerator extends SurfaceGenerator {
         return vanilla.biome(x, Math.max(ground, water == DRY ? ground : water), z);
     }
 
-    private static final BlockState PODZOL = Blocks.PODZOL.defaultBlockState(), MYCELIUM = Blocks.MYCELIUM.defaultBlockState(),
-            COARSE_DIRT = Blocks.COARSE_DIRT.defaultBlockState(), RED_SAND = Blocks.RED_SAND.defaultBlockState(),
-            SANDSTONE = Blocks.SANDSTONE.defaultBlockState(), TERRACOTTA = Blocks.TERRACOTTA.defaultBlockState(),
-            ORANGE_TERRACOTTA = Blocks.ORANGE_TERRACOTTA.defaultBlockState(), PACKED_ICE = Blocks.PACKED_ICE.defaultBlockState();
-
     @Override protected Surface surface(int x, int z, int y, int water, int slope) {
-        return submerged(land(biome(x, z, y, water), x, z, y, slope, false), y, water);
+        return resolveSurface(biome(x, z, y, water), x, z, y, y, water, slope, false);
     }
 
-    private static Surface submerged(Surface land, int y, int water) {
-        if (water <= y) return land;
-        Holder<Biome> b = land.biome();
+    private BiomeRule rule(Holder<Biome> b) {
+        BiomeRule r = rules.get(b.value());
+        return r != null ? r : BiomeRule.of(b);
+    }
+
+    private Surface resolveSurface(Holder<Biome> b, int x, int z, int landY, int groundY, int water, int slope, boolean dominant) {
+        BiomeRule r = rule(b);
+        Surface dry = r.dry(this, x, z, landY, slope, dominant);
+        if (water <= groundY) return dry;
+        return r.submerged(dry, groundY, water);
+    }
+
+    private static Surface computeSubmerged(Holder<Biome> b, Surface land, boolean deep) {
         // Under water: vanilla's seabeds are gravel and sand, its riverbeds and lake floors sand and dirt.
         BlockState floor = b.is(Biomes.WARM_OCEAN) || b.is(Biomes.LUKEWARM_OCEAN) || b.is(Biomes.DEEP_LUKEWARM_OCEAN) || b.is(BiomeTags.IS_BEACH)
-                ? SAND : b.is(BiomeTags.IS_OCEAN) ? (water - y > 12 ? GRAVEL : SAND) : b.is(BiomeTags.IS_RIVER) ? SAND
+                ? SAND : b.is(BiomeTags.IS_OCEAN) ? (deep ? GRAVEL : SAND) : b.is(BiomeTags.IS_RIVER) ? SAND
                 : land.top() == GRASS || land.top() == PODZOL || land.top() == MYCELIUM || land.top() == SNOW_BLOCK ? DIRT : land.top();
         BlockState under = floor == DIRT ? DIRT : floor == SAND ? SAND : land.under();
         return new Surface(b, floor, under, b.is(Biomes.MANGROVE_SWAMP) ? land.trees() : 0, 0, 0, 0, 0, false, land.broadleaf());
     }
 
-    /** What covers a dry column of a vanilla biome. */
-    private Surface land(Holder<Biome> b, int x, int z, int y, int slope, boolean dominant) {
-        boolean steep = slope > 6;
-        // Minority soil variants are scattered among individual blocks and average out in a wide voxel.
-        long roll = mix(x, 0x5355524CL, z);
-        boolean soilPatch = !dominant && Math.floorMod(roll, 3) == 0;
-        if (b.is(Biomes.DESERT)) return new Surface(b, SAND, SANDSTONE, 0, 0, 0, 20, 26, false);
-        if (b.is(Biomes.BEACH) || b.is(Biomes.SNOWY_BEACH)) return new Surface(b, SAND, SAND, 0, 0, 0, 0, 0, false);
-        if (b.is(Biomes.STONY_SHORE) || b.is(Biomes.STONY_PEAKS)) return new Surface(b, STONE, STONE, 0, 0, 0, 0, 0, false);
-        if (b.is(Biomes.BADLANDS) || b.is(Biomes.ERODED_BADLANDS))
-            return new Surface(b, steep ? (!dominant && Math.floorMod(y, 5) < 2 ? ORANGE_TERRACOTTA : TERRACOTTA) : RED_SAND, TERRACOTTA, 0, 0, 0, 10, 14, false);
-        if (b.is(Biomes.WOODED_BADLANDS))
-            return new Surface(b, y > 100 ? (soilPatch ? COARSE_DIRT : GRASS) : RED_SAND, TERRACOTTA, y > 100 ? 8 : 0, 0, 0, 120, 120, false);
-        if (b.is(Biomes.FROZEN_PEAKS)) return new Surface(b, steep ? PACKED_ICE : SNOW_BLOCK, STONE, 0, 0, 0, 0, 0, false);
-        if (b.is(Biomes.JAGGED_PEAKS) || b.is(Biomes.SNOWY_SLOPES))
-            return new Surface(b, steep ? STONE : SNOW_BLOCK, STONE, 0, 0, 0, 0, 0, false);
-        if (b.is(Biomes.ICE_SPIKES)) return new Surface(b, SNOW_BLOCK, DIRT, 0, 0, 0, 0, 0, false);
-        if (b.is(Biomes.GROVE)) return new Surface(b, SNOW_BLOCK, DIRT, steep ? 0 : 30, 10, 0, 0, 0, false);
-        if (b.is(Biomes.MUSHROOM_FIELDS)) return new Surface(b, MYCELIUM, DIRT, 0, 0, 0, 0, 0, false);
-        if (b.is(Biomes.WINDSWEPT_GRAVELLY_HILLS)) return new Surface(b, steep ? STONE : GRAVEL, GRAVEL, 2, 7, 0, 60, 60, false);
-        if (b.is(Biomes.WINDSWEPT_HILLS)) return new Surface(b, steep ? STONE : GRASS, steep ? STONE : DIRT, 3, 7, 0, 200, 210, false);
-        if (b.is(Biomes.WINDSWEPT_FOREST)) return new Surface(b, steep ? STONE : GRASS, DIRT, 35, 7, 0, 200, 210, false);
-        if (b.is(Biomes.MEADOW)) return new Surface(b, GRASS, DIRT, 1, 0, 3, 420, 500, false);
-        if (b.is(Biomes.CHERRY_GROVE)) return new Surface(b, GRASS, DIRT, 20, 0, 0, 380, 460, false, Tree.CHERRY);
-        if (b.is(Biomes.SAVANNA) || b.is(Biomes.SAVANNA_PLATEAU)) return new Surface(b, GRASS, DIRT, 6, 0, 0, 450, 460, false, Tree.ACACIA);
-        if (b.is(Biomes.WINDSWEPT_SAVANNA)) return new Surface(b, steep ? STONE : !dominant && Math.floorMod(roll, 4) == 0 ? COARSE_DIRT : GRASS, DIRT, 4, 0, 0, 350, 360, false, Tree.ACACIA);
-        if (b.is(Biomes.JUNGLE)) return new Surface(b, GRASS, DIRT, 90, 0, 0, 500, 520, true, Tree.JUNGLE);
-        if (b.is(Biomes.SPARSE_JUNGLE)) return new Surface(b, GRASS, DIRT, 25, 0, 0, 450, 470, true, Tree.JUNGLE);
-        if (b.is(Biomes.BAMBOO_JUNGLE)) return new Surface(b, soilPatch ? PODZOL : GRASS, DIRT, 60, 0, 0, 500, 510, true, Tree.JUNGLE);
-        if (b.is(Biomes.MANGROVE_SWAMP)) return new Surface(b, MUD, MUD, 45, 0, 0, 0, 0, false, Tree.MANGROVE);
-        if (b.is(Biomes.SWAMP)) return new Surface(b, GRASS, DIRT, 12, 0, 0, 400, 420, false);
-        if (b.is(Biomes.DARK_FOREST)) return new Surface(b, GRASS, DIRT, 85, 0, 1, 150, 170, false, Tree.DARK_OAK);
-        if (b.is(Biomes.BIRCH_FOREST) || b.is(Biomes.OLD_GROWTH_BIRCH_FOREST)) return new Surface(b, GRASS, DIRT, 60, 0, 10, 200, 240, false);
-        if (b.is(Biomes.FLOWER_FOREST)) return new Surface(b, GRASS, DIRT, 35, 0, 2, 150, 450, false);
-        if (b.is(Biomes.FOREST)) return new Surface(b, GRASS, DIRT, 60, 0, 2, 200, 230, false);
-        if (b.is(Biomes.OLD_GROWTH_PINE_TAIGA) || b.is(Biomes.OLD_GROWTH_SPRUCE_TAIGA))
-            return new Surface(b, soilPatch ? COARSE_DIRT : PODZOL, DIRT, 70, 10, 0, 300, 310, true);
-        if (b.is(Biomes.SNOWY_TAIGA)) return new Surface(b, GRASS, DIRT, 50, 10, 0, 200, 205, true);
-        if (b.is(Biomes.TAIGA)) return new Surface(b, GRASS, DIRT, 60, 10, 0, 300, 310, true);
-        if (b.is(Biomes.SNOWY_PLAINS)) return new Surface(b, GRASS, DIRT, 1, 10, 0, 100, 102, false);
-        if (b.is(Biomes.SUNFLOWER_PLAINS)) return new Surface(b, GRASS, DIRT, 1, 0, 1, 320, 380, false);
-        // Plains, and any biome another mod adds: grassland with the odd tree, stony where it is steep and high.
-        BlockState top = steep && y > 110 ? STONE : GRASS;
-        return new Surface(b, top, top == STONE ? STONE : DIRT, 1, 0, 1, 300, 330, false);
+    /** Precomputed surface singletons and dispatch rule for one biome (zero per-voxel allocations or tag scans). */
+    private static final class BiomeRule {
+        static final byte KIND_STATIC = 0;
+        static final byte KIND_STEEP = 1;
+        static final byte KIND_SOIL_PATCH_3 = 2;
+        static final byte KIND_BADLANDS = 3;
+        static final byte KIND_WOODED_BADLANDS = 4;
+        static final byte KIND_WINDSWEPT_SAVANNA = 5;
+        static final byte KIND_DEFAULT_PLAINS = 6;
+
+        final byte kind;
+        final boolean deepOcean, mangrove;
+        final int maxTreeRoll;
+        final Surface dryNormal;
+        @Nullable final Surface dryAlt, dryThird;
+        final Surface subNormal, subAlt, subThird, subDeep;
+
+        private BiomeRule(Holder<Biome> b, byte kind, Surface dryNormal, @Nullable Surface dryAlt, @Nullable Surface dryThird) {
+            this.kind = kind;
+            this.dryNormal = dryNormal;
+            this.dryAlt = dryAlt;
+            this.dryThird = dryThird;
+            this.mangrove = b.is(Biomes.MANGROVE_SWAMP);
+            this.deepOcean = !b.is(Biomes.WARM_OCEAN) && !b.is(Biomes.LUKEWARM_OCEAN)
+                    && !b.is(Biomes.DEEP_LUKEWARM_OCEAN) && !b.is(BiomeTags.IS_BEACH) && b.is(BiomeTags.IS_OCEAN);
+            this.subNormal = computeSubmerged(b, dryNormal, false);
+            this.subAlt = dryAlt == null ? this.subNormal : computeSubmerged(b, dryAlt, false);
+            this.subThird = dryThird == null ? this.subNormal : computeSubmerged(b, dryThird, false);
+            this.subDeep = this.deepOcean ? computeSubmerged(b, dryNormal, true) : this.subNormal;
+            this.maxTreeRoll = Math.max(surfaceMaxRoll(dryNormal),
+                    Math.max(dryAlt == null ? 0 : surfaceMaxRoll(dryAlt), dryThird == null ? 0 : surfaceMaxRoll(dryThird)));
+        }
+
+        private static int surfaceMaxRoll(Surface s) {
+            if (s.trees() <= 0) return 0;
+            int maxFull = 0;
+            if (s.spruce() > 0) maxFull = Math.max(maxFull, Trees.full(Tree.SPRUCE));
+            if (s.birch() > 0) maxFull = Math.max(maxFull, Trees.full(Tree.BIRCH));
+            if (s.spruce() + s.birch() < 10) maxFull = Math.max(maxFull, Trees.full(s.broadleaf()));
+            return s.trees() * maxFull * 256 / 100;
+        }
+
+        Surface dry(OverworldGenerator gen, int x, int z, int y, int slope, boolean dominant) {
+            return switch (kind) {
+                case KIND_STATIC -> dryNormal;
+                case KIND_STEEP -> slope > 6 ? dryAlt : dryNormal;
+                case KIND_SOIL_PATCH_3 -> !dominant && Math.floorMod(gen.mix(x, 0x5355524CL, z), 3) == 0 ? dryAlt : dryNormal;
+                case KIND_BADLANDS -> slope <= 6 ? dryNormal : (!dominant && Math.floorMod(y, 5) < 2 ? dryThird : dryAlt);
+                case KIND_WOODED_BADLANDS -> y <= 100 ? dryNormal
+                        : (!dominant && Math.floorMod(gen.mix(x, 0x5355524CL, z), 3) == 0 ? dryThird : dryAlt);
+                case KIND_WINDSWEPT_SAVANNA -> slope > 6 ? dryAlt
+                        : (!dominant && Math.floorMod(gen.mix(x, 0x5355524CL, z), 4) == 0 ? dryThird : dryNormal);
+                default -> (slope > 6 && y > 110) ? dryAlt : dryNormal;
+            };
+        }
+
+        Surface submerged(Surface dry, int groundY, int water) {
+            if (deepOcean && water - groundY > 12) return dry == dryNormal ? subDeep : computeSubmerged(dry.biome(), dry, true);
+            if (dry == dryNormal) return subNormal;
+            if (dry == dryAlt) return subAlt;
+            if (dry == dryThird) return subThird;
+            return computeSubmerged(dry.biome(), dry, false);
+        }
+
+        static BiomeRule of(Holder<Biome> b) {
+            if (b.is(Biomes.DESERT))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, SAND, SANDSTONE, 0, 0, 0, 20, 26, false), null, null);
+            if (b.is(Biomes.BEACH) || b.is(Biomes.SNOWY_BEACH))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, SAND, SAND, 0, 0, 0, 0, 0, false), null, null);
+            if (b.is(Biomes.STONY_SHORE) || b.is(Biomes.STONY_PEAKS))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, STONE, STONE, 0, 0, 0, 0, 0, false), null, null);
+            if (b.is(Biomes.BADLANDS) || b.is(Biomes.ERODED_BADLANDS))
+                return new BiomeRule(b, KIND_BADLANDS,
+                        new Surface(b, RED_SAND, TERRACOTTA, 0, 0, 0, 10, 14, false),
+                        new Surface(b, TERRACOTTA, TERRACOTTA, 0, 0, 0, 10, 14, false),
+                        new Surface(b, ORANGE_TERRACOTTA, TERRACOTTA, 0, 0, 0, 10, 14, false));
+            if (b.is(Biomes.WOODED_BADLANDS))
+                return new BiomeRule(b, KIND_WOODED_BADLANDS,
+                        new Surface(b, RED_SAND, TERRACOTTA, 0, 0, 0, 120, 120, false),
+                        new Surface(b, GRASS, TERRACOTTA, 8, 0, 0, 120, 120, false),
+                        new Surface(b, COARSE_DIRT, TERRACOTTA, 8, 0, 0, 120, 120, false));
+            if (b.is(Biomes.FROZEN_PEAKS))
+                return new BiomeRule(b, KIND_STEEP,
+                        new Surface(b, SNOW_BLOCK, STONE, 0, 0, 0, 0, 0, false),
+                        new Surface(b, PACKED_ICE, STONE, 0, 0, 0, 0, 0, false), null);
+            if (b.is(Biomes.JAGGED_PEAKS) || b.is(Biomes.SNOWY_SLOPES))
+                return new BiomeRule(b, KIND_STEEP,
+                        new Surface(b, SNOW_BLOCK, STONE, 0, 0, 0, 0, 0, false),
+                        new Surface(b, STONE, STONE, 0, 0, 0, 0, 0, false), null);
+            if (b.is(Biomes.ICE_SPIKES))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, SNOW_BLOCK, DIRT, 0, 0, 0, 0, 0, false), null, null);
+            if (b.is(Biomes.GROVE))
+                return new BiomeRule(b, KIND_STEEP,
+                        new Surface(b, SNOW_BLOCK, DIRT, 30, 10, 0, 0, 0, false),
+                        new Surface(b, SNOW_BLOCK, DIRT, 0, 10, 0, 0, 0, false), null);
+            if (b.is(Biomes.MUSHROOM_FIELDS))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, MYCELIUM, DIRT, 0, 0, 0, 0, 0, false), null, null);
+            if (b.is(Biomes.WINDSWEPT_GRAVELLY_HILLS))
+                return new BiomeRule(b, KIND_STEEP,
+                        new Surface(b, GRAVEL, GRAVEL, 2, 7, 0, 60, 60, false),
+                        new Surface(b, STONE, GRAVEL, 2, 7, 0, 60, 60, false), null);
+            if (b.is(Biomes.WINDSWEPT_HILLS))
+                return new BiomeRule(b, KIND_STEEP,
+                        new Surface(b, GRASS, DIRT, 3, 7, 0, 200, 210, false),
+                        new Surface(b, STONE, STONE, 3, 7, 0, 200, 210, false), null);
+            if (b.is(Biomes.WINDSWEPT_FOREST))
+                return new BiomeRule(b, KIND_STEEP,
+                        new Surface(b, GRASS, DIRT, 35, 7, 0, 200, 210, false),
+                        new Surface(b, STONE, DIRT, 35, 7, 0, 200, 210, false), null);
+            if (b.is(Biomes.MEADOW))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 1, 0, 3, 420, 500, false), null, null);
+            if (b.is(Biomes.CHERRY_GROVE))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 20, 0, 0, 380, 460, false, Tree.CHERRY), null, null);
+            if (b.is(Biomes.SAVANNA) || b.is(Biomes.SAVANNA_PLATEAU))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 6, 0, 0, 450, 460, false, Tree.ACACIA), null, null);
+            if (b.is(Biomes.WINDSWEPT_SAVANNA))
+                return new BiomeRule(b, KIND_WINDSWEPT_SAVANNA,
+                        new Surface(b, GRASS, DIRT, 4, 0, 0, 350, 360, false, Tree.ACACIA),
+                        new Surface(b, STONE, DIRT, 4, 0, 0, 350, 360, false, Tree.ACACIA),
+                        new Surface(b, COARSE_DIRT, DIRT, 4, 0, 0, 350, 360, false, Tree.ACACIA));
+            if (b.is(Biomes.JUNGLE))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 90, 0, 0, 500, 520, true, Tree.JUNGLE), null, null);
+            if (b.is(Biomes.SPARSE_JUNGLE))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 25, 0, 0, 450, 470, true, Tree.JUNGLE), null, null);
+            if (b.is(Biomes.BAMBOO_JUNGLE))
+                return new BiomeRule(b, KIND_SOIL_PATCH_3,
+                        new Surface(b, GRASS, DIRT, 60, 0, 0, 500, 510, true, Tree.JUNGLE),
+                        new Surface(b, PODZOL, DIRT, 60, 0, 0, 500, 510, true, Tree.JUNGLE), null);
+            if (b.is(Biomes.MANGROVE_SWAMP))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, MUD, MUD, 45, 0, 0, 0, 0, false, Tree.MANGROVE), null, null);
+            if (b.is(Biomes.SWAMP))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 12, 0, 0, 400, 420, false), null, null);
+            if (b.is(Biomes.DARK_FOREST))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 85, 0, 1, 150, 170, false, Tree.DARK_OAK), null, null);
+            if (b.is(Biomes.BIRCH_FOREST) || b.is(Biomes.OLD_GROWTH_BIRCH_FOREST))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 60, 0, 10, 200, 240, false), null, null);
+            if (b.is(Biomes.FLOWER_FOREST))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 35, 0, 2, 150, 450, false), null, null);
+            if (b.is(Biomes.FOREST))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 60, 0, 2, 200, 230, false), null, null);
+            if (b.is(Biomes.OLD_GROWTH_PINE_TAIGA) || b.is(Biomes.OLD_GROWTH_SPRUCE_TAIGA))
+                return new BiomeRule(b, KIND_SOIL_PATCH_3,
+                        new Surface(b, PODZOL, DIRT, 70, 10, 0, 300, 310, true),
+                        new Surface(b, COARSE_DIRT, DIRT, 70, 10, 0, 300, 310, true), null);
+            if (b.is(Biomes.SNOWY_TAIGA))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 50, 10, 0, 200, 205, true), null, null);
+            if (b.is(Biomes.TAIGA))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 60, 10, 0, 300, 310, true), null, null);
+            if (b.is(Biomes.SNOWY_PLAINS))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 1, 10, 0, 100, 102, false), null, null);
+            if (b.is(Biomes.SUNFLOWER_PLAINS))
+                return new BiomeRule(b, KIND_STATIC, new Surface(b, GRASS, DIRT, 1, 0, 1, 320, 380, false), null, null);
+            // Plains, and any biome another mod adds: grassland with the odd tree, stony where it is steep and high.
+            return new BiomeRule(b, KIND_DEFAULT_PLAINS,
+                    new Surface(b, GRASS, DIRT, 1, 0, 1, 300, 330, false),
+                    new Surface(b, STONE, STONE, 1, 0, 1, 300, 330, false), null);
+        }
     }
 
     @Override public boolean zoomSnapshotsOffThread() { return true; }
