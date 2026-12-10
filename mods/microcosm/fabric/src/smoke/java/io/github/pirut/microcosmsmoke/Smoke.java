@@ -262,6 +262,7 @@ public final class Smoke implements ClientModInitializer {
             if (!built.is(net.minecraft.world.level.block.Blocks.OAK_PLANKS)) throw new IllegalStateException("the planks were not placed");
         });
         step("zone light", this::zoneLight);
+        step("seams", () -> seams(start));
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -421,6 +422,115 @@ public final class Smoke implements ClientModInitializer {
             });
             Thread.sleep(8000);
         }
+    }
+
+    /**
+     * The edges between blocks, seen from the small world: a little piece of land is built in the normal world well
+     * away from anything seen so far (grass beside sand at one height, a step down of one block, a block of water), and
+     * the small player is stood at each line between two blocks, looking across it and along it. The ground either side
+     * of the line between the grass and the sand, as the small world's real blocks have it, may not step more than three.
+     */
+    private void seams(double[] start) throws Exception {
+        int x0 = (int) Math.floor(start[0]) + 14, y0 = (int) Math.floor(start[1]) + 24, z0 = (int) Math.floor(start[2]);
+        double[] back = call(() -> new double[] {mc().player.getX(), mc().player.getY(), mc().player.getZ(), mc().player.getYRot(), mc().player.getXRot()});
+        java.util.List<net.minecraft.core.BlockPos> laid = new java.util.ArrayList<>();
+        io.github.pirut.microcosm.Slots.Slot slot = onServer(() -> {
+            var level = serverPlayer().serverLevel();
+            var grass = net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState();
+            var dirt = net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState();
+            var sand = net.minecraft.world.level.block.Blocks.SAND.defaultBlockState();
+            var sandstone = net.minecraft.world.level.block.Blocks.SANDSTONE.defaultBlockState();
+            var water = net.minecraft.world.level.block.Blocks.WATER.defaultBlockState();
+            java.util.function.BiConsumer<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> lay = (pos, state) -> {
+                level.setBlock(pos, state, 2);
+                laid.add(pos);
+            };
+            // Sandstone under everything, so that no sand falls and no water runs out.
+            for (int x = x0 - 1; x <= x0 + 6; x++) for (int z = z0 - 1; z <= z0 + 7; z++) lay.accept(new net.minecraft.core.BlockPos(x, y0 - 2, z), sandstone);
+            // The high land, four blocks by four: grass, grass, sand, sand going east. Then a block of water with sand round it.
+            for (int z = z0; z <= z0 + 3; z++) {
+                for (int x = x0; x <= x0 + 3; x++) {
+                    lay.accept(new net.minecraft.core.BlockPos(x, y0 - 1, z), x < x0 + 2 ? dirt : sandstone);
+                    lay.accept(new net.minecraft.core.BlockPos(x, y0, z), x < x0 + 2 ? grass : sand);
+                }
+                for (int x = x0 + 4; x <= x0 + 5; x++) {
+                    lay.accept(new net.minecraft.core.BlockPos(x, y0 - 1, z), sandstone);
+                    lay.accept(new net.minecraft.core.BlockPos(x, y0, z), x == x0 + 4 && (z == z0 + 1 || z == z0 + 2) ? water : sand);
+                }
+            }
+            // The low land south of it, a block lower: grass, grass, sand, sand.
+            for (int z = z0 + 4; z <= z0 + 6; z++) for (int x = x0; x <= x0 + 3; x++) lay.accept(new net.minecraft.core.BlockPos(x, y0 - 1, z), x < x0 + 2 ? grass : sand);
+            var generator = io.github.pirut.microcosm.Microcosm.generator(level);
+            return generator == null ? null : generator.slots().give(x0, y0, z0);
+        });
+        if (slot == null) throw new IllegalStateException("no slot for the land built at " + x0 + " " + y0 + " " + z0);
+        LOG.info("[smoke] seams: land built at {} {} {}, slot {}", x0, y0, z0, slot);
+        try {
+            // On the grass, looking east across the line to the sand; and standing on the line, looking south along it.
+            seamShot(slot, x0 + 1.6, y0 + 1, z0 + 2.0, -90, 15, "fabric-17-seam-grass-to-sand");
+            seamShot(slot, x0 + 2.0, y0 + 1, z0 + 0.6, 0, 20, "fabric-17-seam-along-the-line");
+            // The step down: from its top looking south over the edge, from its foot looking back up, and along its foot.
+            seamShot(slot, x0 + 1.5, y0 + 1, z0 + 3.6, 0, 30, "fabric-17-seam-step-from-above");
+            seamShot(slot, x0 + 2.0, y0, z0 + 4.7, 180, -25, "fabric-17-seam-step-from-below");
+            seamShot(slot, x0 + 0.5, y0, z0 + 4.2, -90, -5, "fabric-17-seam-step-along-its-foot");
+            // The sand running down into the block of water.
+            seamShot(slot, x0 + 3.6, y0 + 1, z0 + 1.5, -90, 15, "fabric-17-seam-shore");
+            // The ground of the real blocks either side of the line between grass and sand, column by column along it.
+            int line = (int) Math.floor(slot.toRealX(x0 + 2)), floor = (int) Math.floor(slot.toRealY(y0 + 1));
+            int[] worst = onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                int most = 0, seen = 0;
+                for (int z = (int) Math.floor(slot.toRealZ(z0 + 1.6)); z < (int) Math.floor(slot.toRealZ(z0 + 2.4)); z++) {
+                    int[] tops = new int[2];
+                    for (int side = 0; side < 2; side++) {
+                        tops[side] = Integer.MIN_VALUE;
+                        for (int y = floor + 40; y >= floor - 2 && tops[side] == Integer.MIN_VALUE; y--) {
+                            var state = level.getBlockState(new net.minecraft.core.BlockPos(line - 1 + side, y, z));
+                            if (state.blocksMotion() && !state.is(net.minecraft.tags.BlockTags.LOGS) && !state.is(net.minecraft.tags.BlockTags.LEAVES)
+                                    && !state.is(net.minecraft.world.level.block.Blocks.CACTUS)) tops[side] = y;
+                        }
+                    }
+                    if (tops[0] == Integer.MIN_VALUE || tops[1] == Integer.MIN_VALUE) continue;
+                    seen++;
+                    most = Math.max(most, Math.abs(tops[0] - tops[1]));
+                }
+                return new int[] {most, seen};
+            });
+            LOG.info("[smoke] seams: the biggest step across the line between grass and sand is {} blocks, over {} columns", worst[0], worst[1]);
+            if (worst[1] < 20) throw new IllegalStateException("the small world at the line between grass and sand was not there to measure: " + worst[1] + " columns");
+            if (worst[0] > 3) throw new IllegalStateException("a step of " + worst[0] + " blocks at the line between two blocks at one height");
+        } finally {
+            // Back to where the small player was, and the land taken away again, for the steps that follow.
+            onServer(() -> {
+                var p = serverPlayer();
+                p.teleportTo(p.serverLevel(), back[0], back[1] + 0.2, back[2], (float) back[3], (float) back[4]);
+                var air = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+                for (int i = laid.size() - 1; i >= 0; i--) p.serverLevel().setBlock(laid.get(i), air, 2);
+                return null;
+            });
+            Thread.sleep(6000);
+        }
+    }
+
+    /** Stands the small player on the small ground over a place of the normal world ({@code ny} is the height of the air over the block there), and takes a shot. */
+    private void seamShot(io.github.pirut.microcosm.Slots.Slot slot, double nx, int ny, double nz, float yaw, float pitch, String name) throws Exception {
+        double x = slot.toRealX(nx), y = slot.toRealY(ny), z = slot.toRealZ(nz);
+        // Dropped from just over the highest the small ground stands; the world there is made while they fall.
+        onServer(() -> {
+            var abilities = serverPlayer().getAbilities();
+            abilities.flying = false;
+            serverPlayer().onUpdateAbilities();
+            return null;
+        });
+        stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3, z, yaw, pitch);
+        waitFor("standing on the small ground for " + name, 30_000, () -> mc().player != null && mc().player.onGround());
+        Thread.sleep(4000);
+        run(() -> {
+            mc().player.setYRot(yaw);
+            mc().player.setXRot(pitch);
+        });
+        LOG.info("[smoke] seams: {} from {} blocks over the block's top {}", name, String.format("%.1f", call(() -> mc().player.getY()) - y), where());
+        shot(name);
     }
 
     private void script() throws Exception {
