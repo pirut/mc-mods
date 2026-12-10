@@ -485,7 +485,9 @@ public final class Smoke implements ClientModInitializer {
             // Said once the shots are taken: they are what shows why.
             String wrong = worst[1] < 20 ? "the small world at the line between grass and sand was not there to measure: " + worst[1] + " columns"
                     : worst[0] > 3 ? "a step of " + worst[0] + " blocks at the line between two blocks at one height" : null;
-            seamShot(slot, x0 + 2.0, y0 + 1, z0 + 0.6, 0, 20, "fabric-17-seam-along-the-line");
+            // The line itself, from in the air over it: along it looking south, and across it from over the grass looking east.
+            seamShot(slot, x0 + 2.0, y0 + 1, z0 + 1.2, 0, 35, "fabric-17-seam-along-the-line", 8);
+            seamShot(slot, x0 + 1.75, y0 + 1, z0 + 2.0, -90, 45, "fabric-17-seam-across-the-line", 10);
             // The step down: from its top looking south over the edge, from its foot looking back up, and along its foot.
             seamShot(slot, x0 + 2.6, y0 + 1, z0 + 3.55, 0, 30, "fabric-17-seam-step-from-above");
             seamShot(slot, x0 + 2.0, y0, z0 + 4.7, 180, -25, "fabric-17-seam-step-from-below");
@@ -684,29 +686,55 @@ public final class Smoke implements ClientModInitializer {
 
     /** Stands the small player on the small ground over a place of the normal world ({@code ny} is the height of the air over the block there), and takes a shot. */
     private void seamShot(io.github.pirut.microcosm.Slots.Slot slot, double nx, int ny, double nz, float yaw, float pitch, String name) throws Exception {
+        seamShot(slot, nx, ny, nz, yaw, pitch, name, 0);
+    }
+
+    /**
+     * As above, or with {@code up} over nothing, hung in the air that many blocks over the highest the small ground
+     * stands: a line between two kinds of ground shows from above, and is lost among the grass from down on it.
+     */
+    private void seamShot(io.github.pirut.microcosm.Slots.Slot slot, double nx, int ny, double nz, float yaw, float pitch, String name, int up) throws Exception {
         double x = slot.toRealX(nx), y = slot.toRealY(ny), z = slot.toRealZ(nz);
-        // Dropped from just over the highest the small ground stands; the world there is made while they fall.
         onServer(() -> {
             var abilities = serverPlayer().getAbilities();
-            abilities.flying = false;
+            abilities.mayfly = true;
+            abilities.flying = up > 0;
             serverPlayer().onUpdateAbilities();
             return null;
         });
-        stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3, z, yaw, pitch);
-        // Down on the small ground, or in its water: a shot is taken either way, and the log says which it was.
-        boolean landed = false;
-        for (int i = 0; i < 300 && !landed; i++) {
-            landed = call(() -> mc().player != null && (mc().player.onGround() || mc().player.isInWater()));
-            if (!landed) Thread.sleep(100);
+        Thread.sleep(500);
+        // Dropped from just over the highest the small ground stands; the world there is made while they fall.
+        stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3 + up, z, yaw, pitch);
+        if (up > 0) {
+            run(() -> {
+                mc().player.getAbilities().flying = true;
+                mc().player.setDeltaMovement(0, 0, 0);
+            });
+        } else {
+            // Down on the small ground, or in its water: a shot is taken either way, and the log says which it was.
+            boolean landed = false;
+            for (int i = 0; i < 300 && !landed; i++) {
+                landed = call(() -> mc().player != null && (mc().player.onGround() || mc().player.isInWater()));
+                if (!landed) Thread.sleep(100);
+            }
+            if (!landed) LOG.warn("[smoke] seams: not standing on anything after 30 s for {} {}", name, where());
         }
-        if (!landed) LOG.warn("[smoke] seams: not standing on anything after 30 s for {} {}", name, where());
         Thread.sleep(4000);
         run(() -> {
             mc().player.setYRot(yaw);
             mc().player.setXRot(pitch);
         });
-        LOG.info("[smoke] seams: {} from {} blocks over the block's top {}", name, String.format("%.1f", call(() -> mc().player.getY()) - y), where());
+        LOG.info("[smoke] seams: {} from {} blocks over the block's top, yaw {} pitch {} {}", name, String.format("%.1f", call(() -> mc().player.getY()) - y),
+                call(() -> mc().player.getYRot()), call(() -> mc().player.getXRot()), where());
         shot(name);
+        if (up > 0) {
+            onServer(() -> {
+                serverPlayer().getAbilities().flying = false;
+                serverPlayer().onUpdateAbilities();
+                return null;
+            });
+            run(() -> mc().player.getAbilities().flying = false);
+        }
     }
 
     private void script() throws Exception {
