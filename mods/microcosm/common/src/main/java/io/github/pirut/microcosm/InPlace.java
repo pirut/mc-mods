@@ -267,7 +267,9 @@ public final class InPlace {
         // tongues, and the wall has no straight line down it at a block's edge.
         // Broad tongues, smaller ones on them, and single blocks at random along their edges.
         long speck = Noise.hash(seed ^ 0x5BECL, along, iy);
-        int far = along + (int) Math.round((Noise.smooth(seed ^ 0xA10L, along / 34.0, iy / 44.0) - 0.5) * 2 * SMEAR
+        // Layers too: every few blocks of height the one reaches a different way into the other, as beds of rock do.
+        int far = along + (int) Math.round(swing(Noise.smooth(seed ^ 0xA10L, along / 34.0, iy / 44.0)) * SMEAR
+                + swing(Noise.smooth(seed ^ 0xA12L, along / 70.0, iy / 5.0)) * BEDS
                 + (Noise.smooth(seed ^ 0xA11L, along / 8.0, iy / 10.0) - 0.5) * 2 * FINE_SMEAR + ((speck & 0xFF) / 255.0 - 0.5) * 2 * SPECK);
         int high = iy + (int) Math.round((Noise.smooth(seed ^ 0xB17L, along / 30.0, iy / 22.0) - 0.5) * 2 * FINE_SMEAR
                 + (Noise.smooth(seed ^ 0xB18L, along / 10.0, iy / 7.0) - 0.5) * 2 * SPECK + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * SPECK);
@@ -280,9 +282,14 @@ public final class InPlace {
 
     /**
      * How far, in small blocks, what a face is made of reaches across the edge of its block into the face of the next:
-     * in broad tongues, in the smaller ones on them, and block by block at random.
+     * in broad tongues, in beds a few blocks high, in the smaller tongues on them, and block by block at random.
      */
-    private static final int SMEAR = 30, FINE_SMEAR = 9, SPECK = 5;
+    private static final int SMEAR = 30, BEDS = 22, FINE_SMEAR = 9, SPECK = 5;
+
+    /** Smooth noise, which keeps near its middle, spread to the whole of -1 to 1. */
+    private static double swing(double noise) {
+        return Math.max(-1, Math.min(1, (noise - 0.5) * 2.4));
+    }
 
     /**
      * What the rock of a full block's face is made of at a place: its filler high up, and clumps of its core and what
