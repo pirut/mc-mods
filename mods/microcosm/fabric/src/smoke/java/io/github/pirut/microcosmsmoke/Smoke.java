@@ -329,6 +329,39 @@ public final class Smoke implements ClientModInitializer {
             int[] open = zoneLightAt();
             LOG.info("[smoke] zone light: in the block space {} {} {} of the normal world, in the open: client sky {} lamp {}, server sky {} lamp {} {}", nx, ny, nz, open[0], open[1], open[2], open[3], where());
             shot("fabric-17-light-open");
+            if (open[0] < 15 || open[2] < 15) {
+                // At noon, and not under the open sky: say what stands between the player and the sky, on both worlds.
+                String why = onServer(() -> {
+                    var p = serverPlayer();
+                    var level = p.serverLevel();
+                    int x = p.getBlockX(), z = p.getBlockZ(), eye = net.minecraft.util.Mth.floor(p.getEyeY());
+                    StringBuilder said = new StringBuilder("eye at " + eye);
+                    if (io.github.pirut.chunks3.CubicLevel.at(level, x, z) instanceof io.github.pirut.chunks3.CubeWorld cubes) said.append(", the world's sky top ").append(cubes.skyTop(x, z));
+                    said.append(", the generator's sky top ").append(io.github.pirut.microcosm.Microcosm.generator(level).skyTopY(x, z)).append("; over the eye:");
+                    var pos = new net.minecraft.core.BlockPos.MutableBlockPos();
+                    int found = 0;
+                    for (int y = eye; y <= eye + 400 && found < 4; y++) {
+                        var state = level.getBlockState(pos.set(x, y, z));
+                        if (state.isAir()) continue;
+                        said.append(' ').append(state.getBlock()).append(" at +").append(y - eye);
+                        found++;
+                    }
+                    if (found == 0) said.append(" air for 400 blocks");
+                    said.append("; in the normal world at ").append(nx).append(' ').append(ny).append(' ').append(nz).append(": ")
+                            .append(level.getBlockState(pos.set(nx, ny, nz)).getBlock()).append(", sky ")
+                            .append(level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos)).append(", over it:");
+                    found = 0;
+                    for (int y = ny + 1; y <= ny + 64 && found < 4; y++) {
+                        var state = level.getBlockState(pos.set(nx, y, nz));
+                        if (state.isAir()) continue;
+                        said.append(' ').append(state.getBlock()).append(" at +").append(y - ny);
+                        found++;
+                    }
+                    if (found == 0) said.append(" air for 64 blocks");
+                    return said.toString();
+                });
+                LOG.warn("[smoke] zone light: not under the open sky at noon: {}", why);
+            }
             onServer(() -> {
                 var level = serverPlayer().serverLevel();
                 for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
