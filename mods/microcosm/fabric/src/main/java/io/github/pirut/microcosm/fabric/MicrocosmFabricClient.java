@@ -20,7 +20,10 @@ public final class MicrocosmFabricClient implements ClientModInitializer {
         io.github.pirut.microcosm.client.TinyReach.sender = payload -> {
             if (ClientPlayNetworking.canSend(io.github.pirut.microcosm.net.TinyEditPayload.TYPE)) ClientPlayNetworking.send(payload);
         };
-        ClientTickEvents.END_CLIENT_TICK.register(client -> GiantsClient.tick());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            GiantsClient.tick();
+            io.github.pirut.microcosm.client.TinyLens.tick();
+        });
         WorldRenderEvents.AFTER_ENTITIES.register(context -> GiantsClient.render(context.positionMatrix(), context.camera(),
                 context.tickCounter().getGameTimeDeltaPartialTick(false)));
     }

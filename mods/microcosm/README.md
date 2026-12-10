@@ -71,6 +71,10 @@ the first time the game starts; read when it starts). `vanilla_friendly=true` tu
 - The server's say, the same for everybody on it: `villages`, `castles`, `pyramids`, `towers`, `ruins`, `camps`,
   `standing_stones`, `giant_swords`, `grown_plants`, `animals`, `monsters`, `villagers`, `small_items`, `small_sounds`, `small_falls`.
 - Each player's own: `small_rain`, `fish`, `bees`, `giant_steps`, `night_glow`, `shadows`.
+- How a small eye sees, each player's own too: `macro_focus` (sharp close up, the giant world far behind soft, and
+  what you look at comes into focus), `wide_lens` (a wider view, so near things stand taller), `looming_haze` (big
+  things pale into the air with distance), `dust_motes`, and `lens_edges` (the picture's edges bend and darken;
+  this one starts off). They come on as you shrink and go as you grow.
 
 Shrinking, the small ground with its seas and cliffs, digging and building, and everything being the right size are
 not extras and are always there.

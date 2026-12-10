@@ -25,6 +25,8 @@ abstract class LevelRendererDepthMixin {
     private void microcosm$nearSlice(DeltaTracker deltaTracker, boolean renderBlockOutline, Camera camera, GameRenderer gameRenderer, LightTexture lightTexture,
             Matrix4f frustumMatrix, Matrix4f projectionMatrix, CallbackInfo info) {
         io.github.pirut.microcosm.client.Shadows.render(frustumMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
+        // The small eye's lens goes over the world as drawn so far; the near slice, right by the eye, is drawn sharp over it.
+        io.github.pirut.microcosm.client.TinyLens.render(deltaTracker.getGameTimeDeltaPartialTick(false));
         Depths.end(frustumMatrix, camera, deltaTracker.getGameTimeDeltaPartialTick(false));
     }
 }

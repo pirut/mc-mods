@@ -38,7 +38,12 @@ public enum Extras {
     GIANT_STEPS(false, "full-size creatures' steps thud and shake the ground for a small player (client)"),
     NIGHT_GLOW(false, true, "villages, camps and the rest glow warm at night (client)"),
     SHADOWS(false, "a small player's shadow on the small ground (client)"),
-    SMALL_FALLS(false, "a small player is hurt by falls measured in small blocks: a fall off a block's edge kills; off, only full-size falls hurt (server)");
+    SMALL_FALLS(false, "a small player is hurt by falls measured in small blocks: a fall off a block's edge kills; off, only full-size falls hurt (server)"),
+    MACRO_FOCUS(false, "a small eye sees as through a macro lens: sharp close up, the giant world far behind it soft; what is looked at comes into focus (client)"),
+    WIDE_LENS(false, "a small eye's view is wider, so what is near stands taller (client)"),
+    LOOMING_HAZE(false, "big things pale into the air with distance for a small eye, and loom (client)"),
+    DUST_MOTES(false, "motes of dust drift past a small eye (client)"),
+    LENS_EDGES(false, false, false, "the edges of a small eye's picture bend and darken as a lens's do; starts off (client)");
 
     /** Whether client and server must agree on it: a client goes by what its server says. */
     private final boolean shared;
@@ -48,13 +53,18 @@ public enum Extras {
      * word (2026-12-10): the small worlds are the land itself. The code is kept, should they come back.
      */
     private final boolean retired;
+    /** Whether it is on until the settings file says otherwise. */
+    private final boolean startsOn;
     private final String note;
 
     Extras(boolean shared, String note) { this(shared, false, note); }
 
-    Extras(boolean shared, boolean retired, String note) {
+    Extras(boolean shared, boolean retired, String note) { this(shared, retired, true, note); }
+
+    Extras(boolean shared, boolean retired, boolean startsOn, String note) {
         this.shared = shared;
         this.retired = retired;
+        this.startsOn = startsOn;
         this.note = note;
     }
 
@@ -85,7 +95,7 @@ public enum Extras {
             if (extra.retired) continue;
             String set = properties.getProperty(extra.key());
             if (set == null) complete = false;
-            if (!plain && (set == null || Boolean.parseBoolean(set.trim()))) flags |= 1 << extra.ordinal();
+            if (!plain && (set == null ? extra.startsOn : Boolean.parseBoolean(set.trim()))) flags |= 1 << extra.ordinal();
         }
         if (!complete) {
             // Written afresh with what was set kept, so that a switch added in a later version shows up in the file.
@@ -98,7 +108,7 @@ public enum Extras {
                     if (extra.retired) continue;
                     String set = properties.getProperty(extra.key());
                     text.append("# ").append(extra.note).append('\n');
-                    text.append(extra.key()).append('=').append(set == null || Boolean.parseBoolean(set.trim())).append('\n');
+                    text.append(extra.key()).append('=').append(set == null ? extra.startsOn : Boolean.parseBoolean(set.trim())).append('\n');
                 }
                 try (Writer out = Files.newBufferedWriter(file)) {
                     out.write(text.toString());

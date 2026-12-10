@@ -38,7 +38,16 @@ public abstract class GameRendererMixin {
 
     @Inject(method = "getProjectionMatrix", at = @At("RETURN"))
     private void microcosm$depthsOf(double fov, org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Matrix4f> info) {
-        io.github.pirut.microcosm.client.Depths.projected(info.getReturnValue());
+        io.github.pirut.microcosm.client.Depths.projected(info.getReturnValue());        io.github.pirut.microcosm.client.TinyLens.projected(info.getReturnValue());
+    }
+
+    /** A small eye's view of the world is wider (the hand's is not): see {@link io.github.pirut.microcosm.client.TinyLens}. */
+    @Inject(method = "getFov", at = @At("RETURN"), cancellable = true)
+    private void microcosm$wideLens(net.minecraft.client.Camera camera, float partialTick, boolean useFovSetting,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Double> info) {
+        if (!useFovSetting) return;
+        double fov = info.getReturnValue(), wide = io.github.pirut.microcosm.client.TinyLens.fov(fov);
+        if (wide != fov) info.setReturnValue(wide);
     }
 
     /**
