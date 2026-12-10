@@ -30,7 +30,8 @@ public final class Handoff {
     private static final long MELT = 350, SETTLE = 250;
 
     private static RenderTarget kept;
-    private static boolean wasInside, known, held;
+    private static boolean wasInside, wasTiny, known, held;
+    private static float sizeBefore = 1;
     private static long since, ready;
     /** Set for the camera at a hand-off: the eye is at its height at once, not eased up from the height it had at the other size. */
     public static volatile long snapEyeUntil;
@@ -57,24 +58,36 @@ public final class Handoff {
         }
         boolean inside = Shrinking.inside(player);
         long now = net.minecraft.Util.getMillis();
-        if (known && inside != wasInside && kept != null) {
+        // A hand-off is a change of place and a change of size, told in two messages that may come a frame or more
+        // apart: whichever comes first starts it, and the view between the two (the small world seen at a speck's size,
+        // or the normal one from a small player's spot at full size) is never shown or kept.
+        float size = player.getScale();
+        // All at once, that is: growing and shrinking pass through the sizes between over many frames.
+        boolean tiny = size < 0.05F, moved = inside != wasInside, resized = tiny != wasTiny && (tiny ? sizeBefore : size) > 0.5F;
+        sizeBefore = size;
+        if (known && (moved || resized) && kept != null) {
+            if (!held) {
+                since = now;
+                count++;
+            }
             held = true;
-            since = now;
             ready = 0;
             snapEyeUntil = now + 800;
-            count++;
         }
         known = true;
         wasInside = inside;
+        wasTiny = tiny;
         RenderTarget main = mc.getMainRenderTarget();
         if (!held) {
             // The picture is kept only where a hand-off can come: in the small world, and near the end of a shrink.
-            if (inside || player.getScale() < 0.05F) keep(main);
+            if (inside ? !tiny : tiny) keep(main);
             return;
         }
         long age = now - since;
         if (ready == 0 && age >= LEAST && there(player)) ready = now + SETTLE;
         if (ready == 0 && age > MOST) ready = now;
+        // Full size in the normal world with no move to come (made big again all at once, as at a death): nothing to wait for.
+        if (ready == 0 && age > 600 && !inside && size > 0.5F) ready = now;
         float alpha = ready == 0 || now < ready ? 1 : 1 - (now - ready) / (float) MELT;
         if (alpha <= 0 || kept == null || kept.width != main.width || kept.height != main.height) {
             held = false;
@@ -91,6 +104,8 @@ public final class Handoff {
             if (player.getScale() > 0.05F) return false;
             if (!SmallCubes.covers(io.github.pirut.microcosm.Builds.at(player.getBlockX(), player.getBlockY(), player.getBlockZ()))) return false;
         }
+        // In the small world but not yet their size there: half of a hand-off has still to come.
+        else if (player.getScale() < 0.5F) return false;
         ClientCubeWorld world = ClientCubeWorld.current();
         if (world == null) return true;
         for (int dy = -2; dy <= 2; dy += 2) {
