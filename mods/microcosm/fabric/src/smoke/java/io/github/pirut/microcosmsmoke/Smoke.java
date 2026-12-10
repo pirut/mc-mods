@@ -261,6 +261,7 @@ public final class Smoke implements ClientModInitializer {
             shot("fabric-16-built");
             if (!built.is(net.minecraft.world.level.block.Blocks.OAK_PLANKS)) throw new IllegalStateException("the planks were not placed");
         });
+        step("zone light", this::zoneLight);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);
             Thread.sleep(500);
@@ -284,6 +285,142 @@ public final class Smoke implements ClientModInitializer {
             shot("fabric-21-grown");
             if (Math.abs(end[0] - start[0]) > 2 || Math.abs(end[2] - start[2]) > 2) throw new IllegalStateException("grew back somewhere else");
         });
+    }
+
+    /** The light the small world of real blocks has at the player's eye, on the client and on the server: sky, lamp, sky, lamp. */
+    private static int[] zoneLightAt() throws Exception {
+        int[] client = call(() -> {
+            var pos = net.minecraft.core.BlockPos.containing(mc().player.getEyePosition());
+            return new int[] {mc().level.getBrightness(net.minecraft.world.level.LightLayer.SKY, pos), mc().level.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos)};
+        });
+        int[] server = onServer(() -> {
+            var p = serverPlayer();
+            var pos = net.minecraft.core.BlockPos.containing(p.getEyePosition());
+            return new int[] {p.serverLevel().getBrightness(net.minecraft.world.level.LightLayer.SKY, pos), p.serverLevel().getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos)};
+        });
+        return new int[] {client[0], client[1], server[0], server[1]};
+    }
+
+    /**
+     * The normal world's light in the small world of real blocks. A roof one block up is 128 small blocks up, and light
+     * travels 15: left to itself the small world under the middle of a roof is black, and a torch of the normal world
+     * lights nothing of it. So: a roof of three blocks by three is laid over the small player in the normal world, and
+     * under its middle the small world must be in shade and not in the dark; then night, a torch in the block space
+     * beside, and its light must reach the player. All is put back as it was after.
+     */
+    private void zoneLight() throws Exception {
+        if (!inZone()) throw new IllegalStateException("not in the small world");
+        double[] was = onServer(() -> {
+            var p = serverPlayer();
+            return new double[] {p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(), p.gameMode.getGameModeForPlayer().getId(), p.serverLevel().getDayTime()};
+        });
+        // Where the player is in the normal world: the lowest block space at their column that is not a full block.
+        int[] space = onServer(() -> {
+            var p = serverPlayer();
+            var level = p.serverLevel();
+            var slot = io.github.pirut.microcosm.Microcosm.generator(level).slots().atReal(p.getBlockX(), p.getBlockZ());
+            if (slot == null) throw new IllegalStateException("the player is in no slot of the small world");
+            int nx = slot.normalX(p.getBlockX()), ny = slot.normalY(net.minecraft.util.Mth.floor(p.getEyeY())), nz = slot.normalZ(p.getBlockZ());
+            var pos = new net.minecraft.core.BlockPos.MutableBlockPos(nx, ny, nz);
+            for (int i = 0; i < 3 && level.getBlockState(pos).isSolidRender(level, pos); i++) pos.setY(++ny);
+            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+            level.setDayTime(6000);
+            // The middle of that space, a little over the highest the small ground lies in it.
+            p.teleportTo(level, slot.toRealX(nx + 0.5), slot.toRealY(ny) + io.github.pirut.microcosm.InPlace.RELIEF + 4, slot.toRealZ(nz + 0.5), 0, 0);
+            return new int[] {nx, ny, nz};
+        });
+        int nx = space[0], ny = space[1], nz = space[2];
+        java.util.ArrayList<net.minecraft.core.BlockPos> laid = new java.util.ArrayList<>();
+        try {
+            Thread.sleep(6000);
+            int[] open = zoneLightAt();
+            LOG.info("[smoke] zone light: in the block space {} {} {} of the normal world, in the open: client sky {} lamp {}, server sky {} lamp {} {}", nx, ny, nz, open[0], open[1], open[2], open[3], where());
+            shot("fabric-17-light-open");
+            onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                    var pos = new net.minecraft.core.BlockPos(nx + dx, ny + 1, nz + dz);
+                    if (!level.getBlockState(pos).isAir()) continue;
+                    level.setBlock(pos, net.minecraft.world.level.block.Blocks.STONE.defaultBlockState(), 3);
+                    laid.add(pos);
+                }
+                return null;
+            });
+            LOG.info("[smoke] zone light: laid a roof of {} blocks in the normal world", laid.size());
+            // The roof comes into the small world as real stone, a few block spaces a tick, and the light after it.
+            int[] shade = open;
+            long until = System.currentTimeMillis() + 120_000;
+            int steady = 0;
+            while (System.currentTimeMillis() < until && steady < 5) {
+                Thread.sleep(2000);
+                int[] now = zoneLightAt();
+                boolean roofed = call(() -> {
+                    var pos = net.minecraft.core.BlockPos.containing(mc().player.getEyePosition()).mutable();
+                    for (int i = 0; i < 2 * io.github.pirut.microcosm.MicroSpace.SCALE; i++) {
+                        pos.move(0, 1, 0);
+                        if (!mc().level.getBlockState(pos).isAir()) return true;
+                    }
+                    return false;
+                });
+                steady = roofed && java.util.Arrays.equals(now, shade) ? steady + 1 : 0;
+                shade = now;
+                LOG.info("[smoke] zone light: under the roof (there in the small world: {}): client sky {} lamp {}, server sky {} lamp {}", roofed, now[0], now[1], now[2], now[3]);
+            }
+            shot("fabric-17-light-under-roof");
+            run(() -> mc().player.setXRot(-50));
+            shot("fabric-17-light-under-roof-up");
+            run(() -> {
+                mc().player.setXRot(10);
+                mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+            });
+            shot("fabric-17-light-under-roof-player");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+            if (steady < 5) throw new IllegalStateException("the roof or its shade never settled in the small world");
+            if (shade[2] < 8 || shade[2] > 14) throw new IllegalStateException("under the middle of a roof the small world has sky light " + shade[2] + " on the server: the normal world has 13 there");
+            if (shade[0] < 8 || shade[0] > 14) throw new IllegalStateException("under the middle of a roof the small world has sky light " + shade[0] + " on the client: the normal world has 13 there");
+
+            // Night, and a torch of the normal world in the block space to the east.
+            onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                level.setDayTime(18000);
+                var pos = new net.minecraft.core.BlockPos(nx + 1, ny, nz);
+                if (level.getBlockState(pos).isAir()) {
+                    // No word to its neighbours: it stays whatever it stands on.
+                    level.setBlock(pos, net.minecraft.world.level.block.Blocks.TORCH.defaultBlockState(), 2 | 16);
+                    laid.add(pos);
+                }
+                return null;
+            });
+            run(() -> mc().player.setYRot(-90));
+            int[] lit = shade;
+            until = System.currentTimeMillis() + 60_000;
+            steady = 0;
+            while (System.currentTimeMillis() < until && steady < 4) {
+                Thread.sleep(2000);
+                int[] now = zoneLightAt();
+                steady = now[1] > 0 && java.util.Arrays.equals(now, lit) ? steady + 1 : 0;
+                lit = now;
+                LOG.info("[smoke] zone light: by night beside a torch: client sky {} lamp {}, server sky {} lamp {}", now[0], now[1], now[2], now[3]);
+            }
+            shot("fabric-18-light-torch-by-night");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
+            shot("fabric-18-light-torch-player");
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+            if (lit[3] < 6) throw new IllegalStateException("a torch in the next block space lights the small world " + lit[3] + " of 15 on the server");
+            if (lit[1] < 6) throw new IllegalStateException("a torch in the next block space lights the small world " + lit[1] + " of 15 on the client");
+        } finally {
+            run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+            onServer(() -> {
+                var p = serverPlayer();
+                var level = p.serverLevel();
+                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                level.setDayTime((long) was[6]);
+                p.teleportTo(level, was[0], was[1], was[2], (float) was[3], (float) was[4]);
+                p.setGameMode(net.minecraft.world.level.GameType.byId((int) was[5]));
+                return null;
+            });
+            Thread.sleep(8000);
+        }
     }
 
     private void script() throws Exception {
