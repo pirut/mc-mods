@@ -416,7 +416,8 @@ public final class ShotsMod {
                 LOG.info("[shots] aimed at {} but {} is in the way", block.toShortString(), on.toShortString());
                 return false;
             }
-            if (orOnIt && on.equals(block.above())) return true;
+            // Only a plant a click replaces (grass) may stay on the block: a flower or sapling there sends the block beside it.
+            if (orOnIt && on.equals(block.above()) && ShotsMod.<Boolean>call(() -> mc().level.getBlockState(on).canBeReplaced())) return true;
             dig(20_000);
         }
         return false;
