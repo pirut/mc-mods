@@ -270,9 +270,9 @@ public final class InPlace {
         // Layers too: every few blocks of height the one reaches a different way into the other, as beds of rock do.
         int far = along + (int) Math.round(swing(Noise.smooth(seed ^ 0xA10L, along / 34.0, iy / 44.0)) * SMEAR
                 + swing(Noise.smooth(seed ^ 0xA12L, along / 70.0, iy / 5.0)) * BEDS
-                + (Noise.smooth(seed ^ 0xA11L, along / 8.0, iy / 10.0) - 0.5) * 2 * FINE_SMEAR + ((speck & 0xFF) / 255.0 - 0.5) * 2 * SPECK);
+                + (Noise.smooth(seed ^ 0xA11L, along / 8.0, iy / 10.0) - 0.5) * 2 * FINE_SMEAR + ((speck & 0xFF) / 255.0 - 0.5) * 4);
         int high = iy + (int) Math.round((Noise.smooth(seed ^ 0xB17L, along / 30.0, iy / 22.0) - 0.5) * 2 * FINE_SMEAR
-                + (Noise.smooth(seed ^ 0xB18L, along / 10.0, iy / 7.0) - 0.5) * 2 * SPECK + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * SPECK);
+                + (Noise.smooth(seed ^ 0xB18L, along / 10.0, iy / 7.0) - 0.5) * 2 * SPECK + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 2);
         if (far >> SHIFT != along >> SHIFT || high >> SHIFT != iy >> SHIFT) {
             Cells.Cell other = axis == 0 ? terrain.cells().at(nx, high >> SHIFT, far >> SHIFT) : terrain.cells().at(far >> SHIFT, high >> SHIFT, nz);
             if (other.kind() == Cells.Kind.SOLID && !other.hollow() && !cell.hollow()) return rock(other, seed, along, high, out, false);
