@@ -892,6 +892,30 @@ public final class Smoke implements ClientModInitializer {
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(4000);
         run(() -> mc().player.getInventory().selected = 0);
+        // MICROCOSM_SMOKE_AT="x,z" starts the whole script at that place of the normal world (say "19000000,0", far
+        // out where small-block numbers have wrapped): the player is put on the ground there and the land is waited for.
+        double[] at = startAt();
+        if (at != null) {
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                p.teleportTo(server.overworld(), at[0], 320, at[1], -45, 30);
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(20_000);
+            server.submit(() -> {
+                var p = server.getPlayerList().getPlayers().get(0);
+                var level = server.overworld();
+                int x = net.minecraft.util.Mth.floor(at[0]), z = net.minecraft.util.Mth.floor(at[1]);
+                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+                p.teleportTo(level, at[0], y, at[1], -45, 30);
+                LOG.info("[smoke] started far out as asked: {} {} {}", at[0], y, at[1]);
+            }).get(60, TimeUnit.SECONDS);
+            Thread.sleep(6000);
+            LOG.info("[smoke] far out {}", where());
+        }
         // The steps that follow want open ground to shrink on: solid, and not a tree's top.
         var plain = mc().getSingleplayerServer();
         plain.submit(() -> {
@@ -904,7 +928,10 @@ public final class Smoke implements ClientModInitializer {
                 var under = level.getBlockState(new net.minecraft.core.BlockPos(x, y - 1, z));
                 if (!under.isSolidRender(level, new net.minecraft.core.BlockPos(x, y - 1, z)) || under.is(net.minecraft.tags.BlockTags.LEAVES)) continue;
                 if (far > 0) LOG.info("[smoke] moved {} {} blocks off to open ground, {} {} {}", dx, dz, x, y, z);
-                p.teleportTo(level, x + 0.5, y, z + 0.5, p.getYRot(), p.getXRot());
+                // A place asked for is kept to the fraction of a block where its own block will do: a start just short
+                // of a line the walk is to cross.
+                if (at != null && far == 0) p.teleportTo(level, at[0], y, at[1], p.getYRot(), p.getXRot());
+                else p.teleportTo(level, x + 0.5, y, z + 0.5, p.getYRot(), p.getXRot());
                 return;
             }
         }).get(60, TimeUnit.SECONDS);
@@ -917,6 +944,15 @@ public final class Smoke implements ClientModInitializer {
     }
 
     /** The player on the server. */
+    /** Where MICROCOSM_SMOKE_AT says to start, as normal X and Z; null when it is not set. */
+    private static double[] startAt() {
+        String at = System.getenv("MICROCOSM_SMOKE_AT");
+        if (at == null || at.isBlank()) return null;
+        String[] parts = at.split(",");
+        if (parts.length != 2) throw new IllegalStateException("MICROCOSM_SMOKE_AT wants \"x,z\", got " + at);
+        return new double[] {Double.parseDouble(parts[0].trim()), Double.parseDouble(parts[1].trim())};
+    }
+
     private static net.minecraft.server.level.ServerPlayer serverPlayer() {
         return mc().getSingleplayerServer().getPlayerList().getPlayers().get(0);
     }
