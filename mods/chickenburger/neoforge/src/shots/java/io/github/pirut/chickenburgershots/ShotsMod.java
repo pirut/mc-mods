@@ -8,7 +8,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.Button;
@@ -23,7 +22,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleMenuProvider;
-import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.inventory.CraftingMenu;
@@ -256,20 +254,8 @@ public final class ShotsMod {
         run(() -> mc().options.keyUse.setDown(false));
         Thread.sleep(300);
         shot("04-full");
-        boolean slowFalling = call(() -> mc().player.hasEffect(MobEffects.SLOW_FALLING));
-        LOG.info("[shots] food {} saturation {} slow falling {}", call(() -> mc().player.getFoodData().getFoodLevel()),
-                call(() -> mc().player.getFoodData().getSaturationLevel()), slowFalling);
-        if (!slowFalling) throw new IllegalStateException("no Slow Falling after eating");
-
-        // 4. Fluttering down, seen from the front.
-        server(p -> {
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-        });
-        run(() -> mc().options.setCameraType(CameraType.THIRD_PERSON_FRONT));
-        Thread.sleep(1500);
-        shot("05-flutter");
-        run(() -> mc().options.setCameraType(CameraType.FIRST_PERSON));
+        LOG.info("[shots] food {} saturation {}", call(() -> mc().player.getFoodData().getFoodLevel()),
+                call(() -> mc().player.getFoodData().getSaturationLevel()));
         LOG.info("[shots] all screenshots in {}", out);
     }
 

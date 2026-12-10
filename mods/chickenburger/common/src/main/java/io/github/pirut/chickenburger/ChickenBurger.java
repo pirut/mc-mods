@@ -1,17 +1,18 @@
 package io.github.pirut.chickenburger;
 
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.sounds.SoundEvent;
+import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.Item;
 
 /** Code shared by both loaders. */
 public final class ChickenBurger {
     public static final String MOD_ID = "chickenburger";
 
-    /**
-     * Played when a Chicken Burger is eaten. Ships as a chicken cluck (assets/chickenburger/sounds.json); a resource
-     * pack can swap in any clip by overriding the "chicken_burgah" entry.
-     */
-    public static final SoundEvent CHICKEN_BURGAH = SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(MOD_ID, "chicken_burgah"));
+    /** Nutrition 20 and saturation 20 (20 x 0.5 x 2): one burger fills an empty hunger bar all the way. */
+    public static final FoodProperties FOOD = new FoodProperties.Builder().nutrition(20).saturationModifier(0.5f).build();
+
+    public static Item create() {
+        return new Item(new Item.Properties().food(FOOD));
+    }
 
     private ChickenBurger() {}
 }
