@@ -265,7 +265,8 @@ public final class InPlace {
             if ((iy & MASK) >= RELIEF || cell.kind() == Cells.Kind.SHAPED || cell.kind() == Cells.Kind.FLUID) return null;
             if (!grounded(terrain.cells().at(nx, ny - 1, nz))) return null;
             // Only where this space has no ground of its own to meet the other's with.
-            int bx = axis == 0 ? (ex >= plane ? nx - 1 : nx + 1) : nx, bz = axis == 1 ? (ez >= plane ? nz - 1 : nz + 1) : nz;
+            // Which side of the plane, by the difference: small-block ints wrap, and at the wrap the greater is not the further on.
+            int bx = axis == 0 ? (ex - plane >= 0 ? nx - 1 : nx + 1) : nx, bz = axis == 1 ? (ez - plane >= 0 ? nz - 1 : nz + 1) : nz;
             if (grounded(terrain.cells().at(bx, ny - 1, bz))) return null;
             if (out >= depth(faceSeed(terrain, plane, axis), along, iy)) return null;
             // The edge of the ground itself, lower the further out: its top block (grass, sand) is the top of the slope.
