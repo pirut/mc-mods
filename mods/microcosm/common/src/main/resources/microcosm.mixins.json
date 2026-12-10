@@ -23,7 +23,6 @@
     "ServerLevelMixin",
     "ServerLevelSoundMixin",
     "ServerPropertiesMixin",
-    "SmallWaterMixin",
     "ThrownScaleMixin"
   ],
   "client": [
