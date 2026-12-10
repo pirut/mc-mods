@@ -374,38 +374,48 @@ public final class CubeRenderer {
                 && world.cube(CubeKey.pack(x, y, z + 1)) != null && world.cube(CubeKey.pack(x, y, z - 1)) != null;
     }
 
+    private boolean scheduling;
+
+    boolean isScheduling() { return scheduling; }
+
     private void schedule(Vec3 camera, float yaw) {
+        if (world != null) world.drainLocalPipe();
         int limit = CubeWorkBudget.inFlight(paceNanos, THREAD_COUNT);
         // Every worker slot taken: nothing would start, so the dirty cubes need no look.
         if (dirty.isEmpty() || building.size() >= limit) return;
         double lookX = ViewOrder.lookX(yaw), lookZ = ViewOrder.lookZ(yaw);
         int cx = (int) Math.floor(camera.x) >> 4, cy = (int) Math.floor(camera.y) >> 4, cz = (int) Math.floor(camera.z) >> 4;
         LongArrayList ready = new LongArrayList(), order = new LongArrayList();
-        for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            if (building.contains(key)) continue;
-            Cube cube = world.cube(key);
-            if (cube == null) { it.remove(); dirtySince.remove(key); continue; }
-            // Air needs no worker, so it never waits its turn: high in the sky every cube is air,
-            // and a per-frame cap on them all held back the ground cubes behind thousands of them.
-            if (cube.isEmpty()) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
-            if (!meshRetryAt.isEmpty() && meshRetryAt.containsKey(key) && ticks < meshRetryAt.get(key)) continue;
-            if (!neighboursReady(key) && ticks - dirtySince.get(key) < NEIGHBOUR_WAIT_TICKS) continue;
-            long dx = CubeKey.x(key) - cx, dy = CubeKey.y(key) - cy, dz = CubeKey.z(key) - cz, distance = dx * dx + dy * dy * 2 + dz * dz;
-            // Cubes out of view count as further off, so the view fills in first.
-            if (ViewOrder.ON) {
-                double later = ViewOrder.later(dx, dz, lookX, lookZ, 1.5);
-                distance = (long) (distance * later * later);
-            }
-            if (camerasLastFrame.size() > 1) {
-                for (var itCamera = camerasLastFrame.iterator(); itCamera.hasNext();) {
-                    long at = itCamera.nextLong();
-                    long x = CubeKey.x(key) - CubeKey.x(at), y = CubeKey.y(key) - CubeKey.y(at), z = CubeKey.z(key) - CubeKey.z(at);
-                    distance = Math.min(distance, x*x + 2*y*y + z*z);
+        scheduling = true;
+        try {
+            for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
+                long key = it.nextLong();
+                if (building.contains(key)) continue;
+                Cube cube = world.cube(key);
+                if (cube == null) { it.remove(); dirtySince.remove(key); continue; }
+                // Air needs no worker, so it never waits its turn: high in the sky every cube is air,
+                // and a per-frame cap on them all held back the ground cubes behind thousands of them.
+                if (cube.isEmpty()) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
+                if (!meshRetryAt.isEmpty() && meshRetryAt.containsKey(key) && ticks < meshRetryAt.get(key)) continue;
+                if (!neighboursReady(key) && ticks - dirtySince.get(key) < NEIGHBOUR_WAIT_TICKS) continue;
+                long dx = CubeKey.x(key) - cx, dy = CubeKey.y(key) - cy, dz = CubeKey.z(key) - cz, distance = dx * dx + dy * dy * 2 + dz * dz;
+                // Cubes out of view count as further off, so the view fills in first.
+                if (ViewOrder.ON) {
+                    double later = ViewOrder.later(dx, dz, lookX, lookZ, 1.5);
+                    distance = (long) (distance * later * later);
                 }
+                if (camerasLastFrame.size() > 1) {
+                    for (var itCamera = camerasLastFrame.iterator(); itCamera.hasNext();) {
+                        long at = itCamera.nextLong();
+                        long x = CubeKey.x(key) - CubeKey.x(at), y = CubeKey.y(key) - CubeKey.y(at), z = CubeKey.z(key) - CubeKey.z(at);
+                        distance = Math.min(distance, x*x + 2*y*y + z*z);
+                    }
+                }
+                order.add(orderEntry(distance, ready.size()));
+                ready.add(key);
             }
-            order.add(orderEntry(distance, ready.size()));
-            ready.add(key);
+        } finally {
+            scheduling = false;
         }
         int count = Math.min(ready.size(), limit - building.size());
         if (count <= 0) return;
