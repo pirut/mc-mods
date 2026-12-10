@@ -98,7 +98,8 @@ public final class InPlace {
         int ly = iy & MASK;
         BlockState state = shore.block(shore.bed(ix, iz), ix, ly, iz);
         // Well under the beach the side of a full block is a rock face, as it is in the open.
-        if (!state.blocksMotion() && Seas.under(shore, ly) > 30) {
+        // (Not in a waterfall: a ledge of rock under falling water is a foot for it to spread from.)
+        if (!state.blocksMotion() && !shore.falls && Seas.under(shore, ly) > 30) {
             BlockState rock = cliff(terrain, ix, iy, iz);
             if (rock != null) return rock;
         }
@@ -112,7 +113,7 @@ public final class InPlace {
         Cells.Cell cell = terrain.cells().at(ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
         if (cell.kind() != Cells.Kind.FLUID) return AIR;
         Seas.Shore shore = Seas.shore(terrain, ix >> SHIFT, iy >> SHIFT, iz >> SHIFT);
-        return shore.surface && (iy & MASK) > Seas.TOP ? AIR : shore.fluid;
+        return (iy & MASK) > shore.line ? AIR : shore.fluid;
     }
 
     /**

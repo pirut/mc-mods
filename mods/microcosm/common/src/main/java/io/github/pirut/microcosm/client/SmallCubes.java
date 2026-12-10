@@ -597,7 +597,7 @@ public final class SmallCubes {
         io.github.pirut.microcosm.gen.Seas.Shore shore = io.github.pirut.microcosm.gen.Seas.shore(made, volume.bx, volume.by, volume.bz);
         // The top block of coarse water is only as full as brings its top to where the fine water's is: a full one
         // would stand a small block or more over the sea beside it.
-        int top = io.github.pirut.microcosm.gen.Seas.TOP, line = shore.surface && step > 1 ? top / step : -1;
+        int top = shore.line, line = shore.surface && step > 1 ? top / step : -1;
         BlockState brim = shore.fluid;
         if (line >= 0 && brim.hasProperty(net.minecraft.world.level.block.LiquidBlock.LEVEL)) {
             double full = (top + 8.0 / 9.0 - line * step) / step;
