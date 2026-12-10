@@ -41,7 +41,7 @@ public final class ZoneLight {
     private ZoneLight() {}
 
     /** How far up from the floor of a block space its open air is taken to begin: the small ground and all its hollows lie under this. */
-    static final int OPEN_FROM = InPlace.RELIEF;
+    static final int OPEN_FROM = ZoneLightTable.OPEN_FROM;
     /** How many block spaces from a small player's own the light is kept up to date in, each way. */
     private static final int REACH = 2;
     /** Not known: the normal world is not loaded there. */
@@ -117,9 +117,6 @@ public final class ZoneLight {
         return any ? new Lit(x0, y0, z0, lights) : null;
     }
 
-    /** For tests: the light let into the 48 blocks from a small block up, given that of the block spaces at their eight corners. */
-    static AmbientLight.Seeds lit(int x0, int y0, int z0, long[] lights) { return new Lit(x0, y0, z0, lights); }
-
     /** The light let into the 48 blocks round one cube: worked out once, on the worker that first asks. */
     private static final class Lit implements AmbientLight.Seeds {
         private final int x0, y0, z0;
@@ -135,50 +132,9 @@ public final class ZoneLight {
 
         @Override public int at(int x, int y, int z) {
             byte[] table = this.table;
-            if (table == null) this.table = table = table();
+            if (table == null) this.table = table = ZoneLightTable.of(x0, y0, z0, lights);
             return table[(y * 48 + z) * 48 + x] & 0xFF;
         }
-
-        private byte[] table() {
-            byte[] table = new byte[48 * 48 * 48];
-            float[][] sky = new float[8][], lamp = new float[8][];
-            for (int i = 0; i < 8; i++) {
-                if (lights[i] == 0) continue;
-                sky[i] = new float[8];
-                lamp[i] = new float[8];
-                for (int c = 0; c < 8; c++) {
-                    sky[i][c] = lights[i] >>> c * 4 & 15;
-                    lamp[i][c] = lights[i] >>> 32 + c * 4 & 15;
-                }
-            }
-            int scale = MicroSpace.SCALE;
-            // Which of the two spaces each way a row of the neighbourhood lies in: the first until its last small block.
-            int splitX = scale - MicroSpace.local(x0), splitY = scale - MicroSpace.local(y0), splitZ = scale - MicroSpace.local(z0);
-            for (int y = 0; y < 48; y++) {
-                int ly = MicroSpace.local(y0 + y);
-                // The small ground's own band is left to the light that falls into it.
-                if (ly < OPEN_FROM) continue;
-                float v = (ly + 0.5F) / scale;
-                for (int z = 0; z < 48; z++) {
-                    float w = (MicroSpace.local(z0 + z) + 0.5F) / scale;
-                    int row = (y < splitY ? 0 : 2) | (z < splitZ ? 0 : 4);
-                    for (int x = 0; x < 48; x++) {
-                        int i = row | (x < splitX ? 0 : 1);
-                        if (sky[i] == null) continue;
-                        float u = (MicroSpace.local(x0 + x) + 0.5F) / scale;
-                        table[(y * 48 + z) * 48 + x] = (byte) (Math.round(mix(sky[i], u, v, w)) << 4 | Math.round(mix(lamp[i], u, v, w)));
-                    }
-                }
-            }
-            return table;
-        }
-    }
-
-    /** A value between those at a space's eight corners (x, then y, then z in the corner's number). */
-    static float mix(float[] at, float u, float v, float w) {
-        float low = (at[0] * (1 - u) + at[1] * u) * (1 - v) + (at[2] * (1 - u) + at[3] * u) * v;
-        float high = (at[4] * (1 - u) + at[5] * u) * (1 - v) + (at[6] * (1 - u) + at[7] * u) * v;
-        return low * (1 - w) + high * w;
     }
 
     // The client's side --------------------------------------------------------------------------
