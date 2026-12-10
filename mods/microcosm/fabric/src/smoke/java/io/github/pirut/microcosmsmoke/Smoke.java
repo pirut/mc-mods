@@ -521,7 +521,8 @@ public final class Smoke implements ClientModInitializer {
      */
     private void underwater(double[] start) throws Exception {
         if (!inZone()) throw new IllegalStateException("not in the small world");
-        int x0 = (int) Math.floor(start[0]) - 24, y0 = (int) Math.floor(start[1]) + 24, z0 = (int) Math.floor(start[2]);
+        // In the air beside the land the seams step builds and takes away again, and so in the piece of the small world the player is in.
+        int x0 = (int) Math.floor(start[0]) + 14, y0 = (int) Math.floor(start[1]) + 24, z0 = (int) Math.floor(start[2]) + 14;
         double[] back = onServer(() -> {
             var p = serverPlayer();
             return new double[] {p.getX(), p.getY(), p.getZ(), p.getYRot(), p.getXRot(), p.gameMode.getGameModeForPlayer().getId()};
@@ -556,13 +557,25 @@ public final class Smoke implements ClientModInitializer {
                 return null;
             });
             var under = net.minecraft.core.BlockPos.containing(x, top - 3, z);
-            waitFor("the pool's water in the small world", 180_000, () -> {
-                try {
-                    return call(() -> mc().level.getFluidState(under).is(net.minecraft.tags.FluidTags.WATER));
-                } catch (Exception e) {
-                    return false;
+            long until = System.currentTimeMillis() + 180_000;
+            while (!call(() -> mc().level.getFluidState(under).is(net.minecraft.tags.FluidTags.WATER))) {
+                if (System.currentTimeMillis() > until) {
+                    // What is there in its place, for whoever reads the log: on the client, and in the server's world if it has that place loaded.
+                    String client = call(() -> {
+                        var pos = under.mutable();
+                        StringBuilder column = new StringBuilder();
+                        for (int dy = 8; dy >= -136; dy -= 16) column.append(' ').append(dy).append('=').append(mc().level.getBlockState(pos.set(under.getX(), under.getY() + dy, under.getZ())).getBlock().getName().getString());
+                        return column.toString();
+                    });
+                    String server = onServer(() -> {
+                        var p = serverPlayer();
+                        var held = io.github.pirut.microcosm.Microcosm.generator(p.serverLevel()).slots().atReal(p.getBlockX(), p.getBlockZ());
+                        return "player at " + p.position() + " in " + held + ", normal world there " + p.serverLevel().getBlockState(new net.minecraft.core.BlockPos(x0 + 1, y0, z0 + 1));
+                    });
+                    throw new IllegalStateException("no water of the pool in the small world at " + under + " after 3 minutes: client column" + client + "; server " + server + " " + where());
                 }
-            });
+                Thread.sleep(500);
+            }
             Thread.sleep(5000);
             LOG.info("[smoke] underwater: over the pool, the water there is {} {}", call(() -> mc().level.getBlockState(under)), where());
             shot("fabric-19-water-from-above");
