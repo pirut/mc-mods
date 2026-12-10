@@ -136,6 +136,8 @@ public final class MiniWorlds {
     public static void handle(long terrainSeed, int extras, int[] slots, int zone) {
         io.github.pirut.microcosm.Extras.told(extras);
         if (zone != io.github.pirut.microcosm.Slots.zoneStart()) io.github.pirut.microcosm.Slots.layout(zone);
+        // Another world than the last (or the first word of this one): its slots are not the last world's.
+        if (!known || seed != terrainSeed) io.github.pirut.microcosm.Slots.CLIENT.forget();
         io.github.pirut.microcosm.Slots.CLIENT.told(slots);
         // Told again only for a new slot: what is shown stays as it is.
         if (known && seed == terrainSeed) return;

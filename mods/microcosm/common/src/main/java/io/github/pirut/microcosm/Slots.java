@@ -249,6 +249,8 @@ public final class Slots {
     public int version() { return version; }
 
     /** Forgets every slot: the table of another world. */
+    public void forget() { clear(); }
+
     private synchronized void clear() {
         for (Slot slot : bySector.values()) byIndex.set(slot.index, null);
         bySector.clear();
