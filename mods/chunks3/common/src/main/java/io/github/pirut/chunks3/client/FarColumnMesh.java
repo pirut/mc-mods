@@ -745,13 +745,13 @@ final class FarColumnMesh {
                         // Entire run is buried on all 4 sides: only DOWN at startRow and UP at endRow - 1 can emit.
                         if (!hides(state, prevState, Direction.DOWN)) {
                             int bottom = startRow * voxel - drop;
-                            int light = faceLight(state, liquid, dryFullSky, surf, startRow, drop, gRow, sTopCell, invUnit);
+                            int light = verticalFaceLight(state, Direction.DOWN, liquid, dryFullSky, surf, startRow, drop, gRow, sTopCell, invUnit);
                             emitVertical(state, cellBiome, Direction.DOWN, x, startRow, z, cell, liquid, light, bottom, gRow);
                         }
                         if (!hides(state, nextState, Direction.UP)) {
                             int vy = endRow - 1;
                             int top = vy * voxel - drop + fillHeight;
-                            int light = faceLight(state, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
+                            int light = verticalFaceLight(state, Direction.UP, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
                             emitVertical(state, cellBiome, Direction.UP, x, vy, z, cell, liquid, light, top, gRow);
                         }
                     } else {
@@ -759,7 +759,7 @@ final class FarColumnMesh {
                         if (startRow <= buriedMax) {
                             if (!hides(state, prevState, Direction.DOWN)) {
                                 int bottom = startRow * voxel - drop;
-                                int light = faceLight(state, liquid, dryFullSky, surf, startRow, drop, gRow, sTopCell, invUnit);
+                                int light = verticalFaceLight(state, Direction.DOWN, liquid, dryFullSky, surf, startRow, drop, gRow, sTopCell, invUnit);
                                 emitVertical(state, cellBiome, Direction.DOWN, x, startRow, z, cell, liquid, light, bottom, gRow);
                             }
                             firstActive = buriedMax + 1;
@@ -768,11 +768,12 @@ final class FarColumnMesh {
                         for (int vy = firstActive; vy < endRow; vy++) {
                             int bottom = vy * voxel - drop;
                             int top = bottom + fillHeight;
-                            int light = faceLight(state, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
                             if (vy == startRow && !hides(state, prevState, Direction.DOWN)) {
+                                int light = verticalFaceLight(state, Direction.DOWN, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
                                 emitVertical(state, cellBiome, Direction.DOWN, x, vy, z, cell, liquid, light, bottom, gRow);
                             }
                             if (vy == endRow - 1 && !hides(state, nextState, Direction.UP)) {
+                                int light = verticalFaceLight(state, Direction.UP, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
                                 emitVertical(state, cellBiome, Direction.UP, x, vy, z, cell, liquid, light, top, gRow);
                             }
                             if (top <= bottom) continue;
@@ -813,9 +814,10 @@ final class FarColumnMesh {
                                         waterFace(water(), state, cellBiome, direction, x, z, cell, from, to - from);
                                     } else {
                                         boolean shortRiser = job.level() >= 1 && ground && (to - from) <= stepLimit;
-                                        int aoDark = sideAo(d, nbX[d], nbZ[d], vy, from, to, gRow);
+                                        int sideLight = sideFaceLight(state, false, dryFullSky, surf, vy, drop, to, nbX[d], nbZ[d], invUnit);
+                                        int aoDark = sideAo(d, nbX[d], nbZ[d], from, to);
                                         long packedLook = look(shortRiser ? cover(cell, state) : state, cellBiome,
-                                                shortRiser ? Direction.UP : direction, light, aoDark, cell);
+                                                shortRiser ? Direction.UP : direction, sideLight, aoDark, cell);
                                         sidePieces.add(d, cell, from, to, packedLook, group);
                                     }
                                 }
@@ -959,20 +961,20 @@ final class FarColumnMesh {
                         if (below == state && above == state) continue;
                         Holder<Biome> biome = null;
                         int bottom = vy * voxel - drop;
-                        int light = faceLight(state, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
                         if (!hides(state, below, Direction.DOWN)) {
                             biome = sections[vy >> 4].getBiomes().get(x >> 2, (vy & 15) >> 2, z >> 2);
-                            emitVertical(state, biome, Direction.DOWN, x, vy, z, cell, liquid, light, bottom, gRow);
+                            int downLight = verticalFaceLight(state, Direction.DOWN, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
+                            emitVertical(state, biome, Direction.DOWN, x, vy, z, cell, liquid, downLight, bottom, gRow);
                         }
                         if (!hides(state, above, Direction.UP)) {
                             if (biome == null) biome = sections[vy >> 4].getBiomes().get(x >> 2, (vy & 15) >> 2, z >> 2);
                             int top = bottom + Math.round(voxel * Far.fill(state));
-                            emitVertical(state, biome, Direction.UP, x, vy, z, cell, liquid, light, top, gRow);
+                            int upLight = verticalFaceLight(state, Direction.UP, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
+                            emitVertical(state, biome, Direction.UP, x, vy, z, cell, liquid, upLight, top, gRow);
                         }
                         continue;
                     }
 
-                    int light = faceLight(state, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
                     int bottom = vy * voxel - drop;
                     int top = bottom + Math.round(voxel * Far.fill(state));
                     if (!liquid && vy == gRow && extendedTops != null) {
@@ -989,7 +991,8 @@ final class FarColumnMesh {
                     }
                     if (emitDown) {
                         biome = sections[vy >> 4].getBiomes().get(x >> 2, (vy & 15) >> 2, z >> 2);
-                        emitVertical(state, biome, Direction.DOWN, x, vy, z, cell, liquid, light, bottom, gRow);
+                        int downLight = verticalFaceLight(state, Direction.DOWN, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
+                        emitVertical(state, biome, Direction.DOWN, x, vy, z, cell, liquid, downLight, bottom, gRow);
                     }
                     // UP (1)
                     boolean emitUp;
@@ -1000,7 +1003,8 @@ final class FarColumnMesh {
                     }
                     if (emitUp) {
                         if (biome == null) biome = sections[vy >> 4].getBiomes().get(x >> 2, (vy & 15) >> 2, z >> 2);
-                        emitVertical(state, biome, Direction.UP, x, vy, z, cell, liquid, light, top, gRow);
+                        int upLight = verticalFaceLight(state, Direction.UP, liquid, dryFullSky, surf, vy, drop, gRow, sTopCell, invUnit);
+                        emitVertical(state, biome, Direction.UP, x, vy, z, cell, liquid, upLight, top, gRow);
                     }
                     if (top <= bottom) continue;
 
@@ -1027,12 +1031,15 @@ final class FarColumnMesh {
                             if (nbExtTop > nbOrigTop && from < nbExtTop && to > nbOrigTop && neighbour.isAir()) {
                                 assert from >= nbOrigTop;
                                 int hiddenTo = Math.min(to, nbExtTop);
-                                biome = emitSideSlice(state, biome, direction, x, vy, z, cell, nx, row, nz, wall, liquid, light, seamTop, from, hiddenTo, neighbour, true);
+                                biome = emitSideSlice(state, biome, direction, x, vy, z, cell, nx, row, nz, wall, liquid,
+                                        dryFullSky, surf, drop, invUnit, seamTop, from, hiddenTo, neighbour, true);
                                 if (hiddenTo < to) {
-                                    biome = emitSideSlice(state, biome, direction, x, vy, z, cell, nx, row, nz, wall, liquid, light, seamTop, hiddenTo, to, neighbour, false);
+                                    biome = emitSideSlice(state, biome, direction, x, vy, z, cell, nx, row, nz, wall, liquid,
+                                            dryFullSky, surf, drop, invUnit, seamTop, hiddenTo, to, neighbour, false);
                                 }
                             } else {
-                                biome = emitSideSlice(state, biome, direction, x, vy, z, cell, nx, row, nz, wall, liquid, light, seamTop, from, to, neighbour, false);
+                                biome = emitSideSlice(state, biome, direction, x, vy, z, cell, nx, row, nz, wall, liquid,
+                                        dryFullSky, surf, drop, invUnit, seamTop, from, to, neighbour, false);
                             }
                         }
                     }
@@ -1077,17 +1084,44 @@ final class FarColumnMesh {
     }
 
     /**
-     * Packed 8-bit light ({@code blockLight << 4 | skyLight}): attenuates sky light under water, leaf canopies
-     * (9..11) and solid overhangs (3..6), and preserves real emissive block light (lava, torches, glowstone, lanterns).
+     * Packed 8-bit light ({@code blockLight << 4 | skyLight}) for vertical faces ({@link Direction#UP} /
+     * {@link Direction#DOWN}): preserves full open-sky illumination on canopies and exposed tops, applies gentle
+     * dappled shade on forest floors under foliage, shades recessed cave floors/undersides, attenuates sky light
+     * with water depth (reaching 0 beneath deep water, matching vanilla), and preserves real emissive block light.
      */
-    private int faceLight(BlockState state, boolean liquid, boolean dryFullSky, float surf,
-                          int vy, int drop, int gRow, int sTopCell, float invUnit) {
+    private int verticalFaceLight(BlockState state, Direction dir, boolean liquid, boolean dryFullSky,
+                                  float surf, int vy, int drop, int gRow, int sTopCell, float invUnit) {
         if (liquid) return 15;
         int sky = dryFullSky ? 15 : Mth.clamp(15 - (int) (surf - ((vy + 1) * voxel - drop) * invUnit), 0, 15);
-        if (vy < gRow) {
-            sky = Math.min(sky, Math.max(3, 7 - Math.min(4, gRow - vy)));
-        } else if (vy < sTopCell) {
-            sky = Math.min(sky, Math.max(9, 12 - Math.min(3, sTopCell - vy)));
+        if (dir == Direction.UP) {
+            if (vy < gRow) {
+                sky = Math.min(sky, Math.max(8, 12 - Math.min(4, gRow - vy)));
+            } else if (vy == gRow && vy < sTopCell) {
+                sky = Math.min(sky, 12);
+            }
+        } else {
+            sky = Math.min(sky, vy < gRow ? 9 : 12);
+        }
+        int blockLight = state.getLightEmission() & 15;
+        return (blockLight << 4) | sky;
+    }
+
+    /**
+     * Packed 8-bit light ({@code blockLight << 4 | skyLight}) for horizontal side faces: evaluates sky exposure
+     * against the neighbour column {@code (nx, nz)} that the face looks into, so exposed cliffs and trunks receive
+     * open-sky light (preserving vertical greedy face merging) while shaded canopy sides and narrow recesses receive
+     * soft natural shade rather than cave darkness.
+     */
+    private int sideFaceLight(BlockState state, boolean liquid, boolean dryFullSky, float surf,
+                              int vy, int drop, int to, int nx, int nz, float invUnit) {
+        if (liquid) return 15;
+        int sky = dryFullSky ? 15 : Mth.clamp(15 - (int) (surf - ((vy + 1) * voxel - drop) * invUnit), 0, 15);
+        int nIdx = (nz + 1) * 18 + (nx + 1);
+        if (groundHeights.known()[nIdx]) {
+            int nSolid = scratch.solidHeight[nIdx];
+            if (nSolid != Integer.MIN_VALUE && to < nSolid) {
+                sky = Math.min(sky, to >= groundHeights.height()[nIdx] ? 12 : 11);
+            }
         }
         int blockLight = state.getLightEmission() & 15;
         return (blockLight << 4) | sky;
@@ -1141,26 +1175,31 @@ final class FarColumnMesh {
         return 3;
     }
 
-    /** Subtle underside darkening for {@link Direction#DOWN} faces (stronger under solid overhangs). */
+    /** Subtle underside darkening for {@link Direction#DOWN} faces (soft, never crushed black). */
     private static int downAo(int vy, int gRow) {
-        return vy < gRow ? 0xAA : 0x55;
+        return vy < gRow ? 0x55 : 0x00;
     }
 
     /**
-     * Contact-shadow AO for horizontal side faces ({@code d}: 0=N, 1=S, 2=W, 3=E): darkens the bottom edge where a
-     * cliff/wall meets solid ground beside it, and darkens the top edge slightly under a solid overhang.
+     * Contact-shadow AO for horizontal side faces ({@code d}: 0=N, 1=S, 2=W, 3=E): applies a gentle base contact
+     * shadow where a wall meets solid ground beside it, and darkens the top edge only when the neighbour has a
+     * solid overhang strictly above {@code to}, keeping open cliffs bright and vertically mergeable.
      */
-    private int sideAo(int d, int nx, int nz, int vy, int from, int to, int gRow) {
+    private int sideAo(int d, int nx, int nz, int from, int to) {
         int nIdx = (nz + 1) * 18 + (nx + 1);
-        int b = 0;
+        int b = 0, t = 0;
         if (groundHeights.known()[nIdx]) {
             int nh = scratch.solidHeight[nIdx];
-            int margin = voxel >> 1;
-            if (nh != Integer.MIN_VALUE && nh >= from - margin && nh <= from + margin) {
-                b = (to - from) > Math.max(2 * UNIT, (voxel * 3) / 4) ? 2 : 1;
+            if (nh != Integer.MIN_VALUE) {
+                int margin = voxel >> 1;
+                if (nh >= from - margin && nh <= from + margin) {
+                    b = 1;
+                }
+                if (groundHeights.height()[nIdx] > to) {
+                    t = 1;
+                }
             }
         }
-        int t = vy < gRow ? 1 : 0;
         if (b == 0 && t == 0) return 0;
         // NORTH (0) and EAST (3) have bottom corners at 0 & 3; SOUTH (1) and WEST (2) at 0 & 1 (see FarShaders.CORNERS).
         return (d == 0 || d == 3)
@@ -1343,8 +1382,8 @@ final class FarColumnMesh {
     }
 
     @Nullable private Holder<Biome> emitSideSlice(BlockState state, @Nullable Holder<Biome> biome, Direction direction,
-            int x, int vy, int z, int cell, int nx, int row, int nz, int wall, boolean liquid, int sky, int seamTop,
-            int from, int to, BlockState neighbour, boolean extendedSolid) {
+            int x, int vy, int z, int cell, int nx, int row, int nz, int wall, boolean liquid, boolean dryFullSky,
+            float surf, int drop, float invUnit, int seamTop, int from, int to, BlockState neighbour, boolean extendedSolid) {
         int group;
         if (!extendedSolid && hasDrawn && drawn(nx, row, nz)) {
             // The cubes there are drawn up close; water carries on into theirs without a wall.
@@ -1385,9 +1424,10 @@ final class FarColumnMesh {
             int gRow = groundRows[cell];
             boolean ground = vy == gRow;
             boolean shortRiser = job.level() >= 1 && ground && (to - from) <= Math.max(2 * UNIT, (voxel * 3) / 4);
-            int aoDark = sideAo(index, nx, nz, vy, from, to, gRow);
+            int sideLight = sideFaceLight(state, false, dryFullSky, surf, vy, drop, to, nx, nz, invUnit);
+            int aoDark = sideAo(index, nx, nz, from, to);
             sidePieces.add(index, cell, from, to,
-                    look(shortRiser ? cover(cell, state) : state, biome, shortRiser ? Direction.UP : direction, sky, aoDark, cell), group);
+                    look(shortRiser ? cover(cell, state) : state, biome, shortRiser ? Direction.UP : direction, sideLight, aoDark, cell), group);
         }
         return biome;
     }

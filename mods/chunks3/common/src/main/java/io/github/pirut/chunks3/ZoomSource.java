@@ -5,6 +5,7 @@ import com.google.common.cache.CacheBuilder;
 import io.github.pirut.chunks3.gen.CubeExtras;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.CubePending;
+import io.github.pirut.chunks3.gen.SurfaceGenerator;
 import io.github.pirut.chunks3.zoom.ZoomAntiXray;
 import io.github.pirut.chunks3.zoom.ZoomReducedHalo;
 import io.github.pirut.chunks3.zoom.ZoomTileData;
@@ -15,6 +16,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -159,6 +162,11 @@ final class ZoomSource {
         LevelChunkSection decode(CompoundTag tag);
         /** Generates a fresh section off-thread without adopting it into the world. */
         LevelChunkSection generate(int x, int y, int z);
+        /**
+         * Whether cube {@code (x, y, z)} is guaranteed pure air by the generator (strictly above terrain,
+         * water, overhanging trees, and any structure reaching that column). Conservative {@code false} by default.
+         */
+        default boolean isPureGeneratedSky(int x, int y, int z) { return false; }
         /** The generator's sky-blocking top at block {@code (x, z)}. */
         int skyTop(int x, int z);
         @Nullable default int[] skyTops(int cx, int cz, BooleanSupplier cancelled) {
@@ -183,11 +191,17 @@ final class ZoomSource {
         boolean missingData(Throwable failure);
     }
 
-    /** Per-world pristine generator output shared by overlapping 3×3 halos. Saved and live data
-     * are resolved before this fallback. Failed generation is retried and the filter edits private copies. */
+    /**
+     * Per-world pristine generator output shared by overlapping 3×3 halos, with lock-free per-key
+     * single-flight deduplication so concurrent workers requesting the same halo cube or column never
+     * generate it redundantly. Saved and live data are resolved before this fallback. Failed generation
+     * is retried and the filter edits private copies.
+     */
     static final class GeneratedTerrain {
         private final Cache<Long, LevelChunkSection> sections;
         private final Cache<Long, int[]> tops;
+        private final ConcurrentHashMap<Long, CompletableFuture<LevelChunkSection>> inFlightSections = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<Long, CompletableFuture<int[]>> inFlightTops = new ConcurrentHashMap<>();
 
         GeneratedTerrain(int cubes) {
             sections = CacheBuilder.newBuilder().maximumSize(cubes).build();
@@ -197,26 +211,75 @@ final class ZoomSource {
         LevelChunkSection section(long key, Supplier<LevelChunkSection> generate) {
             LevelChunkSection found = sections.getIfPresent(key);
             if (found != null) return found;
-            LevelChunkSection made = generate.get();
-            sections.put(key, made);
-            return made;
+            CompletableFuture<LevelChunkSection> fresh = new CompletableFuture<>();
+            CompletableFuture<LevelChunkSection> existing = inFlightSections.putIfAbsent(key, fresh);
+            if (existing == null) {
+                try {
+                    LevelChunkSection made = generate.get();
+                    sections.put(key, made);
+                    fresh.complete(made);
+                    return made;
+                } catch (Throwable failure) {
+                    fresh.completeExceptionally(failure);
+                    throw failure;
+                } finally {
+                    inFlightSections.remove(key, fresh);
+                }
+            }
+            return joinUnchecked(existing);
         }
 
         @Nullable int[] skyTops(long column, Supplier<int[]> generate) {
-            int[] pristine = tops.getIfPresent(column);
-            if (pristine == null) {
-                pristine = generate.get();
-                if (pristine == null) return null; // A cancelled skyline must never enter the cache.
-                tops.put(column, pristine);
+            while (true) {
+                int[] pristine = tops.getIfPresent(column);
+                if (pristine != null) return pristine.clone(); // fold raises the copy to include this snapshot's edits
+                CompletableFuture<int[]> fresh = new CompletableFuture<>();
+                CompletableFuture<int[]> existing = inFlightTops.putIfAbsent(column, fresh);
+                if (existing == null) {
+                    try {
+                        pristine = generate.get();
+                        if (pristine != null) tops.put(column, pristine); // A cancelled skyline must never enter the cache.
+                        fresh.complete(pristine);
+                        return pristine == null ? null : pristine.clone();
+                    } catch (Throwable failure) {
+                        fresh.completeExceptionally(failure);
+                        throw failure;
+                    } finally {
+                        inFlightTops.remove(column, fresh);
+                    }
+                }
+                int[] joined = joinUnchecked(existing);
+                if (joined != null) return joined.clone();
+                // Peer cancelled before finishing this column; retry for this caller.
             }
-            return pristine.clone(); // fold raises the copy to include this snapshot's edits
+        }
+
+        private static <T> T joinUnchecked(CompletableFuture<T> future) {
+            try {
+                return future.join();
+            } catch (CompletionException wrapped) {
+                Throwable cause = wrapped.getCause();
+                if (cause instanceof RuntimeException re) throw re;
+                if (cause instanceof Error err) throw err;
+                throw wrapped;
+            }
+        }
+    }
+
+    private static boolean usesDefaultSkyTopY(CubeGenerator generator) {
+        try {
+            return generator.getClass().getMethod("skyTopY", int.class, int.class).getDeclaringClass() == CubeGenerator.class;
+        } catch (NoSuchMethodException unexpected) {
+            return false;
         }
     }
 
     /** Adapts a live {@link ServerCubeWorld} to {@link World}. */
     static World of(ServerCubeWorld world) {
         CubeGenerator generator = world.generator();
-        GeneratedTerrain terrain = new GeneratedTerrain(Math.clamp(Integer.getInteger("chunks3.zoom.cubes.generatedCache", 1024), 0, 4096));
+        @Nullable SurfaceGenerator surfaceGen = generator instanceof SurfaceGenerator sg ? sg : null;
+        boolean batchSkyTops = surfaceGen != null && usesDefaultSkyTopY(generator);
+        GeneratedTerrain terrain = new GeneratedTerrain(Math.clamp(Integer.getInteger("chunks3.zoom.cubes.generatedCache", 4096), 0, 16384));
         return new World() {
             @Override public int lowestTop(int cx, int cz) { return generator.lowestSurface(cx, cz); }
             @Override public int highestTop(int cx, int cz) { return generator.highestSurface(cx, cz); }
@@ -224,9 +287,19 @@ final class ZoomSource {
             @Override public LongList liveEditedIn(int minX, int maxX, int minZ, int maxZ) { return world.liveEditedIn(minX, maxX, minZ, maxZ); }
             @Override @Nullable public CompoundTag read(long key) throws IOException { return world.storage().read(key); }
             @Override public LevelChunkSection decode(CompoundTag tag) { return world.codec().read(tag).section(); }
-            @Override public LevelChunkSection generate(int x, int y, int z) { return terrain.section(
-                    CubeKey.pack(x, y, z), () -> generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras())); }
+            @Override public LevelChunkSection generate(int x, int y, int z) {
+                return terrain.section(CubeKey.pack(x, y, z), () -> surfaceGen != null
+                        ? surfaceGen.generateZoom(x, y, z)
+                        : generator.generate(x, y, z, new ArrayList<>(), new ArrayList<>(), new CubeExtras()));
+            }
+            @Override public boolean isPureGeneratedSky(int x, int y, int z) {
+                return surfaceGen != null && surfaceGen.isPureSky(x, y, z);
+            }
             @Override @Nullable public int[] skyTops(int cx, int cz, BooleanSupplier cancelled) {
+                if (cancelled.getAsBoolean()) return null;
+                if (batchSkyTops) {
+                    return terrain.skyTops(CubeKey.column(cx, cz), () -> cancelled.getAsBoolean() ? null : surfaceGen.skyTopsColumn(cx, cz));
+                }
                 return terrain.skyTops(CubeKey.column(cx, cz), () -> World.super.skyTops(cx, cz, cancelled));
             }
             @Override public int skyTop(int x, int z) { return generator.skyTopY(x, z); }
@@ -661,8 +734,15 @@ final class ZoomSource {
             int x = cx + (c % 3) - 1, z = cz + (c / 3) - 1;
             try {
                 CompoundTag tag = world.read(CubeKey.pack(x, topY, z));
-                LevelChunkSection section = tag == null ? world.generate(x, topY, z) : world.decode(tag);
-                roof[c] = BlockSlice.capture(section.getStates());
+                if (tag == null) {
+                    if (world.isPureGeneratedSky(x, topY, z)) {
+                        roof[c] = new BlockSlice(AIR);
+                        continue;
+                    }
+                    roof[c] = BlockSlice.capture(world.generate(x, topY, z).getStates());
+                } else {
+                    roof[c] = BlockSlice.capture(world.decode(tag).getStates());
+                }
             } catch (IOException | RuntimeException unavailable) {
                 roof[c] = null; // Unknown roof: occluding, so an ore under an unloaded overhang stays hidden.
             }

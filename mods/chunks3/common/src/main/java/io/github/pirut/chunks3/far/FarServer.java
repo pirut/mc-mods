@@ -60,9 +60,13 @@ public final class FarServer {
      * player to 1,280 columns a second however fast the workers made them; a remote player's share of bytes a tick
      * (see {@link Throttle}) is what bounds the network.
      */
-    private static final int SEND_PER_TICK = Math.max(1, Integer.getInteger("chunks3.far.sendPerTick", 1024));
+    @Nullable private static final Integer SEND_PER_TICK_OVERRIDE = Integer.getInteger("chunks3.far.sendPerTick");
+    private static final int SEND_PER_TICK = Math.max(1, SEND_PER_TICK_OVERRIDE != null ? SEND_PER_TICK_OVERRIDE : 1024);
+    /** Local singleplayer sends are zero-copy pointer enqueues into {@link LocalPipe}; drain the full queue window per tick. */
+    private static final int LOCAL_SEND_PER_TICK = SEND_PER_TICK_OVERRIDE != null ? SEND_PER_TICK : Math.max(SEND_PER_TICK, 4096);
     /** Most quick stand-ins sent to a player in a tick: small, and what fills the view on arriving. */
     private static final int PREVIEWS_PER_TICK = 1024;
+    private static final int LOCAL_PREVIEWS_PER_TICK = Math.max(PREVIEWS_PER_TICK, 4096);
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
     private final CubeGenerator generator;
@@ -324,7 +328,7 @@ public final class FarServer {
      * an arrival.
      */
     private final java.util.concurrent.ThreadPoolExecutor previewWorkers = new java.util.concurrent.ThreadPoolExecutor(PREVIEW_WORKERS, PREVIEW_WORKERS, 30,
-            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.PriorityBlockingQueue<>(), NamedThreads.numbered("Far stand-ins", Thread.MIN_PRIORITY));
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.PriorityBlockingQueue<>(), NamedThreads.numbered("Far stand-ins", Thread.NORM_PRIORITY - 1));
     private final java.util.concurrent.atomic.AtomicLong previewOrder = new java.util.concurrent.atomic.AtomicLong();
     private final ConcurrentHashMap<Long, Entry> previewCache = new ConcurrentHashMap<>();
     /** Stand-ins waiting or being made: true for one a player asked for, false for one only made ahead. */
@@ -1322,9 +1326,11 @@ public final class FarServer {
             session.bz = player.getBlockZ();
             ResourceKey<Level> dimension = player.serverLevel().dimension();
             boolean local = LocalPipe.isLocal(player, dimension);
+            int previewLimit = local ? LOCAL_PREVIEWS_PER_TICK : PREVIEWS_PER_TICK;
+            int sendLimit = local ? LOCAL_SEND_PER_TICK : SEND_PER_TICK;
             int bytes = Throttle.allowance(player), n = 0;
             // Stand-ins first: they are what fills the view at once. One whose real column went out already is dropped.
-            for (int standIns = 0; standIns < PREVIEWS_PER_TICK && bytes > 0 && !session.previews.isEmpty(); ) {
+            for (int standIns = 0; standIns < previewLimit && bytes > 0 && !session.previews.isEmpty(); ) {
                 Entry standIn = session.previews.poll();
                 session.previewsQueued.remove(standIn.key);
                 if (session.sent.contains(standIn.key)) continue;
@@ -1332,7 +1338,7 @@ public final class FarServer {
                 previewsSent.incrementAndGet();
                 standIns++;
             }
-            for (; n < SEND_PER_TICK && bytes > 0 && !session.outgoing.isEmpty(); n++) {
+            for (; n < sendLimit && bytes > 0 && !session.outgoing.isEmpty(); n++) {
                 Entry column = session.outgoing.poll();
                 session.unqueue(column.key);
                 session.sent.add(column.key);
@@ -1355,7 +1361,7 @@ public final class FarServer {
     }
 
     private int sendEntry(ServerPlayer player, ResourceKey<Level> dimension, boolean local, Entry entry) {
-        if (local && entry.hasDirect() && LocalPipe.sendFar(dimension, entry.toLocal())) return entry.size();
+        if (local && entry.hasDirect() && LocalPipe.sendFar(dimension, entry.toLocal())) return 0;
         CubePayloads.FarColumnData wire = entry.wire(biomeIds);
         Platform.INSTANCE.sendToPlayer(player, wire);
         return wire.size();

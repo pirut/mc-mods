@@ -47,7 +47,7 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.far.zoomPlanTicks` | 4 | While a zoomed view turns or moves, ticks between its plans (1 to 10); zooming in still plans at the next tick | `FarRenderer` |
 | `chunks3.far.zoomSettleMs` | 8000 | Milliseconds after a zoom begins, ends or changes how far it zooms that the frame rate target (`targetFrameRate`) does not step the far sharpness, so the columns a zoom asks for don't blur the far view for minutes. Turning or moving while zoomed does not hold it. 0 never holds it | `FarRenderer`, `FarGovernor` |
 | `chunks3.far.zoomHoldMaxMs` | 30000 | The longest one such hold lasts however often the zoom changes, in milliseconds | `FarGovernor` |
-| `chunks3.far.inFlight` | 192 | Maximum outstanding real-column requests, and separately the maximum outstanding stand-in requests | `FarRenderer` |
+| `chunks3.far.inFlight` | 512 | Maximum outstanding real-column requests, and separately the maximum outstanding stand-in requests | `FarRenderer` |
 | `chunks3.far.mostInFlight` | 4096 | The most far columns a client asks for at once when the server keeps up: the number follows a second of what the server has lately sent, between `far.inFlight` and this. Setting `far.inFlight` keeps it fixed at that number | `FarRenderer`, `FarRequestWindow` |
 | `chunks3.far.visibility` | edge of the far view | Haze distance in meters, as a real-world visibility | `FarRenderer` |
 | `chunks3.far.fade` | on | `false` makes far levels meet at a seam instead of fading into each other | `FarRenderer` |
@@ -74,8 +74,8 @@ Earth's own (its map data, clouds and flight) left out. Each port from Earth che
 | `chunks3.zoom.cubes.memoryMb` | 64 | MiB zoom cubes' meshes, decoded cubes and meshes on their way may hold, 8 to 2048; tiles no longer looked at go first, longest unseen first | `ZoomPatch` |
 | `chunks3.zoom.cubes.sourceWorkers` | 1–4 by core count | Threads producing zoom snapshots, 1 to 8. World and player in-flight limits still apply | `ZoomSource` |
 | `chunks3.zoom.cubes.meshWorkers` | 2–4 by core count | Client threads building real patch cube meshes, 1 to 8 | `ZoomPatch` |
-| `chunks3.zoom.cubes.generatedCache` | 512 | Pristine generated sections retained per server world for overlapping zoom halos, 0 to 4096. The same limit bounds sky-top columns. Zero disables retention. Live and saved edits take precedence | `ZoomSource` |
-| `chunks3.zoom.cubes.inFlight` | 4 | Zoom cubes tiles decoded and meshed at once on the client, 1 to 32 | `ZoomPatch` |
+| `chunks3.zoom.cubes.generatedCache` | 4096 | Pristine generated sections retained per server world for overlapping zoom halos, 0 to 16384. The same limit bounds sky-top columns. Zero disables retention. Live and saved edits take precedence | `ZoomSource` |
+| `chunks3.zoom.cubes.inFlight` | 12 | Zoom cubes tiles decoded and meshed at once on the client, 1 to 32 | `ZoomPatch` |
 | `chunks3.zoom.cubes.uploadMs` | 2 | Milliseconds a frame spends putting zoom cubes' meshes on the GPU, 0.1 to 50; the first mesh always goes | `ZoomPatch` |
 | `chunks3.far.coverFrom` | 1 | The finest far level whose ground cover is evened out; 1 includes the finest level, 2-block voxels, which fills the screen through a zoom, and 2 leaves it with the cover of its own blocks, as before. On level 1 only natural ground is evened, so blocks a player built keep their own material; levels 2 and up even every block | `FarMesher` |
 | `chunks3.far.buildFill` | 8 | How much of a coarse voxel a player build must fill to show far away, as 1/N | `FarBuilds` |

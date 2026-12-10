@@ -1308,12 +1308,18 @@ final class VanillaTerrain {
         }
 
         private static DensityFunction held(DensityFunction function) throws ReflectiveOperationException {
-            while (function.getClass().isRecord()) {
-                RecordComponent[] parts = function.getClass().getRecordComponents();
-                if (parts.length != 1 || !Holder.class.isAssignableFrom(parts[0].getType())) break;
-                Method read = parts[0].getAccessor();
-                read.setAccessible(true);
-                function = (DensityFunction) ((Holder<?>) read.invoke(function)).value();
+            while (true) {
+                if (function instanceof DensityFunctions.HolderHolder h) {
+                    function = h.function().value();
+                } else if (function.getClass().isRecord()) {
+                    RecordComponent[] parts = function.getClass().getRecordComponents();
+                    if (parts.length != 1 || !Holder.class.isAssignableFrom(parts[0].getType())) break;
+                    Method read = parts[0].getAccessor();
+                    read.setAccessible(true);
+                    function = (DensityFunction) ((Holder<?>) read.invoke(function)).value();
+                } else {
+                    break;
+                }
             }
             return function;
         }
@@ -1480,8 +1486,13 @@ final class VanillaTerrain {
         @Nullable private static Field findField(Class<?> owner, Class<?> type) {
             for (Field f : owner.getDeclaredFields()) {
                 if (f.getType() == type && !Modifier.isStatic(f.getModifiers())) {
-                    f.setAccessible(true);
-                    return f;
+                    try {
+                        f.setAccessible(true);
+                        return f;
+                    } catch (RuntimeException inaccessible) {
+                        LOGGER.warn("FastOctave could not access {}.{}", owner.getSimpleName(), f.getName(), inaccessible);
+                        return null;
+                    }
                 }
             }
             return null;
@@ -1881,22 +1892,49 @@ final class VanillaTerrain {
             this.locations = locations; this.values = values; this.derivatives = derivatives;
         }
 
-        @Nullable static CompiledSpline compile(CubicSpline<DensityFunctions.Spline.Point, DensityFunctions.Spline.Coordinate> spline) {
+        @Nullable private static ResourceKey<DensityFunction> resolveCoordKey(Holder<DensityFunction> holder) {
+            Optional<ResourceKey<DensityFunction>> direct = holder.unwrapKey();
+            if (direct.isPresent()) return direct.get();
+            DensityFunction f = holder.value();
+            for (int hops = 0; hops < 16; hops++) {
+                if (f instanceof DensityFunctions.HolderHolder h) {
+                    Optional<ResourceKey<DensityFunction>> nested = h.function().unwrapKey();
+                    if (nested.isPresent()) return nested.get();
+                    f = h.function().value();
+                } else if (f instanceof DensityFunctions.MarkerOrMarked m) {
+                    f = m.wrapped();
+                } else {
+                    break;
+                }
+            }
+            return null;
+        }
+
+        @Nullable static CompiledSpline compile(CubicSpline<DensityFunctions.Spline.Point, DensityFunctions.Spline.Coordinate> spline,
+                                                StringBuilder failureReason) {
             if (spline instanceof CubicSpline.Constant<?, ?> c) return new CompiledSpline(c.value());
-            if (!(spline instanceof CubicSpline.Multipoint<DensityFunctions.Spline.Point, DensityFunctions.Spline.Coordinate> mp)) return null;
-            Optional<ResourceKey<DensityFunction>> keyOpt = mp.coordinate().function().unwrapKey();
-            if (keyOpt.isEmpty()) return null;
-            ResourceKey<DensityFunction> key = keyOpt.get();
+            if (!(spline instanceof CubicSpline.Multipoint<DensityFunctions.Spline.Point, DensityFunctions.Spline.Coordinate> mp)) {
+                failureReason.append("non_multipoint:").append(spline.getClass().getSimpleName());
+                return null;
+            }
+            ResourceKey<DensityFunction> key = resolveCoordKey(mp.coordinate().function());
+            if (key == null) {
+                failureReason.append("unkeyed_coord:").append(mp.coordinate());
+                return null;
+            }
             int coord;
             if (key.equals(NoiseRouterData.CONTINENTS) || key.equals(NoiseRouterData.CONTINENTS_LARGE)) coord = 0;
             else if (key.equals(NoiseRouterData.EROSION) || key.equals(NoiseRouterData.EROSION_LARGE)) coord = 1;
             else if (key.equals(NoiseRouterData.RIDGES)) coord = 2;
             else if (key.equals(NoiseRouterData.RIDGES_FOLDED)) coord = 3;
-            else return null;
+            else {
+                failureReason.append("unknown_coord:").append(key.location());
+                return null;
+            }
             List<CubicSpline<DensityFunctions.Spline.Point, DensityFunctions.Spline.Coordinate>> rawVals = mp.values();
             CompiledSpline[] vals = new CompiledSpline[rawVals.size()];
             for (int i = 0; i < vals.length; i++) {
-                vals[i] = compile(rawVals.get(i));
+                vals[i] = compile(rawVals.get(i), failureReason);
                 if (vals[i] == null) return null;
             }
             return new CompiledSpline(coord, mp.locations().clone(), vals, mp.derivatives().clone());
@@ -2365,7 +2403,12 @@ final class VanillaTerrain {
             return Climate.target((float) t, (float) v, (float) c, (float) e, (float) d, (float) r);
         }
 
-        // Structural AST inspection (100% mapping-independent via registry codec keys & record component types) ---
+        // Structural AST inspection (public APIs + codec keys; handles both Java-built MulOrAdd and JSON-loaded Ap2) ---
+
+        @Nullable private static CompiledOverworld fail(String reason) {
+            LOGGER.warn("CompiledOverworld disabled ({})", reason);
+            return null;
+        }
 
         @Nullable private static String typePath(DensityFunction f) {
             try {
@@ -2377,52 +2420,84 @@ final class VanillaTerrain {
         }
 
         private static DensityFunction unwrap(DensityFunction f) {
-            while (true) {
+            for (int hops = 0; hops < 32; hops++) {
                 if (f instanceof DensityFunctions.HolderHolder h) f = h.function().value();
                 else if (f instanceof DensityFunctions.MarkerOrMarked m) f = m.wrapped();
                 else return f;
             }
+            return f;
         }
 
-        /** Extracts record components by type. */
-        private record Parts(List<DensityFunction> fns, List<Double> doubles, List<Integer> ints,
-                             @Nullable DensityFunction.NoiseHolder noise) {}
+        private static boolean isBlendAlpha(DensityFunction f) {
+            f = unwrap(f);
+            return f == DensityFunctions.blendAlpha() || "blend_alpha".equals(typePath(f));
+        }
+
+        private static boolean isBlendOffset(DensityFunction f) {
+            f = unwrap(f);
+            return f == DensityFunctions.blendOffset() || "blend_offset".equals(typePath(f));
+        }
+
+        /** Extracts record components by type (skips {@code setAccessible} for public record classes/accessors). */
+        private record Parts(List<DensityFunction> fns, List<Double> doubles, @Nullable DensityFunction.NoiseHolder noise) {}
 
         @Nullable private static Parts parts(DensityFunction f) throws ReflectiveOperationException {
             Class<?> cls = f.getClass();
             if (!cls.isRecord()) return null;
-            List<DensityFunction> fns = new ArrayList<>();
-            List<Double> doubles = new ArrayList<>();
-            List<Integer> ints = new ArrayList<>();
+            boolean pubClass = Modifier.isPublic(cls.getModifiers());
+            List<DensityFunction> fns = new ArrayList<>(3);
+            List<Double> doubles = new ArrayList<>(3);
             DensityFunction.NoiseHolder noise = null;
             for (RecordComponent rc : cls.getRecordComponents()) {
                 Method acc = rc.getAccessor();
-                acc.setAccessible(true);
+                if (!pubClass || !Modifier.isPublic(acc.getModifiers())) acc.setAccessible(true);
                 Class<?> t = rc.getType();
                 if (DensityFunction.class.isAssignableFrom(t)) fns.add((DensityFunction) acc.invoke(f));
                 else if (t == double.class) doubles.add((Double) acc.invoke(f));
-                else if (t == int.class) ints.add((Integer) acc.invoke(f));
                 else if (t == DensityFunction.NoiseHolder.class) noise = (DensityFunction.NoiseHolder) acc.invoke(f);
             }
-            return new Parts(fns, doubles, ints, noise);
+            return new Parts(fns, doubles, noise);
         }
 
-        @Nullable private static Double constantValue(DensityFunction f) throws ReflectiveOperationException {
+        /** Reads a constant's value via public {@link DensityFunction#minValue()}/{@link DensityFunction#maxValue()} (zero reflection). */
+        @Nullable private static Double constantValue(DensityFunction f) {
             f = unwrap(f);
             if (!"constant".equals(typePath(f))) return null;
-            Parts p = parts(f);
-            return p != null && p.doubles.size() == 1 ? p.doubles.get(0) : null;
+            double min = f.minValue();
+            return min == f.maxValue() ? min : null;
         }
 
-        /** Matches MulOrAdd(op, input, min, max, arg) returning (input, arg), or null. */
+        /** Verifies {@code YClampedGradient(-64, 320, 1.5, -1.5)} via public {@link DensityFunction#DIRECT_CODEC} (zero reflection). */
+        private static boolean isOverworldYGradient(DensityFunction f) {
+            f = unwrap(f);
+            if (!"y_clamped_gradient".equals(typePath(f))) return false;
+            var encoded = DensityFunction.DIRECT_CODEC.encodeStart(JsonOps.INSTANCE, f).result();
+            if (encoded.isEmpty() || !encoded.get().isJsonObject()) return false;
+            JsonObject obj = encoded.get().getAsJsonObject();
+            return obj.has("from_y") && obj.get("from_y").getAsInt() == -64
+                    && obj.has("to_y") && obj.get("to_y").getAsInt() == 320
+                    && obj.has("from_value") && obj.get("from_value").getAsDouble() == 1.5
+                    && obj.has("to_value") && obj.get("to_value").getAsDouble() == -1.5;
+        }
+
+        /** Matches MulOrAdd(op, input, min, max, arg) OR JSON-loaded Ap2(op, Constant, input) / Ap2(op, input, Constant). */
         private record ConstOp(DensityFunction input, double arg) {}
 
         @Nullable private static ConstOp matchConstOp(DensityFunction f, String op) throws ReflectiveOperationException {
             f = unwrap(f);
             if (!op.equals(typePath(f))) return null;
             Parts p = parts(f);
-            if (p != null && p.fns.size() == 1 && p.doubles.size() == 3) {
+            if (p == null) return null;
+            if (p.fns.size() == 1 && p.doubles.size() == 3) {
                 return new ConstOp(p.fns.get(0), p.doubles.get(2));
+            }
+            // Datapack JSON decodes binary operands through HOLDER_HELPER_CODEC -> HolderHolder(Direct(Constant)),
+            // so TwoArgumentSimpleFunction.create produces Ap2 instead of MulOrAdd.
+            if (p.fns.size() == 2) {
+                Double c0 = constantValue(p.fns.get(0));
+                if (c0 != null) return new ConstOp(p.fns.get(1), c0);
+                Double c1 = constantValue(p.fns.get(1));
+                if (c1 != null) return new ConstOp(p.fns.get(0), c1);
             }
             return null;
         }
@@ -2449,11 +2524,11 @@ final class VanillaTerrain {
                 double c = outerAdd.arg;
                 DensityFunction[] mul = matchBinary(outerAdd.input, "mul");
                 if (mul != null) {
-                    DensityFunction other = "blend_alpha".equals(typePath(unwrap(mul[0]))) ? mul[1]
-                            : "blend_alpha".equals(typePath(unwrap(mul[1]))) ? mul[0] : null;
+                    DensityFunction other = isBlendAlpha(mul[0]) ? mul[1] : isBlendAlpha(mul[1]) ? mul[0] : null;
                     if (other != null) {
                         ConstOp innerAdd = matchConstOp(other, "add");
                         if (innerAdd != null && Math.abs(innerAdd.arg + c) < 1e-12) return unwrap(innerAdd.input);
+                        if (Math.abs(c) < 1e-12) return unwrap(other);
                     }
                 }
             }
@@ -2464,11 +2539,17 @@ final class VanillaTerrain {
                     DensityFunction[] t0 = matchBinary(add[i], "mul");
                     DensityFunction[] t1 = matchBinary(add[1 - i], "mul");
                     if (t0 == null || t1 == null) continue;
-                    boolean hasBlendOffset = "blend_offset".equals(typePath(unwrap(t0[0]))) || "blend_offset".equals(typePath(unwrap(t0[1])));
+                    boolean hasBlendOffset = isBlendOffset(t0[0]) || isBlendOffset(t0[1]);
                     if (!hasBlendOffset) continue;
-                    if ("blend_alpha".equals(typePath(unwrap(t1[0])))) return unwrap(t1[1]);
-                    if ("blend_alpha".equals(typePath(unwrap(t1[1])))) return unwrap(t1[0]);
+                    if (isBlendAlpha(t1[0])) return unwrap(t1[1]);
+                    if (isBlendAlpha(t1[1])) return unwrap(t1[0]);
                 }
+            }
+            // Form 3 (simplified zero fallback): mul(blend_alpha, expr)
+            DensityFunction[] mul = matchBinary(f, "mul");
+            if (mul != null) {
+                if (isBlendAlpha(mul[0])) return unwrap(mul[1]);
+                if (isBlendAlpha(mul[1])) return unwrap(mul[0]);
             }
             return f;
         }
@@ -2501,24 +2582,34 @@ final class VanillaTerrain {
             try {
                 // 1. Extract 2D climate shifted noises from router.
                 ShiftedSpec tempSpec = extractShifted2D(router.temperature());
+                if (tempSpec == null) return fail("step=router.temperature:" + typePath(unwrap(router.temperature())));
                 ShiftedSpec vegSpec = extractShifted2D(router.vegetation());
+                if (vegSpec == null) return fail("step=router.vegetation:" + typePath(unwrap(router.vegetation())));
                 ShiftedSpec contSpec = extractShifted2D(router.continents());
+                if (contSpec == null) return fail("step=router.continents:" + typePath(unwrap(router.continents())));
                 ShiftedSpec eroSpec = extractShifted2D(router.erosion());
+                if (eroSpec == null) return fail("step=router.erosion:" + typePath(unwrap(router.erosion())));
                 ShiftedSpec ridSpec = extractShifted2D(router.ridges());
-                if (tempSpec == null || vegSpec == null || contSpec == null || eroSpec == null || ridSpec == null) return null;
+                if (ridSpec == null) return fail("step=router.ridges:" + typePath(unwrap(router.ridges())));
                 ResourceKey<NormalNoise.NoiseParameters> shiftKey = tempSpec.shiftKey;
                 if (!vegSpec.shiftKey.equals(shiftKey) || !contSpec.shiftKey.equals(shiftKey)
-                        || !eroSpec.shiftKey.equals(shiftKey) || !ridSpec.shiftKey.equals(shiftKey)) return null;
+                        || !eroSpec.shiftKey.equals(shiftKey) || !ridSpec.shiftKey.equals(shiftKey)) {
+                    return fail("step=shiftKey_mismatch");
+                }
 
                 // 2. Inspect ground = mul(4.0, quarterNegative(mul(add(depth, jaggedMul), factor))).
                 ConstOp mul4 = matchConstOp(sum.ground, "mul");
-                if (mul4 == null || mul4.arg != 4.0) return null;
+                if (mul4 == null || mul4.arg != 4.0) {
+                    return fail("step=ground.mul4:" + typePath(unwrap(sum.ground)) + ":" + unwrap(sum.ground).getClass().getSimpleName());
+                }
                 DensityFunction qn = unwrap(mul4.input);
-                if (!"quarter_negative".equals(typePath(qn))) return null;
+                if (!"quarter_negative".equals(typePath(qn))) {
+                    return fail("step=ground.quarter_negative:" + typePath(qn));
+                }
                 Parts qnParts = parts(qn);
-                if (qnParts == null || qnParts.fns.size() != 1) return null;
+                if (qnParts == null || qnParts.fns.size() != 1) return fail("step=ground.quarter_negative_parts");
                 DensityFunction[] gradMul = matchBinary(qnParts.fns.get(0), "mul");
-                if (gradMul == null) return null;
+                if (gradMul == null) return fail("step=ground.gradMul:" + typePath(unwrap(qnParts.fns.get(0))));
 
                 // Identify (factorFn, add(depth, jaggedMul)) in either operand order.
                 DensityFunction factorRaw = null;
@@ -2532,9 +2623,12 @@ final class VanillaTerrain {
                         break;
                     }
                 }
-                if (factorRaw == null || depthPlusJag == null) return null;
+                if (factorRaw == null || depthPlusJag == null) {
+                    return fail("step=ground.factor_or_depthPlusJag:"
+                            + typePath(unwrap(gradMul[0])) + "," + typePath(unwrap(gradMul[1])));
+                }
                 DensityFunctions.Spline factorSplineDf = (DensityFunctions.Spline) factorRaw;
-                if (factorSplineDf.minValue() <= 0.0) return null;
+                if (factorSplineDf.minValue() <= 0.0) return fail("step=factor.minValue=" + factorSplineDf.minValue());
 
                 // Identify depth = add(YClampedGradient(-64, 320, 1.5, -1.5), offset) and jagged = mul(jaggedness, halfNeg(jaggedNoise)).
                 DensityFunctions.Spline offsetSplineDf = null;
@@ -2550,15 +2644,9 @@ final class VanillaTerrain {
                     // Match depthAdd = YClampedGradient + offset
                     DensityFunction offsetCand = null;
                     for (int j = 0; j < 2; j++) {
-                        DensityFunction yg = unwrap(depthAdd[j]);
-                        if ("y_clamped_gradient".equals(typePath(yg))) {
-                            Parts yp = parts(yg);
-                            if (yp != null && yp.ints.size() == 2 && yp.doubles.size() == 2
-                                    && yp.ints.get(0) == -64 && yp.ints.get(1) == 320
-                                    && yp.doubles.get(0) == 1.5 && yp.doubles.get(1) == -1.5) {
-                                offsetCand = unwrapBlending(depthAdd[1 - j]);
-                                break;
-                            }
+                        if (isOverworldYGradient(depthAdd[j])) {
+                            offsetCand = unwrapBlending(depthAdd[1 - j]);
+                            break;
                         }
                     }
                     if (offsetCand == null) continue;
@@ -2598,24 +2686,36 @@ final class VanillaTerrain {
                     jaggedScale = jScale;
                     break;
                 }
-                if (offsetSplineDf == null || jaggedSplineDf == null || jaggedNoiseKey == null) return null;
+                if (offsetSplineDf == null || jaggedSplineDf == null || jaggedNoiseKey == null) {
+                    return fail("step=ground.depth_or_jagged:"
+                            + typePath(unwrap(depthPlusJag[0])) + "," + typePath(unwrap(depthPlusJag[1])));
+                }
 
                 // 3. Compile splines, 2D noises, and 3D blended noise.
-                CompiledSpline offSpline = CompiledSpline.compile(offsetSplineDf.spline());
-                CompiledSpline facSpline = CompiledSpline.compile(factorSplineDf.spline());
-                CompiledSpline jagSpline = CompiledSpline.compile(jaggedSplineDf.spline());
-                if (offSpline == null || facSpline == null || jagSpline == null) return null;
+                StringBuilder splineErr = new StringBuilder();
+                CompiledSpline offSpline = CompiledSpline.compile(offsetSplineDf.spline(), splineErr);
+                if (offSpline == null) return fail("step=spline.offset:" + splineErr);
+                CompiledSpline facSpline = CompiledSpline.compile(factorSplineDf.spline(), splineErr);
+                if (facSpline == null) return fail("step=spline.factor:" + splineErr);
+                CompiledSpline jagSpline = CompiledSpline.compile(jaggedSplineDf.spline(), splineErr);
+                if (jagSpline == null) return fail("step=spline.jagged:" + splineErr);
 
                 FastNormalNoise fShift = FastNormalNoise.of(state.getOrCreateNoise(shiftKey), true);
+                if (fShift == null) return fail("step=noise.shift");
                 FastNormalNoise fTemp = FastNormalNoise.of(state.getOrCreateNoise(tempSpec.noiseKey), false);
+                if (fTemp == null) return fail("step=noise.temp");
                 FastNormalNoise fVeg = FastNormalNoise.of(state.getOrCreateNoise(vegSpec.noiseKey), false);
+                if (fVeg == null) return fail("step=noise.veg");
                 FastNormalNoise fCont = FastNormalNoise.of(state.getOrCreateNoise(contSpec.noiseKey), false);
+                if (fCont == null) return fail("step=noise.cont");
                 FastNormalNoise fEro = FastNormalNoise.of(state.getOrCreateNoise(eroSpec.noiseKey), false);
+                if (fEro == null) return fail("step=noise.erosion");
                 FastNormalNoise fRid = FastNormalNoise.of(state.getOrCreateNoise(ridSpec.noiseKey), false);
+                if (fRid == null) return fail("step=noise.ridges");
                 FastNormalNoise fJag = FastNormalNoise.of(state.getOrCreateNoise(jaggedNoiseKey), false);
+                if (fJag == null) return fail("step=noise.jagged");
                 FastBlendedNoise fBlended = FastBlendedNoise.of(wiredBlended, sum);
-                if (fShift == null || fTemp == null || fVeg == null || fCont == null
-                        || fEro == null || fRid == null || fJag == null || fBlended == null) return null;
+                if (fBlended == null) return fail("step=noise.blended");
 
                 CompiledOverworld compiled = new CompiledOverworld(
                         fShift, fTemp, fVeg, fCont, fEro, fRid, fJag,
@@ -2632,13 +2732,23 @@ final class VanillaTerrain {
                 for (int[] p : probes) {
                     int px = p[0], py = p[1], pz = p[2];
                     DensityFunction.SinglePointContext ctx = new DensityFunction.SinglePointContext(px, py, pz);
-                    if (Math.abs(compiled.groundAt(px, py, pz) - wiredGround.compute(ctx)) > 1e-5) return null;
-                    if (Math.abs(compiled.depthAt(px, py, pz) - wiredDepth.compute(ctx)) > 1e-5) return null;
+                    double cg = compiled.groundAt(px, py, pz), wg = wiredGround.compute(ctx);
+                    if (Math.abs(cg - wg) > 1e-5) {
+                        return fail("step=selfTest.ground@" + px + "," + py + "," + pz + ":compiled=" + cg + ",wired=" + wg);
+                    }
+                    double cd = compiled.depthAt(px, py, pz), wd = wiredDepth.compute(ctx);
+                    if (Math.abs(cd - wd) > 1e-5) {
+                        return fail("step=selfTest.depth@" + px + "," + py + "," + pz + ":compiled=" + cd + ",wired=" + wd);
+                    }
                     int qx = QuartPos.fromBlock(px), qy = QuartPos.fromBlock(py), qz = QuartPos.fromBlock(pz);
-                    if (!compiled.targetPoint(qx, qy, qz).equals(wiredClimate.sample(qx, qy, qz))) return null;
+                    Climate.TargetPoint ct = compiled.targetPoint(qx, qy, qz), wt = wiredClimate.sample(qx, qy, qz);
+                    if (!ct.equals(wt)) {
+                        return fail("step=selfTest.climate@" + px + "," + py + "," + pz + ":compiled=" + ct + ",wired=" + wt);
+                    }
                 }
                 return compiled;
             } catch (ReflectiveOperationException | RuntimeException failure) {
+                LOGGER.warn("CompiledOverworld disabled (exception: {})", failure.toString(), failure);
                 return null;
             }
         }

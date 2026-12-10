@@ -45,6 +45,7 @@ final class FarWaterShader {
             uniform float EarthTime;
             uniform vec4 EarthCamera;
             uniform float EarthEdge;
+            uniform float EarthNearReach;
             uniform float EarthAtmosphere;
             uniform vec4 EarthWaterSprite;
             uniform int EarthPrecise;
@@ -120,6 +121,8 @@ final class FarWaterShader {
         }
         int uEdge = GL20C.glGetUniformLocation(program, "EarthEdge");
         if (uEdge >= 0) GL20C.glUniform1f(uEdge, edge);
+        int uNear = GL20C.glGetUniformLocation(program, "EarthNearReach");
+        if (uNear >= 0) GL20C.glUniform1f(uNear, FarLod.nearReach());
         int uAtmo = GL20C.glGetUniformLocation(program, "EarthAtmosphere");
         if (uAtmo >= 0) GL20C.glUniform1f(uAtmo, atmosphere);
         int uSprite = GL20C.glGetUniformLocation(program, "EarthWaterSprite");

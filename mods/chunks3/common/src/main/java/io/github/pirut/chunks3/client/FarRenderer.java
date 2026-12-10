@@ -123,7 +123,7 @@ public final class FarRenderer {
     /** How long each level's fades last at the camera's speed. */
     private final FarFade fadeLength = new FarFade();
     private static final int PLAN_TICKS = 10, MASK_TICKS = 4, RETRY_TICKS = 200, KEEP_TICKS = 1200, MAX_COLUMNS = 8000,
-            FIRST_SETTLE_TICKS = 0, SETTLE_TICKS = 3, NEIGHBOUR_SETTLE_TICKS = 8, HIDDEN_SETTLE_TICKS = 40, MESHES_IN_FLIGHT = 128;
+            FIRST_SETTLE_TICKS = 0, SETTLE_TICKS = 3, NEIGHBOUR_SETTLE_TICKS = 8, HIDDEN_SETTLE_TICKS = 40, MESHES_IN_FLIGHT = 512;
     /** Speeds only elytra and the jet stream reach, in blocks a second. */
     static final double FAST_BLOCKS_PER_SECOND = 200, JET_BLOCKS_PER_SECOND = 800;
     /** The finest level at jet stream speed: 64-block voxels, as before the far levels reached farther. */
@@ -154,7 +154,7 @@ public final class FarRenderer {
      * what the player wants most now: with every missing column asked for at once, a walk or a turn
      * left thousands queued in the old order, and the view in front waited behind them.
      */
-    private static final int IN_FLIGHT = Integer.getInteger("chunks3.far.inFlight", 192);
+    private static final int IN_FLIGHT = Integer.getInteger("chunks3.far.inFlight", 512);
     /**
      * The most asked for at once when the server keeps up (see {@link FarRequestWindow}), {@code
      * -Dchunks3.far.mostInFlight}; setting {@code chunks3.far.inFlight} keeps it at that number as before.
@@ -1221,6 +1221,9 @@ public final class FarRenderer {
         lookX = -Math.sin(yaw);
         lookZ = Math.cos(yaw);
         int bx = player.getBlockX(), bz = player.getBlockZ();
+        lastSubmitBx = bx;
+        lastSubmitBz = bz;
+        hasSubmitCoords = true;
         zoom(player);
         if (patch != null) {
             patch.setShaderPackActive(ShaderBlocks.packInUse());
@@ -2345,7 +2348,13 @@ public final class FarRenderer {
             }
             if (budget != null) budget.spend(written);
         }
+        if (!all && hasSubmitCoords && meshing < meshCap / 2 && !dueColumns.isEmpty()) {
+            submitDue(lastSubmitBx, lastSubmitBz);
+        }
     }
+
+    private boolean hasSubmitCoords;
+    private int lastSubmitBx, lastSubmitBz;
 
     @Nullable private Upload pendingUpload;
 

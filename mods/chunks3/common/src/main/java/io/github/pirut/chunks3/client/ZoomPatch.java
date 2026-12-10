@@ -1252,17 +1252,35 @@ final class ZoomPatch {
         int[] blendFunc = {GL11C.glGetInteger(GL14C.GL_BLEND_SRC_RGB), GL11C.glGetInteger(GL14C.GL_BLEND_DST_RGB),
                 GL11C.glGetInteger(GL14C.GL_BLEND_SRC_ALPHA), GL11C.glGetInteger(GL14C.GL_BLEND_DST_ALPHA)};
         int[] units = {ATLAS_UNIT, BLOCKS_UNIT, LIGHT_UNIT}, textures = new int[3];
-        int atlas = Minecraft.getInstance().getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId();
-        boolean useBehindBlocks = gameProjection != null && farInverse != null && FarBlockDepth.texture() != 0;
-        int[] bind = {atlas, useBehindBlocks ? FarBlockDepth.texture() : 0, RenderSystem.getShaderTexture(2)};
         for (int i = 0; i < 3; i++) {
             GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + units[i]);
             textures[i] = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
-            if (bind[i] != 0) GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, bind[i]);
         }
+        boolean turnedOnLight = false;
         VerticalView heights = ViewHeights.far(camera.y);
-        int clipWas = heights != null ? ViewHeights.clip(true) : 0;
+        boolean clipped = false;
+        int clipWas = 0;
         try {
+            // Ensure the lightmap layer is active (e.g. drawTranslucent runs after RenderType.translucent().clearRenderState(),
+            // which calls turnOffLightLayer() and sets RenderSystem.getShaderTexture(2) to 0).
+            int lightTex = RenderSystem.getShaderTexture(2);
+            if (lightTex == 0) {
+                GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + LIGHT_UNIT);
+                Minecraft.getInstance().gameRenderer.lightTexture().turnOnLightLayer();
+                turnedOnLight = true;
+                lightTex = RenderSystem.getShaderTexture(2);
+            }
+            int atlas = Minecraft.getInstance().getTextureManager().getTexture(InventoryMenu.BLOCK_ATLAS).getId();
+            boolean useBehindBlocks = gameProjection != null && farInverse != null && FarBlockDepth.texture() != 0;
+            int[] bind = {atlas, useBehindBlocks ? FarBlockDepth.texture() : 0, lightTex};
+            for (int i = 0; i < 3; i++) {
+                GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + units[i]);
+                if (bind[i] != 0) GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, bind[i]);
+            }
+            if (heights != null) {
+                clipWas = ViewHeights.clip(true);
+                clipped = true;
+            }
             GlStateManager._glUseProgram(program);
             try (MemoryStack stack = MemoryStack.stackPush()) {
                 FloatBuffer matrix = stack.mallocFloat(16);
@@ -1285,6 +1303,8 @@ final class ZoomPatch {
             GL20C.glUniform4f(shader.location("earth_FogColor"), fog[0], fog[1], fog[2], fog[3]);
             GL20C.glUniform4f(shader.location("earth_ColorModulator"), colour[0], colour[1], colour[2], colour[3]);
             GL20C.glUniform1f(shader.location("earth_Edge"), FarRenderer.edge());
+            GL20C.glUniform1f(shader.location("earth_CameraAlt"), (float) camera.y);
+            GL20C.glUniform1f(shader.location("earth_NearReach"), FarLod.nearReach());
             GL20C.glUniform1f(shader.location("earth_Atmosphere"), atmosphere);
             GL20C.glUniform1f(shader.location("earth_Curvature"), curvature);
             float[] viewBounds = ViewHeights.relative(heights, camera.y, verticalViewBounds);
@@ -1294,10 +1314,10 @@ final class ZoomPatch {
             GL20C.glUniform1f(shader.location("earth_Haze"), haze);
             ClientLevel level = Minecraft.getInstance().level;
             float sunAngle = level == null ? 0.0F : level.getSunAngle(partialTick);
-            float sx = -(float) Math.sin(sunAngle), sy = (float) Math.cos(sunAngle), strength = 0.9F;
-            if (sy < 0.0F) { sx = -sx; sy = -sy; strength = 0.35F; }
-            float slen = (float) Math.sqrt(sx * sx + sy * sy + 0.3F * 0.3F);
-            GL20C.glUniform4f(shader.location("earth_Sun"), sx / slen, sy / slen, 0.3F / slen, strength);
+            float sx = -(float) Math.sin(sunAngle), sy = (float) Math.cos(sunAngle);
+            float lx = sy < 0.0F ? -sx : sx, ly = Math.abs(sy), lz = 0.30F;
+            float slen = (float) Math.sqrt(lx * lx + ly * ly + lz * lz);
+            GL20C.glUniform4f(shader.location("earth_Sun"), lx / slen, ly / slen, lz / slen, sy);
 
             GL11C.glEnable(GL11C.GL_DEPTH_TEST);
             GL11C.glDepthFunc(GL11C.GL_LEQUAL);
@@ -1352,13 +1372,20 @@ final class ZoomPatch {
                 }
             }
         } finally {
-            if (heights != null) ViewHeights.restoreClip(clipWas);
+            if (clipped) ViewHeights.restoreClip(clipWas);
             CubeBuffer.unbind();
+            if (turnedOnLight) {
+                GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + LIGHT_UNIT);
+                GlStateManager._bindTexture(textures[2]);
+            }
             for (int i = 0; i < 3; i++) {
                 GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + units[i]);
                 GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, textures[i]);
             }
             GlStateManager._activeTexture(active);
+            if (turnedOnLight) {
+                Minecraft.getInstance().gameRenderer.lightTexture().turnOffLightLayer();
+            }
             GL30C.glBindVertexArray(heldVao);
             GlStateManager._glUseProgram(heldProgram);
             GL11C.glDepthFunc(depthFunc);

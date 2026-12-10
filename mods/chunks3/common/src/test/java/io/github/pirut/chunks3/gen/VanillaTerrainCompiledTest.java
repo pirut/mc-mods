@@ -2,16 +2,32 @@ package io.github.pirut.chunks3.gen;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.google.gson.JsonElement;
+import com.mojang.serialization.JsonOps;
+import com.mojang.serialization.Lifecycle;
 import java.util.List;
+import java.util.Optional;
 import java.util.Random;
+import java.util.stream.Stream;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderGetter;
+import net.minecraft.core.HolderLookup;
 import net.minecraft.core.IdMap;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
 import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.level.levelgen.DensityFunction;
+import net.minecraft.world.level.levelgen.DensityFunctions;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -247,5 +263,145 @@ class VanillaTerrainCompiledTest {
         assertEquals(Blocks.GOLD_BLOCK.defaultBlockState(), decoded.block(1, 0, 2));
 
         assertTrue(new HighlandsGenerator(42L, SurfacePacketFixtures.biomes()).farBlocks());
+    }
+
+    /**
+     * Simulates live NeoForge/Minecraft datapack JSON loading by round-tripping every density function and
+     * {@link NoiseGeneratorSettings#OVERWORLD} through {@link RegistryOps} + {@link JsonOps}. Because
+     * {@link DensityFunction#HOLDER_HELPER_CODEC} wraps operands in {@link DensityFunctions.HolderHolder}, JSON
+     * loading produces {@code Ap2(MUL/ADD, HolderHolder(Constant), ...)} instead of {@code MulOrAdd}; verifies
+     * {@link VanillaTerrain} activates both compiled terrain and compiled biomes with exact numerical parity.
+     */
+    @Test void jsonRoundTripActivatesCompiledFastPathAndMatchesVanilla() throws Exception {
+        Registry<Biome> biomes = SurfacePacketFixtures.biomes();
+        HolderLookup.Provider vanillaLookup = VanillaRegistries.createLookup();
+        RegistryOps<JsonElement> encodeOps = vanillaLookup.createSerializationContext(JsonOps.INSTANCE);
+
+        MappedRegistry<DensityFunction> jsonDfs = new MappedRegistry<>(Registries.DENSITY_FUNCTION, Lifecycle.stable());
+        HolderGetter<DensityFunction> dfGetter = jsonDfs.createRegistrationLookup();
+        MappedRegistry<NoiseGeneratorSettings> jsonSettings = new MappedRegistry<>(Registries.NOISE_SETTINGS, Lifecycle.stable());
+        HolderGetter<NoiseGeneratorSettings> settingsGetter = jsonSettings.createRegistrationLookup();
+
+        RegistryOps.RegistryInfoLookup decodeInfo = new RegistryOps.RegistryInfoLookup() {
+            @Override @SuppressWarnings("unchecked")
+            public <T> Optional<RegistryOps.RegistryInfo<T>> lookup(ResourceKey<? extends Registry<? extends T>> key) {
+                if (key.equals(Registries.DENSITY_FUNCTION)) {
+                    return Optional.of((RegistryOps.RegistryInfo<T>) new RegistryOps.RegistryInfo<>(
+                            jsonDfs.holderOwner(), dfGetter, Lifecycle.stable()));
+                }
+                if (key.equals(Registries.NOISE_SETTINGS)) {
+                    return Optional.of((RegistryOps.RegistryInfo<T>) new RegistryOps.RegistryInfo<>(
+                            jsonSettings.holderOwner(), settingsGetter, Lifecycle.stable()));
+                }
+                return vanillaLookup.lookup(key).map(RegistryOps.RegistryInfo::fromRegistryLookup);
+            }
+        };
+        RegistryOps<JsonElement> decodeOps = RegistryOps.create(JsonOps.INSTANCE, decodeInfo);
+
+        vanillaLookup.lookupOrThrow(Registries.DENSITY_FUNCTION).listElements().forEach(holder -> {
+            JsonElement encoded = DensityFunction.DIRECT_CODEC.encodeStart(encodeOps, holder.value()).getOrThrow();
+            DensityFunction decoded = DensityFunction.DIRECT_CODEC.parse(decodeOps, encoded).getOrThrow();
+            jsonDfs.register(holder.key(), decoded, RegistrationInfo.BUILT_IN);
+        });
+        jsonDfs.freeze();
+
+        Holder<NoiseGeneratorSettings> overworldOrig = vanillaLookup.lookupOrThrow(Registries.NOISE_SETTINGS)
+                .getOrThrow(NoiseGeneratorSettings.OVERWORLD);
+        JsonElement settingsJson = NoiseGeneratorSettings.DIRECT_CODEC.encodeStart(encodeOps, overworldOrig.value()).getOrThrow();
+        NoiseGeneratorSettings settingsDecoded = NoiseGeneratorSettings.DIRECT_CODEC.parse(decodeOps, settingsJson).getOrThrow();
+        jsonSettings.register(NoiseGeneratorSettings.OVERWORLD, settingsDecoded, RegistrationInfo.BUILT_IN);
+        jsonSettings.freeze();
+
+        // Confirm the JSON-decoded sloped_cheese actually produces Ap2 (not MulOrAdd) for the ground*4 node.
+        ResourceKey<DensityFunction> slopedCheeseKey = ResourceKey.create(
+                Registries.DENSITY_FUNCTION, ResourceLocation.withDefaultNamespace("overworld/sloped_cheese"));
+        DensityFunction decodedCheese = jsonDfs.getOrThrow(slopedCheeseKey);
+        var comps = decodedCheese.getClass().getRecordComponents();
+        assertNotNull(comps);
+        DensityFunction firstArg = null;
+        for (var rc : comps) {
+            if (DensityFunction.class.isAssignableFrom(rc.getType())) {
+                var acc = rc.getAccessor();
+                acc.setAccessible(true);
+                firstArg = (DensityFunction) acc.invoke(decodedCheese);
+                break;
+            }
+        }
+        assertNotNull(firstArg);
+        while (firstArg instanceof DensityFunctions.HolderHolder hh) firstArg = hh.function().value();
+        assertTrue(firstArg.getClass().getSimpleName().equals("Ap2"),
+                "JSON-decoded mul(4.0, ...) should be Ap2 (not MulOrAdd), got " + firstArg.getClass().getName());
+
+        HolderLookup.Provider jsonLookup = new HolderLookup.Provider() {
+            @Override public Stream<ResourceKey<? extends Registry<?>>> listRegistries() {
+                return vanillaLookup.listRegistries();
+            }
+            @Override @SuppressWarnings("unchecked")
+            public <T> Optional<HolderLookup.RegistryLookup<T>> lookup(ResourceKey<? extends Registry<? extends T>> key) {
+                if (key.equals(Registries.DENSITY_FUNCTION)) return Optional.of((HolderLookup.RegistryLookup<T>) jsonDfs.asLookup());
+                if (key.equals(Registries.NOISE_SETTINGS)) return Optional.of((HolderLookup.RegistryLookup<T>) jsonSettings.asLookup());
+                return vanillaLookup.lookup(key);
+            }
+        };
+
+        VanillaTerrain jsonFast = new VanillaTerrain(jsonLookup, biomes, 12345L, true);
+        VanillaTerrain jsonRef = new VanillaTerrain(jsonLookup, biomes, 12345L, false);
+        VanillaTerrain javaFast = new VanillaTerrain(vanillaLookup, biomes, 12345L, true);
+
+        assertTrue(jsonFast.compiledFastPath(), "JSON-loaded overworld must activate CompiledOverworld fast path");
+        assertTrue(jsonFast.compiledBiomesActive(), "JSON-loaded overworld must activate CompiledBiomes 5D table");
+        assertTrue(jsonFast.airBound());
+        assertTrue(jsonFast.octaveBound());
+
+        for (int[] base : COORDS) {
+            for (int dz = -6; dz <= 6; dz += 6) for (int dx = -6; dx <= 6; dx += 6) {
+                int x = base[0] + dx, z = base[1] + dz;
+                int refSmooth = jsonRef.farHeight(x, z, true);
+                assertEquals(refSmooth, jsonFast.farHeightSmooth(x, z), "JSON smooth height at " + x + "," + z);
+                assertEquals(javaFast.farHeightSmooth(x, z), jsonFast.farHeightSmooth(x, z), "JSON vs Java smooth at " + x + "," + z);
+
+                int refH = jsonRef.height(x, z);
+                assertEquals(refH, jsonFast.height(x, z), "JSON exact height at " + x + "," + z);
+                assertEquals(javaFast.height(x, z), jsonFast.height(x, z), "JSON vs Java height at " + x + "," + z);
+
+                int by = Math.max(refH, OverworldGenerator.SEA);
+                assertSame(jsonRef.biome(x, by, z), jsonFast.biome(x, by, z), "JSON surface biome at " + x + "," + by + "," + z);
+                assertSame(javaFast.biome(x, by, z), jsonFast.biome(x, by, z), "JSON vs Java biome at " + x + "," + by + "," + z);
+            }
+        }
+    }
+
+    @Test void surfaceGeneratorZoomHelpersMatchFullGenerateAndBatchSkyTops() {
+        OverworldGenerator g = OverworldGeneratorTest.generator();
+        for (int[] chunk : new int[][] {{0, 0}, {78, 100}, {-129, -255}}) {
+            int cx = chunk[0], cz = chunk[1];
+            int[] batchTops = g.skyTopsColumn(cx, cz);
+            int maxGroundExpected = Integer.MIN_VALUE;
+            for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                int wx = (cx << 4) + x, wz = (cz << 4) + z;
+                assertEquals(g.skyTopY(wx, wz), batchTops[z * 16 + x], "skyTopsColumn at " + wx + "," + wz);
+                maxGroundExpected = Math.max(maxGroundExpected, g.surfaceY(wx, wz));
+            }
+            assertEquals(maxGroundExpected, g.maxGround(cx, cz), "batched maxGround at chunk " + cx + "," + cz);
+
+            int highY = g.highestSurface(cx, cz);
+            int surfaceCy = highY >> 4;
+            int skyCy = ((highY + Trees.TALLEST + 64) >> 4) + 1;
+            assertTrue(g.isPureSky(cx, skyCy, cz), "high sky cube is pure sky");
+            assertFalse(g.isPureSky(cx, surfaceCy, cz), "surface cube is not pure sky");
+
+            for (int cy : new int[] {surfaceCy - 1, surfaceCy, surfaceCy + 1, skyCy}) {
+                LevelChunkSection full = g.generate(cx, cy, cz, new java.util.ArrayList<>(), new java.util.ArrayList<>(), new CubeExtras());
+                LevelChunkSection zoom = g.generateZoom(cx, cy, cz);
+                for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                    assertEquals(full.getBlockState(x, y, z), zoom.getBlockState(x, y, z),
+                            "block mismatch at chunk " + cx + "," + cy + "," + cz + " local " + x + "," + y + "," + z);
+                }
+                for (int qy = 0; qy < 4; qy++) for (int qz = 0; qz < 4; qz++) for (int qx = 0; qx < 4; qx++) {
+                    assertEquals(full.getBiomes().get(qx, qy, qz), zoom.getBiomes().get(qx, qy, qz),
+                            "biome mismatch at chunk " + cx + "," + cy + "," + cz);
+                }
+            }
+        }
     }
 }

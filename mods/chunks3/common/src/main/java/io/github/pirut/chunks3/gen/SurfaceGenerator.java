@@ -408,6 +408,30 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         return Math.max(column.max, column.maxWater);
     }
 
+    /**
+     * Batch 16x16 initial sky-blocking block Y for cube column {@code (cx, cz)}, matching the default
+     * {@link #skyTopY(int, int)} ({@link #surfaceY}) while sharing one {@link #columnGrid} evaluation.
+     */
+    public int[] skyTopsColumn(int cx, int cz) {
+        Column col = column(cx, cz);
+        int[] tops = new int[256];
+        for (int z = 0; z < 16; z++) System.arraycopy(col.height, (z + 1) * 18 + 1, tops, z << 4, 16);
+        return tops;
+    }
+
+    /**
+     * Whether cube {@code (cx, cy, cz)} is guaranteed all air by this generator (strictly above terrain,
+     * water, local and overhanging trees, and any structure reaching this column).
+     */
+    public final boolean isPureSky(int cx, int cy, int cz) {
+        Column col = column(cx, cz);
+        int y0 = cy << 4;
+        if (y0 <= Math.max(col.max + vegetation.tallest(cx, cz), col.maxWater)) return false;
+        if (vegetation.hasOverhangingTrees(cx, cz, y0, col.max)) return false;
+        VanillaStructures structures = vanilla;
+        return structures == null || (structures.laidOut(cx, cz) && structures.startsAt(cx, cz).isEmpty());
+    }
+
     @Override public final int surfaceY(int x, int z) {
         Column cached = columns.get(columnKey(x >> 4, z >> 4));
         if (cached != null) return cached.height[((z & 15) + 1) * 18 + (x & 15) + 1];
@@ -430,6 +454,17 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /** Exact maximum ground height per chunk, used as a cheap neighbour bound for sky cubes. */
     private final ConcurrentHashMap<Long, Integer> maxGrounds = new ConcurrentHashMap<>();
 
+    /** Subclass hook for computing the exact maximum ground Y across {@code [x0..x0+15, z0..z0+15]} in a batch. */
+    protected int columnMaxGround(int x0, int z0) {
+        int max = Integer.MIN_VALUE;
+        int[] sample = new int[2];
+        for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
+            ground(x0 + dx, z0 + dz, sample);
+            max = Math.max(max, sample[0]);
+        }
+        return max;
+    }
+
     /** Exact maximum ground height in chunk (cx, cz), scanning all 256 columns without generating surface cover. */
     final int maxGround(int cx, int cz) {
         long key = columnKey(cx, cz);
@@ -440,12 +475,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
         // Worked out outside the map: inside computeIfAbsent the map's bin stayed locked across the terrain reads
         // (a download, at worst), holding up other workers and the thread that sheds caches when memory is short.
-        int x0 = cx << 4, z0 = cz << 4, max = Integer.MIN_VALUE;
-        int[] sample = new int[2];
-        for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
-            ground(x0 + dx, z0 + dz, sample);
-            max = Math.max(max, sample[0]);
-        }
+        int max = columnMaxGround(cx << 4, cz << 4);
         maxGrounds.putIfAbsent(key, max);
         return max;
     }
@@ -1081,6 +1111,35 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         return section;
     }
 
+    /**
+     * Generates a read-only cube's blocks and biomes identically to {@link #generate(int, int, int, List, List, CubeExtras)}
+     * for zoom snapshots, skipping bee-nest NBT, pending-tick lists, and stray entity/tick pruning that
+     * zoom snapshots discard, and fast-pathing pure-sky cubes to a uniform air section.
+     */
+    public LevelChunkSection generateZoom(int cx, int cy, int cz) {
+        Column col = column(cx, cz);
+        int y0 = cy << 4;
+        VanillaStructures structures = vanilla;
+        if (y0 > Math.max(col.max + vegetation.tallest(cx, cz), col.maxWater)
+                && !vegetation.hasOverhangingTrees(cx, cz, y0, col.max)) {
+            LevelChunkSection air = new LevelChunkSection(
+                    new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, AIR, PalettedContainer.Strategy.SECTION_STATES),
+                    biomes(col, col.surface[8 * 16 + 8].biome()));
+            if (structures == null || (structures.laidOut(cx, cz) && structures.startsAt(cx, cz).isEmpty())) {
+                return air;
+            }
+            if (structures.place(air, cx, cy, cz, new ArrayList<>(), new ArrayList<>(), null, null)) {
+                air.recalcBlockCounts();
+            }
+            return air;
+        }
+        LevelChunkSection section = terrain(cx, cy, cz, new ArrayList<>(), new ArrayList<>());
+        if (structures != null && structures.place(section, cx, cy, cz, new ArrayList<>(), new ArrayList<>(), null, null)) {
+            section.recalcBlockCounts();
+        }
+        return section;
+    }
+
     /** The cube, collecting its structures' scheduled ticks (at absolute positions inside the cube). */
     LevelChunkSection generate(int cx, int cy, int cz, List<CompoundTag> blockEntities, List<CompoundTag> entities,
                                List<io.github.pirut.chunks3.CubeCodec.PendingTick<Block>> blockTicks,
@@ -1232,6 +1291,19 @@ public abstract class SurfaceGenerator implements CubeGenerator {
      * column, for biome searches (/locate biome, biome compasses) that sample far and wide.
      */
     @Override public Holder<Biome> biome(int x, int y, int z) {
+        Column cached = columns.get(columnKey(x >> 4, z >> 4));
+        if (cached != null) {
+            int lx = x & 15, lz = z & 15;
+            int gi = (lz + 1) * 18 + lx + 1;
+            int min = Math.min(Math.min(cached.height[gi + 1], cached.height[gi - 1]),
+                    Math.min(Math.min(cached.height[gi + 18], cached.height[gi - 18]), cached.height[gi]));
+            int cy = y >> 4;
+            if ((cy << 4) + 15 < min - 6) {
+                Holder<Biome> cave = below.biome(below.kind(x >> 4, cy, z >> 4));
+                if (cave != null) return cave;
+            }
+            return cached.surface[lz * 16 + lx].biome();
+        }
         int[] sample = new int[2];
         ground(x + 1, z, sample); int east = sample[0];
         ground(x - 1, z, sample); int west = sample[0];

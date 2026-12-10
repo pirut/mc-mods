@@ -79,6 +79,7 @@ void main() {
     vec2 worldXZ = EarthCamera.xz + earthFrom.xz;
     float camAlt = EarthCamera.y;
     float farEdge = EarthEdge;
+    float nearReach = EarthNearReach > 0.0 ? EarthNearReach : 128.0;
     float atmo = EarthAtmosphere;
     vec4 spriteBounds = EarthWaterSprite;
 #else
@@ -87,6 +88,7 @@ void main() {
     vec2 worldXZ = earthFrom.xz;
     float camAlt = 64.0;
     float farEdge = EarthHaze > 0.0 ? 2.5 / EarthHaze : 8192.0;
+    float nearReach = 128.0;
     float atmo = 0.0;
     vec4 spriteBounds = vec4(0.0);
 #endif
@@ -94,7 +96,8 @@ void main() {
     float dist = length(earthFrom);
     vec3 viewDir = dist > 0.001 ? (-earthFrom / dist) : vec3(0.0, 1.0, 0.0);
 
-    // World-space tiled water sprite near the player, smoothly transitioning out before atlas aliasing begins.
+    // World-space tiled water sprite near the player, normalized around 1.0 so vertexColor (already multiplied by
+    // the sprite average) matches vanilla near water seamlessly with zero step as texture detail fades out.
     vec4 baseSample;
     if (spriteBounds.z > spriteBounds.x) {
         float texWeight = 1.0 - smoothstep(72.0, 220.0, dist);
@@ -102,9 +105,10 @@ void main() {
             vec2 tileUv = fract(worldXZ + vec2(waveTime * 0.06, waveTime * 0.04));
             vec2 uv = mix(spriteBounds.xy, spriteBounds.zw, tileUv);
             vec4 tiled = texture(Sampler0, uv);
-            baseSample = vec4(mix(vec3(0.88, 0.91, 0.95), tiled.rgb, texWeight), 1.0);
+            vec3 detailMod = clamp(tiled.rgb * 1.12, vec3(0.72), vec3(1.18));
+            baseSample = vec4(mix(vec3(1.0), detailMod, texWeight), 1.0);
         } else {
-            baseSample = vec4(0.88, 0.91, 0.95, 1.0);
+            baseSample = vec4(1.0);
         }
     } else {
         baseSample = texture(Sampler0, texCoord0);
@@ -112,38 +116,50 @@ void main() {
 
     vec3 baseWater = baseSample.rgb * vertexColor.rgb * ColorModulator.rgb;
 
+    // Smoothly transition from vanilla near-chunk water at the RD edge to full Beer-Lambert depth + Fresnel + waves.
+    float farWater = smoothstep(max(96.0, nearReach * 0.75), max(260.0, nearReach + 128.0), dist);
+
     // Beer-Lambert depth absorption decoded from the quantized vertex alpha (0..32 m water column depth).
     float depthNorm = clamp((vertexColor.a - 0.58) / 0.41, 0.0, 1.0);
     float waterDepth = depthNorm * depthNorm * 32.0;
     vec3 transmittance = exp(-waterDepth * vec3(0.28, 0.10, 0.052));
     vec3 shallowTint = baseWater * vec3(1.12, 1.24, 1.18);
     vec3 deepTint = baseWater * vec3(0.40, 0.62, 0.90);
-    vec3 waterBody = mix(deepTint, shallowTint, clamp(transmittance.g * 0.82 + 0.18, 0.0, 1.0));
-    float baseAlpha = clamp(1.0 - transmittance.r * 0.44, 0.56, 0.985) * ColorModulator.a;
+    vec3 depthBody = mix(deepTint, shallowTint, clamp(transmittance.g * 0.82 + 0.18, 0.0, 1.0));
+    vec3 waterBody = mix(baseWater, depthBody, farWater);
+    float vanillaAlpha = clamp(vertexColor.a * 0.86, 0.68, 0.90) * ColorModulator.a;
+    float depthAlpha = clamp(1.0 - transmittance.r * 0.44, 0.56, 0.985) * ColorModulator.a;
+    float baseAlpha = mix(vanillaAlpha, depthAlpha, farWater);
 
     // Distance-attenuated 2-octave procedural wave normals on horizontal water surfaces.
     vec3 N = normalize(length(earthNormal) > 0.1 ? earthNormal : vec3(0.0, 1.0, 0.0));
-    float dayFactor = smoothstep(-0.12, 0.20, sun.w);
-    float twilight = exp(-sun.w * sun.w * 24.0);
+    float dayFactor = smoothstep(-0.16, 0.16, sun.w);
+    float tw = (sun.w - 0.06) * 4.2;
+    float twilight = exp(-tw * tw);
+    float skyLight = smoothstep(0.03, 0.25, dot(FogColor.rgb, vec3(0.299, 0.587, 0.114)));
+    float dayReflect = clamp(dayFactor + twilight * 0.65, 0.0, 1.0) * skyLight;
     if (N.y > 0.5) {
-        float eps = mix(0.18, 1.6, smoothstep(60.0, 1800.0, dist));
+        float eps = mix(0.16, 1.5, smoothstep(60.0, 1800.0, dist));
         float h0 = earth_waveHeight(worldXZ, waveTime);
         float hx = earth_waveHeight(worldXZ + vec2(eps, 0.0), waveTime);
         float hz = earth_waveHeight(worldXZ + vec2(0.0, eps), waveTime);
-        float waveAmp = (1.0 - smoothstep(180.0, 3200.0, dist)) * 0.16
-                + (1.0 - smoothstep(1800.0, 12000.0, dist)) * 0.045;
+        float waveAmp = (1.0 - smoothstep(140.0, 2800.0, dist)) * 0.22
+                + (1.0 - smoothstep(1600.0, 10000.0, dist)) * 0.055;
         N = normalize(vec3((h0 - hx) / eps * waveAmp, 1.0, (h0 - hz) / eps * waveAmp));
     }
 
-    // Schlick Fresnel sky reflection.
+    // Schlick Fresnel sky reflection (strictly scaled from FogColor at night — zero night glow floor).
     float ndv = clamp(dot(N, viewDir), 0.0, 1.0);
     float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 4.5);
-    vec3 zenithSky = mix(FogColor.rgb * 0.60 + vec3(0.03, 0.06, 0.14),
-            mix(FogColor.rgb * 0.55 + vec3(0.16, 0.34, 0.62), vec3(0.55, 0.36, 0.34), twilight * 0.55), dayFactor);
-    vec3 horizonSky = mix(FogColor.rgb, mix(FogColor.rgb * 1.02, vec3(1.05, 0.64, 0.36), twilight * 0.65), dayFactor);
+    vec3 nightZenith = FogColor.rgb * 0.72;
+    vec3 dayZenith = mix(FogColor.rgb * 0.58 + vec3(0.14, 0.32, 0.58), vec3(0.46, 0.38, 0.56), twilight * 0.60);
+    vec3 zenithSky = mix(nightZenith, dayZenith, dayReflect);
+    vec3 nightHorizon = FogColor.rgb * 0.96;
+    vec3 dayHorizon = mix(FogColor.rgb * 1.02, vec3(1.12, 0.66, 0.38), twilight * 0.70);
+    vec3 horizonSky = mix(nightHorizon, dayHorizon, dayReflect);
     vec3 skyReflect = mix(zenithSky, horizonSky, pow(1.0 - ndv, 1.6));
-    vec3 waterRgb = mix(waterBody, skyReflect, fresnel * 0.78);
-    float waterAlpha = clamp(mix(baseAlpha, 0.985, fresnel * 0.85), 0.55, 0.99);
+    vec3 waterRgb = mix(waterBody, skyReflect, fresnel * mix(0.14, 0.78, farWater));
+    float waterAlpha = clamp(mix(baseAlpha, 0.985, fresnel * mix(0.25, 0.85, farWater)), 0.55, 0.99);
 
     // GGX sun / moon specular glint.
     vec3 L = sun.xyz;
@@ -151,18 +167,18 @@ void main() {
     if (ndl > 0.001 && L.y > 0.01) {
         vec3 H = normalize(L + viewDir);
         float ndh = max(dot(N, H), 0.0);
-        float rough = mix(0.09, 0.22, smoothstep(120.0, 3000.0, dist));
+        float rough = mix(0.08, 0.21, smoothstep(120.0, 3000.0, dist));
         float a = rough * rough;
         float a2 = a * a;
         float denom = ndh * ndh * (a2 - 1.0) + 1.0;
         float ggx = a2 / max(3.14159265 * denom * denom, 0.0001);
         float specVis = smoothstep(0.01, 0.16, L.y) * ndl;
-        vec3 glintCol = mix(vec3(0.55, 0.70, 1.0),
-                mix(vec3(1.15, 1.08, 0.95), vec3(1.55, 0.78, 0.32), twilight), dayFactor);
-        waterRgb += glintCol * min(ggx * 0.065 * specVis * mix(0.32, 1.0, dayFactor), 1.35);
+        vec3 glintCol = mix(vec3(0.42, 0.52, 0.72),
+                mix(vec3(1.15, 1.08, 0.95), vec3(1.55, 0.78, 0.34), twilight), clamp(dayFactor + twilight * 0.75, 0.0, 1.0));
+        waterRgb += glintCol * min(ggx * 0.068 * specVis * mix(0.18, 1.0, dayFactor) * mix(0.25, 1.0, farWater), 1.35);
     }
 
-    // Matching analytical Rayleigh + Mie aerial perspective using pre-curvature world Y (`height`).
+    // Matching analytical Rayleigh + Mie aerial perspective synchronized with FarShaders.earth_scatter.
     float fog = vertexDistance <= FogStart ? 0.0
             : vertexDistance < FogEnd ? smoothstep(FogStart, FogEnd, vertexDistance) : 1.0;
     if (atmo > 0.0) {
@@ -170,6 +186,7 @@ void main() {
     }
     if (EarthHaze > 0.0 && dist > 1.0) {
         vec3 rayDir = earthFrom / dist;
+        float startMask = smoothstep(nearReach * 0.85, nearReach + 320.0, dist);
         float camH = max(camAlt - 62.0, 0.0);
         float fragH = max(camAlt + height - 62.0, 0.0);
         float avgH = 0.5 * (camH + fragH);
@@ -177,19 +194,22 @@ void main() {
         float rayleighPath = dist * exp(-avgH / 8000.0) * (dH > 80.0 ? (1.0 - exp(-dH / 8000.0)) / (dH / 8000.0) : 1.0);
         float miePath = dist * exp(-min(camH, fragH) / 1200.0) * (dH > 40.0 ? (1.0 - exp(-dH / 1200.0)) / (dH / 1200.0) : 1.0);
         float edgeScale = clamp(12000.0 / max(farEdge, 1024.0), 0.35, 2.2);
-        vec3 betaR = vec3(0.000018, 0.000042, 0.000095) * edgeScale;
-        float betaM = 0.000032 * edgeScale;
-        vec3 tau = betaR * rayleighPath + vec3(betaM * miePath);
+        vec3 betaR = vec3(0.000038, 0.000080, 0.000168) * edgeScale;
+        float betaM = 0.000052 * edgeScale;
+        vec3 tau = (betaR * rayleighPath + vec3(betaM * miePath)) * startMask;
         vec3 airTrans = exp(-tau);
         float cosTheta = dot(rayDir, sun.xyz);
         float g = 0.72;
         float g2 = g * g;
-        float miePhase = (1.0 - g2) / max(12.5663706 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.05), 1.5), 0.05);
-        float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
-        vec3 rayleighCol = mix(FogColor.rgb * 0.65 + vec3(0.04, 0.07, 0.14),
-                mix(FogColor.rgb * 0.55 + vec3(0.18, 0.34, 0.58), vec3(0.55, 0.36, 0.34), twilight * 0.55), dayFactor);
-        vec3 mieCol = mix(FogColor.rgb * 0.8, mix(vec3(0.95, 0.90, 0.80), vec3(1.15, 0.62, 0.30), twilight), dayFactor);
-        vec3 scatterTint = (betaR * rayleighPhase * rayleighCol + vec3(betaM * min(miePhase * 0.65, 1.8)) * mieCol)
+        float hg = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.08), 1.5);
+        float dayScatter = clamp(dayFactor + twilight * 0.70, 0.0, 1.0) * skyLight;
+        float rayleighPhase = mix(0.95, 0.85 + 0.30 * cosTheta * cosTheta, dayScatter);
+        float miePhase = mix(0.85, 0.55 + min(hg * 0.08, 0.95), dayScatter);
+        vec3 rayleighCol = mix(FogColor.rgb * 0.92,
+                mix(FogColor.rgb * 0.75 + vec3(0.06, 0.16, 0.30), vec3(0.40, 0.38, 0.64), twilight * 0.65), dayScatter);
+        vec3 mieCol = mix(FogColor.rgb * 0.85,
+                mix(FogColor.rgb * 0.92 + vec3(0.10, 0.08, 0.04), vec3(1.25, 0.72, 0.40), twilight), dayScatter);
+        vec3 scatterTint = (betaR * rayleighPhase * rayleighCol + vec3(betaM * miePhase) * mieCol)
                 / max(betaR + vec3(betaM), vec3(1e-7));
         vec3 scattered = waterRgb * airTrans + scatterTint * (vec3(1.0) - airTrans);
         float horizon = max(fog, smoothstep(0.82 * farEdge, farEdge, length(earthFrom.xz)));

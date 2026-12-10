@@ -442,7 +442,7 @@ final class FarShaders {
                     if (face >= 2u) earth_fromTop = (1.0 - ab.y) * float(extent) / 16.0;
                     uint aoDarkBits = ((q.w >> 14) & 0x3Fu) | (((q.z >> 30) & 3u) << 6);
                     uint cornerDark = (aoDarkBits >> uint(corner * 2)) & 3u;
-                    earth_ao = 1.0 - float(cornerDark) * 0.14;
+                    earth_ao = 1.0 - 0.10 * float(cornerDark);
             #ifdef EARTH_GRADIENT
                     // Coarse voxels: where the corner lies among the column's voxel columns, for blending their colours.
                     if (level >= 3) {
@@ -1146,26 +1146,32 @@ final class FarShaders {
             // Physically-based distant shading smoothly blended from vanilla face shading over [nearReach, nearReach + 192].
             vec3 earth_pbrShade(vec2 levels) {
                 float vanillaShade = earth_shade();
-                vec3 nearShade = vec3(vanillaShade * mix(1.0, earth_ao, 0.65));
+                vec3 nearShade = vec3(vanillaShade * mix(1.0, earth_ao, 0.85));
                 float pbrMix = smoothstep(earth_NearReach, earth_NearReach + 192.0, length(earth_position.xz));
                 vec3 fNorm = earth_faceNormal(earth_face);
                 vec3 slope = earth_slope();
                 vec3 N = slope == vec3(0.0) ? fNorm : normalize(mix(fNorm, slope, earth_slopeShare()));
-                float dayFactor = smoothstep(-0.12, 0.20, earth_Sun.w);
-                float twilight = exp(-earth_Sun.w * earth_Sun.w * 24.0);
-                vec3 sunCol = mix(vec3(0.46, 0.60, 0.88), mix(vec3(1.05, 1.01, 0.96), vec3(1.30, 0.76, 0.42), twilight), dayFactor);
+                float dayFactor = smoothstep(-0.16, 0.16, earth_Sun.w);
+                float tw = (earth_Sun.w - 0.06) * 4.2;
+                float twilight = exp(-tw * tw);
+                float warmWeight = clamp(dayFactor + twilight * 0.75, 0.0, 1.0);
+                vec3 daySun = mix(vec3(1.08, 1.03, 0.95), vec3(1.32, 0.76, 0.42), twilight);
+                vec3 sunCol = mix(vec3(0.56, 0.58, 0.61), daySun, warmWeight);
                 float ndl = dot(N, earth_Sun.xyz);
                 // Soft subsurface wrap lighting on leaves/foliage canopies.
                 float diffuse = (earth_extra & 1u) != 0u ? max(0.0, (ndl + 0.38) / 1.38) : max(0.0, ndl);
-                vec3 skyAmb = mix(vec3(0.28, 0.34, 0.50), vec3(0.62, 0.74, 0.92), dayFactor);
-                vec3 groundBounce = mix(vec3(0.14, 0.14, 0.18), vec3(0.36, 0.33, 0.28), dayFactor);
+                vec3 daySkyAmb = mix(vec3(0.76, 0.82, 0.92), vec3(0.44, 0.45, 0.60), twilight * 0.70);
+                vec3 skyAmb = mix(vec3(0.48, 0.49, 0.51), daySkyAmb, dayFactor);
+                vec3 dayGround = mix(vec3(0.54, 0.52, 0.48), vec3(0.44, 0.32, 0.24), twilight * 0.60);
+                vec3 groundBounce = mix(vec3(0.36, 0.37, 0.39), dayGround, dayFactor);
                 vec3 hemi = mix(groundBounce, skyAmb, 0.5 + 0.5 * N.y);
-                if ((earth_extra & 8u) != 0u) hemi *= 1.06;
+                if ((earth_extra & 8u) != 0u) hemi *= mix(1.0, 1.05, dayFactor);
                 float skyVis = smoothstep(0.15, 0.92, levels.y / 15.0);
-                float directWeight = mix(0.24, 0.68, dayFactor) * skyVis;
-                vec3 lit = hemi * (0.46 + 0.54 * earth_ao) + sunCol * (diffuse * directWeight) * (0.35 + 0.65 * earth_ao);
+                float directScale = mix(0.20, 0.52 + 0.14 * twilight, dayFactor);
+                float directWeight = directScale * skyVis;
+                vec3 lit = (hemi + sunCol * (diffuse * directWeight)) * mix(1.0, earth_ao, 0.85);
                 // Normalize against flat sunlit ground so distant plains match vanilla brightness seamlessly.
-                float refDirect = max(earth_Sun.y, 0.05) * mix(0.24, 0.68, dayFactor);
+                float refDirect = max(earth_Sun.y, 0.45) * directScale;
                 vec3 refFlat = skyAmb + sunCol * refDirect;
                 float refLuma = max(dot(refFlat, vec3(0.299, 0.587, 0.114)), 0.25);
                 vec3 pbrGain = lit / refLuma;
@@ -1182,6 +1188,7 @@ final class FarShaders {
                 float dist = length(ray);
                 if (dist <= 1.0) return col;
                 vec3 viewDir = ray / dist;
+                float startMask = smoothstep(earth_NearReach * 0.85, earth_NearReach + 320.0, dist);
                 float camAlt = float(earth_CameraBlock.y) + earth_CameraFraction.y;
                 float camH = max(camAlt - 62.0, 0.0);
                 float fragH = max(camAlt + earth_worldY - 62.0, 0.0);
@@ -1190,21 +1197,26 @@ final class FarShaders {
                 float rayleighPath = dist * exp(-avgH / 8000.0) * (dH > 80.0 ? (1.0 - exp(-dH / 8000.0)) / (dH / 8000.0) : 1.0);
                 float miePath = dist * exp(-min(camH, fragH) / 1200.0) * (dH > 40.0 ? (1.0 - exp(-dH / 1200.0)) / (dH / 1200.0) : 1.0);
                 float edgeScale = clamp(12000.0 / max(earth_Edge, 1024.0), 0.35, 2.2);
-                vec3 betaR = vec3(0.000018, 0.000042, 0.000095) * edgeScale;
-                float betaM = 0.000032 * edgeScale;
-                vec3 tau = betaR * rayleighPath + vec3(betaM * miePath);
+                vec3 betaR = vec3(0.000038, 0.000080, 0.000168) * edgeScale;
+                float betaM = 0.000052 * edgeScale;
+                vec3 tau = (betaR * rayleighPath + vec3(betaM * miePath)) * startMask;
                 vec3 transmittance = exp(-tau);
                 float cosTheta = dot(viewDir, earth_Sun.xyz);
                 float g = 0.72;
                 float g2 = g * g;
-                float miePhase = (1.0 - g2) / max(12.5663706 * pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.05), 1.5), 0.05);
-                float rayleighPhase = 0.75 * (1.0 + cosTheta * cosTheta);
-                float dayFactor = smoothstep(-0.12, 0.20, earth_Sun.w);
-                float twilight = exp(-earth_Sun.w * earth_Sun.w * 24.0);
-                vec3 rayleighCol = mix(fogCol * 0.65 + vec3(0.04, 0.07, 0.14),
-                        mix(fogCol * 0.55 + vec3(0.18, 0.34, 0.58), vec3(0.55, 0.36, 0.34), twilight * 0.55), dayFactor);
-                vec3 mieCol = mix(fogCol * 0.8, mix(vec3(0.95, 0.90, 0.80), vec3(1.15, 0.62, 0.30), twilight), dayFactor);
-                vec3 scatterTint = (betaR * rayleighPhase * rayleighCol + vec3(betaM * min(miePhase * 0.65, 1.8)) * mieCol)
+                float hg = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.08), 1.5);
+                float dayFactor = smoothstep(-0.16, 0.16, earth_Sun.w);
+                float tw = (earth_Sun.w - 0.06) * 4.2;
+                float twilight = exp(-tw * tw);
+                float skyLight = smoothstep(0.03, 0.25, dot(fogCol, vec3(0.299, 0.587, 0.114)));
+                float dayScatter = clamp(dayFactor + twilight * 0.70, 0.0, 1.0) * skyLight;
+                float rayleighPhase = mix(0.95, 0.85 + 0.30 * cosTheta * cosTheta, dayScatter);
+                float miePhase = mix(0.85, 0.55 + min(hg * 0.08, 0.95), dayScatter);
+                vec3 rayleighCol = mix(fogCol * 0.92,
+                        mix(fogCol * 0.75 + vec3(0.06, 0.16, 0.30), vec3(0.40, 0.38, 0.64), twilight * 0.65), dayScatter);
+                vec3 mieCol = mix(fogCol * 0.85,
+                        mix(fogCol * 0.92 + vec3(0.10, 0.08, 0.04), vec3(1.25, 0.72, 0.40), twilight), dayScatter);
+                vec3 scatterTint = (betaR * rayleighPhase * rayleighCol + vec3(betaM * miePhase) * mieCol)
                         / max(betaR + vec3(betaM), vec3(1e-7));
                 vec3 scattered = col * transmittance + scatterTint * (vec3(1.0) - transmittance);
                 float horizon = max(baseFog, smoothstep(0.82 * earth_Edge, earth_Edge, length(earth_position.xz)));
@@ -1246,7 +1258,7 @@ final class FarShaders {
             #ifdef EARTH_RELIEF
                 colour.rgb *= earth_tint * earth_pbrShade(levels);
             #else
-                colour.rgb *= earth_tint * earth_shade() * mix(1.0, earth_ao, 0.65);
+                colour.rgb *= earth_tint * earth_shade() * mix(1.0, earth_ao, 0.85);
             #endif
                 vec2 light = clamp((levels + 0.5) / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
                 colour *= texture(earth_Lightmap, light) * earth_ColorModulator;
@@ -1446,7 +1458,7 @@ final class FarShaders {
                 earth_readLook();
                 vec4 colour = earth_sample();
                 earth_verticalFade();
-                colour.rgb *= earth_tint * earth_shade() * mix(1.0, earth_ao, 0.65);
+                colour.rgb *= earth_tint * earth_shade() * mix(1.0, earth_ao, 0.85);
                 colour *= texture(earth_Lightmap, clamp((earth_levels() + 0.5) / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
                 earth_fragColor = vec4(colour.rgb, 1.0);
             }

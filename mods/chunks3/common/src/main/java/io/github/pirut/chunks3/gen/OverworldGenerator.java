@@ -546,6 +546,29 @@ public final class OverworldGenerator extends SurfaceGenerator {
         }
     }
 
+    /** Batch 5x5 corner evaluation for chunk max-ground bounds used by sky-cube tree overhang checks. */
+    @Override protected int columnMaxGround(int x0, int z0) {
+        VanillaTerrain.CornerSlot[] slots = new VanillaTerrain.CornerSlot[5 * 5];
+        vanilla.fillCorners(x0, z0, 4, 5, 5, slots);
+        int max = Integer.MIN_VALUE;
+        for (int dz = 0; dz < 16; dz++) {
+            int cj = dz >> 2;
+            double tz = (dz & 3) * 0.25;
+            int row0 = cj * 5, row1 = (cj + 1) * 5;
+            for (int dx = 0; dx < 16; dx++) {
+                int ci = dx >> 2;
+                double tx = (dx & 3) * 0.25;
+                VanillaTerrain.CornerSlot a = slots[row0 + ci];
+                VanillaTerrain.CornerSlot b = tx == 0.0 ? null : slots[row0 + ci + 1];
+                VanillaTerrain.CornerSlot c = tz == 0.0 ? null : slots[row1 + ci];
+                VanillaTerrain.CornerSlot d = (tx == 0.0 || tz == 0.0) ? null : slots[row1 + ci + 1];
+                int y = vanilla.heightFromCorners(a, b, c, d, tx, tz);
+                if (y > max) max = y;
+            }
+        }
+        return max;
+    }
+
     /** Fast biome-first tree roll upper bound, skipping 4-neighbour slope reads in {@link Trees#chunk}. */
     @Override protected int maxTreeRoll(int x, int z, int ground, int water) {
         if (water != DRY && water - ground > 5) return 0;
