@@ -145,7 +145,8 @@ public final class MicroGenerator implements CubeGenerator {
     /** Says in the log what becomes of each change to the normal world, for finding out why one did not show (set MICROCOSM_TRACE). */
     private static final boolean TRACE = System.getenv("MICROCOSM_TRACE") != null;
     /** Regions looked at in a tick: most have no cube loaded and cost next to nothing. */
-    private static final int REGIONS_A_TICK = 8;
+    /** One changed normal block makes 27 or more regions stale; all of them go in one tick, so water never stands a tick beside a neighbour's old air. */
+    private static final int REGIONS_A_TICK = 48;
 
     /**
      * Columns of the normal world (as block positions at height 0) in which a block changed: the sky over their small
@@ -231,8 +232,6 @@ public final class MicroGenerator implements CubeGenerator {
             } else if (TRACE) {
                 Microcosm.LOGGER.info("[trace] region {} {} {} has no slot", nx, ny, nz);
             }
-            // A region that had cubes to remake is enough work for one tick.
-            if (remade > 0) break;
         }
     }
 
