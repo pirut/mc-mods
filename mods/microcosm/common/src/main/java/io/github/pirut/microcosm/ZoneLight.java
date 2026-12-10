@@ -40,8 +40,6 @@ import net.minecraft.world.level.LightLayer;
 public final class ZoneLight {
     private ZoneLight() {}
 
-    /** How far up from the floor of a block space its open air is taken to begin: the small ground and all its hollows lie under this. */
-    static final int OPEN_FROM = ZoneLightTable.OPEN_FROM;
     /** How many block spaces from a small player's own the light is kept up to date in, each way. */
     private static final int REACH = 2;
     /**

@@ -14,12 +14,12 @@ class ZoneLightTest {
 
     private static int at(byte[] table, int x, int y, int z) { return table[(y * 48 + z) * 48 + x] & 0xFF; }
 
-    @Test void openAirIsSeededAndTheGroundBandIsNot() {
+    @Test void aSpaceIsSeededFromItsFloorUp() {
         int x0 = 3 << 7, y0 = 70 << 7, z0 = -2 << 7;
         long even = light(new int[] {12, 12, 12, 12, 12, 12, 12, 12}, new int[] {5, 5, 5, 5, 5, 5, 5, 5});
         byte[] seeds = ZoneLightTable.of(x0, y0, z0, new long[] {even, even, even, even, even, even, even, even});
         for (int y = 0; y < 48; y++) {
-            assertEquals(y < ZoneLightTable.OPEN_FROM ? 0 : 12 << 4 | 5, at(seeds, 7, y, 40), "small block " + y + " up from the floor");
+            assertEquals(12 << 4 | 5, at(seeds, 7, y, 40), "small block " + y + " up from the floor");
         }
     }
 

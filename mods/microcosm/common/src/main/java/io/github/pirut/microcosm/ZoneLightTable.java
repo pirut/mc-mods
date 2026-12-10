@@ -7,9 +7,6 @@ package io.github.pirut.microcosm;
 final class ZoneLightTable {
     private ZoneLightTable() {}
 
-    /** How far up from the floor of a block space its open air is taken to begin: the small ground and all its hollows lie under this. */
-    static final int OPEN_FROM = 28;
-
     /**
      * @param x0     the real small block the 48 start at, with {@code y0} and {@code z0}
      * @param lights the light of the block spaces at the eight corners of the 48 (x, then y, then z in the corner's
@@ -33,8 +30,9 @@ final class ZoneLightTable {
         int splitX = scale - MicroSpace.local(x0), splitY = scale - MicroSpace.local(y0), splitZ = scale - MicroSpace.local(z0);
         for (int y = 0; y < 48; y++) {
             int ly = MicroSpace.local(y0 + y);
-            // The small ground's own band is left to the light that falls into it.
-            if (ly < OPEN_FROM) continue;
+            // Every row, from the floor of its space up. (The lowest 28 were once left out as the small ground's own band,
+            // lit only by what fell into it: but a space of water is water to its floor, light does not fall through
+            // water, and the bed of every small sea was in the dark.)
             float v = (ly + 0.5F) / scale;
             for (int z = 0; z < 48; z++) {
                 float w = (MicroSpace.local(z0 + z) + 0.5F) / scale;
