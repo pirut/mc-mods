@@ -528,6 +528,16 @@ public final class Smoke implements ClientModInitializer {
         }
     }
 
+    /** Logs how lit the water is at the eye: sky and lamp light on both sides, how far the eye has got used to the water, and the fog's colour and far end. */
+    private static void waterLight(String when, double top) throws Exception {
+        int[] light = zoneLightAt();
+        String fog = call(() -> {
+            float[] colour = com.mojang.blaze3d.systems.RenderSystem.getShaderFogColor();
+            return String.format("water vision %.2f, fog colour %.2f %.2f %.2f to %.1f", mc().player.getWaterVision(), colour[0], colour[1], colour[2], com.mojang.blaze3d.systems.RenderSystem.getShaderFogEnd());
+        });
+        LOG.info("[smoke] underwater light {}: eye {} under the top, client sky {} lamp {}, server sky {} lamp {}, {}", when, String.format("%.1f", top - call(() -> mc().player.getEyeY())), light[0], light[1], light[2], light[3], fog);
+    }
+
     /**
      * Water in the small world of real blocks: a pool three blocks square and one deep is laid in the normal world, walled
      * with sandstone, well away from anything seen so far. The small player is stood on a block over the middle of it,
@@ -606,6 +616,7 @@ public final class Smoke implements ClientModInitializer {
             double over = call(() -> mc().player.getY()) - top;
             LOG.info("[smoke] underwater: stood {} over the pool, the water there is {} {}", String.format("%.2f", over), call(() -> mc().level.getBlockState(under)), where());
             shot("fabric-19-water-from-above");
+            waterLight("over the pool", top);
             if (over < 1 || call(() -> mc().player.isInWater())) throw new IllegalStateException("the player was to stand over the pool before the fall, and is " + over + " over its top");
 
             // The block taken from under them, in survival: the frames from here on are the fall and the splash.
@@ -656,6 +667,7 @@ public final class Smoke implements ClientModInitializer {
                 return breath;
             });
             LOG.info("[smoke] underwater: breath {} of {}", air[0], air[1]);
+            waterLight("just under", top);
             // The fog's far end only: its near end is not kept by the game once the world is drawn.
             String seen = call(() -> mc().gameRenderer.getMainCamera().getFluidInCamera() + ", fog to " + com.mojang.blaze3d.systems.RenderSystem.getShaderFogEnd());
             boolean inWater = call(() -> mc().gameRenderer.getMainCamera().getFluidInCamera() == net.minecraft.world.level.material.FogType.WATER);
@@ -702,13 +714,22 @@ public final class Smoke implements ClientModInitializer {
                 mc().player.setXRot(35);
                 mc().options.keyShift.setDown(true);
             });
-            boolean landed = true;
-            try {
-                waitFor("the player on the bed of the pool", 90_000, () -> mc().player != null && mc().player.onGround());
-            } catch (IllegalStateException slow) {
-                landed = false;
+            // How the light goes with the depth, on the way down: the game takes one off the sky's light for every block of water.
+            double[] depths = {2, 5, 10, 14, 20, 40, 80};
+            int passed = 0;
+            long down = System.currentTimeMillis() + 90_000;
+            while (!call(() -> mc().player.onGround()) && System.currentTimeMillis() < down) {
+                double deep = top - call(() -> mc().player.getEyeY());
+                if (passed < depths.length && deep >= depths[passed]) {
+                    while (passed < depths.length && deep >= depths[passed]) passed++;
+                    waterLight("going down", top);
+                }
+                Thread.sleep(100);
             }
+            boolean landed = call(() -> mc().player.onGround());
             run(() -> mc().options.keyShift.setDown(false));
+            Thread.sleep(3000);
+            waterLight("on the bed", top);
             LOG.info("[smoke] underwater: on the bed {}, {} under the top {}", landed, String.format("%.2f", top - call(() -> mc().player.getY())), where());
             shot("fabric-19-underwater-bed");
             run(() -> mc().player.setXRot(0));
