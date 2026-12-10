@@ -2349,12 +2349,15 @@ public final class ServerCubeWorld extends CubeWorld {
 
     /**
      * Server thread. A cube is lit again though none of its blocks changed: the {@linkplain AmbientLight light let in
-     * from elsewhere} did. Until the new light is worked out the cube keeps the light it had.
+     * from elsewhere} did. Until the new light is worked out the cube keeps the light it had. A cube asked for goes
+     * to the head of the line, so of thousands asked for in one go the last are lit first: ask for the ones that
+     * matter most last.
      */
     public void relight(int cx, int cy, int cz) {
         long key = CubeKey.pack(cx, cy, cz);
         staleLight(key);
-        if (cubes.containsKey(key) && !lightPending.contains(key)) lightWanted.add(key);
+        // Ahead of what waits already: of many cubes asked for at once, those asked for last are lit first.
+        if (cubes.containsKey(key) && !lightPending.contains(key)) lightWanted.addAndMoveToFirst(key);
     }
 
     /**

@@ -389,7 +389,7 @@ public final class Smoke implements ClientModInitializer {
             while (System.currentTimeMillis() < until && steady < 4) {
                 Thread.sleep(2000);
                 int[] now = zoneLightAt();
-                steady = now[1] > 0 && java.util.Arrays.equals(now, lit) ? steady + 1 : 0;
+                steady = now[1] > 0 && now[3] > 0 && java.util.Arrays.equals(now, lit) ? steady + 1 : 0;
                 lit = now;
                 LOG.info("[smoke] zone light: by night beside a torch: client sky {} lamp {}, server sky {} lamp {}", now[0], now[1], now[2], now[3]);
             }

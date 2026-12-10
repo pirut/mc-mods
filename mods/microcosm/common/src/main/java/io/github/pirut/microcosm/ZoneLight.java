@@ -275,6 +275,7 @@ public final class ZoneLight {
             }
             Long2LongOpenHashMap sent = SENT.computeIfAbsent(player.getUUID(), id -> new Long2LongOpenHashMap());
             LongArrayList spaces = new LongArrayList(), lights = new LongArrayList();
+            boolean relit = false;
             for (int dy = -REACH; dy <= REACH; dy++) for (int dz = -REACH; dz <= REACH; dz++) for (int dx = -REACH; dx <= REACH; dx++) {
                 int x = BlockPos.getX(own) + dx, y = BlockPos.getY(own) + dy, z = BlockPos.getZ(own) + dz;
                 long space = BlockPos.asLong(x, y, z), light = light(level, x, y, z);
@@ -282,12 +283,22 @@ public final class ZoneLight {
                 boolean had = SERVER.containsKey(space);
                 if (SERVER.put(space, light) != light && (had || light != 0) && CubicLevel.at(level, player.getBlockX(), player.getBlockZ()) instanceof ServerCubeWorld world) {
                     cubes(slots, space, world::relight);
+                    relit = true;
                 }
                 if (sent.get(space) != light && spaces.size() < ZoneLightPayload.MOST) {
                     if (light == 0) sent.remove(space);
                     else sent.put(space, light);
                     spaces.add(space);
                     lights.add(light);
+                }
+            }
+            // A changed space is a thousand cubes to light again, sixteen a tick: the ones the player stands among go
+            // to the head of the line, or what the game makes of the light where they are (what grows, what spawns)
+            // lags the picture by many seconds.
+            if (relit && CubicLevel.at(level, player.getBlockX(), player.getBlockZ()) instanceof ServerCubeWorld world) {
+                int cx = player.getBlockX() >> 4, cy = player.getBlockY() >> 4, cz = player.getBlockZ() >> 4;
+                for (int r = 2; r >= 0; r--) for (int dy = -r; dy <= r; dy++) for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.max(Math.abs(dy), Math.abs(dz))) == r) world.relight(cx + dx, cy + dy, cz + dz);
                 }
             }
             if (!spaces.isEmpty()) sender.accept(player, new ZoneLightPayload(spaces.toLongArray(), lights.toLongArray()));
