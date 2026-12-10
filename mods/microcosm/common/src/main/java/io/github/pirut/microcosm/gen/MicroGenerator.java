@@ -126,6 +126,7 @@ public final class MicroGenerator implements CubeGenerator {
     public void normalBlockChanged(BlockPos pos, BlockState state) {
         if (!MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) return;
         edits.put(pos.getX(), pos.getY(), pos.getZ(), state);
+        if (TRACE) Microcosm.LOGGER.info("[trace] normal block {} {} {} is now {}; slot {}", pos.getX(), pos.getY(), pos.getZ(), state, slots.of(pos.getX(), pos.getY(), pos.getZ()));
         cells.changed(pos.getX(), pos.getY(), pos.getZ());
         // Every region whose terrain reads this block (see revision): remade where it is loaded, a few a tick.
         for (int dy = BELOW; dy >= -ABOVE; dy--) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
@@ -138,6 +139,8 @@ public final class MicroGenerator implements CubeGenerator {
     private static final int BELOW = 2, ABOVE = 3;
     /** Regions (as normal block positions) whose loaded cubes may be out of date. Server thread. */
     private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet stale = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+    /** Says in the log what becomes of each change to the normal world, for finding out why one did not show (set MICROCOSM_TRACE). */
+    private static final boolean TRACE = System.getenv("MICROCOSM_TRACE") != null;
     /** Regions looked at in a tick: most have no cube loaded and cost next to nothing. */
     private static final int REGIONS_A_TICK = 8;
 
@@ -154,6 +157,15 @@ public final class MicroGenerator implements CubeGenerator {
                 int i = 0;
                 for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
                 remade += world.remakeStale(keys);
+                if (TRACE) {
+                    int loaded = 0;
+                    for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) if (world.isLoaded(new BlockPos(cx + x << 4, cy + y << 4, cz + z << 4))) loaded++;
+                    int mx = slot.realX((nx << MicroSpace.SHIFT) + 64), my = slot.realY((ny << MicroSpace.SHIFT) + 64), mz = slot.realZ((nz << MicroSpace.SHIFT) + 64);
+                    Microcosm.LOGGER.info("[trace] region {} {} {} (cubes from {} {} {}): {} of {} loaded, {} remade, revision {}, makes {} at its middle, normal block there {}",
+                            nx, ny, nz, cx, cy, cz, loaded, keys.length, remade, revision(cx, cy, cz), real(slot, mx, my, mz, true), live(nx, ny, nz) + " / " + source.block(nx, ny, nz));
+                }
+            } else if (TRACE) {
+                Microcosm.LOGGER.info("[trace] region {} {} {} has no slot", nx, ny, nz);
             }
             // A region that had cubes to remake is enough work for one tick.
             if (remade > 0) break;
