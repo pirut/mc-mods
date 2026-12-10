@@ -43,6 +43,16 @@ public final class CubeMeshes {
         for (long at : before) if (!now.contains(at)) world.renderer().remeshBlock(at);
     }
 
+    /**
+     * A cube of the world is lit and meshed again though none of its blocks changed: the
+     * {@linkplain io.github.pirut.chunks3.AmbientLight light let in from elsewhere} did. Client thread; nothing
+     * happens where the cube is not loaded or the world is not cubic.
+     */
+    public static void relight(int cx, int cy, int cz) {
+        ClientCubeWorld world = ClientCubeWorld.current();
+        if (world != null) world.renderer().relight(cx, cy, cz);
+    }
+
     /** The layers a cube's meshes come in, in the order they are drawn: vanilla's chunk layers. */
     public static List<RenderType> layers() { return CubeMesher.LAYERS; }
 

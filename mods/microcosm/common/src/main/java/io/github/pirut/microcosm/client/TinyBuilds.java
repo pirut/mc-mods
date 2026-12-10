@@ -142,7 +142,7 @@ public final class TinyBuilds {
             if (SmallCubes.covers(pos)) continue;
             if (Depths.beyond(x - eye.x, y - 1 - eye.y, z - eye.z, 2)) continue;
             Model model = entry.getValue();
-            int light = LevelRenderer.getLightColor(mc.level, new BlockPos(x, y, z));
+            SmallLight.Field light = SmallLight.of(mc.level, x, y, z);
             pose.pushPose();
             // Where it was built once the small world has risen all the way, and sunk with the small ground until then.
             pose.translate(x - eye.x, y + MiniWorlds.rise() - (double) InPlace.RELIEF / MicroSpace.SCALE - eye.y, z - eye.z);
@@ -155,7 +155,7 @@ public final class TinyBuilds {
                     int place = block.getIntKey();
                     pose.pushPose();
                     pose.translate(place & 127, place >> 14 & 127, place >> 7 & 127);
-                    blocks.renderSingleBlock(state, pose, buffers, light, OverlayTexture.NO_OVERLAY);
+                    blocks.renderSingleBlock(state, pose, buffers, light.packed(((place & 127) + 0.5F) * size, ((place >> 14 & 127) + 0.5F) * size, ((place >> 7 & 127) + 0.5F) * size), OverlayTexture.NO_OVERLAY);
                     pose.popPose();
                     left--;
                 }

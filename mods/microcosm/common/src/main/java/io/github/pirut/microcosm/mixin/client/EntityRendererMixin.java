@@ -10,6 +10,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Name tags of small players shrink with them, and sit just over their heads rather than half a block up: a full-size
@@ -39,4 +40,11 @@ public abstract class EntityRendererMixin {
 
     @ModifyArg(method = "renderNameTag", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack;scale(FFF)V"), index = 2)
     private float microcosm$tagZ(float z) { return z * microcosm$tagScale; }
+
+    /** A small thing, and a small player's hand with what it holds, is in the light of the very place it is in (see {@link io.github.pirut.microcosm.client.SmallLight}). */
+    @Inject(method = "getPackedLightCoords", at = @At("RETURN"), cancellable = true)
+    private void microcosm$smallLight(Entity entity, float partialTick, CallbackInfoReturnable<Integer> info) {
+        int usual = info.getReturnValue(), lit = io.github.pirut.microcosm.client.SmallLight.entity(entity, partialTick, usual);
+        if (lit != usual) info.setReturnValue(lit);
+    }
 }

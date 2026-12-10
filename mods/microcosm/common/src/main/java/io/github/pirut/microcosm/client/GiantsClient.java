@@ -255,7 +255,7 @@ public final class GiantsClient {
                 double x = tiny ? gx : slot.toRealX(gx), y = tiny ? gy : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
                 // A speck is lit by where it stands; a giant by the open sky.
-                int lit = tiny ? LevelRenderer.getLightColor(mc.level, BlockPos.containing(x, y + 0.01, z)) : light;
+                int lit = tiny ? SmallLight.at(mc.level, x, y + 0.01, z) : light;
                 pose.pushPose();
                 pose.translate(x - eye.x, y - eye.y, z - eye.z);
                 pose.scale(size, size, size);

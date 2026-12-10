@@ -26,6 +26,12 @@
   untouched under one revision is generated again when it is next loaded under another, and
   `ServerCubeWorld.remakeStale` remakes loaded ones in place. Cubes players changed are never remade. Microcosm uses
   it so the small world follows blocks placed and broken in the normal one.
+- **Light let in from elsewhere, for mods.** `Cubic.ambientLight` lets a mod say how bright the air of a place is
+  besides what the sky over it and the lamps in it make it (`AmbientLight`): the light is seeded into the cube light
+  on the server and in the client's meshes alike, falls straight down through clear air as the sky's does, and
+  spreads from there as any light. `ServerCubeWorld.relight` and `client.CubeMeshes.relight` light a cube again
+  when what is let in changes. Microcosm lights the small world under an overhang or by a torch of the normal world
+  with it: a block there is 128 blocks across, far more than the 15 blocks light travels.
 - **Far cliffs and overhangs are lit.** A far face that looks out over the column beside it is in open sky, and is
   now lit by it however far below its own column's top it is; sky light also reaches a few steps sideways under an
   overhang, as it does near by. Faces more than 15 blocks down a cliff, and the stems of tall thin things, used to

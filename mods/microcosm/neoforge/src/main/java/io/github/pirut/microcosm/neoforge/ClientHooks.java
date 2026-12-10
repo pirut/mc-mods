@@ -12,4 +12,6 @@ final class ClientHooks {
     static void tinyBuild(io.github.pirut.microcosm.net.TinyBuildPayload payload) { io.github.pirut.microcosm.client.TinyBuilds.handle(payload); }
 
     static void seed(io.github.pirut.microcosm.net.SeedPayload payload) { io.github.pirut.microcosm.client.MiniWorlds.handle(payload.seed(), payload.extras(), payload.slots(), payload.zone()); }
+
+    static void zoneLight(io.github.pirut.microcosm.net.ZoneLightPayload payload) { io.github.pirut.microcosm.client.ZoneLightClient.handle(payload); }
 }
