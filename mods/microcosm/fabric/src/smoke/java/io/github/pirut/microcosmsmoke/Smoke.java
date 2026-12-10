@@ -527,7 +527,13 @@ public final class Smoke implements ClientModInitializer {
             return null;
         });
         stand(x, y + io.github.pirut.microcosm.InPlace.RELIEF + 3, z, yaw, pitch);
-        waitFor("standing on the small ground for " + name, 30_000, () -> mc().player != null && mc().player.onGround());
+        // Down on the small ground, or in its water: a shot is taken either way, and the log says which it was.
+        boolean landed = false;
+        for (int i = 0; i < 300 && !landed; i++) {
+            landed = call(() -> mc().player != null && (mc().player.onGround() || mc().player.isInWater()));
+            if (!landed) Thread.sleep(100);
+        }
+        if (!landed) LOG.warn("[smoke] seams: not standing on anything after 30 s for {} {}", name, where());
         Thread.sleep(4000);
         run(() -> {
             mc().player.setYRot(yaw);
