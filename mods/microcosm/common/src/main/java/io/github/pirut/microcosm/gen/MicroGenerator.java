@@ -419,8 +419,18 @@ public final class MicroGenerator implements CubeGenerator {
         int nx = slot.normalX(x), nz = slot.normalZ(z);
         if (!MicroSpace.covers(nx, nz)) return CubeWorld.MIN_Y;
         int top = source.top(nx, nz);
-        while (top > MicroSpace.NORMAL_MIN_Y && cells.at(nx, top, nz).kind() == Kind.PLANT) top--;
+        while (top > MicroSpace.NORMAL_MIN_Y && leavesNothing(cells.at(nx, top, nz))) top--;
         return Math.min(CubeWorld.MAX_Y, regionTop(slot, top) + InPlace.RELIEF);
+    }
+
+    /**
+     * Whether a block of the normal world that is not air leaves no block in the small world: a plant, or a thing with
+     * no shape to walk into (a single layer of snow, a rail's own space, a pressure plate). The sky reaches down
+     * through it: counted as the column's top, it shut the sky a whole block's height over open ground, and all the
+     * snowy land was dark when small.
+     */
+    private static boolean leavesNothing(Cell cell) {
+        return cell.kind() == Kind.PLANT || cell.kind() == Kind.AIR && cell.boxes().length == 0;
     }
 
     @Override public int seaLevel() { return main.seaLevel(); }
