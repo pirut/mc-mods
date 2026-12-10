@@ -36,7 +36,7 @@ public final class Microcosm {
 
     public static void init(String loader) {
         if (STARTED.compareAndSet(false, true)) {
-            Cubic.worldTypeZone(MicroSpace.ZONE_MIN_X, MicroGenerator::open);
+            Cubic.worldTypeZone(MicroGenerator::open);
             Cubic.ambientLight(ZoneLight::seeds);
         }
         ((io.github.pirut.microcosm.mixin.RangedAttributeAccess) net.minecraft.world.entity.ai.attributes.Attributes.SCALE.value()).microcosm$setMinValue(InPlace.SMALL / 2);
@@ -55,7 +55,7 @@ public final class Microcosm {
     /** Called for every block change the server tells clients about: changes to the normal world reshape the micro-world. */
     public static void blockChanged(ServerLevel level, BlockPos pos, BlockState state) {
         MicroGenerator generator = active;
-        if (generator == null || generator.level() != level || MicroSpace.inZone(pos.getX())) return;
+        if (generator == null || generator.level() != level || MicroSpace.inZone(pos.getX(), pos.getZ())) return;
         generator.normalBlockChanged(pos, state);
     }
 }

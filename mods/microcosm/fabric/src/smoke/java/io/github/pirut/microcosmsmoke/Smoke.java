@@ -24,7 +24,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * CI only (.github/workflows/microcosm-fabric.yml): the Fabric build in a real client. Makes a new world, checks it is
- * Cubic, shrinks with the ray, digs a small block, grows back, and takes screenshots on the way. Idle unless
+ * Cubic, shrinks with the ray, is handed into the small world of real blocks, walks, digs and builds there, grows
+ * back, and takes screenshots on the way; then shrinks and grows deep underground, and dies small. Idle unless
  * MICROCOSM_SMOKE_OUT is set; never in the release jar.
  */
 public final class Smoke implements ClientModInitializer {
@@ -33,8 +34,6 @@ public final class Smoke implements ClientModInitializer {
     private int titleTicks;
     private boolean started;
     private int failures;
-    /** The small block the attack button is being held on, until it is gone. */
-    private static volatile int[] holdOn;
 
     @Override
     public void onInitializeClient() {
@@ -42,16 +41,6 @@ public final class Smoke implements ClientModInitializer {
         if (dir == null || dir.isEmpty()) return;
         out = Path.of(dir);
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-            // The attack button is let go in the very tick the small block it was held on is gone: a slow client
-            // runs many ticks to a frame, and would be through the ground behind it before the script looked again.
-            int[] on = holdOn;
-            if (on != null) {
-                int[] aimed = io.github.pirut.microcosm.client.TinyReach.target();
-                if (aimed == null || aimed[0] != on[0] || aimed[1] != on[1] || aimed[2] != on[2]) {
-                    io.github.pirut.microcosm.client.TinyReach.held = false;
-                    holdOn = null;
-                }
-            }
             if (started || !(mc.screen instanceof TitleScreen) || mc.getOverlay() != null || ++titleTicks < 40) return;
             started = true;
             Thread t = new Thread(this::run, "Microcosm smoke");
@@ -156,11 +145,8 @@ public final class Smoke implements ClientModInitializer {
         }
     }
 
-    /** The small world is real blocks in the hidden zone now: the steps written for small blocks drawn in place are not run. */
-    private static final boolean ZONE = !"1".equals(System.getenv("MICROCOSM_SMOKE_IN_PLACE"));
-
     private static boolean inZone() throws Exception {
-        return call(() -> mc().player != null && io.github.pirut.microcosm.MicroSpace.inZone(mc().player.getX()));
+        return call(() -> mc().player != null && io.github.pirut.microcosm.MicroSpace.inZone(mc().player.getX(), mc().player.getZ()));
     }
 
     /** Shrink, the hand-off into the small world, walking, digging and building among its real blocks, and growing back. */
@@ -573,971 +559,28 @@ public final class Smoke implements ClientModInitializer {
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(4000);
         run(() -> mc().player.getInventory().selected = 0);
-        // The steps that follow want open small ground: not the inside of a tower, which is where a player who shrinks on a tower's block ends up.
+        // The steps that follow want open ground to shrink on: solid, and not a tree's top.
         var plain = mc().getSingleplayerServer();
         plain.submit(() -> {
             var p = plain.getPlayerList().getPlayers().get(0);
             var level = p.serverLevel();
-            long seed = io.github.pirut.microcosm.InPlace.terrain(level).seed();
             for (int far = 0; far <= 12; far++) for (int dx = -far; dx <= far; dx++) for (int dz = -far; dz <= far; dz++) {
                 if (Math.max(Math.abs(dx), Math.abs(dz)) != far) continue;
                 int x = p.getBlockX() + dx, z = p.getBlockZ() + dz;
                 int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
                 var under = level.getBlockState(new net.minecraft.core.BlockPos(x, y - 1, z));
                 if (!under.isSolidRender(level, new net.minecraft.core.BlockPos(x, y - 1, z)) || under.is(net.minecraft.tags.BlockTags.LEAVES)) continue;
-                boolean wonder = false;
-                for (int ax = -1; ax <= 1; ax++) for (int az = -1; az <= 1; az++) for (int ay = -1; ay <= 1; ay++) {
-                    wonder |= io.github.pirut.microcosm.gen.Wonders.chosen(seed, x + ax, y + ay, z + az);
-                }
-                if (wonder) continue;
-                if (far > 0) LOG.info("[smoke] moved {} {} blocks off to ground with no wonder on or beside it, {} {} {}", dx, dz, x, y, z);
+                if (far > 0) LOG.info("[smoke] moved {} {} blocks off to open ground, {} {} {}", dx, dz, x, y, z);
                 p.teleportTo(level, x + 0.5, y, z + 0.5, p.getYRot(), p.getXRot());
                 return;
             }
         }).get(60, TimeUnit.SECONDS);
         Thread.sleep(3000);
         step("before", () -> shot("fabric-01-before"));
-        if (ZONE) {
-            zone();
-            return;
-        }
-        step("shrink", () -> {
-            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            Thread.sleep(4000);
-            shot("fabric-02-shrinking");
-            waitFor("small", 120_000, () -> {
-                try {
-                    return scale() <= 0.0079;
-                } catch (Exception e) {
-                    return false;
-                }
-            });
-            Thread.sleep(3000);
-            LOG.info("[smoke] small {}", where());
-            shot("fabric-03-small");
-        });
-        step("walk", () -> {
-            run(() -> mc().options.keyUp.setDown(true));
-            Thread.sleep(2000);
-            run(() -> mc().options.keyUp.setDown(false));
-            Thread.sleep(500);
-            LOG.info("[smoke] walked {}", where());
-            shot("fabric-04-walked");
-        });
-        step("dig and build", () -> {
-            run(() -> mc().player.setXRot(50));
-            Thread.sleep(800);
-            io.github.pirut.microcosm.client.TinyReach.held = true;
-            Thread.sleep(1500);
-            io.github.pirut.microcosm.client.TinyReach.held = false;
-            run(() -> mc().player.getInventory().selected = 1);
-            Thread.sleep(500);
-            LOG.info("[smoke] place: {}", call(() -> io.github.pirut.microcosm.client.TinyReach.use()));
-            shot("fabric-05-dug-and-built");
-        });
-        step("pillar", () -> {
-            // Straight down, jump, and put a block under the feet at the top of the jump, as players build a pillar.
-            run(() -> mc().player.setXRot(90));
-            Thread.sleep(500);
-            boolean early = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
-            LOG.info("[smoke] place while standing (should be refused): {}", early);
-            LOG.info("[smoke] before the pillar: jump strength {}, gravity {}, speed {}, abilities flying {} mayfly {} creative {}", call(() -> mc().player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH)),
-                    call(() -> mc().player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.GRAVITY)), call(() -> mc().player.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED)),
-                    call(() -> mc().player.getAbilities().flying), call(() -> mc().player.getAbilities().mayfly), call(() -> mc().player.isCreative()));
-            run(() -> mc().options.keyJump.setDown(true));
-            for (int t = 0; t < 12; t++) {
-                LOG.info("[smoke] jump tick {}: y {} motion {} ground {} jumping {}", t, call(() -> mc().player.getY() * 128), call(() -> mc().player.getDeltaMovement()),
-                        call(() -> mc().player.onGround()), call(() -> mc().player.input.jumping));
-                Thread.sleep(50);
-            }
-            run(() -> mc().options.keyJump.setDown(false));
-            Thread.sleep(800);
-            double from = call(() -> mc().player.getY());
-            int placed = 0;
-            // Jump held; a block goes under the feet each time they are a block up, as a player pillaring does.
-            run(() -> mc().options.keyJump.setDown(true));
-            double floor = from;
-            for (int t = 0; t < 300 && placed < 3; t++) {
-                double y = call(() -> mc().player.getY());
-                if ((y - floor) * 128 > 1.05) {
-                    if (call(() -> io.github.pirut.microcosm.client.TinyReach.use())) {
-                        placed++;
-                        floor += 1.0 / 128;
-                    }
-                }
-                Thread.sleep(10);
-            }
-            run(() -> mc().options.keyJump.setDown(false));
-            Thread.sleep(1000);
-            double rose = call(() -> mc().player.getY()) - from;
-            LOG.info("[smoke] pillar: {} placed, rose {} small blocks {}", placed, rose * 128, where());
-            if (placed == 0 || rose * 128 < 0.9) throw new IllegalStateException("no pillar: " + placed + " placed, rose " + rose * 128);
-            run(() -> mc().player.setXRot(70));
-            Thread.sleep(300);
-            shot("fabric-052-pillar");
-        });
-        step("fly", () -> {
-            // Creative flight while small: up and away by small blocks, not by full-size ones.
-            // As a player starts flying: off the ground first (the game stops flight on the ground), then fly.
-            double from = call(() -> mc().player.getY());
-            run(() -> mc().options.keyJump.setDown(true));
-            for (int t = 0; t < 100 && call(() -> mc().player.onGround()); t++) Thread.sleep(10);
-            run(() -> {
-                var abilities = mc().player.getAbilities();
-                abilities.mayfly = true;
-                abilities.flying = true;
-                mc().player.onUpdateAbilities();
-            });
-            Thread.sleep(1000);
-            run(() -> mc().options.keyJump.setDown(false));
-            Thread.sleep(500);
-            double rose = call(() -> mc().player.getY()) - from;
-            LOG.info("[smoke] flew up {} blocks ({} small blocks) in a second {}", rose, rose * 128, where());
-            shot("fabric-055-flown");
-            run(() -> {
-                mc().player.getAbilities().flying = false;
-                mc().player.onUpdateAbilities();
-            });
-            if (rose > 0.3 || rose < 0.002) throw new IllegalStateException("small flight rose " + rose + " blocks in a second");
-            Thread.sleep(2000);
-        });
-        step("edges", () -> Edges.run(LOG));
-        step("plants", this::plants);
-        step("cliff", this::cliff);
-        step("sea", this::sea);
-        step("giant", this::giant);
-        step("flora", this::flora);
-        step("mobs", this::mobs);
-        step("small things", this::smallThings);
-        step("rain", this::rain);
-        step("benches", this::benches);
-        step("grow", () -> {
-            run(() -> mc().player.getInventory().selected = 0);
-            Thread.sleep(500);
-            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            waitFor("full size", 120_000, () -> {
-                try {
-                    return scale() >= 0.999;
-                } catch (Exception e) {
-                    return false;
-                }
-            });
-            Thread.sleep(2000);
-            LOG.info("[smoke] grown {}", where());
-            shot("fabric-06-grown");
-        });
+        zone();
         step("deep", this::deep);
         step("light", this::light);
         step("death", this::death);
-    }
-
-    /**
-     * A full block beside the player's block space: its side is a rough cliff of small blocks of its kind, the same on
-     * client and server, standing out from the face by differing amounts, and solid.
-     */
-    private void cliff() throws Exception {
-        var server = mc().getSingleplayerServer();
-        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ(),
-                (int) Math.floor(mc().player.getY() * 128)});
-        int bx = at[0], by = at[1], bz = at[2];
-        server.submit(() -> {
-            var level = server.overworld();
-            level.setBlockAndUpdate(new net.minecraft.core.BlockPos(bx + 1, by, bz), net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            // Twenty small blocks back from the face, looking at it and a little up.
-            p.teleportTo(level, bx + 1 - 20.0 / 128, at[3] / 128.0 + 4.0 / 128, bz + 0.5, -90, -12);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(6000);
-        int face = (bx + 1) * 128 - 1, z0 = bz * 128 + 40, y = at[3] + 12;
-        var touching = clientBlock(face, y, z0);
-        LOG.info("[smoke] cliff: client {} server {} at the face {}", name(touching), name(serverBlock(face, y, z0)), where());
-        LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
-        // Depths over a patch of the face, worked out on the client in one go (one block a frame would take minutes).
-        java.util.Set<Integer> depths = call(() -> {
-            var level = mc().level;
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-            java.util.Set<Integer> found = new java.util.TreeSet<>();
-            for (int z = z0; z < z0 + 48; z++) for (int h = at[3] + 6; h < at[3] + 30; h += 3) {
-                int out = 0;
-                while (out < 12) {
-                    var state = io.github.pirut.microcosm.InPlace.block(level, terrain, face - out, h, z);
-                    if (state == null || state.isAir()) break;
-                    out++;
-                }
-                found.add(out);
-            }
-            return found;
-        });
-        for (int z = z0; z < z0 + 48; z += 6) for (int out = 0; out < 10; out++) {
-            if (clientBlock(face - out, y, z) != serverBlock(face - out, y, z)) throw new IllegalStateException("client and server cliffs differ at " + z + " " + out);
-        }
-        LOG.info("[smoke] cliff depths along the face: {}", depths);
-        shot("fabric-060-cliff");
-        run(() -> mc().player.setYRot(-60));
-        Thread.sleep(1500);
-        shot("fabric-061-cliff-along");
-        if (touching == null || touching.isAir() || !touching.blocksMotion()) throw new IllegalStateException("no solid cliff against the block's side");
-        if (depths.size() < 3) throw new IllegalStateException("the cliff is a flat wall: depths " + depths);
-        server.submit(() -> server.overworld().removeBlock(new net.minecraft.core.BlockPos(bx + 1, by, bz), false)).get(60, TimeUnit.SECONDS);
-        Thread.sleep(2000);
-    }
-
-    /**
-     * Water beside the player's block: the land runs down to a sand beach, the beach goes on into the water block and
-     * under its water line, the water is small blocks of water over a bed, the same on client and server, and a small
-     * player in it is in water.
-     */
-    /** Plants of the normal world beside a small player are grown of small blocks, the same on both sides, and the flat giants hidden. */
-    private void flora() throws Exception {
-        var server = mc().getSingleplayerServer();
-        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
-        int bx = at[0], by = at[1], bz = at[2];
-        java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> before = new java.util.LinkedHashMap<>();
-        server.submit(() -> {
-            var level = server.overworld();
-            var blocks = new java.util.LinkedHashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState>();
-            for (int dx = 1; dx <= 2; dx++) for (int dz = -1; dz <= 1; dz++) {
-                blocks.put(new net.minecraft.core.BlockPos(bx + dx, by - 1, bz + dz), net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
-                blocks.put(new net.minecraft.core.BlockPos(bx + dx, by, bz + dz), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
-                blocks.put(new net.minecraft.core.BlockPos(bx + dx, by + 1, bz + dz), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
-            }
-            blocks.put(new net.minecraft.core.BlockPos(bx + 1, by, bz), net.minecraft.world.level.block.Blocks.POPPY.defaultBlockState());
-            blocks.put(new net.minecraft.core.BlockPos(bx + 1, by, bz + 1), net.minecraft.world.level.block.Blocks.SHORT_GRASS.defaultBlockState());
-            blocks.put(new net.minecraft.core.BlockPos(bx + 1, by, bz - 1), net.minecraft.world.level.block.Blocks.RED_MUSHROOM.defaultBlockState());
-            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by, bz + 1), net.minecraft.world.level.block.Blocks.OXEYE_DAISY.defaultBlockState());
-            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by, bz - 1), net.minecraft.world.level.block.Blocks.FERN.defaultBlockState());
-            var sunflower = net.minecraft.world.level.block.Blocks.SUNFLOWER.defaultBlockState();
-            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by, bz), sunflower);
-            blocks.put(new net.minecraft.core.BlockPos(bx + 2, by + 1, bz),
-                    sunflower.setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF, net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
-            blocks.forEach((pos, state) -> {
-                before.put(pos, level.getBlockState(pos));
-                level.setBlock(pos, state, 2 | 16);
-            });
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().mayfly = true;
-            p.getAbilities().flying = true;
-            p.onUpdateAbilities();
-            p.teleportTo(level, bx + 0.25, by + 70.0 / 128, bz + 0.5, -90, 2);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(12_000);
-        int[] probe = call(() -> {
-            var grown = io.github.pirut.microcosm.gen.Flora.of(io.github.pirut.microcosm.InPlace.terrain(mc().level), bx + 1, by, bz);
-            if (grown == null || grown.blocks.isEmpty()) return new int[] {0, 0};
-            int high = 0;
-            for (int key : grown.blocks.keySet()) if (key >> 14 > high >> 14) high = key;
-            return new int[] {grown.blocks.size(), high};
-        });
-        if (probe[0] == 0) throw new IllegalStateException("no poppy grew of small blocks");
-        int px = (bx + 1) * 128 + (probe[1] & 127), py = by * 128 + (probe[1] >> 14), pz = bz * 128 + (probe[1] >> 7 & 127);
-        var head = clientBlock(px, py, pz);
-        var stalk = clientBlock((bx + 1) * 128 + 64, by * 128 + 40, bz * 128 + 64);
-        if (head == null || head != serverBlock(px, py, pz)) throw new IllegalStateException("the poppy's head differs: client " + name(head) + " server " + name(serverBlock(px, py, pz)));
-        waitFor("the game's flat plants hidden", 30_000, () -> io.github.pirut.microcosm.client.SmallCubes.hidden() >= 5);
-        Thread.sleep(3000);
-        LOG.info("[smoke] flora: poppy of {} small blocks, head {} at row {}, block mid stalk {}, flat plants hidden {} {}", probe[0], name(head), probe[1] >> 14, name(stalk),
-                call(() -> io.github.pirut.microcosm.client.SmallCubes.hidden()), where());
-        shot("fabric-066-flora");
-        // In among them, looking up.
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.teleportTo(server.overworld(), bx + 1 + 30.0 / 128, by + 34.0 / 128, bz + 0.5 + 40.0 / 128, -140, -35);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(4000);
-        shot("fabric-067-under-the-flowers");
-        server.submit(() -> {
-            var level = server.overworld();
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            p.teleportTo(level, bx + 0.5, by + 30.0 / 128, bz + 0.5, -90, 30);
-            before.forEach((pos, state) -> level.setBlock(pos, state, 2 | 16));
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(3000);
-    }
-
-    /** A small sheep and a small zombie stand on the small ground by a small player, and the sheep walks. */
-    /** Finds one of each kind of wonder near the player, checks client and server agree on a block of it, and looks at it. */
-    private void wonders() throws Exception {
-        var server = mc().getSingleplayerServer();
-        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
-        var kinds = io.github.pirut.microcosm.gen.Wonders.Kind.values();
-        int[][] found = call(() -> {
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(mc().level);
-            int[][] spots = new int[kinds.length][];
-            for (int far = 0; far <= 56; far++) for (int dx = -far; dx <= far; dx++) for (int dz = -far; dz <= far; dz++) {
-                if (Math.max(Math.abs(dx), Math.abs(dz)) != far) continue;
-                for (int dy = 8; dy >= -8; dy--) {
-                    var built = io.github.pirut.microcosm.gen.Wonders.of(terrain, at[0] + dx, at[1] + dy, at[2] + dz);
-                    if (built == null || built.kind == null || spots[built.kind.ordinal()] != null || built.hard.isEmpty()) continue;
-                    int key = built.hard.keySet().iterator().nextInt();
-                    spots[built.kind.ordinal()] = new int[] {at[0] + dx, at[1] + dy, at[2] + dz, built.floor(), key, built.hard.size()};
-                }
-            }
-            return spots;
-        });
-        int seen = 0;
-        for (var kind : kinds) {
-            int[] spot = found[kind.ordinal()];
-            if (spot == null) {
-                LOG.info("[smoke] wonders: no {} within 56 blocks", kind);
-                continue;
-            }
-            seen++;
-            int bx = spot[0], by = spot[1], bz = spot[2], floor = spot[3], key = spot[4];
-            boolean tall = kind == io.github.pirut.microcosm.gen.Wonders.Kind.TOWER || kind == io.github.pirut.microcosm.gen.Wonders.Kind.SWORD;
-            boolean wide = kind == io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE || kind.ordinal() >= 6;
-            int back = tall ? 44 : wide ? 46 : 30, up = tall ? 12 : wide ? 26 : 14;
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                p.getAbilities().mayfly = true;
-                p.getAbilities().flying = true;
-                p.onUpdateAbilities();
-                p.teleportTo(server.overworld(), bx + (64 - back) / 128.0, by + (floor + up) / 128.0, bz + (64 - back) / 128.0, -45, tall ? -28 : wide ? 22 : 12);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(14_000);
-            int x = bx * 128 + (key & 127), y = by * 128 + (key >> 14), z = bz * 128 + (key >> 7 & 127);
-            var client = clientBlock(x, y, z);
-            var onServer = serverBlock(x, y, z);
-            LOG.info("[smoke] wonders: {} on block {} {} {} of {} small blocks, floor {}; one of them {} (server {}); small cubes {} {}", kind, bx, by, bz, spot[5], floor,
-                    name(client), name(onServer), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())), where());
-            shot("fabric-0" + (kind.ordinal() < 6 ? 70 + kind.ordinal() : 74 + kind.ordinal()) + "-wonder-" + kind.name().toLowerCase(java.util.Locale.ROOT));
-            if (client == null || client != onServer) throw new IllegalStateException("a block of the " + kind + " differs: client " + name(client) + " server " + name(onServer));
-        }
-        if (seen == 0) throw new IllegalStateException("no wonder within 56 blocks");
-        if (found[io.github.pirut.microcosm.gen.Wonders.Kind.TOWER.ordinal()] != null) {
-            // From inside the tower's door, looking up the stair.
-            int[] spot = found[io.github.pirut.microcosm.gen.Wonders.Kind.TOWER.ordinal()];
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                p.teleportTo(server.overworld(), spot[0] + 68.5 / 128, spot[1] + (spot[3] + 1.2) / 128.0, spot[2] + 64.5 / 128, 90, -50);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(6000);
-            shot("fabric-076-tower-stair");
-        }
-        if (found[io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE.ordinal()] != null) {
-            // Standing in the village, by the well: the villagers come out.
-            int[] spot = found[io.github.pirut.microcosm.gen.Wonders.Kind.VILLAGE.ordinal()];
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                p.getAbilities().flying = false;
-                p.onUpdateAbilities();
-                p.teleportTo(server.overworld(), spot[0] + 58.5 / 128, spot[1] + (spot[3] + 0.5) / 128.0, spot[2] + 58.5 / 128, -45, 5);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(12_000);
-            String folk = server.submit(() -> {
-                var box = new net.minecraft.world.phys.AABB(spot[0], spot[1], spot[2], spot[0] + 1, spot[1] + 1, spot[2] + 1);
-                var all = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, box);
-                StringBuilder out = new StringBuilder().append(all.size());
-                for (var one : all) out.append(' ').append(one.getVillagerData().getProfession()).append('@').append(String.format("%.3f,%.3f,%.3f", one.getX(), one.getY(), one.getZ()))
-                        .append(one.onGround() ? " standing" : " in the air");
-                return out.toString();
-            }).get(60, TimeUnit.SECONDS);
-            LOG.info("[smoke] wonders: villagers in the village: {} {}", folk, where());
-            shot("fabric-077-villagers");
-            if (folk.startsWith("0")) throw new IllegalStateException("no small villagers came to the village");
-            // Trading with one of them: stand in front of it and ask.
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                var box = new net.minecraft.world.phys.AABB(spot[0], spot[1], spot[2], spot[0] + 1, spot[1] + 1, spot[2] + 1);
-                var one = server.overworld().getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, box).get(0);
-                p.teleportTo(server.overworld(), one.getX() - 1.6 / 128, one.getY() + 0.3 / 128, one.getZ(), -90, 0);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(1500);
-            boolean asked = call(() -> {
-                net.minecraft.world.entity.npc.Villager nearest = null;
-                for (var entity : mc().level.entitiesForRendering()) {
-                    if (entity instanceof net.minecraft.world.entity.npc.Villager villager && (nearest == null || villager.distanceToSqr(mc().player) < nearest.distanceToSqr(mc().player))) nearest = villager;
-                }
-                if (nearest == null) return false;
-                mc().gameMode.interact(mc().player, nearest, InteractionHand.MAIN_HAND);
-                return true;
-            });
-            boolean[] trading = new boolean[1];
-            try {
-                waitFor("the villager's trades", 15_000, () -> mc().screen instanceof net.minecraft.client.gui.screens.inventory.MerchantScreen);
-                trading[0] = true;
-            } catch (IllegalStateException none) {
-                // Said below.
-            }
-            int offers = trading[0] ? call(() -> ((net.minecraft.client.gui.screens.inventory.MerchantScreen) mc().screen).getMenu().getOffers().size()) : 0;
-            LOG.info("[smoke] wonders: asked a small villager to trade {}, trading {}, offers {} {}", asked, trading[0], offers, where());
-            Thread.sleep(1000);
-            shot("fabric-078-trading");
-            run(() -> {
-                if (mc().player != null) mc().player.closeContainer();
-            });
-            Thread.sleep(1000);
-            // The village by night, from over its edge: lit by its lamps in the dark.
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                server.overworld().setDayTime(18000);
-                p.getAbilities().mayfly = true;
-                p.getAbilities().flying = true;
-                p.onUpdateAbilities();
-                p.teleportTo(server.overworld(), spot[0] + 18 / 128.0, spot[1] + (spot[3] + 26) / 128.0, spot[2] + 18 / 128.0, -45, 22);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(9000);
-            shot("fabric-079-village-by-night");
-            server.submit(() -> server.overworld().setDayTime(6000)).get(60, TimeUnit.SECONDS);
-            Thread.sleep(3000);
-            if (!trading[0] || offers == 0) throw new IllegalStateException("a small villager would not trade");
-        }
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            p.teleportTo(server.overworld(), at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, 30);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(4000);
-    }
-
-    /** Makes it rain: drops the size of a small head come down round the player and burst on the small ground. */
-    private void rain() throws Exception {
-        var server = mc().getSingleplayerServer();
-        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
-        int[] before = call(() -> io.github.pirut.microcosm.client.Weather.counts());
-        server.submit(() -> {
-            server.overworld().setWeatherParameters(0, 6000, true, false);
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.teleportTo(server.overworld(), at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, -8);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(9000);
-        boolean wet = call(() -> mc().level.isRainingAt(mc().player.blockPosition().above()));
-        int[] now = call(() -> io.github.pirut.microcosm.client.Weather.counts());
-        LOG.info("[smoke] rain: raining on the player {}, drops fallen {} landed {} on the player {} {}", wet, now[0] - before[0], now[1] - before[1], now[2] - before[2], where());
-        shot("fabric-0695-rain");
-        server.submit(() -> server.overworld().setWeatherParameters(6000, 0, false, false)).get(60, TimeUnit.SECONDS);
-        if (wet && now[1] <= before[1]) throw new IllegalStateException("it rains on the player and no drop has landed");
-        Thread.sleep(3000);
-    }
-
-    /** How many small blocks a thing is over the small ground under it: -99 inside the ground, 999 with none under it. */
-    private static double over(net.minecraft.world.level.Level level, net.minecraft.world.entity.Entity thing) {
-        var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-        if (terrain == null) return 999;
-        // Under any part of it: a thing half over a step lies on the step, a block higher than the ground under its middle.
-        // Only for what lies on the ground: a snowball or an arrow that struck the side of a step has its middle clear and its sides in the step.
-        double reach = thing.getBbWidth() / 2 * 0.99, least = 999;
-        int corners = thing instanceof net.minecraft.world.entity.projectile.Projectile ? 1 : 5;
-        for (int corner = 0; corner < corners; corner++) {
-            double x = thing.getX() + (corner == 0 ? 0 : corner % 2 == 0 ? reach : -reach), z = thing.getZ() + (corner == 0 ? 0 : corner > 2 ? reach : -reach);
-            int ix = (int) Math.floor(x * 128), iz = (int) Math.floor(z * 128), top = (int) Math.floor(thing.getY() * 128 + 0.3);
-            if (io.github.pirut.microcosm.InPlace.solid(level, terrain, ix, top, iz)) return -99;
-            for (int iy = top - 1; iy >= top - 60; iy--) {
-                if (io.github.pirut.microcosm.InPlace.solid(level, terrain, ix, iy, iz)) {
-                    least = Math.min(least, thing.getY() * 128 - (iy + 1));
-                    break;
-                }
-            }
-        }
-        return least;
-    }
-
-    /** What a small player throws down, throws and shoots is as small as they are and lands on the small ground. */
-    private void smallThings() throws Exception {
-        var server = mc().getSingleplayerServer();
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            // Open small ground, not the inside of a pyramid or a castle: the nearest block with no wonder on or by it.
-            var level = p.serverLevel();
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-            double tx = p.getX(), ty = p.getY(), tz = p.getZ();
-            search:
-            for (int far = 0; far <= 12; far++) for (int dx = -far; dx <= far; dx++) for (int dz = -far; dz <= far; dz++) {
-                if (Math.max(Math.abs(dx), Math.abs(dz)) != far) continue;
-                int x = p.getBlockX() + dx, z = p.getBlockZ() + dz;
-                int y = level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, x, z);
-                var below = new net.minecraft.core.BlockPos(x, y - 1, z);
-                var under = level.getBlockState(below);
-                if (!under.isSolidRender(level, below) || under.is(net.minecraft.tags.BlockTags.LEAVES) || !level.getBlockState(below.above()).isAir()) continue;
-                boolean wonder = false;
-                for (int ax = -1; ax <= 1; ax++) for (int az = -1; az <= 1; az++) for (int ay = -2; ay <= 2; ay++) {
-                    wonder |= io.github.pirut.microcosm.gen.Wonders.chosen(terrain.seed(), x + ax, y + ay, z + az);
-                }
-                if (wonder) continue;
-                tx = x + 0.5;
-                tz = z + 0.5;
-                ty = io.github.pirut.microcosm.InPlace.floor(level, terrain, tx, y, tz);
-                break search;
-            }
-            p.teleportTo(level, tx, ty, tz, -90, 25);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(4000);
-        var dropped = server.submit(() -> server.getPlayerList().getPlayers().get(0).drop(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIAMOND), false, true))
-                .get(60, TimeUnit.SECONDS);
-        if (dropped == null) throw new IllegalStateException("nothing was thrown down");
-        Thread.sleep(1500);
-        double[] item = server.submit(() -> {
-            var level = (net.minecraft.server.level.ServerLevel) dropped.level();
-            var p = server.getPlayerList().getPlayers().get(0);
-            return new double[] {io.github.pirut.microcosm.Sized.of(dropped), dropped.getBbWidth() * 128, over(level, dropped), dropped.onGround() ? 1 : 0,
-                    Math.hypot(dropped.getX() - p.getX(), dropped.getZ() - p.getZ()) * 128, dropped.isAlive() ? 1 : 0};
-        }).get(60, TimeUnit.SECONDS);
-        float seen = call(() -> {
-            var mine = mc().level.getEntity(dropped.getId());
-            return mine == null ? -1.0F : io.github.pirut.microcosm.Sized.of(mine);
-        });
-        LOG.info("[smoke] small things: item size {} (this game sees {}), {} small blocks wide, {} small blocks over the small ground, on the ground {}, {} small blocks from the player, there {} {}",
-                item[0], seen, item[1], item[2], item[3] == 1, item[4], item[5] == 1, where());
-        shot("fabric-0691-small-item");
-        server.submit(dropped::discard).get(60, TimeUnit.SECONDS);
-        if (item[0] > 0.01) throw new IllegalStateException("the item a small player threw down is not small");
-        if (seen > 0.01) throw new IllegalStateException("the player's game does not know the thrown item is small");
-        if (item[5] == 1 && (item[2] < -0.6 || item[2] > 0.6)) throw new IllegalStateException("the small item is not lying on the small ground");
-
-        var ball = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.projectile.Snowball>();
-        var arrow = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.projectile.Arrow>();
-        double[] sped = server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            var level = p.serverLevel();
-            // Nothing alive in the way: a small animal that wandered up, or the cow of an earlier step standing over the player, takes the arrow.
-            for (var near : level.getEntities(p, p.getBoundingBox().inflate(1.5), e -> e instanceof net.minecraft.world.entity.LivingEntity && !(e instanceof net.minecraft.world.entity.player.Player))) near.discard();
-            var b = new net.minecraft.world.entity.projectile.Snowball(level, p);
-            b.setItem(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SNOWBALL));
-            b.shootFromRotation(p, p.getXRot(), p.getYRot(), 0.0F, 1.5F, 1.0F);
-            level.addFreshEntity(b);
-            ball.set(b);
-            var a = new net.minecraft.world.entity.projectile.Arrow(level, p, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.ARROW), null);
-            a.shootFromRotation(p, p.getXRot(), p.getYRot(), 0.0F, 1.0F, 1.0F);
-            level.addFreshEntity(a);
-            arrow.set(a);
-            return new double[] {io.github.pirut.microcosm.Sized.of(b), b.getDeltaMovement().length() * 128, io.github.pirut.microcosm.Sized.of(a), a.getDeltaMovement().length() * 128};
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(3000);
-        double[] shots = server.submit(() -> {
-            var b = ball.get();
-            var a = arrow.get();
-            var level = (net.minecraft.server.level.ServerLevel) a.level();
-            var p = server.getPlayerList().getPlayers().get(0);
-            b.setPos(b.position().subtract(b.getDeltaMovement()));
-            return new double[] {b.isRemoved() ? 1 : 0, over(level, b), a.saveWithoutId(new net.minecraft.nbt.CompoundTag()).getBoolean("inGround") ? 1 : 0,
-                    over(level, a), Math.hypot(a.getX() - p.getX(), a.getZ() - p.getZ()) * 128, a.getBbWidth() * 128};
-        }).get(60, TimeUnit.SECONDS);
-        float arrowSeen = call(() -> {
-            var mine = mc().level.getEntity(arrow.get().getId());
-            return mine == null ? -1.0F : io.github.pirut.microcosm.Sized.of(mine);
-        });
-        LOG.info("[smoke] small things: snowball size {} left the hand at {} small blocks a tick, gone {} at {} small blocks over the small ground; arrow size {} (this game sees {}) left at {}, "
-                + "stuck {} at {} small blocks over the small ground, {} small blocks from the player, {} wide {}",
-                sped[0], sped[1], shots[0] == 1, shots[1], sped[2], arrowSeen, sped[3], shots[2] == 1, shots[3], shots[4], shots[5], where());
-        shot("fabric-0692-small-arrow");
-        server.submit(() -> {
-            ball.get().discard();
-            arrow.get().discard();
-        }).get(60, TimeUnit.SECONDS);
-        if (sped[0] > 0.01 || sped[2] > 0.01) throw new IllegalStateException("what a small player threw or shot is not small");
-        if (sped[1] > 4 || sped[3] > 4) throw new IllegalStateException("a small throw left the hand at full-size speed");
-        if (shots[0] != 1 || shots[1] < -1.6 || shots[1] > 3) throw new IllegalStateException("the small snowball did not land on the small ground");
-        if (shots[2] != 1 || shots[3] < -1.6 || shots[3] > 3) throw new IllegalStateException("the small arrow did not stick in the small ground");
-
-        // A small sheep dies: its wool, meat and experience are as small as it was.
-        var sheep = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            var level = p.serverLevel();
-            double x = p.getX() + 6.0 / 128, z = p.getZ();
-            double y = io.github.pirut.microcosm.InPlace.floor(level, io.github.pirut.microcosm.InPlace.terrain(level), x, p.getY(), z);
-            var made = io.github.pirut.microcosm.SmallMobs.spawn(level, net.minecraft.world.entity.EntityType.SHEEP, new net.minecraft.world.phys.Vec3(x, y + 1.0 / 128, z), 90);
-            sheep.set(made);
-            if (made != null) made.hurt(level.damageSources().playerAttack(p), 1000.0F);
-        }).get(60, TimeUnit.SECONDS);
-        if (sheep.get() == null) throw new IllegalStateException("no small sheep could be made");
-        Thread.sleep(400);
-        String left = server.submit(() -> {
-            var m = sheep.get();
-            var level = m.level();
-            StringBuilder said = new StringBuilder();
-            float biggest = 0;
-            int things = 0;
-            for (var near : level.getEntities(m, m.getBoundingBox().inflate(0.5), e -> e instanceof net.minecraft.world.entity.item.ItemEntity || e instanceof net.minecraft.world.entity.ExperienceOrb)) {
-                things++;
-                biggest = Math.max(biggest, io.github.pirut.microcosm.Sized.of(near));
-                said.append(near.getType().toShortString()).append(" size ").append(io.github.pirut.microcosm.Sized.of(near)).append(' ')
-                        .append(Math.hypot(near.getX() - m.getX(), near.getZ() - m.getZ()) * 128).append(" small blocks off, ").append(over(level, near)).append(" over the ground; ");
-            }
-            return things + " things, biggest " + biggest + ": " + said;
-        }).get(60, TimeUnit.SECONDS);
-        LOG.info("[smoke] small things: a small sheep dead {} left {} {}", !sheep.get().isAlive(), left, where());
-        shot("fabric-0693-small-loot");
-        if (left.contains("size 1.0")) throw new IllegalStateException("a small creature left something full size behind");
-
-        // A fall of a dozen small blocks hurts a small player as a fall of a dozen blocks does.
-        float[] health = new float[2];
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-            p.setHealth(p.getMaxHealth());
-            health[0] = p.getHealth();
-            p.teleportTo(p.serverLevel(), p.getX(), p.getY() + 12.0 / 128, p.getZ(), p.getYRot(), p.getXRot());
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(3500);
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            health[1] = p.getHealth();
-            p.setHealth(p.getMaxHealth());
-            p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
-        }).get(60, TimeUnit.SECONDS);
-        LOG.info("[smoke] small things: a fall of 12 small blocks took health from {} to {} {}", health[0], health[1], where());
-        if (health[1] > health[0] - 4 || health[1] <= 0) throw new IllegalStateException("a fall of 12 small blocks did not hurt a small player as 12 blocks would");
-    }
-
-    private void mobs() throws Exception {
-        var server = mc().getSingleplayerServer();
-        var sheep = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
-        var zombie = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.Mob>();
-        double[] start = server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            var level = p.serverLevel();
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            p.teleportTo(level, p.getX(), p.getY(), p.getZ(), -90, 12);
-            double x = p.getX() + 7.0 / 128, z = p.getZ();
-            double y = io.github.pirut.microcosm.InPlace.floor(level, terrain, x, p.getY(), z);
-            sheep.set(io.github.pirut.microcosm.SmallMobs.spawn(level, net.minecraft.world.entity.EntityType.SHEEP, new net.minecraft.world.phys.Vec3(x, y + 1.0 / 128, z), 90));
-            double zy = io.github.pirut.microcosm.InPlace.floor(level, terrain, x, p.getY(), z + 4.0 / 128);
-            zombie.set(io.github.pirut.microcosm.SmallMobs.spawn(level, net.minecraft.world.entity.EntityType.ZOMBIE, new net.minecraft.world.phys.Vec3(x, zy + 1.0 / 128, z + 4.0 / 128), 90));
-            return new double[] {x, y, z};
-        }).get(60, TimeUnit.SECONDS);
-        if (sheep.get() == null || zombie.get() == null) throw new IllegalStateException("small mobs could not be made");
-        Thread.sleep(5000);
-        shot("fabric-068-small-mobs");
-        double[] moved = new double[1];
-        waitFor("the small sheep walking", 40_000, () -> {
-            var m = sheep.get();
-            moved[0] = Math.hypot(m.getX() - start[0], m.getZ() - start[2]) * 128;
-            return moved[0] > 1.5;
-        });
-        var m = sheep.get();
-        double fell = (start[1] - m.getY()) * 128;
-        LOG.info("[smoke] mobs: sheep alive {} scale {} walked {} small blocks, {} below where it began, on the ground {}; zombie alive {}; made {} {}", m.isAlive(), m.getScale(),
-                moved[0], fell, m.onGround(), zombie.get().isAlive(), io.github.pirut.microcosm.SmallMobs.made(), where());
-        // Downhill, off a ledge or into the sea is where a sheep may go; through the ground and out of its block is not.
-        if (fell > 110) throw new IllegalStateException("the small sheep did not stay on the small ground");
-        shot("fabric-069-small-mobs-later");
-        server.submit(() -> {
-            sheep.get().discard();
-            zombie.get().discard();
-        }).get(60, TimeUnit.SECONDS);
-    }
-
-    /** A cow walks past a small player: each of its steps is felt. */
-    private void giant() throws Exception {
-        var server = mc().getSingleplayerServer();
-        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
-        var cow = new java.util.concurrent.atomic.AtomicReference<net.minecraft.world.entity.animal.Cow>();
-        java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> paddock = new java.util.LinkedHashMap<>();
-        server.submit(() -> {
-            var level = server.overworld();
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            p.teleportTo(level, at[0] + 0.5, at[1] + 30.0 / 128, at[2] + 0.5, -90, -25);
-            // Level ground for it to walk on, fenced by nothing but its orders: the shore or a hole beside the player is no place to listen for steps.
-            for (int dx = 1; dx <= 3; dx++) for (int dz = -3; dz <= 3; dz++) for (int dy = -1; dy <= 2; dy++) {
-                var pos = new net.minecraft.core.BlockPos(at[0] + dx, at[1] + dy, at[2] + dz);
-                paddock.put(pos, level.getBlockState(pos));
-                level.setBlock(pos, (dy < 0 ? net.minecraft.world.level.block.Blocks.GRASS_BLOCK : net.minecraft.world.level.block.Blocks.AIR).defaultBlockState(), 2 | 16);
-            }
-            var made = net.minecraft.world.entity.EntityType.COW.create(level);
-            made.moveTo(at[0] + 2.5, at[1] + 0.1, at[2] - 1.5, 0, 0);
-            level.addFreshEntity(made);
-            cow.set(made);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(2000);
-        float before = call(() -> io.github.pirut.microcosm.client.Ambience.felt()[0]);
-        server.submit(() -> cow.get().getNavigation().moveTo(at[0] + 2.5, at[1], at[2] + 3.5, 1.3)).get(60, TimeUnit.SECONDS);
-        Thread.sleep(1500);
-        shot("fabric-065-giant");
-        // A cow goes where it likes; it is sent back and forth past the player until a step of it has been felt.
-        for (int turn = 0; turn < 15 && call(() -> io.github.pirut.microcosm.client.Ambience.felt()[0]) <= before; turn++) {
-            int to = turn;
-            server.submit(() -> {
-                cow.get().getNavigation().moveTo(at[0] + 2.5, at[1], at[2] + ((to & 1) == 0 ? -2.5 : 3.5), 1.3);
-                LOG.info("[smoke] giant: the cow is at {} on the ground {} walked {}", cow.get().position(), cow.get().onGround(), cow.get().walkDist);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(2000);
-        }
-        waitFor("a giant's step felt", 5_000, () -> io.github.pirut.microcosm.client.Ambience.felt()[0] > before);
-        LOG.info("[smoke] giant: steps felt and shake {} {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.Ambience.felt())), where());
-        server.submit(() -> {
-            cow.get().discard();
-            paddock.forEach((pos, state) -> server.overworld().setBlock(pos, state, 2 | 16));
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(1000);
-    }
-
-    private void sea() throws Exception {
-        var server = mc().getSingleplayerServer();
-        int[] at = call(() -> new int[] {mc().player.getBlockX(), mc().player.getBlockY(), mc().player.getBlockZ()});
-        int bx = at[0], by = at[1], bz = at[2];
-        java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> before = new java.util.LinkedHashMap<>();
-        server.submit(() -> {
-            var level = server.overworld();
-            for (int dx = 1; dx <= 3; dx++) for (int dz = -1; dz <= 1; dz++) for (int dy = 0; dy >= -1; dy--) {
-                var pos = new net.minecraft.core.BlockPos(bx + dx, by + dy, bz + dz);
-                before.put(pos, level.getBlockState(pos));
-                level.setBlock(pos, (dy == 0 ? net.minecraft.world.level.block.Blocks.AIR : net.minecraft.world.level.block.Blocks.WATER).defaultBlockState(), 2 | 16);
-            }
-            for (int dx = 1; dx <= 3; dx++) for (int dz = -1; dz <= 1; dz++) {
-                var pos = new net.minecraft.core.BlockPos(bx + dx, by - 2, bz + dz);
-                before.put(pos, level.getBlockState(pos));
-                level.setBlock(pos, net.minecraft.world.level.block.Blocks.DIRT.defaultBlockState(), 2 | 16);
-            }
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            // On the land's last few small blocks, looking out to sea.
-            p.teleportTo(level, bx + 1 - 14.0 / 128, by + 12.0 / 128, bz + 0.41, -90, 12);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(10_000);
-        int x0 = (bx + 1) * 128, y0 = (by - 1) * 128, z = bz * 128 + 64;
-        var water = clientBlock(x0 + 64, y0 + 100, z);
-        var strand = clientBlock(x0 + 2, y0 + 118, z);
-        var land = clientBlock(x0 - 3, by * 128, z);
-        var overLand = clientBlock(x0 - 3, by * 128 + 6, z);
-        int bed = call(() -> {
-            var level = mc().level;
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-            for (int y = 114; y >= 0; y--) if (io.github.pirut.microcosm.InPlace.solid(level, terrain, x0 + 64, y0 + y, z)) return y;
-            return -1;
-        });
-        LOG.info("[smoke] sea: water {} (server {}), beach in the water block {}, land's edge {} with {} over it, bed {} rows up {}",
-                name(water), name(serverBlock(x0 + 64, y0 + 100, z)), name(strand), name(land), name(overLand), bed, where());
-        LOG.info("[smoke] small cubes {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
-        shot("fabric-062-shore");
-        // From a little way up and back, flying: the land, the beach and the sea in one view.
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().mayfly = true;
-            p.getAbilities().flying = true;
-            p.onUpdateAbilities();
-            p.teleportTo(server.overworld(), bx + 1 - 40.0 / 128, by + 34.0 / 128, bz + 0.3, -70, 28);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(2500);
-        shot("fabric-0625-shore-from-above");
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-        }).get(60, TimeUnit.SECONDS);
-        for (int out = 0; out < 128; out += 16) for (int y = 4; y < 128; y += 16) {
-            if (clientBlock(x0 + out, y0 + y, z) != serverBlock(x0 + out, y0 + y, z)) throw new IllegalStateException("client and server seas differ at " + out + " " + y);
-        }
-        // Into the sea: under the water line, out from the shore, looking back at it.
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.teleportTo(server.overworld(), bx + 1 + 50.0 / 128, by - 1 + 104.0 / 128, bz + 0.41, 70, 8);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(2500);
-        boolean wet = call(() -> mc().player.isInWater());
-        LOG.info("[smoke] sea: in the water {} {}", wet, where());
-        waitFor("fish in the small sea", 30_000, () -> io.github.pirut.microcosm.client.SmallLife.counts()[0] > 0);
-        LOG.info("[smoke] sea: fish and bees {}, cube meshes held {} drawn {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallLife.counts())),
-                call(() -> io.github.pirut.microcosm.client.SmallCubes.counts()[1]), call(() -> io.github.pirut.microcosm.client.SmallCubes.drawn()));
-        shot("fabric-063-in-the-sea");
-        run(() -> mc().player.setXRot(55));
-        Thread.sleep(1500);
-        shot("fabric-064-sea-bed");
-        // Up to a fish, from just outside where it would bolt.
-        double[] fish = call(() -> io.github.pirut.microcosm.client.SmallLife.fishNear(mc().player.getX(), mc().player.getEyeY(), mc().player.getZ()));
-        if (fish != null) {
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                p.getAbilities().mayfly = true;
-                p.getAbilities().flying = true;
-                p.onUpdateAbilities();
-                p.teleportTo(server.overworld(), fish[0] - 5.0 / 128, fish[1] - 1.5 / 128, fish[2], -90, 0);
-            }).get(60, TimeUnit.SECONDS);
-            Thread.sleep(1200);
-            double[] now = call(() -> io.github.pirut.microcosm.client.SmallLife.fishNear(mc().player.getX(), mc().player.getEyeY(), mc().player.getZ()));
-            LOG.info("[smoke] sea: a fish at {}, now {} {}", java.util.Arrays.toString(fish), java.util.Arrays.toString(now), where());
-            shot("fabric-0645-fish");
-            server.submit(() -> {
-                var p = server.getPlayerList().getPlayers().get(0);
-                p.getAbilities().flying = false;
-                p.onUpdateAbilities();
-            }).get(60, TimeUnit.SECONDS);
-        }
-        server.submit(() -> {
-            var level = server.overworld();
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.teleportTo(level, bx + 0.5, by + 30.0 / 128, bz + 0.5, -90, 30);
-            before.forEach((pos, state) -> level.setBlock(pos, state, 2 | 16));
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(3000);
-        if (water == null || !(water.getBlock() instanceof net.minecraft.world.level.block.LiquidBlock)) throw new IllegalStateException("no small water in the water block: " + name(water));
-        if (strand == null || !strand.blocksMotion()) throw new IllegalStateException("no beach in the water block beside the land: " + name(strand));
-        if (land == null || !land.blocksMotion() || overLand == null || overLand.blocksMotion()) throw new IllegalStateException("the land does not run down to the water: " + name(land) + " under " + name(overLand));
-        if (bed < 0 || bed > 95) throw new IllegalStateException("no sea bed under the water: " + bed);
-        if (!wet) throw new IllegalStateException("a small player in the sea is not in water");
-    }
-
-    /** The small block at a place as the client has it, and as the server has it. */
-    private static net.minecraft.world.level.block.state.BlockState clientBlock(int x, int y, int z) throws Exception {
-        return call(() -> io.github.pirut.microcosm.InPlace.block(mc().level, io.github.pirut.microcosm.InPlace.terrain(mc().level), x, y, z));
-    }
-
-    private static net.minecraft.world.level.block.state.BlockState serverBlock(int x, int y, int z) throws Exception {
-        var server = mc().getSingleplayerServer();
-        return server.submit(() -> {
-            var level = server.getPlayerList().getPlayers().get(0).serverLevel();
-            return io.github.pirut.microcosm.InPlace.block(level, io.github.pirut.microcosm.InPlace.terrain(level), x, y, z);
-        }).get(60, TimeUnit.SECONDS);
-    }
-
-    private static String name(net.minecraft.world.level.block.state.BlockState state) {
-        return state == null ? "(no small world)" : BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-    }
-
-    /**
-     * A small plant near the player with level, open ground two small blocks to its west to stand on: its place, or
-     * null. {@code not} is a plant to pass over.
-     */
-    private static int[] findPlant(int[] not, boolean nudged) throws Exception {
-        return call(() -> {
-            var level = mc().level;
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-            var p = mc().player;
-            int cx = (int) Math.floor(p.getX() * 128), cy = (int) Math.floor(p.getY() * 128), cz = (int) Math.floor(p.getZ() * 128);
-            int[] best = null;
-            double bestFar = Double.MAX_VALUE;
-            for (int dx = -40; dx <= 40; dx++) for (int dz = -40; dz <= 40; dz++) for (int dy = 30; dy >= -30; dy--) {
-                int x = cx + dx, y = cy + dy, z = cz + dz;
-                var state = io.github.pirut.microcosm.InPlace.block(level, terrain, x, y, z);
-                if (state == null || state.isAir() || state.blocksMotion() || !state.getFluidState().isEmpty()) continue;
-                if (io.github.pirut.microcosm.InPlace.shape(state, x, y, z).isEmpty() || nudged && !state.hasOffsetFunction()) continue;
-                if (not != null && Math.abs(not[0] - x) < 6 && Math.abs(not[2] - z) < 6) continue;
-                boolean stand = io.github.pirut.microcosm.InPlace.solid(level, terrain, x, y - 1, z);
-                for (int west = 1; west <= 2 && stand; west++) {
-                    var feet = io.github.pirut.microcosm.InPlace.block(level, terrain, x - west, y, z);
-                    var head = io.github.pirut.microcosm.InPlace.block(level, terrain, x - west, y + 1, z);
-                    var over = io.github.pirut.microcosm.InPlace.block(level, terrain, x - west, y + 2, z);
-                    stand = feet != null && feet.isAir() && head != null && head.isAir() && over != null && over.isAir()
-                            && io.github.pirut.microcosm.InPlace.solid(level, terrain, x - west, y - 1, z);
-                }
-                double far = dx * dx + dz * dz + dy * dy;
-                if (stand && far < bestFar) {
-                    bestFar = far;
-                    best = new int[] {x, y, z};
-                }
-            }
-            return best;
-        });
-    }
-
-    /** Stands the player two small blocks west of a small block, looking at a point of it. */
-    private static void standBy(int[] at, double aimY) throws Exception {
-        // In line with the middle of the plant's own outline, which for a flower is off the middle of its block.
-        double middle = call(() -> {
-            var state = io.github.pirut.microcosm.InPlace.block(mc().level, io.github.pirut.microcosm.InPlace.terrain(mc().level), at[0], at[1], at[2]);
-            var shape = state == null ? null : io.github.pirut.microcosm.InPlace.shape(state, at[0], at[1], at[2]);
-            return shape == null || shape.isEmpty() ? 0.5 : (shape.min(net.minecraft.core.Direction.Axis.Z) + shape.max(net.minecraft.core.Direction.Axis.Z)) / 2;
-        });
-        double x = (at[0] - 1.5) / 128, y = at[1] / 128.0, z = (at[2] + middle) / 128;
-        var server = mc().getSingleplayerServer();
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            double eye = y + p.getEyeHeight();
-            float pitch = (float) Math.toDegrees(Math.atan2(eye - (at[1] + aimY) / 128, 2.0 / 128));
-            p.teleportTo(p.serverLevel(), x, y, z, -90, pitch);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(1500);
-    }
-
-    /**
-     * The small plants are blocks: one is looked at and broken, and another goes when the ground under it is dug away.
-     */
-    private void plants() throws Exception {
-        // A grass block is put beside the player, so the plants looked at are a meadow's grass and flowers: the game
-        // draws those a little off the middle of their block, and the outline has to be there too.
-        var server = mc().getSingleplayerServer();
-        server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            var level = p.serverLevel();
-            var ground = p.blockPosition().offset(2, -1, 0);
-            level.setBlockAndUpdate(ground, net.minecraft.world.level.block.Blocks.GRASS_BLOCK.defaultBlockState());
-            level.setBlockAndUpdate(ground.above(), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
-            level.setBlockAndUpdate(ground.above(2), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState());
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
-            p.teleportTo(level, ground.getX() + 0.5, ground.getY() + 1 + 30.0 / 128, ground.getZ() + 0.5, -90, 30);
-        }).get(60, TimeUnit.SECONDS);
-        Thread.sleep(6000);
-        LOG.info("[smoke] on the meadow {}", where());
-        LOG.info("[smoke] meadow blocks: {}", server.submit(() -> {
-            var p = server.getPlayerList().getPlayers().get(0);
-            var level = p.serverLevel();
-            var at = p.blockPosition();
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(level);
-            return "server player " + p.position() + " in " + at + ": under " + level.getBlockState(at.below()) + ", at " + level.getBlockState(at) + ", over " + level.getBlockState(at.above())
-                    + "; cells under " + terrain.cells().at(at.getX(), at.getY() - 1, at.getZ()).kind() + " at " + terrain.cells().at(at.getX(), at.getY(), at.getZ()).kind()
-                    + "; sky " + level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at) + " time " + level.getDayTime();
-        }).get(60, TimeUnit.SECONDS));
-        LOG.info("[smoke] meadow blocks, client: {}", call(() -> {
-            var at = mc().player.blockPosition();
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(mc().level);
-            return "under " + mc().level.getBlockState(at.below()) + ", at " + mc().level.getBlockState(at) + "; cells under " + terrain.cells().at(at.getX(), at.getY() - 1, at.getZ()).kind()
-                    + " at " + terrain.cells().at(at.getX(), at.getY(), at.getZ()).kind() + "; sky " + mc().level.getBrightness(net.minecraft.world.level.LightLayer.SKY, at)
-                    + " cubes " + java.util.Arrays.toString(io.github.pirut.microcosm.client.SmallCubes.counts()) + " drawn " + io.github.pirut.microcosm.client.SmallCubes.drawn();
-        }));
-        int[] plant = findPlant(null, true);
-        if (plant == null) {
-            LOG.info("[smoke] no grass or flower near: any plant will do");
-            plant = findPlant(null, false);
-        }
-        if (plant == null) throw new IllegalStateException("no small plant with ground beside it within 40 small blocks");
-        var kind = clientBlock(plant[0], plant[1], plant[2]);
-        LOG.info("[smoke] plant {} at {} {} {}; the server has {}", name(kind), plant[0], plant[1], plant[2], name(serverBlock(plant[0], plant[1], plant[2])));
-        if (serverBlock(plant[0], plant[1], plant[2]) != kind) throw new IllegalStateException("the server does not have the plant the client shows");
-        standBy(plant, 0.3);
-        int[] aimed = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
-        LOG.info("[smoke] looking at {} {}", aimed == null ? "nothing" : aimed[0] + " " + aimed[1] + " " + aimed[2], where());
-        shot("fabric-056-plant-aimed");
-        if (aimed == null || aimed[0] != plant[0] || aimed[1] != plant[1] || aimed[2] != plant[2]) throw new IllegalStateException("the plant is not what is looked at");
-        holdOn = plant;
-        io.github.pirut.microcosm.client.TinyReach.held = true;
-        for (int i = 0; i < 150 && holdOn != null; i++) Thread.sleep(20);
-        holdOn = null;
-        io.github.pirut.microcosm.client.TinyReach.held = false;
-        // At once, while the scraps of the plant are still in the air.
-        Thread.sleep(150);
-        run(() -> Screenshot.grab(out.toFile(), "fabric-0565-plant-scraps.png", mc().getMainRenderTarget(), m -> {}));
-        Thread.sleep(1500);
-        var left = serverBlock(plant[0], plant[1], plant[2]);
-        var shown = clientBlock(plant[0], plant[1], plant[2]);
-        LOG.info("[smoke] plant broken: server {}, client {}", name(left), name(shown));
-        shot("fabric-057-plant-broken");
-        if (left == null || !left.isAir() || shown == null || !shown.isAir()) throw new IllegalStateException("the plant was not broken");
-        var under = clientBlock(plant[0], plant[1] - 1, plant[2]);
-        if (under == null || !under.blocksMotion())
-            throw new IllegalStateException("the ground under the broken plant went with it");
-
-        int[] first = plant;
-        int[] found = findPlant(first, true);
-        int[] second = found != null ? found : findPlant(first, false);
-        if (second == null) throw new IllegalStateException("no second small plant near");
-        var secondKind = clientBlock(second[0], second[1], second[2]);
-        standBy(second, -0.5);
-        LOG.info("[smoke] second plant {} at {} {} {}", name(secondKind), second[0], second[1], second[2]);
-        shot("fabric-058-plant-before-digging-under");
-        // The ground under it is dug away, as a click on it would.
-        run(() -> io.github.pirut.microcosm.client.TinyReach.sender.accept(new io.github.pirut.microcosm.net.TinyEditPayload(second[0], second[1] - 1, second[2], false)));
-        Thread.sleep(2000);
-        var ground = serverBlock(second[0], second[1] - 1, second[2]);
-        var above = serverBlock(second[0], second[1], second[2]);
-        var seen = clientBlock(second[0], second[1], second[2]);
-        LOG.info("[smoke] dug under the plant: ground {}, plant on the server {}, on the client {}", name(ground), name(above), name(seen));
-        shot("fabric-059-plant-gone-with-its-ground");
-        if (ground == null || !ground.isAir()) throw new IllegalStateException("the ground under the plant was not dug");
-        if (above == null || !above.isAir() || seen == null || !seen.isAir()) throw new IllegalStateException("the plant floats over the hole");
     }
 
     /** The player on the server. */
@@ -1556,101 +599,11 @@ public final class Smoke implements ClientModInitializer {
         }).get(60, TimeUnit.SECONDS);
     }
 
-    private static void edit(int[] at, int action, int face, boolean upper, net.minecraft.world.item.Item inHand) throws Exception {
-        onServer(() -> {
-            var p = serverPlayer();
-            p.getInventory().setItem(2, new ItemStack(inHand, 4));
-            p.getInventory().selected = 2;
-            io.github.pirut.microcosm.InPlace.edit(p, new io.github.pirut.microcosm.net.TinyEditPayload(at[0], at[1], at[2], action, face, upper));
-            return null;
-        });
-        Thread.sleep(600);
-    }
-
-    /**
-     * What a small player handles: a small crafting table opens the crafting screen and makes things, a log lies the way
-     * it was put, a slab put against the upper half of a side goes in at the top, and a chest stays in the hand.
-     */
-    private void benches() throws Exception {
-        // Three open small blocks in a row on the ground east of the feet, within reach.
-        int[] feet = onServer(() -> {
-            var p = serverPlayer();
-            p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
-            return new int[] {(int) Math.floor(p.getX() * 128), (int) Math.floor(p.getY() * 128 + 0.01), (int) Math.floor(p.getZ() * 128)};
-        });
-        int[][] spots = new int[3][];
-        for (int i = 0; i < 3; i++) {
-            int x = feet[0] + 2 + i, z = feet[2];
-            int[] found = null;
-            for (int y = feet[1] + 3; y >= feet[1] - 3 && found == null; y--) {
-                var here = serverBlock(x, y, z);
-                var under = serverBlock(x, y - 1, z);
-                if (here != null && under != null && (here.isAir() || here.canBeReplaced()) && under.blocksMotion()) found = new int[] {x, y, z};
-            }
-            if (found == null) throw new IllegalStateException("no open ground " + (2 + i) + " small blocks east of the feet");
-            spots[i] = found;
-        }
-        var items = net.minecraft.world.item.Items.class;
-        edit(spots[0], io.github.pirut.microcosm.net.TinyEditPayload.PLACE, 1, false, net.minecraft.world.item.Items.CRAFTING_TABLE);
-        var table = serverBlock(spots[0][0], spots[0][1], spots[0][2]);
-        if (table == null || !table.is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE)) throw new IllegalStateException("no small crafting table was put down: " + name(table));
-        Thread.sleep(800);
-        if (clientBlock(spots[0][0], spots[0][1], spots[0][2]) != table) throw new IllegalStateException("the client does not have the small crafting table");
-        edit(spots[0], io.github.pirut.microcosm.net.TinyEditPayload.USE, 1, false, net.minecraft.world.item.Items.OAK_LOG);
-        boolean open = onServer(() -> serverPlayer().containerMenu instanceof net.minecraft.world.inventory.CraftingMenu);
-        Thread.sleep(1500);
-        String screen = call(() -> mc().screen == null ? "(none)" : mc().screen.getClass().getSimpleName());
-        // A log in the grid makes planks, on the server's own say.
-        String made = onServer(() -> {
-            var p = serverPlayer();
-            if (!(p.containerMenu instanceof net.minecraft.world.inventory.CraftingMenu menu)) return "(no menu)";
-            menu.getSlot(1).set(new ItemStack(net.minecraft.world.item.Items.OAK_LOG));
-            menu.slotsChanged(null);
-            menu.broadcastChanges();
-            return menu.getSlot(0).getItem().toString();
-        });
-        Thread.sleep(1500);
-        boolean still = onServer(() -> serverPlayer().containerMenu instanceof net.minecraft.world.inventory.CraftingMenu);
-        LOG.info("[smoke] benches: small crafting table opened {}, screen {}, a log makes {}, still open after a while {} {}", open, screen, made, still, where());
-        shot("fabric-082-small-crafting-table");
-        run(() -> mc().player.closeContainer());
-        Thread.sleep(800);
-        if (!open || !still) throw new IllegalStateException("the small crafting table did not open and stay open");
-        if (!made.contains("oak_planks")) throw new IllegalStateException("the small crafting table made " + made + " of a log");
-
-        // A log put against an east side lies east-west; a slab against the upper half of a side is a top slab.
-        edit(spots[1], io.github.pirut.microcosm.net.TinyEditPayload.PLACE, net.minecraft.core.Direction.EAST.get3DDataValue(), false, net.minecraft.world.item.Items.OAK_LOG);
-        var log = serverBlock(spots[1][0], spots[1][1], spots[1][2]);
-        edit(spots[2], io.github.pirut.microcosm.net.TinyEditPayload.PLACE, net.minecraft.core.Direction.NORTH.get3DDataValue(), true, net.minecraft.world.item.Items.STONE_SLAB);
-        var slab = serverBlock(spots[2][0], spots[2][1], spots[2][2]);
-        // A chest is not put down, and is not used up.
-        int[] over = {spots[1][0], spots[1][1] + 1, spots[1][2]};
-        edit(over, io.github.pirut.microcosm.net.TinyEditPayload.PLACE, 1, false, net.minecraft.world.item.Items.CHEST);
-        var chest = serverBlock(over[0], over[1], over[2]);
-        int chests = onServer(() -> serverPlayer().getInventory().getItem(2).getCount());
-        LOG.info("[smoke] benches: log {} slab {} over the log after a chest was tried {} with {} chests still in hand {}", log, slab, name(chest), chests, where());
-        shot("fabric-083-log-and-slab");
-        onServer(() -> {
-            serverPlayer().setGameMode(net.minecraft.world.level.GameType.CREATIVE);
-            serverPlayer().getInventory().selected = 0;
-            return null;
-        });
-        run(() -> mc().player.getInventory().selected = 0);
-        if (log == null || !log.is(net.minecraft.world.level.block.Blocks.OAK_LOG)
-                || log.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.AXIS) != net.minecraft.core.Direction.Axis.X) {
-            throw new IllegalStateException("a log put against an east side is " + log);
-        }
-        if (slab == null || !slab.is(net.minecraft.world.level.block.Blocks.STONE_SLAB)
-                || slab.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.SLAB_TYPE) != net.minecraft.world.level.block.state.properties.SlabType.TOP) {
-            throw new IllegalStateException("a slab put against the upper half of a side is " + slab);
-        }
-        if (chest == null || !chest.isAir() || chests != 4) throw new IllegalStateException("a chest was put down in the small world, or used up: " + name(chest) + ", " + chests + " left");
-    }
-
     private void waitForScale(boolean small) throws Exception {
         waitFor(small ? "small" : "full size", 120_000, () -> {
             try {
-                return small ? scale() <= 1.0 / 128 * 1.01 : scale() >= 0.999;
+                // Small is in the small world, handed over and their own size there; full size is back out of it.
+                return inZone() == small && scale() >= 0.999;
             } catch (Exception e) {
                 return false;
             }
@@ -1658,9 +611,19 @@ public final class Smoke implements ClientModInitializer {
         Thread.sleep(2500);
     }
 
+    /** Where the player is in the normal world, as the server has it: where they stand, or where the small world round them belongs. Server thread. */
+    private static double[] normal() {
+        var p = serverPlayer();
+        var generator = io.github.pirut.microcosm.Microcosm.generator(p.serverLevel());
+        var slot = generator == null || !io.github.pirut.microcosm.Shrinking.inside(p) ? null : generator.slots().atReal(p.getBlockX(), p.getBlockZ());
+        if (slot == null) return new double[] {p.getX(), p.getY(), p.getZ()};
+        return new double[] {slot.toNormalX(p.getX()), slot.toNormalY(p.getY()), slot.toNormalZ(p.getZ())};
+    }
+
     /**
      * Far below the heights the small world once stopped at: a room 300 blocks under sea level has its small world too,
-     * the same on client and server. And growing back: refused under a roof one block up, and eased clear of a wall.
+     * and a player who shrinks there is handed into it and stands on its ground. And growing back: refused under a roof
+     * one block up, and eased clear of a wall.
      */
     private void deep() throws Exception {
         int[] room = onServer(() -> {
@@ -1692,24 +655,20 @@ public final class Smoke implements ClientModInitializer {
         boolean started = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
         if (!started) throw new IllegalStateException("the ray would not shrink a player at Y " + (y + 1));
         waitForScale(true);
-        int sx = (x << 7) + 64, sz = (z << 7) + 64, top = (y + 1) << 7;
-        int ground = -1;
-        for (int up = 40; up >= 0 && ground < 0; up--) {
-            var block = serverBlock(sx, top + up, sz);
-            if (block != null && block.blocksMotion()) ground = up;
-        }
-        double feet = onServer(() -> serverPlayer().getY());
-        int same = 0, differ = 0;
-        for (int dx = -20; dx <= 20; dx += 4) for (int dz = -20; dz <= 20; dz += 4) for (int up = 0; up <= 36; up += 3) {
-            if (clientBlock(sx + dx, top + up, sz + dz) == serverBlock(sx + dx, top + up, sz + dz)) same++;
-            else differ++;
-        }
-        LOG.info("[smoke] deep: small ground {} small blocks up from the floor at Y {}, feet {} small blocks up, client and server agree at {} places and differ at {} {}",
-                ground, y + 1, (feet - (y + 1)) * 128, same, differ, where());
+        Thread.sleep(3000);
+        // In the small world of the room: over its floor, on ground of real blocks.
+        double[] at = onServer(Smoke::normal);
+        String under = onServer(() -> {
+            var p = serverPlayer();
+            var below = net.minecraft.core.BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ());
+            var state = p.serverLevel().getBlockState(below);
+            return (state.blocksMotion() ? "solid " : "open ") + state.getBlock() + (p.onGround() ? ", on the ground" : ", in the air");
+        });
+        LOG.info("[smoke] deep: in the small world of {} {} {} (the room's floor is at Y {}), standing over {} {}", at[0], at[1], at[2], y + 1, under, where());
         shot("fabric-085-deep-small");
-        if (ground < 0) throw new IllegalStateException("no small ground on the floor of a room at Y " + y);
-        if (differ > 0) throw new IllegalStateException("client and server small worlds differ deep down at " + differ + " places");
-        if (feet < y + 1 + (ground + 0.5) / 128.0) throw new IllegalStateException("the player is not standing on the small ground deep down");
+        if (Math.abs(at[0] - (x + 0.5)) > 0.5 || Math.abs(at[2] - (z + 0.5)) > 0.5 || at[1] < y + 1 - 0.02 || at[1] > y + 2)
+            throw new IllegalStateException("a player who shrank at Y " + (y + 1) + " is not in the small world of the room: " + java.util.Arrays.toString(at));
+        if (!under.startsWith("solid")) throw new IllegalStateException("the player is not standing on the small ground deep down: " + under);
 
         // A roof one block over the head: no room to grow, and the player is left small.
         onServer(() -> {
@@ -1720,20 +679,23 @@ public final class Smoke implements ClientModInitializer {
         Thread.sleep(1000);
         boolean grew = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
         Thread.sleep(1500);
-        double held = scale();
-        LOG.info("[smoke] deep: under a roof one block up the ray started growing {} and the player's size is {}", grew, held);
-        if (grew || held > 0.01) throw new IllegalStateException("a small player grew where there is no room to");
+        boolean stayed = inZone();
+        LOG.info("[smoke] deep: under a roof one block up the ray started growing {} and the player is still in the small world {}", grew, stayed);
+        if (grew || !stayed) throw new IllegalStateException("a small player grew where there is no room to");
 
         // The roof gone, and the player right against the west wall: they grow, eased clear of it.
         onServer(() -> {
             var level = serverPlayer().serverLevel();
             for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) level.setBlock(new net.minecraft.core.BlockPos(x + dx, y + 2, z + dz), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
             var p = serverPlayer();
-            p.teleportTo(level, x - 2 + 12.0 / 128, p.getY() + 4.0 / 128, z + 0.5, 0, 20);
+            var generator = io.github.pirut.microcosm.Microcosm.generator(level);
+            var slot = generator.slots().atReal(p.getBlockX(), p.getBlockZ());
+            // Twelve small blocks out from the wall, a few up from where they stand.
+            p.teleportTo(level, slot.toRealX(x - 2 + 12.0 / 128), p.getY() + 4, slot.toRealZ(z + 0.5), 0, 20);
             return null;
         });
         Thread.sleep(2500);
-        double before = onServer(() -> serverPlayer().getX());
+        double before = onServer(Smoke::normal)[0];
         grew = onServer(() -> io.github.pirut.microcosm.Shrinking.start(serverPlayer()));
         if (!grew) throw new IllegalStateException("the ray would not grow a player beside a wall with room a step away");
         waitForScale(false);
@@ -1776,6 +738,7 @@ public final class Smoke implements ClientModInitializer {
         LOG.info("[smoke] death: died small (screen {}), came back at size {} (this game sees {}) {}", screen, size, scale(), where());
         shot("fabric-087-back-from-death");
         if (size < 0.999 || scale() < 0.999) throw new IllegalStateException("a player who died small came back at size " + size);
+        if (inZone()) throw new IllegalStateException("a player who died small came back in the small world, not where players come back");
     }
 
     /**

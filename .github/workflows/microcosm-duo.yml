@@ -1,8 +1,10 @@
 name: Microcosm two players
 
 # Two real NeoForge clients (the microcosmshots driver, MICROCOSM_DUO=big|small) join one real dedicated server with
-# the release jars: one player shrinks and digs while the other watches from full size, then both are small together.
-# Screenshots and a log of what each sees. Runs on pull requests with the duo:microcosm label, or by hand.
+# the release jars. One player shrinks and is handed into the small world, where they dig and build by the game's own
+# rules; the other watches from full size and must see them as a speck and what they built as a tiny model. Then the
+# second shrinks beside the first and the two meet among the same real blocks, and the first grows back where they
+# began. Screenshots and a log of what each sees. Runs on pull requests with the duo:microcosm label, or by hand.
 
 on:
   workflow_dispatch:

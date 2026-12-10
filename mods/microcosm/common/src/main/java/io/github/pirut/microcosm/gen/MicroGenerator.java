@@ -80,6 +80,8 @@ public final class MicroGenerator implements CubeGenerator {
     public static CubeGenerator open(ServerLevel level, Path folder, CubeGenerator main) {
         MicroGenerator generator = new MicroGenerator(level.getSeed(), level.registryAccess().registryOrThrow(Registries.BIOME), main, Edits.load(folder));
         generator.builds = Builds.load(folder);
+        // The hidden zone is where this world's own generator leaves room: an Earth keeps it past its own edge.
+        Slots.layout(main.zoneArea().minAbsZ());
         generator.slots = Slots.load(folder);
         return generator;
     }
