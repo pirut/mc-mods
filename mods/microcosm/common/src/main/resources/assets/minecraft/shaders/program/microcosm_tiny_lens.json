@@ -1,0 +1,27 @@
+{
+    "blend": { "func": "add", "srcrgb": "one", "dstrgb": "zero" },
+    "vertex": "sobel",
+    "fragment": "microcosm_tiny_lens",
+    "attributes": ["Position"],
+    "samplers": [
+        { "name": "DiffuseSampler" },
+        { "name": "DepthSampler" }
+    ],
+    "uniforms": [
+        { "name": "ProjMat", "type": "matrix4x4", "count": 16, "values": [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] },
+        { "name": "InSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
+        { "name": "OutSize", "type": "float", "count": 2, "values": [1.0, 1.0] },
+        { "name": "DepthA", "type": "float", "count": 1, "values": [-1.0] },
+        { "name": "DepthB", "type": "float", "count": 1, "values": [-0.1] },
+        { "name": "Soft", "type": "float", "count": 1, "values": [0.0] },
+        { "name": "SharpTo", "type": "float", "count": 1, "values": [64.0] },
+        { "name": "SoftBy", "type": "float", "count": 1, "values": [320.0] },
+        { "name": "Haze", "type": "float", "count": 1, "values": [0.0] },
+        { "name": "HazeFrom", "type": "float", "count": 1, "values": [96.0] },
+        { "name": "HazeBy", "type": "float", "count": 1, "values": [1400.0] },
+        { "name": "AirR", "type": "float", "count": 1, "values": [0.7] },
+        { "name": "AirG", "type": "float", "count": 1, "values": [0.8] },
+        { "name": "AirB", "type": "float", "count": 1, "values": [1.0] },
+        { "name": "Edge", "type": "float", "count": 1, "values": [0.0] }
+    ]
+}

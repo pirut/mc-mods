@@ -65,13 +65,21 @@ final class CubeMesher {
                     @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
                     @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
                     Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight,
-                    @Nullable byte[][] reducedHalos) {
+                    @Nullable byte[][] reducedHalos, @Nullable io.github.pirut.chunks3.AmbientLight.Seeds ambient) {
+        Snapshot(long key, int version, int cx, int cy, int cz,
+                 PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
+                 @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
+                 @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
+                 Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight, @Nullable byte[][] reducedHalos) {
+            this(key, version, cx, cy, cz, states, biomes, tops, camX, camY, camZ, constantAmbient, shaderIds, modelData, blockEntities, skylight, reducedHalos, null);
+        }
+
         Snapshot(long key, int version, int cx, int cy, int cz,
                  PalettedContainer<BlockState>[] states, PalettedContainerRO<Holder<Biome>>[] biomes,
                  @Nullable int[][] tops, float camX, float camY, float camZ, boolean constantAmbient,
                  @Nullable Object2IntMap<BlockState> shaderIds, Map<BlockPos, Object> modelData,
                  Map<BlockPos, BlockEntity> blockEntities, io.github.pirut.chunks3.SkylightPolicy skylight) {
-            this(key, version, cx, cy, cz, states, biomes, tops, camX, camY, camZ, constantAmbient, shaderIds, modelData, blockEntities, skylight, null);
+            this(key, version, cx, cy, cz, states, biomes, tops, camX, camY, camZ, constantAmbient, shaderIds, modelData, blockEntities, skylight, null, null);
         }
     }
 
@@ -230,10 +238,10 @@ final class CubeMesher {
             return new Built(s.key, s.version, List.of(), new byte[4096], 0L);
         }
         long lightStart = System.nanoTime();
-        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight, s.reducedHalos);
+        CubeLight.Field field = CubeLight.light(s.states, s.tops, s.cy, mode.fastLight, s.skylight, s.reducedHalos, s.ambient);
         Timings.CUBE_LIGHT.since(lightStart);
         View view = new View(s, field);
-        List<Layer> layers = mesh(s, work, field, view, mode);
+        List<Layer> layers = mesh(s, work, field, view, mode, keepLightAndVisibility);
         try {
             return keepLightAndVisibility
                     ? new Built(s.key, s.version, layers, CubeLight.centre(field), visibility(field, view))
@@ -400,7 +408,14 @@ final class CubeMesher {
         }
     }
 
-    private static List<Layer> mesh(Snapshot s, Work work, CubeLight.Field field, View view, Mode mode) {
+    /**
+     * Blocks of the world left out of its meshes ({@link CubeMeshes#hide}), as packed block positions. Never changed
+     * once set here: a new set takes its place.
+     */
+    static volatile it.unimi.dsi.fastutil.longs.LongSet hidden = it.unimi.dsi.fastutil.longs.LongSets.EMPTY_SET;
+
+    private static List<Layer> mesh(Snapshot s, Work work, CubeLight.Field field, View view, Mode mode, boolean world) {
+        it.unimi.dsi.fastutil.longs.LongSet all = hidden, hide = world && !all.isEmpty() ? all : null;
         Minecraft minecraft = Minecraft.getInstance();
         BlockRenderDispatcher blocks = minecraft.getBlockRenderer();
         PoseStack pose = mode.reusePose ? work.placed : work.pose;
@@ -414,6 +429,7 @@ final class CubeMesher {
                     BlockState state = field.states[CubeLight.index(x + 16, y + 16, z + 16)];
                     if (state.isAir()) continue;
                     pos.set(x0 + x, y0 + y, z0 + z);
+                    if (hide != null && hide.contains(pos.asLong())) continue;
                     FluidState fluid = state.getFluidState();
                     if (!fluid.isEmpty()) {
                         BufferBuilder builder = builder(builders, memory, LAYERS.indexOf(ItemBlockRenderTypes.getRenderLayer(fluid)));

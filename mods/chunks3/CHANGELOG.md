@@ -1,5 +1,51 @@
 # Changelog
 
+## 0.1.0-beta.13
+
+- **Terrain can be made again without holding the server.** `ServerCubeWorld.beginRemake(keys)` starts making
+  stale cubes again on the engine's threads and returns at once; `finishRemake` puts them in when
+  `Remake.ready()` says so. `remakeStale` still waits, for callers that want it done on the spot.
+- **The server no longer waits in line to ask whether a block shuts out the sky.** `CubeWorld.blocksSky` keeps
+  its answer for each block state. For states Minecraft keeps none for, every asking went through one locked
+  cache, and with many workers busy the server thread stood there for seconds.
+- **A zone of its own terrain in a Cubic world, for mods.** `Cubic.worldTypeZone(generators)` gives a Cubic
+  world's overworld a far-off zone made by a mod's own generator, while the rest stays the Cubic world type's. The
+  zone's generator is handed the main one, so it can build from the main world's terrain. `gen.ZonedGenerator` is
+  the generator that splits a world this way. Microcosm keeps its small world there.
+- **The world says where the zone goes.** The zone lies where the world's own generator leaves room:
+  `CubeGenerator.zoneArea()`, a `gen.ZoneArea`, by default the bands from block Z 16,777,216 out to the world's
+  edge, north and south, at every X. A world that reaches further from Z 0 than that declares bands past its own
+  edge with `ZoneArea.beyond(reach)` (a Web Mercator Earth at one metre a block reaches Z 20,037,508 both ways), so
+  a mod's zone never lies on the world's own ground. A dimension a mod registers itself carries the zone when it is
+  registered with `Cubic.zoned(generators)`.
+- **A quiet wait, for mods.** `client.CubicClient.quiet` lets a mod say when the "Loading terrain" line is not to
+  be shown to a player waiting for the cubes round them (they are held in place all the same). Microcosm covers the
+  moment a shrunken player is put into the small world with the last picture of the view they had.
+- **The cube mesher, for mods.** `client.CubeMeshes.build` lights and meshes one cube of blocks a mod keeps for
+  itself, exactly as the world's own cubes are lit and meshed, and hands back the meshes measured from the cube's
+  corner, to be drawn wherever and at whatever size the mod likes. Microcosm draws the small world near a small
+  player with it: real cubes of real blocks, 128 times smaller.
+- **Blocks left undrawn, for mods.** `client.CubeMeshes.hide` leaves a set of the world's blocks out of its meshes
+  (they stay in the world, only unseen) for a mod that draws something of its own in their place. Microcosm hides
+  the flat giant grass and flowers beside a small player, where it grows towering ones of small blocks instead.
+- **Terrain that follows what it is made from, for mods.** A generator can give each cube a `revision`. A cube saved
+  untouched under one revision is generated again when it is next loaded under another, and
+  `ServerCubeWorld.remakeStale` remakes loaded ones in place. Cubes players changed are never remade. Microcosm uses
+  it so the small world follows blocks placed and broken in the normal one. `ServerCubeWorld.terrainChanged`
+  is for a change that lies above or below every loaded cube: the columns' sky tops are read from the generator
+  again (`retop`), so the sky light under it follows, and the far terrain over them is made again.
+- **Light let in from elsewhere, for mods.** `Cubic.ambientLight` lets a mod say how bright the air of a place is
+  besides what the sky over it and the lamps in it make it (`AmbientLight`): the light is seeded into the cube light
+  on the server and in the client's meshes alike, falls straight down through clear air as the sky's does, and
+  spreads from there as any light. `ServerCubeWorld.relight` and `client.CubeMeshes.relight` light a cube again
+  when what is let in changes (the cube goes to the head of the server's line, and `ServerCubeWorld.lightFirst`
+  moves a cube waiting for its light there without making any light out of date). Microcosm lights the small world under an overhang or by a torch of the normal world
+  with it: a block there is 128 blocks across, far more than the 15 blocks light travels.
+- **Far cliffs and overhangs are lit.** A far face that looks out over the column beside it is in open sky, and is
+  now lit by it however far below its own column's top it is; sky light also reaches a few steps sideways under an
+  overhang, as it does near by. Faces more than 15 blocks down a cliff, and the stems of tall thin things, used to
+  draw black.
+
 ## 0.1.0-beta.12
 
 - **Far terrain is read as fast as it arrives.** Each far column taken in was still charged the time its

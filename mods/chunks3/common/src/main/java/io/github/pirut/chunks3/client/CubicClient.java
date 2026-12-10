@@ -250,13 +250,19 @@ public final class CubicClient {
         return new float[] {start, end};
     }
 
+    /**
+     * For mods: while this says so, a player waiting for the cubes round them is not told they are (they are still held
+     * in place). For a mod that covers the wait with a picture of its own.
+     */
+    public static volatile java.util.function.BooleanSupplier quiet = () -> false;
+
     public static void waiting(GuiGraphics graphics) {
         Minecraft minecraft = Minecraft.getInstance();
         ClientCubeWorld world = ClientCubeWorld.current();
         if (world == null || minecraft.player == null) return;
         var player = minecraft.player;
         // Spectators are never held, and a replay camera must stay clean for rendered videos.
-        if (player.isSpectator() || inReplay(player) || Cubic.inTransit(player)) return;
+        if (player.isSpectator() || inReplay(player) || Cubic.inTransit(player) || quiet.getAsBoolean()) return;
         if (!waitingForCubes(world, player)) return;
         var gui = graphics;
         Component text = Component.literal("Loading terrain at Y " + player.getBlockY() + "...");

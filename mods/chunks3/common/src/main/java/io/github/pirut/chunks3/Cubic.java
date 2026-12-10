@@ -93,7 +93,72 @@ public final class Cubic {
     public static final ResourceKey<DimensionType> CUBIC_TYPE = ResourceKey.create(Registries.DIMENSION_TYPE, ResourceLocation.fromNamespaceAndPath(MOD_ID, "cubic"));
 
     /** How an adopted dimension's cubes are made: vanilla's overworld, with the ground going on down to a deep bedrock floor. */
-    public static final CubicDimension.Generators WORLD_TYPE = (level, folder) -> new OverworldGenerator(level.getSeed(), level.registryAccess());
+    public static final CubicDimension.Generators WORLD_TYPE = (level, folder) -> {
+        CubeGenerator main = new OverworldGenerator(level.getSeed(), level.registryAccess());
+        // Only the overworld carries the zone: another adopted dimension is the plain world type.
+        return Level.OVERWORLD.equals(level.dimension()) ? withZone(main, level, folder) : main;
+    };
+
+    /** Opens the generator of a {@linkplain #worldTypeZone zone} of a Cubic world's overworld, given the generator of the rest of it. */
+    @FunctionalInterface
+    public interface ZoneGenerators {
+        CubeGenerator open(net.minecraft.server.level.ServerLevel level, java.nio.file.Path folder, CubeGenerator main);
+    }
+
+    @Nullable private static volatile ZoneGenerators worldTypeZone;
+
+    /**
+     * Gives a Cubic world's overworld a zone of its own terrain: everything in the part of the world its generator
+     * leaves free ({@link CubeGenerator#zoneArea}: by default the bands from block Z 16,777,216 out, north and south)
+     * is made by the zone's generator, the rest by {@link OverworldGenerator} as ever (see
+     * {@link io.github.pirut.chunks3.gen.ZonedGenerator}). The zone's generator is handed the main one: it asks it
+     * where the zone is ({@code main.zoneArea()}) and builds from its terrain. Call it once, from a mod's constructor
+     * or initializer on both client and server, before any world loads; one mod at a time can have the zone. Worlds
+     * made before the mod was added keep whatever cubes were saved in the zone. A dimension a mod registers itself
+     * carries the zone when it is registered {@linkplain #zoned zoned}.
+     */
+    public static synchronized void worldTypeZone(ZoneGenerators generators) {
+        if (worldTypeZone != null) throw new IllegalStateException("The Cubic world type's zone is taken");
+        worldTypeZone = java.util.Objects.requireNonNull(generators);
+    }
+
+    @Nullable private static volatile AmbientLight ambientLight;
+
+    /**
+     * Lets light into cubic worlds from elsewhere (see {@link AmbientLight}): the one given is asked for every cube lit,
+     * in every cubic dimension, and answers null wherever it has nothing to say. Call it once, from a mod's constructor
+     * or initializer on both client and server; one mod at a time can.
+     */
+    public static synchronized void ambientLight(AmbientLight ambient) {
+        if (ambientLight != null) throw new IllegalStateException("Cubic worlds' ambient light is taken");
+        ambientLight = java.util.Objects.requireNonNull(ambient);
+    }
+
+    /** The light let into a cube's neighbourhood from elsewhere, or null: for the engine, on the level's own thread. */
+    public static @Nullable AmbientLight.Seeds ambientSeeds(@Nullable Level level, int cx, int cy, int cz) {
+        AmbientLight ambient = ambientLight;
+        return ambient == null || level == null ? null : ambient.seeds(level, cx, cy, cz);
+    }
+
+    /** Whether a mod has taken the {@linkplain #worldTypeZone zone}. */
+    public static boolean hasWorldTypeZone() { return worldTypeZone != null; }
+
+    /**
+     * A registered dimension's generators, with the {@linkplain #worldTypeZone zone} a mod took laid where the
+     * dimension's own generator leaves room ({@link CubeGenerator#zoneArea}), as the Cubic world type's overworld has
+     * it. For a mod whose world is to carry other mods' zones: {@code Cubic.register(key, Cubic.zoned(generators))}.
+     * Without a zone taken, the dimension is as its own generators make it.
+     */
+    public static CubicDimension.Generators zoned(CubicDimension.Generators generators) {
+        java.util.Objects.requireNonNull(generators);
+        return (level, folder) -> withZone(generators.open(level, folder), level, folder);
+    }
+
+    private static CubeGenerator withZone(CubeGenerator main, net.minecraft.server.level.ServerLevel level, java.nio.file.Path folder) {
+        ZoneGenerators zone = worldTypeZone;
+        if (zone == null || main instanceof io.github.pirut.chunks3.gen.ZonedGenerator) return main;
+        return new io.github.pirut.chunks3.gen.ZonedGenerator(main, zone.open(level, folder, main));
+    }
 
     /**
      * Makes exactly these dimensions the adopted ones: each that no mod registered becomes cubic with

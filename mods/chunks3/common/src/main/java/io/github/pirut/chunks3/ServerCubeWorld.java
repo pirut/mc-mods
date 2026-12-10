@@ -191,6 +191,9 @@ public final class ServerCubeWorld extends CubeWorld {
      * blocks a tick) 64 cubes is about 14 ticks of flight: time to read one from the save and send it before it is reached.
      */
     static final int SKY_REACH = 64, SKY_REACH_V = 8;
+    /** Any thread: the generator revision each cube was made under, where it is not 0 (see {@link CubeGenerator#revision}). */
+    private final java.util.concurrent.ConcurrentHashMap<Long, Integer> revisions = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** Server thread: saved or built cubes at {@link #SKY_CUBE} or above, from the save at startup and from play since. */
     private final LongOpenHashSet skyBuilds = new LongOpenHashSet();
 
@@ -388,6 +391,7 @@ public final class ServerCubeWorld extends CubeWorld {
         LongOpenHashSet editedSet = liveEditedByColumn.get(col);
         if (editedSet != null) { editedSet.remove(cube.key); if (editedSet.isEmpty()) liveEditedByColumn.remove(col); }
         owedExtras.remove(cube.key);
+        revisions.remove(cube.key);
         light.remove(cube.key);
         lightStamps.remove(cube.key);
     }
@@ -505,6 +509,12 @@ public final class ServerCubeWorld extends CubeWorld {
         try {
             CompoundTag saved = storage.read(key);
             if (saved == null) return null;
+            // Saved untouched from terrain that has changed since: made again from what it is now.
+            int revision = generator.revision(x, y, z);
+            if (saved.getBoolean(CubeCodec.UNTOUCHED)) {
+                if (saved.getInt(CubeCodec.REVISION) != revision) return null;
+                if (revision != 0) revisions.put(key, revision);
+            }
             CubeCodec.Decoded decoded = codec.read(saved);
             generator.loaded(x, y, z);
             CubeExtras owed = savedExtras(saved);
@@ -524,7 +534,10 @@ public final class ServerCubeWorld extends CubeWorld {
         try {
             List<CompoundTag> blockEntities = new ArrayList<>(), entities = new ArrayList<>();
             CubeExtras extras = new CubeExtras();
+            int revision = generator.revision(x, y, z);
             LevelChunkSection section = generator.generate(x, y, z, blockEntities, entities, extras);
+            if (revision != 0) revisions.put(key, revision);
+            else revisions.remove(key);
             int[] band = surfaceBand(x, z);
             boolean surface = !generator.handlesInitialPopulation() && band[0] + SAVED_BELOW == y;
             return new Ready(key, x, y, z, section, blockEntities, entities, false, surface, y >= band[0] && y <= band[1], null, openFaces(section),
@@ -612,6 +625,91 @@ public final class ServerCubeWorld extends CubeWorld {
         } catch (RuntimeException missing) {
             return null;
         }
+    }
+
+    /**
+     * Server thread. Remakes, in place, those of the given cubes that are loaded, untouched by play and made under
+     * another {@linkplain CubeGenerator#revision revision} than the generator gives now: their blocks become what the
+     * generator makes today, their light is worked out again and the players who hold them are sent them again. They
+     * stay untouched. Cubes changed by play, and those with block entities, are left as they are. Waits for the new
+     * cubes as {@link #generateFresh} does, so ask for few at a time. Returns how many cubes changed.
+     */
+    public int remakeStale(long... keys) {
+        Remake remake = beginRemake(keys);
+        if (remake == null) return 0;
+        try {
+            if (server.getServer().isSameThread()) awaitServerTasks(remake.batch::isOver);
+            else remake.batch.await();
+        } finally {
+            remake.batch.cancel();
+        }
+        return finishRemake(remake);
+    }
+
+    /** A remake under way: see {@link #beginRemake}. */
+    public static final class Remake {
+        private final FreshBatch<LevelChunkSection> batch;
+        private final it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale;
+        private Remake(FreshBatch<LevelChunkSection> batch, it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale) {
+            this.batch = batch;
+            this.stale = stale;
+        }
+        /** Whether the new cubes are made, so that {@link #finishRemake} has them all. */
+        public boolean ready() { return batch.isOver(); }
+        /** How many cubes are being made again. */
+        public int size() { return stale.size(); }
+    }
+
+    /**
+     * Server thread. As {@link #remakeStale}, without waiting: the new cubes are made on the engine's threads while the
+     * server goes on, and {@link #finishRemake} puts them in once {@link Remake#ready} says so. Null when none of the
+     * cubes is stale. A cube changed by play in the meantime is left as it is.
+     */
+    @Nullable public Remake beginRemake(long... keys) {
+        it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+        for (long key : keys) {
+            Cube cube = cubes.get(key);
+            if (cube == null || cube.edited || !cube.blockEntities.isEmpty()) continue;
+            int now = generator.revision(cube.x, cube.y, cube.z);
+            if (revisions.getOrDefault(key, 0) != now) stale.put(key, now);
+        }
+        if (stale.isEmpty()) return null;
+        FreshBatch<LevelChunkSection> batch = new FreshBatch<>(stale.keySet().toLongArray(),
+                key -> generator.generate(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), new ArrayList<>(), new ArrayList<>(), new CubeExtras()),
+                this::admitting).start(nearThreads, syncWorkers);
+        return new Remake(batch, stale);
+    }
+
+    /** Server thread. Puts the cubes of a remake in; before it is {@linkplain Remake#ready ready}, those made so far. Returns how many cubes changed. */
+    public int finishRemake(Remake remake) {
+        remake.batch.cancel();
+        Map<Long, LevelChunkSection> fresh = remake.batch.result();
+        it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap stale = remake.stale;
+        int remade = 0;
+        for (Map.Entry<Long, LevelChunkSection> entry : fresh.entrySet()) {
+            long key = entry.getKey();
+            // Unloaded, or built in, while the new one was made.
+            Cube cube = cubes.get(key);
+            if (cube == null || cube.edited || !cube.blockEntities.isEmpty()) continue;
+            LevelChunkSection made = entry.getValue();
+            boolean changed = false;
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                BlockState state = made.getBlockState(x, y, z);
+                if (cube.get(x, y, z) == state) continue;
+                cube.set(x, y, z, state, true);
+                changed = true;
+            }
+            int revision = stale.get(key);
+            if (revision != 0) revisions.put(key, revision);
+            else revisions.remove(key);
+            if (!changed) continue;
+            cube.markUnsaved();
+            cube.reshaped = true;
+            refreshTops(cube);
+            onRewritten(cube);
+            remade++;
+        }
+        return remade;
     }
 
     /**
@@ -1106,6 +1204,7 @@ public final class ServerCubeWorld extends CubeWorld {
             CubeExtras[] made = new CubeExtras[1];
             int cy = y;
             // Data on its way is waited for here: pregeneration runs off the workers and may block.
+            int revision = generator.revision(cubeX, cy, cubeZ);
             LevelChunkSection section = untilReady(() -> {
                 blockEntities.clear(); entities.clear(); made[0] = new CubeExtras();
                 return generator.generate(cubeX, cy, cubeZ, blockEntities, entities, made[0]);
@@ -1113,6 +1212,7 @@ public final class ServerCubeWorld extends CubeWorld {
             if (section == null) throw new PregenerationRejectedException("The cubic world is closing");
             CubeExtras extras = made[0];
             CompoundTag tag = codec.writeGenerated(cubeX, y, cubeZ, section, blockEntities);
+            if (revision != 0) tag.putInt(CubeCodec.REVISION, revision);
             if (y == band[0] + SAVED_BELOW && !generator.handlesInitialPopulation()) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             // Owed to the world until the cube is first loaded, and kept through reloads until then.
             if (!extras.isEmpty()) tag.put(CubeCodec.EXTRAS, extras.save());
@@ -2288,6 +2388,69 @@ public final class ServerCubeWorld extends CubeWorld {
         if (light.containsKey(key) || lightPending.contains(key)) lightStamps.addTo(key, 1);
     }
 
+    /**
+     * Server thread. A cube is lit again though none of its blocks changed: the {@linkplain AmbientLight light let in
+     * from elsewhere} did. Until the new light is worked out the cube keeps the light it had. A cube asked for goes
+     * to the head of the line, so of thousands asked for in one go the last are lit first: ask for the ones that
+     * matter most last.
+     */
+    public void relight(int cx, int cy, int cz) {
+        long key = CubeKey.pack(cx, cy, cz);
+        staleLight(key);
+        // Ahead of what waits already: of many cubes asked for at once, those asked for last are lit first.
+        if (cubes.containsKey(key) && !lightPending.contains(key)) lightWanted.addAndMoveToFirst(key);
+    }
+
+    /**
+     * Server thread. A column's sky tops are taken from the generator again, for a generator whose terrain changes
+     * under it (see {@link CubeGenerator#revision}): where what changed lies above or below every loaded cube, no cube
+     * is remade and nothing else would tell the column that the sky is shut, or open again. The cubes loaded round
+     * each player are folded back in after, so what was built over the generator's top still counts; but for those
+     * over the generator's tops that were made under another revision and are not remade yet: they show what the
+     * terrain was. Light is worked
+     * out again where a top moved, and the players who hold the column are sent its tops. A column whose tops were
+     * never asked for is left alone: they are read when they are.
+     */
+    public void retop(int cubeX, int cubeZ) {
+        long column = CubeKey.column(cubeX, cubeZ);
+        topPrimer.forget(column);
+        if (!tops.containsKey(column)) return;
+        int x0 = cubeX << 4, z0 = cubeZ << 4;
+        int highest = Integer.MIN_VALUE;
+        for (int i = 0; i < 256; i++) {
+            int x = x0 + (i & 15), z = z0 + (i >> 4);
+            if (baselineTop(x, z) == UNKNOWN_TOP) continue;
+            int top = baseline(x, z);
+            highest = Math.max(highest, top);
+            setTop(x, z, top);
+        }
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet folded = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (Watcher watcher : watchers.values()) {
+            int around = watcher.player.getBlockY() >> 4;
+            for (int cy = around - Cubic.VERTICAL_RADIUS - 2; cy <= around + Cubic.VERTICAL_RADIUS + 2; cy++) {
+                long key = CubeKey.pack(cubeX, cy, cubeZ);
+                Cube cube = cubes.get(key);
+                if (cube == null || !folded.add(key)) continue;
+                // One over the generator's tops and still as the generator made it before the change says nothing of
+                // the sky now: a roof's cubes stand until they are remade, and would shut again the sky just opened.
+                if (cy << 4 > highest && !cube.edited && revisions.getOrDefault(key, 0) != generator.revision(cubeX, cy, cubeZ)) continue;
+                refreshTops(cube);
+            }
+        }
+    }
+
+    /**
+     * Server thread. The generator's terrain changed under a square of cube columns, at whatever height: what
+     * {@link #remakeStale} does not reach, as no cube is loaded there, follows. The columns' sky tops are read again
+     * ({@link #retop}), and the far terrain over them is made again up to the far level {@code coarsest} (the level
+     * whose voxels are as large as what changed).
+     */
+    public void terrainChanged(int cubeX0, int cubeZ0, int cubeX1, int cubeZ1, int coarsest) {
+        for (int z = cubeZ0; z <= cubeZ1; z++) for (int x = cubeX0; x <= cubeX1; x++) retop(x, z);
+        for (int z = cubeZ0; z <= cubeZ1; z += 3) for (int x = cubeX0; x <= cubeX1; x += 3) zoom.noteEdit(Math.min(x + 1, cubeX1), Math.min(z + 1, cubeZ1));
+        far.changed(cubeX0, cubeZ0, cubeX1, cubeZ1, coarsest);
+    }
+
     private void staleLightAround(int cx, int cy, int cz) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) staleLight(CubeKey.pack(cx + dx, cy + dy, cz + dz));
     }
@@ -2300,6 +2463,18 @@ public final class ServerCubeWorld extends CubeWorld {
      * and they are asked for there ({@link #primeTops}): a held farm's edge sat beside columns nobody had
      * loaded, and working their tops out here read the terrain, waiting on map data.
      */
+    /**
+     * Server thread. A cube whose light is out of date, or was never worked out, goes to the head of the line; one
+     * whose light is right, or is being worked out now, is left alone. Unlike {@link #relight} this makes no light
+     * out of date: it only says which of the cubes waiting matter most, and may be called every tick.
+     */
+    public void lightFirst(int cx, int cy, int cz) {
+        long key = CubeKey.pack(cx, cy, cz);
+        if (!cubes.containsKey(key) || lightPending.contains(key)) return;
+        Lit values = light.get(key);
+        if (values == null || values.stamp != lightStamps.get(key)) lightWanted.addAndMoveToFirst(key);
+    }
+
     @Nullable private int[] readyTops(int cubeX, int cubeZ) {
         long column = CubeKey.column(cubeX, cubeZ);
         int[] known = tops.get(column);
@@ -2347,10 +2522,11 @@ public final class ServerCubeWorld extends CubeWorld {
                 states[c] = near == null ? null : near.section.getStates().copy();
             }
             int stamp = lightStamps.get(key), cy = cube.y;
+            AmbientLight.Seeds ambient = Cubic.ambientSeeds(level(), cube.x, cube.y, cube.z);
             lightPending.add(key);
             workers.execute(() -> {
                 byte[] values = null;
-                try { values = CubeLight.centre(CubeLight.light(states, columns, cy, skylight)); }
+                try { values = CubeLight.centre(CubeLight.light(states, columns, cy, CubeLight.FAST_LIGHT, skylight, null, ambient)); }
                 catch (RuntimeException failure) { Cubic.LOGGER.error("Could not light cube {}", CubeKey.toString(key), failure); }
                 finally { lit.add(new Lit(key, stamp, values)); }
             });
@@ -2372,6 +2548,8 @@ public final class ServerCubeWorld extends CubeWorld {
         untouchedStores.supersede(cube.key);
         try {
             CompoundTag tag = codec.write(cube, server.registryAccess());
+            Integer revision = cube.edited ? null : revisions.get(cube.key);
+            if (revision != null) tag.putInt(CubeCodec.REVISION, revision);
             // Owed first animals, starting entities, or structure ticks stay owed to the next visit.
             if (unpopulated.contains(cube.key)) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             List<CompoundTag> owed = unplacedEntities.get(cube.key);
@@ -2428,8 +2606,10 @@ public final class ServerCubeWorld extends CubeWorld {
         boolean owedAnimals = unpopulated.contains(key);
         List<CompoundTag> owed = unplacedEntities.get(key);
         List<CompoundTag> entities = owed == null ? List.of() : List.copyOf(owed);
+        Integer revision = revisions.get(key);
         untouchedStores.enqueue(cube, owedAnimals, entities, () -> {
             CompoundTag tag = codec.writeGenerated(x, y, z, section, blockEntities);
+            if (revision != null) tag.putInt(CubeCodec.REVISION, revision);
             if (owedAnimals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             if (!entities.isEmpty()) {
                 net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();
@@ -2629,6 +2809,13 @@ public final class ServerCubeWorld extends CubeWorld {
             if (primed.size() > MAX_CACHED_COLUMNS) primed.values().removeIf(CompletableFuture::isDone);
             failed.remove(column);
             primed.putIfAbsent(column, CompletableFuture.completedFuture(tops));
+        }
+
+        /** What was read of a column is no longer so: it is read again when next asked for. */
+        void forget(long column) {
+            CompletableFuture<int[]> had = primed.remove(column);
+            if (had != null) had.cancel(false);
+            failed.remove(column);
         }
 
         void cancelAll() {

@@ -240,6 +240,17 @@ public final class CubeRenderer {
         markDirty(key);
     }
 
+    /** The cube a block is in is meshed again, though no block changed: what is drawn of it did ({@link CubeMeshes#hide}). */
+    void remeshBlock(long block) {
+        markDirty(CubeKey.pack(BlockPos.getX(block) >> 4, BlockPos.getY(block) >> 4, BlockPos.getZ(block) >> 4));
+    }
+
+    /** A cube is lit and meshed again, though no block changed: the light let into it from elsewhere did. */
+    void relight(int cx, int cy, int cz) {
+        long key = CubeKey.pack(cx, cy, cz);
+        markDirty(key);
+    }
+
     private void markAround(int cx, int cy, int cz, boolean all) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             if (!all && Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1) continue;
@@ -384,7 +395,8 @@ public final class CubeRenderer {
             if (cube == null) { it.remove(); dirtySince.remove(key); continue; }
             // Air needs no worker, so it never waits its turn: high in the sky every cube is air,
             // and a per-frame cap on them all held back the ground cubes behind thousands of them.
-            if (cube.isEmpty()) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
+            // (Air that light is let into from elsewhere is lit as any other cube: what stands in it is drawn in that light.)
+            if (cube.isEmpty() && io.github.pirut.chunks3.Cubic.ambientSeeds(world.level(), cube.x, cube.y, cube.z) == null) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
             if (!meshRetryAt.isEmpty() && meshRetryAt.containsKey(key) && ticks < meshRetryAt.get(key)) continue;
             if (!neighboursReady(key) && ticks - dirtySince.get(key) < NEIGHBOUR_WAIT_TICKS) continue;
             long dx = CubeKey.x(key) - cx, dy = CubeKey.y(key) - cy, dz = CubeKey.z(key) - cz, distance = dx * dx + dy * dy * 2 + dz * dz;
@@ -469,7 +481,9 @@ public final class CubeRenderer {
         dirtySince.remove(key);
         if (center == null) return;
         int x = center.x, y = center.y, z = center.z;
-        if (center.isEmpty()) { compileEmpty(key); return; }
+        // An empty cube has the sky's light and no mesh, unless light is let into it from elsewhere: then it is lit as any other.
+        io.github.pirut.chunks3.AmbientLight.Seeds ambient = io.github.pirut.chunks3.Cubic.ambientSeeds(world.level(), x, y, z);
+        if (center.isEmpty() && ambient == null) { compileEmpty(key); return; }
         long start = System.nanoTime();
         PalettedContainer<BlockState>[] states = new PalettedContainer[27];
         PalettedContainerRO<Holder<Biome>>[] biomes = new PalettedContainerRO[27];
@@ -490,7 +504,7 @@ public final class CubeRenderer {
         CubeMesher.Snapshot snapshot = new CubeMesher.Snapshot(key, version, x, y, z, states, biomes, tops,
                 from[0], from[1], from[2], world.client().effects().constantAmbientLight(),
                 ShaderBlocks.ids(), modelData(center),
-                center.blockEntities().isEmpty() ? Map.of() : new HashMap<>(center.blockEntities()), world.skylight());
+                center.blockEntities().isEmpty() ? Map.of() : new HashMap<>(center.blockEntities()), world.skylight(), null, ambient);
         building.add(key);
         Timings.CUBE_SNAPSHOT.since(start);
         POOL.execute(() -> {
