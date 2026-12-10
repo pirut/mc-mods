@@ -44,6 +44,13 @@ public final class ZoneLight {
     static final int OPEN_FROM = ZoneLightTable.OPEN_FROM;
     /** How many block spaces from a small player's own the light is kept up to date in, each way. */
     private static final int REACH = 2;
+    /**
+     * How much of the normal world's sky light is let in under cover ({@link Extras#DEEP_SHADE}). The game takes one off
+     * the sky's light for each block in under a roof, so under a porch it is 14 of 15, which the eye cannot tell from
+     * the open: right for a player who sees the whole porch at once, but a small player stands under a roof as wide
+     * as a hall, and a hall is in shade.
+     */
+    private static final float SHADE = 0.72F;
     /** Not known: the normal world is not loaded there. */
     private static final long UNKNOWN = Long.MIN_VALUE;
 
@@ -212,7 +219,7 @@ public final class ZoneLight {
                 lamp += light & 15;
                 count++;
             }
-            if (covered) packed |= (long) Math.round((float) sky / count) << corner * 4;
+            if (covered) packed |= (long) Math.round((float) sky / count * (Extras.DEEP_SHADE.on() ? SHADE : 1)) << corner * 4;
             packed |= (long) Math.round((float) lamp / count) << 32 + corner * 4;
         }
         return packed;

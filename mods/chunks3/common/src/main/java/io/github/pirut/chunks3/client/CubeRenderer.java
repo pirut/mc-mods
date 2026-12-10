@@ -395,7 +395,8 @@ public final class CubeRenderer {
             if (cube == null) { it.remove(); dirtySince.remove(key); continue; }
             // Air needs no worker, so it never waits its turn: high in the sky every cube is air,
             // and a per-frame cap on them all held back the ground cubes behind thousands of them.
-            if (cube.isEmpty()) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
+            // (Air that light is let into from elsewhere is lit as any other cube: what stands in it is drawn in that light.)
+            if (cube.isEmpty() && io.github.pirut.chunks3.Cubic.ambientSeeds(world.level(), cube.x, cube.y, cube.z) == null) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
             if (!meshRetryAt.isEmpty() && meshRetryAt.containsKey(key) && ticks < meshRetryAt.get(key)) continue;
             if (!neighboursReady(key) && ticks - dirtySince.get(key) < NEIGHBOUR_WAIT_TICKS) continue;
             long dx = CubeKey.x(key) - cx, dy = CubeKey.y(key) - cy, dz = CubeKey.z(key) - cz, distance = dx * dx + dy * dy * 2 + dz * dz;

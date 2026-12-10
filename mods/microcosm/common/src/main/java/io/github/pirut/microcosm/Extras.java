@@ -39,6 +39,7 @@ public enum Extras {
     NIGHT_GLOW(false, true, "villages, camps and the rest glow warm at night (client)"),
     SHADOWS(false, "a small player's shadow on the small ground (client)"),
     SMALL_FALLS(false, "a small player is hurt by falls measured in small blocks: a fall off a block's edge kills; off, only full-size falls hurt (server)"),
+    DEEP_SHADE(false, "under a roof of the normal world the small world lies in deeper shade than the game's own light gives a block there; off, it is exactly as bright as the normal world is (server)"),
     MACRO_FOCUS(false, "a small eye sees as through a macro lens: sharp close up, the giant world far behind it soft; what is looked at comes into focus (client)"),
     WIDE_LENS(false, "a small eye's view is wider, so what is near stands taller (client)"),
     LOOMING_HAZE(false, "big things pale into the air with distance for a small eye, and loom (client)"),
