@@ -815,7 +815,7 @@ public final class Smoke implements ClientModInitializer {
                 double top = y + io.github.pirut.microcosm.InPlace.RELIEF + 3;
                 for (int down = 0; down <= 160; down += 8) {
                     int at = (int) Math.floor(top) - down;
-                    String block = onServer(() -> serverPlayer().serverLevel().getBlockState(BlockPos.containing(x, at, z)).getBlock().toString());
+                    String block = onServer(() -> serverPlayer().serverLevel().getBlockState(net.minecraft.core.BlockPos.containing(x, at, z)).getBlock().toString());
                     under.append(down == 0 ? "" : ", ").append(down).append(" down ").append(block);
                 }
                 LOG.warn("[smoke] seams: no ground within 5 s for {} (in water: {}); under the spot: {} {}", name, wet, under, where());
