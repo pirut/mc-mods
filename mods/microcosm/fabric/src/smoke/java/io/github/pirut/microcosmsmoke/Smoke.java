@@ -324,6 +324,8 @@ public final class Smoke implements ClientModInitializer {
         });
         int nx = space[0], ny = space[1], nz = space[2];
         java.util.ArrayList<net.minecraft.core.BlockPos> laid = new java.util.ArrayList<>();
+        // What stood where the step put something of its own in place of it (a layer of snow, grass): put back after.
+        java.util.HashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> stood = new java.util.HashMap<>();
         try {
             Thread.sleep(6000);
             int[] open = zoneLightAt();
@@ -411,11 +413,14 @@ public final class Smoke implements ClientModInitializer {
                 // In the first block space beside the player's that is open: east, west, south, north.
                 for (var side : new net.minecraft.core.Direction[] {net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.WEST, net.minecraft.core.Direction.SOUTH, net.minecraft.core.Direction.NORTH}) {
                     var pos = new net.minecraft.core.BlockPos(nx, ny, nz).relative(side);
-                    if (!level.getBlockState(pos).isAir()) continue;
+                    var there = level.getBlockState(pos);
+                    // Open, or holding only what gives way to a block put there (a layer of snow, grass, a flower).
+                    if (!there.isAir() && !(there.canBeReplaced() && there.getFluidState().isEmpty())) continue;
+                    if (!there.isAir()) stood.put(pos, there);
                     // No word to its neighbours: it stays whatever it stands on.
                     level.setBlock(pos, net.minecraft.world.level.block.Blocks.TORCH.defaultBlockState(), 2 | 16);
                     laid.add(pos);
-                    LOG.info("[smoke] zone light: a torch stands at {} {} {} of the normal world", pos.getX(), pos.getY(), pos.getZ());
+                    LOG.info("[smoke] zone light: a torch stands at {} {} {} of the normal world, in place of {}", pos.getX(), pos.getY(), pos.getZ(), there.getBlock());
                     return null;
                 }
                 throw new IllegalStateException("no open block space beside " + nx + " " + ny + " " + nz + " of the normal world to stand a torch in");
@@ -438,7 +443,7 @@ public final class Smoke implements ClientModInitializer {
             // Night in the open, for judging it: torch and roof taken away again, the sky left dark.
             onServer(() -> {
                 var level = serverPlayer().serverLevel();
-                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), stood.getOrDefault(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()), 3);
                 laid.clear();
                 return null;
             });
@@ -462,7 +467,7 @@ public final class Smoke implements ClientModInitializer {
             onServer(() -> {
                 var p = serverPlayer();
                 var level = p.serverLevel();
-                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), stood.getOrDefault(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()), 3);
                 level.setDayTime((long) was[6]);
                 p.teleportTo(level, was[0], was[1], was[2], (float) was[3], (float) was[4]);
                 p.setGameMode(net.minecraft.world.level.GameType.byId((int) was[5]));
