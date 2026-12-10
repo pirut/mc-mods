@@ -64,6 +64,9 @@ public final class Handoff {
         float size = player.getScale();
         // All at once, that is: growing and shrinking pass through the sizes between over many frames.
         boolean tiny = size < 0.05F, moved = inside != wasInside, resized = tiny != wasTiny && (tiny ? sizeBefore : size) > 0.5F;
+        // In the small world everyone is full size: the first frame of anything less is the way out beginning. (The size
+        // is eased on screen over a tick, so it is no jump; shown, it was the eye sinking into the ground in the dark.)
+        if (inside && wasInside && size < 0.999F && sizeBefore >= 0.999F) resized = true;
         sizeBefore = size;
         if (known && (moved || resized) && kept != null) {
             if (!held) {
@@ -80,7 +83,7 @@ public final class Handoff {
         RenderTarget main = mc.getMainRenderTarget();
         if (!held) {
             // The picture is kept only where a hand-off can come: in the small world, and near the end of a shrink.
-            if (inside ? !tiny : tiny) keep(main);
+            if (inside ? size >= 0.999F : tiny) keep(main);
             return;
         }
         long age = now - since;
