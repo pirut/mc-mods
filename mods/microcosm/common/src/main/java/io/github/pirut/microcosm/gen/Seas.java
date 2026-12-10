@@ -18,8 +18,13 @@ import net.minecraft.world.level.block.state.BlockState;
 public final class Seas {
     private Seas() {}
 
-    /** The highest row of small water blocks in a block of water with nothing over it, of 128: the game's own water line is at 113.8. */
-    public static final int TOP = 114;
+    /**
+     * The highest row of small water blocks in a block of water with nothing over it, of 128. A block of water is 8/9
+     * full, so the top of that row is at 113.9: the game's own water line, which is at 113.8, and what it goes by for who
+     * is in the water, whose eyes are under it and where a splash is. (One row higher, a swimmer floated with their
+     * head a small block under the water that was drawn.)
+     */
+    public static final int TOP = 113;
     private static final int SCALE = MicroSpace.SCALE, LAST = SCALE - 1;
     private static final long SEA = 0x5EA5EAL;
     private static final BlockState AIR = Blocks.AIR.defaultBlockState(), SAND = Blocks.SAND.defaultBlockState(),
