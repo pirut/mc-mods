@@ -331,7 +331,6 @@ public final class Smoke implements ClientModInitializer {
         step("mobs", this::mobs);
         step("small things", this::smallThings);
         step("rain", this::rain);
-        step("wonders", this::wonders);
         step("benches", this::benches);
         step("grow", () -> {
             run(() -> mc().player.getInventory().selected = 0);

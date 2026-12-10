@@ -631,6 +631,7 @@ public final class SmallCubes {
                 volume.top(lx, lz);
             });
             Volume before = COMING.put(volume.space, volume);
+            fresh = true;
             if (before != null) before.close();
             for (int cube = 0; cube < volume.cubes.length; cube++) {
                 if (volume.cubes[cube] == null) continue;
