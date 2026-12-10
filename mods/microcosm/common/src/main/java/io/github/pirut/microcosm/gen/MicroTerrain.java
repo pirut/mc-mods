@@ -285,10 +285,10 @@ public final class MicroTerrain {
         // tongues, some tens of small blocks deep, that break up into patches and then into single blocks: the
         // two kinds of ground are mixed over a broad band, and there is no line between them to see.
         long speck = Noise.hash(seed ^ SEAM, x, z);
-        double nudgeX = fx + (Noise.smooth(seed ^ SEAM ^ 7, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM, tx / 9.0, tz / 9.0) - 0.5) * 0.24
-                + (Noise.smooth(seed ^ SEAM ^ 5, tx / 3.0, tz / 3.0) - 0.5) * 0.16 + ((speck & 0xFF) / 255.0 - 0.5) * 0.16;
-        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 8, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM ^ 1, tx / 9.0, tz / 9.0) - 0.5) * 0.24
-                + (Noise.smooth(seed ^ SEAM ^ 6, tx / 3.0, tz / 3.0) - 0.5) * 0.16 + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.16;
+        double nudgeX = fx + (Noise.smooth(seed ^ SEAM ^ 7, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM, tx / 11.0, tz / 11.0) - 0.5) * 0.28
+                + (Noise.smooth(seed ^ SEAM ^ 5, tx / 5.0, tz / 5.0) - 0.5) * 0.14 + ((speck & 0xFF) / 255.0 - 0.5) * 0.03;
+        double nudgeZ = fz + (Noise.smooth(seed ^ SEAM ^ 8, tx / 26.0, tz / 26.0) - 0.5) * 0.30 + (Noise.smooth(seed ^ SEAM ^ 1, tx / 11.0, tz / 11.0) - 0.5) * 0.28
+                + (Noise.smooth(seed ^ SEAM ^ 6, tx / 5.0, tz / 5.0) - 0.5) * 0.14 + ((speck >> 8 & 0xFF) / 255.0 - 0.5) * 0.03;
         boolean overX = Math.abs(nudgeX) > 0.5, overZ = Math.abs(nudgeZ) > 0.5;
         ground.surface = beach > 0.45 ? Profile.BEACH : overX && overZ ? corner : overX ? besideX : overZ ? besideZ : own;
         ground.y = MicroSpace.microY(ny) + MicroSpace.SCALE - 1 - under;
