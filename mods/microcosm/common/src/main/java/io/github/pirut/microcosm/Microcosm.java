@@ -57,5 +57,6 @@ public final class Microcosm {
         MicroGenerator generator = active;
         if (generator == null || generator.level() != level || MicroSpace.inZone(pos.getX(), pos.getZ())) return;
         generator.normalBlockChanged(pos, state);
+        ZoneLight.hurry();
     }
 }

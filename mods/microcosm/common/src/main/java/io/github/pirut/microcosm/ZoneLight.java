@@ -177,6 +177,16 @@ public final class ZoneLight {
         SENT.clear();
     }
 
+    /** Until when the light is looked at every tick, in {@link #ticks}. */
+    private static int hurried;
+
+    /**
+     * Server thread. A block of the normal world changed: for the next two seconds the light round small players is
+     * looked at every tick, not once a second, so the small world follows as soon as the normal world's light is
+     * worked out (which the looking also asks for).
+     */
+    public static void hurry() { hurried = ticks + 40; }
+
     /** The block spaces last seen under cover in the normal world. Server thread. */
     private static final it.unimi.dsi.fastutil.longs.LongOpenHashSet COVERED = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
 
@@ -219,7 +229,11 @@ public final class ZoneLight {
         int own = single(level, x, y, z);
         if (own == UNLOADED) return UNKNOWN;
         if (own == SOLID) return 0;
-        boolean covered = own >> 4 < 15;
+        // Water counts as cover whatever light it has: a block of it is a sea 128 deep in the small world, and the sky's
+        // own light is gone 15 small blocks down. Its light is let in as it is, the shade is for roofs.
+        boolean water = !level.getFluidState(POS.set(x, y, z)).isEmpty();
+        boolean covered = own >> 4 < 15 || water;
+        float share = Extras.DEEP_SHADE.on() && !(water && own >> 4 >= 14) ? SHADE : 1;
         if (covered) COVERED.add(BlockPos.asLong(x, y, z));
         else COVERED.remove(BlockPos.asLong(x, y, z));
         long packed = 0;
@@ -232,7 +246,7 @@ public final class ZoneLight {
                 lamp += light & 15;
                 count++;
             }
-            if (covered) packed |= (long) Math.round((float) sky / count * (Extras.DEEP_SHADE.on() ? SHADE : 1)) << corner * 4;
+            if (covered) packed |= (long) Math.round((float) sky / count * share) << corner * 4;
             packed |= (long) Math.round((float) lamp / count) << 32 + corner * 4;
         }
         return packed;
@@ -244,7 +258,7 @@ public final class ZoneLight {
      */
     public static void tick(MinecraftServer running) {
         fresh(running);
-        if (++ticks % 20 != 0) return;
+        if (++ticks % 20 != 0 && ticks > hurried) return;
         ServerLevel level = running.overworld();
         SPACES.clear();
         SENT.keySet().removeIf(id -> running.getPlayerList().getPlayer(id) == null);
