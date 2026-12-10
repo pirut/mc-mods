@@ -1,5 +1,10 @@
 package io.github.pirut.microcosmshots;
 
+import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.Shrinking;
+import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.client.GiantsClient;
+import io.github.pirut.microcosm.client.TinyBuilds;
 import io.github.pirut.microcosm.neoforge.MicrocosmNeoForge;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,6 +29,10 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -34,8 +43,14 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Plays a real client through Microcosm and saves screenshots along the way, then quits: makes a world, lays out a
- * patch of each block that has a biome, shrinks with the Shrink Ray, looks around the small world, and grows back.
- * Runs only when MICROCOSM_SHOTS_OUT is set (the CI workflow sets it); it is never in a release jar.
+ * patch of each block that has a biome, shrinks with the Shrink Ray, looks around the small world, digs and builds
+ * in it as in any world, and grows back. Runs only when MICROCOSM_SHOTS_OUT is set (the CI workflow sets it); it is
+ * never in a release jar.
+ *
+ * <p>A shrunken player is really among real blocks: they shrink where they stand, and are then moved, at their own
+ * size, into the hidden part of the same world where the small world is kept ({@code Shrinking.inside}). So everything
+ * done while small here is done as the game itself does it: the attack button held on a block, a block used on a
+ * block. Places there are <em>real</em>; the same place in the normal world is had through the player's slot.
  */
 @Mod("microcosmshots")
 public final class ShotsMod {
@@ -77,9 +92,41 @@ public final class ShotsMod {
         if (filming != null && !filming.isEmpty()) film = new Film(out);
     }
 
+    /** The block the attack button is held on until it is gone, as a player digs one block; null when it is not held so. */
+    private static volatile BlockPos digAt;
+    /** Set while the attack button is simply held, on whatever is under the crosshair (for the films). */
+    private static volatile boolean digging;
+
+    /** The block under the crosshair, or null when it is on none. */
+    private static BlockHitResult aimed() {
+        return mc().hitResult instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK ? hit : null;
+    }
+
+    /** One tick of a held attack button, as the game's own {@code continueAttack} does it. */
+    private static void hold(Minecraft mc) {
+        BlockPos at = digAt;
+        if (at == null && !digging) return;
+        if (mc.player == null || mc.level == null || mc.gameMode == null) return;
+        BlockHitResult hit = aimed();
+        boolean on = hit != null && mc.screen == null && (at == null || hit.getBlockPos().equals(at)) && !mc.level.getBlockState(hit.getBlockPos()).isAir();
+        if (!on) {
+            // Let go: the block is gone, or the crosshair has left it.
+            if (at != null) {
+                digAt = null;
+                mc.gameMode.stopDestroyBlock();
+            }
+            return;
+        }
+        if (mc.gameMode.continueDestroyBlock(hit.getBlockPos(), hit.getDirection())) {
+            mc.particleEngine.crack(hit.getBlockPos(), hit.getDirection());
+            mc.player.swing(InteractionHand.MAIN_HAND);
+        }
+    }
+
     private void tick() {
-        if (started) return;
         Minecraft mc = Minecraft.getInstance();
+        hold(mc);
+        if (started) return;
         if (mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
             if (++titleTicks < 40) return;
             started = true;
@@ -121,7 +168,13 @@ public final class ShotsMod {
                 var p = mc().player;
                 if (p == null) return "(no player)";
                 BlockPos below = BlockPos.containing(p.getX(), p.getY() - 0.2, p.getZ());
-                return String.format("at %.1f %.1f %.1f scale %.4f on %s ground=%s fps=%d", p.getX(), p.getY(), p.getZ(), p.getScale(),
+                String small = "";
+                if (Shrinking.inside(p)) {
+                    Slots.Slot slot = Slots.CLIENT.atReal(p.getBlockX(), p.getBlockZ());
+                    small = slot == null ? " in the small world (slot not known)" : String.format(" in the small world of %.3f %.3f %.3f (slot %d)",
+                            slot.toNormalX(p.getX()), slot.toNormalY(p.getY()), slot.toNormalZ(p.getZ()), slot.index());
+                }
+                return String.format("at %.1f %.1f %.1f%s scale %.4f on %s ground=%s fps=%d", p.getX(), p.getY(), p.getZ(), small, p.getScale(),
                         p.level().getBlockState(below).getBlock(), p.onGround(), mc().getFps());
             });
         } catch (Exception e) {
@@ -187,12 +240,11 @@ public final class ShotsMod {
         return false;
     }
 
-    /** The way, of eight, in which the small ground ahead of a small player stays level longest: a yaw. */
+    /** The way, of eight, in which the ground ahead of the player stays level longest: a yaw. */
     private static float openWay() {
         var p = mc().player;
-        var terrain = io.github.pirut.microcosm.InPlace.terrain(p.level());
-        int scale = io.github.pirut.microcosm.MicroSpace.SCALE;
-        int fx = (int) Math.floor(p.getX() * scale), fy = (int) Math.floor(p.getY() * scale + 0.01), fz = (int) Math.floor(p.getZ() * scale);
+        var level = p.level();
+        BlockPos feet = BlockPos.containing(p.getX(), p.getY() + 0.01, p.getZ());
         float best = -45;
         int bestRun = -1;
         for (int i = 0; i < 8; i++) {
@@ -200,9 +252,9 @@ public final class ShotsMod {
             double dx = -Math.sin(Math.toRadians(yaw)), dz = Math.cos(Math.toRadians(yaw));
             int run = 0;
             for (int d = 1; d <= 8; d++) {
-                int x = fx + (int) Math.round(dx * d), z = fz + (int) Math.round(dz * d);
-                boolean floor = io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, fy - 1, z);
-                boolean clear = !io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, fy, z) && !io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, fy + 1, z);
+                BlockPos at = feet.offset((int) Math.round(dx * d), 0, (int) Math.round(dz * d));
+                boolean floor = !level.getBlockState(at.below()).getCollisionShape(level, at.below()).isEmpty();
+                boolean clear = level.getBlockState(at).getCollisionShape(level, at).isEmpty() && level.getBlockState(at.above()).getCollisionShape(level, at.above()).isEmpty();
                 if (!floor || !clear) break;
                 run++;
             }
@@ -212,6 +264,127 @@ public final class ShotsMod {
             }
         }
         return best;
+    }
+
+    /** Whether the player is in the small world itself, among its real blocks. */
+    private static boolean in() {
+        var p = mc().player;
+        return p != null && Shrinking.inside(p);
+    }
+
+    /** Whether the player has shrunk and been handed into the small world: there, and their own size again. */
+    private static boolean arrived() {
+        return in() && scale() >= 0.999;
+    }
+
+    /** Whether the player is back in the normal world at full size. */
+    private static boolean back() {
+        return mc().player != null && !in() && scale() >= 0.999;
+    }
+
+    /** Where the player is in the normal world, as their own game knows it: where they stand, or where the small world round them belongs. */
+    private static double[] normal() throws Exception {
+        return call(() -> {
+            var p = mc().player;
+            if (!Shrinking.inside(p)) return new double[] {p.getX(), p.getY(), p.getZ()};
+            Slots.Slot slot = Slots.CLIENT.atReal(p.getBlockX(), p.getBlockZ());
+            if (slot == null) throw new IllegalStateException("this game was not told the slot of the small world it is in");
+            return new double[] {slot.toNormalX(p.getX()), slot.toNormalY(p.getY()), slot.toNormalZ(p.getZ())};
+        });
+    }
+
+    /** The same, as the server knows it. Server thread. */
+    private static double[] normal(ServerLevel level, ServerPlayer p) {
+        var generator = Microcosm.generator(level);
+        Slots.Slot slot = generator == null || !Shrinking.inside(p) ? null : generator.slots().atReal(p.getBlockX(), p.getBlockZ());
+        if (slot == null) return new double[] {p.getX(), p.getY(), p.getZ()};
+        return new double[] {slot.toNormalX(p.getX()), slot.toNormalY(p.getY()), slot.toNormalZ(p.getZ())};
+    }
+
+    /**
+     * A point of the normal world as the real place it has in the small world this player is in: where a giant standing
+     * there is seen from down here.
+     */
+    private static double[] real(double x, double y, double z) throws Exception {
+        return call(() -> {
+            var p = mc().player;
+            Slots.Slot slot = Slots.CLIENT.atReal(p.getBlockX(), p.getBlockZ());
+            if (slot == null) throw new IllegalStateException("this game was not told the slot of the small world it is in");
+            return new double[] {slot.toRealX(x), slot.toRealY(y), slot.toRealZ(z)};
+        });
+    }
+
+    /** Uses the Shrink Ray in hand and waits to be in the small world, shrunk and handed over. */
+    private static void shrink(long ms) throws Exception {
+        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        waitFor("the hand-off into the small world", ms, ShotsMod::arrived);
+    }
+
+    /** Uses the Shrink Ray in hand and waits to be back in the normal world at full size. */
+    private static void grow(long ms) throws Exception {
+        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
+        waitFor("full size in the normal world", ms, ShotsMod::back);
+    }
+
+    /**
+     * Digs the block under the crosshair as a player does, the attack button held on it until it breaks, and checks it
+     * stayed dug (a server that refused would have put it back). What the block was.
+     */
+    private static BlockState dig(long ms) throws Exception {
+        BlockHitResult hit = call(ShotsMod::aimed);
+        if (hit == null) throw new IllegalStateException("nothing to dig under the crosshair");
+        BlockPos at = hit.getBlockPos();
+        BlockState was = call(() -> mc().level.getBlockState(at));
+        digAt = at;
+        try {
+            waitFor("the block at " + at.toShortString() + " to break", ms, () -> digAt == null);
+        } finally {
+            digAt = null;
+            run(() -> mc().gameMode.stopDestroyBlock());
+        }
+        Thread.sleep(1200);
+        BlockState now = call(() -> mc().level.getBlockState(at));
+        LOG.info("[shots] dug {} at {}: now {}", was, at.toShortString(), now);
+        if (!now.isAir()) throw new IllegalStateException("the block at " + at.toShortString() + " was not dug: " + now);
+        return was;
+    }
+
+    /**
+     * Builds as a player does: uses the block in hand on the block under the crosshair, and checks it is there a moment
+     * later (a server that refused would have taken it away). Where the block went, or null if it did not go anywhere.
+     */
+    private static BlockPos place(Block block) throws Exception {
+        BlockHitResult hit = call(ShotsMod::aimed);
+        if (hit == null) return null;
+        BlockPos put = call(() -> mc().level.getBlockState(hit.getBlockPos()).canBeReplaced() ? hit.getBlockPos() : hit.getBlockPos().relative(hit.getDirection()));
+        boolean used = call(() -> {
+            boolean did = mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit).consumesAction();
+            if (did) mc().player.swing(InteractionHand.MAIN_HAND);
+            return did;
+        });
+        Thread.sleep(1200);
+        BlockState now = call(() -> mc().level.getBlockState(put));
+        LOG.info("[shots] built against {} ({}): used {}, at {} there is now {}", hit.getBlockPos().toShortString(), hit.getDirection(), used, put.toShortString(), now);
+        return now.is(block) ? put : null;
+    }
+
+    /** Whether the blocks at the player's feet and head and under them are in the way, as this game has them. */
+    private static String stuck() throws Exception {
+        return call(() -> {
+            var p = mc().player;
+            var level = p.level();
+            BlockPos feet = BlockPos.containing(p.getX(), p.getY() + 0.01, p.getZ());
+            return "feet in " + level.getBlockState(feet).getBlock() + ", head in " + level.getBlockState(feet.above()).getBlock() + ", standing over " + level.getBlockState(feet.below()).getBlock();
+        });
+    }
+
+    /** Turns to look at a point. */
+    private static void lookAt(double x, double y, double z) throws Exception {
+        run(() -> {
+            var eye = mc().player.getEyePosition();
+            double dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
+            lookNow((float) Math.toDegrees(Math.atan2(-dx, dz)), (float) -Math.toDegrees(Math.atan2(dy, Math.hypot(dx, dz))));
+        });
     }
 
     private static double scale() {
@@ -404,22 +577,24 @@ public final class ShotsMod {
         film.start("b-shrink", t -> lookNow((float) (90 - 15 * Math.sin(t * 0.35)), (float) (8 - 4 * ease(t / 9))));
         film.sleep(1200);
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        for (int i = 0; i < 40 && call(() -> scale()) > 0.0079; i++) {
+        for (int i = 0; i < 60 && !call(() -> in()); i++) {
             film.sleep(250);
             LOG.info("[shots] teaser: shrinking, scale {} feet y {} camera {} eye {}", call(() -> scale()), call(() -> mc().player.getY()),
                     call(() -> mc().gameRenderer.getMainCamera().getPosition()), call(() -> mc().player.getEyePosition()));
         }
-        waitFor("small", 600_000, () -> scale() <= 0.0079);
+        waitFor("the hand-off into the small world", 600_000, ShotsMod::arrived);
         film.sleep(1500);
         film.stop();
-        LOG.info("[shots] teaser: small {} cubes {}", where(), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+        LOG.info("[shots] teaser: small {} giants in sight {}", where(), GiantsClient.count());
 
         // C. From the ground: the animals as giants, the cow walking right over the player.
         camera(CameraType.FIRST_PERSON);
         server((level, p) -> {
-            for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, p.getBoundingBox().inflate(6))) {
+            // The animals are in the normal world, where the player's spot is a point on the grass.
+            double[] spot = normal(level, p);
+            for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(8))) {
                 cow.setNoAi(false);
-                cow.getNavigation().moveTo(p.getX() - 4, p.getY(), p.getZ() - 1.5, 0.7);
+                cow.getNavigation().moveTo(spot[0] - 4, spot[1], spot[2] - 1.5, 0.7);
             }
         });
         film.start("c-giants", t -> lookNow((float) (-140 + 70 * ease(t / 6)), (float) (-28 + 8 * Math.sin(t * 0.6))));
@@ -428,20 +603,17 @@ public final class ShotsMod {
 
         // H. Looking up at the villager from its feet: the eye rises slowly up the giant to its face.
         server((level, p) -> {
-            for (var villager : level.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, p.getBoundingBox().inflate(8))) {
+            for (var villager : level.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, new AABB(start).inflate(8))) {
                 villager.setYRot(90);
                 villager.yHeadRot = 90;
                 villager.yBodyRot = 90;
             }
         });
-        double[] giant = call(() -> {
-            var near = mc().level.getEntitiesOfClass(net.minecraft.world.entity.npc.Villager.class, mc().player.getBoundingBox().inflate(8));
-            if (near.isEmpty()) return null;
-            var v = near.get(0);
-            return new double[] {v.getX(), v.getY(), v.getZ(), v.getEyeY()};
-        });
-        LOG.info("[shots] teaser: villager {}", giant == null ? null : java.util.Arrays.toString(giant));
-        if (giant != null) {
+        // Where the villager was stood in the normal world, as the place it towers over in the small one: feet, and eyes.
+        double[] soles = real(start.getX() + 3.5, start.getY(), start.getZ() - 0.5), eyes = real(start.getX() + 3.5, start.getY() + 1.62, start.getZ() - 0.5);
+        double[] giant = {soles[0], soles[1], soles[2], eyes[1]};
+        LOG.info("[shots] teaser: villager {}, giants in sight {}", java.util.Arrays.toString(giant), GiantsClient.count());
+        {
             film.start("h-villager", t -> {
                 var eye = mc().player.getEyePosition();
                 double dx = giant[0] - eye.x, dz = giant[2] - eye.z, flat = Math.hypot(dx, dz);
@@ -481,15 +653,20 @@ public final class ShotsMod {
         LOG.info("[shots] teaser: digging facing {}", facing);
         film.start("e-build", t -> lookNow((float) (facing + 12 * Math.sin(t * 0.9)), (float) (40 + 6 * Math.sin(t * 0.7))));
         film.sleep(500);
-        io.github.pirut.microcosm.client.TinyReach.held = true;
+        // The attack button held, as a player digs: the blocks here are the game's own.
+        digging = true;
         film.sleep(2500);
         LOG.info("[shots] teaser: particles while digging {}", call(() -> mc().particleEngine.countParticles()));
         film.sleep(2500);
-        io.github.pirut.microcosm.client.TinyReach.held = false;
+        digging = false;
+        run(() -> mc().gameMode.stopDestroyBlock());
         server((level, p) -> p.getInventory().selected = 2);
         run(() -> mc().player.getInventory().selected = 2);
         for (int i = 0; i < 8; i++) {
-            call(() -> io.github.pirut.microcosm.client.TinyReach.use());
+            run(() -> {
+                BlockHitResult hit = aimed();
+                if (hit != null && mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit).consumesAction()) mc().player.swing(InteractionHand.MAIN_HAND);
+            });
             film.sleep(300);
         }
         film.sleep(1000);
@@ -499,7 +676,8 @@ public final class ShotsMod {
         // G. Grow back, from the front, with no full-size grass blades in the camera's way.
         server((level, p) -> {
             p.getInventory().selected = 0;
-            BlockPos feet = p.blockPosition();
+            double[] spot = normal(level, p);
+            BlockPos feet = BlockPos.containing(spot[0], spot[1], spot[2]);
             for (BlockPos at : BlockPos.betweenClosed(feet.offset(-2, 0, -2), feet.offset(2, 1, 2))) {
                 if (level.getBlockState(at).canBeReplaced() && !level.getBlockState(at).isAir() && level.getFluidState(at).isEmpty()) level.removeBlock(at, false);
             }
@@ -508,8 +686,7 @@ public final class ShotsMod {
         camera(CameraType.THIRD_PERSON_FRONT);
         film.start("g-grow", t -> lookNow((float) (135 + 10 * Math.sin(t * 0.4)), 6));
         film.sleep(800);
-        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        waitFor("full size", 600_000, () -> scale() >= 0.999);
+        grow(600_000);
         film.sleep(2000);
         film.stop();
         LOG.info("[shots] teaser done {}", where());
@@ -550,13 +727,14 @@ public final class ShotsMod {
         run(() -> mc().options.fov().set(70));
         film.sleep(300);
 
-        // 1. Shrink where you stand, looking at the animals: they and the grass tower up, and the small world comes up underfoot.
+        // 1. Shrink where you stand, looking at the animals: they and the grass tower up, the small world comes up
+        // underfoot, and the hand-off into its real blocks is somewhere in the shot, not to be seen.
         film.start("1-shrink", t -> lookNow((float) (-110 + 40 * ease(t / 3)), 12));
         film.sleep(1500);
         long began = System.nanoTime();
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         try {
-            waitFor("small", 300_000, () -> scale() <= 0.0079);
+            waitFor("the hand-off into the small world", 300_000, ShotsMod::arrived);
         } catch (IllegalStateException slow) {
             // Too slow to be right: say what the game is busy with.
             for (int sample = 0; sample < 6; sample++) {
@@ -580,8 +758,7 @@ public final class ShotsMod {
         film.stop();
         LOG.info("[shots] film: small {} on ground {}", where(), call(() -> mc().player.onGround()));
 
-        LOG.info("[shots] film: small cubes on arrival (spaces shown, meshes, spaces coming, cubes waiting): {}",
-                java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+        LOG.info("[shots] film: giants in sight on arrival: {}", GiantsClient.count());
         // 2. Look all the way round from the ground.
         film.start("2-around", t -> lookNow((float) (-45 + 36 * t), (float) (-6 - 10 * Math.sin(t * 0.7))));
         film.sleep(6000);
@@ -596,7 +773,7 @@ public final class ShotsMod {
         for (int second = 1; second <= 6; second++) {
             film.sleep(1000);
             LOG.info("[shots] film: walking, second {}: {} {} {} on ground {}", second,
-                    call(() -> mc().player.getX() * 128), call(() -> mc().player.getY() * 128), call(() -> mc().player.getZ() * 128),
+                    call(() -> mc().player.getX()), call(() -> mc().player.getY()), call(() -> mc().player.getZ()),
                     call(() -> mc().player.onGround()));
         }
         run(() -> {
@@ -614,38 +791,41 @@ public final class ShotsMod {
         // In survival: the ground takes time to break by hand, and what it drops is kept.
         server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL));
         film.sleep(300);
-        io.github.pirut.microcosm.client.TinyReach.held = true;
+        // The attack button held, as a player digs: the blocks here are the game's own.
+        digging = true;
         for (int i = 0; i < 16; i++) {
-            int[] at = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
-            LOG.info("[shots] film: digging at {}, {} of the way", at == null ? "nothing" : at[0] + " " + at[1] + " " + at[2],
-                    call(() -> io.github.pirut.microcosm.client.TinyReach.progress()));
+            BlockHitResult at = call(ShotsMod::aimed);
+            LOG.info("[shots] film: digging at {}", at == null ? "nothing" : at.getBlockPos().toShortString() + " " + call(() -> mc().level.getBlockState(at.getBlockPos())));
             film.sleep(500);
         }
-        io.github.pirut.microcosm.client.TinyReach.held = false;
+        digging = false;
+        run(() -> mc().gameMode.stopDestroyBlock());
         film.sleep(300);
         LOG.info("[shots] film: carrying after digging: {}", call(() -> carrying()));
         server((level, p) -> p.getInventory().selected = 2);
         run(() -> mc().player.getInventory().selected = 2);
         film.sleep(500);
         for (int i = 0; i < 10; i++) {
-            int[] at = call(() -> io.github.pirut.microcosm.client.TinyReach.target());
-            boolean did = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
-            LOG.info("[shots] film: build {} against {}: {}", i, at == null ? "nothing" : at[0] + " " + at[1] + " " + at[2], did);
+            BlockHitResult at = call(ShotsMod::aimed);
+            boolean did = at != null && call(() -> {
+                boolean used = mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, at).consumesAction();
+                if (used) mc().player.swing(InteractionHand.MAIN_HAND);
+                return used;
+            });
+            LOG.info("[shots] film: build {} against {}: {}", i, at == null ? "nothing" : at.getBlockPos().toShortString(), did);
             film.sleep(350);
         }
         film.sleep(1500);
         film.stop();
         LOG.info("[shots] film: carrying after building: {}", call(() -> carrying()));
         server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.CREATIVE));
-        LOG.info("[shots] film: block spaces with something placed or dug: {}", io.github.pirut.microcosm.client.TinyBuilds.count());
-        LOG.info("[shots] film: small cubes after building: {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
         server((level, p) -> p.getInventory().selected = 0);
         run(() -> mc().player.getInventory().selected = 0);
         film.sleep(300);
 
-        // 4b. Across the edge of a block into the next block's small world, then all the way round: where JR saw
-        // the small world change and load in jerks.
-        server((level, p) -> p.teleportTo(level, Math.floor(p.getX()) + 0.95, p.getY() + 3.0 / 128, Math.floor(p.getZ()) + 0.5, -90, 6));
+        // 4b. Across the edge of a block into the next block's small world, then all the way round. A block of the
+        // normal world is 128 blocks across down here, and its edges fall on multiples of 128.
+        server((level, p) -> p.teleportTo(level, Math.floor(p.getX() / 128) * 128 + 121.5, p.getY() + 3, Math.floor(p.getZ() / 128) * 128 + 64.5, -90, 6));
         film.sleep(1500);
         film.start("6-edge", t -> lookNow((float) (-90 + 6 * Math.sin(t * 0.6)), 4));
         run(() -> {
@@ -654,7 +834,7 @@ public final class ShotsMod {
         });
         for (int half = 1; half <= 10; half++) {
             film.sleep(500);
-            LOG.info("[shots] film: edge, {} s: at {} small cubes {}", half / 2.0, where(), java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.SmallCubes.counts())));
+            LOG.info("[shots] film: edge, {} s: at {}", half / 2.0, where());
         }
         run(() -> {
             mc().options.keyUp.setDown(false);
@@ -669,10 +849,10 @@ public final class ShotsMod {
         // 4. Grow back, on the same spot.
         film.start("5-grow", t -> lookNow(-45, (float) (6 + 14 * ease(t / 2))));
         film.sleep(2200);
-        run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-        waitFor("full size", 480_000, () -> scale() >= 0.999);
+        grow(480_000);
         film.sleep(2500);
         film.stop();
+        LOG.info("[shots] film: block spaces with something small players built, seen from full size: {}", TinyBuilds.count());
         LOG.info("[shots] film done {}", where());
     }
 
@@ -723,10 +903,15 @@ public final class ShotsMod {
     /** Where the player first stood in the small world: the middle of the patch's middle block. */
     private double[] home;
 
+    /** Where the player stood in the small world the second time down, on the ground: the tower is built from there. */
+    private volatile double[] stood;
+
     // ---------------------------------------------------------------------------------------------------------------
-    // Two players on a dedicated server (.github/workflows/microcosm-duo.yml): "small" shrinks and digs while "big"
-    // watches from full size, then big shrinks beside small. Each client runs this with its own role; they keep step
-    // through marker files in a shared folder.
+    // Two players on a real dedicated server (.github/workflows/microcosm-duo.yml). "Small" shrinks and is handed into
+    // the small world, where they dig and build as the game itself does it; "Big" watches from full size, and must see
+    // Small as a speck where they shrank and what they built as a tiny model. Then Big shrinks beside them and the two
+    // meet among the same real blocks, and Small grows back where they began. Each client runs this with its own role;
+    // they keep step through marker files in a shared folder.
     // ---------------------------------------------------------------------------------------------------------------
 
     private static Path sync() {
@@ -755,20 +940,6 @@ public final class ShotsMod {
             mc().player.connection.send(new net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket(slot));
         });
         Thread.sleep(300);
-    }
-
-    /** Whether the small blocks at a player's feet and head are solid, as this client works them out. */
-    private static String stuck() throws Exception {
-        return call(() -> {
-            var p = mc().player;
-            var terrain = io.github.pirut.microcosm.InPlace.terrain(p.level());
-            if (terrain == null) return "(no terrain)";
-            int scale = io.github.pirut.microcosm.MicroSpace.SCALE;
-            int x = (int) Math.floor(p.getX() * scale), y = (int) Math.floor(p.getY() * scale + 0.01), z = (int) Math.floor(p.getZ() * scale);
-            return "feet solid " + io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, y, z)
-                    + ", head solid " + io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, y + 1, z)
-                    + ", under solid " + io.github.pirut.microcosm.InPlace.solid(p.level(), terrain, x, y - 1, z);
-        });
     }
 
     /** The other player, as this client sees them. */
@@ -822,6 +993,8 @@ public final class ShotsMod {
         Thread.sleep(3000);
         long patient = 600_000;
 
+        // Where Small stands before any of it, in the normal world: the spot Big watches, and Small comes back to.
+        double[] spot;
         if (small) {
             command("time set 6000");
             command("gamerule doDaylightCycle false");
@@ -839,29 +1012,45 @@ public final class ShotsMod {
             Thread.sleep(3000);
             select(0);
             LOG.info("[shots] duo: small carrying {}", call(() -> carrying()));
+            spot = normal();
             mark("ready");
         } else {
             await("ready", patient);
             Thread.sleep(2000);
+            spot = call(() -> {
+                var o = other(them);
+                return o == null ? null : new double[] {o.getX(), o.getY(), o.getZ()};
+            });
+            if (spot == null) throw new IllegalStateException("Big does not see Small beside them before anything began");
             lookAt(them);
             stage("big sees small before", () -> shot("duo-01-big-sees-small-before"));
         }
+        LOG.info("[shots] duo: the spot is {} {} {}", spot[0], spot[1], spot[2]);
 
-        // Small shrinks; big watches.
+        // Small shrinks and is handed into the small world; Big watches, and is left looking at a speck.
         if (small) {
             Thread.sleep(2000);
-            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
             mark("shrinking");
-            waitFor("small", patient, () -> scale() <= 0.0079);
-            Thread.sleep(3000);
-            LOG.info("[shots] duo: small is small {}", where());
-            LOG.info("[shots] duo: small sees {}", seen(them));
-            lookAt(them);
-            stage("small sees big", () -> shot("duo-03-small-sees-big"));
-            camera(CameraType.THIRD_PERSON_FRONT);
-            Thread.sleep(800);
-            stage("small third person", () -> shot("duo-04-small-third-person"));
-            camera(CameraType.FIRST_PERSON);
+            stage("small shrinks", () -> {
+                shrink(patient);
+                Thread.sleep(4000);
+                LOG.info("[shots] duo: small is in the small world {}", where());
+                double[] now = normal();
+                if (Math.hypot(now[0] - spot[0], now[2] - spot[2]) > 0.5 || Math.abs(now[1] - spot[1]) > 1.5)
+                    throw new IllegalStateException("the small world Small is in is not that of where they shrank: " + java.util.Arrays.toString(now));
+                // Big stands three blocks east in the normal world: a giant, from down here.
+                double[] giant = real(spot[0] + 3, spot[1] + 1.2, spot[2]);
+                lookAt(giant[0], giant[1], giant[2]);
+                Thread.sleep(1500);
+                int giants = GiantsClient.count();
+                LOG.info("[shots] duo: small sees {} giants; {}", giants, seen(them));
+                shot("duo-03-small-sees-big");
+                camera(CameraType.THIRD_PERSON_FRONT);
+                Thread.sleep(800);
+                shot("duo-04-small-third-person");
+                camera(CameraType.FIRST_PERSON);
+                if (giants < 1) throw new IllegalStateException("Small does not see Big as a giant");
+            });
             mark("small");
         } else {
             await("shrinking", patient);
@@ -872,96 +1061,121 @@ public final class ShotsMod {
             lookAt(them);
             stage("big sees small shrinking", () -> shot("duo-02-big-sees-small-shrinking"));
             await("small", patient);
-            LOG.info("[shots] duo: big sees {}", seen(them));
-            lookAt(them);
-            fov = 12;
-            stage("big sees small, close", () -> shot("duo-05-big-sees-small-zoomed"));
-            fov = Double.NaN;
+            stage("big sees the speck", () -> {
+                Thread.sleep(2000);
+                // Small is far away in the small world now: what Big has of them is the speck the server tells of.
+                int specks = GiantsClient.count();
+                LOG.info("[shots] duo: big sees {} specks; the player themself: {}", specks, seen(them));
+                lookAt(spot[0], spot[1], spot[2]);
+                fov = 12;
+                shot("duo-05-big-sees-small-zoomed");
+                fov = Double.NaN;
+                if (specks < 1) throw new IllegalStateException("Big does not see Small as a speck where they shrank");
+            });
         }
 
-        // Small digs and builds; big should see it all.
+        // Small digs and builds, by the game's own rules; Big should see what was built, from full size.
         if (small) {
-            float facing = call(() -> openWay());
-            // By hand, so each small block takes a while and its bits are seen flying.
-            select(5);
-            run(() -> lookNow(facing, 45));
-            Thread.sleep(500);
-            LOG.info("[shots] duo: digging at {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())));
-            io.github.pirut.microcosm.client.TinyReach.held = true;
-            // A shovel takes sand in a few ticks, so the bits are shot while the first ones still fly.
-            Thread.sleep(350);
-            LOG.info("[shots] duo: particles while digging {}, bits made {}, target {}, progress {}", call(() -> mc().particleEngine.countParticles()),
-                    io.github.pirut.microcosm.client.SmallBits.made, java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())),
-                    io.github.pirut.microcosm.client.TinyReach.progress());
-            stage("small digging", () -> shot("duo-06a-small-digging"));
-            // Bits thrown off by hand right in front, to see whether bits are drawn at all.
-            run(() -> {
-                int[] t = io.github.pirut.microcosm.client.TinyReach.target();
-                if (t != null) for (int n = 0; n < 4; n++) io.github.pirut.microcosm.client.SmallBits.broke(net.minecraft.world.level.block.Blocks.REDSTONE_BLOCK.defaultBlockState(), t[0], t[1] + 1, t[2]);
+            stage("small digs and builds", () -> {
+                float facing = call(() -> openWay());
+                select(2);
+                run(() -> lookNow(facing, 60));
+                Thread.sleep(600);
+                String had = call(() -> carrying());
+                BlockState dug = dig(60_000);
+                shot("duo-06a-small-dug");
+                select(1);
+                int built = 0;
+                // At the ground a little ahead: right below, the block would go where the player stands, which the game refuses.
+                for (int turn : new int[] {-24, -12, 0, 12, 24}) {
+                    run(() -> lookNow(facing + turn, 40));
+                    Thread.sleep(500);
+                    if (place(Blocks.OAK_PLANKS) != null) built++;
+                }
+                LOG.info("[shots] duo: small dug {} and built {} of 5; carried {} before, carries {} now", dug.getBlock(), built, had, call(() -> carrying()));
+                run(() -> lookNow(facing, 45));
+                shot("duo-06-small-dug-and-built");
+                if (built < 2) throw new IllegalStateException("only " + built + " of 5 planks could be placed");
             });
-            LOG.info("[shots] duo: bits thrown, made {}", io.github.pirut.microcosm.client.SmallBits.made);
-            stage("small bits", () -> shot("duo-06b-small-bits"));
-            Thread.sleep(2500);
-            io.github.pirut.microcosm.client.TinyReach.held = false;
-            select(1);
-            // At the ground a little ahead: right below, the block would go where the player stands, which the game refuses.
-            run(() -> lookNow(facing, 58));
-            Thread.sleep(500);
-            LOG.info("[shots] duo: placing at {}", java.util.Arrays.toString(call(() -> io.github.pirut.microcosm.client.TinyReach.target())));
-            for (int i = 0; i < 4; i++) {
-                boolean used = call(() -> io.github.pirut.microcosm.client.TinyReach.use());
-                LOG.info("[shots] duo: place {} -> {}", i, used);
-                Thread.sleep(400);
-            }
-            Thread.sleep(1500);
-            LOG.info("[shots] duo: small after digging and building, carrying {}", call(() -> carrying()));
-            stage("small dug", () -> shot("duo-06-small-dug-and-built"));
             mark("dug");
         } else {
             await("dug", patient);
-            Thread.sleep(2000);
-            // Big comes down beside small: a few small blocks off, then shrinks there.
-            command("execute at Small run tp @s ~0.03 ~ ~0.02");
-            command("give @s microcosm:shrink_ray");
-            Thread.sleep(2000);
-            int ray = call(() -> {
-                var inv = mc().player.getInventory();
-                for (int i = 0; i < 9; i++) if (inv.getItem(i).getItem() instanceof io.github.pirut.microcosm.ShrinkRayItem) return i;
-                return 0;
+            stage("big sees the builds", () -> {
+                Thread.sleep(4000);
+                int models = TinyBuilds.count();
+                LOG.info("[shots] duo: big has {} block spaces with something Small built", models);
+                lookAt(spot[0], spot[1], spot[2]);
+                fov = 6;
+                shot("duo-06c-big-sees-the-builds");
+                fov = Double.NaN;
+                if (models < 1) throw new IllegalStateException("Big was not shown what Small built");
             });
-            select(ray);
-            Thread.sleep(500);
-            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            waitFor("big small too", patient, () -> scale() <= 0.0079);
-            Thread.sleep(4000);
-            LOG.info("[shots] duo: big is small too {}; {}", where(), stuck());
-            LOG.info("[shots] duo: big sees {}", seen(them));
-            lookAt(them);
-            stage("both small", () -> shot("duo-07-both-small"));
-            camera(CameraType.THIRD_PERSON_BACK);
-            Thread.sleep(800);
-            stage("both small, from behind", () -> shot("duo-08-both-small-behind"));
-            camera(CameraType.FIRST_PERSON);
-            // Walk towards small for a moment: two small players on one small ground.
-            run(() -> {
-                mc().options.keyUp.setDown(true);
-                mc().options.keyJump.setDown(true);
+            // Big comes down beside Small: a dozen small blocks off from where Small shrank, clear of what they built.
+            stage("both small", () -> {
+                command(String.format(java.util.Locale.ROOT, "tp @s %.3f %.3f %.3f", spot[0] + 0.09, spot[1], spot[2] + 0.05));
+                command("give @s microcosm:shrink_ray");
+                Thread.sleep(2000);
+                int ray = call(() -> {
+                    var inv = mc().player.getInventory();
+                    for (int i = 0; i < 9; i++) if (inv.getItem(i).getItem() instanceof io.github.pirut.microcosm.ShrinkRayItem) return i;
+                    return 0;
+                });
+                select(ray);
+                Thread.sleep(500);
+                shrink(patient);
+                Thread.sleep(5000);
+                LOG.info("[shots] duo: big is in the small world too {}; {}", where(), stuck());
+                LOG.info("[shots] duo: big sees {}", seen(them));
+                lookAt(them);
+                Thread.sleep(500);
+                shot("duo-07-both-small");
+                camera(CameraType.THIRD_PERSON_BACK);
+                Thread.sleep(800);
+                shot("duo-08-both-small-behind");
+                camera(CameraType.FIRST_PERSON);
+                // Walk towards Small for a moment: two players on the same ground of real blocks.
+                run(() -> {
+                    mc().options.keyUp.setDown(true);
+                    mc().options.keyJump.setDown(true);
+                });
+                Thread.sleep(2000);
+                run(() -> {
+                    mc().options.keyUp.setDown(false);
+                    mc().options.keyJump.setDown(false);
+                });
+                Thread.sleep(1000);
+                LOG.info("[shots] duo: big walked {}; {}", where(), stuck());
+                LOG.info("[shots] duo: big sees {}", seen(them));
+                double apart = call(() -> {
+                    var o = other(them);
+                    return o == null ? -1.0 : (double) o.distanceTo(mc().player);
+                });
+                if (apart < 0 || apart > 48) throw new IllegalStateException("Big, small too, does not have Small near them: " + apart);
             });
-            Thread.sleep(2000);
-            run(() -> {
-                mc().options.keyUp.setDown(false);
-                mc().options.keyJump.setDown(false);
-            });
-            Thread.sleep(1000);
-            LOG.info("[shots] duo: big walked {}; {}", where(), stuck());
-            LOG.info("[shots] duo: big sees {}", seen(them));
             mark("both");
         }
         if (small) {
             await("both", patient);
-            LOG.info("[shots] duo: small sees {}", seen(them));
-            lookAt(them);
-            stage("small sees big small", () -> shot("duo-09-small-sees-big-small"));
+            stage("small sees big small", () -> {
+                LOG.info("[shots] duo: small sees {}", seen(them));
+                lookAt(them);
+                Thread.sleep(500);
+                shot("duo-09-small-sees-big-small");
+                if (call(() -> other(them)) == null) throw new IllegalStateException("Small does not see Big, who shrank beside them");
+            });
+            // And back: Small grows where the small world they are in belongs.
+            stage("small grows back", () -> {
+                select(0);
+                double[] from = normal();
+                grow(patient);
+                Thread.sleep(2500);
+                double[] now = normal();
+                LOG.info("[shots] duo: small grew back {}, {} blocks from where they were small", where(), Math.hypot(now[0] - from[0], now[2] - from[2]));
+                run(() -> lookNow(mc().player.getYRot(), 60));
+                shot("duo-10-small-grown-back");
+                if (Math.hypot(now[0] - from[0], now[2] - from[2]) > 1.6 || Math.abs(now[1] - from[1]) > 2.5)
+                    throw new IllegalStateException("Small grew back somewhere else: " + java.util.Arrays.toString(now) + " from " + java.util.Arrays.toString(from));
+            });
             mark("small-done");
         } else {
             await("small-done", patient);
@@ -1057,23 +1271,27 @@ public final class ShotsMod {
             shot("03-before-shrinking");
         });
 
-        // 3. Shrink. The first stage is in the normal world, the second in the small one.
+        // 3. Shrink. It is seen where the player stands, down to 1/128; then they are handed, unseen, into the small
+        // world itself, among its real blocks and their own size again.
         stage("shrink", () -> {
+            BlockPos start = this.start;
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
             waitFor("shrinking to start", 20_000, () -> scale() < 0.9);
-            waitFor("half size", 20_000, () -> scale() < 0.5 || mc().player.getX() > 1_000_000);
+            waitFor("half size", 20_000, () -> scale() < 0.5 || in());
             shot("04-shrinking");
-            waitFor("a fifth", 20_000, () -> scale() < 0.2 || mc().player.getX() > 1_000_000);
+            waitFor("a fifth", 20_000, () -> scale() < 0.2 || in());
             shot("05-shrinking-smaller");
-            waitFor("the glow", 20_000, () -> scale() < 0.085 || mc().player.getX() > 1_000_000);
-            shot("05b-the-glow");
-            waitFor("the hand-off", 60_000, () -> scale() > 1.5 || mc().player.getX() > 1_000_000);
+            waitFor("nearly small", 30_000, () -> scale() < 0.02 || in());
+            shot("05b-nearly-small");
+            waitFor("the hand-off into the small world", 120_000, ShotsMod::arrived);
             LOG.info("[shots] handed off {}", where());
             Thread.sleep(600);
             shot("06-arriving");
-            waitFor("full size in the small world", 60_000, () -> scale() <= 1.001 && mc().player.getX() > 1_000_000);
-            Thread.sleep(1500);
+            Thread.sleep(3000);
             shot("07-arrived");
+            double[] now = normal();
+            if (Math.hypot(now[0] - (start.getX() + 0.5), now[2] - (start.getZ() + 0.5)) > 0.5 || Math.abs(now[1] - start.getY()) > 1.5)
+                throw new IllegalStateException("the small world the player is in is not that of where they shrank: " + java.util.Arrays.toString(now) + ", shrank at " + start);
         });
 
         // 4. Look around the small world: from the ground, then from above.
@@ -1087,6 +1305,35 @@ public final class ShotsMod {
             }
             look(-45, -50);
             shot("09-looking-up");
+        });
+        // 4b. Dig and build, in survival, as in any world: the blocks here are the game's own.
+        stage("dig and build", () -> {
+            server((level, p) -> {
+                p.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+                p.getInventory().setItem(2, new ItemStack(net.minecraft.world.item.Items.OAK_PLANKS, 16));
+                p.getInventory().setItem(3, new ItemStack(net.minecraft.world.item.Items.IRON_SHOVEL));
+            });
+            Thread.sleep(1000);
+            float facing = call(() -> openWay());
+            select(3);
+            run(() -> lookNow(facing, 60));
+            Thread.sleep(600);
+            BlockState dug = dig(60_000);
+            shot("13-dug");
+            select(2);
+            int built = 0;
+            // At the ground a little ahead: right below, the block would go where the player stands, which the game refuses.
+            for (int turn : new int[] {-24, -12, 0, 12, 24}) {
+                run(() -> lookNow(facing + turn, 40));
+                Thread.sleep(500);
+                if (place(Blocks.OAK_PLANKS) != null) built++;
+            }
+            run(() -> lookNow(facing, 45));
+            shot("14-built");
+            LOG.info("[shots] dug {} and built {} of 5 planks in survival; carrying {}", dug.getBlock(), built, call(() -> carrying()));
+            server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.CREATIVE));
+            select(0);
+            if (built < 2) throw new IllegalStateException("only " + built + " of 5 planks could be placed");
         });
         stage("from above", () -> {
             home = call(() -> new double[]{mc().player.getX(), mc().player.getY(), mc().player.getZ()});
@@ -1130,31 +1377,41 @@ public final class ShotsMod {
             visit("33-wool-and-planks", 3, 3, -45);
         });
 
-        // 7. Grow back.
+        // 7. Grow back: handed out of the small world, a speck where its ground belongs, then up to full size there.
         stage("grow", () -> {
-            server((level, p) -> p.getInventory().selected = 0);
+            double[] ground = this.home;
+            server((level, p) -> {
+                p.getInventory().selected = 0;
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+                if (ground != null) p.teleportTo(level, ground[0], ground[1], ground[2], -45, 10);
+            });
             run(() -> mc().player.getInventory().selected = 0);
-            Thread.sleep(11_000);
+            Thread.sleep(8000);
+            double[] from = normal();
             run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            waitFor("growing to start", 20_000, () -> scale() > 1.2);
-            waitFor("growing", 20_000, () -> scale() > 3);
-            shot("15-growing");
-            waitFor("the hand-off back", 60_000, () -> mc().player.getX() < 1_000_000);
+            waitFor("the hand-off back", 60_000, () -> !in());
             LOG.info("[shots] handed back {}", where());
-            waitFor("full size in the normal world", 60_000, () -> scale() >= 0.999);
+            waitFor("growing", 120_000, () -> !in() && scale() > 0.05);
+            shot("15-growing");
+            waitFor("full size in the normal world", 120_000, ShotsMod::back);
             Thread.sleep(2000);
             shot("16-back-to-normal");
+            double[] now = normal();
+            LOG.info("[shots] grew back {} blocks from where the small world they stood in belongs", Math.hypot(now[0] - from[0], now[2] - from[2]));
+            if (Math.hypot(now[0] - from[0], now[2] - from[2]) > 1.6 || Math.abs(now[1] - from[1]) > 2.5)
+                throw new IllegalStateException("grew back somewhere else: " + java.util.Arrays.toString(now) + " from " + java.util.Arrays.toString(from));
         });
-        // 8. Change the normal world next to where the small world was already seen, and go back down: it has followed.
+        // 8. Change the normal world next to where the small world was already made, and go back down: it has followed.
         stage("the small world follows", () -> {
             BlockPos start = this.start;
             server((level, p) -> {
                 p.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
                 p.getInventory().selected = 0;
                 level.setBlock(start.offset(-1, 0, 0), Blocks.BROWN_MUSHROOM.defaultBlockState(), 18);
-                level.setBlock(start.offset(-1, 0, 1), Blocks.PUMPKIN.defaultBlockState(), 18);
+                level.setBlock(start.offset(0, 0, 1), Blocks.PUMPKIN.defaultBlockState(), 18);
                 level.setBlock(start.offset(-1, -1, -1), Blocks.AIR.defaultBlockState(), 18);
-                level.setBlock(start.offset(0, 0, 1), Blocks.OAK_STAIRS.defaultBlockState(), 18);
+                level.setBlock(start.offset(-1, 0, 1), Blocks.OAK_STAIRS.defaultBlockState(), 18);
                 // Company in the normal world: they are giants from below.
                 var cow = net.minecraft.world.entity.EntityType.COW.create(level);
                 cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 2.5, 135, 0);
@@ -1166,29 +1423,42 @@ public final class ShotsMod {
                 level.addFreshEntity(villager);
                 var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
                 sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 1.5, 45, 0);
+                sheep.setNoAi(true);
                 level.addFreshEntity(sheep);
                 var diamond = new net.minecraft.world.entity.item.ItemEntity(level, start.getX() + 3.5, start.getY(), start.getZ() + 1.5,
                         new ItemStack(net.minecraft.world.item.Items.DIAMOND), 0, 0, 0);
                 level.addFreshEntity(diamond);
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
                 p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 70, 30);
             });
             run(() -> mc().player.getInventory().selected = 0);
             camera(CameraType.FIRST_PERSON);
             Thread.sleep(3000);
             shot("40-changed-the-normal-world");
-            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            waitFor("the hand-off", 60_000, () -> mc().player.getX() > 1_000_000);
-            waitFor("full size in the small world", 60_000, () -> scale() <= 1.001);
+            shrink(120_000);
             Thread.sleep(8000);
+            // The pumpkin put down beside the player's block is a wall of pumpkin 64 blocks off now: its inside, a way in from this face.
+            BlockState[] there = new BlockState[2];
+            server((level, p) -> {
+                var generator = Microcosm.generator(level);
+                Slots.Slot slot = generator == null ? null : generator.slots().atReal(p.getBlockX(), p.getBlockZ());
+                if (slot == null) throw new IllegalStateException("the server has no slot for where the player is");
+                BlockPos pumpkin = start.offset(0, 0, 1), pit = start.offset(-1, -1, -1);
+                there[0] = level.getBlockState(new BlockPos(slot.realX((pumpkin.getX() << 7) + 64), slot.realY((pumpkin.getY() << 7) + 64), slot.realZ((pumpkin.getZ() << 7) + 20)));
+                there[1] = level.getBlockState(new BlockPos(slot.realX((pit.getX() << 7) + 110), slot.realY((pit.getY() << 7) + 110), slot.realZ((pit.getZ() << 7) + 110)));
+            });
+            LOG.info("[shots] in the small world after the changes: inside the new pumpkin {}, in the new pit {}", there[0], there[1]);
             look(90, -10);
             shot("41-new-giant-mushroom");
-            look(45, -15);
+            look(0, -15);
             shot("42-new-pumpkin");
             look(135, 10);
             shot("43-new-pit");
-            look(0, -10);
+            look(45, -10);
             shot("44-new-stairs");
-            LOG.info("[shots] giants in sight: {}", io.github.pirut.microcosm.client.GiantsClient.count());
+            int giants = GiantsClient.count();
+            LOG.info("[shots] giants in sight: {}", giants);
             look(-45, -20);
             shot("46-giant-cow");
             look(-90, -10);
@@ -1196,24 +1466,25 @@ public final class ShotsMod {
             look(-135, -20);
             shot("48-giant-sheep");
             // The cow walks over the spot the player stands on: they are flung clear of its foot.
-            double[] before = new double[3];
+            double[] before = new double[3], under = new double[3];
             // A cow that has stood still without a mind is not on the ground yet, and cannot find a way until it is.
             server((level, p) -> {
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(8))) cow.setNoAi(false);
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(8))) cow.setNoAi(false);
             });
             Thread.sleep(1500);
             server((level, p) -> {
                 before[0] = p.getX();
                 before[1] = p.getY();
                 before[2] = p.getZ();
-                double nx = io.github.pirut.microcosm.MicroSpace.toNormalX(p.getX()), nz = io.github.pirut.microcosm.MicroSpace.toNormalZ(p.getZ());
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(8))) {
+                // The player's spot as the cow has it: a point of the normal world.
+                double[] spot = normal(level, p);
+                System.arraycopy(spot, 0, under, 0, 3);
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(8))) {
                     cow.setNoAi(false);
                     // Straight to the very spot: a found way stops at the middle of a block, which may be short of it.
                     cow.goalSelector.removeAllGoals(goal -> true);
-                    cow.getMoveControl().setWantedPosition(nx, start.getY(), nz, 1.3);
-                    boolean going = true;
-                    LOG.info("[shots] cow at {} sent to {} {} {}: {}", cow.position(), nx, start.getY(), nz, going);
+                    cow.getMoveControl().setWantedPosition(spot[0], start.getY(), spot[2], 1.3);
+                    LOG.info("[shots] cow at {} sent to {} {} {}", cow.position(), spot[0], start.getY(), spot[2]);
                 }
             });
             look(-45, -35);
@@ -1225,70 +1496,62 @@ public final class ShotsMod {
             }
             LOG.info("[shots] flung clear of the cow's foot: {}", flung);
             server((level, p) -> {
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(12)))
-                    LOG.info("[shots] cow ended at {}, player's normal spot {} {} {}", cow.position(), io.github.pirut.microcosm.MicroSpace.toNormalX(before[0]),
-                            io.github.pirut.microcosm.MicroSpace.toNormalY(before[1]), io.github.pirut.microcosm.MicroSpace.toNormalZ(before[2]));
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(12)))
+                    LOG.info("[shots] cow ended at {}, player's normal spot {} {} {}", cow.position(), under[0], under[1], under[2]);
             });
             Thread.sleep(1500);
             look(-45, -35);
             shot("55-after-the-cow");
             server((level, p) -> {
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new net.minecraft.world.phys.AABB(start).inflate(12))) cow.setNoAi(true);
+                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(12))) cow.setNoAi(true);
                 p.teleportTo(level, before[0], before[1], before[2], p.getYRot(), p.getXRot());
             });
             Thread.sleep(1500);
+            stood = before;
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
-                p.teleportTo(level, p.getX() + 40, p.getY() + 150, p.getZ(), 90, 45);
+                p.teleportTo(level, before[0] + 40, before[1] + 150, before[2], 90, 45);
+            });
+            // The player's own game lets go of flight when it has them on the ground: told again once they are up there.
+            Thread.sleep(300);
+            run(() -> {
+                mc().player.getAbilities().flying = true;
+                mc().player.onUpdateAbilities();
             });
             Thread.sleep(15_000);
+            LOG.info("[shots] from above {}", where());
             shot("45-changes-from-above");
             look(-90, 10);
             shot("49-giants-from-above");
+            if (there[0].isAir()) throw new IllegalStateException("the small world did not follow: there is no pumpkin where one was put down in the normal world");
+            if (giants < 1) throw new IllegalStateException("no giants are seen from the small world");
         });
         // 9. Build a tower while small, grow back, and look down at it from full size.
         stage("builds show at full size", () -> {
+            BlockPos start = this.start;
+            double[] stood = this.stood;
+            if (stood == null) throw new IllegalStateException("the stage before this one did not get as far as the small world");
             server((level, p) -> {
                 p.getAbilities().flying = false;
                 p.onUpdateAbilities();
-                p.teleportTo(level, p.getX() - 40, p.getY() - 150, p.getZ(), -45, 0);
+                p.teleportTo(level, stood[0], stood[1], stood[2], -45, 0);
             });
             Thread.sleep(6000);
             server((level, p) -> {
                 BlockPos feet = p.blockPosition();
-                BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-                int placed = 0;
-                for (int y = -6; y <= 52; y++) for (int dx = 0; dx < 22; dx++) for (int dz = 0; dz < 22; dz++) {
-                    boolean wall = dx == 0 || dz == 0 || dx == 21 || dz == 21;
-                    boolean roof = y == 52 || y == 40 && dx > 0 && dz > 0;
-                    boolean window = y % 12 > 6 && (dx % 6 == 3 || dz % 6 == 3);
-                    if (!(wall || roof) || window && !roof) continue;
-                    Block block = y == 52 ? Blocks.RED_WOOL : y > 44 && (dx + dz) % 2 == 0 ? Blocks.AIR : y % 12 == 0 ? Blocks.POLISHED_ANDESITE : Blocks.STONE_BRICKS;
-                    if (block == Blocks.AIR) continue;
-                    pos.set(feet.getX() + 12 + dx, feet.getY() + y, feet.getZ() + 12 + dz);
-                    level.setBlock(pos, block.defaultBlockState(), 2);
-                    io.github.pirut.microcosm.TinyWorld.built(level, pos);
-                    placed++;
-                }
-                for (int y = 53; y < 70; y++) {
-                    pos.set(feet.getX() + 23, feet.getY() + y, feet.getZ() + 23);
-                    level.setBlock(pos, (y == 69 ? Blocks.GOLD_BLOCK : Blocks.OAK_FENCE).defaultBlockState(), 2);
-                    io.github.pirut.microcosm.TinyWorld.built(level, pos);
-                }
-                LOG.info("[shots] built a tower of {} blocks by {}", placed, feet);
+                tower(level, feet);
+                LOG.info("[shots] built a tower by {}, the small world of {}", feet, java.util.Arrays.toString(normal(level, p)));
             });
             Thread.sleep(4000);
             look(-45, -25);
             shot("50-tower-built-while-small");
-            run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
-            waitFor("the hand-off back", 60_000, () -> mc().player.getX() < 1_000_000);
-            waitFor("full size in the normal world", 60_000, () -> scale() >= 0.999);
-            BlockPos start = this.start;
+            grow(180_000);
             server((level, p) -> p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.5, -45, 78));
-            Thread.sleep(4000);
-            LOG.info("[shots] tiny builds in sight: {}", io.github.pirut.microcosm.client.TinyBuilds.count());
+            Thread.sleep(5000);
+            int models = TinyBuilds.count();
+            LOG.info("[shots] tiny builds in sight: {}", models);
             shot("51-the-tower-at-full-size");
             run(() -> mc().options.fov().set(30));
             Thread.sleep(1000);
@@ -1301,6 +1564,7 @@ public final class ShotsMod {
             Thread.sleep(1500);
             shot("53-the-tower-from-beside");
             run(() -> mc().options.fov().set(70));
+            if (models < 1) throw new IllegalStateException("what was built while small is not shown at full size");
         });
         LOG.info("[shots] finished with {} failed stages", failures);
     }
