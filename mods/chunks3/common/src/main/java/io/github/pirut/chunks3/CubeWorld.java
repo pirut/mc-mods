@@ -158,7 +158,7 @@ public abstract class CubeWorld {
      */
     protected static final int UNKNOWN_TOP = Integer.MIN_VALUE;
 
-    private int baseline(int x, int z) {
+    protected int baseline(int x, int z) {
         int top = baselineTop(x, z);
         return top == UNKNOWN_TOP ? MIN_Y - 1 : underCeiling(top);
     }

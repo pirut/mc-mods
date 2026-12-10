@@ -334,24 +334,22 @@ public final class Smoke implements ClientModInitializer {
                 return null;
             });
             LOG.info("[smoke] zone light: laid a roof of {} blocks in the normal world", laid.size());
-            // The roof comes into the small world as real stone, a few block spaces a tick, and the light after it.
+            // The roof shuts the sky over the small world, and the light follows.
             int[] shade = open;
             long until = System.currentTimeMillis() + 120_000;
             int steady = 0;
             while (System.currentTimeMillis() < until && steady < 5) {
                 Thread.sleep(2000);
                 int[] now = zoneLightAt();
-                boolean roofed = call(() -> {
-                    var pos = net.minecraft.core.BlockPos.containing(mc().player.getEyePosition()).mutable();
-                    for (int i = 0; i < 2 * io.github.pirut.microcosm.MicroSpace.SCALE; i++) {
-                        pos.move(0, 1, 0);
-                        if (!mc().level.getBlockState(pos).isAir()) return true;
-                    }
-                    return false;
+                // The roof itself is too far overhead to be loaded as blocks: what is asked is whether the sky is shut.
+                boolean roofed = onServer(() -> {
+                    var p = serverPlayer();
+                    return io.github.pirut.chunks3.CubicLevel.at(p.serverLevel(), p.getBlockX(), p.getBlockZ()) instanceof io.github.pirut.chunks3.CubeWorld cubes
+                            && cubes.skyTop(p.getBlockX(), p.getBlockZ()) > p.getEyeY();
                 });
                 steady = roofed && java.util.Arrays.equals(now, shade) ? steady + 1 : 0;
                 shade = now;
-                LOG.info("[smoke] zone light: under the roof (there in the small world: {}): client sky {} lamp {}, server sky {} lamp {}", roofed, now[0], now[1], now[2], now[3]);
+                LOG.info("[smoke] zone light: under the roof (the sky shut over the small world: {}): client sky {} lamp {}, server sky {} lamp {}", roofed, now[0], now[1], now[2], now[3]);
             }
             shot("fabric-17-light-under-roof");
             run(() -> mc().player.setXRot(-50));
