@@ -2357,6 +2357,35 @@ public final class ServerCubeWorld extends CubeWorld {
         if (cubes.containsKey(key) && !lightPending.contains(key)) lightWanted.add(key);
     }
 
+    /**
+     * Server thread. A column's sky tops are taken from the generator again, for a generator whose terrain changes
+     * under it (see {@link CubeGenerator#revision}): where what changed lies above or below every loaded cube, no cube
+     * is remade and nothing else would tell the column that the sky is shut, or open again. The cubes loaded round
+     * each player are folded back in after, so what was built over the generator's top still counts. Light is worked
+     * out again where a top moved, and the players who hold the column are sent its tops. A column whose tops were
+     * never asked for is left alone: they are read when they are.
+     */
+    public void retop(int cubeX, int cubeZ) {
+        long column = CubeKey.column(cubeX, cubeZ);
+        topPrimer.forget(column);
+        if (!tops.containsKey(column)) return;
+        int x0 = cubeX << 4, z0 = cubeZ << 4;
+        for (int i = 0; i < 256; i++) {
+            int x = x0 + (i & 15), z = z0 + (i >> 4);
+            if (baselineTop(x, z) == UNKNOWN_TOP) continue;
+            setTop(x, z, baseline(x, z));
+        }
+        it.unimi.dsi.fastutil.longs.LongOpenHashSet folded = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        for (Watcher watcher : watchers.values()) {
+            int around = watcher.player.getBlockY() >> 4;
+            for (int cy = around - Cubic.VERTICAL_RADIUS - 2; cy <= around + Cubic.VERTICAL_RADIUS + 2; cy++) {
+                long key = CubeKey.pack(cubeX, cy, cubeZ);
+                Cube cube = cubes.get(key);
+                if (cube != null && folded.add(key)) refreshTops(cube);
+            }
+        }
+    }
+
     private void staleLightAround(int cx, int cy, int cz) {
         for (int dy = -1; dy <= 1; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) staleLight(CubeKey.pack(cx + dx, cy + dy, cz + dz));
     }
@@ -2703,6 +2732,13 @@ public final class ServerCubeWorld extends CubeWorld {
             if (primed.size() > MAX_CACHED_COLUMNS) primed.values().removeIf(CompletableFuture::isDone);
             failed.remove(column);
             primed.putIfAbsent(column, CompletableFuture.completedFuture(tops));
+        }
+
+        /** What was read of a column is no longer so: it is read again when next asked for. */
+        void forget(long column) {
+            CompletableFuture<int[]> had = primed.remove(column);
+            if (had != null) had.cancel(false);
+            failed.remove(column);
         }
 
         void cancelAll() {

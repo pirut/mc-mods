@@ -128,6 +128,7 @@ public final class MicroGenerator implements CubeGenerator {
         edits.put(pos.getX(), pos.getY(), pos.getZ(), state);
         if (TRACE) Microcosm.LOGGER.info("[trace] normal block {} {} {} is now {}; slot {}", pos.getX(), pos.getY(), pos.getZ(), state, slots.of(pos.getX(), pos.getY(), pos.getZ()));
         cells.changed(pos.getX(), pos.getY(), pos.getZ());
+        retop.add(BlockPos.asLong(pos.getX(), 0, pos.getZ()));
         // Every region whose terrain reads this block (see revision): remade where it is loaded, a few a tick.
         for (int dy = BELOW; dy >= -ABOVE; dy--) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int y = pos.getY() + dy;
@@ -144,8 +145,32 @@ public final class MicroGenerator implements CubeGenerator {
     /** Regions looked at in a tick: most have no cube loaded and cost next to nothing. */
     private static final int REGIONS_A_TICK = 8;
 
-    /** Run once a server tick: remakes the loaded cubes of a few regions whose normal blocks changed. */
+    /**
+     * Columns of the normal world (as block positions at height 0) in which a block changed: the sky over their small
+     * world may have shut or opened far above every loaded cube, as under a roof one block up, which is 128 small
+     * blocks up. Server thread.
+     */
+    private final it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet retop = new it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet();
+
+    /**
+     * Run once a server tick: remakes the loaded cubes of a few regions whose normal blocks changed, and has the sky
+     * tops of one changed column of the normal world read again.
+     */
     public void tick(ServerCubeWorld world) {
+        if (!retop.isEmpty()) {
+            long column = retop.removeFirstLong();
+            int nx = BlockPos.getX(column), nz = BlockPos.getZ(column), across = MicroSpace.SCALE >> 4;
+            // Every slot that holds the column: one for each sector up the world that has been given one.
+            int[] all = slots.all();
+            for (int i = 0; i + 3 < all.length; i += 4) {
+                if (all[i + 1] != Slots.sectorX(nx) || all[i + 3] != Slots.sectorZ(nz)) continue;
+                Slots.Slot slot = slots.ofSector(all[i + 1], all[i + 2], all[i + 3]);
+                if (slot == null) continue;
+                int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
+                for (int z = 0; z < across; z++) for (int x = 0; x < across; x++) world.retop(cx + x, cz + z);
+                if (TRACE) Microcosm.LOGGER.info("[trace] sky tops of normal column {} {} read again (cube columns from {} {}): now {} at its middle", nx, nz, cx, cz, skyTopY((cx << 4) + 64, (cz << 4) + 64));
+            }
+        }
         int cubes = MicroSpace.SCALE >> 4;
         long[] keys = new long[cubes * cubes * cubes];
         for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty(); done++) {
