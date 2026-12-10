@@ -81,13 +81,12 @@ public final class ZoneLight {
      */
     public static void cubes(Slots slots, long space, CubeTaker each) {
         int x = BlockPos.getX(space), y = BlockPos.getY(space), z = BlockPos.getZ(space), cubes = MicroSpace.SCALE >> 4;
-        Slots.Slot seen = null;
+        // The same slot comes up for most of the 27 ways to look: each is worked through once.
+        java.util.ArrayList<Slots.Slot> seen = new java.util.ArrayList<>(2);
         for (int sy = -1; sy <= 1; sy++) for (int sz = -1; sz <= 1; sz++) for (int sx = -1; sx <= 1; sx++) {
             Slots.Slot slot = slots.of(x + sx * Slots.MARGIN, y + sy * Slots.MARGIN_Y, z + sz * Slots.MARGIN);
-            if (slot == null || slot == seen || !slot.holds(x, y, z)) continue;
-            // The same slot comes up for most of the 27: only a change of slot is worked through again.
-            if (seen != null && sx == 0 && sy == 0 && sz == 0) continue;
-            seen = slot;
+            if (slot == null || seen.contains(slot) || !slot.holds(x, y, z)) continue;
+            seen.add(slot);
             int cx = slot.realX(x * MicroSpace.SCALE) >> 4, cy = slot.realY(y * MicroSpace.SCALE) >> 4, cz = slot.realZ(z * MicroSpace.SCALE) >> 4;
             for (int dy = -1; dy <= cubes; dy++) for (int dz = -1; dz <= cubes; dz++) for (int dx = -1; dx <= cubes; dx++) each.cube(cx + dx, cy + dy, cz + dz);
         }
