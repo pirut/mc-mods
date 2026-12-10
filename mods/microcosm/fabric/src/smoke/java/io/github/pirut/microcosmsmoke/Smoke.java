@@ -397,6 +397,26 @@ public final class Smoke implements ClientModInitializer {
             run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK));
             shot("fabric-18-light-torch-player");
             run(() -> mc().options.setCameraType(net.minecraft.client.CameraType.FIRST_PERSON));
+            // Night in the open, for judging it: torch and roof taken away again, the sky left dark.
+            onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                laid.clear();
+                return null;
+            });
+            int[] night = lit;
+            until = System.currentTimeMillis() + 60_000;
+            steady = 0;
+            while (System.currentTimeMillis() < until && steady < 4) {
+                Thread.sleep(2000);
+                int[] now = zoneLightAt();
+                steady = now[0] == 15 && now[1] == 0 && java.util.Arrays.equals(now, night) ? steady + 1 : 0;
+                night = now;
+            }
+            float darken = call(() -> mc().level.getSkyDarken(1.0F));
+            LOG.info("[smoke] zone light: by night in the open again: client sky {} lamp {}, server sky {} lamp {}, the sky's brightness {}", night[0], night[1], night[2], night[3], darken);
+            shot("fabric-19-light-night-open");
+            if (night[0] != 15 || night[1] != 0) throw new IllegalStateException("with roof and torch gone the small world has sky " + night[0] + " lamp " + night[1] + " on the client");
             if (lit[3] < 6) throw new IllegalStateException("a torch in the next block space lights the small world " + lit[3] + " of 15 on the server");
             if (lit[1] < 6) throw new IllegalStateException("a torch in the next block space lights the small world " + lit[1] + " of 15 on the client");
         } finally {
