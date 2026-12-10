@@ -4,7 +4,6 @@ import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Microcosm;
-import io.github.pirut.microcosm.MicroSpace;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.particle.Particle;
 import net.minecraft.client.renderer.PostChain;
@@ -57,7 +56,7 @@ public final class TinyLens {
 
     /** Whether this one has been moved into the small world, where they are full size among small blocks. */
     private static boolean moved(Entity entity) {
-        return MicroSpace.inZone(entity.getX());
+        return io.github.pirut.microcosm.Shrinking.inside(entity);
     }
 
     /** How small the eye the game is seen through is, 0 to 1. */
