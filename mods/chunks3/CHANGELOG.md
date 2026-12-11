@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.15
+
+- Chunks3 0.1.0-beta.15: L0 near LODs, view-ray occluded zoom, high-alt water fix, and GPU/streaming turbo (#203)
+
 ## 0.1.0-beta.14
 
 - **Seamless full-frustum progressive zoom (no visible circle):** Widened `FarZoom` cone (`FOCUS=0.55`, `FOCUS_WEIGHT=3.0`, `SHARPER=2.5`) so zoomed views stream uniform Level-0 1-block regular blocks across the entire viewport; disabled the mismatched 24-bit `depthtex0` `ZoomPatch` cutout under Iris/Photon by default and gated plain-mode `ZoomPatch` (`RADIUS=96`) to full-viewport coverage + center readiness so a circular boundary never appears inside the screen.
