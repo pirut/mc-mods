@@ -1,0 +1,108 @@
+name: Chicken Burger film
+
+# Recording only (never merged): films clips for the Chicken Burger YouTube Short with the CI-only driver's Film mode,
+# pulls a few vanilla sound effects, and voices the punchline with Kokoro (open TTS). Everything comes back as base64
+# BEGIN-FILE blocks in the job log. Runs on pull requests labelled film:chickenburger.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [labeled, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  film:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'film:chickenburger')
+    concurrency:
+      group: chickenburger-film-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb, Mesa and ffmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 ffmpeg
+      - name: Build
+        run: ./gradlew --console=plain :chickenburger:neoforge:jar :chickenburger:neoforge:shotsClasses
+      - name: Film
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+          CHICKENBURGER_FILM: '1'
+        run: |
+          out="${{ runner.temp }}/chickenburger-shots"
+          mkdir -p "$out" mods/chickenburger/neoforge/run-shots
+          printf '%s\n' renderDistance:8 simulationDistance:5 graphicsMode:1 pauseOnLostFocus:false onboardAccessibility:false \
+            tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
+            soundCategory_master:0.0 maxFps:260 enableVsync:false guiScale:4 bobView:false \
+            > mods/chickenburger/neoforge/run-shots/options.txt
+          export CHICKENBURGER_SHOTS_OUT="$out"
+          timeout 70m xvfb-run -a -s "-screen 0 1080x1920x24" ./gradlew --no-daemon --console=plain \
+            :chickenburger:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+          tail -n 60 "$out/client.log"
+          grep '\[shots\]' "$out/client.log" || true
+          cat "$out/done" || { echo "::error::the film run did not finish"; exit 1; }
+      - name: Print clips and sounds into the log (base64)
+        if: always()
+        run: |
+          shopt -s nullglob
+          cd "${{ runner.temp }}/chickenburger-shots" || exit 0
+          cat ffmpeg-*.log || true
+          idx=$(grep -rl --include='*.json' 'minecraft/sounds/random/burp.ogg' "$HOME" 2>/dev/null | head -n 1 || true)
+          echo "asset index: $idx"
+          if [ -n "$idx" ]; then
+            objs="$(dirname "$(dirname "$idx")")/objects"
+            mkdir -p sfx
+            for n in random/eat1 random/eat2 random/eat3 random/burp random/pop random/click random/levelup random/orb \
+                     mob/chicken/say1 mob/chicken/say2 mob/chicken/say3 mob/chicken/hurt1 mob/chicken/hurt2 mob/chicken/plop \
+                     ui/button/click step/grass1 step/grass2 dig/wood1; do
+              h=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['objects'].get('minecraft/sounds/'+sys.argv[2]+'.ogg',{}).get('hash',''))" "$idx" "$n")
+              [ -n "$h" ] && [ -f "$objs/${h:0:2}/$h" ] && cp "$objs/${h:0:2}/$h" "sfx/$(echo "$n" | tr / _).ogg" || echo "no sound $n"
+            done
+            for f in sfx/*.ogg; do
+              echo "BEGIN-FILE $(basename "$f") $(sha256sum < "$f" | cut -c1-64)"; base64 -w 8000 "$f"; echo "END-FILE"
+            done
+          fi
+          for f in *.mp4; do
+            echo "BEGIN-FILE $f $(sha256sum < "$f" | cut -c1-64)"; base64 -w 8000 "$f"; echo "END-FILE"
+          done
+
+  voice:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'film:chickenburger')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Voice the punchline with Kokoro
+        run: |
+          sudo apt-get update && sudo apt-get install -y espeak-ng ffmpeg
+          pip install -q "kokoro>=0.9.4" soundfile
+          cat > voice.py <<'PY'
+          import soundfile as sf, numpy as np
+          from kokoro import KPipeline
+          pipe = KPipeline(lang_code='a')
+          lines = {'a': 'CHICKEN BURGAH!', 'b': 'Chicken burgaaah!', 'c': 'CHICKEN... BURGAH!'}
+          for v in ['am_puck', 'am_fenrir', 'am_michael', 'af_bella']:
+              for k, t in lines.items():
+                  audio = np.concatenate([a for _, _, a in pipe(t, voice=v, speed=0.95)])
+                  sf.write(f'{v}-{k}.wav', audio, 24000)
+          PY
+          python voice.py
+          for f in *.wav; do ffmpeg -loglevel error -y -i "$f" -c:a libvorbis -q:a 6 "${f%.wav}.ogg"; done
+          for f in *.ogg; do
+            echo "BEGIN-FILE $f $(sha256sum < "$f" | cut -c1-64)"; base64 -w 8000 "$f"; echo "END-FILE"
+          done
