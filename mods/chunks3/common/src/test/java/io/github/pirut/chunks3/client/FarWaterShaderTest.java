@@ -13,6 +13,9 @@ import java.util.regex.Pattern;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceProvider;
+import org.joml.Matrix4d;
+import org.joml.Matrix4f;
+import org.joml.Vector4d;
 import org.junit.jupiter.api.Test;
 
 class FarWaterShaderTest {
@@ -58,6 +61,65 @@ class FarWaterShaderTest {
         assertTrue(onVsh.startsWith("#version 150\n" + FarShaders.PATCH_MASK), "define right after #version");
         assertTrue(onFsh.startsWith("#version 150\n" + FarShaders.PATCH_MASK), "define right after #version");
         assertEquals(json, onJson, "json untouched");
+    }
+
+    /**
+     * Scalar linear depth parameters from {@link FarPlainDepth#depthLinear} must reconstruct linear view
+     * depth {@code w} accurately across 50 m .. 20 km (including under view bobbing/tilt), and the water
+     * fragment shader must gate 24-bit {@code EarthBlocks} occlusion by {@code EarthDepthLinear} + {@code nearCap}.
+     */
+    @Test void depthLinearParametersReconstructViewDepthAndWaterShaderUsesNearCap() throws IOException {
+        Matrix4f base = new Matrix4f().perspective((float) Math.toRadians(70.0), 16.0F / 9.0F, 0.05F, FarRenderer.depthFar());
+        Matrix4f tilted = new Matrix4f(base).rotateZ(0.08F).rotateX(-0.04F).translate(0.15F, -0.07F, 0.0F);
+        double[] distances = {50.0, 200.0, 1000.0, 5000.0, 20000.0};
+        for (Matrix4f game : new Matrix4f[] {base, tilted}) {
+            float near = FarPlainDepth.near(game, 192.0F);
+            assertTrue(near >= FarPlainDepth.NEAR, "near plane " + near);
+            Matrix4f far = FarPlainDepth.projection(game, near);
+            assertNotNull(far);
+            double[] gameLin = FarPlainDepth.depthLinear(game);
+            double[] farLin = FarPlainDepth.depthLinear(far);
+            assertNotNull(gameLin);
+            assertNotNull(farLin);
+            assertTrue(gameLin[0] <= -0.99 && gameLin[1] < 0.0, "game linear params");
+            assertTrue(farLin[0] <= -0.99 && farLin[1] < 0.0, "far linear params");
+
+            Matrix4d gameD = new Matrix4d(game), farD = new Matrix4d(far);
+            float gOnePlusA = (float) (1.0 + gameLin[0]), gB = (float) gameLin[1];
+            float fOnePlusA = (float) (1.0 + farLin[0]), fB = (float) farLin[1];
+            boolean isTilted = game == tilted;
+            for (double w : distances) {
+                Vector4d viewPoint = new Vector4d(w * 0.15, -w * 0.08, -w, 1.0);
+                Vector4d gClip = gameD.transform(new Vector4d(viewPoint));
+                double gNdc = gClip.z / gClip.w;
+                double gRec = gameLin[1] / (gNdc + gameLin[0]);
+                // Float32 Matrix4f rotation adds ~1e-7 row2/row3 rounding that scales with w on the 0.05 near game matrix.
+                double gTol = isTilted ? Math.max(1e-3, gClip.w * 2e-5) : 1e-3;
+                assertEquals(gClip.w, gRec, gTol, "game depth reconstruction at w=" + w);
+
+                Vector4d fClip = farD.transform(new Vector4d(viewPoint));
+                double fNdc = fClip.z / fClip.w;
+                double fRec = farLin[1] / (fNdc + farLin[0]);
+                assertEquals(fClip.w, fRec, 1e-3, "far depth reconstruction at w=" + w);
+
+                // Also verify the GPU float32 cancellation-free formula on the 32-bit float far depth buffer.
+                float fDepth32 = (float) (fNdc * 0.5 + 0.5);
+                float fRecGpu = fB / Math.min((fDepth32 - 1.0F) * 2.0F + fOnePlusA, -1e-9F);
+                assertEquals(fClip.w, fRecGpu, Math.max(0.05, fClip.w * 2e-4), "GPU float32 far depth at w=" + w);
+                if (!isTilted && w <= 200.0) {
+                    float gDepth24 = Math.round((gNdc * 0.5 + 0.5) * 16777215.0) / 16777215.0F;
+                    float gRecGpu = gB / Math.min((gDepth24 - 1.0F) * 2.0F + gOnePlusA, -1e-9F);
+                    assertEquals(gClip.w, gRecGpu, 0.25, "GPU float32 near game depth at w=" + w);
+                }
+            }
+        }
+
+        String fsh = read("chunks3_water.fsh");
+        assertTrue(FarWaterShader.RUNTIME_FSH_HEADER.contains("uniform vec4 EarthDepthLinear;"), "runtime header declares EarthDepthLinear");
+        assertTrue(fsh.contains("EarthDepthLinear"), "water shader uses scalar EarthDepthLinear");
+        assertTrue(fsh.contains("nearCap"), "water shader gates 24-bit EarthBlocks test with nearCap");
+        assertFalse(fsh.contains("EarthFarInverse"), "water shader no longer performs 24-bit matrix round-trip");
+        assertFalse(fsh.contains("EarthGameProjection"), "water shader no longer projects into 24-bit game depth");
     }
 
     private static String stripPatchMask(String source) { return PATCH_MASK_BLOCK.matcher(source).replaceAll(""); }

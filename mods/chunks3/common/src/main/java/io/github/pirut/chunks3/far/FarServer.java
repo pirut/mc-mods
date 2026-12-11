@@ -93,10 +93,10 @@ public final class FarServer {
     /** Cubes summarized since the world opened, which the reading of old saves leaves alone. */
     private final Set<Long> summarized = ConcurrentHashMap.newKeySet();
     /**
-     * Far workers kept busy at once: {@code clamp(cores - 2, 2, 12)} by default (cooperatively yielding to
+     * Far workers kept busy at once: {@code clamp(cores - 2, 2, 20)} by default (cooperatively yielding to
      * quick stand-ins and active client meshers via {@link FarWorkers#giveWay}). Set with {@code -Dchunks3.far.threads}.
      */
-    static final int WORKERS = Math.clamp(Integer.getInteger("chunks3.far.threads", FarWorkers.defaultBusy(Runtime.getRuntime().availableProcessors())), 2, 12);
+    static final int WORKERS = Math.clamp(Integer.getInteger("chunks3.far.threads", FarWorkers.defaultBusy(Runtime.getRuntime().availableProcessors())), 2, 20);
     /**
      * Most far columns made at once while most of them wait on downloads, as over a new place; see
      * {@link FarWorkers}. Only {@link #WORKERS} of them use the processor, so the rest need no cores:
@@ -110,7 +110,7 @@ public final class FarServer {
     public static int workersFor(int cores) { return Math.clamp((cores - 2) / 2, 2, 12); }
 
     /** Far columns made at once with {@code workers} of them at work, when nothing sets it. */
-    public static int mostWorkersFor(int workers) { return workers + 24; }
+    public static int mostWorkersFor(int workers) { return workers + 36; }
 
     private final FarWorkers workers = new FarWorkers("Far terrain", WORKERS, MOST_WORKERS);
     /**

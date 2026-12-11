@@ -90,7 +90,13 @@ public final class CubeCodec {
 
     /** Any thread: a cube just as the generator made it, with its block entities still as tags. */
     public CompoundTag writeGenerated(int x, int y, int z, LevelChunkSection section, List<CompoundTag> blockEntities) {
-        CompoundTag tag = sectionTag(x, y, z, section);
+        return writeGenerated(x, y, z, section.getStates(), section.getBiomes(), blockEntities);
+    }
+
+    /** Any thread: encodes raw states and biomes directly without building a throwaway {@link LevelChunkSection}. */
+    public CompoundTag writeGenerated(int x, int y, int z, PalettedContainer<BlockState> states,
+                                      PalettedContainerRO<Holder<Biome>> biomeData, List<CompoundTag> blockEntities) {
+        CompoundTag tag = sectionTag(x, y, z, states, biomeData);
         if (!blockEntities.isEmpty()) {
             ListTag entities = new ListTag();
             entities.addAll(blockEntities);
@@ -101,11 +107,16 @@ public final class CubeCodec {
     }
 
     private CompoundTag sectionTag(int x, int y, int z, LevelChunkSection section) {
+        return sectionTag(x, y, z, section.getStates(), section.getBiomes());
+    }
+
+    private CompoundTag sectionTag(int x, int y, int z, PalettedContainer<BlockState> states,
+                                   PalettedContainerRO<Holder<Biome>> biomeData) {
         CompoundTag tag = new CompoundTag();
         tag.putInt("v", VERSION);
         tag.putInt("x", x); tag.putInt("y", y); tag.putInt("z", z);
-        tag.put("blocks", STATES.encodeStart(NbtOps.INSTANCE, section.getStates()).getOrThrow());
-        tag.put("biomes", biomes.encodeStart(NbtOps.INSTANCE, section.getBiomes()).getOrThrow());
+        tag.put("blocks", STATES.encodeStart(NbtOps.INSTANCE, states).getOrThrow());
+        tag.put("biomes", biomes.encodeStart(NbtOps.INSTANCE, biomeData).getOrThrow());
         return tag;
     }
 
@@ -129,7 +140,6 @@ public final class CubeCodec {
         PalettedContainerRO<Holder<Biome>> biomeData = biomes.parse(NbtOps.INSTANCE, tag.get("biomes"))
                 .promotePartial(error -> missing(tag, error)).getOrThrow();
         LevelChunkSection section = new LevelChunkSection(states, biomeData);
-        section.recalcBlockCounts();
         return new Decoded(section, tags(tag, "block_entities"), blocks != original);
     }
 

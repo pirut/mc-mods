@@ -15,6 +15,7 @@ import net.minecraft.client.Minecraft;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL14C;
@@ -56,10 +57,14 @@ public final class FarLod {
     /** Whether the pack in use was compiled with {@code VOXY} defined by us. */
     private static volatile boolean defined;
 
-    private static int width, height;
-    private static int depth, framebuffer;
+    private static int width, height, shadowWidth, shadowHeight;
+    private static int depth, framebuffer, clearFramebuffer;
     private static int faces, scratch, waterFramebuffer, depthFramebuffer, restoreFramebuffer, vao;
     private static int shadows, shadowFramebuffer;
+    private static final float[] CLEAR_DEPTH = {1.0F};
+    private static final float[] CLEAR_FACE = {1.0F, 1.0F, 1.0F, 1.0F};
+    private static final Vector4f rayCorner = new Vector4f();
+    private static final Vector3f rayOrigin = new Vector3f(), rayX = new Vector3f(), rayY = new Vector3f();
     @Nullable private static Program merge, surface, smooth, deepen, sun;
     /** The water depth pass under way, which {@link #offset} sets the next column's place on. */
     @Nullable private static Program drawing;
@@ -195,20 +200,18 @@ public final class FarLod {
         var target = Minecraft.getInstance().getMainRenderTarget();
         if (target.width != width || target.height != height) resize(target.width, target.height);
         int bound = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
-        GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, framebuffer);
-        GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, 0, 0);
+        GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, clearFramebuffer);
         clear();
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, bound);
     }
 
-    /** Clears far terrain's depth and face depth to far; its framebuffer must be bound. */
+    /** Clears far terrain's depth and face depth to far; {@link #clearFramebuffer} must be bound. */
     private static void clear() {
-        GL20C.glDrawBuffers(new int[] {GL11C.GL_NONE, GL30C.GL_COLOR_ATTACHMENT1});
         boolean[] mask = colourMask();
         GL11C.glColorMask(true, true, true, true);
         RenderSystem.depthMask(true);
-        GL30C.glClearBufferfv(GL11C.GL_DEPTH, 0, new float[] {1.0F});
-        GL30C.glClearBufferfv(GL11C.GL_COLOR, 1, new float[] {1.0F, 1.0F, 1.0F, 1.0F});
+        GL30C.glClearBufferfv(GL11C.GL_DEPTH, 0, CLEAR_DEPTH);
+        GL30C.glClearBufferfv(GL11C.GL_COLOR, 1, CLEAR_FACE);
         GL11C.glColorMask(mask[0], mask[1], mask[2], mask[3]);
     }
 
@@ -470,19 +473,44 @@ public final class FarLod {
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matrix = stack.mallocFloat(16);
             GL20C.glUniformMatrix4fv(sun.projection, false, projection.get(matrix));
-            GL20C.glUniformMatrix4fv(sun.inverse, false, inverse.get(matrix));
         }
+        GL20C.glUniform2f(sun.nearFar, NEAR, FarRenderer.depthFar());
+        computeRayBasis(inverse, rayOrigin, rayX, rayY);
+        GL20C.glUniform3f(sun.rayOrigin, rayOrigin.x, rayOrigin.y, rayOrigin.z);
+        GL20C.glUniform3f(sun.rayX, rayX.x, rayX.y, rayX.z);
+        GL20C.glUniform3f(sun.rayY, rayY.x, rayY.y, rayY.z);
         GL20C.glUniform3f(sun.sun, sunView.x, sunView.y, sunView.z);
         GL20C.glUniform1i(sun.sunUp, sunUp ? 1 : 0);
         GL20C.glUniform3f(sun.up, upView.x, upView.y, upView.z);
         GL20C.glUniform2f(sun.focal, projection.m00() * 0.5F * width, projection.m11() * 0.5F * height);
+        GL11C.glViewport(0, 0, shadowWidth, shadowHeight);
         long timer = FarGpuTimers.begin("sun+occlusion");
-        try { fullScreen(); } finally { FarGpuTimers.end(timer); }
+        try { fullScreen(); } finally {
+            FarGpuTimers.end(timer);
+            GL11C.glViewport(0, 0, width, height);
+        }
         unbind(VANILLA_UNIT);
         if (blend) GL11C.glEnable(GL11C.GL_BLEND);
         GL11C.glColorMask(mask[0], mask[1], mask[2], mask[3]);
         saved.restore();
         shadowsReady = true;
+    }
+
+    /** Computes linear view-ray basis at {@code z = -1} so {@code (origin + x*u + y*v) * linearZ} reconstructs view pos without mat4 multiplies. */
+    private static void computeRayBasis(Matrix4f inv, Vector3f origin, Vector3f dx, Vector3f dy) {
+        unprojectRay(inv, -1.0F, -1.0F, origin);
+        unprojectRay(inv, 1.0F, -1.0F, dx);
+        dx.sub(origin);
+        unprojectRay(inv, -1.0F, 1.0F, dy);
+        dy.sub(origin);
+    }
+
+    private static void unprojectRay(Matrix4f inv, float nx, float ny, Vector3f out) {
+        rayCorner.set(nx, ny, -1.0F, 1.0F).mul(inv);
+        float invW = 1.0F / rayCorner.w;
+        float vx = rayCorner.x * invW, vy = rayCorner.y * invW, vz = rayCorner.z * invW;
+        float invDepth = 1.0F / Math.max(-vz, 1e-6F);
+        out.set(vx * invDepth, vy * invDepth, -1.0F);
     }
 
     /**
@@ -700,6 +728,8 @@ public final class FarLod {
         RenderSystem.assertOnRenderThread();
         width = newWidth;
         height = newHeight;
+        shadowWidth = Math.max(1, width / 2);
+        shadowHeight = Math.max(1, height / 2);
         int active = GlStateManager._getActiveTexture();
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0);
         int bound2d = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
@@ -707,10 +737,10 @@ public final class FarLod {
         if (scratch == 0) scratch = GL11C.glGenTextures();
         if (faces == 0) faces = GL11C.glGenTextures();
         if (shadows == 0) shadows = GL11C.glGenTextures();
-        storage(depth, GL30C.GL_DEPTH_COMPONENT32F, GL11C.GL_DEPTH_COMPONENT);
-        storage(scratch, GL30C.GL_DEPTH_COMPONENT32F, GL11C.GL_DEPTH_COMPONENT);
-        storage(faces, GL30C.GL_R32F, GL30C.GL_RED);
-        storage(shadows, GL11C.GL_RGBA8, GL11C.GL_RGBA);
+        storage(depth, GL30C.GL_DEPTH_COMPONENT32F, GL11C.GL_DEPTH_COMPONENT, width, height);
+        storage(scratch, GL30C.GL_DEPTH_COMPONENT32F, GL11C.GL_DEPTH_COMPONENT, width, height);
+        storage(faces, GL30C.GL_R32F, GL30C.GL_RED, width, height);
+        storage(shadows, GL11C.GL_RGBA8, GL11C.GL_RGBA, shadowWidth, shadowHeight);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_LINEAR);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_LINEAR);
         shadowsReady = false;
@@ -719,6 +749,7 @@ public final class FarLod {
 
         int bound = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
         if (framebuffer == 0) framebuffer = GL30C.glGenFramebuffers();
+        if (clearFramebuffer == 0) clearFramebuffer = GL30C.glGenFramebuffers();
         if (waterFramebuffer == 0) waterFramebuffer = GL30C.glGenFramebuffers();
         if (depthFramebuffer == 0) depthFramebuffer = GL30C.glGenFramebuffers();
         if (restoreFramebuffer == 0) restoreFramebuffer = GL30C.glGenFramebuffers();
@@ -729,6 +760,10 @@ public final class FarLod {
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, framebuffer);
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, depth, 0);
         GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT1, GL11C.GL_TEXTURE_2D, faces, 0);
+        GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, clearFramebuffer);
+        GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, depth, 0);
+        GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT1, GL11C.GL_TEXTURE_2D, faces, 0);
+        GL20C.glDrawBuffers(new int[] {GL11C.GL_NONE, GL30C.GL_COLOR_ATTACHMENT1});
         clear();
         int read = GL11C.glGetInteger(GL30C.GL_READ_FRAMEBUFFER_BINDING);
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, waterFramebuffer);
@@ -749,10 +784,10 @@ public final class FarLod {
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, bound);
     }
 
-    private static void storage(int texture, int format, int pixelFormat) {
+    private static void storage(int texture, int format, int pixelFormat, int texWidth, int texHeight) {
         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, texture);
         int pixelType = format == GL11C.GL_RGBA8 ? GL11C.GL_UNSIGNED_BYTE : GL11C.GL_FLOAT;
-        GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, format, width, height, 0, pixelFormat, pixelType, 0L);
+        GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, format, texWidth, texHeight, 0, pixelFormat, pixelType, 0L);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
         GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_WRAP_S, GL13C.GL_CLAMP_TO_EDGE);
@@ -825,6 +860,7 @@ public final class FarLod {
         final int id;
         final int offset, inverse, game, modelView, projection;
         final int sun, sunUp, up, focal, nearFar, nearReach, step, gameSteps, gameNear, verticalView;
+        final int rayOrigin, rayX, rayY;
 
         private Program(int id) {
             this.id = id;
@@ -843,6 +879,9 @@ public final class FarLod {
             gameSteps = GL20C.glGetUniformLocation(id, "earth_GameSteps");
             gameNear = GL20C.glGetUniformLocation(id, "earth_GameNear");
             verticalView = GL20C.glGetUniformLocation(id, "earth_VerticalView");
+            rayOrigin = GL20C.glGetUniformLocation(id, "earth_RayOrigin");
+            rayX = GL20C.glGetUniformLocation(id, "earth_RayX");
+            rayY = GL20C.glGetUniformLocation(id, "earth_RayY");
             int previous = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
             GL20C.glUseProgram(id);
             GL20C.glUniform1i(GL20C.glGetUniformLocation(id, "earth_Game"), VANILLA_UNIT);

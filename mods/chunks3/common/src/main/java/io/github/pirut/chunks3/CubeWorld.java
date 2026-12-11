@@ -93,6 +93,8 @@ public abstract class CubeWorld {
         return found;
     }
     public boolean isOwnerThread() { return Thread.currentThread() == owner; }
+    /** Whether off-thread reads are enabled (implying copy-on-write {@link #columnTops} arrays). */
+    public boolean sharedReads() { return sharedTops != null; }
 
     /** The cube at a block for a read, from any thread: the owner's own lookup, else the shared one (none without shared reads). */
     @Nullable protected Cube cubeForRead(int x, int y, int z) {
@@ -309,12 +311,14 @@ public abstract class CubeWorld {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         boolean empty = cube.isEmpty();
         for (int i = 0; i < 256; i++) {
-            int x = x0 + (i & 15), z = z0 + (i >> 4), top = column[i], highest = Integer.MIN_VALUE;
+            int top = column[i];
+            if (top > y0 + 15) continue;
+            int x = x0 + (i & 15), z = z0 + (i >> 4), highest = Integer.MIN_VALUE;
             if (!empty) for (int y = y1; y >= y0; y--) {
                 if (blocksSky(cube.get(x, y, z), pos.set(x, y, z))) { highest = y; break; }
             }
             if (highest > top) setTop(x, z, highest);
-            else if (top >= y0 && top <= y0 + 15) setTop(x, z, highest != Integer.MIN_VALUE ? highest : scanDown(x, y0 - 1, z));
+            else if (top >= y0) setTop(x, z, highest != Integer.MIN_VALUE ? highest : scanDown(x, y0 - 1, z));
         }
     }
 

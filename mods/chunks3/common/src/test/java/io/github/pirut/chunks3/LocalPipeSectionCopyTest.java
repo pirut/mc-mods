@@ -5,14 +5,22 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.serialization.Lifecycle;
 import io.github.pirut.chunks3.net.LocalPipe;
 import java.util.List;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.MappedRegistry;
+import net.minecraft.core.RegistrationInfo;
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -42,6 +50,12 @@ class LocalPipeSectionCopyTest {
         }
 
         PalettedContainer<BlockState> copy = ServerCubeWorld.deepCopyContainer(source);
+        // Verify the fast mixin path executes directly without falling back to FriendlyByteBuf.
+        @SuppressWarnings("unchecked")
+        PalettedContainer<BlockState> directFast = ((PalettedContainerDeepCopy.ContainerHook<BlockState>) (Object) source).chunks3$deepCopy();
+        directFast.getAndSet(0, 2, 0, paletteBlocks[16].defaultBlockState());
+        assertEquals(paletteBlocks[16].defaultBlockState(), directFast.get(0, 2, 0));
+        assertEquals(Blocks.AIR.defaultBlockState(), source.get(0, 2, 0));
         // Mutating the copy past 16 states forces a 4-bit -> 5-bit resize on the copy's own resize handler.
         copy.getAndSet(0, 1, 0, paletteBlocks[16].defaultBlockState());
         copy.getAndSet(1, 1, 0, paletteBlocks[17].defaultBlockState());
@@ -69,6 +83,41 @@ class LocalPipeSectionCopyTest {
         assertEquals(Blocks.OAK_LOG.defaultBlockState(), copy.get(3, 4, 5));
         assertEquals(Blocks.STONE.defaultBlockState(), copy.get(0, 0, 0));
         assertEquals(Blocks.STONE.defaultBlockState(), standIn.get(3, 4, 5));
+    }
+
+    @Test
+    void fastCopySectionPreservesCountsAndZeroBitWithoutMutatingSource() {
+        MappedRegistry<Biome> registry = new MappedRegistry<>(Registries.BIOME, Lifecycle.stable());
+        VanillaRegistries.createLookup().lookupOrThrow(Registries.BIOME).listElements()
+                .forEach(h -> registry.register(h.key(), h.value(), RegistrationInfo.BUILT_IN));
+        Registry<Biome> biomes = registry.freeze();
+
+        // Verify fast mixin hooks are active in the NeoForge test runtime.
+        LevelChunkSection empty = new LevelChunkSection(biomes);
+        assertTrue(empty instanceof io.github.pirut.chunks3.mixin.LevelChunkSectionAccess, "LevelChunkSectionAccess mixin must be active");
+        assertTrue(empty.getStates() instanceof PalettedContainerDeepCopy.ContainerHook<?>, "PalettedContainerMixin must be active");
+
+        // Zero-bit (uniform) section copy.
+        LevelChunkSection emptyCopy = ServerCubeWorld.copySection(empty, biomes);
+        assertTrue(emptyCopy.hasOnlyAir());
+        emptyCopy.setBlockState(1, 2, 3, Blocks.STONE.defaultBlockState(), false);
+        assertFalse(emptyCopy.hasOnlyAir());
+        assertTrue(empty.hasOnlyAir(), "mutating zero-bit copy must not affect source");
+
+        // Multi-state section with ticking block and fluid counts.
+        LevelChunkSection rich = new LevelChunkSection(biomes);
+        rich.setBlockState(0, 0, 0, Blocks.STONE.defaultBlockState(), false);
+        rich.setBlockState(1, 0, 0, Blocks.GRASS_BLOCK.defaultBlockState(), false);
+        rich.setBlockState(2, 0, 0, Blocks.WATER.defaultBlockState(), false);
+        LevelChunkSection richCopy = ServerCubeWorld.copySection(rich, biomes);
+        var srcAccess = (io.github.pirut.chunks3.mixin.LevelChunkSectionAccess) rich;
+        var dstAccess = (io.github.pirut.chunks3.mixin.LevelChunkSectionAccess) richCopy;
+        assertEquals(srcAccess.chunks3$nonEmptyBlockCount(), dstAccess.chunks3$nonEmptyBlockCount());
+        assertEquals(srcAccess.chunks3$tickingBlockCount(), dstAccess.chunks3$tickingBlockCount());
+        assertEquals(srcAccess.chunks3$tickingFluidCount(), dstAccess.chunks3$tickingFluidCount());
+        assertEquals(Blocks.WATER.defaultBlockState(), richCopy.getBlockState(2, 0, 0));
+        assertTrue(richCopy.isRandomlyTicking());
+        assertTrue(richCopy.isRandomlyTickingFluids());
     }
 
     @Test
