@@ -37,8 +37,69 @@ def addMod = { File dir ->
         project(":$name:example").projectDir = new File(dir, 'example')
     }
 }
-file('mods').listFiles().findAll { it.isDirectory() && new File(it, 'gradle.properties').exists() }
-        .sort { it.name }.each(addMod)
+// Every mod folder, and the template, which is built too so it never goes stale (it is never released).
+def modDirs = file('mods').listFiles().findAll { it.isDirectory() && new File(it, 'gradle.properties').exists() }
+        .sort { it.name }
+def allDirs = modDirs + [file('template')]
 
-// The template is built too, so it never goes stale. It is never released.
-addMod(file('template'))
+// Only the mods a command needs are configured, so `./gradlew :chickenburger:build` doesn't set up Minecraft for
+// every other mod first. The mods come from, in order:
+//   -Pmods=a,b    those mods (-Pmods=all for every mod);
+//   the task names: `:<mod>:...` picks <mod>; a plain task name (`build`, `tasks`) picks every mod, or only the
+//                 mod whose folder Gradle was started in;
+//   no task names (an IDE sync, or the default tasks) picks every mod.
+// Each picked mod also brings the mods it builds on (uses_pirut_lib, uses_chunks3 in its gradle.properties).
+def selectedNames = { ->
+    def byName = allDirs.collectEntries { [(it.name): it] }
+    def prop = gradle.startParameter.projectProperties['mods']
+    if (prop != null) {
+        def names = prop.split(',')*.trim().findAll { it }
+        if (names.isEmpty() || names.contains('all')) return null
+        def unknown = names.findAll { !byName.containsKey(it) }
+        if (unknown) throw new GradleException("-Pmods names no mod folder: ${unknown.join(', ')}")
+        return names as Set
+    }
+    def tasks = gradle.startParameter.taskNames
+    if (tasks.isEmpty()) return null
+    // The mod folder Gradle was started in, if any (`cd mods/x && ../../gradlew build`).
+    def here = gradle.startParameter.currentDir.canonicalFile
+    def startedIn = allDirs.find { d -> def c = d.canonicalFile; here == c || here.path.startsWith(c.path + File.separator) }
+    def names = [] as Set
+    def afterOption = false
+    for (t in tasks) {
+        if (t.startsWith('-')) { afterOption = t.startsWith('--'); continue }
+        if (afterOption) { afterOption = false; continue }  // the value of a task option, such as --tests Foo
+        if (t.startsWith(':')) {
+            def parts = t.substring(1).split(':')
+            if (parts.length < 2) return null              // a root task such as :tasks
+            if (byName.containsKey(parts[0])) names << parts[0]
+            else if (parts[0] != 'common-lib') return null
+        } else if (startedIn != null) {
+            names << startedIn.name
+        } else {
+            return null                                    // a plain task name runs in every project
+        }
+    }
+    return names
+}()
+
+if (selectedNames != null) {
+    def props = { File dir ->
+        def p = new Properties()
+        new File(dir, 'gradle.properties').withInputStream { p.load(it) }
+        p
+    }
+    def queue = selectedNames as List
+    def closure = [] as Set
+    while (!queue.isEmpty()) {
+        def name = queue.remove(0)
+        if (!closure.add(name)) continue
+        def p = props(allDirs.find { it.name == name })
+        if (p.getProperty('uses_pirut_lib') == 'true') queue << 'pirutlib'
+        if (p.getProperty('uses_chunks3') == 'true') queue << 'chunks3'
+    }
+    selectedNames = closure
+    logger.lifecycle("Configuring only: ${(selectedNames as List).sort().join(', ') ?: 'common-lib'} (-Pmods=all configures every mod)")
+}
+
+allDirs.findAll { selectedNames == null || selectedNames.contains(it.name) }.each(addMod)
