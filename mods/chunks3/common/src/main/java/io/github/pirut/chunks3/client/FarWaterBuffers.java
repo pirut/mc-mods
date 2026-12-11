@@ -49,8 +49,8 @@ final class FarWaterBuffers {
 
     /** The corner of the cube (see {@link #REGION}) a block coordinate lies in. */
     static int region(int block) { return block & -REGION; }
-    /** A shared buffer's room at first, in quads; it doubles as it fills. */
-    private static final int FIRST_QUADS = 1 << 14;
+    /** A shared buffer's room, in quads (262,144 quads ≈ 32 MiB for vanilla BLOCK); capped by {@code gpu.pageBytes()} on Apple Metal. */
+    static final int FIRST_QUADS = 1 << 18;
 
     /** One surface or wall: a run of quads in a buffer. */
     static final class Mesh {
