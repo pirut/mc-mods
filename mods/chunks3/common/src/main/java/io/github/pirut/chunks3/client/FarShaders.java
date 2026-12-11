@@ -936,7 +936,11 @@ final class FarShaders {
 
             // Evaluates the active vertical view per fragment: returns 1.0 with no work inside the fully shown
             // window, discards outside the cutoff, and smoothly dissolves coverage via IGN dither across the fade band.
+            // Compiled to constant 1.0 under EARTH_NO_VERTICAL_VIEW so non-sliced plain frames keep hardware Early-Z.
             float earth_verticalFade() {
+            #ifdef EARTH_NO_VERTICAL_VIEW
+                return 1.0;
+            #else
                 float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
                 float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
                 float seen = min(below, above);
@@ -946,6 +950,7 @@ final class FarShaders {
                 float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                 if (dither >= fade) discard;
                 return fade;
+            #endif
             }
             #endif
 
@@ -1060,6 +1065,9 @@ final class FarShaders {
      * tile and facing into it stays. With no tiles it drops nothing.
      */
     static final String PATCH_MASK = "#define EARTH_PATCH_MASK\n";
+
+    /** Disables per-fragment vertical-view discard when no vertical view is active so Early-Z / Apple TBDR HSR stays enabled. */
+    static final String NO_VERTICAL_VIEW = "#define EARTH_NO_VERTICAL_VIEW\n";
 
     /** The most tiles the legacy array mask holds (see {@link ZoomMask}). */
     static final int PATCH_TILES = 64;
@@ -1933,7 +1941,11 @@ final class FarShaders {
 
             // Evaluates the active vertical view per fragment: returns 1.0 with no work inside the fully shown
             // window, discards outside the cutoff, and smoothly dissolves coverage via IGN dither across the fade band.
+            // Compiled to constant 1.0 under EARTH_NO_VERTICAL_VIEW so non-sliced plain frames keep hardware Early-Z.
             float earth_verticalFade() {
+            #ifdef EARTH_NO_VERTICAL_VIEW
+                return 1.0;
+            #else
                 float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
                 float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
                 float seen = min(below, above);
@@ -1943,6 +1955,7 @@ final class FarShaders {
                 float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
                 if (dither >= fade) discard;
                 return fade;
+            #endif
             }
             #endif
             #ifdef EARTH_NEAR_ONLY

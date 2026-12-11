@@ -101,7 +101,7 @@ import net.minecraft.world.level.storage.LevelResource;
  * saves edited cubes.
  */
 public final class ServerCubeWorld extends CubeWorld {
-    private static final int MAX_PENDING = 384, MAX_ADOPT_PER_TICK = 768, SEND_CUBES_PER_TICK = 160, LIGHT_PER_TICK = 16;
+    private static final int MAX_PENDING = 768, MAX_ADOPT_PER_TICK = 768, SEND_CUBES_PER_TICK = 384, LOCAL_SEND_CUBES_PER_TICK = 512, LIGHT_PER_TICK = 16;
     private static final AtomicInteger THREADS = new AtomicInteger();
 
     private final ServerLevel server;
@@ -284,10 +284,10 @@ public final class ServerCubeWorld extends CubeWorld {
         this.far = new FarServer(generator, storage, codec, level.registryAccess().registryOrThrow(Registries.BIOME));
         this.zoom = new ZoomServer(this);
         int threads = Math.clamp(Integer.getInteger("chunks3.cubes.threads",
-                Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 2, 8)), 1, 32);
+                Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 2, 16)), 1, 32);
         this.nearThreads = threads;
         this.workers = Executors.newFixedThreadPool(threads, NamedThreads.numbered("Cube worker", THREADS, Thread.NORM_PRIORITY - 1));
-        this.reads = Executors.newFixedThreadPool(2, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));
+        this.reads = Executors.newFixedThreadPool(4, NamedThreads.numbered("Cube reader", THREADS, Thread.NORM_PRIORITY - 1));
         this.syncWorkers = Executors.newCachedThreadPool(NamedThreads.numbered("Cube sync worker", SYNC_THREADS, Thread.NORM_PRIORITY));
         CubicDimension dimension = Cubic.dimension(level.dimension());
         this.spawnBands = dimension == null ? null : dimension.spawnBands();
@@ -447,7 +447,27 @@ public final class ServerCubeWorld extends CubeWorld {
         if (!admitting() || cubes.containsKey(key) || pending.contains(key) || parked.contains(key)) return false;
         if (failureRetries.isBlocked(key, ticks)) return false;
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-        // An untouched save of this cube still being written lands first; then the save is read on the readers.
+        // An untouched save of this cube still being written lands first; unexplored regions skip the reader pool straight to workers.
+        if (!untouchedStores.tryDrainKeyNow(key)) return false;
+        if (!storage.hasRegion(key)) {
+            pending.add(key);
+            try {
+                workers.execute(() -> {
+                    try {
+                        TickShare.giveWay();
+                        if (closing || !admitting()) { droppedKeys.add(key); return; }
+                        if (always || wanted(x, y, z)) { ready.add(generateCube(key, x, y, z)); generated.increment(); }
+                        else { droppedKeys.add(key); dropped.increment(); }
+                    } catch (Throwable failure) {
+                        ready.add(Ready.failed(key, x, y, z, failure));
+                    }
+                });
+                return true;
+            } catch (RejectedExecutionException rejected) {
+                pending.dropped(key);
+                return false;
+            }
+        }
         return submitReadRequest(key, pending::add, pending::dropped, untouchedStores, reads, () -> {
             // A read queued as the world closes would hold its region's lock against the last save; once the server is
             // stopping the generator has let go of its waits, so nothing queued is started.
@@ -723,8 +743,11 @@ public final class ServerCubeWorld extends CubeWorld {
         pending.supersede(cube.key);
         adopt(cube);
         surveys.openBehind(cube.x, cube.y, cube.z, openFaces(cube.section), quietCap());
-        server.getPoiManager().checkConsistencyWithBlocks(SectionPos.of(cube.x, cube.y, cube.z), cube.section);
-        CubicPoiClaims.reclaim(server, SectionPos.of(cube.x, cube.y, cube.z));
+        SectionPos poiPos = SectionPos.of(cube.x, cube.y, cube.z);
+        server.getPoiManager().checkConsistencyWithBlocks(poiPos, cube.section);
+        if (cube.section.maybeHas(net.minecraft.world.entity.ai.village.poi.PoiTypes::hasPoi)) {
+            CubicPoiClaims.reclaim(server, poiPos);
+        }
         refreshTops(cube);
         staleLightAround(cube.x, cube.y, cube.z);
     }
@@ -1554,8 +1577,11 @@ public final class ServerCubeWorld extends CubeWorld {
         adopt(cube);
         surveys.openBehind(cube.x, cube.y, cube.z, result.open, quietCap());
         // Points of interest at cubic heights live only in memory: rebuild them from the blocks.
-        server.getPoiManager().checkConsistencyWithBlocks(SectionPos.of(cube.x, cube.y, cube.z), cube.section);
-        CubicPoiClaims.reclaim(server, SectionPos.of(cube.x, cube.y, cube.z));
+        SectionPos poiPos = SectionPos.of(cube.x, cube.y, cube.z);
+        server.getPoiManager().checkConsistencyWithBlocks(poiPos, cube.section);
+        if (cube.section.maybeHas(net.minecraft.world.entity.ai.village.poi.PoiTypes::hasPoi)) {
+            CubicPoiClaims.reclaim(server, poiPos);
+        }
         long column = CubeKey.column(cube.x, cube.z);
         if (result.baseline != null && !tops.containsKey(column)) tops.put(column, result.baseline.clone()); // read off this thread
         refreshTops(cube);
@@ -1952,10 +1978,11 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     private void send(Watcher watcher, int cx, int cz, int cap) {
-        int budget = SEND_CUBES_PER_TICK, standIns = 4 * SEND_CUBES_PER_TICK, bytes = Throttle.allowance(watcher.player);
         SurfaceFlight.Plan plan = watcher.plan;
         ResourceKey<Level> dimension = server.dimension();
         boolean local = LocalPipe.isLocal(watcher.player, dimension);
+        int budget = local ? LOCAL_SEND_CUBES_PER_TICK : SEND_CUBES_PER_TICK;
+        int standIns = 4 * budget, bytes = Throttle.allowance(watcher.player);
         long localEpoch = local ? syncLocalPipeEpoch(watcher, dimension) : 0L;
         for (int i = 0; i < plan.size() && budget > 0 && bytes > 0; i++) {
             long key = plan.key(i);
@@ -2051,12 +2078,12 @@ public final class ServerCubeWorld extends CubeWorld {
         }
         if (local) {
             List<CompoundTag> entities = blockEntityTags(cube);
-            LevelChunkSection copy = copySection(cube.section);
+            LevelChunkSection copy = copySection(cube.section, codec.biomeRegistry());
             LocalPipe.CubeSendResult cubeResult = LocalPipe.sendCube(dimension, localEpoch, cube.x, cube.y, cube.z, copy, entities);
             if (cubeResult == LocalPipe.CubeSendResult.SENT) {
                 watcher.sent.add(cube.key);
                 watcher.stood.remove(cube.key);
-                return copy.getSerializedSize() + 12;
+                return 1024;
             }
             if (cubeResult == LocalPipe.CubeSendResult.EPOCH_MISMATCH) return -1;
             CubePayloads.CubeData data = new CubePayloads.CubeData(cube.x, cube.y, cube.z, CubeCodec.sectionBytes(copy), entities);
@@ -2082,6 +2109,15 @@ public final class ServerCubeWorld extends CubeWorld {
      * resizes the server container and throws {@code IllegalArgumentException} on the client's storage.
      */
     static <T> PalettedContainer<T> deepCopyContainer(PalettedContainerRO<T> source) {
+        if (source instanceof PalettedContainerDeepCopy.ContainerHook<?> hook) {
+            try {
+                @SuppressWarnings("unchecked")
+                PalettedContainer<T> fast = ((PalettedContainerDeepCopy.ContainerHook<T>) hook).chunks3$deepCopy();
+                return fast;
+            } catch (RuntimeException fallback) {
+                // Exotic third-party Palette implementation: fall back to the wire copy path below.
+            }
+        }
         PalettedContainer<T> copy = source.recreate();
         FriendlyByteBuf buf = LOCAL_COPY_BUF.get();
         buf.clear();
@@ -2091,16 +2127,41 @@ public final class ServerCubeWorld extends CubeWorld {
     }
 
     private LevelChunkSection copyStandInSection() {
-        LevelChunkSection section = new LevelChunkSection(standInStates.recreate(), standInBiomes.recreate());
-        section.recalcBlockCounts();
-        return section;
+        LevelChunkSection section = new LevelChunkSection(codec.biomeRegistry());
+        if (section instanceof io.github.pirut.chunks3.mixin.LevelChunkSectionAccess access) {
+            access.chunks3$setStates(standInStates.recreate());
+            access.chunks3$setBiomes(standInBiomes.recreate());
+            access.chunks3$setNonEmptyBlockCount((short) 4096);
+            access.chunks3$setTickingBlockCount((short) 0);
+            access.chunks3$setTickingFluidCount((short) 0);
+            return section;
+        }
+        return new LevelChunkSection(standInStates.recreate(), standInBiomes.recreate());
     }
 
     /** Deep-copies a live section's states and biomes so the local client never races with server mutations. */
     static LevelChunkSection copySection(LevelChunkSection source) {
-        LevelChunkSection copy = new LevelChunkSection(deepCopyContainer(source.getStates()), deepCopyContainer(source.getBiomes()));
-        copy.recalcBlockCounts();
-        return copy;
+        return copySection(source, null);
+    }
+
+    static LevelChunkSection copySection(LevelChunkSection source, @Nullable net.minecraft.core.Registry<net.minecraft.world.level.biome.Biome> biomes) {
+        PalettedContainer<BlockState> states = deepCopyContainer(source.getStates());
+        PalettedContainer<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomeCopy = deepCopyContainer(source.getBiomes());
+        if (biomes != null && source instanceof io.github.pirut.chunks3.mixin.LevelChunkSectionAccess srcAccess) {
+            try {
+                LevelChunkSection copy = new LevelChunkSection(biomes);
+                io.github.pirut.chunks3.mixin.LevelChunkSectionAccess dstAccess = (io.github.pirut.chunks3.mixin.LevelChunkSectionAccess) copy;
+                dstAccess.chunks3$setStates(states);
+                dstAccess.chunks3$setBiomes(biomeCopy);
+                dstAccess.chunks3$setNonEmptyBlockCount(srcAccess.chunks3$nonEmptyBlockCount());
+                dstAccess.chunks3$setTickingBlockCount(srcAccess.chunks3$tickingBlockCount());
+                dstAccess.chunks3$setTickingFluidCount(srcAccess.chunks3$tickingFluidCount());
+                return copy;
+            } catch (RuntimeException fallback) {
+                // Fall back to the 2-arg constructor below if the biome registry lacks Biomes.PLAINS.
+            }
+        }
+        return new LevelChunkSection(states, biomeCopy);
     }
 
     private static boolean skyNear(long key, int cx, int cy, int cz, int slack) {
@@ -2579,7 +2640,8 @@ public final class ServerCubeWorld extends CubeWorld {
     private void storeUntouched(Cube cube) {
         long key = cube.key;
         int x = cube.x, y = cube.y, z = cube.z;
-        LevelChunkSection section = new LevelChunkSection(cube.section.getStates().copy(), cube.section.getBiomes());
+        PalettedContainer<BlockState> states = cube.section.getStates().copy();
+        PalettedContainerRO<net.minecraft.core.Holder<net.minecraft.world.level.biome.Biome>> biomeData = cube.section.getBiomes();
         List<CompoundTag> blockEntities = new ArrayList<>();
         for (BlockEntity entity : cube.blockEntities.values()) {
             if (!entity.isRemoved()) blockEntities.add(entity.saveWithFullMetadata(server.registryAccess()));
@@ -2588,7 +2650,7 @@ public final class ServerCubeWorld extends CubeWorld {
         List<CompoundTag> owed = unplacedEntities.get(key);
         List<CompoundTag> entities = owed == null ? List.of() : List.copyOf(owed);
         untouchedStores.enqueue(cube, owedAnimals, entities, () -> {
-            CompoundTag tag = codec.writeGenerated(x, y, z, section, blockEntities);
+            CompoundTag tag = codec.writeGenerated(x, y, z, states, biomeData, blockEntities);
             if (owedAnimals) tag.putBoolean(CubeCodec.UNPOPULATED, true);
             if (!entities.isEmpty()) {
                 net.minecraft.nbt.ListTag list = new net.minecraft.nbt.ListTag();

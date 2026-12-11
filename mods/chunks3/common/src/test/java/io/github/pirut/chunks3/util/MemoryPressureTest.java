@@ -181,4 +181,42 @@ class MemoryPressureTest {
         assertTrue(MemoryPressure.Watcher.evacuatingNotification("G1 Young Generation", "end of minor GC"));
         assertTrue(MemoryPressure.Watcher.evacuatingNotification("G1 Old Generation", "end of major GC"));
     }
+
+    @Test
+    void supportsGenerationalZgcCyclesAndIgnoresZgcPausesAndYoungPools() {
+        // Generational ZGC Minor/Major Cycles are post-relocation; Minor/Major Pauses are STW phases only.
+        assertTrue(MemoryPressure.Watcher.evacuatingCollector("ZGC Minor Cycles"));
+        assertTrue(MemoryPressure.Watcher.evacuatingCollector("ZGC Major Cycles"));
+        assertFalse(MemoryPressure.Watcher.evacuatingCollector("ZGC Minor Pauses"));
+        assertFalse(MemoryPressure.Watcher.evacuatingCollector("ZGC Major Pauses"));
+        assertTrue(MemoryPressure.Watcher.evacuatingNotification("ZGC Minor Cycles", "end of GC cycle"));
+        assertTrue(MemoryPressure.Watcher.evacuatingNotification("ZGC Major Cycles", "end of GC cycle"));
+        assertFalse(MemoryPressure.Watcher.evacuatingNotification("ZGC Minor Pauses", "end of GC pause"));
+        assertFalse(MemoryPressure.Watcher.evacuatingNotification("ZGC Major Pauses", "end of GC pause"));
+        assertFalse(MemoryPressure.Watcher.evacuatingNotification("ZGC Minor Cycles", "no GC"));
+
+        // Long-lived pool filtering excludes Eden/Survivor/ZGC Young Generation while keeping G1 Old Gen and ZGC Old Generation.
+        java.lang.management.MemoryPoolMXBean g1Eden = fakePool("G1 Eden Space", java.lang.management.MemoryType.HEAP);
+        java.lang.management.MemoryPoolMXBean g1Old = fakePool("G1 Old Generation", java.lang.management.MemoryType.HEAP);
+        java.lang.management.MemoryPoolMXBean zgcYoung = fakePool("ZGC Young Generation", java.lang.management.MemoryType.HEAP);
+        java.lang.management.MemoryPoolMXBean zgcOld = fakePool("ZGC Old Generation", java.lang.management.MemoryType.HEAP);
+        java.lang.management.MemoryPoolMXBean metaspace = fakePool("Metaspace", java.lang.management.MemoryType.NON_HEAP);
+
+        assertEquals(List.of(g1Old), MemoryPressure.Watcher.longLived(List.of(g1Eden, g1Old, metaspace)));
+        assertEquals(List.of(zgcOld), MemoryPressure.Watcher.longLived(List.of(zgcYoung, zgcOld, metaspace)));
+    }
+
+    private static java.lang.management.MemoryPoolMXBean fakePool(String name, java.lang.management.MemoryType type) {
+        return (java.lang.management.MemoryPoolMXBean) java.lang.reflect.Proxy.newProxyInstance(
+                MemoryPressureTest.class.getClassLoader(),
+                new Class<?>[] {java.lang.management.MemoryPoolMXBean.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getName" -> name;
+                    case "getType" -> type;
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "toString" -> name;
+                    default -> null;
+                });
+    }
 }

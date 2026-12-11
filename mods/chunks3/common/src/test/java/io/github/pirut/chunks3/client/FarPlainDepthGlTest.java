@@ -87,7 +87,7 @@ class FarPlainDepthGlTest {
                 FarWaterShader.injectDefine(FarWaterShader.injectDefine(fsh, FarShaders.PATCH_MASK), FarWaterShader.RUNTIME_FSH_HEADER),
                 "runtime curved water with precise depth and zoom patch mask");
         for (String uniform : new String[] {"EarthSun", "EarthTime", "EarthCamera", "EarthEdge", "EarthWaterSprite",
-                "EarthPrecise", "EarthBlocks", "EarthGameProjection", "EarthFarInverse", "EarthGameSteps",
+                "EarthPrecise", "EarthBlocks", "EarthDepthLinear",
                 "EarthPatchInfo", "EarthPatchMask", "EarthPatchOrigin"})
             assertNotEquals(-1, GL20C.glGetUniformLocation(runtime, uniform), uniform);
         GL20C.glDeleteProgram(runtime);

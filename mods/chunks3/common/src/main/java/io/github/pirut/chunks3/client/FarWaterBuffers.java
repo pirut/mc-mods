@@ -68,6 +68,9 @@ final class FarWaterBuffers {
             this.cpuVertices = cpuVertices;
             baseVertex = range == null ? 0 : range.start() * 4;
         }
+
+        /** Compact id of the backing shared buffer, for grouping non-blended depth-only passes. */
+        int bufferId() { return buffer == null ? 0 : buffer.id; }
     }
 
     /** Vertex buffers by format (two only while a shader pack comes or goes), each with its vertex array. */
@@ -364,6 +367,8 @@ final class FarWaterBuffers {
 
     /** One vertex buffer of meshes of one format, and the vertex array reading it with the shared quad indices. */
     private static final class Buffer {
+        private static int nextId = 1;
+        final int id = nextId++;
         final VertexFormat format;
         final FarArenaRanges ranges;
         private final int stride;

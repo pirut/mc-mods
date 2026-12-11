@@ -28,6 +28,7 @@ import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2IntMap;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
@@ -141,7 +142,7 @@ public final class FarRenderer {
      * Milliseconds of a client tick spent reading far columns and stand-ins received (see {@link FarDecodeQueue}),
      * {@code -Dchunks3.far.decodeMs}; the first always goes.
      */
-    static final long DECODE_NANOS = Math.max(1, Integer.getInteger("chunks3.far.decodeMs", 4)) * 1_000_000L;
+    static final long DECODE_NANOS = Math.max(1, Integer.getInteger("chunks3.far.decodeMs", 8)) * 1_000_000L;
     /** Ticks between plans while a zoomed view pans (see {@link FarPlanDebounce}), {@code -Dchunks3.far.zoomPlanTicks}. */
     static final int ZOOM_PLAN_TICKS = Math.clamp(Integer.getInteger("chunks3.far.zoomPlanTicks", 4), 1, PLAN_TICKS);
     /**
@@ -162,9 +163,9 @@ public final class FarRenderer {
     private static final int MOST_IN_FLIGHT = System.getProperty("chunks3.far.inFlight") != null ? IN_FLIGHT
             : Math.clamp(Integer.getInteger("chunks3.far.mostInFlight", 4096), IN_FLIGHT, 16384);
     private final FarRequestWindow inFlight = new FarRequestWindow(IN_FLIGHT, MOST_IN_FLIGHT);
-    /** Far mesher threads: {@code clamp(cores / 2, 2, 8)}, or {@code -Dchunks3.far.meshThreads}. */
+    /** Far mesher threads: {@code clamp(cores / 2, 2, 12)}, or {@code -Dchunks3.far.meshThreads}. */
     private static final int MESH_THREADS = Math.clamp(Integer.getInteger("chunks3.far.meshThreads",
-            Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 2, 8)), 1, 16);
+            Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 2, 12)), 1, 16);
     private static final ExecutorService MESHER = Executors.newFixedThreadPool(MESH_THREADS,
             NamedThreads.numbered("Far mesher", Thread.NORM_PRIORITY - 1));
 
@@ -179,6 +180,8 @@ public final class FarRenderer {
     private final PoseStack patchPose = new PoseStack();
     /** Every column's water, in shared buffers (see {@link FarWaterBuffers}). */
     private final FarWaterBuffers waterBuffers = new FarWaterBuffers();
+    /** Reusable packed (bufferId, region, index) sort buffer for depth-only far-water passes (beginDeepen/endWater). */
+    private long[] waterDepthOrder = new long[256];
     private final float[] waterViewBounds = new float[4];
     private boolean unsupported;
     private final Long2ObjectOpenHashMap<Column> columns = new Long2ObjectOpenHashMap<>();
@@ -1131,6 +1134,7 @@ public final class FarRenderer {
      * follow the pack's colour maps. What is drawn stays drawn until its new mesh is in.
      */
     void resourcesReloaded() {
+        FarMesher.invalidateTagCaches();
         faces.clear();
         looks.reload(faces);
         for (Column column : columns.values()) schedule(column);
@@ -2812,10 +2816,19 @@ public final class FarRenderer {
         long deepenTimer = own ? FarGpuTimers.begin("water deepen") : 0;
         if (own && FarLod.beginDeepen(modelView, heights, position.y)) {
             waterBuffers.begin();
-            long place = NO_PLACE;
-            for (int i = 0, count = FAST_WATER ? waterSurfaces.size() : shown; i < count; i++) {
-                Column column = shownColumn(FAST_WATER ? waterSurfaces.getInt(i) : i);
+            int rawCount = FAST_WATER ? waterSurfaces.size() : shown;
+            int n = 0;
+            for (int i = 0; i < rawCount; i++) {
+                int at = FAST_WATER ? waterSurfaces.getInt(i) : i;
+                Column column = shownColumn(at);
                 if (column.water == null || column.fade == FarGpu.FADE_IN || !column.hasVisibleWater(heights)) continue;
+                if (n == waterDepthOrder.length) waterDepthOrder = Arrays.copyOf(waterDepthOrder, n * 2);
+                waterDepthOrder[n++] = waterDepthSortKey(column, column.water.bufferId(), at);
+            }
+            if (n > 1) Arrays.sort(waterDepthOrder, 0, n);
+            long place = NO_PLACE;
+            for (int i = 0; i < n; i++) {
+                Column column = shownColumn((int) (waterDepthOrder[i] & 0x1FFFFFL));
                 place = waterPlace(column, position, place, FarLod::offset);
                 waterBuffers.draw(column.water);
             }
@@ -3997,6 +4010,19 @@ public final class FarRenderer {
      * returns that place. With {@link FarWaterBuffers#BATCH} that is the cube they are placed in,
      * which the columns before may share, drawn in one multi-draw with them; otherwise the column.
      */
+    /** Packs {@code (bufferId, regionX, regionY, regionZ, shownIndex)} for grouping non-blended depth-only water passes. */
+    private static long waterDepthSortKey(Column column, int bufferId, int shownIndex) {
+        int shift = Integer.numberOfTrailingZeros(FarWaterBuffers.REGION);
+        int rx = FarWaterBuffers.region(column.x0) >> shift;
+        int ry = FarWaterBuffers.region(column.baseY()) >> shift;
+        int rz = FarWaterBuffers.region(column.z0) >> shift;
+        return ((long) (bufferId & 0x3F) << 57)
+                | ((long) (rx & 0x3FFF) << 43)
+                | ((long) (ry & 0xFF) << 35)
+                | ((long) (rz & 0x3FFF) << 21)
+                | (shownIndex & 0x1FFFFFL);
+    }
+
     private long waterPlace(Column column, Vec3 position, long last, WaterOffset offset) {
         if (!FarWaterBuffers.BATCH) {
             offset.set((float) (column.x0 - position.x), (float) (column.baseY() - position.y), (float) (column.z0 - position.z));
@@ -4147,12 +4173,28 @@ public final class FarRenderer {
                     if (view != null) view.set(modelView);
                     if (own) FarLod.endWater(modelView, heights, position.y, () -> {
                         waterBuffers.begin();
-                        long at0 = NO_PLACE;
-                        for (int i = 0, count = FAST_WATER ? waterVisible.size() : shown; i < count; i++) {
+                        int rawCount = FAST_WATER ? waterVisible.size() : shown;
+                        int n = 0;
+                        for (int i = 0; i < rawCount; i++) {
                             int at = FAST_WATER ? waterVisible.getInt(i) : i;
                             Column column = shownColumn(at);
                             if (!column.hasVisibleWater(heights)) continue;
                             if (!FAST_WATER && (column.fade == FarGpu.FADE_IN || column.water == null && !column.hasWaterWalls())) continue;
+                            int bufId = 0;
+                            if (column.water != null) bufId = column.water.bufferId();
+                            else {
+                                for (int side = 0; side < 4; side++) {
+                                    if (column.waterWalls[side] != null) { bufId = column.waterWalls[side].bufferId(); break; }
+                                }
+                            }
+                            if (n == waterDepthOrder.length) waterDepthOrder = Arrays.copyOf(waterDepthOrder, n * 2);
+                            waterDepthOrder[n++] = waterDepthSortKey(column, bufId, at);
+                        }
+                        if (n > 1) Arrays.sort(waterDepthOrder, 0, n);
+                        long at0 = NO_PLACE;
+                        for (int i = 0; i < n; i++) {
+                            int at = (int) (waterDepthOrder[i] & 0x1FFFFFL);
+                            Column column = shownColumn(at);
                             at0 = waterPlace(column, position, at0, FarLod::offset);
                             if (column.water != null) {
                                 waterBuffers.draw(column.water);

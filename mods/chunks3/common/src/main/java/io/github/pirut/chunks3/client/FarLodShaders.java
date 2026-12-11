@@ -61,6 +61,29 @@ final class FarLodShaders {
             """;
 
     /**
+     * Pre-seeds {@link FarPlainDepth}'s 32-bit float depth texture from the game's depth buffer
+     * ({@code earth_Game}) using cancellation-free scalar linear-Z remapping so plain-mode far
+     * terrain needs no {@code earth_behindBlocks()} discard and achieves 100% hardware Early-Z / TBDR HSR.
+     */
+    static final String SEED = """
+            #version 330 core
+            uniform sampler2D earth_Game;
+            // (1.0 + gameA, gameB, 1.0 + farA, farB) computed in double on CPU to avoid float32 cancellation near 1.0.
+            uniform vec4 earth_DepthSeed;
+            void main() {
+                float blocks = texelFetch(earth_Game, ivec2(gl_FragCoord.xy), 0).r;
+                if (blocks >= 1.0) {
+                    gl_FragDepth = 1.0;
+                    return;
+                }
+                float denom = min(2.0 * (blocks - 1.0) + earth_DepthSeed.x, -1e-12);
+                float w = earth_DepthSeed.y / denom;
+                float farDepth = 1.0 + 0.5 * (-earth_DepthSeed.z + earth_DepthSeed.w / w);
+                gl_FragDepth = clamp(farDepth, 0.0, 1.0);
+            }
+            """;
+
+    /**
      * The nearer of the game's depth and far terrain's, in the game's projection; also kept as a
      * colour to compare with later. Far terrain's faces' own depth is used rather than its
      * smoothed slopes', which can lie over a narrow river. Far terrain wins a pixel by the same
@@ -78,8 +101,9 @@ final class FarLodShaders {
                 float merged = game;
                 if (far < 1.0) {
                     vec2 size = vec2(textureSize(earth_Game, 0));
-                    if (earth_farWins(far, gl_FragCoord.xy, size, game))
-                        merged = min(game, earth_farAsGame(far, gl_FragCoord.xy, size));
+                    float mapped = earth_farAsGame(far, gl_FragCoord.xy, size);
+                    if (game >= 1.0 || earth_stored(mapped) < earth_stored(game))
+                        merged = min(game, mapped);
                 }
                 gl_FragDepth = merged;
             }
@@ -236,7 +260,10 @@ final class FarLodShaders {
             #version 330 core
             uniform sampler2D earth_Game;
             uniform mat4 earth_Projection;
-            uniform mat4 earth_FarInverse;
+            uniform vec2 earth_NearFar;
+            uniform vec3 earth_RayOrigin;
+            uniform vec3 earth_RayX;
+            uniform vec3 earth_RayY;
             uniform vec3 earth_Sun;
             uniform bool earth_SunUp;
             uniform vec3 earth_Up;
@@ -244,9 +271,13 @@ final class FarLodShaders {
             in vec2 earth_uv;
             out vec4 earth_shadow;
 
+            float earth_linear(float depth) {
+                float n = earth_NearFar.x, f = earth_NearFar.y;
+                return 2.0 * n * f / (f + n - (depth * 2.0 - 1.0) * (f - n));
+            }
+
             vec3 earth_view(vec2 uv, float depth) {
-                vec4 view = earth_FarInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
-                return view.xyz / view.w;
+                return (earth_RayOrigin + earth_RayX * uv.x + earth_RayY * uv.y) * earth_linear(depth);
             }
 
             float earth_sun(vec3 start, float distance, float noise) {
@@ -261,7 +292,7 @@ final class FarLodShaders {
                     if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) break;
                     float other = texture(earth_Game, uv).r;
                     if (other >= 1.0) continue;
-                    float behind = -at.z, front = -earth_view(uv, other).z;
+                    float behind = -at.z, front = earth_linear(other);
                     // Behind far terrain, but not so far behind it that the step passed beyond a ridge.
                     if (front < behind - 0.5 - 0.001 * behind && behind - front < 30.0 + 0.3 * t) return 1.0;
                 }
@@ -273,10 +304,11 @@ final class FarLodShaders {
             float earth_occlusion(vec3 centre, float distance, float noise) {
                 float radius = 24.0 + 0.02 * distance, total = 0.0;
                 vec2 pixels = earth_Focal * radius / distance;
+                vec2 invSize = 1.0 / vec2(textureSize(earth_Game, 0));
                 for (int i = 0; i < 12; i++) {
                     float angle = (float(i) + noise) * 2.39996323;
                     float reach = sqrt((float(i) + 0.5) / 12.0);
-                    vec2 uv = earth_uv + vec2(cos(angle), sin(angle)) * reach * pixels / vec2(textureSize(earth_Game, 0));
+                    vec2 uv = earth_uv + vec2(cos(angle), sin(angle)) * reach * pixels * invSize;
                     float other = texture(earth_Game, uv).r;
                     if (other >= 1.0) continue;
                     vec3 step = earth_view(uv, other) - centre;
@@ -288,7 +320,7 @@ final class FarLodShaders {
             }
 
             void main() {
-                float depth = texelFetch(earth_Game, ivec2(gl_FragCoord.xy), 0).r;
+                float depth = texture(earth_Game, earth_uv).r;
                 earth_shadow = vec4(0.0);
                 if (depth >= 1.0) return;
                 vec3 start = earth_view(earth_uv, depth);

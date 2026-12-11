@@ -75,6 +75,8 @@ public final class MemoryPressure {
     private static final AtomicBoolean untold = new AtomicBoolean();
     private static final AtomicBoolean started = new AtomicBoolean();
     private static volatile long usedMib, mostMib;
+    /** Long-lived heap pools (Tenured/Old Gen, ZGC Old Generation) so Eden growth never trips {@link #tight()}. */
+    private static volatile List<MemoryPoolMXBean> longLivedPools = List.of();
     /** Test stand-in for the live heap; negative means the real one. Cleared by {@link #reset}. */
     private static volatile long overrideUsed = -1, overrideMax = -1;
     private static volatile boolean testWatching;
@@ -321,8 +323,20 @@ public final class MemoryPressure {
 
     private static long usedBytes() {
         if (overrideUsed >= 0) return overrideUsed;
+        List<MemoryPoolMXBean> pools = longLivedPools;
+        if (!pools.isEmpty()) {
+            long used = 0L;
+            boolean any = false;
+            for (MemoryPoolMXBean pool : pools) {
+                try {
+                    MemoryUsage usage = pool.getUsage();
+                    if (usage != null) { used += usage.getUsed(); any = true; }
+                } catch (RuntimeException ignored) { /* pool gone mid-look */ }
+            }
+            if (any) return Math.max(0L, used);
+        }
         Runtime runtime = Runtime.getRuntime();
-        return Math.max(0, runtime.totalMemory() - runtime.freeMemory());
+        return Math.max(0L, runtime.totalMemory() - runtime.freeMemory());
     }
 
     /**
@@ -347,6 +361,7 @@ public final class MemoryPressure {
         static void start(Consumer<String> log) {
             List<MemoryPoolMXBean> pools = longLived(ManagementFactory.getMemoryPoolMXBeans());
             if (pools.isEmpty()) return;
+            longLivedPools = List.copyOf(pools);
             List<GarbageCollectorMXBean> collectors = ManagementFactory.getGarbageCollectorMXBeans();
             List<GarbageCollectorMXBean> evacuating = evacuating(collectors);
             List<GarbageCollectorMXBean> whole = wholeHeap(collectors);
@@ -420,19 +435,22 @@ public final class MemoryPressure {
             }
         }
 
-        /** Whether a collector MXBean actually evacuates/reclaims heap rather than running concurrent marking only. */
+        /** Whether a collector MXBean actually evacuates/reclaims heap rather than running concurrent marking or STW pauses. */
         static boolean evacuatingCollector(String collectorName) {
             if (collectorName == null) return false;
             String lower = collectorName.toLowerCase(Locale.ROOT);
-            return !lower.contains("concurrent");
+            if (lower.contains("zgc")) return lower.contains("cycles");
+            return !lower.contains("concurrent") && !lower.contains("pauses")
+                    && !lower.contains("remark") && !lower.contains("marking");
         }
 
-        /** Whether a GC notification represents a completed evacuating collection rather than a concurrent mark or no-op. */
+        /** Whether a GC notification represents a completed evacuating collection rather than a concurrent mark, pause, or no-op. */
         static boolean evacuatingNotification(String gcName, String gcAction) {
             if (!evacuatingCollector(gcName)) return false;
             if (gcAction == null) return false;
             String lower = gcAction.toLowerCase(Locale.ROOT);
-            return !lower.contains("no gc") && !lower.contains("concurrent");
+            return !lower.contains("no gc") && !lower.contains("concurrent")
+                    && !lower.contains("pause") && !lower.contains("remark") && !lower.contains("marking");
         }
 
         static List<GarbageCollectorMXBean> evacuating(List<GarbageCollectorMXBean> all) {
