@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.function.ToIntFunction;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
+import org.joml.Matrix4d;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector3f;
@@ -77,6 +78,12 @@ public final class FarLod {
     private static final int[] previous2d = new int[8];
 
     private static final Matrix4f projection = new Matrix4f(), inverse = new Matrix4f(), previous = new Matrix4f(), vanilla = new Matrix4f();
+    private static final Matrix4d scratchInverse = new Matrix4d();
+    private static final double[] passDepthBounds = new double[2];
+    private static double passClearance;
+    private static float passFar;
+    private static float currentNear = NEAR;
+    private static float currentFar;
     /**
      * Each pass of a frame's last projection, for the pack's history (see {@link LevelPasses}): a VR
      * mod draws one pass per eye, and each eye's history is its own one a frame ago, not the other eye's.
@@ -150,9 +157,9 @@ public final class FarLod {
     }
 
     /** Far terrain's depth range and reach in blocks, as a pack reads Distant Horizons' ({@code dhNearPlane}, {@code dhFarPlane}, {@code dhRenderDistance}). */
-    public static float dhNearPlane() { return NEAR; }
-    public static float dhFarPlane() { return FarRenderer.depthFar(); }
-    public static int dhRenderDistance() { return (int) (0.95F * 0.5F * FarRenderer.depthFar()); }
+    public static float dhNearPlane() { return currentNear; }
+    public static float dhFarPlane() { return currentFar > 0.0F ? currentFar : FarRenderer.depthFar(); }
+    public static int dhRenderDistance() { return (int) FarRenderer.edge(); }
 
     /** True when far terrain draws into its own depth: a pack with Voxy support or a Distant Horizons program, compiled for it. */
     static boolean active() {
@@ -180,7 +187,7 @@ public final class FarLod {
      */
     static int renderDistance() {
         if (ClientCubeWorld.current() == null) return Minecraft.getInstance().options.getEffectiveRenderDistance();
-        return (int) Math.ceil(0.95F * 0.5F * FarRenderer.depthFar() / 16.0F);
+        return (int) Math.ceil(FarRenderer.edge() / 16.0F);
     }
 
     /** How far out from the camera, in blocks, the game's blocks reach before far terrain takes over. */
@@ -196,6 +203,7 @@ public final class FarLod {
      */
     static void beginPass() {
         projected = false;
+        refreshPassDepthRange();
         if (!defined || depth == 0) return;
         var target = Minecraft.getInstance().getMainRenderTarget();
         if (target.width != width || target.height != height) resize(target.width, target.height);
@@ -203,6 +211,32 @@ public final class FarLod {
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, clearFramebuffer);
         clear();
         GlStateManager._glBindFramebuffer(GL30C.GL_DRAW_FRAMEBUFFER, bound);
+    }
+
+    /** Latches a conservative altitude-safe depth range before Iris reads per-frame Voxy/DH uniforms. */
+    private static void refreshPassDepthRange() {
+        passClearance = 0.0;
+        passFar = FarRenderer.depthFar();
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null && mc.gameRenderer != null) {
+            ClientCubeWorld world = ClientCubeWorld.current();
+            if (world != null) {
+                var pos = mc.gameRenderer.getMainCamera().getPosition();
+                world.far().altitudeDepthRange(pos.x, pos.y, pos.z, passDepthBounds);
+                passClearance = passDepthBounds[0];
+                passFar = (float) passDepthBounds[1];
+            }
+        }
+        currentNear = NEAR;
+        currentFar = passFar;
+    }
+
+    /** Dynamic altitude-safe near plane for {@link #project}, keeping {@link #NEAR} as floor. */
+    static float nearFor(Matrix4f game, double clearance) {
+        if (!Double.isFinite(clearance) || clearance <= NEAR) return NEAR;
+        double share = FarPlainDepth.depthShare(game);
+        if (!(share > 0.0)) return NEAR;
+        return Math.max(NEAR, (float) (FarPlainDepth.SAFETY * clearance * share));
     }
 
     /** Clears far terrain's depth and face depth to far; {@link #clearFramebuffer} must be bound. */
@@ -232,10 +266,24 @@ public final class FarLod {
 
     /** Far terrain's projection for this frame: the game's, with far terrain's own near and far planes. */
     static Matrix4f project(Matrix4f game) {
+        return project(game, nearFor(game, passClearance), passFar > 0.0F ? passFar : FarRenderer.depthFar());
+    }
+
+    static Matrix4f project(Matrix4f game, float near, float farPlane) {
         vanilla.set(game);
-        float near = NEAR, far = FarRenderer.depthFar();
-        projection.set(game).m22((far + near) / (near - far)).m32(2.0F * far * near / (near - far));
-        projection.invert(inverse);
+        float safeNear = Math.max(NEAR, near);
+        float safeFar = Math.max(Math.max(FarRenderer.depthFar(), farPlane), safeNear * 2.0F);
+        currentNear = safeNear;
+        currentFar = safeFar;
+        Matrix4f remade = FarPlainDepth.projection(game, safeNear, safeFar);
+        if (remade != null) {
+            projection.set(remade);
+        } else {
+            double a = ((double) safeFar + safeNear) / ((double) safeNear - safeFar);
+            double b = 2.0 * safeFar * safeNear / ((double) safeNear - safeFar);
+            projection.set(game).m22((float) a).m32((float) b);
+        }
+        inverse.set(scratchInverse.set(projection).invert());
         Matrix4f last = history[LevelPasses.inFrame()];
         if (!projected) {
             // A zero "previous" projection would reproject the pack's history to NaN, which never clears.
@@ -474,7 +522,7 @@ public final class FarLod {
             FloatBuffer matrix = stack.mallocFloat(16);
             GL20C.glUniformMatrix4fv(sun.projection, false, projection.get(matrix));
         }
-        GL20C.glUniform2f(sun.nearFar, NEAR, FarRenderer.depthFar());
+        GL20C.glUniform2f(sun.nearFar, currentNear, dhFarPlane());
         computeRayBasis(inverse, rayOrigin, rayX, rayY);
         GL20C.glUniform3f(sun.rayOrigin, rayOrigin.x, rayOrigin.y, rayOrigin.z);
         GL20C.glUniform3f(sun.rayX, rayX.x, rayX.y, rayX.z);
@@ -528,7 +576,7 @@ public final class FarLod {
         GL11C.glDepthFunc(GL11C.GL_ALWAYS);
         GL11C.glDepthMask(true);
         GL20C.glUseProgram(smooth.id);
-        GL20C.glUniform2f(smooth.nearFar, NEAR, FarRenderer.depthFar());
+        GL20C.glUniform2f(smooth.nearFar, currentNear, dhFarPlane());
         GL20C.glUniform1f(smooth.focal, projection.m11() * 0.5F * height);
         GL20C.glUniform1f(smooth.nearReach, nearReach());
         for (int pass = 0; pass < 2; pass++) {
@@ -576,7 +624,12 @@ public final class FarLod {
         }
         GL20C.glUniform1f(deepen.gameSteps, steps);
         GL20C.glUniform1f(deepen.gameNear, vanilla.m32() / (vanilla.m22() - 1.0F));
-        GL20C.glUniform2f(deepen.nearFar, NEAR, FarRenderer.depthFar());
+        GL20C.glUniform2f(deepen.nearFar, currentNear, dhFarPlane());
+        if (deepen.gameDepthShift >= 0) {
+            double[] gameLin = FarPlainDepth.depthLinear(vanilla);
+            if (gameLin != null) GL20C.glUniform2f(deepen.gameDepthShift, (float) (1.0 + gameLin[0]), (float) gameLin[1]);
+            else GL20C.glUniform2f(deepen.gameDepthShift, 0.0F, 0.0F);
+        }
         float[] v = ViewHeights.relative(heights, cameraY, deepenViewBounds);
         GL20C.glUniform4f(deepen.verticalView, v[0], v[1], v[2], v[3]);
         deepenClipping = heights != null;
@@ -670,7 +723,7 @@ public final class FarLod {
             GL20C.glUniformMatrix4fv(surface.game, false, vanilla.get(matrix));
         }
         GL20C.glUniform1f(surface.gameSteps, waterSteps);
-        GL20C.glUniform2f(surface.nearFar, NEAR, FarRenderer.depthFar());
+        GL20C.glUniform2f(surface.nearFar, currentNear, dhFarPlane());
         float[] v = ViewHeights.relative(heights, cameraY, deepenViewBounds);
         GL20C.glUniform4f(surface.verticalView, v[0], v[1], v[2], v[3]);
         int clipWas = heights != null ? ViewHeights.clip(true) : 0;
@@ -859,7 +912,7 @@ public final class FarLod {
     private static final class Program {
         final int id;
         final int offset, inverse, game, modelView, projection;
-        final int sun, sunUp, up, focal, nearFar, nearReach, step, gameSteps, gameNear, verticalView;
+        final int sun, sunUp, up, focal, nearFar, nearReach, step, gameSteps, gameNear, gameDepthShift, depthShift, verticalView;
         final int rayOrigin, rayX, rayY;
 
         private Program(int id) {
@@ -878,6 +931,8 @@ public final class FarLod {
             step = GL20C.glGetUniformLocation(id, "earth_Step");
             gameSteps = GL20C.glGetUniformLocation(id, "earth_GameSteps");
             gameNear = GL20C.glGetUniformLocation(id, "earth_GameNear");
+            gameDepthShift = GL20C.glGetUniformLocation(id, "earth_GameDepthShift");
+            depthShift = GL20C.glGetUniformLocation(id, "earth_DepthShift");
             verticalView = GL20C.glGetUniformLocation(id, "earth_VerticalView");
             rayOrigin = GL20C.glGetUniformLocation(id, "earth_RayOrigin");
             rayX = GL20C.glGetUniformLocation(id, "earth_RayX");
@@ -894,6 +949,16 @@ public final class FarLod {
                 FloatBuffer matrix = stack.mallocFloat(16);
                 GL20C.glUniformMatrix4fv(inverse, false, FarLod.inverse.get(matrix));
                 GL20C.glUniformMatrix4fv(game, false, vanilla.get(matrix));
+            }
+            if (depthShift >= 0) {
+                double[] gameLin = FarPlainDepth.depthLinear(vanilla);
+                double[] farLin = FarPlainDepth.depthLinear(FarLod.projection);
+                if (gameLin != null && farLin != null) {
+                    GL20C.glUniform4f(depthShift, (float) (1.0 + gameLin[0]), (float) gameLin[1],
+                            (float) (1.0 + farLin[0]), (float) farLin[1]);
+                } else {
+                    GL20C.glUniform4f(depthShift, 0.0F, 0.0F, 0.0F, 0.0F);
+                }
             }
         }
 
