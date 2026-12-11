@@ -154,8 +154,9 @@ final class FarLodShaders {
                 // Close to the game's blocks, where the finest far voxels (two blocks) span plenty of
                 // pixels, the steps keep their depth so the pack shadows them step by step as it does
                 // the blocks in front (see FarShaders' earth_faceShare); smaller, they're smoothed.
-                // Only from the blocks' edge out, as in FarShaders' earth_slopeDepth.
-                float steps = smoothstep(2.0, 10.0, earth_Focal * 2.0 / z) * smoothstep(earth_NearReach - 32.0, earth_NearReach - 8.0, z);
+                // Smooth transition over [nearReach, nearReach + 192], matching FarShaders' earth_slopeDepth.
+                float beyond = smoothstep(earth_NearReach, earth_NearReach + 192.0, z);
+                float steps = mix(1.0, smoothstep(2.0, 10.0, earth_Focal * 2.0 / z), beyond);
                 float n = earth_NearFar.x, f = earth_NearFar.y, smoothed = mix(sum / weights, z, steps);
                 gl_FragDepth = clamp(((f + n - 2.0 * n * f / smoothed) / (f - n)) * 0.5 + 0.5, 0.0, 1.0);
             }
@@ -227,7 +228,9 @@ final class FarLodShaders {
 
     /**
      * One step of {@link FarLod#shadows}: red is 1 where a far hill stands between the pixel and the sun,
-     * green how far the ground around closes in above the pixel (walls and floors of valleys).
+     * green how far the ground around closes in above the pixel (walls and floors of valleys),
+     * blue is {@code clamp(log2(max(-view.z, 1.0)) / 16.0, 0.0, 1.0)} for frame-reprojection disocclusion
+     * rejection in {@code GL_RGBA8}, and alpha is 1 on terrain.
      */
     static final String SUN = """
             #version 330 core
@@ -239,7 +242,7 @@ final class FarLodShaders {
             uniform vec3 earth_Up;
             uniform vec2 earth_Focal;
             in vec2 earth_uv;
-            out vec2 earth_shadow;
+            out vec4 earth_shadow;
 
             vec3 earth_view(vec2 uv, float depth) {
                 vec4 view = earth_FarInverse * vec4(vec3(uv, depth) * 2.0 - 1.0, 1.0);
@@ -286,13 +289,14 @@ final class FarLodShaders {
 
             void main() {
                 float depth = texelFetch(earth_Game, ivec2(gl_FragCoord.xy), 0).r;
-                earth_shadow = vec2(0.0);
+                earth_shadow = vec4(0.0);
                 if (depth >= 1.0) return;
                 vec3 start = earth_view(earth_uv, depth);
                 float distance = length(start);
                 // Interleaved noise spreads the steps between neighbouring pixels.
                 float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-                earth_shadow = vec2(earth_sun(start, distance, noise), earth_occlusion(start, distance, noise));
+                earth_shadow = vec4(earth_sun(start, distance, noise), earth_occlusion(start, distance, noise),
+                        clamp(log2(max(-start.z, 1.0)) * (1.0 / 16.0), 0.0, 1.0), 1.0);
             }
             """;
 }

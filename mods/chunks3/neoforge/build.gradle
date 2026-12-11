@@ -39,6 +39,10 @@ neoForge {
     }
 }
 
+tasks.named('test') {
+    systemProperty 'chunks3.test.projectDirectory', project.file('../common').absolutePath
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // CI-only client play-test (see mods/chunks3/PLAYTEST.md and .github/workflows/chunks3-client-playtest.yml).
 // The driver is its own mod (chunks3playtest) in its own source set. It is never part of the release jar (`jar`

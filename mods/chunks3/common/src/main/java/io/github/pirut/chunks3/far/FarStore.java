@@ -1,6 +1,8 @@
 package io.github.pirut.chunks3.far;
 
 import io.github.pirut.chunks3.util.NamedThreads;
+import io.github.pirut.chunks3.util.SafeFiles;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -11,21 +13,26 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Deflater;
@@ -47,7 +54,8 @@ import javax.annotation.Nullable;
  * log: a column made is appended, one taken out is appended as an empty record, and the last
  * record of a key counts. A record cut short by a crash fails its length or checksum and ends the
  * file there. A file whose dead records outweigh its live ones is written out afresh. Every write
- * happens on one thread, in the order asked; reads happen on the caller's.
+ * is compressed outside region locks and batched onto one writer thread, while concurrent reads
+ * share per-region read locks and cold misses short-circuit lock-free via {@link #existingRegions}.
  */
 public final class FarStore implements AutoCloseable {
     /** Columns along a side of one file: a level's square around a player lies in four to nine files. */
@@ -57,15 +65,36 @@ public final class FarStore implements AutoCloseable {
     private static final long IDLE_NANOS = 120_000_000_000L;
     /** Dead bytes a file may hold before it is written out afresh, once they also outweigh the live ones. */
     private static final long COMPACT_BYTES = 1 << 20;
+    /** Maximum queued ops drained into one batched region commit on the writer thread. */
+    private static final int WRITE_BATCH_OPS = 64;
+    /** Maximum prepared bytes combined into one batched commit before flushing to disk. */
+    private static final int WRITE_BATCH_BYTES = 512 << 10;
+    /** Cap on distinct pending cache writes queued in memory during fast flight (removals are always admitted). */
+    static final int MAX_PENDING_WRITES = 4096;
+    /** Maximum per-key epoch overrides retained before folding into {@link #epochBase}. */
+    static final int MAX_EPOCHS = 65_536;
+
+    private static final ThreadLocal<Deflater> DEFLATER = ThreadLocal.withInitial(() -> new Deflater(Deflater.BEST_SPEED));
+    private static final ThreadLocal<Inflater> INFLATER = ThreadLocal.withInitial(Inflater::new);
+    private static final ThreadLocal<byte[]> ZIP_SCRATCH = ThreadLocal.withInitial(() -> new byte[8192]);
+    private static final ThreadLocal<CRC32> CRC = ThreadLocal.withInitial(CRC32::new);
 
     private final Path directory;
     private final long limit;
     private final String stamp;
     private final Consumer<String> log;
-    private final ExecutorService writer = Executors.newSingleThreadExecutor(NamedThreads.daemon("Chunks3 far store", Thread.MIN_PRIORITY));
+    private final ExecutorService writer = Executors.newSingleThreadExecutor(NamedThreads.daemon("Chunks3 far store", Thread.NORM_PRIORITY - 2));
     private final Map<Long, Region> regions = new ConcurrentHashMap<>();
+    /** Lock-free set of region keys whose {@code .far} file currently exists on disk (zero-syscall cold misses). */
+    private final Set<Long> existingRegions = ConcurrentHashMap.newKeySet();
+    /** Coalesced, bounded pending async put/remove operations drained in batches on the writer thread. */
+    private final Object queueLock = new Object();
+    private final Long2ObjectLinkedOpenHashMap<PendingOp> pendingWrites = new Long2ObjectLinkedOpenHashMap<>();
+    private final AtomicBoolean drainScheduled = new AtomicBoolean();
     /** How often each key was taken out this session: a column made from the ground as it was before is not kept. */
     private final Map<Long, Integer> epochs = new ConcurrentHashMap<>();
+    private final AtomicInteger epochBase = new AtomicInteger();
+    private final AtomicInteger maxEpoch = new AtomicInteger();
     /** Keys taken out whose empty record is not written yet, which read as absent meanwhile. */
     private final Map<Long, Integer> removing = new ConcurrentHashMap<>();
     private final AtomicLong hits = new AtomicLong(), misses = new AtomicLong(), puts = new AtomicLong();
@@ -75,6 +104,11 @@ public final class FarStore implements AutoCloseable {
     private long lastSweep = System.nanoTime();
     /** Writer-thread running total of bytes on disk and bytes appended since the last live trim. */
     private long storedBytes, writtenSinceTrim;
+
+    private record PendingOp(long key, int epoch, boolean remove, boolean clearsRemove,
+                             @Nullable byte[] bytes, @Nullable Supplier<byte[]> supplier) {}
+
+    private record PreparedWrite(long key, boolean remove, @Nullable byte[] recordBytes, int packedLength) {}
 
     /**
      * @param stamp what the columns depend on beyond the ground: the mod's build and the generator; a store with
@@ -97,7 +131,15 @@ public final class FarStore implements AutoCloseable {
         if (closed) return;
         ready = false;
         writer.execute(() -> {
+            synchronized (queueLock) {
+                for (PendingOp op : pendingWrites.values()) {
+                    if (op.clearsRemove) removing.computeIfPresent(op.key, (k, count) -> count <= 1 ? null : count - 1);
+                }
+                pendingWrites.clear();
+            }
             for (Region region : regions.values()) region.close();
+            regions.clear();
+            existingRegions.clear();
             try { Files.deleteIfExists(directory.resolve("stamp")); }
             catch (IOException failure) { log.accept("Far terrain is not kept on disk this session: " + failure); return; }
             open();
@@ -114,16 +156,38 @@ public final class FarStore implements AutoCloseable {
                 if (found != null && !closed) log.accept("Far terrain kept on disk was made by another build or another set of blocks and biomes ("
                         + changed(found, wanted) + "); it is made again as it is seen");
                 clear();
+                existingRegions.clear();
                 storedBytes = 0;
                 writtenSinceTrim = 0;
                 Files.createDirectories(directory);
                 Files.writeString(file, wanted, StandardCharsets.UTF_8);
             } else {
-                trim(null);
+                existingRegions.clear();
+                scanExistingAndTrim(null, true);
             }
             ready = true;
         } catch (IOException | RuntimeException failure) {
             log.accept("Far terrain is not kept on disk this session: " + failure);
+        }
+    }
+
+    @Nullable private Long parseRegionKey(Path file) {
+        Path rel;
+        try { rel = directory.relativize(file); }
+        catch (IllegalArgumentException ignored) { return null; }
+        if (rel.getNameCount() != 2) return null;
+        String fileName = rel.getName(1).toString();
+        if (!fileName.endsWith(".far")) return null;
+        String stem = fileName.substring(0, fileName.length() - 4);
+        int dot = stem.indexOf('.');
+        if (dot <= 0 || dot >= stem.length() - 1) return null;
+        try {
+            int level = Integer.parseInt(rel.getName(0).toString());
+            int rx = Integer.parseInt(stem.substring(0, dot));
+            int rz = Integer.parseInt(stem.substring(dot + 1));
+            return Far.key(level, rx, rz);
+        } catch (NumberFormatException ignored) {
+            return null;
         }
     }
 
@@ -169,29 +233,37 @@ public final class FarStore implements AutoCloseable {
     }
 
     /**
-     * Deletes the files used longest ago until the store fits in nine tenths of its limit, closing
-     * any open region handles first so trimming is safe both on startup and during active writes.
-     * {@code keep}, if non-null, is the region just written and is skipped.
+     * Walks the store directory to populate {@link #existingRegions} (when {@code populateIndex} is true) and,
+     * if {@link #limit} is positive and exceeded, deletes the files used longest ago until the store fits in
+     * nine tenths of its limit. {@code keep}, if non-null, is the region just written and is skipped.
      */
-    private void trim(@Nullable Path keep) throws IOException {
-        if (limit <= 0 || !Files.isDirectory(directory)) return;
-        record Kept(Path file, long size, long used, long nano) {}
+    private void scanExistingAndTrim(@Nullable Path keep, boolean populateIndex) throws IOException {
+        if (!Files.isDirectory(directory)) return;
+        if (limit <= 0 && !populateIndex) return;
+        record Kept(Path file, @Nullable Long regionKey, long size, long used, long nano) {}
         Map<Path, Map.Entry<Long, Region>> live = new HashMap<>();
-        for (Map.Entry<Long, Region> entry : regions.entrySet()) live.put(entry.getValue().file, entry);
-        List<Kept> files = new ArrayList<>();
+        if (limit > 0) {
+            for (Map.Entry<Long, Region> entry : regions.entrySet()) live.put(entry.getValue().file, entry);
+        }
+        List<Kept> files = limit > 0 ? new ArrayList<>() : null;
         long[] total = new long[1];
         Files.walkFileTree(directory, new SimpleFileVisitor<>() {
             @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
                 if (file.getFileName().toString().endsWith(".far")) {
-                    Map.Entry<Long, Region> entry = live.get(file);
-                    long used = entry != null ? entry.getValue().usedMillis : attributes.lastModifiedTime().toMillis();
-                    long nano = entry != null ? entry.getValue().used : Long.MIN_VALUE;
-                    files.add(new Kept(file, attributes.size(), used, nano));
-                    total[0] += attributes.size();
+                    Long rk = parseRegionKey(file);
+                    if (populateIndex && rk != null) existingRegions.add(rk);
+                    if (files != null) {
+                        Map.Entry<Long, Region> entry = live.get(file);
+                        long used = entry != null ? entry.getValue().usedMillis : attributes.lastModifiedTime().toMillis();
+                        long nano = entry != null ? entry.getValue().used : Long.MIN_VALUE;
+                        files.add(new Kept(file, rk, attributes.size(), used, nano));
+                        total[0] += attributes.size();
+                    }
                 }
                 return FileVisitResult.CONTINUE;
             }
         });
+        if (files == null) return;
         storedBytes = total[0];
         writtenSinceTrim = 0;
         if (total[0] <= limit) return;
@@ -203,9 +275,11 @@ public final class FarStore implements AutoCloseable {
             if (kept.file.equals(keep)) continue;
             Map.Entry<Long, Region> entry = live.get(kept.file);
             if (entry != null) {
+                existingRegions.remove(entry.getKey());
                 entry.getValue().delete();
                 regions.remove(entry.getKey(), entry.getValue());
             } else {
+                if (kept.regionKey != null) existingRegions.remove(kept.regionKey);
                 Files.deleteIfExists(kept.file);
             }
             total[0] -= kept.size;
@@ -220,25 +294,59 @@ public final class FarStore implements AutoCloseable {
     }
 
     private Region region(long key) {
-        return regions.computeIfAbsent(regionKey(key), region -> new Region(directory.resolve(Integer.toString(Far.level(region)))
+        return regionByKey(regionKey(key));
+    }
+
+    private Region regionByKey(long rk) {
+        return regions.computeIfAbsent(rk, region -> new Region(directory.resolve(Integer.toString(Far.level(region)))
                 .resolve(Far.x(region) + "." + Far.z(region) + ".far")));
     }
 
     /** How often a key has been taken out so far; given to {@link #put} with a column made from the ground as it is now. */
-    public int epoch(long key) { return epochs.getOrDefault(key, 0); }
+    public int epoch(long key) {
+        if (Far.level(key) < Far.MIN_LEVEL) return 0;
+        int base = epochBase.get();
+        Integer stored = epochs.get(key);
+        return stored == null ? base : Math.max(base, stored);
+    }
+
+    private void bumpEpoch(long key) {
+        int[] out = new int[1];
+        epochs.compute(key, (k, prev) -> {
+            int next = Math.max(epochBase.get(), prev == null ? 0 : prev) + 1;
+            out[0] = next;
+            return next;
+        });
+        maxEpoch.accumulateAndGet(out[0], Math::max);
+        if (epochs.size() > MAX_EPOCHS) pruneEpochs();
+    }
+
+    private synchronized void pruneEpochs() {
+        if (epochs.size() <= MAX_EPOCHS) return;
+        resetEpochs();
+    }
+
+    private synchronized void resetEpochs() {
+        int nextBase = maxEpoch.incrementAndGet();
+        epochBase.accumulateAndGet(nextBase, Math::max);
+        epochs.clear();
+    }
 
     /** Any thread. The column kept for a key, as it was given to {@link #put}, or null. */
     @Nullable public byte[] get(long key) {
-        if (!ready || closed || removing.containsKey(key)) return null;
+        if (!ready || closed || Far.level(key) < Far.MIN_LEVEL || removing.containsKey(key)) return null;
+        long rk = regionKey(key);
+        // Fast lock-free cold-miss short-circuit: zero Files.exists() syscalls and zero lock acquisitions.
+        if (!existingRegions.contains(rk)) {
+            misses.incrementAndGet();
+            return null;
+        }
         byte[] found = null;
-        try { found = region(key).read(key); }
+        try { found = regionByKey(rk).read(key); }
         catch (java.nio.channels.ClosedChannelException stopped) {
             // A reader was interrupted (the world is closing), which closes the channel under it and under any
-            // other thread reading the same file: the file is whole, so it is kept and opened again when next asked. Dropped, every quit taken while far terrain loaded deleted the files
-            // being read, to be made again on the next visit.
-            // Closed, not forgotten (see sweep): a writer may hold this one, and two of a file would each keep
-            // their own idea of it. It opens again when next asked.
-            Region interrupted = regions.get(regionKey(key));
+            // other thread reading the same file: the file is whole, so it is kept and opened again when next asked.
+            Region interrupted = regions.get(rk);
             if (interrupted != null) interrupted.close();
         }
         catch (IOException | RuntimeException failure) {
@@ -252,46 +360,172 @@ public final class FarStore implements AutoCloseable {
     /**
      * Any thread. Keeps a column, unless its key was taken out since {@code epoch} was read: it was then made from
      * ground that has changed since, and the column made after the change is the one to keep.
+     * Level 0 ({@link Far#FINEST_LEVEL}) is transient zoomed detail and never stored on disk.
      */
     public void put(long key, int epoch, byte[] column) {
-        if (!ready || closed) return;
-        writer.execute(() -> {
-            if (!ready || epoch(key) != epoch) return;
-            try {
-                Region target = region(key);
-                long delta = target.append(key, column);
-                storedBytes = Math.max(0, storedBytes + delta);
-                if (delta > 0) writtenSinceTrim += delta;
-                puts.incrementAndGet();
-                long slack = Math.max(1L, limit / 8);
-                if (limit > 0 && storedBytes > limit + slack && writtenSinceTrim >= slack) trim(target.file);
-            } catch (IOException | RuntimeException failure) { drop(key, failure); }
-            sweep();
-        });
+        if (!ready || closed || Far.level(key) < Far.MIN_LEVEL) return;
+        enqueuePut(key, epoch, column, null);
+    }
+
+    /**
+     * Any thread. Lazily serializes and keeps a column on the background writer thread, keeping
+     * serialization and compression completely off the far worker threads.
+     */
+    public void put(long key, int epoch, Supplier<byte[]> columnSupplier) {
+        if (!ready || closed || Far.level(key) < Far.MIN_LEVEL) return;
+        enqueuePut(key, epoch, null, columnSupplier);
     }
 
     /** Any thread. Takes a column out, as when the ground under it changed; it reads as absent from now on. */
     public void remove(long key) {
-        if (closed) return;
-        epochs.merge(key, 1, Integer::sum);
-        removing.merge(key, 1, Integer::sum);
-        writer.execute(() -> {
-            try {
-                if (ready) {
-                    long delta = region(key).append(key, null);
-                    storedBytes = Math.max(0, storedBytes + delta);
-                }
-            } catch (IOException | RuntimeException failure) {
-                drop(key, failure);
-            } finally {
-                removing.computeIfPresent(key, (k, count) -> count <= 1 ? null : count - 1);
+        if (closed || Far.level(key) < Far.MIN_LEVEL) return;
+        bumpEpoch(key);
+        enqueueRemove(key);
+    }
+
+    private void enqueuePut(long key, int epoch, @Nullable byte[] bytes, @Nullable Supplier<byte[]> supplier) {
+        boolean schedule;
+        synchronized (queueLock) {
+            PendingOp existing = pendingWrites.get(key);
+            if (existing != null) {
+                pendingWrites.put(key, new PendingOp(key, epoch, false, existing.clearsRemove, bytes, supplier));
+            } else {
+                if (pendingWrites.size() >= MAX_PENDING_WRITES) return;
+                pendingWrites.put(key, new PendingOp(key, epoch, false, false, bytes, supplier));
             }
-        });
+            schedule = drainScheduled.compareAndSet(false, true);
+        }
+        if (schedule) scheduleDrain();
+    }
+
+    private void enqueueRemove(long key) {
+        boolean schedule;
+        synchronized (queueLock) {
+            PendingOp existing = pendingWrites.get(key);
+            if (existing != null && existing.clearsRemove) {
+                pendingWrites.put(key, new PendingOp(key, 0, true, true, null, null));
+            } else {
+                removing.merge(key, 1, Integer::sum);
+                pendingWrites.put(key, new PendingOp(key, 0, true, true, null, null));
+            }
+            schedule = drainScheduled.compareAndSet(false, true);
+        }
+        if (schedule) scheduleDrain();
+    }
+
+    private void scheduleDrain() {
+        try {
+            writer.execute(this::drainWrites);
+        } catch (java.util.concurrent.RejectedExecutionException shutDown) {
+            drainScheduled.set(false);
+        }
+    }
+
+    private @Nullable PendingOp pollPendingWrite() {
+        synchronized (queueLock) {
+            return pendingWrites.isEmpty() ? null : pendingWrites.removeFirst();
+        }
+    }
+
+    private boolean hasPendingWrites() {
+        synchronized (queueLock) {
+            return !pendingWrites.isEmpty();
+        }
+    }
+
+    /** Writer thread: prepares records (serialization + Deflater + CRC32) outside locks and batches appends per region. */
+    private void drainWrites() {
+        while (true) {
+            drainScheduled.set(false);
+            while (processOneBatch()) { /* continue until queue empties */ }
+            if (!hasPendingWrites() || !drainScheduled.compareAndSet(false, true)) return;
+        }
+    }
+
+    private boolean processOneBatch() {
+        List<PendingOp> ops = null;
+        int preparedBytes = 0;
+        Map<Long, List<PreparedWrite>> byRegion = null;
+        while (true) {
+            PendingOp op = pollPendingWrite();
+            if (op == null) break;
+            if (ops == null) {
+                ops = new ArrayList<>();
+                byRegion = new LinkedHashMap<>();
+            }
+            ops.add(op);
+            long rk = regionKey(op.key);
+            if (op.remove) {
+                if (ready) {
+                    byRegion.computeIfAbsent(rk, unused -> new ArrayList<>()).add(new PreparedWrite(op.key, true, null, 0));
+                }
+            } else {
+                boolean wrote = false;
+                if (ready && epoch(op.key) == op.epoch) {
+                    byte[] raw;
+                    try {
+                        raw = op.bytes != null ? op.bytes : (op.supplier != null ? op.supplier.get() : null);
+                    } catch (RuntimeException failure) {
+                        raw = null;
+                    }
+                    if (raw != null && ready && epoch(op.key) == op.epoch) {
+                        byte[] record = frameRecord(op.key, raw);
+                        preparedBytes += record.length;
+                        byRegion.computeIfAbsent(rk, unused -> new ArrayList<>()).add(new PreparedWrite(op.key, false, record, record.length - HEADER));
+                        wrote = true;
+                    }
+                }
+                if (!wrote && op.clearsRemove && ready) {
+                    // A put that coalesced over an earlier remove was skipped; still tombstone disk before releasing removing.
+                    byRegion.computeIfAbsent(rk, unused -> new ArrayList<>()).add(new PreparedWrite(op.key, true, null, 0));
+                }
+            }
+            if (ops.size() >= WRITE_BATCH_OPS || preparedBytes >= WRITE_BATCH_BYTES) break;
+        }
+        if (ops == null) return false;
+
+        try {
+            if (byRegion != null) {
+                for (Map.Entry<Long, List<PreparedWrite>> entry : byRegion.entrySet()) {
+                    long rk = entry.getKey();
+                    List<PreparedWrite> batch = entry.getValue();
+                    boolean anyPut = false;
+                    int putCount = 0;
+                    for (PreparedWrite w : batch) {
+                        if (!w.remove) { anyPut = true; putCount++; }
+                    }
+                    if (!anyPut && !existingRegions.contains(rk)) continue;
+                    Region target = regionByKey(rk);
+                    try {
+                        long delta = target.appendBatch(batch, anyPut);
+                        if (anyPut) existingRegions.add(rk);
+                        storedBytes = Math.max(0, storedBytes + delta);
+                        if (delta > 0) writtenSinceTrim += delta;
+                        if (putCount > 0) puts.addAndGet(putCount);
+                        long slack = Math.max(1L, limit / 8);
+                        if (limit > 0 && storedBytes > limit + slack && writtenSinceTrim >= slack) scanExistingAndTrim(target.file, false);
+                    } catch (IOException | RuntimeException failure) {
+                        dropRegion(rk, failure);
+                    }
+                }
+            }
+            sweep();
+        } finally {
+            for (PendingOp op : ops) {
+                if (op.clearsRemove) removing.computeIfPresent(op.key, (k, count) -> count <= 1 ? null : count - 1);
+            }
+        }
+        return hasPendingWrites();
     }
 
     /** A file that can't be read or written is deleted: all it held can be made again. */
     private void drop(long key, Exception failure) {
-        Region region = regions.remove(regionKey(key));
+        dropRegion(regionKey(key), failure);
+    }
+
+    private void dropRegion(long rk, Exception failure) {
+        existingRegions.remove(rk);
+        Region region = regions.remove(rk);
         if (region == null) return;
         log.accept("Far terrain file " + region.file + " could not be used and is dropped: " + failure);
         region.delete();
@@ -311,7 +545,7 @@ public final class FarStore implements AutoCloseable {
 
     /** Waits for the writes asked for so far; for tests and for closing. */
     void flush() {
-        try { writer.submit(() -> {}).get(); }
+        try { writer.submit(this::drainWrites).get(); }
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
         catch (java.util.concurrent.ExecutionException impossible) { throw new IllegalStateException(impossible); }
     }
@@ -320,6 +554,7 @@ public final class FarStore implements AutoCloseable {
         if (closed) return;
         closed = true;
         writer.execute(() -> {
+            drainWrites();
             for (Region region : regions.values()) region.close();
             regions.clear();
         });
@@ -328,23 +563,48 @@ public final class FarStore implements AutoCloseable {
         catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
     }
 
+    /** Compresses {@code column} and frames the full log record (header + CRC32 + packed bytes) outside any lock. */
+    private static byte[] frameRecord(long key, byte[] column) {
+        byte[] packed = deflate(column);
+        CRC32 check = CRC.get();
+        check.reset();
+        check.update(packed);
+        byte[] out = new byte[HEADER + packed.length];
+        ByteBuffer buf = ByteBuffer.wrap(out);
+        buf.putInt(MAGIC).putLong(key).putInt(packed.length).putInt((int) check.getValue()).put(packed);
+        return out;
+    }
+
+    private static byte[] frameTombstone(long key) {
+        CRC32 check = CRC.get();
+        check.reset();
+        byte[] out = new byte[HEADER];
+        ByteBuffer buf = ByteBuffer.wrap(out);
+        buf.putInt(MAGIC).putLong(key).putInt(0).putInt((int) check.getValue());
+        return out;
+    }
+
     private static byte[] deflate(byte[] bytes) {
-        Deflater deflater = new Deflater(Deflater.BEST_SPEED);
-        try {
-            deflater.setInput(bytes);
-            deflater.finish();
-            ByteArrayOutputStream out = new ByteArrayOutputStream(bytes.length / 4 + 64);
-            out.writeBytes(ByteBuffer.allocate(4).putInt(bytes.length).array());
-            byte[] buffer = new byte[8192];
-            while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer));
-            return out.toByteArray();
-        } finally { deflater.end(); }
+        Deflater deflater = DEFLATER.get();
+        deflater.reset();
+        deflater.setInput(bytes);
+        deflater.finish();
+        ByteArrayOutputStream out = new ByteArrayOutputStream(bytes.length / 4 + 64);
+        out.write((bytes.length >>> 24) & 0xFF);
+        out.write((bytes.length >>> 16) & 0xFF);
+        out.write((bytes.length >>> 8) & 0xFF);
+        out.write(bytes.length & 0xFF);
+        byte[] buffer = ZIP_SCRATCH.get();
+        while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer));
+        return out.toByteArray();
     }
 
     private static byte[] inflate(byte[] packed) throws IOException {
-        int size = ByteBuffer.wrap(packed).getInt();
+        if (packed.length < 4) throw new IOException("Far column too short");
+        int size = ((packed[0] & 0xFF) << 24) | ((packed[1] & 0xFF) << 16) | ((packed[2] & 0xFF) << 8) | (packed[3] & 0xFF);
         if (size < 0 || size > 64 << 20) throw new IOException("Far column of " + size + " bytes");
-        Inflater inflater = new Inflater();
+        Inflater inflater = INFLATER.get();
+        inflater.reset();
         try {
             inflater.setInput(packed, 4, packed.length - 4);
             byte[] bytes = new byte[size];
@@ -357,11 +617,12 @@ public final class FarStore implements AutoCloseable {
             return bytes;
         } catch (DataFormatException damaged) {
             throw new IOException(damaged);
-        } finally { inflater.end(); }
+        }
     }
 
     private static final class Region {
         final Path file;
+        private final ReentrantReadWriteLock rwLock = new ReentrantReadWriteLock();
         @Nullable private FileChannel channel;
         /** Where each live key's record starts, and its packed length. */
         @Nullable private Map<Long, long[]> index;
@@ -371,8 +632,8 @@ public final class FarStore implements AutoCloseable {
 
         Region(Path file) { this.file = file; }
 
-        /** Opens the file and reads its records' headers; the file ends at the first one that can't be right. */
-        private void open(boolean create) throws IOException {
+        /** Write lock held: opens the file and reads its records' headers; the file ends at the first one that can't be right. */
+        private void openLocked(boolean create) throws IOException {
             used = System.nanoTime();
             usedMillis = System.currentTimeMillis();
             if (index != null && (channel != null || !create)) return;
@@ -410,48 +671,103 @@ public final class FarStore implements AutoCloseable {
             index = found;
         }
 
-        synchronized byte[] read(long key) throws IOException {
-            open(false);
-            long[] place = index.get(key);
-            if (place == null || channel == null) return null;
-            ByteBuffer record = ByteBuffer.allocate(HEADER + (int) place[1]);
-            while (record.hasRemaining()) if (channel.read(record, place[0] + record.position()) < 0) throw new IOException("Far column past the file's end");
+        /** Concurrent readers share the read lock for pread; CRC32 and Inflater run outside all locks. */
+        @Nullable byte[] read(long key) throws IOException {
+            ByteBuffer record;
+            int packedLen;
+            while (true) {
+                rwLock.readLock().lock();
+                try {
+                    if (index != null) {
+                        used = System.nanoTime();
+                        usedMillis = System.currentTimeMillis();
+                        long[] place = index.get(key);
+                        if (place == null || channel == null) return null;
+                        packedLen = (int) place[1];
+                        record = ByteBuffer.allocate(HEADER + packedLen);
+                        while (record.hasRemaining()) {
+                            if (channel.read(record, place[0] + record.position()) < 0) throw new IOException("Far column past the file's end");
+                        }
+                        break;
+                    }
+                } finally {
+                    rwLock.readLock().unlock();
+                }
+                rwLock.writeLock().lock();
+                try {
+                    openLocked(false);
+                } finally {
+                    rwLock.writeLock().unlock();
+                }
+            }
             record.flip();
             record.position(16);
             int crc = record.getInt();
-            byte[] packed = new byte[(int) place[1]];
+            byte[] packed = new byte[packedLen];
             record.get(packed);
-            CRC32 check = new CRC32();
+            CRC32 check = CRC.get();
+            check.reset();
             check.update(packed);
             if ((int) check.getValue() != crc) throw new IOException("Far column fails its checksum");
             return inflate(packed);
         }
 
         /**
-         * Appends a column's record, or an empty one that takes the key out when {@code column} is null.
+         * Appends a batch of pre-framed column records and tombstones under one write lock.
          * Returns the net change in this file's size in bytes (including any compaction).
          */
-        synchronized long append(long key, @Nullable byte[] column) throws IOException {
-            open(column != null);
-            if (column == null && !index.containsKey(key)) return 0;
-            long before = size;
-            byte[] packed = column == null ? new byte[0] : deflate(column);
-            CRC32 check = new CRC32();
-            check.update(packed);
-            ByteBuffer record = ByteBuffer.allocate(HEADER + packed.length);
-            record.putInt(MAGIC).putLong(key).putInt(packed.length).putInt((int) check.getValue()).put(packed).flip();
-            long at = size;
-            while (record.hasRemaining()) channel.write(record, at + record.position());
-            size += HEADER + packed.length;
-            long[] old = column == null ? index.remove(key) : index.put(key, new long[]{at, packed.length});
-            if (old != null) live -= old[1] + HEADER;
-            if (column != null) live += packed.length + HEADER;
-            if (size - live > Math.max(COMPACT_BYTES, live)) compact();
-            return size - before;
+        long appendBatch(List<PreparedWrite> batch, boolean anyPut) throws IOException {
+            rwLock.writeLock().lock();
+            try {
+                openLocked(anyPut);
+                long before = size;
+                if (channel == null) return 0;
+                int totalBytes = 0;
+                List<byte[]> toWrite = new ArrayList<>(batch.size());
+                List<PreparedWrite> applied = new ArrayList<>(batch.size());
+                for (PreparedWrite w : batch) {
+                    if (w.remove) {
+                        if (!index.containsKey(w.key)) continue;
+                        byte[] tombstone = frameTombstone(w.key);
+                        toWrite.add(tombstone);
+                        applied.add(w);
+                        totalBytes += tombstone.length;
+                    } else if (w.recordBytes != null) {
+                        toWrite.add(w.recordBytes);
+                        applied.add(w);
+                        totalBytes += w.recordBytes.length;
+                    }
+                }
+                if (toWrite.isEmpty()) return 0;
+                long baseAt = size;
+                if (toWrite.size() == 1) {
+                    ByteBuffer buf = ByteBuffer.wrap(toWrite.get(0));
+                    while (buf.hasRemaining()) channel.write(buf, baseAt + buf.position());
+                } else {
+                    ByteBuffer combined = ByteBuffer.allocate(totalBytes);
+                    for (byte[] rec : toWrite) combined.put(rec);
+                    combined.flip();
+                    while (combined.hasRemaining()) channel.write(combined, baseAt + combined.position());
+                }
+                long at = baseAt;
+                for (int i = 0; i < applied.size(); i++) {
+                    PreparedWrite w = applied.get(i);
+                    int recLen = toWrite.get(i).length;
+                    long[] old = w.remove ? index.remove(w.key) : index.put(w.key, new long[]{at, w.packedLength});
+                    if (old != null) live -= old[1] + HEADER;
+                    if (!w.remove) live += w.packedLength + HEADER;
+                    at += recLen;
+                }
+                size = at;
+                if (size - live > Math.max(COMPACT_BYTES, live)) compactLocked();
+                return size - before;
+            } finally {
+                rwLock.writeLock().unlock();
+            }
         }
 
-        /** Writes the live records out to a new file that takes this one's place. */
-        private void compact() throws IOException {
+        /** Write lock held: writes the live records out to a new file that takes this one's place. */
+        private void compactLocked() throws IOException {
             Path temp = file.resolveSibling(file.getFileName() + ".tmp");
             Map<Long, long[]> moved = new HashMap<>();
             long at = 0;
@@ -468,27 +784,44 @@ public final class FarStore implements AutoCloseable {
             }
             channel.close();
             channel = null;
-            Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
+            SafeFiles.replace(temp, file, true);
             channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
             index = moved;
             size = live = at;
         }
 
-        synchronized void closeIfIdle(long now) {
-            if (now - used >= IDLE_NANOS) close();
+        void closeIfIdle(long now) {
+            if (now - used < IDLE_NANOS) return;
+            rwLock.writeLock().lock();
+            try {
+                if (now - used >= IDLE_NANOS) closeLocked();
+            } finally {
+                rwLock.writeLock().unlock();
+            }
         }
 
-        synchronized void close() {
+        void close() {
+            rwLock.writeLock().lock();
+            try { closeLocked(); }
+            finally { rwLock.writeLock().unlock(); }
+        }
+
+        private void closeLocked() {
             try { if (channel != null) channel.close(); }
             catch (IOException ignored) { /* nothing unwritten is lost: every append went straight to the file */ }
             channel = null;
             index = null;
         }
 
-        synchronized void delete() {
-            close();
-            try { Files.deleteIfExists(file); }
-            catch (IOException ignored) { /* it is dropped again the next time it fails */ }
+        void delete() {
+            rwLock.writeLock().lock();
+            try {
+                closeLocked();
+                try { Files.deleteIfExists(file); }
+                catch (IOException ignored) { /* it is dropped again the next time it fails */ }
+            } finally {
+                rwLock.writeLock().unlock();
+            }
         }
     }
 }

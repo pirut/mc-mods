@@ -19,10 +19,28 @@ import net.minecraft.world.level.block.state.BlockState;
  * rebuild.
  */
 final class FarLooks {
-    /** Ints per look: sprite u0, v0, u1, v1 (float bits), average RGB, tint RGB, pack block id, flags (and above them the material, see {@link #MATERIAL_SHIFT}). */
-    static final int INTS = 8;
+    /**
+     * Ints per look (3 {@code uvec4} texels):
+     * <ul>
+     *   <li>texel 0 {@code [0..3]}: sprite u0, v0, u1, v1 (float bits);</li>
+     *   <li>texel 1 {@code [4..7]}: average RGB, tint RGB, pack block id, flags (and above them the material, see {@link #MATERIAL_SHIFT});</li>
+     *   <li>texel 2 {@code [8..11]}: packed {@link FarTextureArray} layers ({@code baseLayer | overlayLayer << 16}),
+     *       overlay tint RGB, overlay mean ARGB, and extra material/surface flags.</li>
+     * </ul>
+     */
+    static final int INTS = 12;
+    /** Number of RGBA32UI texels stored per look in {@code earth_Looks}. */
+    static final int TEXELS = INTS / 4;
     /** Flag: the face shows its block texture rather than the texture's average colour. */
     static final int TEXTURED = 1;
+
+    /** Extra flags in texel 2 word {@code w} ({@code [11]}). */
+    static final int EXTRA_FOLIAGE = 1;
+    static final int EXTRA_GRASS_SIDE = 1 << 1;
+    static final int EXTRA_ROCK = 1 << 2;
+    static final int EXTRA_SNOW = 1 << 3;
+    static final int EXTRA_EMISSIVE = 1 << 4;
+    static final int EXTRA_CUTOUT = 1 << 5;
 
     /** Where a look's flags hold its Distant Horizons material: four bits, for packs drawn with their Distant Horizons program. */
     static final int MATERIAL_SHIFT = 4;
@@ -56,9 +74,16 @@ final class FarLooks {
         return 0;
     }
 
-    private record Key(BlockState state, int face, int tint, boolean textured) {}
+    /** Ceiling matching the 14-bit {@link FarMesher#VOXEL_LOOK_MASK} face field so look ids never wrap. */
+    static final int MAX_LOOKS = FarMesher.VOXEL_LOOK_MASK;
+    /** Start quantizing tints to 5 bits/channel before hitting {@link #MAX_LOOKS} so biome gradients coalesce cleanly. */
+    static final int QUANTIZE_FROM = MAX_LOOKS - 2048;
+
+    private record Key(BlockState state, int face, int tint, int overlayTint, boolean textured) {}
+    private record FallbackKey(BlockState state, int face, boolean textured) {}
 
     private final Object2IntOpenHashMap<Key> ids = new Object2IntOpenHashMap<>();
+    private final Object2IntOpenHashMap<FallbackKey> fallbackIds = new Object2IntOpenHashMap<>();
     private int[] data = new int[INTS * 1024];
     private BlockState[] states = new BlockState[1024];
     private int count, rebinds;
@@ -69,15 +94,47 @@ final class FarLooks {
     /** The id of a block's look on one side, in a biome. */
     synchronized int id(FarFaces faces, BlockState state, Direction direction, Holder<Biome> biome, boolean textured) {
         FarFaces.Face face = faces.face(state, direction);
-        int tint = faces.tint(state, biome, face);
-        Key key = new Key(state, direction.get3DDataValue(), tint, textured);
+        return id(state, direction, face, faces.tint(state, biome, face), faces.overlayTint(state, biome, face), textured);
+    }
+
+    /** Package-private core allocation with 14-bit {@link #MAX_LOOKS} quantization and overflow fallback. */
+    synchronized int id(BlockState state, Direction direction, FarFaces.Face face, int tint, int overlayTint, boolean textured) {
+        int faceIdx = direction.get3DDataValue();
+        tint &= 0xFFFFFF;
+        overlayTint &= 0xFFFFFF;
+        Key key = new Key(state, faceIdx, tint, overlayTint, textured);
         int id = ids.getOrDefault(key, -1);
         if (id >= 0) return id;
+        if (count >= QUANTIZE_FROM) {
+            tint &= 0xF8F8F8;
+            overlayTint &= 0xF8F8F8;
+            key = new Key(state, faceIdx, tint, overlayTint, textured);
+            id = ids.getOrDefault(key, -1);
+            if (id >= 0) return id;
+        }
+        if (count >= MAX_LOOKS) {
+            int untinted = ids.getOrDefault(new Key(state, faceIdx, 0xFFFFFF, 0xFFFFFF, textured), -1);
+            if (untinted >= 0) return untinted;
+            int same = fallbackIds.getOrDefault(new FallbackKey(state, faceIdx, textured), -1);
+            if (same >= 0) return same;
+            int alt = fallbackIds.getOrDefault(new FallbackKey(state, faceIdx, !textured), -1);
+            return alt >= 0 ? alt : 0;
+        }
         id = count++;
         if (count * INTS > data.length) data = Arrays.copyOf(data, data.length * 2);
         if (count > states.length) states = Arrays.copyOf(states, states.length * 2);
         states[id] = state;
         int at = id * INTS;
+        writeLook(at, state, direction, face, tint, overlayTint, textured);
+        ids.put(key, id);
+        FallbackKey fallback = new FallbackKey(state, faceIdx, textured);
+        if ((tint == 0xFFFFFF && overlayTint == 0xFFFFFF) || !fallbackIds.containsKey(fallback)) {
+            fallbackIds.put(fallback, id);
+        }
+        return id;
+    }
+
+    private void writeLook(int at, BlockState state, Direction direction, FarFaces.Face face, int tint, int overlayTint, boolean textured) {
         data[at] = Float.floatToIntBits(face.u0());
         data[at + 1] = Float.floatToIntBits(face.v0());
         data[at + 2] = Float.floatToIntBits(face.u1());
@@ -86,8 +143,25 @@ final class FarLooks {
         data[at + 5] = tint & 0xFFFFFF;
         data[at + 6] = blockId(state);
         data[at + 7] = flags(state, face, textured);
-        ids.put(key, id);
-        return id;
+        data[at + 8] = (face.layer() & 0xFFFF) | ((face.overlayLayer() & 0xFFFF) << 16);
+        data[at + 9] = overlayTint & 0xFFFFFF;
+        data[at + 10] = face.overlayRgb();
+        data[at + 11] = extraFlags(state, direction, face);
+    }
+
+    /** Extra surface classification flags packed into texel 2 word {@code w} for lighting, overlays, and cliff strata. */
+    static int extraFlags(BlockState state, Direction direction, FarFaces.Face face) {
+        int extra = 0;
+        int mat = material(state);
+        if (mat == 1) extra |= EXTRA_FOLIAGE;
+        if (direction.getAxis().isHorizontal() && (face.overlayLayer() != 0 || face.overlayRgb() != 0 || mat == 13)) {
+            extra |= EXTRA_GRASS_SIDE;
+        }
+        if (mat == 2 || mat == 7 || mat == 9 || mat == 10 || mat == 11) extra |= EXTRA_ROCK;
+        if (mat == 8) extra |= EXTRA_SNOW;
+        if (mat == 6 || mat == 15 || state.getLightEmission() > 0) extra |= EXTRA_EMISSIVE;
+        if (mat == 1 || (face.rgb() >>> 24) < 240) extra |= EXTRA_CUTOUT;
+        return extra;
     }
 
     /** A look's flags: textured only where the level wants textures and the face has one to show (see {@link FarFaces.Face#plain}). */
@@ -161,15 +235,19 @@ final class FarLooks {
     synchronized void reload(FarFaces faces) {
         for (var entry : ids.object2IntEntrySet()) {
             Key key = entry.getKey();
-            FarFaces.Face face = faces.face(key.state(), Direction.from3DDataValue(key.face()));
+            Direction direction = Direction.from3DDataValue(key.face());
+            FarFaces.Face face = faces.face(key.state(), direction);
             int at = entry.getIntValue() * INTS;
             data[at] = Float.floatToIntBits(face.u0());
             data[at + 1] = Float.floatToIntBits(face.v0());
             data[at + 2] = Float.floatToIntBits(face.u1());
             data[at + 3] = Float.floatToIntBits(face.v1());
             data[at + 4] = face.rgb() & 0xFFFFFF;
-            // A face can gain or lose its texture with the resource packs.
+            // A face can gain or lose its texture or overlay with the resource packs.
             data[at + 7] = flags(key.state(), face, key.textured());
+            data[at + 8] = (face.layer() & 0xFFFF) | ((face.overlayLayer() & 0xFFFF) << 16);
+            data[at + 10] = face.overlayRgb();
+            data[at + 11] = extraFlags(key.state(), direction, face);
         }
         reloads++;
         rebinds++;

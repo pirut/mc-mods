@@ -191,23 +191,27 @@ class ZoomSourceTest {
 
     @Test void editedCubesAboveRaiseTheRangeAndUntouchedOnesDoNot() throws Exception {
         Fake world = new Fake();
-        world.save(1, 9, 0, marked(SAVED), true);
+        world.save(0, 9, 0, marked(SAVED), true);
         assertEquals(5, tile(world, 12).maxY(), "untouched");
         world.save(1, 9, 0, marked(SAVED), false);
-        assertEquals(9, tile(world, 12).maxY(), "a saved build");
+        assertEquals(5, tile(world, 12).maxY(), "neighbor build does not inflate column (0,0)'s own range");
+        world.save(0, 9, 0, marked(SAVED), false);
+        assertEquals(9, tile(world, 12).maxY(), "a saved build in the column raises its range");
         Fake live = new Fake();
-        Cube tower = new Cube(-1, 8, 1, marked(LIVE));
+        Cube tower = new Cube(0, 8, 0, marked(LIVE));
         tower.edited = true;
         live.live.put(tower.key, tower);
-        assertEquals(8, tile(live, 12).maxY(), "a live build");
-        assertEquals(LIVE, marker(tile(live, 12), 8, -1, 1));
+        assertEquals(8, tile(live, 12).maxY(), "a live build in the column raises its range");
+        assertEquals(LIVE, marker(tile(live, 12), 8, 0, 0));
     }
 
-    @Test void aTilePastTheCapStaysFarTerrain() throws Exception {
+    @Test void aTilePastTheCapClampsVerticallyInsteadOfLeavingTallHole() throws Exception {
         Fake world = new Fake();
         world.save(0, 30, 0, marked(SAVED), false);
-        assertEquals(ZoomTileData.Status.TALL, tile(world, 12).status());
-        assertEquals(0, world.generated, "nothing made for it");
+        ZoomTileData data = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, data.status(), "tall column clamps vertically instead of returning TALL");
+        assertEquals(12, data.height(), "clamped height matches cap");
+        assertNotNull(data.topHalo(), "clamped top carries reduced halo for seamless lighting");
     }
 
     @Test void pendingDataIsAskedForAgainLater() throws Exception {
@@ -459,7 +463,7 @@ class ZoomSourceTest {
                 "freshly built output palette must not retain unused hidden DIAMOND_ORE entries");
     }
 
-    @Test void unsavedLiveHighBuildMatchesSavedHighBuildTallParity() throws Exception {
+    @Test void unsavedLiveHighBuildMatchesSavedHighBuildClampParity() throws Exception {
         Fake world = new Fake();
         // Unsaved live edited cube at y=30 (well above minY=4 + cap=12).
         Cube highLive = new Cube(0, 30, 0, marked(LIVE));
@@ -467,8 +471,9 @@ class ZoomSourceTest {
         world.live.put(highLive.key, highLive);
 
         ZoomTileData data = tile(world, 12);
-        assertEquals(ZoomTileData.Status.TALL, data.status(), "unsaved live high build produces TALL just like saved high build");
-        assertEquals(0, world.generated, "nothing generated for TALL tile");
+        assertEquals(ZoomTileData.Status.READY, data.status(), "unsaved live high build clamps cleanly just like saved high build");
+        assertEquals(12, data.height());
+        assertNotNull(data.topHalo());
     }
 
     @Test void solidOverhangAboveMaxYOccludesRoofOreWhileOpenSkyExposesIt() throws Exception {
@@ -543,7 +548,9 @@ class ZoomSourceTest {
     @Test void aSavedHighCubeWhoseLoadedCopyIsNowAirDoesNotRaiseTheRange() throws Exception {
         Fake world = new Fake();
         world.save(0, 30, 0, marked(SAVED), false);
-        assertEquals(ZoomTileData.Status.TALL, tile(world, 12).status(), "the stale save alone would be TALL");
+        ZoomTileData staleTall = tile(world, 12);
+        assertEquals(ZoomTileData.Status.READY, staleTall.status());
+        assertEquals(12, staleTall.height(), "the stale save alone raises the range to the cap");
         // The build was mined away: loaded, edited, and all air now. Its live contents win over the stale save.
         Cube mined = new Cube(0, 30, 0, new LevelChunkSection(biomes));
         mined.edited = true;
@@ -555,15 +562,15 @@ class ZoomSourceTest {
 
     @Test void aSavedHighBuildRaisesTheRangeLoadedOrNot() throws Exception {
         Fake world = new Fake();
-        world.save(1, 8, 0, marked(SAVED), false);
+        world.save(0, 8, 0, marked(SAVED), false);
         assertEquals(8, tile(world, 12).maxY());
         // Loaded again (edited is restored from the save) and still built: the live copy decides, and it still counts.
-        Cube loaded = new Cube(1, 8, 0, marked(LIVE));
+        Cube loaded = new Cube(0, 8, 0, marked(LIVE));
         loaded.edited = true;
         world.live.put(loaded.key, loaded);
         ZoomTileData data = tile(world, 12);
         assertEquals(8, data.maxY());
-        assertEquals(LIVE, marker(data, 8, 1, 0), "served from the loaded copy");
+        assertEquals(LIVE, marker(data, 8, 0, 0), "served from the loaded copy");
     }
 
     /** Stone cubes 4 and 5 in the middle column, with a diamond ore at the top face of cube 5 under (8, 16, 8). */
@@ -629,5 +636,47 @@ class ZoomSourceTest {
             sawRock |= sections.get(i).contains(rockId);
         }
         assertTrue(sawRock, "the parser does see the served stone");
+    }
+
+    @Test void unloadedNeighborhoodSkipsServerThreadLiveCopyHop() throws Exception {
+        Fake world = new Fake() {
+            @Override public boolean hasLoadedIn(int minX, int maxX, int minZ, int maxZ) { return false; }
+        };
+        int[] serverHops = {0};
+        ZoomSource.SnapshotResult res = ZoomSource.tile(world, 0, 0, 12, 4, 7L,
+                () -> false, () -> 7L, task -> {
+                    serverHops[0]++;
+                    while (!task.step(() -> true)) {}
+                }).get(10, TimeUnit.SECONDS);
+
+        assertEquals(0, serverHops[0], "unloaded 3x3 neighborhood skips the server-thread LiveCopyJob hop completely");
+        assertEquals(7L, res.revision());
+        assertEquals(ZoomTileData.Status.READY, res.data().status());
+        assertEquals(4, res.data().minY());
+        assertEquals(5, res.data().maxY());
+        assertEquals(GENERATED, marker(res.data(), 4, 0, 0));
+    }
+
+    @Test void sheerCliffClampsAroundFocusCyWithoutInflatingFlatNeighbor() throws Exception {
+        Fake world = new Fake() {
+            @Override public int lowestTop(int cx, int cz) { return (cx == 0 && cz == 0) ? 0 : 64; }
+            @Override public int highestTop(int cx, int cz) { return (cx == 0 && cz == 0) ? 320 : 70; }
+            @Override public boolean hasLoadedIn(int minX, int maxX, int minZ, int maxZ) { return false; }
+        };
+
+        // Sheer 320-block cliff at (0, 0) focused at cy=10 (Y=160): clamps to [4, 15] (12 cubes) with both reduced halos!
+        ZoomTileData cliff = ZoomSource.tile(world, 0, 0, 12, 10).get(10, TimeUnit.SECONDS);
+        assertEquals(ZoomTileData.Status.READY, cliff.status());
+        assertEquals(12, cliff.height());
+        assertEquals(4, cliff.minY());
+        assertEquals(15, cliff.maxY());
+        assertNotNull(cliff.topHalo(), "top clamped edge produces reduced top halo");
+        assertNotNull(cliff.bottomHalo(), "bottom clamped edge produces reduced bottom halo");
+
+        // Adjacent flat column (1, 0) keeps its own compact [4, 5] range instead of inheriting the neighbor cliff!
+        ZoomTileData flatNeighbor = ZoomSource.tile(world, 1, 0, 12, 4).get(10, TimeUnit.SECONDS);
+        assertEquals(ZoomTileData.Status.READY, flatNeighbor.status());
+        assertEquals(4, flatNeighbor.minY());
+        assertEquals(5, flatNeighbor.maxY());
     }
 }

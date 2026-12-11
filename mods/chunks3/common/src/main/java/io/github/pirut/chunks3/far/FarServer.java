@@ -12,9 +12,11 @@ import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
 import io.github.pirut.chunks3.gen.FarSurfacePacket;
 import io.github.pirut.chunks3.net.CubePayloads;
+import io.github.pirut.chunks3.net.LocalPipe;
 import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.diagnostics.PerfFailures;
 import io.github.pirut.chunks3.platform.Platform;
+import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.io.IOException;
@@ -30,13 +32,16 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import javax.annotation.Nullable;
 import net.minecraft.core.Holder;
 import net.minecraft.core.IdMap;
 import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -55,17 +60,29 @@ public final class FarServer {
      * player to 1,280 columns a second however fast the workers made them; a remote player's share of bytes a tick
      * (see {@link Throttle}) is what bounds the network.
      */
-    private static final int SEND_PER_TICK = Math.max(1, Integer.getInteger("chunks3.far.sendPerTick", 1024));
+    @Nullable private static final Integer SEND_PER_TICK_OVERRIDE = Integer.getInteger("chunks3.far.sendPerTick");
+    private static final int SEND_PER_TICK = Math.max(1, SEND_PER_TICK_OVERRIDE != null ? SEND_PER_TICK_OVERRIDE : 1024);
+    /** Local singleplayer sends are zero-copy pointer enqueues into {@link LocalPipe}; drain the full queue window per tick. */
+    private static final int LOCAL_SEND_PER_TICK = SEND_PER_TICK_OVERRIDE != null ? SEND_PER_TICK : Math.max(SEND_PER_TICK, 4096);
     /** Most quick stand-ins sent to a player in a tick: small, and what fills the view on arriving. */
     private static final int PREVIEWS_PER_TICK = 1024;
+    private static final int LOCAL_PREVIEWS_PER_TICK = Math.max(PREVIEWS_PER_TICK, 4096);
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
     private final CubeGenerator generator;
     private final CubeStorage storage;
     private final CubeCodec codec;
+    private final Registry<Biome> biomes;
     private final IdMap<Holder<Biome>> biomeIds;
     /** What players built, for the coarse levels whose voxels cover several cubes. */
     private final FarBuilds builds;
+    /** In-memory index of cube columns known to have edited (non-untouched) saved cubes, and columns verified clean. */
+    private final ReentrantReadWriteLock editIndexLock = new ReentrantReadWriteLock();
+    private final LongOpenHashSet editedCubeColumns = new LongOpenHashSet();
+    private final LongOpenHashSet cleanCubeColumns = new LongOpenHashSet();
+    private static final int CLEAN_CACHE_MAX = 262_144;
+    private static final LongOpenHashSet EMPTY_EDITED = new LongOpenHashSet();
+    private static final byte[] EMPTY_BYTES = new byte[0];
     /** Summarizes saved builds off the server thread, in the order they were saved. */
     private final java.util.concurrent.ExecutorService summarizer = java.util.concurrent.Executors.newSingleThreadExecutor(
             NamedThreads.daemon("Far builds", Thread.MIN_PRIORITY));
@@ -76,11 +93,10 @@ public final class FarServer {
     /** Cubes summarized since the world opened, which the reading of old saves leaves alone. */
     private final Set<Long> summarized = ConcurrentHashMap.newKeySet();
     /**
-     * Far workers kept busy: two on four to seven cores and half the cores less one on bigger machines (five on twelve, eleven on twenty-four), where fewer left most
-     * cores idle while the far terrain took minutes to refine. They run at low priority behind the
-     * cube workers. Set with {@code -Dchunks3.far.threads}.
+     * Far workers kept busy at once: {@code clamp(cores - 2, 2, 12)} by default (cooperatively yielding to
+     * quick stand-ins and active client meshers via {@link FarWorkers#giveWay}). Set with {@code -Dchunks3.far.threads}.
      */
-    static final int WORKERS = Math.clamp(Integer.getInteger("chunks3.far.threads", workersFor(Runtime.getRuntime().availableProcessors())), 2, 12);
+    static final int WORKERS = Math.clamp(Integer.getInteger("chunks3.far.threads", FarWorkers.defaultBusy(Runtime.getRuntime().availableProcessors())), 2, 12);
     /**
      * Most far columns made at once while most of them wait on downloads, as over a new place; see
      * {@link FarWorkers}. Only {@link #WORKERS} of them use the processor, so the rest need no cores:
@@ -130,30 +146,149 @@ public final class FarServer {
     private static final long STORE_BYTES = Math.max(0, Long.getLong("chunks3.far.storeMb", 2048)) << 20;
     private static final long CACHE_BYTES = 96L << 20;
 
-    /** Any thread. Finished columns by key, least recently used first out. */
-    private static final class Recent {
-        private final java.util.LinkedHashMap<Long, CubePayloads.FarColumnData> columns = new java.util.LinkedHashMap<>(1024, 0.75F, true);
-        private long bytes;
-        synchronized CubePayloads.FarColumnData get(long key) { return columns.get(key); }
-        synchronized void put(long key, CubePayloads.FarColumnData column) {
-            CubePayloads.FarColumnData old = columns.put(key, column);
-            bytes += column.size() - (old == null ? 0 : old.size());
-            trim(MemoryPressure.high() ? CACHE_BYTES / 4 : CACHE_BYTES);
+    /**
+     * Immutable in-memory far column: retains the live {@link FarSurfacePacket} or {@link LevelChunkSection}s
+     * for zero-copy singleplayer handoff via {@link LocalPipe}, and lazily encodes {@link CubePayloads.FarColumnData}
+     * bytes only when sending to a remote player or persisting to {@link FarStore}.
+     */
+    private static final class Entry {
+        final long key;
+        final int bottom;
+        final short[] drops;
+        final boolean preview;
+        @Nullable final FarSurfacePacket packet;
+        @Nullable final LevelChunkSection[] sections;
+        private final int estimatedBytes;
+        @Nullable private volatile CubePayloads.FarColumnData wire;
+
+        private Entry(long key, int bottom, short[] drops, boolean preview,
+                      @Nullable FarSurfacePacket packet, @Nullable LevelChunkSection[] sections,
+                      @Nullable CubePayloads.FarColumnData wire, int estimatedBytes) {
+            this.key = key;
+            this.bottom = bottom;
+            this.drops = drops;
+            this.preview = preview;
+            this.packet = packet;
+            this.sections = sections;
+            this.wire = wire;
+            this.estimatedBytes = estimatedBytes;
         }
-        /** Drops columns at once when memory runs short, rather than on the next one stored. */
-        synchronized void shed() { trim(MemoryPressure.high() ? CACHE_BYTES / 4 : CACHE_BYTES); }
-        private void trim(long most) {
-            for (var it = columns.values().iterator(); bytes > most && columns.size() > 1; ) {
-                bytes -= it.next().size();
-                it.remove();
+
+        static Entry ofPacket(long key, int bottom, short[] drops, FarSurfacePacket packet, boolean preview) {
+            int est = 528 + packet.runCount() * 6 + 64;
+            return new Entry(key, bottom, drops, preview, packet, null, null, est);
+        }
+
+        static Entry ofSections(long key, int bottom, short[] drops, LevelChunkSection[] sections, boolean preview) {
+            int nonNull = 0;
+            for (LevelChunkSection s : sections) if (s != null) nonNull++;
+            int est = 528 + sections.length * 4 + nonNull * 3072;
+            return new Entry(key, bottom, drops, preview, null, sections, null, est);
+        }
+
+        static Entry fromWire(CubePayloads.FarColumnData wire, @Nullable FarSurfacePacket packet, @Nullable LevelChunkSection[] sections) {
+            return new Entry(wire.key(), wire.bottom(), wire.drops(), wire.preview(), packet, sections, wire, wire.size());
+        }
+
+        int size() {
+            CubePayloads.FarColumnData w = wire;
+            return w != null ? w.size() : estimatedBytes;
+        }
+
+        boolean hasDirect() { return packet != null || sections != null; }
+
+        LocalPipe.FarColumn toLocal() {
+            return new LocalPipe.FarColumn(key, bottom, sections, drops, packet, preview, size());
+        }
+
+        long print() {
+            if (hasDirect()) return FarPrints.ofDirect(bottom, packet, sections, drops);
+            CubePayloads.FarColumnData w = wire;
+            return w == null ? 0L : FarPrints.of(w);
+        }
+
+        /** Lazily encodes wire bytes once (synchronized so PalettedContainer.write never runs concurrently). */
+        CubePayloads.FarColumnData wire(IdMap<Holder<Biome>> biomeIds) {
+            CubePayloads.FarColumnData ready = wire;
+            if (ready != null) return ready;
+            synchronized (this) {
+                ready = wire;
+                if (ready != null) return ready;
+                if (packet != null) {
+                    try {
+                        byte[] encoded = packet.encode(biomeIds);
+                        return wire = new CubePayloads.FarColumnData(key, bottom, List.of(), drops, encoded, preview);
+                    } catch (IOException tooLong) {
+                        List<LevelChunkSection> materialized = packet.materialize(biomeIds);
+                        List<byte[]> bytes = new ArrayList<>(materialized.size());
+                        for (LevelChunkSection s : materialized) bytes.add(s == null ? EMPTY_BYTES : CubeCodec.sectionBytes(s));
+                        return wire = new CubePayloads.FarColumnData(key, bottom, bytes, drops, preview);
+                    }
+                }
+                List<byte[]> bytes = new ArrayList<>(sections == null ? 0 : sections.length);
+                if (sections != null) {
+                    for (LevelChunkSection s : sections) bytes.add(s == null ? EMPTY_BYTES : CubeCodec.sectionBytes(s));
+                }
+                return wire = new CubePayloads.FarColumnData(key, bottom, bytes, drops, preview);
             }
         }
-        synchronized void remove(long key) {
-            CubePayloads.FarColumnData old = columns.remove(key);
-            if (old != null) bytes -= old.size();
+    }
+
+    /** Any thread. Finished columns sharded across 16 LRU stripes so far workers never contend on one lock. */
+    private static final class Recent {
+        private static final int STRIPES = 16;
+        private static final int STRIPE_MASK = STRIPES - 1;
+        private static final long STRIPE_BYTES = CACHE_BYTES / STRIPES;
+
+        private static final class Stripe {
+            final java.util.LinkedHashMap<Long, Entry> columns = new java.util.LinkedHashMap<>(64, 0.75F, true);
+            long bytes;
+
+            synchronized Entry get(long key) { return columns.get(key); }
+
+            synchronized void put(long key, Entry column) {
+                Entry old = columns.put(key, column);
+                bytes += column.size() - (old == null ? 0 : old.size());
+                trim(MemoryPressure.high() ? STRIPE_BYTES / 4 : STRIPE_BYTES);
+            }
+
+            synchronized void shed() { trim(MemoryPressure.high() ? STRIPE_BYTES / 4 : STRIPE_BYTES); }
+
+            private void trim(long most) {
+                for (var it = columns.values().iterator(); bytes > most && columns.size() > 1; ) {
+                    bytes -= it.next().size();
+                    it.remove();
+                }
+            }
+
+            synchronized void remove(long key) {
+                Entry old = columns.remove(key);
+                if (old != null) bytes -= old.size();
+            }
+
+            synchronized boolean containsKey(long key) { return columns.containsKey(key); }
+            synchronized int size() { return columns.size(); }
         }
-        synchronized boolean containsKey(long key) { return columns.containsKey(key); }
-        synchronized int size() { return columns.size(); }
+
+        private final Stripe[] stripes = new Stripe[STRIPES];
+
+        Recent() {
+            for (int i = 0; i < STRIPES; i++) stripes[i] = new Stripe();
+        }
+
+        private Stripe stripe(long key) { return stripes[(int) HashCommon.mix(key) & STRIPE_MASK]; }
+
+        Entry get(long key) { return stripe(key).get(key); }
+        void put(long key, Entry column) { stripe(key).put(key, column); }
+        /** Drops columns at once when memory runs short, rather than on the next one stored. */
+        void shed() { for (Stripe s : stripes) s.shed(); }
+        void remove(long key) { stripe(key).remove(key); }
+        boolean containsKey(long key) { return stripe(key).containsKey(key); }
+        int size() {
+            int total = 0;
+            for (Stripe s : stripes) total += s.size();
+            return total;
+        }
     }
 
     // Quick stand-ins ----------------------------------------------------------------------------
@@ -193,12 +328,12 @@ public final class FarServer {
      * an arrival.
      */
     private final java.util.concurrent.ThreadPoolExecutor previewWorkers = new java.util.concurrent.ThreadPoolExecutor(PREVIEW_WORKERS, PREVIEW_WORKERS, 30,
-            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.PriorityBlockingQueue<>(), NamedThreads.numbered("Far stand-ins", Thread.MIN_PRIORITY));
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.PriorityBlockingQueue<>(), NamedThreads.numbered("Far stand-ins", Thread.NORM_PRIORITY - 1));
     private final java.util.concurrent.atomic.AtomicLong previewOrder = new java.util.concurrent.atomic.AtomicLong();
-    private final ConcurrentHashMap<Long, CubePayloads.FarColumnData> previewCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Entry> previewCache = new ConcurrentHashMap<>();
     /** Stand-ins waiting or being made: true for one a player asked for, false for one only made ahead. */
     private final ConcurrentHashMap<Long, Boolean> previewMaking = new ConcurrentHashMap<>();
-    private final ConcurrentLinkedQueue<CubePayloads.FarColumnData> previewsMade = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<Entry> previewsMade = new ConcurrentLinkedQueue<>();
     private final AtomicInteger previewsSent = new AtomicInteger(), previewFailures = new AtomicInteger();
     private volatile long lastPreviewFailureLog;
 
@@ -218,9 +353,9 @@ public final class FarServer {
             try {
                 FarColumn column = new FarColumn();
                 generator.farPreview(Far.level(key), Far.x(key), Far.z(key), column);
-                List<byte[]> sections = new ArrayList<>(column.sections.size());
-                for (LevelChunkSection section : column.sections) sections.add(section == null ? new byte[0] : CubeCodec.sectionBytes(section));
-                CubePayloads.FarColumnData data = new CubePayloads.FarColumnData(key, column.bottom, sections, column.drops, true);
+                Entry data = column.sections.isEmpty() && column.packet != null
+                        ? Entry.ofPacket(key, column.bottom, column.drops, column.packet, true)
+                        : Entry.ofSections(key, column.bottom, column.drops, column.sections.toArray(LevelChunkSection[]::new), true);
                 if (previewCache.size() > PREVIEW_CACHE) previewCache.clear();
                 previewCache.put(key, data);
                 previewsMade.add(data);
@@ -310,13 +445,13 @@ public final class FarServer {
         Far.around(bx, bz, Math.max(Far.PREVIEW_LEVEL, Far.BACKDROP_LEVEL), key -> {
             counts[1]++;
             if (session.sent.contains(key)) return;
-            CubePayloads.FarColumnData real = cache.get(key);
+            Entry real = cache.get(key);
             if (real != null) {
                 counts[0]++;
                 if (session.queued.add(key)) session.outgoing.add(real);
                 return;
             }
-            CubePayloads.FarColumnData made = previewCache.get(key);
+            Entry made = previewCache.get(key);
             if (made == null) return;
             counts[0]++;
             session.queue(made);
@@ -324,7 +459,7 @@ public final class FarServer {
         // And the first real ground made ahead (see warmGround), which the backdrop gives way to.
         if (WARM_GROUND) ground(bx, bz, key -> {
             counts[1]++;
-            CubePayloads.FarColumnData real = cache.get(key);
+            Entry real = cache.get(key);
             if (real == null || session.sent.contains(key)) return;
             counts[0]++;
             if (session.queued.add(key)) session.outgoing.add(real);
@@ -362,13 +497,13 @@ public final class FarServer {
         for (long key : keys) {
             // Round the player, or anywhere in reach for the few a zoomed view asks where it looks.
             if (!Far.valid(key) || !generator.farPreviews(Far.level(key)) || !Far.inReach(key, bx, bz) || session.sent.contains(key)) continue;
-            CubePayloads.FarColumnData real = cache.get(key);
+            Entry real = cache.get(key);
             if (real != null) {
                 // The real column is at hand: it goes in the stand-in's place.
                 if (session.queued.add(key)) session.outgoing.add(real);
                 continue;
             }
-            CubePayloads.FarColumnData made = previewCache.get(key);
+            Entry made = previewCache.get(key);
             if (made != null) { session.queue(made); continue; }
             if (session.previewsWanted.size() >= PREVIEW_QUEUE) continue;
             session.previewsWanted.add(key);
@@ -382,7 +517,10 @@ public final class FarServer {
     private final FarPrints prints = new FarPrints();
     private final ConcurrentLinkedQueue<Made> made = new ConcurrentLinkedQueue<>();
     /** Columns that could not be made, or were skipped as their player had moved away; players may ask for them again. */
+    private record Skipped(UUID player, long key) {}
+
     private final ConcurrentLinkedQueue<Long> failed = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<Skipped> skippedKeys = new ConcurrentLinkedQueue<>();
     /** Columns whose data could not be had, given back to be asked for again every few seconds. */
     private final ConcurrentLinkedQueue<Long> missing = new ConcurrentLinkedQueue<>();
     private final AtomicInteger failures = new AtomicInteger(), skipped = new AtomicInteger(), unchanged = new AtomicInteger();
@@ -396,7 +534,7 @@ public final class FarServer {
     private volatile boolean closed;
 
     /** A finished column for one player, or for everyone holding it when {@code player} is null. */
-    private record Made(@Nullable UUID player, CubePayloads.FarColumnData column) {}
+    private record Made(@Nullable UUID player, Entry column) {}
 
     /**
      * Whether the far workers make each player's waiting columns best first by that player's latest plan (see
@@ -416,13 +554,13 @@ public final class FarServer {
         volatile boolean gone;
         final LongOpenHashSet queued = new LongOpenHashSet();
         final LongOpenHashSet sent = new LongOpenHashSet();
-        final ArrayDeque<CubePayloads.FarColumnData> outgoing = new ArrayDeque<>();
+        final ArrayDeque<Entry> outgoing = new ArrayDeque<>();
         /** Quick stand-ins asked for and not made yet, and those ready to send, which go first. */
         final LongOpenHashSet previewsWanted = new LongOpenHashSet();
-        final ArrayDeque<CubePayloads.FarColumnData> previews = new ArrayDeque<>();
+        final ArrayDeque<Entry> previews = new ArrayDeque<>();
         /** The keys of those ready to send, so one asked for again while it waits its turn goes once. */
         final LongOpenHashSet previewsQueued = new LongOpenHashSet();
-        void queue(CubePayloads.FarColumnData standIn) { if (previewsQueued.add(standIn.key())) previews.add(standIn); }
+        void queue(Entry standIn) { if (previewsQueued.add(standIn.key)) previews.add(standIn); }
         /** Where the stand-ins' data was last fetched round. */
         int preparedX = Integer.MIN_VALUE / 2, preparedZ = Integer.MIN_VALUE / 2, preparedFineX = Integer.MIN_VALUE / 2, preparedFineZ = Integer.MIN_VALUE / 2;
         /**
@@ -443,6 +581,7 @@ public final class FarServer {
         this.generator = generator;
         this.storage = storage;
         this.codec = codec;
+        this.biomes = biomes;
         this.biomeIds = biomes.asHolderIdMap();
         this.previews = generator.farPreviews(Far.MAX_LEVEL);
         this.blocks = generator.farBlocks();
@@ -581,7 +720,7 @@ public final class FarServer {
                 session.zoomed.add(key);
             }
             session.queued.add(key);
-            CubePayloads.FarColumnData cached = cache.get(key);
+            Entry cached = cache.get(key);
             if (cached != null) session.outgoing.add(cached);
             else if (SCHEDULE) {
                 synchronized (session.waiting) { session.waiting.put(key, zoomed); }
@@ -639,15 +778,16 @@ public final class FarServer {
     private void make(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
         {
             if (session != null && session.gone) { skipped.incrementAndGet(); return; }
-            // After a teleport the old place's columns can be thousands deep in the queue: skip them.
+            // After a teleport the old place's columns can be thousands deep in the queue: skip them
+            // for this player only so another player waiting on the same key is not unqueued.
             if (session != null && !(zoomed ? Far.inReach(key, session.bx, session.bz) : Far.near(key, session.bx, session.bz))) {
                 skipped.incrementAndGet();
-                failed.add(key);
+                if (player != null) skippedKeys.add(new Skipped(player, key));
                 return;
             }
             long start = System.nanoTime();
             try {
-                CubePayloads.FarColumnData column = make(key, player != null);
+                Entry column = make(key, player != null);
                 // Most saved edits (grass spreading, a placed torch) change nothing at a voxel's size.
                 if (player != null || !prints.remadeSame(key)) made.add(new Made(player, column));
                 else unchanged.incrementAndGet();
@@ -674,49 +814,80 @@ public final class FarServer {
 
     /** A saved cube changed: its columns at the levels that can show it get remade for everyone holding them. */
     public void edited(int cubeX, int cubeZ) {
+        markColumnEdited(cubeX, cubeZ);
         for (int level = Far.FINEST_LEVEL; level <= Far.EDIT_LEVELS; level++) {
             long key = Far.key(level, cubeX >> level, cubeZ >> level);
+            notePreEditPrint(key);
             forget(key);
             prints.edited(key);
             stale.add(key);
         }
     }
 
+    private void markColumnEdited(int cubeX, int cubeZ) {
+        long col = CubeKey.column(cubeX, cubeZ);
+        editIndexLock.writeLock().lock();
+        try {
+            editedCubeColumns.add(col);
+            cleanCubeColumns.remove(col);
+        } finally {
+            editIndexLock.writeLock().unlock();
+        }
+    }
+
+    private void notePreEditPrint(long key) {
+        Entry prev = cache.get(key);
+        if (prev != null) prints.made(key, prev.print());
+    }
+
     /** A damaged save file was set aside: what was built there is gone from the ground, so from the far columns kept too. */
-    public void savesLost() { if (store != null) store.empty(); }
+    public void savesLost() {
+        editIndexLock.writeLock().lock();
+        try {
+            editedCubeColumns.clear();
+            cleanCubeColumns.clear();
+        } finally {
+            editIndexLock.writeLock().unlock();
+        }
+        if (store != null) store.empty();
+    }
 
     /** The ground under a column changed: it is made again when next wanted, not taken from memory or the disk. */
     private void forget(long key) {
         cache.remove(key);
-        if (store != null) store.remove(key);
+        if (store != null && Far.level(key) >= Far.MIN_LEVEL) store.remove(key);
     }
 
-    private CubePayloads.FarColumnData make(long key, boolean useCache) throws IOException {
+    private Entry make(long key, boolean useCache) throws IOException {
         if (useCache) {
-            CubePayloads.FarColumnData cached = cache.get(key);
+            Entry cached = cache.get(key);
             if (cached != null) return cached;
-            CubePayloads.FarColumnData kept = kept(key);
+            Entry kept = kept(key);
             if (kept != null) return kept;
         }
-        // Read before the ground is: a column whose ground changes while it is made is then not kept.
-        int epoch = store == null ? 0 : store.epoch(key);
         int level = Far.level(key);
+        // Transient zoomed level 0 stays in RAM cache only, never polluting or evicting the 2 GiB disk store.
+        boolean disk = store != null && level >= Far.MIN_LEVEL;
+        // Read before the ground is: a column whose ground changes while it is made is then not kept.
+        int epoch = disk ? store.epoch(key) : 0;
         FarColumn column = column(key);
-        byte[] runs = column.sections.isEmpty() && column.packet != null ? runs(level, Far.x(key), Far.z(key), column) : null;
-        CubePayloads.FarColumnData data;
-        if (runs != null) data = new CubePayloads.FarColumnData(key, column.bottom, List.of(), column.drops, runs);
-        else {
+        FarSurfacePacket runs = column.sections.isEmpty() && column.packet != null ? runs(level, Far.x(key), Far.z(key), column) : null;
+        Entry data;
+        if (runs != null) {
+            data = Entry.ofPacket(key, column.bottom, column.drops, runs, false);
+        } else {
             if (level <= Far.EDIT_LEVELS) foldSavedCubes(level, Far.x(key), Far.z(key), column);
             else foldBuilds(level, Far.x(key), Far.z(key), column);
-            List<byte[]> sections = new ArrayList<>(column.sections.size());
-            for (LevelChunkSection section : column.sections) sections.add(section == null ? new byte[0] : CubeCodec.sectionBytes(section));
-            data = new CubePayloads.FarColumnData(key, column.bottom, sections, column.drops);
+            data = Entry.ofSections(key, column.bottom, column.drops, column.sections.toArray(LevelChunkSection[]::new), false);
         }
         (runs != null ? madeRuns : madeDense).incrementAndGet();
-        prints.made(key, FarPrints.of(data));
+        if (prints.isPending(key)) prints.made(key, data.print());
         cache.put(key, data);
         previewCache.remove(key); // the real column is here: its stand-in is not asked for again
-        if (store != null) store.put(key, epoch, stored(data));
+        if (disk) {
+            final Entry entry = data;
+            store.put(key, epoch, () -> stored(entry.wire(biomeIds)));
+        }
         return data;
     }
 
@@ -742,44 +913,107 @@ public final class FarServer {
         return (cubeX, cubeZ) -> {
             if (cubeX < minX || cubeX >= minX + cubes || cubeZ < minZ || cubeZ >= minZ + cubes) return false;
             if (found[0] == null) {
-                LongOpenHashSet columns = new LongOpenHashSet();
                 if (level <= Far.EDIT_LEVELS) {
                     try {
-                        for (long cube : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
-                            CompoundTag tag = storage.read(cube);
-                            if (tag != null && !tag.getBoolean(CubeCodec.UNTOUCHED)) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
-                        }
+                        found[0] = collectEditedColumns(minX, minX + cubes - 1, minZ, minZ + cubes - 1);
                     } catch (IOException failure) {
                         throw new java.io.UncheckedIOException(failure);
                     }
                 } else {
-                    for (long cube : builds.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1).keySet()) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
+                    var inBuilds = builds.in(minX, minX + cubes - 1, minZ, minZ + cubes - 1);
+                    if (inBuilds.isEmpty()) found[0] = EMPTY_EDITED;
+                    else {
+                        LongOpenHashSet columns = new LongOpenHashSet();
+                        for (long cube : inBuilds.keySet()) columns.add(CubeKey.pack(CubeKey.x(cube), 0, CubeKey.z(cube)));
+                        found[0] = columns;
+                    }
                 }
-                found[0] = columns;
             }
-            return found[0].contains(CubeKey.pack(cubeX, 0, cubeZ));
+            return !found[0].isEmpty() && found[0].contains(CubeKey.pack(cubeX, 0, cubeZ));
         };
+    }
+
+    /** Ensures all cube columns in {@code [minX, maxX] x [minZ, maxZ]} are indexed against {@link #storage}. */
+    private void scanEditBox(int minX, int maxX, int minZ, int maxZ) throws IOException {
+        LongOpenHashSet foundEdited = null;
+        for (long cube : storage.savedIn(minX, maxX, minZ, maxZ)) {
+            CompoundTag tag = storage.read(cube);
+            if (tag != null && !tag.getBoolean(CubeCodec.UNTOUCHED)) {
+                if (foundEdited == null) foundEdited = new LongOpenHashSet();
+                foundEdited.add(CubeKey.column(CubeKey.x(cube), CubeKey.z(cube)));
+            }
+        }
+        editIndexLock.writeLock().lock();
+        try {
+            if (cleanCubeColumns.size() > CLEAN_CACHE_MAX) cleanCubeColumns.clear();
+            if (foundEdited != null) {
+                for (LongIterator it = foundEdited.iterator(); it.hasNext(); ) {
+                    long col = it.nextLong();
+                    editedCubeColumns.add(col);
+                    cleanCubeColumns.remove(col);
+                }
+            }
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                for (int cx = minX; cx <= maxX; cx++) {
+                    long col = CubeKey.column(cx, cz);
+                    if (!editedCubeColumns.contains(col)) cleanCubeColumns.add(col);
+                }
+            }
+        } finally {
+            editIndexLock.writeLock().unlock();
+        }
+    }
+
+    private LongOpenHashSet collectEditedColumns(int minX, int maxX, int minZ, int maxZ) throws IOException {
+        boolean allKnown = true;
+        LongOpenHashSet matched = null;
+        editIndexLock.readLock().lock();
+        try {
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                for (int cx = minX; cx <= maxX; cx++) {
+                    long col = CubeKey.column(cx, cz);
+                    if (editedCubeColumns.contains(col)) {
+                        if (matched == null) matched = new LongOpenHashSet();
+                        matched.add(CubeKey.pack(cx, 0, cz));
+                    } else if (allKnown && !cleanCubeColumns.contains(col)) {
+                        allKnown = false;
+                    }
+                }
+            }
+        } finally {
+            editIndexLock.readLock().unlock();
+        }
+        if (allKnown) return matched == null ? EMPTY_EDITED : matched;
+        scanEditBox(minX, maxX, minZ, maxZ);
+        matched = null;
+        editIndexLock.readLock().lock();
+        try {
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                for (int cx = minX; cx <= maxX; cx++) {
+                    if (editedCubeColumns.contains(CubeKey.column(cx, cz))) {
+                        if (matched == null) matched = new LongOpenHashSet();
+                        matched.add(CubeKey.pack(cx, 0, cz));
+                    }
+                }
+            }
+        } finally {
+            editIndexLock.readLock().unlock();
+        }
+        return matched == null ? EMPTY_EDITED : matched;
     }
 
     /** For tests: waits until every summary asked for so far is kept. */
     void settle() throws Exception { summarizer.submit(() -> {}).get(); }
 
     /**
-     * A column its generator left as runs alone, ready to send that way; or null once it has been filled into
+     * A column its generator left as runs alone, kept directly without encoding; or null once it has been filled into
      * sections instead, because something built stands in it or (see {@link #CHECK_PACKETS}) the runs came out wrong.
      */
-    @Nullable private byte[] runs(int level, int columnX, int columnZ, FarColumn column) throws IOException {
+    @Nullable private FarSurfacePacket runs(int level, int columnX, int columnZ, FarColumn column) throws IOException {
         FarSurfacePacket packet = column.packet;
         boolean built = level <= Far.EDIT_LEVELS ? edited(level, columnX, columnZ) : !builds.in(columnX << level,
                 (columnX << level) + (1 << level) - 1, columnZ << level, (columnZ << level) + (1 << level) - 1).isEmpty();
-        if (!built) {
-            try {
-                byte[] runs = packet.encode(biomeIds);
-                if (!CHECK_PACKETS || sameAsDense(level, columnX, columnZ, column)) return runs;
-            } catch (IOException tooLong) {
-                // Sent as sections below.
-            }
-        }
+        if (!built && (!CHECK_PACKETS || sameAsDense(level, columnX, columnZ, column))) return packet;
         column.sections.addAll(packet.materialize(biomeIds));
         return null;
     }
@@ -787,9 +1021,31 @@ public final class FarServer {
     /** Whether a saved cube that is no longer as generated stands over a column, so the column must show it. */
     private boolean edited(int level, int columnX, int columnZ) throws IOException {
         int cubes = 1 << level, minX = columnX * cubes, minZ = columnZ * cubes;
-        for (long cube : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
-            CompoundTag tag = storage.read(cube);
-            if (tag != null && !tag.getBoolean(CubeCodec.UNTOUCHED)) return true;
+        int maxX = minX + cubes - 1, maxZ = minZ + cubes - 1;
+        boolean allKnown = true;
+        editIndexLock.readLock().lock();
+        try {
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                for (int cx = minX; cx <= maxX; cx++) {
+                    long col = CubeKey.column(cx, cz);
+                    if (editedCubeColumns.contains(col)) return true;
+                    if (allKnown && !cleanCubeColumns.contains(col)) allKnown = false;
+                }
+            }
+        } finally {
+            editIndexLock.readLock().unlock();
+        }
+        if (allKnown) return false;
+        scanEditBox(minX, maxX, minZ, maxZ);
+        editIndexLock.readLock().lock();
+        try {
+            for (int cz = minZ; cz <= maxZ; cz++) {
+                for (int cx = minX; cx <= maxX; cx++) {
+                    if (editedCubeColumns.contains(CubeKey.column(cx, cz))) return true;
+                }
+            }
+        } finally {
+            editIndexLock.readLock().unlock();
         }
         return false;
     }
@@ -811,17 +1067,37 @@ public final class FarServer {
     }
 
     /** The column kept on disk for a key, or null; one that can't be read back is made again. */
-    @Nullable private CubePayloads.FarColumnData kept(long key) {
-        if (store == null) return null;
+    @Nullable private Entry kept(long key) {
+        if (store == null || Far.level(key) < Far.MIN_LEVEL) return null;
         byte[] bytes = store.get(key);
         if (bytes == null) return null;
-        CubePayloads.FarColumnData data;
-        try { data = stored(key, bytes); }
-        catch (RuntimeException damaged) {
+        CubePayloads.FarColumnData wire;
+        FarSurfacePacket packet = null;
+        LevelChunkSection[] sections = null;
+        try {
+            wire = stored(key, bytes);
+            // Unpack in parallel on this far worker thread when a local client is attached so warm disk hits stay zero-copy.
+            if (LocalPipe.hasLocalClient()) {
+                if (wire.compact()) {
+                    packet = FarSurfacePacket.decode(wire.packet(), biomeIds);
+                    if (packet.level() != Far.level(key)) {
+                        store.remove(key);
+                        return null;
+                    }
+                } else {
+                    sections = new LevelChunkSection[wire.sections().size()];
+                    for (int i = 0; i < sections.length; i++) {
+                        byte[] sb = wire.sections().get(i);
+                        if (sb.length > 0) sections[i] = CubeCodec.readSection(sb, biomes);
+                    }
+                }
+            }
+        } catch (IOException | RuntimeException damaged) {
             store.remove(key);
             return null;
         }
-        prints.made(key, FarPrints.of(data));
+        Entry data = Entry.fromWire(wire, packet, sections);
+        if (prints.isPending(key)) prints.made(key, data.print());
         cache.put(key, data);
         previewCache.remove(key); // the real column is here: its stand-in is not asked for again
         return data;
@@ -835,6 +1111,7 @@ public final class FarServer {
      * waterlogged block stays one; the voxel columns' drops then follow the ground and water as they now stand.
      */
     private void foldSavedCubes(int level, int columnX, int columnZ, FarColumn column) throws IOException {
+        if (!edited(level, columnX, columnZ)) return;
         int perCube = 16 >> level, cubes = 1 << level;
         boolean blocks = level == Far.FINEST_LEVEL, folded = false;
         int minX = columnX * cubes, minZ = columnZ * cubes;
@@ -941,6 +1218,7 @@ public final class FarServer {
             storage.forEachSaved((cubeKey, tag) -> {
                 if (closed) throw new java.util.concurrent.CancellationException();
                 if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
+                markColumnEdited(CubeKey.x(cubeKey), CubeKey.z(cubeKey));
                 counts[0]++;
                 FarBuilds.Summary summary = FarBuilds.summarize(codec.read(tag).section().getStates(),
                         CubeKey.x(cubeKey), CubeKey.y(cubeKey), CubeKey.z(cubeKey), generator::surfaceY);
@@ -1010,27 +1288,32 @@ public final class FarServer {
     /** Sends finished columns, a few per player per tick, remakes edited ones and forgets players who left. */
     public void tick(Iterable<ServerPlayer> players) {
         ticks++;
+        for (Skipped skip; (skip = skippedKeys.poll()) != null; ) {
+            Session session = sessions.get(skip.player);
+            if (session != null) session.unqueue(skip.key);
+        }
         for (Long key; (key = failed.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
         if (ticks % 100 == 0) for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
         for (Long cube; (cube = rebuilt.poll()) != null; ) {
             int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
             for (int level = Far.EDIT_LEVELS + 1; level <= Far.MAX_LEVEL; level++) {
                 long key = Far.key(level, cubeX >> level, cubeZ >> level);
+                notePreEditPrint(key);
                 forget(key);
                 prints.edited(key);
                 stale.add(key);
             }
         }
         workers.giveWay(GIVE_WAY ? previewsAtWork.get() : 0);
-        for (CubePayloads.FarColumnData standIn; (standIn = previewsMade.poll()) != null; )
-            for (Session session : sessions.values()) if (session.previewsWanted.remove(standIn.key())) session.queue(standIn);
+        for (Entry standIn; (standIn = previewsMade.poll()) != null; )
+            for (Session session : sessions.values()) if (session.previewsWanted.remove(standIn.key)) session.queue(standIn);
         for (Made done; (done = made.poll()) != null; ) {
             if (done.player != null) {
                 Session session = sessions.get(done.player);
                 if (session != null) session.outgoing.add(done.column);
                 continue;
             }
-            for (Session session : sessions.values()) if (session.sent.contains(done.column.key())) session.outgoing.add(done.column);
+            for (Session session : sessions.values()) if (session.sent.contains(done.column.key)) session.outgoing.add(done.column);
         }
         if (!stale.isEmpty()) {
             for (LongIterator it = stale.iterator(); it.hasNext(); ) {
@@ -1049,23 +1332,25 @@ public final class FarServer {
             if (session == null) continue;
             session.bx = player.getBlockX();
             session.bz = player.getBlockZ();
+            ResourceKey<Level> dimension = player.serverLevel().dimension();
+            boolean local = LocalPipe.isLocal(player, dimension);
+            int previewLimit = local ? LOCAL_PREVIEWS_PER_TICK : PREVIEWS_PER_TICK;
+            int sendLimit = local ? LOCAL_SEND_PER_TICK : SEND_PER_TICK;
             int bytes = Throttle.allowance(player), n = 0;
             // Stand-ins first: they are what fills the view at once. One whose real column went out already is dropped.
-            for (int standIns = 0; standIns < PREVIEWS_PER_TICK && bytes > 0 && !session.previews.isEmpty(); ) {
-                CubePayloads.FarColumnData standIn = session.previews.poll();
-                session.previewsQueued.remove(standIn.key());
-                if (session.sent.contains(standIn.key())) continue;
-                Platform.INSTANCE.sendToPlayer(player, standIn);
+            for (int standIns = 0; standIns < previewLimit && bytes > 0 && !session.previews.isEmpty(); ) {
+                Entry standIn = session.previews.poll();
+                session.previewsQueued.remove(standIn.key);
+                if (session.sent.contains(standIn.key)) continue;
+                bytes -= sendEntry(player, dimension, local, standIn);
                 previewsSent.incrementAndGet();
-                bytes -= standIn.size();
                 standIns++;
             }
-            for (; n < SEND_PER_TICK && bytes > 0 && !session.outgoing.isEmpty(); n++) {
-                CubePayloads.FarColumnData column = session.outgoing.poll();
-                session.unqueue(column.key());
-                session.sent.add(column.key());
-                Platform.INSTANCE.sendToPlayer(player, column);
-                bytes -= column.size();
+            for (; n < sendLimit && bytes > 0 && !session.outgoing.isEmpty(); n++) {
+                Entry column = session.outgoing.poll();
+                session.unqueue(column.key);
+                session.sent.add(column.key);
+                bytes -= sendEntry(player, dimension, local, column);
             }
             if (ticks % 200 == 0) {
                 int bx = player.getBlockX(), bz = player.getBlockZ();
@@ -1081,6 +1366,13 @@ public final class FarServer {
             lanes.remove(entry.getValue());
             return true;
         });
+    }
+
+    private int sendEntry(ServerPlayer player, ResourceKey<Level> dimension, boolean local, Entry entry) {
+        if (local && entry.hasDirect() && LocalPipe.sendFar(dimension, entry.toLocal())) return 0;
+        CubePayloads.FarColumnData wire = entry.wire(biomeIds);
+        Platform.INSTANCE.sendToPlayer(player, wire);
+        return wire.size();
     }
 
     public int cached() { return cache.size(); }
