@@ -517,7 +517,10 @@ public final class FarServer {
     private final FarPrints prints = new FarPrints();
     private final ConcurrentLinkedQueue<Made> made = new ConcurrentLinkedQueue<>();
     /** Columns that could not be made, or were skipped as their player had moved away; players may ask for them again. */
+    private record Skipped(UUID player, long key) {}
+
     private final ConcurrentLinkedQueue<Long> failed = new ConcurrentLinkedQueue<>();
+    private final ConcurrentLinkedQueue<Skipped> skippedKeys = new ConcurrentLinkedQueue<>();
     /** Columns whose data could not be had, given back to be asked for again every few seconds. */
     private final ConcurrentLinkedQueue<Long> missing = new ConcurrentLinkedQueue<>();
     private final AtomicInteger failures = new AtomicInteger(), skipped = new AtomicInteger(), unchanged = new AtomicInteger();
@@ -775,10 +778,11 @@ public final class FarServer {
     private void make(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
         {
             if (session != null && session.gone) { skipped.incrementAndGet(); return; }
-            // After a teleport the old place's columns can be thousands deep in the queue: skip them.
+            // After a teleport the old place's columns can be thousands deep in the queue: skip them
+            // for this player only so another player waiting on the same key is not unqueued.
             if (session != null && !(zoomed ? Far.inReach(key, session.bx, session.bz) : Far.near(key, session.bx, session.bz))) {
                 skipped.incrementAndGet();
-                failed.add(key);
+                if (player != null) skippedKeys.add(new Skipped(player, key));
                 return;
             }
             long start = System.nanoTime();
@@ -1284,6 +1288,10 @@ public final class FarServer {
     /** Sends finished columns, a few per player per tick, remakes edited ones and forgets players who left. */
     public void tick(Iterable<ServerPlayer> players) {
         ticks++;
+        for (Skipped skip; (skip = skippedKeys.poll()) != null; ) {
+            Session session = sessions.get(skip.player);
+            if (session != null) session.unqueue(skip.key);
+        }
         for (Long key; (key = failed.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
         if (ticks % 100 == 0) for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
         for (Long cube; (cube = rebuilt.poll()) != null; ) {
@@ -1296,7 +1304,7 @@ public final class FarServer {
                 stale.add(key);
             }
         }
-        workers.giveWay((GIVE_WAY ? previewsAtWork.get() : 0) + FarWorkers.activeMeshers());
+        workers.giveWay(GIVE_WAY ? previewsAtWork.get() : 0);
         for (Entry standIn; (standIn = previewsMade.poll()) != null; )
             for (Session session : sessions.values()) if (session.previewsWanted.remove(standIn.key)) session.queue(standIn);
         for (Made done; (done = made.poll()) != null; ) {

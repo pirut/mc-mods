@@ -170,4 +170,15 @@ class MemoryPressureTest {
             assertNotNull(hook);
         }
     }
+
+    @Test
+    void ignoresNonEvacuatingConcurrentGcNotifications() {
+        assertFalse(MemoryPressure.Watcher.evacuatingCollector("G1 Concurrent GC"));
+        assertTrue(MemoryPressure.Watcher.evacuatingCollector("G1 Young Generation"));
+        assertTrue(MemoryPressure.Watcher.evacuatingCollector("G1 Old Generation"));
+        assertFalse(MemoryPressure.Watcher.evacuatingNotification("G1 Concurrent GC", "end of GC cycle"));
+        assertFalse(MemoryPressure.Watcher.evacuatingNotification("G1 Young Generation", "no GC"));
+        assertTrue(MemoryPressure.Watcher.evacuatingNotification("G1 Young Generation", "end of minor GC"));
+        assertTrue(MemoryPressure.Watcher.evacuatingNotification("G1 Old Generation", "end of major GC"));
+    }
 }

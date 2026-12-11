@@ -126,7 +126,7 @@ public final class Chunks3Config {
     /** How many far levels are drawn with block textures; coarser ones use flat colours. Read at start. */
     public static final IntValue FAR_TEXTURED_LEVELS = new IntValue("farTexturedLevels", Far.MAX_LEVEL, 0, Far.MAX_LEVEL);
     /** Radius in blocks of the real-cube zoom patch around the crosshair (16 to 128, clamped by server ceiling). Applies at once. */
-    public static final IntValue ZOOM_PATCH_RADIUS = new IntValue("zoomPatchRadius", 80, 16, 128);
+    public static final IntValue ZOOM_PATCH_RADIUS = new IntValue("zoomPatchRadius", 96, 16, 128);
 
     public static final int DEFAULT_ZOOM_MAX_RADIUS = 128;
     public static final int DEFAULT_ZOOM_MAX_HEIGHT = 12;

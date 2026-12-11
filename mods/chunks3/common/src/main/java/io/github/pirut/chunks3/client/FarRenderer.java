@@ -1226,9 +1226,12 @@ public final class FarRenderer {
         hasSubmitCoords = true;
         zoom(player);
         if (patch != null) {
-            patch.setShaderPackActive(ShaderBlocks.packInUse());
-            if (ViewHeights.far(player.getEyePosition().y) != null) patch.drawsThisFrame("vertical view");
-            else patch.tick(zoomView != null, Minecraft.getInstance().gameRenderer.getMainCamera(), zoomFovFactor, curvature, FarLod.nearReach());
+            boolean pack = ShaderBlocks.packInUse();
+            patch.setShaderPackActive(pack);
+            if (pack && !patch.supportsShaderPack()) patch.drawsThisFrame("shader pack");
+            else if (ViewHeights.far(player.getEyePosition().y) != null) patch.drawsThisFrame("vertical view");
+            else patch.tick(zoomView != null, Minecraft.getInstance().gameRenderer.getMainCamera(), zoomFovFactor,
+                    focal > 0 && aspect > 0 ? aspect / focal : 0.0, curvature, FarLod.nearReach());
         }
         if (submittedFrame != frame) {
             submittedFrame = frame;
@@ -1611,7 +1614,7 @@ public final class FarRenderer {
         // One whose real column came and waits to be read stays, so the 192 asked for still count it (see FarDecodeQueue).
         requested.long2IntEntrySet().removeIf(entry -> FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
                 && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
-                ticks - entry.getIntValue() > RETRY_TICKS, decodes.waitingReal(entry.getLongKey())));
+                ticks - entry.getIntValue() > RETRY_TICKS, waitingReal(entry.getLongKey())));
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
         // everything else it sharpened only once the whole far view had loaded.
         plan = out.plan;
@@ -1708,13 +1711,17 @@ public final class FarRenderer {
      * is room for a second window over the usual one, or after a turn the old view's columns, all still asked for,
      * would leave none for the new view until they came.
      */
+    private boolean waitingReal(long key) {
+        return decodes.waitingReal(key) || LocalPipe.hasPendingFarReal(world.client().dimension(), key);
+    }
+
     private void refresh() {
         if (requested.isEmpty()) return;
         LongArrayList keys = new LongArrayList();
         LongArrayList fresh = new LongArrayList();
         int room = fillingPatch() ? 0 : Math.min(MOST_IN_FLIGHT, 2 * requestWindow()) - requested.size();
-        planned = FarRequests.again(plan, REFRESH, room, key -> requested.containsKey(key) && !decodes.waitingReal(key),
-                FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, decodes), keys, fresh);
+        planned = FarRequests.again(plan, REFRESH, room, key -> requested.containsKey(key) && !waitingReal(key),
+                FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal), keys, fresh);
         if (keys.isEmpty()) return;
         for (int i = 0; i < fresh.size(); i++) requested.put(fresh.getLong(i), ticks);
         Platform.INSTANCE.sendToServer(new CubePayloads.FarRequest(new long[0]));
@@ -1733,7 +1740,7 @@ public final class FarRenderer {
         int room = requestWindow() - requested.size();
         if (planned >= plan.size() || room <= 0) return;
         LongArrayList keys = new LongArrayList();
-        var onItsWay = FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, decodes);
+        var onItsWay = FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal);
         for (int packets = 0; packets < MAX_REQUEST_PACKETS_PER_TICK && planned < plan.size() && room > 0; packets++) {
             keys.clear();
             // A real column received and not read yet is on its way as much as one asked for; a stand-in waiting is not.
@@ -2669,6 +2676,8 @@ public final class FarRenderer {
         // Applying the terrain shader binds a shader pack's terrain buffers, which the far terrain draws into too.
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         shader.apply();
+        // Sync texture-array readiness before validating precise/prepass programs so prepassReady() validates the exact program set begin() draws.
+        gpu.syncTextureArray();
         // Far terrain without a pack draws in its own finer depth, so two faces a block or ten apart
         // kilometres out keep their order, zoomed or not (see FarPlainDepth); it begins after the
         // columns inside the reach, which stay in the game's depth.
@@ -2692,6 +2701,7 @@ public final class FarRenderer {
             var voxyPatch = ShaderBlocks.voxyPatch();
             FarLod.beginDraw(modelView, position.x, position.y, position.z, voxyPatch, gpu.voxyDrawBuffers(voxyPatch));
         }
+        gpu.syncTextureArray();
         if (own && gpu.depthPrepass && FarLod.prepassReady() && gpu.prepassReady(ShaderBlocks.voxyPatch())) {
             LevelPasses.active().patchDraws = patch != null && patchGate(patch, true, true, camera, heights == null);
             if (LevelPasses.active().patchDraws) gpu.patchMask(patch.mask(position, curvature, false));
@@ -4504,6 +4514,7 @@ public final class FarRenderer {
     }
 
     void close() {
+        FarZoom.finest = Far.MIN_LEVEL;
         if (plainDepth != null) plainDepth.close();
         if (patch != null) patch.close();
         FarWaterShader.closeResources();

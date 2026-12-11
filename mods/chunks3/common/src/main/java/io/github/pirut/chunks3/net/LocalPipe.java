@@ -3,11 +3,13 @@ package io.github.pirut.chunks3.net;
 import io.github.pirut.chunks3.gen.FarSurfacePacket;
 import io.github.pirut.chunks3.platform.Loader;
 import io.github.pirut.chunks3.platform.Platform;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.ResourceKey;
@@ -34,8 +36,12 @@ public final class LocalPipe {
     private static final int MAX_FAR_PREVIEWS = 32_768;
 
     private static final ConcurrentHashMap<ResourceKey<Level>, Channel> CHANNELS = new ConcurrentHashMap<>();
+    private static final AtomicLong NEXT_CUBE_EPOCH = new AtomicLong(1L);
     /** 0 = unchecked, 1 = safe for local pipe, 2 = bypass disabled (dedicated server or replay recorder). */
     private static volatile int bypassDisabled;
+
+    /** Result of an epoch-checked near-cube handoff into {@link LocalPipe}. */
+    public enum CubeSendResult { SENT, EPOCH_MISMATCH, FULL }
 
     private LocalPipe() {}
 
@@ -92,9 +98,48 @@ public final class LocalPipe {
         }
     }
 
+    /**
+     * Bounded FIFO queue for real far columns that deduplicates by column key: re-offering an already-pending key
+     * replaces its payload in place instead of enqueuing duplicate work, and exposes O(1) pending-key lookup for
+     * {@link LocalPipe#hasPendingFarReal}.
+     */
+    private static final class DedupFarQueue {
+        private final int limit;
+        private final Long2ObjectLinkedOpenHashMap<FarColumn> pending = new Long2ObjectLinkedOpenHashMap<>();
+
+        DedupFarQueue(int limit) { this.limit = limit; }
+
+        synchronized boolean offer(FarColumn column) {
+            long key = column.key();
+            if (pending.containsKey(key)) {
+                pending.put(key, column);
+                return true;
+            }
+            if (pending.size() >= limit) return false;
+            pending.put(key, column);
+            return true;
+        }
+
+        @Nullable synchronized FarColumn poll() {
+            return pending.isEmpty() ? null : pending.removeFirst();
+        }
+
+        synchronized boolean contains(long key) {
+            return pending.containsKey(key);
+        }
+
+        synchronized boolean isEmpty() { return pending.isEmpty(); }
+
+        synchronized int size() { return pending.size(); }
+
+        synchronized void clear() { pending.clear(); }
+    }
+
     private static final class Channel {
+        final Object cubesLock = new Object();
         final BoundedQueue<CubeEvent> cubes = new BoundedQueue<>(MAX_CUBES);
-        final BoundedQueue<FarColumn> farReal = new BoundedQueue<>(MAX_FAR_REAL);
+        final AtomicLong cubeEpoch = new AtomicLong(NEXT_CUBE_EPOCH.incrementAndGet());
+        final DedupFarQueue farReal = new DedupFarQueue(MAX_FAR_REAL);
         final BoundedQueue<FarColumn> farPreviews = new BoundedQueue<>(MAX_FAR_PREVIEWS);
         @Nullable final Runnable onCubesQueued;
         final AtomicBoolean wakePending = new AtomicBoolean();
@@ -103,22 +148,41 @@ public final class LocalPipe {
             this.onCubesQueued = onCubesQueued;
         }
 
+        long cubeEpoch() {
+            return cubeEpoch.get();
+        }
+
         void signalCubes() {
             if (onCubesQueued != null && wakePending.compareAndSet(false, true)) {
                 onCubesQueued.run();
             }
         }
 
+        CubeSendResult offerCube(CubeEvent event, long expectedEpoch) {
+            synchronized (cubesLock) {
+                if (expectedEpoch != 0L && cubeEpoch.get() != expectedEpoch) return CubeSendResult.EPOCH_MISMATCH;
+                if (!cubes.offer(event)) return CubeSendResult.FULL;
+            }
+            signalCubes();
+            return CubeSendResult.SENT;
+        }
+
         void clearCubes() {
-            cubes.clear();
-            wakePending.set(false);
+            synchronized (cubesLock) {
+                cubes.clear();
+                wakePending.set(false);
+                cubeEpoch.set(NEXT_CUBE_EPOCH.incrementAndGet());
+            }
         }
 
         void clearAll() {
-            cubes.clear();
+            synchronized (cubesLock) {
+                cubes.clear();
+                wakePending.set(false);
+                cubeEpoch.set(NEXT_CUBE_EPOCH.incrementAndGet());
+            }
             farReal.clear();
             farPreviews.clear();
-            wakePending.set(false);
         }
     }
 
@@ -201,44 +265,69 @@ public final class LocalPipe {
         return player.server == null || player.server.isSingleplayerOwner(player.getGameProfile());
     }
 
+    /** Current near-cube epoch for {@code dimension}, or 0 if no local channel is attached. */
+    public static long cubeEpoch(ResourceKey<Level> dimension) {
+        Channel channel = CHANNELS.get(dimension);
+        return channel == null ? 0L : channel.cubeEpoch();
+    }
+
     /** Server thread: hands off an independently copied near-cube section directly to the local client. */
     public static boolean sendCube(ResourceKey<Level> dimension, int x, int y, int z,
                                    LevelChunkSection section, List<CompoundTag> blockEntities) {
+        return sendCube(dimension, 0L, x, y, z, section, blockEntities) == CubeSendResult.SENT;
+    }
+
+    /** Server thread: epoch-checked near-cube handoff so sends racing a client respawn reset never drop silently. */
+    public static CubeSendResult sendCube(ResourceKey<Level> dimension, long expectedEpoch, int x, int y, int z,
+                                          LevelChunkSection section, List<CompoundTag> blockEntities) {
         Channel channel = CHANNELS.get(dimension);
-        if (channel == null || !channel.cubes.offer(new CubeSection(x, y, z, section, blockEntities))) return false;
-        channel.signalCubes();
-        return true;
+        return channel == null ? CubeSendResult.EPOCH_MISMATCH : channel.offerCube(new CubeSection(x, y, z, section, blockEntities), expectedEpoch);
     }
 
     /** Server thread: enqueues a near-cube unload in FIFO order with local cubes. */
     public static boolean sendUnload(ResourceKey<Level> dimension, long[] keys) {
+        return sendUnload(dimension, 0L, keys) == CubeSendResult.SENT;
+    }
+
+    /** Server thread: epoch-checked near-cube unload handoff. */
+    public static CubeSendResult sendUnload(ResourceKey<Level> dimension, long expectedEpoch, long[] keys) {
         Channel channel = CHANNELS.get(dimension);
-        if (channel == null || !channel.cubes.offer(new CubeUnloadEvent(keys))) return false;
-        channel.signalCubes();
-        return true;
+        return channel == null ? CubeSendResult.EPOCH_MISMATCH : channel.offerCube(new CubeUnloadEvent(keys), expectedEpoch);
     }
 
     /** Server thread: enqueues block changes in FIFO order with local cubes. */
     public static boolean sendBlockChanges(ResourceKey<Level> dimension, CubePayloads.BlockChanges changes) {
+        return sendBlockChanges(dimension, 0L, changes) == CubeSendResult.SENT;
+    }
+
+    /** Server thread: epoch-checked block changes handoff. */
+    public static CubeSendResult sendBlockChanges(ResourceKey<Level> dimension, long expectedEpoch, CubePayloads.BlockChanges changes) {
         Channel channel = CHANNELS.get(dimension);
-        if (channel == null || !channel.cubes.offer(new BlockChangesEvent(changes))) return false;
-        channel.signalCubes();
-        return true;
+        return channel == null ? CubeSendResult.EPOCH_MISMATCH : channel.offerCube(new BlockChangesEvent(changes), expectedEpoch);
     }
 
     /** Server thread: enqueues column sky tops in FIFO order with local cubes. */
     public static boolean sendTops(ResourceKey<Level> dimension, CubePayloads.ColumnTops tops) {
+        return sendTops(dimension, 0L, tops) == CubeSendResult.SENT;
+    }
+
+    /** Server thread: epoch-checked column sky tops handoff. */
+    public static CubeSendResult sendTops(ResourceKey<Level> dimension, long expectedEpoch, CubePayloads.ColumnTops tops) {
         Channel channel = CHANNELS.get(dimension);
-        if (channel == null || !channel.cubes.offer(new ColumnTopsEvent(tops))) return false;
-        channel.signalCubes();
-        return true;
+        return channel == null ? CubeSendResult.EPOCH_MISMATCH : channel.offerCube(new ColumnTopsEvent(tops), expectedEpoch);
     }
 
     /** Server thread: hands off an immutable far column (real or stand-in) directly to the local client. */
     public static boolean sendFar(ResourceKey<Level> dimension, FarColumn column) {
         Channel channel = CHANNELS.get(dimension);
         if (channel == null) return false;
-        return (column.preview() ? channel.farPreviews : channel.farReal).offer(column);
+        return column.preview() ? channel.farPreviews.offer(column) : channel.farReal.offer(column);
+    }
+
+    /** Client thread: whether a real far column for {@code key} is already queued in the local pipe. */
+    public static boolean hasPendingFarReal(ResourceKey<Level> dimension, long key) {
+        Channel channel = CHANNELS.get(dimension);
+        return channel != null && channel.farReal.contains(key);
     }
 
     /** Client thread: polls the next ordered near-cube event, or null if none wait. */

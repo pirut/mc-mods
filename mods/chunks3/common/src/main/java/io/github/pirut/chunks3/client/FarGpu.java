@@ -402,6 +402,19 @@ final class FarGpu {
     // Drawing ------------------------------------------------------------------------------------
 
     /**
+     * Uploads any queued {@link FarTextureArray} layers and invalidates compiled programs if texture-array
+     * readiness toggled, so {@link #prepassReady} and {@link #begin} always validate the same program set.
+     */
+    void syncTextureArray() {
+        if (textureArray != null) textureArray.uploadPending();
+        boolean useTexArray = textureArray != null && textureArray.ready();
+        if (useTexArray != compiledTexArray) {
+            invalidatePrograms();
+            compiledTexArray = useTexArray;
+        }
+    }
+
+    /**
      * Starts a far terrain draw with the vanilla program, or with the shader pack's Voxy patch
      * ({@code patch}, preprocessed by the pack) or the generic pack program when {@code packMode}.
      * When far terrain has its own depth ({@link FarLod}), the pack program drops fragments where
@@ -413,12 +426,8 @@ final class FarGpu {
      */
     boolean begin(boolean packMode, @Nullable FarShaders.PackPatch patch, Matrix4f modelView, Matrix4f projection, Vec3 camera, float[] shade,
             int frame, boolean near, boolean ground) {
-        if (textureArray != null) textureArray.uploadPending();
-        boolean useTexArray = textureArray != null && textureArray.ready();
-        if (useTexArray != compiledTexArray) {
-            invalidatePrograms();
-            compiledTexArray = useTexArray;
-        }
+        syncTextureArray();
+        boolean useTexArray = compiledTexArray;
         this.near = near;
         this.ground = ground;
         this.packMode = packMode;

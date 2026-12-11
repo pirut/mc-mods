@@ -619,6 +619,7 @@ final class FarShaders {
                 return vec3(float((colour >> 16) & 255u), float((colour >> 8) & 255u), float(colour & 255u)) / 255.0;
             }
 
+            #ifdef EARTH_RELIEF
             float earth_hash2(uvec2 p) {
                 uint h = p.x * 374761393u + p.y * 668265263u;
                 h = (h ^ (h >> 13)) * 1274126177u;
@@ -664,6 +665,7 @@ final class FarShaders {
                 vec3 band = mix(vec3(0.92, 0.93, 0.97), vec3(1.08, 1.04, 0.98), s * 0.5 + 0.5);
                 return mix(vec3(1.0), band, weight * 0.85);
             }
+            #endif
 
             // Reads the face's look; done first by every main that shades.
             void earth_readLook() {
@@ -838,11 +840,17 @@ final class FarShaders {
 
             vec4 earth_sample() {
                 if (earth_smooth > 0.5 && (earth_flags & 1u) == 0u) {
+            #ifdef EARTH_RELIEF
                     return vec4(earth_vcolour * earth_macroDetail(earth_extra), 1.0);
+            #else
+                    return vec4(earth_vcolour, 1.0);
+            #endif
                 }
                 if ((earth_flags & 1u) == 0u) {
                     vec3 col = earth_applyOverlayAverage(earth_average, earth_overlayAvg, earth_overlayTint);
+            #ifdef EARTH_RELIEF
                     col *= earth_cliffStrata(earth_extra) * earth_macroDetail(earth_extra);
+            #endif
                     return vec4(earth_blended(col), 1.0);
                 }
                 earth_here();
@@ -887,9 +895,13 @@ final class FarShaders {
                 detail *= 1.0 - earth_Atmosphere * smoothstep(512.0, 4096.0, earth_distance);
             #endif
                 if (detail <= 0.0) {
-                    vec3 fallbackCol = earth_applyOverlayAverage(earth_hereAverage, earth_hereOverlayAvg, earth_hereOverlayTint)
-                            * earth_cliffStrata(earth_hereExtra) * earth_macroDetail(earth_hereExtra);
+                    vec3 fallbackCol = earth_applyOverlayAverage(earth_hereAverage, earth_hereOverlayAvg, earth_hereOverlayTint);
+            #ifdef EARTH_RELIEF
+                    fallbackCol *= earth_cliffStrata(earth_hereExtra) * earth_macroDetail(earth_hereExtra);
                     return vec4(earth_smooth > 0.5 ? earth_vcolour * earth_macroDetail(earth_hereExtra) : earth_blended(fallbackCol), 1.0);
+            #else
+                    return vec4(earth_smooth > 0.5 ? earth_vcolour : earth_blended(fallbackCol), 1.0);
+            #endif
                 }
             #endif
                 vec2 size = earth_hereSprite.zw - earth_hereSprite.xy;
@@ -905,7 +917,9 @@ final class FarShaders {
                 vec2 crowns = earth_crowns();
                 texel.rgb = mix(texel.rgb, earth_hereAverage, 0.45 * crowns.y) * crowns.x;
             #endif
+            #ifdef EARTH_RELIEF
                 texel.rgb *= earth_cliffStrata(earth_hereExtra) * earth_macroDetail(earth_hereExtra);
+            #endif
                 // Smooth ground's colour blends from voxel column to voxel column; the texture keeps its pattern on top.
                 if (earth_smooth > 0.5) return vec4(earth_vcolour * min(texel.rgb / max(earth_hereAverage, vec3(1.0 / 255.0)), vec3(3.0)), 1.0);
                 return vec4(earth_blended(texel.rgb), 1.0);
@@ -967,16 +981,20 @@ final class FarShaders {
             #define EARTH_TILE_IN
             in vec2 earth_tile;
             #endif
+            #ifndef EARTH_REACH_IN
+            #define EARTH_REACH_IN
+            flat in float earth_reach;
+            #endif
 
             // How far a face is lit as its ground's slope rather than as its own face. Where a voxel
             // spans plenty of pixels it is lit face by face, as a block is, with a lit top and shaded
             // sides. Smaller, a stepped hillside lit that way breaks into stripes of lit treads and
             // dark risers, so there the slope takes most of it over and the steps keep only a
-            // light relief. A texture spans half a voxel, or one block with EARTH_BLOCK_TEXTURES, when
-            // a coarse voxel keeps its faces' light only once each of its blocks spans a few pixels.
+            // light relief. Even when EARTH_BLOCK_TEXTURES tiles at 1-block scale, face share is measured
+            // in pixels per voxel (max(2, v)) so coarse LOD faces keep consistent slope blending across seams.
             float earth_faceShare() {
             #ifdef EARTH_BLOCK_TEXTURES
-                float pixels = 1.0 / max(length(fwidth(earth_tile)), 1e-5);
+                float pixels = max(2.0, earth_reach * 0.0625) / max(length(fwidth(earth_tile)), 1e-5);
             #else
                 float pixels = 2.0 / max(length(fwidth(earth_tile)), 1e-5);
             #endif
@@ -1386,7 +1404,7 @@ final class FarShaders {
                 if (clip.w > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)))) {
                     vec4 prev = texture(earth_SunShadows, uv);
                     float reprojLogZ = log2(max(clip.w, 1.0));
-                    float valid = prev.a * (1.0 - smoothstep(0.08, 0.22, abs(reprojLogZ - prev.b)));
+                    float valid = prev.a * (1.0 - smoothstep(0.08, 0.22, abs(reprojLogZ - prev.b * 16.0)));
                     shade = mix(vec2(0.0, fallbackOcc), prev.rg, valid);
                 }
                 float colour = 1.0 - (1.0 - shade.r * earth_ShadowShade) * (1.0 - 0.2 * detail);
@@ -1508,7 +1526,7 @@ final class FarShaders {
         // on its own lightmap unit. A sampler already declared by the pack keeps its Iris binding.
         String lightmap = LIGHTMAP_SAMPLE.matcher(code).find() && !PACK_LIGHTMAP.matcher(code).find() && !declares(code, "lightmap")
                 ? "uniform sampler2D earth_Lightmap;\n#define lightmap earth_Lightmap\n" : "";
-        return version + extensions + (ownDepth ? "#define EARTH_OWN_DEPTH\n" : "") + (ground ? GROUND : "") + fade(fade) + CROWNS
+        return version + extensions + (ownDepth ? "#define EARTH_OWN_DEPTH\n" : "") + (ground ? GROUND : "") + fade(fade)
                 + VOXY_PARAMETERS + lightmap + patched + (lightmap.isEmpty() ? "" : "#undef lightmap\n")
                 + (ownDepth ? faceDepthAt(PACK_MAIN, faceDepthLocation(patch)) : PACK_MAIN);
     }

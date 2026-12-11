@@ -74,9 +74,16 @@ final class FarLooks {
         return 0;
     }
 
+    /** Ceiling matching the 14-bit {@link FarMesher#VOXEL_LOOK_MASK} face field so look ids never wrap. */
+    static final int MAX_LOOKS = FarMesher.VOXEL_LOOK_MASK;
+    /** Start quantizing tints to 5 bits/channel before hitting {@link #MAX_LOOKS} so biome gradients coalesce cleanly. */
+    static final int QUANTIZE_FROM = MAX_LOOKS - 2048;
+
     private record Key(BlockState state, int face, int tint, int overlayTint, boolean textured) {}
+    private record FallbackKey(BlockState state, int face, boolean textured) {}
 
     private final Object2IntOpenHashMap<Key> ids = new Object2IntOpenHashMap<>();
+    private final Object2IntOpenHashMap<FallbackKey> fallbackIds = new Object2IntOpenHashMap<>();
     private int[] data = new int[INTS * 1024];
     private BlockState[] states = new BlockState[1024];
     private int count, rebinds;
@@ -87,11 +94,32 @@ final class FarLooks {
     /** The id of a block's look on one side, in a biome. */
     synchronized int id(FarFaces faces, BlockState state, Direction direction, Holder<Biome> biome, boolean textured) {
         FarFaces.Face face = faces.face(state, direction);
-        int tint = faces.tint(state, biome, face);
-        int overlayTint = faces.overlayTint(state, biome, face);
-        Key key = new Key(state, direction.get3DDataValue(), tint, overlayTint, textured);
+        return id(state, direction, face, faces.tint(state, biome, face), faces.overlayTint(state, biome, face), textured);
+    }
+
+    /** Package-private core allocation with 14-bit {@link #MAX_LOOKS} quantization and overflow fallback. */
+    synchronized int id(BlockState state, Direction direction, FarFaces.Face face, int tint, int overlayTint, boolean textured) {
+        int faceIdx = direction.get3DDataValue();
+        tint &= 0xFFFFFF;
+        overlayTint &= 0xFFFFFF;
+        Key key = new Key(state, faceIdx, tint, overlayTint, textured);
         int id = ids.getOrDefault(key, -1);
         if (id >= 0) return id;
+        if (count >= QUANTIZE_FROM) {
+            tint &= 0xF8F8F8;
+            overlayTint &= 0xF8F8F8;
+            key = new Key(state, faceIdx, tint, overlayTint, textured);
+            id = ids.getOrDefault(key, -1);
+            if (id >= 0) return id;
+        }
+        if (count >= MAX_LOOKS) {
+            int untinted = ids.getOrDefault(new Key(state, faceIdx, 0xFFFFFF, 0xFFFFFF, textured), -1);
+            if (untinted >= 0) return untinted;
+            int same = fallbackIds.getOrDefault(new FallbackKey(state, faceIdx, textured), -1);
+            if (same >= 0) return same;
+            int alt = fallbackIds.getOrDefault(new FallbackKey(state, faceIdx, !textured), -1);
+            return alt >= 0 ? alt : 0;
+        }
         id = count++;
         if (count * INTS > data.length) data = Arrays.copyOf(data, data.length * 2);
         if (count > states.length) states = Arrays.copyOf(states, states.length * 2);
@@ -99,6 +127,10 @@ final class FarLooks {
         int at = id * INTS;
         writeLook(at, state, direction, face, tint, overlayTint, textured);
         ids.put(key, id);
+        FallbackKey fallback = new FallbackKey(state, faceIdx, textured);
+        if ((tint == 0xFFFFFF && overlayTint == 0xFFFFFF) || !fallbackIds.containsKey(fallback)) {
+            fallbackIds.put(fallback, id);
+        }
         return id;
     }
 

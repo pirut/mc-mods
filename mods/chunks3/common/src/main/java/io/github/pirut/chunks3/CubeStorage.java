@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3;
 
 import io.github.pirut.chunks3.util.NamedThreads;
+import io.github.pirut.chunks3.util.SafeFiles;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongList;
 import java.io.ByteArrayInputStream;
@@ -8,7 +9,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -531,7 +531,7 @@ public final class CubeStorage {
                 if (closed) return;
                 try {
                     inCommit.accept(file);
-                    Files.move(file, kept);
+                    SafeFiles.replace(file, kept, false);
                 }
                 catch (IOException moveFailure) {
                     failure.addSuppressed(moveFailure);
@@ -716,7 +716,7 @@ public final class CubeStorage {
                     return false;
                 }
                 inCommit.accept(file);
-                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                SafeFiles.replace(temp, file, true);
                 return true;
             } finally {
                 gate.readLock().unlock();

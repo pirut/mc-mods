@@ -80,7 +80,27 @@ import org.lwjgl.system.MemoryStack;
  */
 final class ZoomPatch {
     /** Blocks round the aim the patch reaches (16 to 128). */
-    static final int RADIUS = parseInt(System.getProperty("chunks3.zoom.cubes.radius"), 80, 16, 128);
+    static final int RADIUS = parseInt(System.getProperty("chunks3.zoom.cubes.radius"), 96, 16, 128);
+    /** Minimum zoom multiplier required before full-screen zoom cubes engage. */
+    static final float MIN_FULLSCREEN_ZOOM = 8.0F;
+    /** Patch radius fill factor: half-viewport width at the aim hit must fit inside effectiveRadius * this. */
+    static final double FULLSCREEN_COVERAGE_MARGIN = 0.95;
+
+    static boolean fullScreenOnly() {
+        return !"false".equals(System.getProperty("chunks3.zoom.cubes.fullScreenOnly"));
+    }
+
+    /**
+     * Whether the zoomed viewport at {@code hitDistance} fits inside the patch without exposing a circular boundary.
+     * Returns true when {@code halfTanH <= 0} (headless tests without a projection matrix) or when
+     * {@code -Dchunks3.zoom.cubes.fullScreenOnly=false}.
+     */
+    static boolean fullViewportCovered(float fovFactor, double halfTanH, double hitDistance, int patchRadius) {
+        if (!fullScreenOnly() || halfTanH <= 0.0) return true;
+        if (fovFactor < MIN_FULLSCREEN_ZOOM) return false;
+        if (hitDistance <= 0.0 || !Double.isFinite(hitDistance)) return false;
+        return hitDistance * halfTanH <= patchRadius * FULLSCREEN_COVERAGE_MARGIN;
+    }
     /** Default client tile-height reservation ceiling (server controls actual tile height via ZoomCaps). */
     static final int CAP = 12;
     /** MiB the patch's meshes, decoded cubes and meshes to come may hold (8 to 2048). */
@@ -228,7 +248,11 @@ final class ZoomPatch {
     private boolean sentActiveAim;
     private double lastAimEyeX, lastAimEyeY, lastAimEyeZ, lastAimLookX, lastAimLookY, lastAimLookZ, lastNearReach;
     private float lastCurvature, currentCurvature;
-    private float lastFovFactor = 1.0F;
+    private float lastFovFactor = 1.0F, currentFovFactor = 1.0F;
+    private double lastHalfTanH;
+    private boolean hasPlanHit;
+    private double planHitX, planHitY, planHitZ;
+    private boolean viewportCovered = true;
     @Nullable private Vec3 lastEye;
     private int lastRequestedRadius = -1;
     private int effectiveRadius = RADIUS;
@@ -271,8 +295,12 @@ final class ZoomPatch {
         }
     }
 
-    /** Whether this zoom patch supports rendering with Iris/Photon shader packs enabled. */
-    boolean supportsShaderPack() { return true; }
+    /**
+     * Whether this zoom patch supports rendering with Iris/Photon shader packs enabled.
+     * Opt-in via {@code -Dchunks3.zoom.cubes.shaders=true}; default {@code false} so shader packs use seamless
+     * full-frustum Level-0 blocks in their own 32-bit Voxy depth buffer with zero circular seam.
+     */
+    boolean supportsShaderPack() { return Boolean.getBoolean("chunks3.zoom.cubes.shaders"); }
 
     /**
      * Updates shader-pack state (called by {@link FarRenderer} when a pack loads, changes, or unloads). Remeshes
@@ -317,6 +345,8 @@ final class ZoomPatch {
         frameTiles = List.of();
         opaqueMask.clearData();
         waterMask.clearData();
+        hasPlanHit = false;
+        viewportCovered = true;
         setWanted(new LongArrayList());
     }
 
@@ -383,6 +413,8 @@ final class ZoomPatch {
         if (payload.sequence() <= lastClearSequence || payload.sequence() < lastPlanSequence) return;
         lastPlanSequence = payload.sequence();
         if (!payload.active() || payload.columns().length == 0) {
+            hasPlanHit = false;
+            viewportCovered = true;
             setWanted(new LongArrayList());
             store.wantServerDriven(wantedNow, ticks);
             assembler.clear();
@@ -391,6 +423,20 @@ final class ZoomPatch {
             return;
         }
         effectiveRadius = Math.clamp(payload.effectiveRadius(), 16, 128);
+        hasPlanHit = true;
+        planHitX = payload.hitX();
+        planHitY = payload.hitY();
+        planHitZ = payload.hitZ();
+        if (lastEye != null && !fullViewportCovered(currentFovFactor, lastHalfTanH, hitDistance(lastEye), effectiveRadius)) {
+            viewportCovered = false;
+            setWanted(new LongArrayList());
+            store.wantServerDriven(wantedNow, ticks);
+            assembler.clear();
+            clearRetries();
+            refreshWater();
+            return;
+        }
+        viewportCovered = true;
         LongArrayList wanted = new LongArrayList(payload.columns());
         setWanted(wanted);
         store.wantServerDriven(wanted, ticks);
@@ -481,9 +527,14 @@ final class ZoomPatch {
      * Replay cameras cleanly).
      */
     void tick(boolean zooming, Camera camera, double fovFactor, double curvature, double nearReach) {
+        tick(zooming, camera, fovFactor, 0.0, curvature, nearReach);
+    }
+
+    /** Client tick with live horizontal half-FOV tangent ({@code tan(halfFovH)}) for full-viewport coverage gating. */
+    void tick(boolean zooming, Camera camera, double fovFactor, double halfTanH, double curvature, double nearReach) {
         Vec3 eye = camera.getPosition();
         Vector3f lv = camera.getLookVector();
-        tick(zooming, eye, new Vec3(lv.x, lv.y, lv.z), (float) fovFactor, (float) curvature, nearReach);
+        tick(zooming, eye, new Vec3(lv.x, lv.y, lv.z), (float) fovFactor, halfTanH, (float) curvature, nearReach);
     }
 
     /**
@@ -491,9 +542,15 @@ final class ZoomPatch {
      * zoom enabled; an older server without optional zoom channels stays LOD cleanly without sending any zoom packets.
      */
     void tick(boolean zoomed, Vec3 eye, Vec3 look, float fovFactor, float curvature, double nearReach) {
+        tick(zoomed, eye, look, fovFactor, 0.0, curvature, nearReach);
+    }
+
+    void tick(boolean zoomed, Vec3 eye, Vec3 look, float fovFactor, double halfTanH, float curvature, double nearReach) {
         if (closed) return;
         ticks++;
         currentCurvature = curvature;
+        currentFovFactor = fovFactor;
+        lastHalfTanH = halfTanH;
         lastEye = eye;
         if (world != null) {
             syncShaderPack(ShaderBlocks.packInUse());
@@ -511,6 +568,8 @@ final class ZoomPatch {
             // Never send ZoomAim before S2C ZoomCaps enables zoom (old server compatibility).
             discardSourced();
             if (world != null) ZoomLocalPipe.clear(world.client().dimension());
+            hasPlanHit = false;
+            viewportCovered = true;
             if (!wantedNow.isEmpty()) {
                 setWanted(new LongArrayList());
                 store.wantServerDriven(wantedNow, ticks);
@@ -518,7 +577,8 @@ final class ZoomPatch {
             }
             return;
         }
-        if (!zoomed) {
+        boolean zoomEligible = zoomed && (!fullScreenOnly() || halfTanH <= 0.0 || fovFactor >= MIN_FULLSCREEN_ZOOM);
+        if (!zoomEligible) {
             discardSourced();
             if (world != null) ZoomLocalPipe.clear(world.client().dimension());
             assembler.clear();
@@ -526,6 +586,8 @@ final class ZoomPatch {
             tileReceivedAt.clear();
             clearServerAimIfSent();
             lastClearSequence = aimSequence;
+            hasPlanHit = false;
+            viewportCovered = true;
             if (!wantedNow.isEmpty()) {
                 setWanted(new LongArrayList());
                 store.wantServerDriven(wantedNow, ticks);
@@ -538,10 +600,26 @@ final class ZoomPatch {
 
         if (ticks % 20 == 0) assembler.prune(wantedSet, System.nanoTime());
 
+        boolean becameCovered = false;
+        if (hasPlanHit && halfTanH > 0.0 && fullScreenOnly()) {
+            boolean nowCovered = fullViewportCovered(fovFactor, halfTanH, hitDistance(eye), effectiveRadius);
+            if (!nowCovered && viewportCovered) {
+                viewportCovered = false;
+                setWanted(new LongArrayList());
+                store.wantServerDriven(wantedNow, ticks);
+                assembler.clear();
+                clearRetries();
+                refreshWater();
+            } else if (nowCovered && !viewportCovered) {
+                viewportCovered = true;
+                becameCovered = true;
+            }
+        }
+
         double lenSq = look.lengthSqr();
         Vec3 unitLook = lenSq > 1e-12 && Math.abs(lenSq - 1.0) > 1e-6 ? look.normalize() : look;
         int requestedRadius = Math.clamp(Math.min(Chunks3Config.ZOOM_PATCH_RADIUS.get(), current.maxPatchRadius()), 16, 128);
-        if (!sentActiveAim || aimChanged(eye, unitLook, fovFactor, requestedRadius, curvature, nearReach)) {
+        if (!sentActiveAim || becameCovered || aimChanged(eye, unitLook, fovFactor, requestedRadius, curvature, nearReach)) {
             int seq = ++aimSequence;
             lastAimEyeX = eye.x; lastAimEyeY = eye.y; lastAimEyeZ = eye.z;
             lastAimLookX = unitLook.x; lastAimLookY = unitLook.y; lastAimLookZ = unitLook.z;
@@ -1027,6 +1105,29 @@ final class ZoomPatch {
 
     boolean shaderFailed() { return shader.failed(); }
 
+    private double hitDistance(Vec3 eye) {
+        return Math.hypot(Math.hypot(planHitX - eye.x, planHitY - eye.y), planHitZ - eye.z);
+    }
+
+    /**
+     * Whether every non-TALL wanted tile inside the 3x3 neighborhood around the aim tile is meshed and live,
+     * preventing individual popping squares before the core patch is ready.
+     */
+    private boolean centerNeighborhoodReady() {
+        List<ZoomTileStore.Tile<CubeMeshes>> wanted = store.wanted();
+        if (wanted.isEmpty()) return false;
+        ZoomTileStore.Tile<CubeMeshes> center = wanted.get(0);
+        int cx0 = center.cx, cz0 = center.cz;
+        for (ZoomTileStore.Tile<CubeMeshes> tile : wanted) {
+            if (Math.abs(tile.cx - cx0) <= 1 && Math.abs(tile.cz - cz0) <= 1) {
+                if (tile.live == null && tile.outcome != ZoomTileData.Status.TALL) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     /**
      * Notes why the patch does not draw this frame (null: it does), for the debug screen, the old hook, and the gate.
      * When gated off ({@code why != null}), stops sourcing/meshing, clears server aim so server resets sentRevision,
@@ -1041,8 +1142,22 @@ final class ZoomPatch {
             return;
         }
         gated = false;
-        frameTiles = store.active();
-        drawing = drewLastFrame = !frameTiles.isEmpty();
+        if (hasPlanHit && lastEye != null && !fullViewportCovered(currentFovFactor, lastHalfTanH, hitDistance(lastEye), effectiveRadius)) {
+            off = "viewport wider than patch";
+            frameTiles = List.of();
+            drawing = false;
+            drewLastFrame = false;
+            return;
+        }
+        List<ZoomTileStore.Tile<CubeMeshes>> active = store.active();
+        if (active.isEmpty() || (!drewLastFrame && !centerNeighborhoodReady())) {
+            frameTiles = List.of();
+            drawing = false;
+            drewLastFrame = false;
+            return;
+        }
+        frameTiles = active;
+        drawing = drewLastFrame = true;
     }
 
     /**
@@ -1512,6 +1627,8 @@ final class ZoomPatch {
         frameTiles = List.of();
         opaqueMask.clearData();
         waterMask.clearData();
+        hasPlanHit = false;
+        viewportCovered = true;
         setWanted(new LongArrayList());
     }
 

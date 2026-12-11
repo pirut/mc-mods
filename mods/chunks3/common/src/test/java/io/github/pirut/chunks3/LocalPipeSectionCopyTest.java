@@ -84,4 +84,80 @@ class LocalPipeSectionCopyTest {
             LocalPipe.detach(Level.OVERWORLD, token);
         }
     }
+
+    @Test
+    void localPipeDeduplicatesPendingFarRealAndTracksPendingKeys() {
+        Object token = LocalPipe.attach(Level.OVERWORLD);
+        try {
+            long keyA = 101L, keyB = 202L;
+            var firstA = new LocalPipe.FarColumn(keyA, 1, null, new short[0], null, false, 100);
+            var updatedA = new LocalPipe.FarColumn(keyA, 2, null, new short[0], null, false, 200);
+            var colB = new LocalPipe.FarColumn(keyB, 3, null, new short[0], null, false, 300);
+
+            assertFalse(LocalPipe.hasPendingFarReal(Level.OVERWORLD, keyA));
+            assertTrue(LocalPipe.sendFar(Level.OVERWORLD, firstA));
+            assertTrue(LocalPipe.hasPendingFarReal(Level.OVERWORLD, keyA));
+            assertEquals(1, LocalPipe.farCount(Level.OVERWORLD));
+
+            // Re-offering the same real far key replaces in place without queuing duplicates.
+            assertTrue(LocalPipe.sendFar(Level.OVERWORLD, updatedA));
+            assertEquals(1, LocalPipe.farCount(Level.OVERWORLD));
+            assertTrue(LocalPipe.sendFar(Level.OVERWORLD, colB));
+            assertEquals(2, LocalPipe.farCount(Level.OVERWORLD));
+
+            var polledA = LocalPipe.pollFarReal(Level.OVERWORLD);
+            assertNotNull(polledA);
+            assertEquals(keyA, polledA.key());
+            assertEquals(2, polledA.bottom(), "latest payload replaces earlier pending entry in place");
+            assertFalse(LocalPipe.hasPendingFarReal(Level.OVERWORLD, keyA));
+            assertTrue(LocalPipe.hasPendingFarReal(Level.OVERWORLD, keyB));
+
+            var polledB = LocalPipe.pollFarReal(Level.OVERWORLD);
+            assertNotNull(polledB);
+            assertEquals(keyB, polledB.key());
+            assertFalse(LocalPipe.hasPendingFarReal(Level.OVERWORLD, keyB));
+            assertEquals(0, LocalPipe.farCount(Level.OVERWORLD));
+        } finally {
+            LocalPipe.detach(Level.OVERWORLD, token);
+        }
+    }
+
+    @Test
+    void localPipeCubeEpochAdvancesOnClearAndRejectsStaleSends() {
+        Object firstToken = LocalPipe.attach(Level.OVERWORLD);
+        try {
+            long firstEpoch = LocalPipe.cubeEpoch(Level.OVERWORLD);
+            assertTrue(firstEpoch > 0L);
+            assertEquals(LocalPipe.CubeSendResult.SENT,
+                    LocalPipe.sendCube(Level.OVERWORLD, firstEpoch, 1, 2, 3, null, List.of()));
+            assertTrue(LocalPipe.hasCubes(firstToken));
+
+            // Simulate ClientCubeWorld.reset() during handleRespawn after the server already pushed cubes.
+            LocalPipe.clearCubes(Level.OVERWORLD);
+            long secondEpoch = LocalPipe.cubeEpoch(Level.OVERWORLD);
+            assertTrue(secondEpoch > firstEpoch, "clearCubes must advance cubeEpoch so ServerCubeWorld resends");
+            assertFalse(LocalPipe.hasCubes(firstToken));
+
+            assertEquals(LocalPipe.CubeSendResult.EPOCH_MISMATCH,
+                    LocalPipe.sendCube(Level.OVERWORLD, firstEpoch, 4, 5, 6, null, List.of()));
+            assertFalse(LocalPipe.hasCubes(firstToken), "stale epoch send must not enqueue");
+
+            assertEquals(LocalPipe.CubeSendResult.SENT,
+                    LocalPipe.sendCube(Level.OVERWORLD, secondEpoch, 7, 8, 9, null, List.of()));
+            assertTrue(LocalPipe.hasCubes(firstToken));
+            assertNotNull(LocalPipe.pollCube(firstToken));
+
+            Object secondToken = LocalPipe.attach(Level.OVERWORLD);
+            try {
+                long thirdEpoch = LocalPipe.cubeEpoch(Level.OVERWORLD);
+                assertTrue(thirdEpoch > secondEpoch, "re-attaching a fresh channel must yield a new cubeEpoch");
+                assertEquals(LocalPipe.CubeSendResult.EPOCH_MISMATCH,
+                        LocalPipe.sendCube(Level.OVERWORLD, secondEpoch, 10, 11, 12, null, List.of()));
+            } finally {
+                LocalPipe.detach(Level.OVERWORLD, secondToken);
+            }
+        } finally {
+            LocalPipe.detach(Level.OVERWORLD, firstToken);
+        }
+    }
 }
