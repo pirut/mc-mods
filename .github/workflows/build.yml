@@ -55,8 +55,6 @@ jobs:
             21
       - uses: gradle/actions/setup-gradle@v4
         if: steps.pick.outputs.tasks != ''
-      - name: TEMP check narrowed builds (removed before merge)
-        run: ./gradlew :chickenburger:build :axismundi:build :cc-agent:build --console=plain -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
       - if: steps.pick.outputs.tasks != ''
         env:
           TASKS: ${{ steps.pick.outputs.tasks }}
