@@ -93,6 +93,8 @@ final class FarLodShaders {
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
+            // Optional cancellation-free scalar depth mapping (1+gameA, gameB, 1+farA, farB) for high altitudes.
+            uniform vec4 earth_DepthShift;
             """ + FAR_AS_GAME + """
             void main() {
                 ivec2 texel = ivec2(gl_FragCoord.xy);
@@ -100,8 +102,14 @@ final class FarLodShaders {
                 float far = texelFetch(earth_Far, texel, 0).r;
                 float merged = game;
                 if (far < 1.0) {
-                    vec2 size = vec2(textureSize(earth_Game, 0));
-                    float mapped = earth_farAsGame(far, gl_FragCoord.xy, size);
+                    float mapped;
+                    if (earth_DepthShift.y < 0.0 && earth_DepthShift.w < 0.0) {
+                        float w = earth_DepthShift.w / min(2.0 * (far - 1.0) + earth_DepthShift.z, -1e-12);
+                        mapped = clamp(1.0 + 0.5 * (earth_DepthShift.y / w - earth_DepthShift.x), 0.0, 1.0);
+                    } else {
+                        vec2 size = vec2(textureSize(earth_Game, 0));
+                        mapped = earth_farAsGame(far, gl_FragCoord.xy, size);
+                    }
                     if (game >= 1.0 || earth_stored(mapped) < earth_stored(game))
                         merged = min(game, mapped);
                 }
@@ -111,7 +119,8 @@ final class FarLodShaders {
 
     /**
      * Far water's surface in the game's depth: the value {@link #DEEPEN} laid its floor behind, as
-     * the game's depth buffer holds it (see {@link #GAME_DEPTH}).
+     * the game's depth buffer holds it (see {@link #GAME_DEPTH}). Capped strictly below 1.0 so
+     * extreme-altitude water never aliases onto the sky plane.
      */
     static final String GAME_DEPTH = """
             uniform mat4 earth_GameProjection;
@@ -119,7 +128,11 @@ final class FarLodShaders {
             float earth_gameDepth(vec3 view) {
                 vec4 clip = earth_GameProjection * vec4(view, 1.0);
                 float depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
-                return earth_GameSteps > 0.0 ? min(ceil(depth * earth_GameSteps) / earth_GameSteps, 1.0) : depth;
+                // Keep at least 2 depth steps below 1.0 so fast GPU reciprocals never round water onto the sky plane.
+                float maxDepth = earth_GameSteps > 0.0 ? 1.0 - 2.0 / earth_GameSteps : 0.999998;
+                return earth_GameSteps > 0.0
+                        ? min(ceil(depth * earth_GameSteps) / earth_GameSteps, maxDepth)
+                        : min(depth, maxDepth);
             }
             """;
 
@@ -133,8 +146,9 @@ final class FarLodShaders {
             void main() {
                 float far = texelFetch(earth_Far, ivec2(gl_FragCoord.xy), 0).r;
                 float n = earth_NearFar.x, f = earth_NearFar.y;
-                float front = 2.0 * n * f / (f + n - (far * 2.0 - 1.0) * (f - n));
-                if (far < 1.0 && -earth_view.z > front + 2.0) discard;
+                float front = (n * f) / max(n + (1.0 - far) * (f - n), 1e-6);
+                float lodStep = front * front * 5.96e-8 / max(n, 0.05);
+                if (far < 1.0 && -earth_view.z > front + max(2.0, 2.5 * lodStep)) discard;
                 gl_FragDepth = earth_gameDepth(earth_view);
             }
             """;
@@ -151,7 +165,7 @@ final class FarLodShaders {
 
             float earth_linear(float depth) {
                 float n = earth_NearFar.x, f = earth_NearFar.y;
-                return 2.0 * n * f / (f + n - (depth * 2.0 - 1.0) * (f - n));
+                return (n * f) / max(n + (1.0 - depth) * (f - n), 1e-6);
             }
 
             void main() {
@@ -182,7 +196,7 @@ final class FarLodShaders {
                 float beyond = smoothstep(earth_NearReach, earth_NearReach + 192.0, z);
                 float steps = mix(1.0, smoothstep(2.0, 10.0, earth_Focal * 2.0 / z), beyond);
                 float n = earth_NearFar.x, f = earth_NearFar.y, smoothed = mix(sum / weights, z, steps);
-                gl_FragDepth = clamp(((f + n - 2.0 * n * f / smoothed) / (f - n)) * 0.5 + 0.5, 0.0, 1.0);
+                gl_FragDepth = clamp(1.0 - (n * (f - smoothed)) / max(smoothed * (f - n), 1e-6), 0.0, 1.0);
             }
             """;
 
@@ -223,6 +237,7 @@ final class FarLodShaders {
             uniform mat4 earth_Projection;
             uniform float earth_GameNear;
             uniform vec2 earth_NearFar;
+            uniform vec2 earth_GameDepthShift;
             in vec3 earth_view;
             """ + GAME_DEPTH + """
             void main() {
@@ -231,8 +246,9 @@ final class FarLodShaders {
                 if (bed >= 1.0 || texelFetch(earth_Game, texel, 0).r < 1.0) discard;
                 // Far water lies level with the top of its bed's voxel, so it may sit a little behind it.
                 float n = earth_NearFar.x, f = earth_NearFar.y;
-                float behind = 2.0 * n * f / (f + n - (bed * 2.0 - 1.0) * (f - n));
-                if (-earth_view.z > behind + 2.0) discard;
+                float behind = (n * f) / max(n + (1.0 - bed) * (f - n), 1e-6);
+                float lodStep = behind * behind * 5.96e-8 / max(n, 0.05);
+                if (-earth_view.z > behind + max(2.0, 2.5 * lodStep)) discard;
                 // The pack's water is tested against this floor through the game's projection (see
                 // beginWater), where one step of a float depth spans z * z * 2^-24 / near blocks: a
                 // hundred at 10 km. Within a few steps the surface and floor round alike and the
@@ -242,11 +258,17 @@ final class FarLodShaders {
                 float distance = length(earth_view);
                 float surface = -earth_view.z;
                 float step = distance * distance * 5.96e-8 / earth_GameNear;
-                float deep = max(4.0 * step * surface / distance, behind - surface);
-                float game = earth_gameDepth(earth_view) * 2.0 - 1.0;
-                float front = earth_GameProjection[3][2] / (game + earth_GameProjection[2][2]);
-                vec4 clip = earth_Projection * vec4(earth_view * ((front + deep) / surface), 1.0);
-                gl_FragDepth = max(clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0), bed);
+                // Keep a gentle 2.5-block optical floor on bare shallow LOD seabeds (e.g. 1-2 block
+                // sandy reefs without near seagrass) so translucent shader packs read them as shallow
+                // water rather than dry sand, without darkening into a ring against near chunks.
+                float deep = max(4.0 * step * surface / distance, max(behind - surface, 2.5));
+                float gameDepth = earth_gameDepth(earth_view);
+                float front = earth_GameDepthShift.y < 0.0
+                        ? earth_GameDepthShift.y / min(2.0 * (gameDepth - 1.0) + earth_GameDepthShift.x, -1e-12)
+                        : surface;
+                float floorW = min(max(front, surface) + deep, f * 0.999);
+                vec4 clip = earth_Projection * vec4(earth_view * (floorW / max(surface, 1e-3)), 1.0);
+                gl_FragDepth = max(clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.999999), bed);
             }
             """;
 
@@ -273,7 +295,7 @@ final class FarLodShaders {
 
             float earth_linear(float depth) {
                 float n = earth_NearFar.x, f = earth_NearFar.y;
-                return 2.0 * n * f / (f + n - (depth * 2.0 - 1.0) * (f - n));
+                return (n * f) / max(n + (1.0 - depth) * (f - n), 1e-6);
             }
 
             vec3 earth_view(vec2 uv, float depth) {
