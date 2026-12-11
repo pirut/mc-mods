@@ -56,6 +56,7 @@ public final class ShotsMod {
         if (out == null) return;
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
+        if (System.getenv("CHICKENBURGER_FILM") != null) Film.listen();
     }
 
     private void tick() {
@@ -105,7 +106,7 @@ public final class ShotsMod {
         return Minecraft.getInstance();
     }
 
-    private static <T> T call(Callable<T> c) throws Exception {
+    static <T> T call(Callable<T> c) throws Exception {
         try {
             return mc().submit(() -> {
                 try {
@@ -119,14 +120,14 @@ public final class ShotsMod {
         }
     }
 
-    private static void run(Runnable r) throws Exception {
+    static void run(Runnable r) throws Exception {
         call(() -> {
             r.run();
             return null;
         });
     }
 
-    private static void waitFor(String what, long ms, BooleanSupplier ok) throws Exception {
+    static void waitFor(String what, long ms, BooleanSupplier ok) throws Exception {
         long end = System.currentTimeMillis() + ms;
         while (!ok.getAsBoolean()) {
             if (System.currentTimeMillis() > end) throw new IllegalStateException("timed out waiting for " + what);
@@ -134,7 +135,7 @@ public final class ShotsMod {
         }
     }
 
-    private static boolean press(Screen screen, String key) {
+    static boolean press(Screen screen, String key) {
         for (var child : screen.children()) {
             if (child instanceof Button b && b.getMessage().getContents() instanceof TranslatableContents t && t.getKey().equals(key)) {
                 b.onPress();
@@ -147,7 +148,8 @@ public final class ShotsMod {
     private void run() {
         try {
             Files.createDirectories(out.resolve("screenshots"));
-            script();
+            if (System.getenv("CHICKENBURGER_FILM") != null) new Film(out).film();
+            else script();
             Files.writeString(out.resolve("done"), "ok");
         } catch (Throwable t) {
             LOG.error("[shots] failed", t);
@@ -164,8 +166,8 @@ public final class ShotsMod {
         }
     }
 
-    private void script() throws Exception {
-        // A fresh survival world, so the hunger bar shows.
+    /** A fresh survival world, so the hunger bar shows. */
+    static void newWorld() throws Exception {
         run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
         waitFor("create world screen", 60_000, () -> mc().screen instanceof CreateWorldScreen);
         run(() -> {
@@ -189,6 +191,10 @@ public final class ShotsMod {
         });
         Thread.sleep(8000);
 
+    }
+
+    private void script() throws Exception {
+        newWorld();
         // 1. The recipe: bread, cooked chicken, bread down the middle column of a crafting table.
         server(p -> {
             ServerLevel level = p.serverLevel();
@@ -261,7 +267,7 @@ public final class ShotsMod {
         LOG.info("[shots] all screenshots in {}", out);
     }
 
-    private static void server(java.util.function.Consumer<ServerPlayer> action) throws Exception {
+    static void server(java.util.function.Consumer<ServerPlayer> action) throws Exception {
         call(() -> mc().getSingleplayerServer().submit(() -> {
             action.accept(mc().getSingleplayerServer().getPlayerList().getPlayers().get(0));
         }).get(30, TimeUnit.SECONDS));
