@@ -67,7 +67,16 @@ Java 21.
 ./gradlew build                          # every mod
 ./gradlew :cc-agent:build                # one mod
 ./gradlew :cc-agent:neoforge:runClient   # a dev game (also :fabric:runClient, runServer)
+./gradlew build -Pmods=cc-agent,survey   # only these mods
 ```
+
+A command that names a mod's tasks (`:cc-agent:...`), or runs from inside a mod's folder, configures only that mod
+and the mods it builds on (Pirut Lib, Chunks3), so one mod's build doesn't set up every other mod first. A plain task
+name at the top (`./gradlew build`), an IDE sync, or `-Pmods=all` configures every mod.
+
+CI (`.github/workflows/build.yml`) builds only the mods a change touches, plus the mods that build on them
+(`tools/ci/changed_mods.py`). A change to a shared build file (`build-logic/`, `settings.gradle`, `gradle/`, ...)
+builds every mod; a change to docs or other workflows builds nothing.
 
 Jars land in `mods/<mod>/<loader>/build/libs`, named `<mod_id>-<loader>-<minecraft>-<version>.jar`.
 
