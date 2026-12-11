@@ -33,9 +33,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0 ffmpeg
+      - name: Skip?
+        id: skip
+        run: if [ -f .github/chickenburger-film-skip ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
       - name: Build
+        if: steps.skip.outputs.skip != '1'
         run: ./gradlew --console=plain :chickenburger:neoforge:jar :chickenburger:neoforge:shotsClasses
       - name: Film
+        if: steps.skip.outputs.skip != '1'
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
@@ -55,7 +60,7 @@ jobs:
           grep '\[shots\]' "$out/client.log" || true
           cat "$out/done" || { echo "::error::the film run did not finish"; exit 1; }
       - name: Print clips and sounds into the log (base64)
-        if: always()
+        if: always() && steps.skip.outputs.skip != '1'
         run: |
           shopt -s nullglob
           cd "${{ runner.temp }}/chickenburger-shots" || exit 0
@@ -84,25 +89,63 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Voice the punchline with Kokoro
+      - name: Voice the script with Kokoro, with word timings
         run: |
           sudo apt-get update && sudo apt-get install -y espeak-ng ffmpeg
           pip install -q "kokoro>=0.9.4" soundfile
           cat > voice.py <<'PY'
-          import soundfile as sf, numpy as np
+          import json, soundfile as sf, numpy as np
           from kokoro import KPipeline
           pipe = KPipeline(lang_code='a')
-          lines = {'a': 'CHICKEN BURGAH!', 'b': 'Chicken burgaaah!', 'c': 'CHICKEN... BURGAH!'}
-          for v in ['am_puck', 'am_fenrir', 'am_michael', 'af_bella']:
-              for k, t in lines.items():
-                  audio = np.concatenate([a for _, _, a in pipe(t, voice=v, speed=0.95)])
-                  sf.write(f'{v}-{k}.wav', audio, 24000)
+          lines = [l.strip() for l in open('mods/chickenburger/film/script.txt') if l.strip()]
+          for v in ['am_michael', 'am_puck', 'am_fenrir']:
+              for sp in (1.1, 1.2):
+                  out, words, t0 = [], [], 0.0
+                  for i, line in enumerate(lines):
+                      for r in pipe(line, voice=v, speed=sp):
+                          a = r.audio.numpy() if hasattr(r.audio, 'numpy') else np.asarray(r.audio)
+                          for tk in (r.tokens or []):
+                              if tk.start_ts is not None:
+                                  words.append({'line': i, 'w': tk.text, 's': round(t0 + tk.start_ts, 3), 'e': round(t0 + (tk.end_ts or tk.start_ts), 3)})
+                          out.append(a); t0 += len(a) / 24000
+                  sf.write(f'{v}-{sp}.wav', np.concatenate(out), 24000)
+                  json.dump(words, open(f'{v}-{sp}.json', 'w'), indent=0)
           PY
           python voice.py
-          for f in *.wav; do ffmpeg -loglevel error -y -i "$f" -c:a libvorbis -q:a 6 "${f%.wav}.ogg"; done
-          for f in *.ogg; do
+          for f in *.wav; do ffmpeg -loglevel error -y -i "$f" -c:a flac "${f%.wav}.flac"; done
+          for f in *.flac *.json; do
             echo "BEGIN-FILE $f $(sha256sum < "$f" | cut -c1-64)"; base64 -w 8000 "$f"; echo "END-FILE"
+          done
+
+  assets:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'film:chickenburger')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: The game's font and a few sounds
+        run: |
+          set -e
+          url=$(curl -s https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | python3 -c "import json,sys; print([v['url'] for v in json.load(sys.stdin)['versions'] if v['id']=='1.21.1'][0])")
+          curl -s "$url" > v.json
+          jar=$(python3 -c "import json; print(json.load(open('v.json'))['downloads']['client']['url'])")
+          curl -s -o client.jar "$jar"
+          unzip -o -q client.jar 'assets/minecraft/textures/font/ascii.png' 'assets/minecraft/textures/font/accented.png' 'assets/minecraft/font/include/default.json' 'assets/minecraft/textures/gui/sprites/hud/*' 'assets/minecraft/textures/item/bread.png' 'assets/minecraft/textures/item/cooked_chicken.png'
+          idx=$(python3 -c "import json; print(json.load(open('v.json'))['assetIndex']['url'])")
+          curl -s "$idx" > idx.json
+          mkdir -p sfx
+          for n in random/eat1 random/eat2 random/eat3 random/burp random/pop random/levelup random/orb ui/button/click mob/chicken/say1 mob/chicken/hurt1 entity/item/pickup block/wood/place1; do
+            h=$(python3 -c "import json,sys; print(json.load(open('idx.json'))['objects'].get('minecraft/sounds/'+sys.argv[1]+'.ogg',{}).get('hash',''))" "$n")
+            [ -n "$h" ] && curl -s -o "sfx/$(echo "$n" | tr / _).ogg" "https://resources.download.minecraft.net/${h:0:2}/$h" || echo "no sound $n"
+          done
+          cp assets/minecraft/textures/font/ascii.png assets/minecraft/textures/font/accented.png .
+          cp assets/minecraft/textures/gui/sprites/hud/food_full.png assets/minecraft/textures/gui/sprites/hud/food_empty.png assets/minecraft/textures/gui/sprites/hud/food_half.png . || true
+          cp assets/minecraft/textures/item/bread.png assets/minecraft/textures/item/cooked_chicken.png .
+          for f in *.png sfx/*.ogg; do
+            echo "BEGIN-FILE $(basename "$f") $(sha256sum < "$f" | cut -c1-64)"; base64 -w 8000 "$f"; echo "END-FILE"
           done
