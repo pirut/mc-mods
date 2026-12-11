@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-beta.16
+
+- Chunks3: zero depth lines at any altitude and shallow water LOD fixes (#205)
+
 ## 0.1.0-beta.15
 
 - Chunks3 0.1.0-beta.15: L0 near LODs, view-ray occluded zoom, high-alt water fix, and GPU/streaming turbo (#203)
