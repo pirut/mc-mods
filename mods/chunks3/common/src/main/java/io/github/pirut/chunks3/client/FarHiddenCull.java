@@ -140,7 +140,37 @@ final class FarHiddenCull {
     // Off unless -Dchunks3.far.twoPhase=true: under Photon it left far cliffs hatched with holes (2026-11-10).
     static final boolean TWO_PHASE = "true".equals(System.getProperty("chunks3.far.twoPhase"));
 
-    private int reduce, cull, cullRest, pyramid, boxes, commands, rest;
+    private int reduce, pyramid, boxes, commands, rest;
+    private int uReduceFromLevel, uReduceFromSize, uReduceToSize;
+    @Nullable private CullProgram cull, cullRest;
+
+    private static final class CullProgram {
+        final int id;
+        final int uViewProjection, uScreen, uRanges, uLevels, uBase, uGrow;
+
+        CullProgram(int id, boolean hasRest) {
+            this.id = id;
+            uViewProjection = GL20C.glGetUniformLocation(id, "earth_ViewProjection");
+            uScreen = GL20C.glGetUniformLocation(id, "earth_Screen");
+            uRanges = GL20C.glGetUniformLocation(id, "earth_Ranges");
+            uLevels = GL20C.glGetUniformLocation(id, "earth_Levels");
+            uBase = GL20C.glGetUniformLocation(id, "earth_Base");
+            uGrow = GL20C.glGetUniformLocation(id, "earth_Grow");
+            int prev = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
+            GL20C.glUseProgram(id);
+            GL20C.glUniform1i(GL20C.glGetUniformLocation(id, "earth_Pyramid"), Bindings.TEXTURE_UNIT);
+            GL20C.glUniform1f(GL20C.glGetUniformLocation(id, "earth_Margin"), DEPTH_MARGIN);
+            GL20C.glUseProgram(prev);
+            bindBlock(id, "EarthBoxes", Bindings.boxBinding());
+            bindBlock(id, "EarthCommands", Bindings.commandBinding());
+            if (hasRest) bindBlock(id, "EarthRest", Bindings.restBinding());
+        }
+
+        private static void bindBlock(int program, String name, int binding) {
+            int index = GL43C.glGetProgramResourceIndex(program, GL43C.GL_SHADER_STORAGE_BLOCK, name);
+            if (index != GL43C.GL_INVALID_INDEX) GL43C.glShaderStorageBlockBinding(program, index, binding);
+        }
+    }
     /** Whether {@link #commands} holds a finished test of the recording now uploaded, from the last frame or this one. */
     private boolean tested;
     private int width, height, levels;
@@ -243,17 +273,13 @@ final class FarHiddenCull {
     private void build(int faces) {
         GL20C.glUseProgram(reduce);
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + Bindings.TEXTURE_UNIT);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(reduce, "earth_From"), Bindings.TEXTURE_UNIT);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(reduce, "earth_To"), Bindings.IMAGE_UNIT);
-        int fromLevel = GL20C.glGetUniformLocation(reduce, "earth_FromLevel"), fromSize = GL20C.glGetUniformLocation(reduce, "earth_FromSize"),
-                toSize = GL20C.glGetUniformLocation(reduce, "earth_ToSize");
         int fromWidth = width, fromHeight = height;
         for (int level = 0; level < levels; level++) {
             int toWidth = Math.max(1, fromWidth / 2), toHeight = Math.max(1, fromHeight / 2);
             GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, level == 0 ? faces : pyramid);
-            GL20C.glUniform1i(fromLevel, level == 0 ? 0 : level - 1);
-            GL20C.glUniform2i(fromSize, fromWidth, fromHeight);
-            GL20C.glUniform2i(toSize, toWidth, toHeight);
+            GL20C.glUniform1i(uReduceFromLevel, level == 0 ? 0 : level - 1);
+            GL20C.glUniform2i(uReduceFromSize, fromWidth, fromHeight);
+            GL20C.glUniform2i(uReduceToSize, toWidth, toHeight);
             GL42C.glBindImageTexture(Bindings.IMAGE_UNIT, pyramid, level, false, 0, GL15C.GL_WRITE_ONLY, GL30C.GL_R32F);
             GL43C.glDispatchCompute((toWidth + 7) / 8, (toHeight + 7) / 8, 1);
             GL42C.glMemoryBarrier(GL42C.GL_TEXTURE_FETCH_BARRIER_BIT | GL42C.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
@@ -262,28 +288,23 @@ final class FarHiddenCull {
         }
     }
 
-    private void test(int cull, Matrix4f viewProjection, float grow) {
-        GL20C.glUseProgram(cull);
+    private void test(CullProgram prog, Matrix4f viewProjection, float grow) {
+        GL20C.glUseProgram(prog.id);
         GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + Bindings.TEXTURE_UNIT);
         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, pyramid);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(cull, "earth_Pyramid"), Bindings.TEXTURE_UNIT);
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matrix = stack.mallocFloat(16);
-            GL20C.glUniformMatrix4fv(GL20C.glGetUniformLocation(cull, "earth_ViewProjection"), false, viewProjection.get(matrix));
+            GL20C.glUniformMatrix4fv(prog.uViewProjection, false, viewProjection.get(matrix));
         }
-        GL20C.glUniform2f(GL20C.glGetUniformLocation(cull, "earth_Screen"), width, height);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(cull, "earth_Ranges"), ranges);
-        GL20C.glUniform1i(GL20C.glGetUniformLocation(cull, "earth_Levels"), levels);
-        GL20C.glUniform2i(GL20C.glGetUniformLocation(cull, "earth_Base"), Math.max(1, width / 2), Math.max(1, height / 2));
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(cull, "earth_Grow"), grow);
-        GL20C.glUniform1f(GL20C.glGetUniformLocation(cull, "earth_Margin"), DEPTH_MARGIN);
+        GL20C.glUniform2f(prog.uScreen, width, height);
+        GL20C.glUniform1i(prog.uRanges, ranges);
+        GL20C.glUniform1i(prog.uLevels, levels);
+        GL20C.glUniform2i(prog.uBase, Math.max(1, width / 2), Math.max(1, height / 2));
+        GL20C.glUniform1f(prog.uGrow, grow);
         GL30C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, Bindings.boxBinding(), boxes);
         GL30C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, Bindings.commandBinding(), commands);
-        GL43C.glShaderStorageBlockBinding(cull, GL43C.glGetProgramResourceIndex(cull, GL43C.GL_SHADER_STORAGE_BLOCK, "EarthBoxes"), Bindings.boxBinding());
-        GL43C.glShaderStorageBlockBinding(cull, GL43C.glGetProgramResourceIndex(cull, GL43C.GL_SHADER_STORAGE_BLOCK, "EarthCommands"), Bindings.commandBinding());
-        if (cull == cullRest) {
+        if (prog == cullRest) {
             GL30C.glBindBufferBase(GL43C.GL_SHADER_STORAGE_BUFFER, Bindings.restBinding(), rest);
-            GL43C.glShaderStorageBlockBinding(cull, GL43C.glGetProgramResourceIndex(cull, GL43C.GL_SHADER_STORAGE_BLOCK, "EarthRest"), Bindings.restBinding());
         }
         GL43C.glDispatchCompute((ranges + 63) / 64, 1, 1);
         GL42C.glMemoryBarrier(GL42C.GL_COMMAND_BARRIER_BIT);
@@ -307,10 +328,19 @@ final class FarHiddenCull {
     private boolean programs() {
         if (reduce != 0) return true;
         try {
+            Bindings.init();
             reduce = compute(REDUCE, "far depth pyramid");
-            cull = compute(CULL.replace("WRITE", WRITE_SHOWN), "far hidden ranges");
-            cullRest = compute(CULL.replace("uniform sampler2D earth_Pyramid;", REST_BUFFER + "uniform sampler2D earth_Pyramid;")
-                    .replace("WRITE", WRITE_REST), "far ranges a first pass left out");
+            uReduceFromLevel = GL20C.glGetUniformLocation(reduce, "earth_FromLevel");
+            uReduceFromSize = GL20C.glGetUniformLocation(reduce, "earth_FromSize");
+            uReduceToSize = GL20C.glGetUniformLocation(reduce, "earth_ToSize");
+            int prev = GL11C.glGetInteger(GL20C.GL_CURRENT_PROGRAM);
+            GL20C.glUseProgram(reduce);
+            GL20C.glUniform1i(GL20C.glGetUniformLocation(reduce, "earth_From"), Bindings.TEXTURE_UNIT);
+            GL20C.glUniform1i(GL20C.glGetUniformLocation(reduce, "earth_To"), Bindings.IMAGE_UNIT);
+            GL20C.glUseProgram(prev);
+            cull = new CullProgram(compute(CULL.replace("WRITE", WRITE_SHOWN), "far hidden ranges"), false);
+            cullRest = new CullProgram(compute(CULL.replace("uniform sampler2D earth_Pyramid;", REST_BUFFER + "uniform sampler2D earth_Pyramid;")
+                    .replace("WRITE", WRITE_REST), "far ranges a first pass left out"), true);
             boxes = GL15C.glGenBuffers();
             commands = GL15C.glGenBuffers();
             rest = GL15C.glGenBuffers();
@@ -318,7 +348,8 @@ final class FarHiddenCull {
         } catch (IllegalStateException failure) {
             failed = true;
             if (reduce != 0) { GL20C.glDeleteProgram(reduce); reduce = 0; }
-            if (cull != 0) { GL20C.glDeleteProgram(cull); cull = 0; }
+            if (cull != null) { GL20C.glDeleteProgram(cull.id); cull = null; }
+            if (cullRest != null) { GL20C.glDeleteProgram(cullRest.id); cullRest = null; }
             Cubic.LOGGER.warn("Far terrain can't leave hidden faces out of its shading pass; it shades them all", failure);
             return false;
         }
@@ -348,13 +379,14 @@ final class FarHiddenCull {
 
     void close() {
         if (reduce != 0) GL20C.glDeleteProgram(reduce);
-        if (cull != 0) GL20C.glDeleteProgram(cull);
-        if (cullRest != 0) GL20C.glDeleteProgram(cullRest);
+        if (cull != null) GL20C.glDeleteProgram(cull.id);
+        if (cullRest != null) GL20C.glDeleteProgram(cullRest.id);
         if (rest != 0) GL15C.glDeleteBuffers(rest);
         if (pyramid != 0) GL11C.glDeleteTextures(pyramid);
         if (boxes != 0) GL15C.glDeleteBuffers(boxes);
         if (commands != 0) GL15C.glDeleteBuffers(commands);
-        reduce = cull = cullRest = pyramid = boxes = commands = rest = 0;
+        reduce = pyramid = boxes = commands = rest = 0;
+        cull = cullRest = null;
         tested = false;
     }
 
@@ -378,11 +410,15 @@ final class FarHiddenCull {
 
         static int restBinding() { return buffers - 1; }
 
-        private Bindings() {
+        static void init() {
             if (buffers < 0) {
                 buffers = GL11C.glGetInteger(GL43C.GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS);
                 IMAGE_UNIT = GL11C.glGetInteger(GL42C.GL_MAX_IMAGE_UNITS) - 1;
             }
+        }
+
+        private Bindings() {
+            init();
             GlStateManager._activeTexture(GL13C.GL_TEXTURE0 + TEXTURE_UNIT);
             texture = GL11C.glGetInteger(GL11C.GL_TEXTURE_BINDING_2D);
             image = GL30C.glGetIntegeri(GL42C.GL_IMAGE_BINDING_NAME, IMAGE_UNIT);

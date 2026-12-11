@@ -3,6 +3,7 @@ package io.github.pirut.chunks3.net;
 import io.github.pirut.chunks3.gen.FarSurfacePacket;
 import io.github.pirut.chunks3.platform.Loader;
 import io.github.pirut.chunks3.platform.Platform;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
@@ -92,9 +93,46 @@ public final class LocalPipe {
         }
     }
 
+    /**
+     * Bounded FIFO queue for real far columns that deduplicates by column key: re-offering an already-pending key
+     * replaces its payload in place instead of enqueuing duplicate work, and exposes O(1) pending-key lookup for
+     * {@link LocalPipe#hasPendingFarReal}.
+     */
+    private static final class DedupFarQueue {
+        private final int limit;
+        private final Long2ObjectLinkedOpenHashMap<FarColumn> pending = new Long2ObjectLinkedOpenHashMap<>();
+
+        DedupFarQueue(int limit) { this.limit = limit; }
+
+        synchronized boolean offer(FarColumn column) {
+            long key = column.key();
+            if (pending.containsKey(key)) {
+                pending.put(key, column);
+                return true;
+            }
+            if (pending.size() >= limit) return false;
+            pending.put(key, column);
+            return true;
+        }
+
+        @Nullable synchronized FarColumn poll() {
+            return pending.isEmpty() ? null : pending.removeFirst();
+        }
+
+        synchronized boolean contains(long key) {
+            return pending.containsKey(key);
+        }
+
+        synchronized boolean isEmpty() { return pending.isEmpty(); }
+
+        synchronized int size() { return pending.size(); }
+
+        synchronized void clear() { pending.clear(); }
+    }
+
     private static final class Channel {
         final BoundedQueue<CubeEvent> cubes = new BoundedQueue<>(MAX_CUBES);
-        final BoundedQueue<FarColumn> farReal = new BoundedQueue<>(MAX_FAR_REAL);
+        final DedupFarQueue farReal = new DedupFarQueue(MAX_FAR_REAL);
         final BoundedQueue<FarColumn> farPreviews = new BoundedQueue<>(MAX_FAR_PREVIEWS);
         @Nullable final Runnable onCubesQueued;
         final AtomicBoolean wakePending = new AtomicBoolean();
@@ -238,7 +276,13 @@ public final class LocalPipe {
     public static boolean sendFar(ResourceKey<Level> dimension, FarColumn column) {
         Channel channel = CHANNELS.get(dimension);
         if (channel == null) return false;
-        return (column.preview() ? channel.farPreviews : channel.farReal).offer(column);
+        return column.preview() ? channel.farPreviews.offer(column) : channel.farReal.offer(column);
+    }
+
+    /** Client thread: whether a real far column for {@code key} is already queued in the local pipe. */
+    public static boolean hasPendingFarReal(ResourceKey<Level> dimension, long key) {
+        Channel channel = CHANNELS.get(dimension);
+        return channel != null && channel.farReal.contains(key);
     }
 
     /** Client thread: polls the next ordered near-cube event, or null if none wait. */

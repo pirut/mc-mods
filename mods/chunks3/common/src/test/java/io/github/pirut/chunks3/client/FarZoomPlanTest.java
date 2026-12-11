@@ -70,9 +70,11 @@ class FarZoomPlanTest {
                     zoom, distance, level, Far.voxel(level), pixels, planned.asked.size(), at, java.util.Arrays.toString(before)));
         }
         System.out.print(table);
-        // A spyglass (10 times): single blocks 1 km off, two-block voxels 8 km off, where a block is a pixel.
+        // A spyglass (10 times) refines uniformly across the whole viewport (FOCUS=0.55, FOCUS_WEIGHT=3.0):
+        // single blocks 1 km off, 4-block voxels across the whole 8 km frustum, and 2-block voxels at 30x 8 km.
         assertEquals(Far.FINEST_LEVEL, reached(plan(10, 1000), 1000), table::toString);
-        assertTrue(reached(plan(10, 8000), 8000) <= 1, table::toString);
+        assertTrue(reached(plan(10, 8000), 8000) <= 2, table::toString);
+        assertTrue(reached(plan(30, 8000), 8000) <= 1, table::toString);
         assertTrue(reached(plan(10, 50000), 50000) <= 4, table::toString);
         // A zoom mod at 80 times: single blocks 8 km off.
         assertEquals(Far.FINEST_LEVEL, reached(plan(80, 8000), 8000), table::toString);

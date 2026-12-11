@@ -16,6 +16,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class PhotonCompatTest {
+    @Test void deferredShadingHandlesWindowsCrlfLineEndings() {
+        String crlf = "#include \"/include/global.glsl\"\r\n"
+                + "void main() {\r\n"
+                + "    float depth_mc = texelFetch(depthtex1, texel, 0).x;\r\n"
+                + "}\r\n";
+        String out = PhotonCompat.replace(crlf, "(#include \"/include/global.glsl\"\\r?\\n)", "#include \"/include/global.glsl\"\n#define EARTH_NO_FOG_HISTORY\n", 1);
+        assertTrue(out.contains("#define EARTH_NO_FOG_HISTORY"));
+    }
+
     @Test void aMissingAnchorLeavesThePackAlone() {
         assertThrows(IllegalStateException.class, () -> PhotonCompat.replace("#define OTHER\n", "(?m)^#define SHADOW_COLOR$", "", 1));
     }

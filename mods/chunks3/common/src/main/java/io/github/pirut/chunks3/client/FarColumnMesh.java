@@ -93,6 +93,7 @@ final class FarColumnMesh {
     private float waterMinY = Float.POSITIVE_INFINITY, waterMaxY = Float.NEGATIVE_INFINITY;
     /** Water shows its texture only near by: drawn face by face, textured oceans would cost far more faces than merged flat ones. */
     final boolean texturedWater;
+    private final boolean packTexturedWater;
     /** The looks this thread asked for last (see {@link FarLooks.Recent}). */
     private final FarLooks.Recent recent;
     private final byte[] foliageTable;
@@ -132,6 +133,7 @@ final class FarColumnMesh {
         this.recent = FarLooks.Recent.of(job.looks(), job.faces());
         this.foliageTable = FarMesher.foliageTable();
         this.texturedWater = job.textured() && job.level() <= TEXTURED_WATER_LEVELS;
+        this.packTexturedWater = this.texturedWater && job.shaderIds() != null;
         this.v = 1 << job.level();
         this.voxel = v * UNIT;
         this.height = job.height();
@@ -1129,50 +1131,30 @@ final class FarColumnMesh {
 
     /**
      * 4-corner baked AO darkening ({@code 0..3} per corner, 2 bits each in {@code c0, c1, c2, c3} = NW, SW, SE, NE)
-     * for an {@link Direction#UP} face: classic Minecraft voxel AO at levels 0..4, 8-neighbour heightfield concavity
-     * AO at levels 5+. Flat ground returns {@code 0} so greedy merging stays intact.
+     * for an {@link Direction#UP} face: classic Minecraft voxel AO at levels 0..2 only. At levels 3+, voxel corners
+     * are too small to benefit from baked corner AO and per-corner AO fragments greedy quad merging across distant hills
+     * (and avoided an L4->L5 AO discontinuity). Flat ground returns {@code 0} so greedy merging stays intact.
      */
     private int upAo(int x, int z, int faceHeight) {
+        if (job.level() > 2) return 0;
         int cx = x + 1, cz = z + 1;
         int rowM = (cz - 1) * 18, row0 = cz * 18, rowP = (cz + 1) * 18;
         boolean[] known = groundHeights.known();
-        if (job.level() <= 4) {
-            int[] heights = scratch.solidHeight;
-            int thresh = faceHeight + Math.max(UNIT >> 1, voxel >> 2);
-            boolean n  = known[rowM + cx]     && heights[rowM + cx] > thresh;
-            boolean s  = known[rowP + cx]     && heights[rowP + cx] > thresh;
-            boolean w  = known[row0 + cx - 1] && heights[row0 + cx - 1] > thresh;
-            boolean e  = known[row0 + cx + 1] && heights[row0 + cx + 1] > thresh;
-            boolean nw = known[rowM + cx - 1] && heights[rowM + cx - 1] > thresh;
-            boolean sw = known[rowP + cx - 1] && heights[rowP + cx - 1] > thresh;
-            boolean se = known[rowP + cx + 1] && heights[rowP + cx + 1] > thresh;
-            boolean ne = known[rowM + cx + 1] && heights[rowM + cx + 1] > thresh;
-            int c0 = (w && n) ? 3 : ((w ? 1 : 0) + (n ? 1 : 0) + (nw ? 1 : 0));
-            int c1 = (w && s) ? 3 : ((w ? 1 : 0) + (s ? 1 : 0) + (sw ? 1 : 0));
-            int c2 = (e && s) ? 3 : ((e ? 1 : 0) + (s ? 1 : 0) + (se ? 1 : 0));
-            int c3 = (e && n) ? 3 : ((e ? 1 : 0) + (n ? 1 : 0) + (ne ? 1 : 0));
-            return c0 | (c1 << 2) | (c2 << 4) | (c3 << 6);
-        }
-        int[] heights = groundHeights.height();
-        int c0 = concavityCorner(heights, known, faceHeight, row0 + cx - 1, rowM + cx, rowM + cx - 1);
-        int c1 = concavityCorner(heights, known, faceHeight, row0 + cx - 1, rowP + cx, rowP + cx - 1);
-        int c2 = concavityCorner(heights, known, faceHeight, row0 + cx + 1, rowP + cx, rowP + cx + 1);
-        int c3 = concavityCorner(heights, known, faceHeight, row0 + cx + 1, rowM + cx, rowM + cx + 1);
+        int[] heights = scratch.solidHeight;
+        int thresh = faceHeight + Math.max(UNIT >> 1, voxel >> 2);
+        boolean n  = known[rowM + cx]     && heights[rowM + cx] > thresh;
+        boolean s  = known[rowP + cx]     && heights[rowP + cx] > thresh;
+        boolean w  = known[row0 + cx - 1] && heights[row0 + cx - 1] > thresh;
+        boolean e  = known[row0 + cx + 1] && heights[row0 + cx + 1] > thresh;
+        boolean nw = known[rowM + cx - 1] && heights[rowM + cx - 1] > thresh;
+        boolean sw = known[rowP + cx - 1] && heights[rowP + cx - 1] > thresh;
+        boolean se = known[rowP + cx + 1] && heights[rowP + cx + 1] > thresh;
+        boolean ne = known[rowM + cx + 1] && heights[rowM + cx + 1] > thresh;
+        int c0 = (w && n) ? 3 : ((w ? 1 : 0) + (n ? 1 : 0) + (nw ? 1 : 0));
+        int c1 = (w && s) ? 3 : ((w ? 1 : 0) + (s ? 1 : 0) + (sw ? 1 : 0));
+        int c2 = (e && s) ? 3 : ((e ? 1 : 0) + (s ? 1 : 0) + (se ? 1 : 0));
+        int c3 = (e && n) ? 3 : ((e ? 1 : 0) + (n ? 1 : 0) + (ne ? 1 : 0));
         return c0 | (c1 << 2) | (c2 << 4) | (c3 << 6);
-    }
-
-    private int concavityCorner(int[] heights, boolean[] known, int faceHeight, int i1, int i2, int i3) {
-        int sum = 0, count = 0;
-        if (known[i1]) { int d = heights[i1] - faceHeight; if (d > 0) sum += d; count++; }
-        if (known[i2]) { int d = heights[i2] - faceHeight; if (d > 0) sum += d; count++; }
-        if (known[i3]) { int d = heights[i3] - faceHeight; if (d > 0) sum += d; count++; }
-        if (sum == 0 || count == 0) return 0;
-        long scaled = (long) sum * 20L;
-        long denom = (long) count * voxel;
-        if (scaled < denom * 5L) return 0;
-        if (scaled < denom * 13L) return 1;
-        if (scaled < denom * 25L) return 2;
-        return 3;
     }
 
     /** Subtle underside darkening for {@link Direction#DOWN} faces (soft, never crushed black). */
@@ -1213,9 +1195,12 @@ final class FarColumnMesh {
             BlockState shown = direction == Direction.UP && vy == gRow ? cover(cell, state) : state;
             int aoDark = direction == Direction.UP ? upAo(x, z, faceHeight) : downAo(vy, gRow);
             opaqueFlat.addOpaque(direction, x, vy, z, faceHeight, look(shown, biome, direction, light, aoDark, cell));
-        } else {
-            // Merge water quads at every level (L0..L8); world-space tiling in chunks3_water.fsh removes the L2->L3 cliff.
+        } else if (!packTexturedWater) {
+            // Merge water quads in plain mode (world-space tiling in chunks3_water.fsh) and at coarse levels (L3+).
             waterFlat.addWater(direction, x, vy, z, faceHeight, state, mergedWaterColour(state, biome, direction, cell, faceHeight));
+        } else {
+            // Shader-pack L0..L2 water keeps per-voxel textured sprites matching near-chunk water under Photon.
+            waterFace(water(), state, biome, direction, x, z, cell, faceHeight, 0);
         }
     }
 
@@ -1618,12 +1603,13 @@ final class FarColumnMesh {
         return alpha << 24 | shaded;
     }
 
-    /** One water side/wall face drawn on its own, from {@code y} up by {@code height} (both in 1/256 blocks). */
+    /** One water face drawn on its own, from {@code y} up by {@code height} (both in 1/256 blocks); up and down faces take no height. */
     private void waterFace(BufferBuilder builder, BlockState state, Holder<Biome> biome, Direction direction, int x, int z, int cell, int y, int height) {
         float unit = 1.0F / UNIT;
         ShaderBlocks.begin(builder, job.shaderIds(), state, true, x, 0, z);
-        face(builder, state, mergedWaterColour(state, biome, direction, cell, y + height), direction, x * v, y * unit, z * v, v, height * unit, v,
-                LightTexture.FULL_SKY, false);
+        int argb = packTexturedWater ? colour(state, biome, direction) : mergedWaterColour(state, biome, direction, cell, y + height);
+        face(builder, state, argb, direction, x * v, y * unit, z * v, v, height * unit, v,
+                LightTexture.FULL_SKY, packTexturedWater);
         ShaderBlocks.end(builder, job.shaderIds());
     }
 

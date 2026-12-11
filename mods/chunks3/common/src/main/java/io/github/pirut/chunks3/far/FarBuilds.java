@@ -3,12 +3,12 @@ package io.github.pirut.chunks3.far;
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.gen.FarColumn;
+import io.github.pirut.chunks3.util.SafeFiles;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
@@ -281,7 +281,7 @@ public final class FarBuilds {
                 Files.createDirectories(file.getParent());
                 Path temp = file.resolveSibling(file.getFileName() + ".tmp");
                 NbtIo.writeCompressed(root, temp);
-                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                SafeFiles.replace(temp, file, true);
                 return true;
             } catch (IOException | RuntimeException failure) {
                 synchronized (this) { dirty = true; }
