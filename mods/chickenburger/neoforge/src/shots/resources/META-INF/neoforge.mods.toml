@@ -1,0 +1,17 @@
+# CI-only screenshot driver. Never released: it lives in the shots source set, which no jar packages.
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "chickenburgershots"
+version = "0.0.0"
+displayName = "Chicken Burger CI screenshots"
+description = '''Takes the Chicken Burger screenshots on a GitHub Actions runner. Does nothing elsewhere.'''
+
+[[dependencies.chickenburgershots]]
+modId = "chickenburger"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"
