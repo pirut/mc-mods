@@ -236,6 +236,8 @@ public final class ShotsMod {
             p.getFoodData().setFoodLevel(2);
             p.getFoodData().setSaturation(0);
             p.setXRot(-10);
+            // One burger, so the hand is empty once it's eaten.
+            p.getInventory().setItem(0, new ItemStack(ChickenBurgerNeoForge.CHICKEN_BURGER.get()));
         });
         Thread.sleep(2000);
         run(() -> {
@@ -248,7 +250,7 @@ public final class ShotsMod {
         // 3. Eat it, by holding use like a player does.
         run(() -> mc().options.keyUse.setDown(true));
         waitFor("eating to start", 10_000, () -> mc().player.isUsingItem());
-        Thread.sleep(800);
+        // Eating takes 1.6 s; shot() itself waits about half a second, so this lands mid-bite.
         shot("03-eating");
         waitFor("the hunger bar to fill", 10_000, () -> mc().player.getFoodData().getFoodLevel() == 20);
         run(() -> mc().options.keyUse.setDown(false));
