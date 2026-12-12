@@ -48,6 +48,7 @@ public final class Report {
                 else sb.append(name);
             }
             out.add(lang.t("report.sites", sb.toString()));
+            if (p.armed > 0 || p.armoured > 0) out.add(lang.t("report.kit", p.armed, p.armoured, p.plated, p.grunts));
             for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) {
                 if (w.whole()) continue;
                 out.add(lang.t("report.site.why", lang.t("site.name." + w.kind.key()), f.workWhy(p, w.kind, lang)));
