@@ -61,6 +61,8 @@ final class Works {
     static final double CREW_REACH = 7;
     /** Items in a barrel for one unit of stock. */
     static final int ITEMS_PER_UNIT = 8;
+    /** The most of a pack's stores a hall's barrel shows, in units. */
+    static final double HALL_SHOWN = 3;
     /** How near a player must be to a barrel to have taken from it. */
     static final double BARREL_RANGE = 6;
     /** How far round a spot only natural ground may be (never by a player's build). */
@@ -384,6 +386,7 @@ final class Works {
         BlockPos ground = new BlockPos(x, y, z);
         boolean nether = level.dimensionType().ultraWarm();
         if (crowded(level, ground, kind)) return refused("crowded");
+        if (bySettlement(p, ground, kind)) return refused("settlement");
         if (kind == Worksite.Kind.FISHERY) {
             Object[] at = shore(level, ground);
             return at == null ? refused("noshore") : at;
@@ -441,6 +444,16 @@ final class Works {
             }
         }
         return false;
+    }
+
+    /** How far from a settlement's middle no worksite stands: the largest settlement, a town, and a margin. */
+    static final int SETTLEMENT_CLEAR = io.github.pirut.bloodfeud.feud.SettlementTier.TOWN.radius + 3;
+
+    /** Whether a worksite here would stand where the pack's settlement is, or will be when it grows. */
+    static boolean bySettlement(Pack p, BlockPos at, Worksite.Kind kind) {
+        int cx = p.siteSet ? p.siteX : p.campX(), cz = p.siteSet ? p.siteZ : p.campZ();
+        int reach = WorkBlueprint.radius(kind) + (kind == Worksite.Kind.FISHERY ? WorkBlueprint.JETTY : 0);
+        return Math.max(Math.abs(at.getX() - cx), Math.abs(at.getZ() - cz)) - reach < SETTLEMENT_CLEAR;
     }
 
     private static Direction towardHome(BlockPos at, Pack p) {
@@ -773,6 +786,10 @@ final class Works {
             };
             case FISHERY -> w.variant.equals("salmon") ? Items.SALMON : Items.COD;
             case LUMBER -> WorkBlueprint.log(w.variant).asItem();
+            case GRANARY -> Items.BREAD;
+            case TANNERY -> Items.LEATHER;
+            case FORGE -> Items.IRON_INGOT;
+            case TOWER -> Items.ARROW;
         };
     }
 
@@ -804,9 +821,12 @@ final class Works {
                         live.changed();
                     }
                 } else if (last != null && have > last) {
-                    w.stock[r.ordinal()] += (have - last) / (double) ITEMS_PER_UNIT;
+                    if (w.kind.hall()) p.stores[r.ordinal()] += (have - last) / (double) ITEMS_PER_UNIT;
+                    else w.stock[r.ordinal()] += (have - last) / (double) ITEMS_PER_UNIT;
                 }
-                int want = (int) Math.round(w.stock[r.ordinal()] * ITEMS_PER_UNIT);
+                // a hall's barrel shows (some of) what the pack keeps for its craft; a worksite's, its own stock
+                double held = w.kind.hall() ? Math.min(p.stores[r.ordinal()], HALL_SHOWN) : w.stock[r.ordinal()];
+                int want = (int) Math.round(held * ITEMS_PER_UNIT);
                 boolean open = false;
                 for (ServerPlayer pl : level.players()) {
                     if (pl.containerMenu instanceof net.minecraft.world.inventory.ChestMenu m && m.getContainer() == be) open = true;

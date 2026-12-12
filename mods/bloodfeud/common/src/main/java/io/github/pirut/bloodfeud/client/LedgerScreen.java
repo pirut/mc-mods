@@ -717,15 +717,21 @@ final class LedgerScreen extends Screen {
             }
         }
         // worksites: a small square on each, by kind (farm, pen, fishery, lumber camp); faint while being built
-        int[] siteColors = {0xE0D8B437, 0xE0A0663A, 0xE03A7FD0, 0xE02F6B2A};
+        // farm, pen, fishery, lumber camp; then the halls: granary, tannery, forge, watchtower (CRAFTS.md)
+        int[] siteColors = {0xE0D8B437, 0xE0A0663A, 0xE03A7FD0, 0xE02F6B2A, 0xE0E8D9A0, 0xE08B5A2B, 0xE0D0452A, 0xE0B8B8B8};
         for (PackV p : order) {
             if (!p.dim.equals(view.meDim)) continue;
             for (int i = 0; i + 2 < p.sites.length; i += 3) {
                 int wx = sx(p.sites[i], cx), wz = sy(p.sites[i + 1], cy), kind = p.sites[i + 2] >> 1;
-                int col = siteColors[Math.max(0, Math.min(3, kind))];
+                int col = siteColors[Math.max(0, Math.min(siteColors.length - 1, kind))];
                 if ((p.sites[i + 2] & 1) == 0) col = (col & 0xFFFFFF) | 0x70000000;
                 g.fill(wx - 2, wz - 2, wx + 3, wz + 3, 0xC0201810);
                 g.fill(wx - 1, wz - 1, wx + 2, wz + 2, col);
+            }
+            if (p.caravan.length == 2) { // its caravan: a dot in its colour with a dark ring
+                int cx2 = sx(p.caravan[0], cx), cz2 = sy(p.caravan[1], cy);
+                g.fill(cx2 - 3, cz2 - 2, cx2 + 4, cz2 + 3, 0xD0201810);
+                g.fill(cx2 - 2, cz2 - 1, cx2 + 3, cz2 + 2, 0xFF000000 | (DyeColor.byId(p.color).getTextureDiffuseColor() & 0xFFFFFF));
             }
         }
         for (PackV p : order) {
