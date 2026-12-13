@@ -371,18 +371,32 @@ final class VanillaStructures {
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
         for (StructureSet.StructureSelectionEntry entry : set.structures()) {
             Structure structure = entry.structure().value();
-            var json = Structure.DIRECT_CODEC.encodeStart(ops, structure).result()
-                    .filter(com.google.gson.JsonElement::isJsonObject).map(com.google.gson.JsonElement::getAsJsonObject).orElse(null);
-            boolean fixed;
-            if (json != null && json.has("project_start_to_heightmap")) fixed = false;
-            else if (json != null && json.has("start_height")) fixed = true;
-            else fixed = switch (structure.step()) {
-                case UNDERGROUND_STRUCTURES, STRONGHOLDS, UNDERGROUND_DECORATION -> true;
-                default -> false;
-            };
-            if (!fixed) return false;
+            if (!fixedHeight(structure.step(), () -> Structure.DIRECT_CODEC.encodeStart(ops, structure).result().orElse(null),
+                    id + "/" + entry.structure().unwrapKey().map(k -> k.location().toString()).orElse("<unregistered>"))) return false;
         }
         return true;
+    }
+
+    /** Codec inspection is advisory: a mod's encoder can fail even when its structure generates normally. */
+    static boolean fixedHeight(GenerationStep.Decoration step, java.util.function.Supplier<com.google.gson.JsonElement> encode,
+                               String id) {
+        com.google.gson.JsonElement json = null;
+        try {
+            json = encode.get();
+        } catch (RuntimeException failure) {
+            // SGJourney 0.6.55, for example, throws from Optional.of in its encoder (#200).
+            // Keep the structure and use the same fallback as an unsuccessful DataResult.
+            LOGGER.warn("Cubic world: could not inspect structure {} for depth; using generation step {}", id, step, failure);
+        }
+        if (json != null && json.isJsonObject()) {
+            var object = json.getAsJsonObject();
+            if (object.has("project_start_to_heightmap")) return false;
+            if (object.has("start_height")) return true;
+        }
+        return switch (step) {
+            case UNDERGROUND_STRUCTURES, STRONGHOLDS, UNDERGROUND_DECORATION -> true;
+            default -> false;
+        };
     }
 
     /** Copies into a cube every structure block, block entity and entity falling in it. */
