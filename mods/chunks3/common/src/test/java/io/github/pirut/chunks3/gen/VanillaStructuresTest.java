@@ -108,6 +108,39 @@ class VanillaStructuresTest {
                 (x, y, z) -> z == 1672 ? Blocks.WATER.defaultBlockState() : rock.get(x, y, z)));
     }
 
+    // Issue #200: third-party codec inspection must not prevent structure initialization.
+    @Test void throwingStructureEncoderFallsBackToGenerationStep() {
+        for (var step : GenerationStep.Decoration.values()) {
+            boolean underground = switch (step) {
+                case UNDERGROUND_STRUCTURES, STRONGHOLDS, UNDERGROUND_DECORATION -> true;
+                default -> false;
+            };
+            assertEquals(underground, VanillaStructures.fixedHeight(step, () -> {
+                Optional.of((Object) null); // SGJourney's reported failure
+                return null;
+            }, "test:throwing"));
+            assertEquals(underground, VanillaStructures.fixedHeight(step, () -> null, "test:error"));
+        }
+    }
+
+    @Test void successfulCodecHeightHintsStillOverrideGenerationStep() {
+        var json = new com.google.gson.JsonObject();
+        json.addProperty("start_height", 40);
+        assertTrue(VanillaStructures.fixedHeight(GenerationStep.Decoration.SURFACE_STRUCTURES, () -> json, "test:fixed"));
+        json.addProperty("project_start_to_heightmap", "WORLD_SURFACE_WG");
+        assertFalse(VanillaStructures.fixedHeight(GenerationStep.Decoration.UNDERGROUND_STRUCTURES, () -> json, "test:projected"));
+    }
+
+    @Test void moddedStructuresRemainAvailableForNaturalPlacement() {
+        TestStructure surface = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4) {
+            @Override public StructureType<?> type() { throw new NullPointerException("synthetic encoder failure"); }
+        };
+        RegistryAccess registries = singleStructureRegistries("test", "throwing_gate", surface, 1, 0);
+        VanillaStructures structures = new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L);
+        assertNotNull(structures.startOf(surface, 0, 0));
+        assertNotNull(structures.locate(s -> s == surface, 8, 8, 4));
+    }
+
     // Issue #239: "No structures" world option ---------------------------------------------------
 
     @Test void shouldGenerateHonorsStructureManagerFlag() {
@@ -902,7 +935,11 @@ class VanillaStructuresTest {
     }
 
     private static RegistryAccess singleStructureRegistries(String name, Structure structure, int spacing, int separation) {
-        ResourceLocation id = ResourceLocation.fromNamespaceAndPath("minecraft", name);
+        return singleStructureRegistries("minecraft", name, structure, spacing, separation);
+    }
+
+    private static RegistryAccess singleStructureRegistries(String namespace, String name, Structure structure, int spacing, int separation) {
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(namespace, name);
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         Holder.Reference<Structure> holder = structures.register(ResourceKey.create(Registries.STRUCTURE, id), structure, RegistrationInfo.BUILT_IN);
         structures.freeze();
