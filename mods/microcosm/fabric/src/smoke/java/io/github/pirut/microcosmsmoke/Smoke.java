@@ -383,15 +383,19 @@ public final class Smoke implements ClientModInitializer {
                 Thread.sleep(2000);
                 int[] now = zoneLightAt();
                 // The roof itself is too far overhead to be loaded as blocks: what is asked is whether the sky is shut.
-                boolean roofed = onServer(() -> {
+                // The world's sky top over the player, the generator's, and the eye's height: the roof is told by the first,
+                // and where it never comes the second says whether the generator saw the roof at all.
+                int[] tops = onServer(() -> {
                     var p = serverPlayer();
-                    return io.github.pirut.chunks3.CubicLevel.at(p.serverLevel(), p.getBlockX(), p.getBlockZ()) instanceof io.github.pirut.chunks3.CubeWorld cubes
-                            && cubes.skyTop(p.getBlockX(), p.getBlockZ()) > p.getEyeY();
+                    int world = io.github.pirut.chunks3.CubicLevel.at(p.serverLevel(), p.getBlockX(), p.getBlockZ()) instanceof io.github.pirut.chunks3.CubeWorld cubes
+                            ? cubes.skyTop(p.getBlockX(), p.getBlockZ()) : Integer.MIN_VALUE;
+                    return new int[] {world, io.github.pirut.microcosm.Microcosm.generator(p.serverLevel()).skyTopY(p.getBlockX(), p.getBlockZ()), net.minecraft.util.Mth.floor(p.getEyeY())};
                 });
+                boolean roofed = tops[0] > tops[2];
                 // Steady only once both sides have the shade: the server works its light out some ticks after the client.
                 steady = roofed && now[0] < 15 && now[2] < 15 && java.util.Arrays.equals(now, shade) ? steady + 1 : 0;
                 shade = now;
-                LOG.info("[smoke] zone light: under the roof (the sky shut over the small world: {}): client sky {} lamp {}, server sky {} lamp {}", roofed, now[0], now[1], now[2], now[3]);
+                LOG.info("[smoke] zone light: under the roof (the sky shut over the small world: {}): client sky {} lamp {}, server sky {} lamp {}; sky top {} in the world, {} by the generator, eye at {}", roofed, now[0], now[1], now[2], now[3], tops[0], tops[1], tops[2]);
             }
             shot("fabric-17-light-under-roof");
             run(() -> mc().player.setXRot(-50));
