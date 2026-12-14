@@ -671,8 +671,16 @@ final class FarZoom {
 
         LongArrayList asked = new LongArrayList();
         long[] kids = new long[4];
+        boolean firstFan = usedRays;
         while (!queue.isEmpty()) {
             Node at = queue.poll();
+            if (firstFan && at.size < 1e12) {
+                // Protect the transition around the sightline before the outer fan consumes
+                // the entire budget. Unused space immediately returns to the fan.
+                firstFan = false;
+                if (!split.isEmpty() && asked.size() < budget)
+                    balance(topX, topZ, outer, held, kept, Math.min(budget, asked.size() + Math.min(512, budget / 12)), split, asked);
+            }
             int level = Far.level(at.key), cx = Far.x(at.key), cz = Far.z(at.key);
             boolean inRing = ring != null && ring.near(level, cx, cz);
             if (inRing) {
@@ -685,16 +693,17 @@ final class FarZoom {
             } else if (!refined(level, cx, cz, at.box, horizon)) {
                 continue;
             }
+            boolean balanced = split.contains(at.key);
             int count = 0;
             for (int q = 0; q < 4; q++) {
                 kids[q] = Far.key(level - 1, 2 * cx + (q & 1), 2 * cz + (q >> 1));
-                if (!kept.kept(kids[q])) count++;
+                if (!balanced && !kept.kept(kids[q])) count++;
             }
             // A column is split whole or not at all: its parent stands in for it until all four come.
             if (asked.size() + count > budget) continue;
             split.add(at.key);
             for (int q = 0; q < 4; q++) {
-                if (!kept.kept(kids[q])) asked.add(kids[q]);
+                if (!balanced && !kept.kept(kids[q])) asked.add(kids[q]);
                 if (level - 1 <= finest) continue;
                 int childX = 2 * cx + (q & 1), childZ = 2 * cz + (q >> 1);
                 if (usedRays && !(ring != null && ring.near(level - 1, childX, childZ))
@@ -707,55 +716,60 @@ final class FarZoom {
             }
         }
 
-        // 1-step quadtree neighbor continuity pass: prevent 2-level cliff jumps where a split column at level L
-        // sits directly adjacent to an unsplit held column at level L + 1.
-        if (usedRays && asked.size() < budget && !split.isEmpty()) {
-            LongArrayList[] byLevel = new LongArrayList[Far.MAX_LEVEL + 1];
-            for (var it = split.iterator(); it.hasNext(); ) {
-                long k = it.nextLong();
-                int lvl = Far.level(k);
-                if (lvl >= finest + 1 && lvl < Far.MAX_LEVEL) {
-                    if (byLevel[lvl] == null) byLevel[lvl] = new LongArrayList();
-                    byLevel[lvl].add(k);
-                }
-            }
-            final int[] dxs = {-1, 1, 0, 0}, dzs = {0, 0, -1, 1};
-            for (int lvl = Far.MAX_LEVEL - 1; lvl >= finest + 1 && asked.size() < budget; lvl--) {
-                LongArrayList list = byLevel[lvl];
-                if (list == null) continue;
-                int pLevel = lvl + 1, pWidth = Far.width(pLevel), topShift = Far.MAX_LEVEL - pLevel;
-                for (int i = 0, n = list.size(); i < n && asked.size() < budget; i++) {
-                    long k = list.getLong(i);
-                    int cx = Far.x(k), cz = Far.z(k);
-                    int myPx = cx >> 1, myPz = cz >> 1;
-                    for (int dir = 0; dir < 4; dir++) {
-                        int px = (cx + dxs[dir]) >> 1, pz = (cz + dzs[dir]) >> 1;
-                        if (px == myPx && pz == myPz) continue;
-                        long pKey = Far.key(pLevel, px, pz);
-                        if (split.contains(pKey)) continue;
-                        if (Math.abs((px >> topShift) - topX) > outer || Math.abs((pz >> topShift) - topZ) > outer) continue;
-                        boolean parentReady = pLevel == Far.MAX_LEVEL
-                                ? kept.kept(pKey)
-                                : (kept.kept(pKey) || split.contains(Far.key(pLevel + 1, px >> 1, pz >> 1)));
-                        if (!parentReady) continue;
-                        Box pBox = held.at(pLevel, px, pz);
-                        if (pBox == null) continue;
-                        if (horizon != null && horizon.hidden((px + 0.5) * pWidth, (pz + 0.5) * pWidth, pWidth / 2.0, pBox.highY() + 2 * pBox.voxel())) {
-                            continue;
+        if (usedRays && asked.size() < budget && !split.isEmpty())
+            balance(topX, topZ, outer, held, kept, budget, split, asked);
+        return asked;
+    }
+
+    /**
+     * Propagate one-level transitions from fine splits outward. Only the two neighbours
+     * across parent boundaries can require work. Stage their entire missing path before
+     * emitting any requests, then publish whole sibling groups from root to leaf.
+     */
+    private static void balance(int topX, int topZ, int outer, Held held, Kept kept, int limit,
+                                LongOpenHashSet split, LongArrayList asked) {
+        LongArrayList[] levels = new LongArrayList[Far.MAX_LEVEL + 1];
+        for (int l = 0; l <= Far.MAX_LEVEL; l++) levels[l] = new LongArrayList();
+        for (var it = split.iterator(); it.hasNext();) {
+            long key = it.nextLong();
+            levels[Far.level(key)].add(key);
+        }
+        long[] path = new long[Far.MAX_LEVEL + 1];
+        long[] batch = new long[4 * path.length];
+        for (int l = finest + 1; l < Far.MAX_LEVEL && asked.size() < limit; l++) {
+            for (int i = 0; i < levels[l].size() && asked.size() < limit; i++) {
+                long key = levels[l].getLong(i);
+                int x = Far.x(key), z = Far.z(key);
+                for (int axis = 0; axis < 2; axis++) {
+                    int nx = axis == 0 ? x + (x & 1) * 2 - 1 : x;
+                    int nz = axis == 1 ? z + (z & 1) * 2 - 1 : z;
+                    if (kept.kept(Far.key(l, nx, nz))) continue;
+                    int shift = Far.MAX_LEVEL - l;
+                    if (Math.abs((nx >> shift) - topX) > outer || Math.abs((nz >> shift) - topZ) > outer) continue;
+                    int depth = 0, count = 0;
+                    for (int p = l + 1; p <= Far.MAX_LEVEL; p++) {
+                        nx >>= 1;
+                        nz >>= 1;
+                        long parent = Far.key(p, nx, nz);
+                        if (split.contains(parent)) break;
+                        if (p == Far.MAX_LEVEL && held.at(p, nx, nz) == null) { depth = 0; break; }
+                        path[depth++] = parent;
+                        for (int q = 3; q >= 0; q--) {
+                            long child = Far.key(p - 1, 2 * nx + (q & 1), 2 * nz + (q >> 1));
+                            if (!kept.kept(child)) batch[count++] = child;
                         }
-                        int count = 0;
-                        for (int q = 0; q < 4; q++) {
-                            kids[q] = Far.key(lvl, 2 * px + (q & 1), 2 * pz + (q >> 1));
-                            if (!kept.kept(kids[q])) count++;
-                        }
-                        if (asked.size() + count > budget) continue;
-                        split.add(pKey);
-                        for (int q = 0; q < 4; q++) if (!kept.kept(kids[q])) asked.add(kids[q]);
+                        if (kept.kept(parent)) break;
                     }
+                    if (depth == 0 || asked.size() + count > limit) continue;
+                    while (depth > 0) {
+                        long parent = path[--depth];
+                        split.add(parent);
+                        levels[Far.level(parent)].add(parent);
+                    }
+                    while (count > 0) asked.add(batch[--count]);
                 }
             }
         }
-        return asked;
     }
 
     private static double[] buildRayAxis(double min, double max, int leftMargin, int coreCount, int rightMargin) {
