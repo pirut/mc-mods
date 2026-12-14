@@ -211,8 +211,11 @@ class VanillaTerrainCompiledTest {
             int width = 16 << level;
             for (int[] at : new int[][] {{0, 0}, {3000, -2000}, {-6000, 4000}, {-2064, -4080}}) {
                 FarColumn col = new FarColumn();
-                g.farColumnCompact(level, Math.floorDiv(at[0], width), Math.floorDiv(at[1], width), col);
-                assertNull(col.packet, "L" + level + " uses dense sections");
+                g.farColumn(level, Math.floorDiv(at[0], width), Math.floorDiv(at[1], width), col);
+                FarColumn compact = new FarColumn();
+                g.farColumn(level, Math.floorDiv(at[0], width), Math.floorDiv(at[1], width), compact, true);
+                assertNotNull(compact.packet);
+                FarSurfacePacketTest.compare(col, compact, false);
                 assertFalse(col.sections.isEmpty(), "L" + level + " produces sections");
                 boolean anyNonNull = false;
                 for (LevelChunkSection sec : col.sections) {

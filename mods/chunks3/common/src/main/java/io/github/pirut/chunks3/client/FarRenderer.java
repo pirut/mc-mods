@@ -467,6 +467,7 @@ public final class FarRenderer {
      * {@link #drawn} and puts them here in place of the ones the branch drew before.
      */
     private long[] drawnKey = new long[4096];
+    private boolean sequentialWalk;
     private int[] walkOrder = new int[4096];
     private int walkCount;
     /** The view branch each top column of the last whole walk went in, in the walk's order, for a patch from the top. */
@@ -3482,6 +3483,7 @@ public final class FarRenderer {
         walkCount = at + walkCount - next;
         spareOrder = walkOrder;
         walkOrder = order;
+        sequentialWalk = false;
         java.util.Arrays.fill(drawnInfo, start[0], size, -1);
         for (Column gone : before) sidesAgain(gone);
         for (int i = start[0]; i < size; i++) sidesAgain(drawn.get(i));
@@ -3691,6 +3693,7 @@ public final class FarRenderer {
         java.util.Arrays.fill(drawnInfo, 0, count, -1);
         for (int i = 0; i < count; i++) walkOrder[i] = i;
         walkCount = count;
+        sequentialWalk = true;
         walked = true;
         walkBx = bx;
         walkBz = bz;
@@ -3745,14 +3748,18 @@ public final class FarRenderer {
         // In the walk's order, which is that of their places in drawn but after a patch (see patch).
         for (int w = 0; w < walkCount; w++) {
             int i = walkOrder[w];
-            if (!drawnAny[i]) continue;
             int seen = tree ? cullTree.state(i) : FarCullTree.PARTLY;
+            if (seen == FarCullTree.OUTSIDE) {
+                if (sequentialWalk) w = cullTree.afterOutside(i) - 1;
+                continue;
+            }
+            if (!drawnAny[i]) continue;
             int at = i * 6;
             double minX = drawnBoxes[at], minY = drawnBoxes[at + 1], minZ = drawnBoxes[at + 2];
             double maxX = drawnBoxes[at + 3], maxY = drawnBoxes[at + 4], maxZ = drawnBoxes[at + 5];
             // Under the Earth's curve a column is drawn as much lower as its farthest corner drops.
-            if (cullCurvature > 0) minY -= EarthView.drop(minX, maxX, minZ, maxZ, position.x, position.z, grow, cullCurvature);
-            if (seen == FarCullTree.OUTSIDE || seen == FarCullTree.PARTLY && !(view != null
+            if (seen == FarCullTree.PARTLY && cullCurvature > 0) minY -= EarthView.drop(minX, maxX, minZ, maxZ, position.x, position.z, grow, cullCurvature);
+            if (seen == FarCullTree.PARTLY && !(view != null
                     // As Frustum.isVisible tests a box: its corners as floats from the frustum's camera.
                     ? test.testAab((float) (minX - grow - view.chunks3$camX()), (float) (minY - grow - view.chunks3$camY()),
                             (float) (minZ - grow - view.chunks3$camZ()), (float) (maxX + grow - view.chunks3$camX()),

@@ -14,6 +14,7 @@ import static io.github.pirut.chunks3.client.FarMesher.side;
 import static io.github.pirut.chunks3.client.FarMesher.top;
 
 import io.github.pirut.chunks3.client.FarMesher.Job;
+import io.github.pirut.chunks3.gen.FarSurfacePacket;
 import io.github.pirut.chunks3.client.FarMesher.Side;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import net.minecraft.core.Direction;
@@ -78,22 +79,24 @@ final class FarSmoothGround {
     /** Reads one voxel column's top, here or in a column around; false when that column isn't here. */
     private boolean read(int cx, int cz) {
         LevelChunkSection[] sections;
+        FarSurfacePacket packet;
         int bottom;
         char[] drops;
         boolean insideX = cx >= 0 && cx < 16, insideZ = cz >= 0 && cz < 16;
-        if (insideX && insideZ) { sections = job.sections(); bottom = job.bottom(); drops = job.drops(); }
+        if (insideX && insideZ) { packet = job.packet(); sections = job.sections(); bottom = job.bottom(); drops = job.drops(); }
         else {
             Side side = insideX || insideZ ? (job.sides() == null ? null : job.sides()[side(cx, cz)])
                     : job.diagonals() == null ? null : job.diagonals()[(cz < 0 ? 0 : 2) + (cx < 0 ? 0 : 1)];
-            if (side == null || side.sections() == null) return false;
-            sections = side.sections(); bottom = side.bottom(); drops = side.drops();
+            if (side == null || side.sections() == null && side.packet() == null) return false;
+            packet = side.packet(); sections = side.sections(); bottom = side.bottom(); drops = side.drops();
         }
         // Trees are part of the surface, the textured levels' too.
-        int x = cx & 15, z = cz & 15, row = top(sections, x, z, true);
+        int x = cx & 15, z = cz & 15;
+        int row = packet == null ? top(sections, x, z, true) : FarRunCandidates.top(packet, z * 16 + x, true);
         int at = cell(cx, cz);
         height[at] = (row + 1 + (bottom - job.bottom()) * 16) * voxel - drops[z * 16 + x];
-        BlockState top = row < 0 ? GROUND : sections[row >> 4].getBlockState(x, row & 15, z);
-        Holder<Biome> holder = row < 0 ? null : sections[row >> 4].getBiomes().get(x >> 2, (row & 15) >> 2, z >> 2);
+        BlockState top = row < 0 ? GROUND : packet != null ? packet.block(x, row, z) : sections[row >> 4].getBlockState(x, row & 15, z);
+        Holder<Biome> holder = row < 0 ? null : packet != null ? packet.biome(x, z) : sections[row >> 4].getBiomes().get(x >> 2, (row & 15) >> 2, z >> 2);
         FarFaces.Face face = job.faces().face(top, Direction.UP);
         rgb[at] = multiply(face.rgb(), job.faces().tint(top, holder, face));
         state[at] = top;

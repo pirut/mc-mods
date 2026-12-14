@@ -18,6 +18,7 @@ import io.github.pirut.chunks3.diagnostics.PerfFailures;
 import io.github.pirut.chunks3.platform.Platform;
 import it.unimi.dsi.fastutil.HashCommon;
 import it.unimi.dsi.fastutil.longs.LongIterator;
+import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.io.IOException;
 import java.util.ArrayDeque;
@@ -871,12 +872,21 @@ public final class FarServer {
         // Read before the ground is: a column whose ground changes while it is made is then not kept.
         int epoch = disk ? store.epoch(key) : 0;
         FarColumn column = column(key);
-        FarSurfacePacket runs = column.sections.isEmpty() && column.packet != null ? runs(level, Far.x(key), Far.z(key), column) : null;
+        // The section budget bounds every edit that can affect this column, including towers
+        // rising above its generated surface. Reuse this exact selection for the overlay below.
+        LongList edits = LongList.of();
+        if (level <= Far.EDIT_LEVELS) {
+            int x = Far.x(key) << level, z = Far.z(key) << level, span = (1 << level) - 1;
+            edits = storage.editedIn(x, x + span, column.bottom << level,
+                    ((column.bottom + Far.MAX_SECTIONS) << level) - 1, z, z + span);
+        }
+        FarSurfacePacket runs = column.sections.isEmpty() && column.packet != null
+                ? runs(level, Far.x(key), Far.z(key), column, !edits.isEmpty()) : null;
         Entry data;
         if (runs != null) {
             data = Entry.ofPacket(key, column.bottom, column.drops, runs, false);
         } else {
-            if (level <= Far.EDIT_LEVELS) foldSavedCubes(level, Far.x(key), Far.z(key), column);
+            if (level <= Far.EDIT_LEVELS) foldSavedCubes(level, Far.x(key), Far.z(key), column, edits);
             else foldBuilds(level, Far.x(key), Far.z(key), column);
             data = Entry.ofSections(key, column.bottom, column.drops, column.sections.toArray(LevelChunkSection[]::new), false);
         }
@@ -904,7 +914,7 @@ public final class FarServer {
     /**
      * Which cube columns under a far column players have edited, for a generator that leaves its guessed trees out of
      * them, by the signals far terrain already keeps, read only if asked: up to level {@link Far#EDIT_LEVELS}, saved
-     * cubes no longer as generated (as {@link #edited(int, int, int)} reads them); above it, the builds summarized for
+     * cubes no longer as generated; above it, the builds summarized for
      * the coarse levels, so there a cleared forest can show canopy again until something is built in it.
      */
     private FarColumn.Edited editedColumns(int level, int columnX, int columnZ) {
@@ -1009,60 +1019,43 @@ public final class FarServer {
      * A column its generator left as runs alone, kept directly without encoding; or null once it has been filled into
      * sections instead, because something built stands in it or (see {@link #CHECK_PACKETS}) the runs came out wrong.
      */
-    @Nullable private FarSurfacePacket runs(int level, int columnX, int columnZ, FarColumn column) throws IOException {
+    @Nullable private FarSurfacePacket runs(int level, int columnX, int columnZ, FarColumn column, boolean edited) {
         FarSurfacePacket packet = column.packet;
-        boolean built = level <= Far.EDIT_LEVELS ? edited(level, columnX, columnZ) : !builds.in(columnX << level,
+        boolean built = level <= Far.EDIT_LEVELS ? edited : !builds.in(columnX << level,
                 (columnX << level) + (1 << level) - 1, columnZ << level, (columnZ << level) + (1 << level) - 1).isEmpty();
-        if (!built && (!CHECK_PACKETS || sameAsDense(level, columnX, columnZ, column))) return packet;
-        column.sections.addAll(packet.materialize(biomeIds));
+        if (!built) {
+            if (!CHECK_PACKETS || sameAsDense(level, columnX, columnZ, column)) return packet;
+            return null; // sameAsDense installed the reference result
+        }
+        column.sections.addAll(packet.materializeForEdits(biomeIds));
         return null;
     }
 
-    /** Whether a saved cube that is no longer as generated stands over a column, so the column must show it. */
-    private boolean edited(int level, int columnX, int columnZ) throws IOException {
-        int cubes = 1 << level, minX = columnX * cubes, minZ = columnZ * cubes;
-        int maxX = minX + cubes - 1, maxZ = minZ + cubes - 1;
-        boolean allKnown = true;
-        editIndexLock.readLock().lock();
-        try {
-            for (int cz = minZ; cz <= maxZ; cz++) {
-                for (int cx = minX; cx <= maxX; cx++) {
-                    long col = CubeKey.column(cx, cz);
-                    if (editedCubeColumns.contains(col)) return true;
-                    if (allKnown && !cleanCubeColumns.contains(col)) allKnown = false;
-                }
-            }
-        } finally {
-            editIndexLock.readLock().unlock();
-        }
-        if (allKnown) return false;
-        scanEditBox(minX, maxX, minZ, maxZ);
-        editIndexLock.readLock().lock();
-        try {
-            for (int cz = minZ; cz <= maxZ; cz++) {
-                for (int cx = minX; cx <= maxX; cx++) {
-                    if (editedCubeColumns.contains(CubeKey.column(cx, cz))) return true;
-                }
-            }
-        } finally {
-            editIndexLock.readLock().unlock();
-        }
-        return false;
-    }
-
-    /** The check behind {@code far.checkPackets}: the same column made the long way, compared voxel for voxel. */
     private boolean sameAsDense(int level, int columnX, int columnZ, FarColumn column) {
         FarColumn dense = new FarColumn();
+        dense.edited = column.edited;
         generator.farColumn(level, columnX, columnZ, dense);
         List<LevelChunkSection> filled = column.packet.materialize(biomeIds);
         boolean same = dense.bottom == column.bottom && java.util.Arrays.equals(dense.drops, column.drops) && dense.sections.size() == filled.size();
         for (int i = 0; same && i < filled.size(); i++) {
             LevelChunkSection a = dense.sections.get(i), b = filled.get(i);
             boolean emptyA = a == null || a.hasOnlyAir(), emptyB = b == null || b.hasOnlyAir();
-            same = emptyA == emptyB && (emptyA || java.util.Arrays.equals(CubeCodec.sectionBytes(a), CubeCodec.sectionBytes(b)));
+            same = emptyA == emptyB;
+            if (!same || emptyA) continue;
+            // Fine terrain and tree sections may insert identical states in different palette order.
+            for (int j = 0; same && j < 4096; j++)
+                same = a.getBlockState(j & 15, j >> 8, j >> 4 & 15) == b.getBlockState(j & 15, j >> 8, j >> 4 & 15);
+            for (int j = 0; same && j < 64; j++)
+                same = a.getBiomes().get(j & 3, j >> 4, j >> 2 & 3).equals(b.getBiomes().get(j & 3, j >> 4, j >> 2 & 3));
         }
-        if (!same && wrongRuns.getAndIncrement() < 20)
-            Cubic.LOGGER.warn("Far column level {} at {}, {} came out differently as runs; sent as sections", level, columnX, columnZ);
+        if (!same) {
+            if (wrongRuns.getAndIncrement() < 20)
+                Cubic.LOGGER.warn("Far column level {} at {}, {} came out differently as runs; sent as sections", level, columnX, columnZ);
+            column.bottom = dense.bottom;
+            System.arraycopy(dense.drops, 0, column.drops, 0, 256);
+            column.packet = null;
+            column.sections.addAll(dense.sections);
+        }
         return same;
     }
 
@@ -1110,21 +1103,23 @@ public final class FarServer {
      * are blocks: each takes the saved block as it is, water and air too, so a pond filled or drained shows, and a
      * waterlogged block stays one; the voxel columns' drops then follow the ground and water as they now stand.
      */
-    private void foldSavedCubes(int level, int columnX, int columnZ, FarColumn column) throws IOException {
-        if (!edited(level, columnX, columnZ)) return;
+    private void foldSavedCubes(int level, int columnX, int columnZ, FarColumn column, LongList edits) throws IOException {
+        if (edits.isEmpty()) return;
         int perCube = 16 >> level, cubes = 1 << level;
-        boolean blocks = level == Far.FINEST_LEVEL, folded = false;
+        boolean blocks = level == Far.FINEST_LEVEL;
+        long touched = 0; // Far.MAX_SECTIONS is 64
         int minX = columnX * cubes, minZ = columnZ * cubes;
-        for (long key : storage.savedIn(minX, minX + cubes - 1, minZ, minZ + cubes - 1)) {
+        for (LongIterator it = edits.iterator(); it.hasNext();) {
+            long key = it.nextLong();
+            int voxelY = (CubeKey.y(key) * 16) >> level, sectionIndex = (voxelY >> 4) - column.bottom;
+            // Edits below the column's ground are out of sight from afar.
+            if (sectionIndex < 0 || sectionIndex >= Far.MAX_SECTIONS) continue;
             CompoundTag tag = storage.read(key);
             // Cubes saved just as generated already match the far terrain made from the generator.
             if (tag == null || tag.getBoolean(CubeCodec.UNTOUCHED)) continue;
             LevelChunkSection cube = codec.read(tag).section();
-            int voxelY = (CubeKey.y(key) * 16) >> level, sectionIndex = (voxelY >> 4) - column.bottom;
-            // Edits below the column's ground are out of sight from afar.
-            if (sectionIndex < 0 || sectionIndex >= Far.MAX_SECTIONS) continue;
             LevelChunkSection target = section(column, sectionIndex);
-            folded = true;
+            touched |= 1L << sectionIndex;
             int baseX = (CubeKey.x(key) - minX) * perCube, baseY = voxelY & 15, baseZ = (CubeKey.z(key) - minZ) * perCube;
             for (int y = 0; y < perCube; y++) for (int z = 0; z < perCube; z++) for (int x = 0; x < perCube; x++) {
                 BlockState state = blocks ? blockVoxel(cube.getBlockState(x, y, z)) : downsample(cube, x << level, y << level, z << level, 1 << level);
@@ -1140,13 +1135,15 @@ public final class FarServer {
                 if (here != state && !(waterOrAir(here) && waterOrAir(state))) target.setBlockState(baseX + x, baseY + y, baseZ + z, state, false);
             }
         }
-        for (int i = 0; i < column.sections.size(); i++) {
+        if (touched == 0) return;
+        for (; touched != 0; touched &= touched - 1) {
+            int i = Long.numberOfTrailingZeros(touched);
             LevelChunkSection section = column.sections.get(i);
             if (section == null) continue;
             section.recalcBlockCounts();
             if (section.hasOnlyAir()) column.sections.set(i, null);
         }
-        if (blocks && folded) blockDrops(column);
+        if (blocks) blockDrops(column);
     }
 
     /**
