@@ -2,7 +2,7 @@ package io.github.pirut.chunks3.client;
 
 import io.github.pirut.chunks3.Cubic;
 import io.github.pirut.chunks3.far.Far;
-import it.unimi.dsi.fastutil.longs.Long2FloatOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.PriorityQueue;
@@ -514,13 +514,10 @@ final class FarZoom {
         double vMin = -baseV + Math.min(0.0, panV);
         double vMax = baseV + Math.max(0.0, panV);
 
-        Long2FloatOpenHashMap visEdge = new Long2FloatOpenHashMap();
-        visEdge.defaultReturnValue(Float.POSITIVE_INFINITY);
-        Long2FloatOpenHashMap visDist = new Long2FloatOpenHashMap();
-        visDist.defaultReturnValue(Float.POSITIVE_INFINITY);
-
+        Visibility hits = new Visibility();
         double reach = (outer + 0.5) * Far.width(Far.MAX_LEVEL);
         double startT = Math.max(16.0, nearBlocks * 0.4);
+        Held rayColumns = new RayColumns(held);
         double[] us = buildRayAxis(uMin, uMax, 3, 19, 3);
         double[] vs = buildRayAxis(vMin, vMax, 2, 13, 2);
         for (int iv = 0; iv < vs.length; iv++) {
@@ -535,8 +532,8 @@ final class FarZoom {
                 double len = Math.sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
                 double edge = Math.max(Math.abs(u), Math.abs(v));
                 double rayAngularStep = Math.max(du * thH, dv * thV);
-                castRay(held, eyeX, eyeY, eyeZ, eyeX, eyeY, eyeZ, rdx / len, rdy / len, rdz / len,
-                        startT, reach, rayAngularStep, edge, visEdge, visDist);
+                castRay(rayColumns, eyeX, eyeY, eyeZ, eyeX, eyeY, eyeZ, rdx / len, rdy / len, rdz / len,
+                        startT, reach, rayAngularStep, edge, hits);
             }
         }
 
@@ -563,8 +560,8 @@ final class FarZoom {
                         double len = Math.sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
                         double edge = Math.max(Math.abs(u), Math.abs(v));
                         double rayAngularStep = Math.max(du * thH, dvRad);
-                        castRay(held, eyeX, eyeY, eyeZ, eyeX, eyeY, eyeZ, rdx / len, rdy / len, rdz / len,
-                                startT, reach, rayAngularStep, edge, visEdge, visDist);
+                        castRay(rayColumns, eyeX, eyeY, eyeZ, eyeX, eyeY, eyeZ, rdx / len, rdy / len, rdz / len,
+                                startT, reach, rayAngularStep, edge, hits);
                     }
                 }
             }
@@ -592,13 +589,20 @@ final class FarZoom {
                     double rdz = fz + u * thH * rz + v * thV * uz;
                     double len = Math.sqrt(rdx * rdx + rdy * rdy + rdz * rdz);
                     double edge = Math.max(1.05, Math.max(Math.abs(u), Math.abs(v)));
-                    castRay(held, lx0, ly0, lz0, eyeX, eyeY, eyeZ, rdx / len, rdy / len, rdz / len,
-                            startT, reach, leadAng, edge, visEdge, visDist);
+                    castRay(rayColumns, lx0, ly0, lz0, eyeX, eyeY, eyeZ, rdx / len, rdy / len, rdz / len,
+                            startT, reach, leadAng, edge, hits);
                 }
             }
         }
 
-        boolean usedRays = !visEdge.isEmpty();
+        boolean usedRays = !hits.pages.isEmpty();
+        if (usedRays) {
+            // The viewport fan uses quantised pitch. At grazing angles that can move the hit
+            // by kilometres. Trace one true-pitch sightline, retaining the stable yaw bin.
+            double angle = Math.toRadians(pitch);
+            focus(rayColumns, eyeX, eyeY, eyeZ, -sinY * Math.cos(angle), -Math.sin(angle),
+                    cosY * Math.cos(angle), startT, reach, hits);
+        }
         PriorityQueue<Node> queue = new PriorityQueue<>((a, b) -> Double.compare(b.size, a.size));
         NodeFactory node;
         if (usedRays) {
@@ -611,9 +615,12 @@ final class FarZoom {
                 if (ring != null && ring.near(level, Far.x(key), Far.z(key))) {
                     return new Node(key, box, Double.MAX_VALUE / (2.0 + colDist), false);
                 }
-                float edge = visEdge.get(key);
+                float edge = hits.edge(key);
+                // Complete both centre paths, then their border, before the wider fan.
+                // The real-block ring retains absolute precedence.
+                if (edge < 0) return new Node(key, box, -edge * 1e12 + level, false);
                 if (edge < Float.POSITIVE_INFINITY) {
-                    double hitDist = visDist.get(key);
+                    double hitDist = hits.distance(key);
                     double effDist = Math.max(width, Math.min(colDist, hitDist));
                     double mult;
                     if (edge <= 1.0F) {
@@ -654,7 +661,7 @@ final class FarZoom {
         for (int cz = topZ - outer; cz <= topZ + outer; cz++) for (int cx = topX - outer; cx <= topX + outer; cx++) {
             long rootKey = Far.key(Far.MAX_LEVEL, cx, cz);
             if (usedRays && !(ring != null && ring.near(Far.MAX_LEVEL, cx, cz))
-                    && !visEdge.containsKey(rootKey)
+                    && hits.edge(rootKey) == Float.POSITIVE_INFINITY
                     && (previousSplit == null || !previousSplit.contains(rootKey))) {
                 continue;
             }
@@ -671,7 +678,7 @@ final class FarZoom {
             if (inRing) {
                 if (!ringed(level, cx, cz, at.box, ring)) continue;
             } else if (usedRays) {
-                if (!rayRefined(level, cx, cz, at.box, horizon, at.hysteresis,
+                if (!rayRefined(level, cx, cz, at.box, horizon, at.hysteresis, hits.edge(at.key) < 0,
                         eyeX, eyeY, eyeZ, fx, fy, fz, rx, ry, rz, ux, uy, uz, thH, thV)) {
                     continue;
                 }
@@ -691,7 +698,7 @@ final class FarZoom {
                 if (level - 1 <= finest) continue;
                 int childX = 2 * cx + (q & 1), childZ = 2 * cz + (q >> 1);
                 if (usedRays && !(ring != null && ring.near(level - 1, childX, childZ))
-                        && !visEdge.containsKey(kids[q])
+                        && hits.edge(kids[q]) == Float.POSITIVE_INFINITY
                         && (previousSplit == null || !previousSplit.contains(kids[q]))) {
                     continue;
                 }
@@ -759,9 +766,77 @@ final class FarZoom {
         return out;
     }
 
+    /**
+     * Adjacent hits and their ancestors have high spatial locality. Keep both minima
+     * in one sparse 8x8 page with one hot page per level. Most updates then do no
+     * hashing or allocation. Non-creating lookups keep empty sky cheap.
+     */
+    private static final class Visibility {
+        private final Long2ObjectOpenHashMap<float[]> pages = new Long2ObjectOpenHashMap<>();
+        private final float[][] hot = new float[Far.MAX_LEVEL + 1][];
+        private final long[] tags = new long[Far.MAX_LEVEL + 1];
+
+        private float[] page(int level, int x, int z, boolean create) {
+            long key = Far.key(level, x >> 3, z >> 3);
+            if (tags[level] == key && hot[level] != null) return hot[level];
+            float[] page = pages.get(key);
+            if (page == null && create) {
+                page = new float[128];
+                java.util.Arrays.fill(page, Float.POSITIVE_INFINITY);
+                pages.put(key, page);
+            }
+            tags[level] = key;
+            return hot[level] = page;
+        }
+
+        private static int index(int x, int z) { return ((z & 7) << 4) | ((x & 7) << 1); }
+
+        boolean improve(int level, int x, int z, float edge, float distance) {
+            float[] p = page(level, x, z, true);
+            int i = index(x, z);
+            if (edge >= p[i] && distance >= p[i + 1]) return false;
+            if (edge < p[i]) p[i] = edge;
+            if (distance < p[i + 1]) p[i + 1] = distance;
+            return true;
+        }
+
+        float edge(long key) { return get(key, 0); }
+        float distance(long key) { return get(key, 1); }
+        private float get(long key, int offset) {
+            int x = Far.x(key), z = Far.z(key);
+            float[] p = page(Far.level(key), x, z, false);
+            return p == null ? Float.POSITIVE_INFINITY : p[index(x, z) + offset];
+        }
+    }
+
+    // Each ray paints overlapping rectangles. At fixed angular weight, a point already
+    // painted at a smaller distance cannot improve either minimum, at any ancestor.
+    private static final class Footprint {
+        int level = -1, left, right, near, far;
+        float distance;
+    }
+
+    /** A planner owns one immutable snapshot. Cache absent children too, never across snapshots. */
+    private static final class RayColumns implements Held {
+        private final Held source;
+        private final long[] keys = new long[8192];
+        private final Box[] boxes = new Box[keys.length];
+        RayColumns(Held source) { this.source = source; }
+        @Override public Box at(int level, int x, int z) {
+            int i = (x * 149 + z * 653 + level * 983) & (keys.length - 1);
+            long key = Far.key(level, x, z) + 1;
+            if (keys[i] != key) {
+                boxes[i] = source.at(level, x, z);
+                keys[i] = key;
+            }
+            return boxes[i];
+        }
+    }
+
     private void castRay(Held held, double ox, double oy, double oz, double refEyeX, double refEyeY, double refEyeZ,
             double rdx, double rdy, double rdz, double startT, double reach, double rayAngularStep, double edge,
-            Long2FloatOpenHashMap visEdge, Long2FloatOpenHashMap visDist) {
+            Visibility hits) {
+        Footprint previous = new Footprint();
         Box cachedBox = null;
         int cachedX0 = 0, cachedX1 = 0, cachedZ0 = 0, cachedZ1 = 0;
         double cachedHighY = 0, cachedVoxel = 1;
@@ -802,16 +877,12 @@ final class FarZoom {
                     double surfaceY = top - drop;
                     double grazeAbove = Math.max(4.0, cachedVoxel * 1.5);
                     double solidBelow = Math.max(2.0, cachedVoxel * 0.5);
-                    if (py <= surfaceY - solidBelow) {
-                        double hitDist = Math.hypot(Math.hypot(px - refEyeX, pz - refEyeZ), py - refEyeY);
-                        double radius = Math.clamp(t * rayAngularStep * 1.45, 16.0, 2048.0);
-                        recordHit(px, pz, hitDist, radius, edge, visEdge, visDist);
-                        return;
-                    }
                     if (py <= surfaceY + grazeAbove) {
-                        double hitDist = Math.hypot(Math.hypot(px - refEyeX, pz - refEyeZ), py - refEyeY);
+                        double hitDist = ox == refEyeX && oy == refEyeY && oz == refEyeZ ? t
+                                : Math.hypot(Math.hypot(px - refEyeX, pz - refEyeZ), py - refEyeY);
                         double radius = Math.clamp(t * rayAngularStep * 1.45, 16.0, 2048.0);
-                        recordHit(px, pz, hitDist, radius, edge, visEdge, visDist);
+                        recordHit(px, pz, hitDist, radius, edge, hits, previous);
+                        if (py <= surfaceY - solidBelow) return;
                     }
                 }
             }
@@ -820,7 +891,7 @@ final class FarZoom {
     }
 
     private void recordHit(double hx, double hz, double dist, double radius, double edge,
-            Long2FloatOpenHashMap visEdge, Long2FloatOpenHashMap visDist) {
+            Visibility hits, Footprint previous) {
         int targetLvl = Math.min(Far.MAX_LEVEL, finest + 1);
         double nearDist = Math.max(0.0, dist - radius);
         while (targetLvl < Far.MAX_LEVEL
@@ -837,26 +908,88 @@ final class FarZoom {
         int maxCz = Math.min(centerCz + pad, Far.column((int) Math.floor(hz + radius), targetLvl));
         float fEdge = (float) edge;
         float fDist = (float) dist;
+        boolean reuse = previous.level == targetLvl && fDist >= previous.distance;
+        if (reuse && minCx >= previous.left && maxCx <= previous.right
+                && minCz >= previous.near && maxCz <= previous.far) return;
         for (int cz = minCz; cz <= maxCz; cz++) {
+            boolean sharedRow = reuse && cz >= previous.near && cz <= previous.far;
             for (int cx = minCx; cx <= maxCx; cx++) {
+                if (sharedRow && cx >= previous.left && cx <= previous.right) {
+                    cx = previous.right;
+                    continue;
+                }
                 int ax = cx, az = cz;
                 for (int lvl = targetLvl; lvl <= Far.MAX_LEVEL; lvl++) {
-                    long key = Far.key(lvl, ax, az);
-                    float prevEdge = visEdge.get(key);
-                    float prevDist = visDist.get(key);
-                    boolean edgeBetter = fEdge < prevEdge;
-                    boolean distBetter = fDist < prevDist;
-                    if (!edgeBetter && !distBetter) break;
-                    if (edgeBetter) visEdge.put(key, fEdge);
-                    if (distBetter) visDist.put(key, fDist);
+                    if (!hits.improve(lvl, ax, az, fEdge, fDist)) break;
                     ax >>= 1;
                     az >>= 1;
                 }
             }
         }
+        previous.level = targetLvl;
+        previous.left = minCx;
+        previous.right = maxCx;
+        previous.near = minCz;
+        previous.far = maxCz;
+        previous.distance = fDist;
     }
 
-    private boolean rayRefined(int level, int cx, int cz, @Nullable Box column, @Nullable Horizon horizon, boolean hysteresis,
+    /**
+     * Mark two narrow paths through the quadtree, for the visible face and the block it covers.
+     * At shallow incidence their projections can be hundreds of blocks apart. Only the first
+     * surface wins. Air shafts, curvature, a nearer cliff and actual per-cell heights all count.
+     */
+    private void focus(Held held, double ex, double ey, double ez, double dx, double dy, double dz,
+                       double start, double reach, Visibility hits) {
+        double last = start;
+        for (double t = start; t < reach; t += Math.clamp(t / 512, 1, 64)) {
+            int x = (int) Math.floor(ex + t * dx), z = (int) Math.floor(ez + t * dz);
+            double drop = curvature > 0 ? EarthView.drop(dx * t, dz * t, curvature) : 0;
+            double y = ey + t * dy + drop;
+            for (int level = Far.FINEST_LEVEL; level <= Far.MAX_LEVEL; level++) {
+                Box box = held.at(level, Far.column(x, level), Far.column(z, level));
+                if (box == null) continue;
+                double top = box.topAt(x, z);
+                if (Double.isFinite(top) && y <= top) {
+                    double face = dy < 0 ? Math.clamp((top - drop - ey) / dy, last, t) : t;
+                    markFocus(ex, ez, dx, dz, face, hits);
+                    if (dy < 0 && y >= top - 1 && t > start) {
+                        double base = face - 1 / dy;
+                        if (base < reach && base <= face * 1.1) {
+                            int bx = (int) Math.floor(ex + dx * base), bz = (int) Math.floor(ez + dz * base);
+                            Box other = held.at(level, Far.column(bx, level), Far.column(bz, level));
+                            if (other != null && Math.abs(other.topAt(bx, bz) - top) < 1)
+                                markFocus(ex, ez, dx, dz, base, hits);
+                        }
+                    }
+                    return;
+                }
+                break;
+            }
+            last = t;
+        }
+    }
+
+    private void markFocus(double ex, double ez, double dx, double dz, double distance,
+                           Visibility hits) {
+        int x = (int) Math.floor(ex + dx * distance), z = (int) Math.floor(ez + dz * distance);
+        for (int level = Far.MAX_LEVEL; level > finest; level--) {
+            int cx = Far.column(x, level), cz = Far.column(z, level);
+            int width = Far.width(level);
+            // A small apron protects detail at a column edge without splitting a whole cone.
+            for (int v = -1; v <= 1; v++) for (int u = -1; u <= 1; u++) {
+                int ax = cx + u, az = cz + v;
+                // A hit on a split plane can round to either side. Treat the one-block
+                // neighbourhood equally, including the negative side of the origin.
+                boolean core = x >= ax * width - 1 && x <= (ax + 1) * width
+                        && z >= az * width - 1 && z <= (az + 1) * width;
+                if (!core && hits.edge(Far.key(level, ax, az)) == Float.POSITIVE_INFINITY && level > finest + 3) continue;
+                hits.improve(level, ax, az, core ? -2 : -1, (float) distance);
+            }
+        }
+    }
+
+    private boolean rayRefined(int level, int cx, int cz, @Nullable Box column, @Nullable Horizon horizon, boolean hysteresis, boolean focus,
             double eyeX, double eyeY, double eyeZ, double fx, double fy, double fz,
             double rx, double ry, double rz, double ux, double uy, double uz, double thH, double thV) {
         if (level <= finest) return false;
@@ -864,7 +997,11 @@ final class FarZoom {
         double ox = (cx + 0.5) * width - eyeX, oz = (cz + 0.5) * width - eyeZ;
         double vertical = column == null ? height : Math.max(0, Math.max(column.lowY() - drop(cx, cz, width) - eyeY, eyeY - column.highY()));
         double flat = Math.sqrt(ox * ox + oz * oz);
-        if (Math.max(flat, vertical) > Far.hole(level) * width * zoom * SHARPER) return false;
+        double range = Far.hole(level) * width * zoom * SHARPER;
+        // Spend at most two extra levels on the focus. Stop once a child would
+        // subtend less than about half a pixel at 1080p with a 70 degree view.
+        if (focus) range = Math.max(range, Math.min(4 * range, Far.voxel(level - 1) * zoom * 1540));
+        if (Math.max(flat, vertical) > range) return false;
         boolean nearHoriz = flat - width * 0.36 < nearBlocks;
         boolean nearVert = vertical - CAMERA < Cubic.VERTICAL_RADIUS * 16.0;
         if (level - 1 < Far.MIN_LEVEL && nearHoriz && nearVert) return false;

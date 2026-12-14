@@ -676,15 +676,21 @@ public final class FarRenderer {
          * finer column covers (north-west, north-east, south-west, south-east); worked out the first time
          * a zoomed view asks (see {@link FarZoom}).
          */
-        @Nullable private volatile int[] heights;
+        // Save the rows we already visited for the bounds. A zoom ray can query one
+        // coarse column thousands of times. Pay this cost only for queried columns.
+        private record Relief(int[] bounds, short[] tops) {}
+        @Nullable private volatile Relief relief;
 
-        private int[] heights() {
-            if (heights != null) return heights;
+        private Relief heights() {
+            Relief known = relief;
+            if (known != null) return known;
+            short[] tops = new short[256];
             int[] found = new int[10];
             for (int i = 0; i < 10; i += 2) { found[i] = Integer.MAX_VALUE; found[i + 1] = Integer.MIN_VALUE; }
             int voxel = Far.voxel(level), base = baseY();
             for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
                 int row = topRow(x, z);
+                tops[z * 16 + x] = (short) row;
                 if (row < 0) continue;
                 int at = base + (row + 1) * voxel, quarter = 2 + 2 * ((z >> 3) * 2 + (x >> 3));
                 found[0] = Math.min(found[0], at);
@@ -694,11 +700,11 @@ public final class FarRenderer {
             }
             // A column or quarter of only air stands in as its whole box.
             for (int i = 0; i < 10; i += 2) if (found[i] > found[i + 1]) { found[i] = (int) box.minY; found[i + 1] = (int) box.maxY; }
-            return heights = found;
+            return relief = new Relief(found, tops);
         }
 
-        @Override public double lowY() { return heights()[0]; }
-        @Override public double highY() { return heights()[1]; }
+        @Override public double lowY() { return heights().bounds[0]; }
+        @Override public double highY() { return heights().bounds[1]; }
         @Override public double voxel() { return Far.voxel(level); }
 
         /**
@@ -708,13 +714,13 @@ public final class FarRenderer {
          */
         @Override public double topAt(int bx, int bz) {
             int vx = Math.clamp((bx - x0) >> level, 0, 15), vz = Math.clamp((bz - z0) >> level, 0, 15);
-            int row = topRow(vx, vz);
+            int row = heights().tops[vz * 16 + vx];
             return row < 0 ? Double.NEGATIVE_INFINITY : baseY() + (row + 1) * (double) Far.voxel(level) - drops[vz * 16 + vx] / (double) Far.DROP_UNIT;
         }
 
         /** The heights of the quarter a finer column covers ({@code dz * 2 + dx}), for that column until it is held. */
         @Override public FarZoom.Box quarter(int quarter) {
-            int[] heights = heights();
+            int[] heights = heights().bounds;
             int low = heights[2 + 2 * quarter], high = heights[3 + 2 * quarter];
             return new FarZoom.Box() {
                 @Override public double lowY() { return low; }

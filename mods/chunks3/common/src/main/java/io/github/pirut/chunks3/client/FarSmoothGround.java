@@ -167,7 +167,9 @@ final class FarSmoothGround {
                 }
             }
             for (int t = 0; t < depth; t++) for (int k = 0; k < width; k++) used[(qz + t) * quads + qx + k] = true;
-            pack(groups[Direction.UP.get3DDataValue()], SMOOTH_TOP, qx, qz, width, depth - 1, looks[at], 0);
+            int a = qz * POINTS + qx, c = a + depth * POINTS;
+            int flip = diagonal(pointHeight[a], pointHeight[a + width], pointHeight[c], pointHeight[c + width]);
+            pack(groups[Direction.UP.get3DDataValue()], SMOOTH_TOP, qx, qz, width, depth - 1, looks[at], flip);
         }
         // Walls along each edge, a voxel column wide, as deep as the voxel walls were.
         int depth = WALL_DEPTH * voxel / 16;
@@ -191,6 +193,15 @@ final class FarSmoothGround {
             }
         }
         return grid;
+    }
+
+    /**
+     * Join the closer heights across a non-planar patch. A single high summit or deep
+     * ravine then occupies its own triangle instead of cutting across the other three
+     * corners. Keep the old winding on ties and encode the choice in the unused top side.
+     */
+    static int diagonal(float nw, float ne, float sw, float se) {
+        return Math.abs(ne - sw) < Math.abs(nw - se) ? 1 : 0;
     }
 
     private static boolean mergeable(int at, int other, boolean[] flat, boolean[] used, long[] looks) {

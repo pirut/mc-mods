@@ -70,14 +70,29 @@ class FarZoomPlanTest {
                     zoom, distance, level, Far.voxel(level), pixels, planned.asked.size(), at, java.util.Arrays.toString(before)));
         }
         System.out.print(table);
-        // A spyglass (10 times) refines uniformly across the whole viewport (FOCUS=0.55, FOCUS_WEIGHT=3.0):
-        // single blocks 1 km off, 4-block voxels across the whole 8 km frustum, and 2-block voxels at 30x 8 km.
-        assertEquals(Far.FINEST_LEVEL, reached(plan(10, 1000), 1000), table::toString);
-        assertTrue(reached(plan(10, 8000), 8000) <= 2, table::toString);
-        assertTrue(reached(plan(30, 8000), 8000) <= 1, table::toString);
-        assertTrue(reached(plan(10, 50000), 50000) <= 4, table::toString);
-        // A zoom mod at 80 times: single blocks 8 km off.
-        assertEquals(Far.FINEST_LEVEL, reached(plan(80, 8000), 8000), table::toString);
+        assertEquals(0, reached(plan(10, 1000), 1000), table::toString);
+        assertEquals(0, reached(plan(10, 8000), 8000), table::toString);
+        assertEquals(0, reached(plan(30, 8000), 8000), table::toString);
+        assertTrue(reached(plan(10, 50000), 50000) <= 3, table::toString);
+        assertEquals(0, reached(plan(80, 50000), 50000), table::toString);
+    }
+
+    @Test void bothSidesOfTheCrosshairBoundaryArriveInTheFirstBurst() {
+        for (int sign : new int[]{-1, 1}) {
+            float pitch = (float) Math.toDegrees(Math.atan(EYE / 8000));
+            float yaw = sign == 1 ? 0 : 180;
+            FarZoom view = FarZoom.at(80, SPREAD, WIDE, false, 0, 0, 100, 0, EYE, yaw, pitch, null);
+            int outer = Far.outer(), hole = Far.hole();
+            var asked = view.plan(null, 0, 100, 0, yaw, pitch, 0, 0, outer,
+                    (l, x, z) -> l == Far.MAX_LEVEL ? new Flat(Far.voxel(l)) : null,
+                    k -> Far.kept(k, 0, 0, Far.MIN_LEVEL, hole, outer), 192, new LongOpenHashSet());
+            assertTrue(asked.size() <= 192);
+            assertEquals(asked.size(), new LongOpenHashSet(asked).size());
+            for (int x : new int[]{-1, 0}) for (int z : new int[]{7777, 7999, 8000}) {
+                long key = Far.key(0, Far.column(x, 0), Far.column(z * sign, 0));
+                assertTrue(asked.contains(key), "missing x=" + x + " z=" + z * sign);
+            }
+        }
     }
 
     /**
