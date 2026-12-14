@@ -122,7 +122,25 @@ public final class Smoke implements ClientModInitializer {
         } catch (Throwable t) {
             failures++;
             LOG.error("[smoke] step {} failed {}", name, where(), t);
+            threads(name);
         }
+    }
+
+    /** What the server and the engine's workers were doing when a step failed: a hang shows as the same stacks at every failure. */
+    private static void threads(String step) {
+        StringBuilder all = new StringBuilder();
+        java.util.Map<String, Integer> same = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<Thread, StackTraceElement[]> each : Thread.getAllStackTraces().entrySet()) {
+            String name = each.getKey().getName();
+            if (!name.equals("Server thread") && !name.contains("Cube") && !name.contains("Far") && !name.contains("Zoom")) continue;
+            StringBuilder stack = new StringBuilder();
+            StackTraceElement[] frames = each.getValue();
+            for (int i = 0; i < Math.min(frames.length, 18); i++) stack.append("\n    at ").append(frames[i]);
+            // Workers of one kind standing at the same place are said once, with how many.
+            same.merge(name.replaceAll("[0-9]+$", "#") + " " + each.getKey().getState() + stack, 1, Integer::sum);
+        }
+        for (java.util.Map.Entry<String, Integer> each : same.entrySet()) all.append("\n  ").append(each.getValue()).append(" x ").append(each.getKey());
+        LOG.info("[smoke] threads when step {} failed:{}", step, all);
     }
 
     private void run() {
