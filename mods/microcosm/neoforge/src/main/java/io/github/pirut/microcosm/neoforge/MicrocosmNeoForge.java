@@ -1,5 +1,6 @@
 package io.github.pirut.microcosm.neoforge;
 
+import io.github.pirut.microcosm.Discovery;
 import io.github.pirut.microcosm.Giants;
 import io.github.pirut.microcosm.net.GiantsPayload;
 import net.neoforged.neoforge.network.PacketDistributor;
@@ -33,6 +34,7 @@ public final class MicrocosmNeoForge {
             }
         });
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Shrinking.tick(event.getServer()));
+        NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> Discovery.tick(event.getServer()));
         NeoForge.EVENT_BUS.addListener(ServerTickEvent.Post.class, event -> io.github.pirut.microcosm.ZoneLight.tick(event.getServer()));
         io.github.pirut.microcosm.ZoneLight.sender = (player, payload) -> {
             if (player.connection.hasChannel(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);

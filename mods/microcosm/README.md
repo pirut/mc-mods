@@ -10,29 +10,44 @@ everything works as it does anywhere: digging and building, water and lava, reds
 furnaces, mobs, light, falling sand. There is no loading screen, no other dimension and no menu on the way: you
 shrink in one unbroken view, and the world you were standing in stays round you, huge.
 
-**Early alpha.** Shrinking, walking, digging, building and growing back are run in a real client on every change,
-alone and with two players on a dedicated server, but nobody has played it for long yet. Keep it out of worlds you
-care about.
+**Early alpha.** Use a fresh world or a copy of a save. Keep a backup of the whole world before updating.
 
 ## Needs
 
-- Minecraft 1.21.1, NeoForge or Fabric (with Fabric API).
+- Minecraft 1.21.1, Java 21 and either NeoForge or Fabric with Fabric API.
 - [Chunks3](../chunks3) 0.1.0-beta.17 or newer, and a **Cubic** world. With Microcosm installed, new worlds are
   Cubic: the World Type button on the Create World screen is set to Cubic and the other types are gone. A
   dedicated server makes its new world Cubic too, unless `server.properties` names another level type on purpose.
 - In a world that is not Cubic the mod stays quiet and the ray only tells you why it does nothing.
 
+The test packs match the standard Axis Mundi loader versions for consistent Chunks3 testing
+across packs. NeoForge 21.1.259 matches the build. The Fabric pack pins Loader 0.20.1 and uses the same Fabric API
+download as Axis Mundi. Microcosm still builds against Fabric Loader 0.16.14, its declared minimum.
+
 ## Playing
 
-| Item | Recipe | What it does |
-|---|---|---|
-| Shrink Ray | amethyst shard, copper ingots, redstone block, iron ingots | Use it to shrink where you stand. Use it again to grow back, where the small ground you stand on belongs. |
+Pick up an amethyst shard to unlock the Shrink Ray in your recipe book. At a crafting table, use one shard,
+four copper ingots, one redstone block and one iron ingot. In Creative, look under Tools & Utilities.
 
-Shrinking takes about eight seconds. The small world's ground, flowers and trees come up out of the blocks round you
-as you shrink, and you end up standing on them, 1/128 of your size. Nothing hurts you while you change size, and
-the ray will not grow you where there is no room for you (under a low roof, say).
+Use the ray on dry ground to shrink where you stand. It takes about eight seconds to reach 1/128 size. The
+ray has a ten-second cooldown. Use it again to grow back where your feet are now. Travel can take longer
+while the ground loads. The ray checks the floor and headroom, and can move you up to one normal block
+sideways to grow. If it can't find a safe spot, move away from low ceilings, water or hazards and try again.
 
-Walk as far as you like. The small world of the next block is simply there, and the one after it, all one piece.
+Stay in a landscape for about a second to see its name and the block it comes from. Try walking from grass
+onto sand. The Microcosm advancements track your first trip, finding two landscapes in one visit, placing a
+block while small, growing back and shrinking again. A new visit starts a fresh landscape count.
+
+### Lost your ray?
+
+In **Survival**, empty both hands, look straight up and hold crouch for three seconds. Keep looking up until
+the countdown ends. Letting go or looking away resets it. A ray anywhere in your inventory or on the inventory
+cursor blocks the gesture. It uses the same landing checks as the ray and gives you no replacement item.
+In Creative, take another ray from the inventory.
+
+If you disconnect halfway through a change, rejoin and let the ground load. Microcosm checks for room to
+restore full size nearby. If that fails in the Cubic Overworld, it looks for safe ground near world spawn.
+An ordinary logout while exploring leaves you in the small world.
 
 ### Digging and building
 
@@ -47,6 +62,25 @@ kept in a hidden part of the same Cubic world and handed out as it is needed: th
 somewhere, a piece 2,048 normal blocks wide and long and 256 high gets its place there (the normal heights -64 to
 191 are one piece). Pieces next to each other join into one unbroken stretch of real blocks. Which piece is where is
 saved with the world, in `microcosm-slots.txt`.
+
+When someone changes a normal block, the untouched terrain it supplies can change too. Loaded 16×16×16
+cubes around a player wait until everyone moves clear. The surrounding terrain can change immediately.
+Chunks3 leaves edited cubes and cubes with block entities such as chests alone.
+
+### Save recovery
+
+Back up the entire save with the game or server stopped. Keep the Chunks3 data together with these files.
+
+- `microcosm-slots.txt` maps normal ground to the hidden world. New entries are written before use. A damaged
+  table blocks new assignments. Never delete it to make room. A valid table for a different layout is kept
+  as `.old` or `.old.N`, without migrating its builds.
+- `microcosm-edits.nbt` records changes to normal blocks that shape the small world.
+- `microcosm-builds.nbt` records the tiny models visible from above. Chunks3 saves the actual blocks.
+
+Autosaves and `/save-all` include changed Microcosm data. If a write fails, check disk space and permissions,
+then save again and check the server log. If a file cannot be read, stop the server, keep a copy of the damaged
+world and restore a matching whole-world backup. An unreadable NBT file stays in place. Changes to that index
+during the session are held only in memory.
 
 ## Seen from full size
 
@@ -78,31 +112,28 @@ From below, the players, mobs and dropped things of the normal world are giants:
 
 Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike rock down there.
 
-Every block has its small world, at any height from Y -2048 to 2047 and anywhere in the world, however far from
-its middle (a world as wide as an Earth at one block to the metre is covered to its edges). Change a block of the normal world and its small world is made again from the new block.
+## Settings
 
-## Turning the extras off
+Edit `config/microcosm.properties` after the first launch and restart the game or server. Options default to
+`true` except `lens_edges` and `vanilla_friendly`. Set `vanilla_friendly=true` to turn off the extras on that
+installation. On a dedicated server, each player still controls their own client effects. The ray, rescue
+gesture, landscape names, advancements and real terrain are always available in a Cubic Overworld.
 
-Everything Microcosm adds that the game has nothing like has its own switch in `config/microcosm.properties` (written
-the first time the game starts; read when it starts). `vanilla_friendly=true` turns them all off at once.
+- **Server** — `grown_plants` controls tall plants and `deep_shade` darkens roofed areas. `small_sounds` controls
+  ray activation, private travel chimes and the shorter range of small players' sounds. Ray sounds use the
+  Players volume slider.
+- **Client** — `small_rain` adds large drops and splashes in rain. `giant_steps` adds directional thuds and
+  camera movement when giants walk nearby. Use the Weather and Friendly Creatures sliders for those sounds
+  and Distortion Effects for the camera movement.
+- **View** — `macro_focus`, `wide_lens`, `looming_haze`, `dust_motes`, `lens_edges` and `shadows` control
+  individual visual effects.
 
-- The server's say, the same for everybody on it: `grown_plants`, `animals`, `monsters`, `small_items`,
-  `small_sounds`, `small_falls`, `deep_shade`.
-- Each player's own: `small_rain`, `fish`, `bees`, `giant_steps`, `shadows`.
-- How a small eye sees, each player's own too: `macro_focus` (sharp close up, the giant world far behind soft, and
-  what you look at comes into focus), `wide_lens` (a wider view, so near things stand taller), `looming_haze` (big
-  things pale into the air with distance), `dust_motes`, and `lens_edges` (the picture's edges bend and darken;
-  this one starts off). They come on as you shrink and go as you grow.
+## Limits
 
-Shrinking, the small world with its seas and cliffs, and digging and building in it are not extras and are always
-there. The small worlds are the land itself: nothing is generated on them that somebody "built long ago".
-
-## Not in this version
-
-- F3 and commands show where you are in the hidden part of the world, not the normal world's coordinates.
-- Some switches above were made when the small world was only drawn on the blocks (small rain, fish, bees, small
-  animals and monsters) and have not all been carried over to the real blocks yet.
-- What the game spawns by itself in the small world is not settled.
-- Changing a block of the normal world makes its small world again from the new block, whoever is standing in it.
-- Far up or down (past the normal heights -64 to 191), and where two stretches of small world that began far apart
-  grow into each other, the small world has an edge that you are handed across.
+- The small world covers normal heights Y -2048 through 2047. The hidden storage bands and the world border
+  limit horizontal travel. Each world has a finite number of slots. A custom border can block a landing.
+- F3 and commands show the hidden coordinates while you are small. Moving between height bands or between
+  distant regions that meet can involve a brief wait for the next piece of terrain.
+- `animals`, `monsters`, `small_items`, `small_falls`, `fish` and `bees` apply to the original scaled view or
+  entities. They don't control ordinary spawning, item physics or fall damage among the real small blocks.
+- There are no generated settlements or other structures that somebody "built long ago".

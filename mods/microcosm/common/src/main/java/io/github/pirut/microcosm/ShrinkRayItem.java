@@ -26,6 +26,9 @@ public final class ShrinkRayItem extends Item {
     }
 
     @Override public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> lines, TooltipFlag flag) {
-        lines.add(Component.translatable("item.microcosm.shrink_ray.hint").withStyle(ChatFormatting.GRAY));
+        lines.add(Component.translatable("item.microcosm.shrink_ray.hint").withStyle(ChatFormatting.AQUA));
+        lines.add(Component.translatable("item.microcosm.shrink_ray.grow").withStyle(ChatFormatting.GRAY));
+        lines.add(Component.translatable("item.microcosm.shrink_ray.lost").withStyle(ChatFormatting.GRAY));
+        lines.add(Component.translatable("item.microcosm.shrink_ray.rescue").withStyle(ChatFormatting.GRAY));
     }
 }

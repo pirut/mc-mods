@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- Picking up an amethyst shard unlocks the Shrink Ray recipe. Landscape names and five advancements give
+  you places to explore and a reason to look back at what you built.
+- Lost your ray in Survival? Empty both hands, look straight up and crouch for three seconds. The countdown
+  resets if you stop. This works only when you have no ray in your inventory or on the cursor.
+- Travel waits for loaded ground and checks for hazards and headroom. Interrupted trips check for a safe
+  return nearby, then near world spawn in the Cubic Overworld. Travel sounds respect `small_sounds`.
+- Giant footsteps now follow moving creatures in the small world. Large raindrops splash on exposed surfaces.
+  Use `giant_steps` and `small_rain` to switch these effects off independently.
+- Changes to normal blocks wait to reshape occupied cubes until players move clear. Edited cubes and block
+  entities retain Chunks3's existing protection.
+- New slot tables include a checksum. Microcosm saves new mappings before use and writes normal block edits
+  and miniature models with level saves. See [Save recovery](README.md#save-recovery) before restoring a world.
+- Requires Chunks3 0.1.0-beta.17 or newer. The test packs exclude the Fabric smoke and NeoForge screenshot drivers.
+
 ## 0.1.0-alpha.1
 
 First version.

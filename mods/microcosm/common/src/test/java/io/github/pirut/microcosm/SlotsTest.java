@@ -214,6 +214,86 @@ class SlotsTest {
         assertNotNull(slots.give(0, 64, 0));
     }
 
+    @Test void everyAllocationSurvivesReopeningBeforeAWorldSave(@TempDir Path folder) {
+        Slots.layout(EARTH_ZONE);
+        Slots slots = Slots.load(folder);
+        int[][] points = {
+                {-1, -65, -1}, {0, -64, 0}, {Slots.CORE - 1, 191, Slots.CORE - 1},
+                {Slots.CORE, 191, 0}, {-1, 191, 0}, {0, 191, -1}, {0, 191, Slots.CORE}, {0, 192, 0},
+                {-WORLD_BORDER, MicroSpace.PLACE_MIN_Y, -EARTH_ZONE},
+                {WORLD_BORDER - 1, MicroSpace.PLACE_MAX_Y, EARTH_ZONE - 1}
+        };
+        for (int[] point : points) {
+            Slots.Slot assigned = slots.give(point[0], point[1], point[2]);
+            assertNotNull(assigned);
+            // No save or shutdown callback between allocation and reopen.
+            slots = Slots.load(folder);
+            assertEquals(assigned, slots.of(point[0], point[1], point[2]));
+            assertEquals(assigned, slots.atReal(assigned.originX(), assigned.originZ()));
+            assertEquals(assigned, slots.atReal(assigned.originX() + Slots.SIZE - 1, assigned.originZ() + Slots.SIZE - 1));
+        }
+        Slots.Slot center = slots.of(0, 0, 0);
+        assertTrue(slots.joined(center, 1, 0) && slots.joined(center, -1, 0));
+        assertTrue(slots.joined(center, 0, 1) && slots.joined(center, 0, -1));
+        assertEquals(points.length - 1, slots.version());
+    }
+
+    @Test void aFailedWriteNeverPublishesTheSlotAndRetriesOnlyOnSave(@TempDir Path folder) throws Exception {
+        Slots slots = Slots.load(folder);
+        Slots.Slot first = slots.giveSector(0, 0, 0);
+        Path file = folder.resolve("microcosm-slots.txt");
+        String before = Files.readString(file);
+        Path blocker = Files.createDirectory(folder.resolve("microcosm-slots.txt.tmp"));
+        assertNull(slots.giveSector(1, 0, 0));
+        assertEquals(before, Files.readString(file));
+        assertEquals(first, slots.giveSector(0, 0, 0));
+        assertEquals(1, slots.version());
+        assertEquals(4, slots.all().length);
+        assertNull(slots.ofSector(1, 0, 0));
+        assertNull(slots.atReal(first.originX() + Slots.SIZE, first.originZ()));
+        assertFalse(slots.joined(first, 1, 0));
+        Files.delete(blocker);
+        Files.writeString(blocker, "unfinished temporary file");
+        assertNull(slots.giveSector(1, 0, 0));
+        assertEquals(before, Files.readString(file));
+        slots.save();
+        assertTrue(slots.joined(first, 1, 0));
+        assertEquals(2, slots.version());
+        assertEquals(slots.ofSector(1, 0, 0), Slots.load(folder).ofSector(1, 0, 0));
+        assertFalse(Files.exists(blocker));
+    }
+
+    @Test void readsOldZoneTablesAndRejectsDamageBeforeArchivingOrAllocating(@TempDir Path folder) throws Exception {
+        String header = "zone " + Slots.zoneStart() + "\n";
+        String one = "0 0 0 0\n";
+        Path file = folder.resolve("microcosm-slots.txt");
+        Files.writeString(file, (header + one + "1 -1 0 1\n").replace("\n", "\r\n"));
+        Slots legacy = Slots.load(folder);
+        assertEquals(new Slots.Slot(1, -1, 0, 1), legacy.ofSector(-1, 0, 1));
+        assertNotNull(legacy.giveSector(2, 0, 1));
+        assertEquals(3, Slots.load(folder).version());
+        String saved = Files.readString(file);
+        for (String bad : List.of("", header, "zone ???\n" + one, "truncated\n", one + "1 2 3\n",
+                "zone " + EARTH_ZONE + "\n" + one + "bad\n", header + one + "1 2 3\n",
+                header + one + "1 2 3 4", header + one + "1 2 3 4 5\n", header + one + "1 2 x 4\n",
+                header + one + "0 1 0 1\n", header + one + "1 0 0 0\n", header + one + "-1 1 2 3\n",
+                header + one + Slots.count() + " 1 2 3\n", header + one + "1 2147483647 0 0\n",
+                saved.substring(0, saved.lastIndexOf('\n', saved.length() - 2) + 1),
+                saved.replace("1 -1 0 1", "1 -2 0 1"), saved.replace(header, "zone " + EARTH_ZONE + "\n"))) {
+            Files.writeString(file, bad);
+            for (int launch = 0; launch < 2; launch++) {
+                Slots damaged = Slots.load(folder);
+                assertEquals(0, damaged.all().length, bad);
+                assertNull(damaged.ofSector(0, 0, 0), bad);
+                assertNull(damaged.atReal(Slots.originX(0), Slots.originZ(0)), bad);
+                assertNull(damaged.giveSector(2, 0, 3), bad);
+                damaged.save();
+                assertEquals(bad, Files.readString(file));
+                assertFalse(Files.exists(folder.resolve("microcosm-slots.txt.old")));
+            }
+        }
+    }
+
     @Test void theTableIsKeptWithItsLayoutAndSetAsideUnderAnother(@TempDir Path folder) throws Exception {
         Slots.layout(Slots.DEFAULT_ZONE_START);
         Slots slots = Slots.load(folder);
@@ -245,6 +325,19 @@ class SlotsTest {
         Slots slots = Slots.load(folder);
         assertEquals(0, slots.all().length);
         assertTrue(Files.exists(folder.resolve("microcosm-slots.txt.old")));
+    }
+
+    @Test void switchingLayoutsAgainKeepsBothPreviousTables(@TempDir Path folder) throws Exception {
+        Path file = folder.resolve("microcosm-slots.txt");
+        assertNotNull(Slots.load(folder).giveSector(0, 0, 0));
+        String first = Files.readString(file);
+        Slots.layout(EARTH_ZONE);
+        assertNotNull(Slots.load(folder).giveSector(-1, 1, -2));
+        String second = Files.readString(file);
+        Slots.layout(Slots.DEFAULT_ZONE_START);
+        assertNotNull(Slots.load(folder).giveSector(1, 1, 1));
+        assertEquals(first, Files.readString(folder.resolve("microcosm-slots.txt.old")));
+        assertEquals(second, Files.readString(folder.resolve("microcosm-slots.txt.old.1")));
     }
 
     @Test void aClientForgetsAnotherWorldsSlotsWhenTheZoneMoves() {

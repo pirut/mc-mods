@@ -15,6 +15,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class BlockItemMixin {
     @Inject(method = "place", at = @At("RETURN"))
     private void microcosm$placed(BlockPlaceContext context, CallbackInfoReturnable<InteractionResult> info) {
-        if (info.getReturnValue().consumesAction() && context.getLevel() instanceof ServerLevel level) TinyWorld.built(level, context.getClickedPos());
+        if (info.getReturnValue().consumesAction() && context.getLevel() instanceof ServerLevel level) {
+            TinyWorld.built(level, context.getClickedPos(), context.getPlayer());
+        }
     }
 }

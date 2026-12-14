@@ -1,0 +1,20 @@
+{
+  "display": {
+    "icon": {
+      "id": "microcosm:shrink_ray"
+    },
+    "title": {
+      "translate": "advancements.microcosm.root.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.root.description"
+    },
+    "announce_to_chat": false,
+    "background": "minecraft:textures/gui/advancements/backgrounds/stone.png"
+  },
+  "criteria": {
+    "discovered": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

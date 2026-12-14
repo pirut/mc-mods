@@ -32,8 +32,8 @@ def jars(loader):
         version = re.search(r"^mod_version=(.+)$", (path / "gradle.properties").read_text(), re.M)[1]
         jar = path / loader / "build/libs" / f"{mod}-{loader}-1.21.1-{version}.jar"
         with ZipFile(jar) as z:
-            if any("microcosmshots" in n for n in z.namelist()):
-                raise ValueError(f"Film driver in release jar {jar}")
+            if any(driver in name for name in z.namelist() for driver in ("microcosmshots", "microcosmsmoke")):
+                raise ValueError(f"Test driver in release jar {jar}")
         entries["overrides/mods/" + jar.name] = jar.read_bytes()
     return entries
 
@@ -41,6 +41,9 @@ def jars(loader):
 def build():
     sha = subprocess.check_output(["git", "rev-parse", "--short=7", "HEAD"], text=True).strip()
     OUT.mkdir(parents=True, exist_ok=True)
+    # Match the standard Axis Mundi test packs that use the same Chunks3 jars and Fabric API lock.
+    # NeoForge matches the Gradle build. Fabric Loader 0.16.14 is the compile-time minimum,
+    # while the pack pins 0.20.1 so every launcher installs the same runtime.
     for label, loader, deps, files in (("NeoForge", "neoforge", {"neoforge": "21.1.259"}, []),
                                        ("Fabric", "fabric", {"fabric-loader": "0.20.1"}, [fabric_api()])):
         entries = jars(loader)

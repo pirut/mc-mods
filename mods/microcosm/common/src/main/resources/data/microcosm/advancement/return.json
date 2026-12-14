@@ -1,0 +1,20 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:spyglass"
+    },
+    "title": {
+      "translate": "advancements.microcosm.return.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.return.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "discovered": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

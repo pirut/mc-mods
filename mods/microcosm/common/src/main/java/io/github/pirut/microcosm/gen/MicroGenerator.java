@@ -13,7 +13,12 @@ import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.Slots;
 import io.github.pirut.microcosm.gen.Cells.Cell;
 import io.github.pirut.microcosm.gen.Cells.Kind;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -22,6 +27,8 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.IdMap;
 import net.minecraft.core.Registry;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
@@ -210,11 +217,20 @@ public final class MicroGenerator implements CubeGenerator {
             }
             break;
         }
+        // While someone stays put, check for departures twice a second without tying up a worker.
+        if (occupants.waiting() && ticks % 10 == 0) checkOccupants(world);
         // The regions made again meanwhile on the engine's threads are put in; the server never waits for them.
         for (java.util.Iterator<Remaking> each = remaking.iterator(); each.hasNext(); ) {
             Remaking under = each.next();
             if (!under.remake.ready()) continue;
             each.remove();
+            checkOccupants(world);
+            // A player may have entered since submission. Chunks3 installs a batch as a whole, so
+            // discard this completed result and submit the region again without the newly occupied cubes.
+            if (occupants.intersects(under.keys)) {
+                stale.add(under.region);
+                continue;
+            }
             int remade = 0;
             try {
                 remade = world.finishRemake(under.remake);
@@ -223,6 +239,7 @@ public final class MicroGenerator implements CubeGenerator {
             }
             if (TRACE) Microcosm.LOGGER.info("[trace] region {} {} {}: {} of {} stale cubes remade after {} ticks", BlockPos.getX(under.region), BlockPos.getY(under.region), BlockPos.getZ(under.region), remade, under.remake.size(), ticks - under.since);
         }
+        if (stale.isEmpty() || remaking.size() >= REMAKES_AT_ONCE) return;
         int cubes = MicroSpace.SCALE >> 4;
         long[] keys = new long[cubes * cubes * cubes];
         for (int done = 0; done < REGIONS_A_TICK && !stale.isEmpty() && remaking.size() < REMAKES_AT_ONCE; done++) {
@@ -238,13 +255,17 @@ public final class MicroGenerator implements CubeGenerator {
                 continue;
             }
             int cx = slot.realX(nx << MicroSpace.SHIFT) >> 4, cy = slot.realY(ny << MicroSpace.SHIFT) >> 4, cz = slot.realZ(nz << MicroSpace.SHIFT) >> 4;
-            int i = 0;
-            for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) keys[i++] = CubeKey.pack(cx + x, cy + y, cz + z);
-            ServerCubeWorld.Remake remake = world.beginRemake(keys);
-            if (remake != null) remaking.add(new Remaking(region, remake, ticks));
+            int loaded = 0;
+            for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) {
+                long key = CubeKey.pack(cx + x, cy + y, cz + z);
+                if (world.cube(key) != null) keys[loaded++] = key;
+            }
+            if (loaded == 0) continue;
+            checkOccupants(world);
+            long[] available = occupants.available(region, keys, loaded);
+            ServerCubeWorld.Remake remake = available.length == 0 ? null : world.beginRemake(available);
+            if (remake != null) remaking.add(new Remaking(region, remake, ticks, available));
             if (TRACE) {
-                int loaded = 0;
-                for (int y = 0; y < cubes; y++) for (int z = 0; z < cubes; z++) for (int x = 0; x < cubes; x++) if (world.isLoaded(new BlockPos(cx + x << 4, cy + y << 4, cz + z << 4))) loaded++;
                 int mx = slot.realX((nx << MicroSpace.SHIFT) + 64), my = slot.realY((ny << MicroSpace.SHIFT) + 64), mz = slot.realZ((nz << MicroSpace.SHIFT) + 64);
                 Microcosm.LOGGER.info("[trace] region {} {} {} (cubes from {} {} {}): {} of {} loaded, {} stale and being remade, revision {}, makes {} at its middle, normal block there {}",
                         nx, ny, nz, cx, cy, cz, loaded, keys.length, remake == null ? 0 : remake.size(), revision(cx, cy, cz), real(slot, mx, my, mz, true), live(nx, ny, nz) + " / " + source.block(nx, ny, nz));
@@ -252,8 +273,20 @@ public final class MicroGenerator implements CubeGenerator {
         }
     }
 
-    /** A region being made again, and since when. */
-    private record Remaking(long region, ServerCubeWorld.Remake remake, int since) {}
+    private final OccupiedCubes occupants = new OccupiedCubes();
+    private int checkedAt;
+
+    /** At most once per server tick, and only for loaded remakes or their deferred cubes. */
+    private void checkOccupants(ServerCubeWorld world) {
+        if (checkedAt == ticks) return;
+        checkedAt = ticks;
+        occupants.update(world.level().players().stream()
+                .filter(player -> player.isAlive() && !player.isSpectator())
+                .map(player -> player.getBoundingBox()), stale);
+    }
+
+    /** A region being made again, and the real cube keys submitted to the workers. */
+    private record Remaking(long region, ServerCubeWorld.Remake remake, int since, long[] keys) {}
 
     private final java.util.ArrayList<Remaking> remaking = new java.util.ArrayList<>();
     /** Regions made again at the same time: each takes the engine's near workers for itself while it lasts. */
@@ -287,16 +320,32 @@ public final class MicroGenerator implements CubeGenerator {
         Microcosm.attached(this);
     }
     @Override public void detach() {
-        edits.save();
-        builds.save();
-        slots.save();
+        save();
         Microcosm.detached(this);
         level = null;
     }
-    @Override public void serverStopping() {
+    @Override public void serverStopping() { save(); }
+
+    /** Save dirty data with the level, including autosaves and /save-all. */
+    public void save() {
+        slots.save();
         edits.save();
         builds.save();
-        slots.save();
+    }
+
+    /** Both NBT files keep the last good copy until the replacement is complete. */
+    public static void saveData(Path file, CompoundTag data) throws IOException {
+        Files.createDirectories(file.getParent());
+        Path fresh = Files.createTempFile(file.getParent(), file.getFileName().toString(), ".tmp");
+        try {
+            NbtIo.writeCompressed(data, fresh);
+            try (FileChannel channel = FileChannel.open(fresh, StandardOpenOption.WRITE)) {
+                channel.force(true);
+            }
+            Files.move(fresh, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(fresh);
+        }
     }
 
     // Cubes ----------------------------------------------------------------------------------

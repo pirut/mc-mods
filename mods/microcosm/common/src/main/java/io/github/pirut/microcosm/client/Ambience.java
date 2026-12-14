@@ -1,111 +1,131 @@
 package io.github.pirut.microcosm.client;
 
+import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.MicroSpace;
+import io.github.pirut.microcosm.Shrinking;
+import io.github.pirut.microcosm.Slots;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import java.util.Objects;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.FlyingMob;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.ambient.AmbientCreature;
+import net.minecraft.world.entity.animal.FlyingAnimal;
+import net.minecraft.world.entity.animal.WaterAnimal;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * What being small feels like, beyond what is seen: everything of the normal world that walks is a giant. Each step a
- * cow, a zombie or a full-size player takes near a small player lands as a thud that is heard and felt in the ground,
- * harder the heavier the giant and the nearer the foot. Client only, and only for a small player.
- */
+/** A giant's feet are tracked in normal blocks, even when the listener stands among real small blocks. */
 public final class Ambience {
     private Ambience() {}
 
-    /** How far away, in blocks, a giant's step is still felt. */
-    private static final double FELT = 9;
-    /** How hard the ground is shaking, 0 to 1; it dies away in about a second. */
-    private static float shake, oldShake;
-    private static int ticks, thuds;
+    private static final Int2ObjectOpenHashMap<Footfalls> WALKERS = new Int2ObjectOpenHashMap<>();
+    private static LocalPlayer listener;
+    private static Slots.Slot slot;
+    private static float shake, oldShake, strongest, weight;
+    private static int ticks, thuds, quiet;
+    private static Vec3 source;
 
-    /** A giant being listened to: where it was a tick ago, how far it has walked since its last footfall, whether it stood. */
-    private static final class Walker {
-        double x, y, z, stride;
-        boolean stood;
-    }
-
-    private static final Int2ObjectOpenHashMap<Walker> WALKERS = new Int2ObjectOpenHashMap<>();
-
-    /** Run once a client tick. */
-    static void tick() {
+    /** Start a tick with a fresh choice of the strongest nearby step. */
+    static void tick(Slots.Slot here) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
+        if (mc.level == null || player == null || mc.getCameraEntity() != player || !Extras.GIANT_STEPS.on()
+                || (Shrinking.inside(player) ? here == null : player.getScale() > 0.2F)) player = null;
+        if (listener != player || !Objects.equals(slot, here)) {
+            WALKERS.clear();
+            shake = oldShake = 0;
+            quiet = ticks = 0;
+            listener = player;
+            slot = here;
+        }
+        strongest = 0;
+        source = null;
+        if (listener == null || mc.isPaused()) return;
         oldShake = shake;
-        shake *= 0.84F;
+        shake *= 0.78F;
         if (shake < 0.002F) shake = 0;
         ticks++;
-        if (player == null || mc.level == null || player.getScale() > 0.2F) {
-            shake = oldShake = 0;
-            if (!WALKERS.isEmpty()) WALKERS.clear();
-            return;
-        }
-        if (mc.isPaused()) return;
-        IntOpenHashSet near = new IntOpenHashSet();
-        try {
-            for (Entity entity : mc.level.getEntities(player, new AABB(player.position(), player.position()).inflate(FELT))) {
-                if (!(entity instanceof LivingEntity giant) || giant.getScale() <= 0.2F || !giant.isAlive()) continue;
+        if (quiet > 0) quiet--;
+        // During the shrink the giants are still ordinary nearby entities, with a real ground flag.
+        if (slot == null) {
+            IntOpenHashSet near = new IntOpenHashSet();
+            for (Entity entity : mc.level.getEntities(player, new AABB(player.position(), player.position()).inflate(9))) {
+                if (!(entity instanceof LivingEntity giant) || !walks(giant)) continue;
                 near.add(entity.getId());
-                Walker walker = WALKERS.get(entity.getId());
-                boolean stands = entity.onGround();
-                if (walker == null) {
-                    WALKERS.put(entity.getId(), walker = new Walker());
-                    walker.stood = stands;
-                } else {
-                    double dx = entity.getX() - walker.x, dz = entity.getZ() - walker.z;
-                    // How much giant comes down with each foot: a chicken patters, a golem pounds.
-                    float weight = (float) Math.clamp(entity.getBbWidth() * entity.getBbHeight(), 0.25, 2.5);
-                    if (stands) walker.stride += Math.sqrt(dx * dx + dz * dz);
-                    if (stands && !walker.stood && walker.y - entity.getY() > 0.05) {
-                        // It came down from a jump or a fall.
-                        thud(player, entity, weight * 1.6F);
-                        walker.stride = 0;
-                    } else if (walker.stride >= Math.max(0.55, entity.getBbWidth() * 0.9)) {
-                        thud(player, entity, weight);
-                        walker.stride = 0;
-                    }
-                    walker.stood = stands;
+                Footfalls feet = WALKERS.computeIfAbsent(entity.getId(), id -> new Footfalls());
+                double dx = entity.getX() - entity.xo, dy = entity.getY() - entity.yo, dz = entity.getZ() - entity.zo;
+                if (Footfalls.discontinuity(dx, dy, dz)) {
+                    feet.reset();
+                    continue;
                 }
-                walker.x = entity.getX();
-                walker.y = entity.getY();
-                walker.z = entity.getZ();
+                feet.target(entity.getY(), dy);
+                if (entity.onGround()) step(giant, feet.advance(Math.hypot(dx, dz), 0, giant.getBbWidth()));
             }
-        } catch (RuntimeException failure) {
-            // Listened for again next tick.
+            WALKERS.keySet().removeIf(id -> !near.contains(id));
+            finish();
         }
-        if (WALKERS.size() > near.size()) WALKERS.keySet().removeIf(id -> !near.contains(id));
     }
 
-    /** A giant set a foot down. */
-    private static void thud(LocalPlayer player, Entity giant, float weight) {
-        Minecraft mc = Minecraft.getInstance();
-        double far = Math.sqrt(giant.distanceToSqr(player));
-        if (far >= FELT || !io.github.pirut.microcosm.Extras.GIANT_STEPS.on()) return;
-        float near = (float) (1 - far / FELT);
-        mc.level.playLocalSound(giant.getX(), giant.getY(), giant.getZ(), SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL,
-                Math.min(2.0F, (0.35F + near * 1.4F) * Math.min(weight, 1.5F)), weight > 1.5F ? 0.5F : weight > 0.6F ? 0.62F : 0.9F, false);
-        shake = Math.max(shake, Math.min(1.0F, near * near * weight));
+    static boolean walks(LivingEntity giant) {
+        if (giant.getPose() != Pose.STANDING && giant.getPose() != Pose.CROUCHING) return false;
+        if (!giant.isAlive() || giant.getScale() <= 0.2F || giant.isPassenger() || giant.isNoGravity()
+                || giant.isFallFlying() || giant.isSwimming() || giant instanceof Player p && p.getAbilities().flying) return false;
+        EntityType<?> type = giant.getType();
+        return !(giant instanceof FlyingMob || giant instanceof FlyingAnimal || giant instanceof AmbientCreature || giant instanceof WaterAnimal)
+                && type != EntityType.VEX && type != EntityType.BLAZE && type != EntityType.WITHER && type != EntityType.ENDER_DRAGON
+                && type != EntityType.ARMOR_STAND && type != EntityType.GUARDIAN && type != EntityType.ELDER_GUARDIAN;
+    }
+
+    static void step(LivingEntity giant, float impact) {
+        if (impact == 0 || listener == null || quiet > 0) return;
+        Vec3 foot = giant.position();
+        if (slot != null) foot = new Vec3(slot.toRealX(foot.x), slot.toRealY(foot.y), slot.toRealZ(foot.z));
+        double distance = foot.distanceTo(listener.position()) / (slot == null ? 1 : MicroSpace.SCALE);
+        float mass = Math.clamp(giant.getBbWidth() * giant.getBbHeight(), 0.25F, 2.5F) * impact;
+        float force = Footfalls.strength(distance, mass);
+        if (force <= strongest) return;
+        strongest = force;
+        weight = mass;
+        source = foot;
+    }
+
+    /** A herd makes one thud at a time. A footfall in the zone can be far beyond vanilla sound range. */
+    static void finish() {
+        if (source == null) return;
+        Vec3 ear = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        Vec3 delta = source.subtract(ear);
+        Vec3 sound = ear.add(delta.scale(Footfalls.projection(delta.length())));
+        listener.level().playLocalSound(sound.x, sound.y, sound.z, SoundEvents.RAVAGER_STEP, SoundSource.NEUTRAL,
+                0.85F * (float) Math.sqrt(strongest), weight > 1.5F ? 0.54F : weight > 0.6F ? 0.67F : 0.9F, false);
+        jolt(strongest);
+        quiet = 4;
         thuds++;
+        source = null;
     }
 
-    /** Something hit the player or the ground under them: the view shakes at least this hard. */
-    static void jolt(float hard) { shake = Math.max(shake, Math.min(1.0F, hard)); }
+    static void jolt(float hard) {
+        if (listener != null) shake = Math.max(shake, Math.min(1.0F, hard));
+    }
 
     /** How many giants' steps have been felt, and how hard the ground shakes now: for tests. */
     public static float[] felt() { return new float[] {thuds, shake}; }
 
-    /** How far the camera is off its place this frame, in blocks. */
+    /** A short, damped movement, at most eight hundredths of one small block. */
     public static Vec3 sway(float partialTick) {
-        float now = oldShake + (shake - oldShake) * partialTick;
+        Minecraft mc = Minecraft.getInstance();
+        if (listener == null || listener != mc.getCameraEntity() || (slot != null) != Shrinking.inside(listener)) return Vec3.ZERO;
+        double now = (oldShake + (shake - oldShake) * partialTick) * mc.options.screenEffectScale().get();
         if (now <= 0) return Vec3.ZERO;
-        double time = ticks + partialTick, small = 1.0 / MicroSpace.SCALE;
-        return new Vec3(Math.sin(time * 2.9) * 0.22 * now * small, Math.sin(time * 3.7) * 0.6 * now * small, Math.cos(time * 2.3) * 0.22 * now * small);
+        double time = ticks + partialTick, unit = slot == null ? 1.0 / MicroSpace.SCALE : 1;
+        return new Vec3(Math.sin(time * 1.6) * 0.025, Math.sin(time * 2.1) * 0.07, Math.cos(time * 1.5) * 0.025).scale(now * unit);
     }
 }

@@ -1,12 +1,22 @@
 package io.github.pirut.microcosm;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.BitSet;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.zip.CRC32C;
 import javax.annotation.Nullable;
 
 /**
@@ -187,71 +197,140 @@ public final class Slots {
     private final AtomicReferenceArray<Slot> byIndex = new AtomicReferenceArray<>(MOST);
     private final ConcurrentHashMap<Long, Slot> bySector = new ConcurrentHashMap<>();
     @Nullable private final Path file;
-    private volatile boolean dirty;
+    private final int zone = zoneStart();
+    private boolean damaged;
+    @Nullable private Slot pending;
     /** Counts every slot given out: those who tell others of the slots tell again when it moves. */
     private volatile int version;
 
-    public Slots(@Nullable Path folder) { this.file = folder == null ? null : folder.resolve(FILE); }
-
     private static final String HEADER = "zone ";
+    // Older readers ignore two-field lines. Keep the checksum ahead of the rows so even a cut
+    // exactly between two complete rows is detectable. Include the zone in the check.
+    private static final String CHECK = "#crc32c ";
 
-    /**
-     * The slots of a world, read from its folder: call {@link #layout} first. A table kept under another layout (the
-     * zone started elsewhere, or it is from before the zone was the world's to place) says nothing of where this
-     * layout's slots are, so it is set aside as {@code microcosm-slots.txt.old} and the world starts a new one: the
-     * small world of a place is then made afresh the next time someone shrinks there.
-     */
-    public static Slots load(Path folder) {
-        Slots slots = new Slots(folder);
+    public Slots(@Nullable Path folder) {
+        file = folder == null ? null : folder.resolve(FILE);
+        if (file == null) return;
         try {
-            if (Files.exists(slots.file)) {
-                List<String> lines = Files.readAllLines(slots.file);
-                String kept = lines.isEmpty() ? "" : lines.get(0).trim();
-                if (kept.equals(HEADER + zoneStart())) {
-                    for (String line : lines) {
-                        String[] parts = line.trim().split(" ");
-                        if (parts.length == 4) slots.put(new Slot(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2]), Integer.parseInt(parts[3])));
-                    }
-                } else if (!lines.isEmpty()) {
-                    LOGGER.warn("The small world's slots in {} were kept for another place ({}), not for a zone from Z {}: set aside, starting anew",
-                            slots.file, kept.startsWith(HEADER) ? "a zone from Z " + kept.substring(HEADER.length()) : "the zone east of X 16,777,216", zoneStart());
-                    Files.move(slots.file, slots.file.resolveSibling(FILE + ".old"), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                }
-            }
+            if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) read();
         } catch (IOException | RuntimeException failure) {
-            LOGGER.error("Could not read the small world's slots from {}", slots.file, failure);
+            // Leave the original in place so the next launch also refuses to reuse occupied slots.
+            damaged = true;
+            LOGGER.error("Cannot read {} ({}). Restore it from backup before assigning more small worlds.", file, failure.toString());
         }
-        slots.dirty = false;
-        return slots;
     }
 
+    /** Open the world's table after setting its {@link #layout}. Only a valid, different layout is set aside. */
+    public static Slots load(Path folder) { return new Slots(folder); }
+
+    private static String checksum(String header, String rows) {
+        CRC32C crc = new CRC32C();
+        crc.update((header + "\n" + rows).getBytes(StandardCharsets.UTF_8));
+        return CHECK + Long.toHexString(crc.getValue());
+    }
+
+    private void read() throws IOException {
+        // Even four signed int fields and CRLF take less than 64 bytes per slot.
+        if (Files.size(file) > (MOST + 2L) * 64) throw new IOException("Oversized slot table");
+        String text = Files.readString(file).replace("\r\n", "\n");
+        if (!text.endsWith("\n")) throw new IOException("Incomplete slot table");
+        String first = text.substring(0, text.indexOf('\n'));
+        boolean legacy = !first.startsWith(HEADER);
+        int savedZone = legacy ? 0 : Integer.parseInt(first.substring(HEADER.length()));
+        // The original headerless layout had 48 columns of 224 slots east of X 16,777,216.
+        int limit = legacy ? 48 * 224 : Layout.of(savedZone).rows * 2 * COUNT_X;
+        String rows = legacy ? text : text.substring(first.length() + 1);
+        if (!legacy && rows.startsWith(CHECK)) {
+            int end = rows.indexOf('\n');
+            String check = rows.substring(0, end);
+            rows = rows.substring(end + 1);
+            if (!check.equals(checksum(first, rows))) throw new IOException("Slot checksum mismatch");
+        }
+
+        List<Slot> saved = new ArrayList<>();
+        Set<Long> sectors = new HashSet<>();
+        BitSet indices = new BitSet();
+        for (String row : rows.lines().toList()) {
+            String[] parts = row.split(" ", -1);
+            if (parts.length != 4) throw new IOException("Incomplete slot row");
+            Slot slot = new Slot(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
+                    Integer.parseInt(parts[2]), Integer.parseInt(parts[3]));
+            if (slot.index < 0 || slot.index >= limit || !validSector(slot.sx, slot.sy, slot.sz)
+                    || indices.get(slot.index) || !sectors.add(key(slot.sx, slot.sy, slot.sz))) {
+                throw new IOException("Invalid or duplicate slot " + slot);
+            }
+            indices.set(slot.index);
+            saved.add(slot);
+        }
+        // Previous versions wrote the file only when at least one slot had been assigned.
+        if (saved.isEmpty()) throw new IOException("Missing slot rows");
+        if (savedZone != zone) {
+            Path backup = file.resolveSibling(FILE + ".old");
+            int suffix = 1;
+            while (Files.exists(backup, LinkOption.NOFOLLOW_LINKS)) backup = file.resolveSibling(FILE + ".old." + suffix++);
+            Files.move(file, backup);
+            LOGGER.warn("Saved slots use a different layout. Kept them in {}", backup);
+            return;
+        }
+        saved.forEach(this::put);
+    }
+
+    // Old worlds could allocate beyond the usual travel limits. Reject values that wrap a
+    // normal block's coordinates or alias a different sector in the packed key.
+    private static boolean validSector(int sx, int sy, int sz) {
+        return Math.abs((long) sx) < (1 << 20) && Math.abs((long) sz) < (1 << 20)
+                && Math.abs((long) sy) < (1 << 19);
+    }
+
+    /** Retry a failed allocation on the next level save. Repeated requests near an edge do no disk I/O. */
     public synchronized void save() {
-        if (!dirty || file == null) return;
-        List<String> lines = new ArrayList<>();
-        lines.add(HEADER + zoneStart());
-        for (Slot slot : bySector.values()) lines.add(slot.index + " " + slot.sx + " " + slot.sy + " " + slot.sz);
+        if (pending == null || file == null || zone != zoneStart()) return;
         try {
+            String header = HEADER + zone;
+            StringBuilder rows = new StringBuilder();
+            for (Slot slot : bySector.values()) append(rows, slot);
+            append(rows, pending);
+            String text = header + "\n" + checksum(header, rows.toString()) + "\n" + rows;
+            Path fresh = file.resolveSibling(FILE + ".tmp");
             Files.createDirectories(file.getParent());
-            Files.write(file, lines);
-            dirty = false;
-        } catch (IOException failure) {
-            LOGGER.error("Could not save the small world's slots to {}", file, failure);
+            // A previous process may have stopped mid-write. Never truncate an existing file in place.
+            if (Files.isRegularFile(fresh, LinkOption.NOFOLLOW_LINKS)) Files.delete(fresh);
+            try (FileChannel channel = FileChannel.open(fresh, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+                ByteBuffer bytes = StandardCharsets.UTF_8.encode(text);
+                while (bytes.hasRemaining()) channel.write(bytes);
+                channel.force(true);
+            }
+            Files.move(fresh, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException failure) {
+            LOGGER.error("Could not save {}. Holding the new slot until the next level save.", file, failure);
+            return;
         }
+        // A directory sync persists the rename across a power loss on systems that allow it.
+        try (FileChannel directory = FileChannel.open(file.getParent(), StandardOpenOption.READ)) {
+            directory.force(true);
+        } catch (IOException | UnsupportedOperationException | SecurityException failure) {
+            LOGGER.debug("Directory sync unavailable for {}", file, failure);
+        }
+        put(pending);
+        pending = null;
     }
 
-    /** Takes a slot as told by the server (a client's table) or read from the world. */
-    public synchronized void put(Slot slot) {
+    private static void append(StringBuilder rows, Slot slot) {
+        rows.append(slot.index).append(' ').append(slot.sx).append(' ').append(slot.sy).append(' ').append(slot.sz).append('\n');
+    }
+
+    /** Publish only after the whole table has been read or replaced. */
+    private synchronized void put(Slot slot) {
         if (slot.index < 0 || slot.index >= count()) return;
         byIndex.set(slot.index, slot);
         bySector.put(key(slot.sx, slot.sy, slot.sz), slot);
-        dirty = true;
         version++;
     }
 
     public int version() { return version; }
 
     /** Forgets every slot: the table of another world. */
-    public void forget() { clear(); }
+    public void forget() { if (file == null) clear(); }
 
     private synchronized void clear() {
         for (Slot slot : bySector.values()) byIndex.set(slot.index, null);
@@ -271,6 +350,7 @@ public final class Slots {
     }
 
     public void told(int[] all) {
+        if (file != null) return;
         for (int i = 0; i + 3 < all.length; i += 4) {
             Slot slot = new Slot(all[i], all[i + 1], all[i + 2], all[i + 3]);
             if (!slot.equals(byIndex.get(slot.index))) put(slot);
@@ -301,7 +381,7 @@ public final class Slots {
         return beside != null && beside.sx == slot.sx + dx && beside.sz == slot.sz + dz && beside.sy == slot.sy;
     }
 
-    /** The slot of the sector a normal block is in, given out now if it had none. Null when every slot is taken. */
+    /** The slot of the sector a normal block is in, given out now if it had none. Null if no slot can safely be assigned. */
     public synchronized @Nullable Slot give(int normalX, int normalY, int normalZ) {
         return giveSector(sectorX(normalX), sectorY(normalY), sectorZ(normalZ));
     }
@@ -310,8 +390,9 @@ public final class Slots {
     private static final int APART = 6;
 
     public synchronized @Nullable Slot giveSector(int sx, int sy, int sz) {
+        if (damaged || !validSector(sx, sy, sz) || file != null && zone != zoneStart()) return null;
         Slot slot = bySector.get(key(sx, sy, sz));
-        if (slot != null) return slot;
+        if (slot != null || pending != null) return slot;
         int index = -1;
         // Beside a neighbour that has a slot, where that slot's own neighbour is free: the small world runs on unbroken.
         for (int side = 0; side < 4 && index < 0; side++) {
@@ -336,7 +417,12 @@ public final class Slots {
         }
         if (index < 0) return null;
         slot = new Slot(index, sx, sy, sz);
-        put(slot);
+        if (file == null) put(slot);
+        else {
+            pending = slot;
+            save();
+            if (pending != null) return null;
+        }
         return slot;
     }
 

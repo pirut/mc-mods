@@ -1,0 +1,20 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:grass_block"
+    },
+    "title": {
+      "translate": "advancements.microcosm.landscapes.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.landscapes.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "discovered": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

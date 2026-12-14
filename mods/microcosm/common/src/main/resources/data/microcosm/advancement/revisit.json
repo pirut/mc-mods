@@ -1,0 +1,21 @@
+{
+  "parent": "microcosm:return",
+  "display": {
+    "icon": {
+      "id": "minecraft:amethyst_cluster"
+    },
+    "title": {
+      "translate": "advancements.microcosm.revisit.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.revisit.description"
+    },
+    "announce_to_chat": false,
+    "frame": "goal"
+  },
+  "criteria": {
+    "discovered": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

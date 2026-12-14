@@ -5,7 +5,6 @@ import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -37,10 +36,10 @@ public final class Edits {
     }
 
     private final Map<Long, Column> columns = new ConcurrentHashMap<>();
-    private final Path file;
+    @Nullable private final Path file;
     private volatile boolean dirty;
 
-    private Edits(Path file) { this.file = file; }
+    private Edits(@Nullable Path file) { this.file = file; }
 
     private static long key(int x, int z) { return ((long) x << 32) | (z & 0xFFFFFFFFL); }
 
@@ -105,7 +104,7 @@ public final class Edits {
     /** Reads a dimension's changes from its folder; none when there is no file yet or it cannot be read. */
     public static Edits load(Path folder) {
         Edits edits = new Edits(folder.resolve(FILE));
-        if (!Files.exists(edits.file)) return edits;
+        if (Files.notExists(edits.file)) return edits;
         try {
             CompoundTag root = NbtIo.readCompressed(edits.file, NbtAccounter.unlimitedHeap());
             ListTag palette = root.getList("palette", Tag.TAG_COMPOUND);
@@ -124,14 +123,25 @@ public final class Edits {
             }
         } catch (IOException | RuntimeException failure) {
             Microcosm.LOGGER.error("Could not read {}: the micro-world is made from the world as generated", edits.file, failure);
+            // Keep an unreadable file available for recovery, even after the next autosave.
+            return new Edits(null);
         }
         return edits;
     }
 
     /** Writes the changes to the dimension's folder, if any were made since the last save. */
     public synchronized void save() {
-        if (!dirty) return;
+        if (!dirty || file == null) return;
         dirty = false;
+        try {
+            MicroGenerator.saveData(file, snapshot());
+        } catch (IOException | RuntimeException failure) {
+            dirty = true;
+            Microcosm.LOGGER.error("Could not save {}", file, failure);
+        }
+    }
+
+    private CompoundTag snapshot() {
         Map<BlockState, Integer> ids = new IdentityHashMap<>();
         List<BlockState> palette = new ArrayList<>();
         ListTag saved = new ListTag();
@@ -163,14 +173,6 @@ public final class Edits {
         CompoundTag root = new CompoundTag();
         root.put("palette", states);
         root.put("columns", saved);
-        try {
-            Files.createDirectories(file.getParent());
-            Path fresh = file.resolveSibling(FILE + ".tmp");
-            NbtIo.writeCompressed(root, fresh);
-            Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException failure) {
-            dirty = true;
-            Microcosm.LOGGER.error("Could not save {}", file, failure);
-        }
+        return root;
     }
 }

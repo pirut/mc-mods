@@ -1,11 +1,13 @@
 package io.github.pirut.microcosm;
 
+import io.github.pirut.chunks3.ServerCubeWorld;
+import io.github.pirut.microcosm.TravelSite.Search;
 import io.github.pirut.microcosm.gen.MicroGenerator;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import java.util.Set;
 import javax.annotation.Nullable;
 import net.minecraft.core.Holder;
 import net.minecraft.core.particles.ParticleTypes;
@@ -16,18 +18,19 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
  * Shrinking and growing, run on the server one tick at a time. A player shrinks where they stand, from full size to
  * 1/128 of it, and is then small in the same place: the small world of the blocks round them is under their feet (see
- * {@link InPlace}). Growing is the same backwards. Nobody is moved anywhere.
+ * {@link InPlace}). A handoff between the two views waits for safe, loaded ground.
  */
 public final class Shrinking {
     /** Ticks a change of size takes. */
@@ -40,15 +43,70 @@ public final class Shrinking {
     public static final ResourceLocation HOLD = Microcosm.id("trip_hold");
     private static final ResourceLocation SOFT_FALL = Microcosm.id("micro_fall"), SIZE = Microcosm.id("small");
 
-    private static final class Trip {
-        final boolean shrinking;
-        int tick;
-        /** For one growing with no room where they stand: where they began and where they are eased to, with room; else null. */
-        @Nullable Vec3 from, to;
-        Trip(boolean shrinking) { this.shrinking = shrinking; }
+    /** Held only on the server tick thread. A new save or player object cannot inherit a trip. */
+    private static final ThreadLocal<Session> LOCAL = new ThreadLocal<>();
+
+    private static final class Session {
+        final ServerLevel level;
+        final Map<ServerPlayer, Trip> trips = new IdentityHashMap<>();
+        final Map<ServerPlayer, LostRay> escapes = new IdentityHashMap<>();
+        final Set<ServerPlayer> spawn = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        final Map<ServerPlayer, Integer> retry = new IdentityHashMap<>();
+
+        Session(ServerLevel level) { this.level = level; }
     }
 
-    private static final Map<UUID, Trip> TRIPS = new HashMap<>();
+    private static Session session(ServerLevel level) {
+        Session current = LOCAL.get();
+        if (current == null || current.level != level) {
+            if (current != null) current.trips.values().forEach(Trip::release);
+            current = new Session(level);
+            LOCAL.set(current);
+        }
+        return current;
+    }
+
+    private static final int WAIT = 200;
+    private static final int HOLD_TICKS = WAIT + DWELL_OUT + LENGTH + 5;
+    private static final Set<RelativeMovement> KEEP_VIEW = Set.of(RelativeMovement.X_ROT, RelativeMovement.Y_ROT);
+
+    private static final class Trip {
+        final ServerCubeWorld world;
+        final TravelSite site;
+        final @Nullable Slots.Slot slot;
+        final @Nullable TravelSite back;
+        final boolean flying;
+        final Vec3 motion;
+        Vec3 anchor;
+        @Nullable Vec3 landing;
+        int age, tick;
+        boolean growing;
+
+        Trip(ServerPlayer player, ServerCubeWorld world, TravelSite site, @Nullable Slots.Slot slot) {
+            this.world = world;
+            this.site = site;
+            this.slot = slot;
+            flying = player.getAbilities().flying;
+            anchor = player.position();
+            motion = player.getDeltaMovement();
+            back = site.search == Search.ENTRY || site.search == Search.GROW ? new TravelSite(anchor, Search.RETURN) : null;
+        }
+
+        void release() {
+            world.release(site);
+            if (back != null) world.release(back);
+        }
+
+        boolean mapped(Slots slots) {
+            if (slot == null) return site.search == Search.SPAWN || site.search == Search.RETURN;
+            Vec3 real = site.search == Search.GROW ? back.at : site.at;
+            return slot.equals(slots.atReal(Mth.floor(real.x), Mth.floor(real.z)));
+        }
+
+        boolean flying(ServerPlayer player) {
+            return flying && player.getAbilities().mayfly;
+        }
+    }
 
     private Shrinking() {}
 
@@ -68,210 +126,321 @@ public final class Shrinking {
         return MicroSpace.inZone(entity.getX(), entity.getZ()) && Level.OVERWORLD.equals(entity.level().dimension());
     }
 
-    /** What keeps the cubes a shrinking player is bound for loaded while they shrink. */
-    private record Bound(UUID player) {}
-
-    private static @Nullable io.github.pirut.chunks3.ServerCubeWorld cubes(ServerLevel level) {
-        return io.github.pirut.chunks3.CubicLevel.of(level) instanceof io.github.pirut.chunks3.ServerCubeWorld world ? world : null;
+    private static @Nullable ServerCubeWorld cubes(ServerLevel level) {
+        return io.github.pirut.chunks3.CubicLevel.of(level) instanceof ServerCubeWorld world ? world : null;
     }
 
-    /** Starts a player shrinking, or growing if they are small. False, with a message to the player, when it cannot start. */
-    public static boolean start(ServerPlayer player) { return start(player, false); }
-
-    /**
-     * @param must for a small player who cannot stay small (no small world where they are): they grow whether there is
-     *             room or not, as nothing else can be done for them
-     */
-    private static boolean start(ServerPlayer player, boolean must) {
-        if (TRIPS.containsKey(player.getUUID()) || !player.isAlive()) return false;
+    /** The ray and the lost-ray gesture share every growth check. */
+    public static boolean start(ServerPlayer player) {
         ServerLevel level = player.serverLevel();
-        boolean inside = inside(player), shrinking = !inside && !small(player);
-        if (shrinking && !hasSmallWorld(level)) return refuse(player, "microcosm.ray.needs_cubic");
-        if (shrinking && !MicroSpace.covers(player.getBlockX(), player.getBlockY(), player.getBlockZ())) return refuse(player, "microcosm.ray.out_of_reach");
-        if (!must && (player.isPassenger() || player.isSleeping())) return refuse(player, "microcosm.ray.busy");
         MicroGenerator generator = Microcosm.generator(level);
-        Trip trip = new Trip(shrinking);
-        if (shrinking) {
-            // The small world of this piece of the normal world has a place of its own, given out now if it had none.
-            Slots.Slot slot = generator == null ? null : generator.slots().give(player.getBlockX(), player.getBlockY(), player.getBlockZ());
-            if (slot == null) return refuse(player, "microcosm.ray.no_space");
-            // Made ready while they shrink, so it is there when they are small.
-            io.github.pirut.chunks3.ServerCubeWorld world = cubes(level);
-            if (world != null) world.keepAround(new Bound(player.getUUID()), net.minecraft.core.BlockPos.containing(slot.toRealX(player.getX()), slot.toRealY(player.getY()), slot.toRealZ(player.getZ())));
-        } else {
-            // Where they are in the normal world: there they grow.
-            Vec3 at = player.position();
-            if (inside) {
-                Slots.Slot slot = generator == null ? null : generator.slots().atReal(player.getBlockX(), player.getBlockZ());
-                if (slot == null) return refuse(player, "microcosm.ray.out_of_reach");
-                at = new Vec3(slot.toNormalX(player.getX()), slot.toNormalY(player.getY()), slot.toNormalZ(player.getZ()));
-            }
-            // Full size again takes a space 0.6 of a block wide and 1.8 high: beside a wall the nearest spot with room, a step away.
-            Vec3 room = room(level, at);
-            if (room == null && !must) return refuse(player, SmallBlocks.NO_ROOM);
-            if (inside) {
-                // Out of the small world, small where they stood in it: the same place, seen from the normal world.
-                player.stopRiding();
-                size(player, InPlace.SMALL);
-                tellSize(player);
-                player.teleportTo(level, at.x, at.y, at.z, player.getYRot(), player.getXRot());
-                player.setDeltaMovement(Vec3.ZERO);
-                trip.tick = -DWELL_OUT;
-            }
-            if (room != null && room.distanceToSqr(at) > 1.0E-6) {
-                trip.from = at;
-                trip.to = room;
-            }
+        ServerCubeWorld world = cubes(level);
+        if (!hasSmallWorld(level) || world == null) return refuse(player, "microcosm.ray.needs_cubic");
+        Session session = session(level);
+        if (!player.isAlive() || session.trips.containsKey(player) || player.getTags().contains(TAG)) return false;
+        if (player.isPassenger() || player.isSleeping()) return refuse(player, "microcosm.ray.busy");
+        if (inside(player)) {
+            Slots.Slot slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+            if (slot == null) return rescue(session, player, world);
+            Vec3 at = new Vec3(slot.toNormalX(player.getX()), slot.toNormalY(player.getY()), slot.toNormalZ(player.getZ()));
+            return begin(session, player, new Trip(player, world, new TravelSite(at, Search.GROW), slot));
         }
-        TRIPS.put(player.getUUID(), trip);
-        player.addTag(TAG);
-        hold(player, true);
-        level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BEACON_ACTIVATE, SoundSource.PLAYERS, 1.0F, shrinking ? 1.6F : 0.7F);
-        return true;
+        if (!MicroSpace.covers(player.getBlockX(), player.getBlockY(), player.getBlockZ())) return refuse(player, "microcosm.ray.out_of_reach");
+        Slots.Slot slot = generator.slots().give(player.getBlockX(), player.getBlockY(), player.getBlockZ());
+        if (slot == null) return refuse(player, "microcosm.ray.no_space");
+        Vec3 at = new Vec3(slot.toRealX(player.getX()), slot.toRealY(player.getY()), slot.toRealZ(player.getZ()));
+        return begin(session, player, new Trip(player, world, new TravelSite(at, Search.ENTRY), slot));
     }
 
-    /** How far to each side, in blocks, room to grow is looked for, and in what steps. */
-    private static final double ROOM_REACH = 1.0, ROOM_STEP = 0.125;
-
-    /**
-     * Where a small player has room to be full size: where they stand if nothing is in the way, else the nearest spot
-     * within a block that is free, at their own height or on the next block up. Null where there is none (under a low
-     * roof, in a gap one block high): growing there would leave them stuck in the blocks round them.
-     */
-    private static @Nullable Vec3 room(ServerLevel level, Vec3 at) {
-        double half = 0.3, height = 1.8;
-        Vec3 best = null;
-        double nearest = Double.MAX_VALUE;
-        int steps = (int) Math.round(ROOM_REACH / ROOM_STEP);
-        double[] heights = {at.y, Math.floor(at.y) + 1};
+    private static boolean begin(Session session, ServerPlayer player, Trip trip) {
         try {
-            for (double y : heights) {
-                for (int i = -steps; i <= steps; i++) for (int j = -steps; j <= steps; j++) {
-                    double x = at.x + i * ROOM_STEP, z = at.z + j * ROOM_STEP, far = (i * i + j * j) * ROOM_STEP * ROOM_STEP + (y - at.y) * (y - at.y) * 4;
-                    if (far >= nearest) continue;
-                    // A hair off the floor and the walls, as the game itself stands a player.
-                    AABB box = new AABB(x - half, y, z - half, x + half, y + height, z + half).deflate(1.0E-5);
-                    if (!level.noCollision(box)) continue;
-                    nearest = far;
-                    best = new Vec3(x, y, z);
-                }
-                if (best != null) return best;
+            trip.site.request(trip.world, HOLD_TICKS);
+            if (trip.back != null) trip.back.request(trip.world, HOLD_TICKS);
+            // Refuse a known bad destination before the item gets a cooldown. On a cold return
+            // the player stays in the real zone until the normal floor can be checked.
+            if (trip.site.search == Search.GROW && trip.site.ready(trip.world)) {
+                trip.landing = trip.site.find(player, trip.flying(player));
+                if (trip.landing == null) return refuse(player, SmallBlocks.NO_ROOM);
             }
+            if (!player.getTags().contains(TAG) && !player.addTag(TAG)) return refuse(player, "microcosm.travel.failed");
+            hold(player, true);
+            session.escapes.remove(player);
+            session.trips.put(player, trip);
+            if (trip.back != null && Extras.SMALL_SOUNDS.on()) {
+                session.level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BEACON_ACTIVATE,
+                        SoundSource.PLAYERS, 1.0F, trip.site.search == Search.ENTRY ? 1.6F : 0.7F);
+            }
+            return true;
         } catch (RuntimeException failure) {
-            // The world could not be asked: they grow where they are.
-            return at;
+            Microcosm.LOGGER.warn("Could not prepare travel for {}", player.getScoreboardName(), failure);
+            session.trips.remove(player);
+            hold(player, false);
+            if (player.getScale() >= 0.999F) player.removeTag(TAG);
+            return refuse(player, "microcosm.travel.failed");
+        } finally {
+            if (session.trips.get(player) != trip) trip.release();
         }
-        return null;
     }
 
     private static boolean refuse(ServerPlayer player, String key) {
         player.displayClientMessage(Component.translatable(key), true);
-        Microcosm.LOGGER.debug("The Shrink Ray did nothing for {}: {}", player.getScoreboardName(), key);
         return false;
     }
 
-    /** Run once a server tick: moves every change of size on, and keeps small players small in all they do. */
+    /** Only live trips protect players. A saved tag alone never grants immunity. */
+    public static boolean onTrip(net.minecraft.world.entity.Entity entity) {
+        if (!(entity instanceof ServerPlayer player)) return false;
+        Session session = LOCAL.get();
+        if (session == null || player.level() != session.level) return false;
+        Trip trip = session.trips.get(player);
+        return trip != null && trip.age < HOLD_TICKS && player.isAlive();
+    }
+
     public static void tick(MinecraftServer server) {
         ServerLevel overworld = server.overworld();
         MicroGenerator generator = Microcosm.generator(overworld);
+        ServerCubeWorld world = cubes(overworld);
         if (generator != null) TinyWorld.tick(server, overworld, generator);
-        // Blocks of the normal world that changed: the small world of real blocks made from them is made again.
-        if (generator != null && cubes(overworld) instanceof io.github.pirut.chunks3.ServerCubeWorld world) generator.tick(world);
+        if (generator != null && world != null) generator.tick(world);
         if (generator != null) SmallMobs.tick(server, overworld, generator.terrain());
         Giants.tick(server);
-        for (Iterator<Map.Entry<UUID, Trip>> it = TRIPS.entrySet().iterator(); it.hasNext(); ) {
-            Map.Entry<UUID, Trip> entry = it.next();
-            ServerPlayer player = server.getPlayerList().getPlayer(entry.getKey());
+
+        Session session = session(overworld);
+        session.escapes.keySet().removeIf(ServerPlayer::isRemoved);
+        session.spawn.removeIf(ServerPlayer::isRemoved);
+        session.retry.entrySet().removeIf(entry -> entry.getKey().isRemoved() || entry.getKey().tickCount >= entry.getValue());
+        for (Iterator<Map.Entry<ServerPlayer, Trip>> it = session.trips.entrySet().iterator(); it.hasNext(); ) {
+            var entry = it.next();
+            ServerPlayer player = entry.getKey();
             Trip trip = entry.getValue();
-            if (player == null || !player.isAlive()) {
-                // Dead on the way: the last loop below makes them their own size again.
-                io.github.pirut.chunks3.ServerCubeWorld world = cubes(overworld);
-                if (world != null) world.release(new Bound(entry.getKey()));
-                it.remove();
-                continue;
-            }
-            if (advance(player, trip)) {
-                finish(player, trip.shrinking);
-                it.remove();
+            boolean done = true;
+            try {
+                if (player.isRemoved() || server.getPlayerList().getPlayer(player.getUUID()) != player) continue;
+                if (!player.isAlive()) continue;
+                if (player.level() != overworld || player.position().distanceToSqr(trip.anchor) > 1
+                        || player.isPassenger() || player.isSleeping()) {
+                    // Respect an outside teleport. Recovery checks the new location, never snaps them back.
+                    refuse(player, "microcosm.travel.failed");
+                    continue;
+                }
+                if (generator == null || world != trip.world || !trip.mapped(generator.slots())) {
+                    abort(session, player, trip, "microcosm.travel.failed");
+                    continue;
+                }
+                done = advance(session, player, trip);
+            } catch (RuntimeException failure) {
+                if (trip.back == null) session.retry.put(player, player.tickCount + WAIT);
+                Microcosm.LOGGER.warn("Interrupted travel for {}", player.getScoreboardName(), failure);
+                refuse(player, "microcosm.travel.failed");
+            } finally {
+                if (done) {
+                    it.remove();
+                    trip.release();
+                    hold(player, false);
+                    if (player.getScale() >= 0.999F) player.removeTag(TAG);
+                }
             }
         }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (TRIPS.containsKey(player.getUUID())) continue;
-            // Dead while small or changing size: they come back at their own size, not as a speck at their bed.
-            // (The game hands a dead player's size on to the one that takes their place.)
+            if (session.trips.containsKey(player)) continue;
             if (!player.isAlive()) {
+                session.escapes.remove(player);
+                session.retry.remove(player);
+                session.spawn.remove(player);
                 if (player.getScale() < 0.999F || player.getTags().contains(TAG)) {
                     size(player, 1);
                     hold(player, false);
                     player.removeTag(TAG);
                 }
+                continue;
             }
-            // A change cut short: back to full size, wherever it stopped.
-            else if (player.getTags().contains(TAG)) finish(player, false);
-            else if (generator != null && player.tickCount % 10 == 0 && inside(player) && player.level() == overworld) cross(player, overworld, generator);
-            // Small somewhere with no small world (through a portal, say): they grow back.
-            else if (player.tickCount % 20 == 0 && small(player) && !hasSmallWorld(player.serverLevel()) && !player.isSpectator()) start(player, true);
-            // What makes a small player move as a small thing is not kept over a log-out: put back here.
+            boolean here = generator != null && world != null && player.level() == overworld;
+            if (player.getTags().contains(TAG) || (!here && small(player) && !player.isSpectator())) {
+                if (!session.retry.containsKey(player)) recover(session, player, here ? world : null);
+                continue;
+            }
+            boolean inZone = here && inside(player);
+            if ((inZone || !session.escapes.isEmpty()) && escape(session, player, inZone)) continue;
+            if (inZone && player.tickCount % 10 == 0 && !session.retry.containsKey(player)) cross(session, player, world, generator);
             else if (player.tickCount % 20 == 0 && player.getScale() < 0.999F) size(player, player.getScale());
         }
     }
 
-    /** One tick of a change of size; true once it is over. */
-    private static boolean advance(ServerPlayer player, Trip trip) {
-        trip.tick++;
-        double from = trip.shrinking ? 1 : InPlace.SMALL, to = trip.shrinking ? InPlace.SMALL : 1;
-        double done = Math.clamp(trip.tick / (double) LENGTH, 0.0, 1.0);
-        size(player, from * Math.pow(to / from, done));
-        if (trip.from != null && trip.to != null) {
-            // Eased over to where there is room, in step with the growing: a small step at first, the rest as they fill out.
-            double share = done * done * (3 - 2 * done);
-            Vec3 now = trip.from.lerp(trip.to, share);
-            // Their view is left where they turned it: only the feet are moved.
-            player.connection.teleport(now.x, now.y, now.z, player.getYRot(), player.getXRot(),
-                    java.util.Set.of(net.minecraft.world.entity.RelativeMovement.X_ROT, net.minecraft.world.entity.RelativeMovement.Y_ROT));
+    static boolean escaping(ServerPlayer player) {
+        Session session = LOCAL.get();
+        return session != null && session.escapes.containsKey(player);
+    }
+
+    private static boolean escape(Session session, ServerPlayer player, boolean inZone) {
+        boolean pose = LostRay.pose(LostRay.survival(player),
+                inZone && !player.isPassenger() && !player.isSleeping(), player.isShiftKeyDown(), player.getXRot(),
+                player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty());
+        boolean hasRay = pose && LostRay.hasRay(player);
+        LostRay gesture = session.escapes.get(player);
+        if (gesture == null) {
+            if (!pose || hasRay) return false;
+            gesture = new LostRay();
+            session.escapes.put(player, gesture);
         }
-        player.resetFallDistance();
-        sparkle(player.serverLevel(), player);
-        // Small, a player stands a moment before they are put in the small world: their game shows them the size they are.
-        return trip.tick >= LENGTH + (trip.shrinking ? DWELL : 0);
-    }
-
-    /** Whether a player is on a trip: walls and the ground do not hurt them while they change size. */
-    public static boolean onTrip(net.minecraft.world.entity.Entity entity) {
-        return entity.getTags().contains(TAG);
-    }
-
-    private static void finish(ServerPlayer player, boolean small) {
-        size(player, small ? InPlace.SMALL : 1);
-        hold(player, false);
-        player.removeTag(TAG);
-        if (!small) return;
-        // The small ground has come up round their feet: they stand on it.
-        ServerLevel level = player.serverLevel();
-        MicroGenerator generator = Microcosm.generator(level);
-        if (generator == null) return;
-        double floor = InPlace.floor(level, generator.terrain(), player.getX(), player.getY(), player.getZ());
-        double x = player.getX(), y = Math.max(floor, player.getY()), z = player.getZ();
-        // And now into the small world itself: the same place among its real blocks, at their own size.
-        Slots.Slot slot = generator.slots().give(net.minecraft.util.Mth.floor(x), net.minecraft.util.Mth.floor(y), net.minecraft.util.Mth.floor(z));
-        if (slot == null) {
-            if (floor > player.getY()) player.teleportTo(level, x, y, z, player.getYRot(), player.getXRot());
-            player.resetFallDistance();
-            return;
+        int ticks = gesture.tick(pose, hasRay);
+        if (ticks == 0) {
+            session.escapes.remove(player);
+            refuse(player, "microcosm.travel.cancel");
+            return false;
         }
-        enter(player, level, slot, x, y, z);
+        if (ticks == LostRay.LENGTH) {
+            session.escapes.remove(player);
+            return start(player);
+        }
+        if (ticks % 20 == 1) player.displayClientMessage(Component.translatable("microcosm.travel.escape",
+                (LostRay.LENGTH - ticks + 19) / 20), true);
+        return false;
     }
 
-    /** Puts a player in a slot of the small world, at the place that is {@code x, y, z} of the normal world. */
-    private static void enter(ServerPlayer player, ServerLevel level, Slots.Slot slot, double x, double y, double z) {
-        size(player, 1);
-        tellSize(player);
-        player.teleportTo(level, slot.toRealX(x), slot.toRealY(y) + 0.01, slot.toRealZ(z), player.getYRot(), player.getXRot());
+    private static boolean advance(Session session, ServerPlayer player, Trip trip) {
+        TravelSite site = trip.site;
+        boolean entry = site.search == Search.ENTRY;
+        trip.age++;
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
-        io.github.pirut.chunks3.ServerCubeWorld world = cubes(level);
-        if (world != null) world.release(new Bound(player.getUUID()));
-        Microcosm.LOGGER.debug("{} is in the small world of {} {} {}, slot {}", player.getScoreboardName(), x, y, z, slot.index());
+        pin(player, trip.anchor);
+        if (entry && trip.tick < LENGTH + DWELL) {
+            double done = Math.min(1, ++trip.tick / (double) LENGTH);
+            changeSize(player, Math.pow(InPlace.SMALL, done));
+            sparkle(session.level, player);
+        }
+        if (!site.ready(trip.world)) {
+            if (trip.growing || trip.age >= WAIT + (entry ? LENGTH + DWELL : 0)) {
+                return abort(session, player, trip, "microcosm.travel.failed");
+            }
+            if (trip.age % 10 == 0) site.request(trip.world, HOLD_TICKS - trip.age);
+            if ((!entry || trip.tick == LENGTH + DWELL) && trip.age % 40 == 20) refuse(player, "microcosm.travel.wait");
+            return false;
+        }
+        if (entry && trip.tick < LENGTH + DWELL) return false;
+        boolean flying = trip.flying(player) && site.search != Search.SPAWN;
+        if (trip.landing == null) trip.landing = site.find(player, flying);
+        if (trip.landing == null || !site.stillSafe(player, trip.landing, flying)) {
+            return abort(session, player, trip, site.search == Search.GROW ? SmallBlocks.NO_ROOM : "microcosm.travel.unsafe");
+        }
+        if (site.search == Search.GROW && MicroSpace.inZone(trip.landing.x, trip.landing.z))
+            return abort(session, player, trip, "microcosm.travel.unsafe");
+        if (site.search == Search.GROW) {
+            if (!trip.growing) {
+                trip.growing = true;
+                trip.tick = 1 - DWELL_OUT;
+                trip.anchor = site.clearAt(player, site.at, InPlace.SMALL) ? site.at : trip.landing;
+                move(player, trip.anchor, InPlace.SMALL, flying);
+                return false;
+            }
+            double done = Math.clamp(++trip.tick / (double) LENGTH, 0.0, 1.0);
+            double scale = Math.pow(InPlace.SMALL, 1 - done);
+            double share = done * done * (3 - 2 * done);
+            Vec3 next = site.at.lerp(trip.landing, share);
+            if (trip.anchor.equals(trip.landing) || !site.clearAt(player, next, scale)) next = trip.landing;
+            pin(player, next);
+            trip.anchor = next;
+            changeSize(player, scale);
+            sparkle(session.level, player);
+            if (trip.tick < LENGTH) return false;
+            Discovery.arrived(player, true);
+            return true;
+        }
+        if (site.search == Search.SPAWN) {
+            if (MicroSpace.inZone(trip.landing.x, trip.landing.z)) return abort(session, player, trip, "microcosm.travel.unsafe");
+            refuse(player, "microcosm.travel.rescued");
+        }
+        if (site.search == Search.CROSS || entry) {
+            Slots.Slot slot = trip.slot;
+            if (slot == null || Slots.indexAt(Mth.floor(trip.landing.x), Mth.floor(trip.landing.z)) != slot.index())
+                return abort(session, player, trip, "microcosm.travel.unsafe");
+        }
+        move(player, trip.landing, 1, trip.flying(player));
+        if (entry) Discovery.arrived(player, false);
+        if (site.search == Search.CROSS) {
+            player.setDeltaMovement(trip.motion);
+            player.hurtMarked = true;
+        }
+        return true;
+    }
+
+    private static void changeSize(ServerPlayer player, double scale) {
+        float previous = player.getScale();
+        size(player, scale);
+        Discovery.travel(player, previous, player.getScale());
+    }
+
+    private static void pin(ServerPlayer player, Vec3 at) {
+        if (player.position().distanceToSqr(at) > 1.0E-14)
+            player.connection.teleport(at.x, at.y, at.z, player.getYRot(), player.getXRot(), KEEP_VIEW);
+    }
+
+    private static void move(ServerPlayer player, Vec3 at, double scale, boolean flying) {
+        size(player, scale);
+        tellSize(player);
+        player.teleportTo(player.serverLevel(), at.x, at.y, at.z, player.getYRot(), player.getXRot());
+        player.setDeltaMovement(Vec3.ZERO);
+        player.resetFallDistance();
+        if (flying && !player.getAbilities().flying) {
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+        }
+    }
+
+    private static boolean abort(Session session, ServerPlayer player, Trip trip, String reason) {
+        refuse(player, reason);
+        if (trip.site.search == Search.RETURN) session.spawn.add(player);
+        else if (trip.back == null) session.retry.put(player, player.tickCount + WAIT);
+        if (player.getScale() < 0.999F && trip.back != null && trip.back.ready(trip.world)) {
+            MicroGenerator generator = Microcosm.generator(session.level);
+            if (generator != null && trip.mapped(generator.slots())) {
+                Vec3 home = trip.back.find(player, trip.flying(player));
+                if (home != null) move(player, home, 1, trip.flying(player));
+            }
+        }
+        // A remaining partial size keeps the saved tag. The same recovery as a rejoin runs below.
+        return true;
+    }
+
+    /** Recover a saved partial size only after checking the actual full-size footprint. */
+    private static void recover(Session session, ServerPlayer player, @Nullable ServerCubeWorld world) {
+        hold(player, false);
+        if (player.getScale() >= 0.999F) {
+            player.removeTag(TAG);
+            return;
+        }
+        TravelSite local = new TravelSite(player.position(), Search.RETURN);
+        ServerLevel level = player.serverLevel();
+        try {
+            if (world != null) {
+                if (session.spawn.remove(player)) {
+                    if (rescue(session, player, world)) return;
+                } else if (begin(session, player, new Trip(player, world, local, null))) return;
+            }
+            ServerCubeWorld current = cubes(level);
+            boolean ready = current != null ? local.ready(current)
+                    : level.hasChunksAt(player.blockPosition().offset(-5, -5, -5), player.blockPosition().offset(5, 6, 5));
+            if (ready) {
+                Vec3 safe = local.find(player, player.getAbilities().flying);
+                if (safe != null) {
+                    move(player, safe, 1, player.getAbilities().flying);
+                    player.removeTag(TAG);
+                    return;
+                }
+            }
+
+        } catch (RuntimeException failure) {
+            Microcosm.LOGGER.warn("Could not restore {} at full size", player.getScoreboardName(), failure);
+        }
+        session.retry.put(player, player.tickCount + WAIT);
+        refuse(player, "microcosm.travel.failed");
+    }
+
+    private static boolean rescue(Session session, ServerPlayer player, ServerCubeWorld world) {
+        if (session.retry.containsKey(player)) return false;
+        Vec3 spawn = Vec3.atBottomCenterOf(session.level.getSharedSpawnPos());
+        refuse(player, "microcosm.travel.spawn");
+        return begin(session, player, new Trip(player, world, new TravelSite(spawn, Search.SPAWN), null));
     }
 
     /** Tells a player's game their size now, ahead of a move that goes with it: the game would hear of it a tick after the move. */
@@ -288,10 +457,14 @@ public final class Shrinking {
      * near (beside their own slot wherever there is room, so they walk on without a break). A player who has all the
      * same come to where their slot ends, or is past the top or bottom of it, is handed over to the slot of where they are.
      */
-    private static void cross(ServerPlayer player, ServerLevel level, MicroGenerator generator) {
+    private static void cross(Session session, ServerPlayer player, ServerCubeWorld world, MicroGenerator generator) {
         Slots slots = generator.slots();
         Slots.Slot slot = slots.atReal(player.getBlockX(), player.getBlockZ());
-        if (slot == null) return;
+        if (slot == null) {
+            rescue(session, player, world);
+            return;
+        }
+        if (player.isPassenger() || player.isSleeping()) return;
         double x = slot.toNormalX(player.getX()), y = slot.toNormalY(player.getY()), z = slot.toNormalZ(player.getZ());
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             if (dx == 0 && dz == 0) continue;
@@ -305,15 +478,14 @@ public final class Shrinking {
         int sz = slot.sz() + (pz < edge && !slots.joined(slot, 0, -1) ? -1 : pz > Slots.SPAN - edge && !slots.joined(slot, 0, 1) ? 1 : 0);
         int sy = slot.sy() + (py < edge * 2 ? -1 : py > Slots.SPAN_Y - 2.5 / MicroSpace.SCALE * 2 ? 1 : 0);
         if (sx == slot.sx() && sy == slot.sy() && sz == slot.sz()) return;
+        if (sy < Slots.sectorY(MicroSpace.PLACE_MIN_Y) || sy > Slots.sectorY(MicroSpace.PLACE_MAX_Y)) return;
         Slots.Slot next = slots.giveSector(sx, sy, sz);
         if (next == null || next == slot) return;
         // A little way in, so they are not handed straight back.
         double nx = Math.clamp(x, next.baseX() + edge * 2, next.baseX() + Slots.SPAN - edge * 2), nz = Math.clamp(z, next.baseZ() + edge * 2, next.baseZ() + Slots.SPAN - edge * 2);
         double ny = Math.clamp(y, next.baseY() + edge * 4, next.baseY() + Slots.SPAN_Y - edge * 6);
-        Vec3 motion = player.getDeltaMovement();
-        player.teleportTo(level, next.toRealX(nx), next.toRealY(ny), next.toRealZ(nz), player.getYRot(), player.getXRot());
-        player.setDeltaMovement(motion);
-        player.hurtMarked = true;
+        Vec3 at = new Vec3(next.toRealX(nx), next.toRealY(ny), next.toRealZ(nz));
+        begin(session, player, new Trip(player, world, new TravelSite(at, Search.CROSS), next));
     }
 
     /**

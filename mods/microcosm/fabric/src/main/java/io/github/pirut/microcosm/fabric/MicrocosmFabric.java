@@ -1,5 +1,6 @@
 package io.github.pirut.microcosm.fabric;
 
+import io.github.pirut.microcosm.Discovery;
 import io.github.pirut.microcosm.Giants;
 import io.github.pirut.microcosm.net.GiantsPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
@@ -25,6 +26,7 @@ public final class MicrocosmFabric implements ModInitializer {
             entries.accept(shrinkRay);
         });
         ServerTickEvents.END_SERVER_TICK.register(Shrinking::tick);
+        ServerTickEvents.END_SERVER_TICK.register(Discovery::tick);
         ServerTickEvents.END_SERVER_TICK.register(io.github.pirut.microcosm.ZoneLight::tick);
         PayloadTypeRegistry.playS2C().register(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE, io.github.pirut.microcosm.net.ZoneLightPayload.CODEC);
         io.github.pirut.microcosm.ZoneLight.sender = (player, payload) -> {
