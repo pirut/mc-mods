@@ -22,6 +22,10 @@ import java.util.function.LongSupplier;
 final class FarDecodeQueue<T> {
     private final LinkedHashMap<Long, T> real = new LinkedHashMap<>(), previews = new LinkedHashMap<>();
     private int peak;
+    /** Number of leading jobs in each lane visited by {@link #prepare} and eligible for out-of-order ready draining. */
+    private int preparedReal, preparedPreviews;
+    private boolean usedPrepare;
+    private static final int DEFAULT_READY_SCAN = 64;
 
     /** Queues {@code payload} for {@code key}; false if it was left out, a stand-in for a key whose real column waits. */
     boolean offer(long key, T payload, boolean preview) {
@@ -29,7 +33,9 @@ final class FarDecodeQueue<T> {
             if (real.containsKey(key)) return false;
             previews.put(key, payload);
         } else {
-            previews.remove(key);
+            if (previews.remove(key) != null && preparedPreviews > previews.size()) {
+                preparedPreviews = previews.size();
+            }
             real.put(key, payload);
         }
         peak = Math.max(peak, size());
@@ -61,9 +67,12 @@ final class FarDecodeQueue<T> {
     int drain(long start, long nanos, long standInNanos, LongSupplier clock, Consumer<T> read) {
         long share = previews.isEmpty() ? 0 : Math.clamp(standInNanos, 0, nanos);
         int n = drain(real, new CubeWorkBudget(start, nanos - share, Integer.MAX_VALUE), clock, read);
+        preparedReal = Math.max(0, preparedReal - n);
         if (previews.isEmpty()) return n;
         // The tick's own deadline: a real read that ran over leaves the stand-ins their one, and no more.
-        return n + drain(previews, new CubeWorkBudget(start, nanos, Integer.MAX_VALUE), clock, read);
+        int p = drain(previews, new CubeWorkBudget(start, nanos, Integer.MAX_VALUE), clock, read);
+        preparedPreviews = Math.max(0, preparedPreviews - p);
+        return n + p;
     }
 
     private static <T> int drain(LinkedHashMap<Long, T> lane, CubeWorkBudget budget, LongSupplier clock, Consumer<T> read) {
@@ -80,9 +89,11 @@ final class FarDecodeQueue<T> {
 
     /** Submit in lane order, interleaved so a short scheduling budget still feeds both workers. */
     void prepare(int limit, long deadline, LongSupplier clock, Consumer<T> prepare) {
+        usedPrepare = true;
         var realJobs = real.values().iterator();
         var previewJobs = previews.values().iterator();
         int realLeft = limit, previewLeft = limit;
+        int visitedReal = 0, visitedPreviews = 0;
         while (clock.getAsLong() < deadline) {
             boolean hasReal = realLeft > 0 && realJobs.hasNext();
             boolean hasPreview = previewLeft > 0 && previewJobs.hasNext();
@@ -90,13 +101,17 @@ final class FarDecodeQueue<T> {
             if (hasPreview && (previewNext || !hasReal)) {
                 prepare.accept(previewJobs.next());
                 previewLeft--;
+                visitedPreviews++;
                 previewNext = false;
             } else {
                 prepare.accept(realJobs.next());
                 realLeft--;
+                visitedReal++;
                 previewNext = hasPreview;
             }
         }
+        if (visitedReal > preparedReal) preparedReal = visitedReal;
+        if (visitedPreviews > preparedPreviews) preparedPreviews = visitedPreviews;
     }
 
     private boolean previewNext;
@@ -105,20 +120,28 @@ final class FarDecodeQueue<T> {
                    java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
         long deadline = start + nanos;
         long reserve = previews.isEmpty() ? 0 : previewShare;
-        long realWork = installReady(real, deadline - reserve, nanos - reserve, clock, ready, install);
+        long realWork = installReady(real, false, deadline - reserve, nanos - reserve, clock, ready, install);
         // Account for the unpacking that used to run inside this budget. Moving it off-thread
         // must not flood the meshers and compete with the real zoom patch during a pan.
-        installReady(previews, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
+        installReady(previews, true, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
     }
 
-    private long installReady(LinkedHashMap<Long,T> lane, long deadline, long credit, LongSupplier clock,
+    private long installReady(LinkedHashMap<Long, T> lane, boolean preview, long deadline, long credit, LongSupplier clock,
                               java.util.function.Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
+        int scanLimit = usedPrepare ? (preview ? preparedPreviews : preparedReal) : DEFAULT_READY_SCAN;
         long spent = 0;
-        for (var it = lane.values().iterator(); it.hasNext() && spent < credit && clock.getAsLong() - deadline < 0;) {
+        int scanned = 0, installed = 0;
+        for (var it = lane.values().iterator(); it.hasNext() && scanned < scanLimit && spent < credit && clock.getAsLong() - deadline < 0;) {
             T job = it.next();
-            if (!ready.test(job)) break;
+            scanned++;
+            if (!ready.test(job)) continue;
             it.remove();
+            installed++;
             spent += install.applyAsLong(job);
+        }
+        if (usedPrepare && installed > 0) {
+            if (preview) preparedPreviews = Math.max(0, preparedPreviews - installed);
+            else preparedReal = Math.max(0, preparedReal - installed);
         }
         return spent;
     }
@@ -126,5 +149,9 @@ final class FarDecodeQueue<T> {
     void clear() {
         real.clear();
         previews.clear();
+        preparedReal = 0;
+        preparedPreviews = 0;
+        usedPrepare = false;
+        previewNext = false;
     }
 }

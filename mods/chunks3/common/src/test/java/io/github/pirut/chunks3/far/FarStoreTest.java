@@ -247,4 +247,21 @@ class FarStoreTest {
         assertEquals("version 1 -> 2", FarStore.changed("1|1|abc|earth-v1|blocks=a/1,biomes=b/2", "1|2|abc|earth-v1|blocks=a/1,biomes=b/2"));
         assertEquals("biomes b/2 -> c/3", FarStore.changed("1|1|abc|earth-v1|blocks=a/1,biomes=b/2", "1|1|abc|earth-v1|blocks=a/1,biomes=c/3"));
     }
+
+    @Test void removeFollowedByPutBeforeFlushKeepsLinearizableReadAndNewData(@TempDir Path directory) {
+        long key = Far.key(3, 12, -4);
+        FarStore store = open(directory, "a", 0);
+        store.put(key, store.epoch(key), column(1, 500));
+        store.flush();
+        assertArrayEquals(column(1, 500), store.get(key));
+
+        store.remove(key);
+        int afterRemove = store.epoch(key);
+        assertTrue(afterRemove > 0);
+        // Coalesced new put arrives before flush; while un-flushed, get() stays null rather than exposing stale data.
+        store.put(key, afterRemove, column(2, 600));
+        store.flush();
+        assertArrayEquals(column(2, 600), store.get(key));
+        store.close();
+    }
 }

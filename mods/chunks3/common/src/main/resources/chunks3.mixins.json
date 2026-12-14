@@ -68,7 +68,9 @@
     "CubicPoiQueryMixin",
     "CubicMapStructureMixin",
     "CubicStructureManagerMixin",
-    "CubicLocateMixin"
+    "CubicLocateMixin",
+    "LevelChunkSectionAccess",
+    "PalettedContainerMixin"
   ],
   "client": [
     "ByteBufferBuilderCapacityMixin",

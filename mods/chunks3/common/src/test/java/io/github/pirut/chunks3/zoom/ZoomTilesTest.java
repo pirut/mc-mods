@@ -59,4 +59,16 @@ class ZoomTilesTest {
     @Test void spiralFarFromTheOriginIsTheSameShape() {
         assertEquals(ZoomTiles.spiral(8.0, 8.0, 48).size(), ZoomTiles.spiral(20_000_008.0, -20_000_008.0, 48).size());
     }
+
+    @Test void clampCentersWindowAroundFocusAndStaysInsideBounds() {
+        int[] small = new int[] {4, 7};
+        assertSame(small, ZoomTiles.clamp(small, 5, 12), "range within cap is returned unchanged");
+
+        int[] cliff = new int[] {0, 21}; // 22 cubes tall
+        assertArrayEquals(new int[] {4, 15}, ZoomTiles.clamp(cliff, 10, 12), "mid-cliff centered on focusCy");
+        assertArrayEquals(new int[] {0, 11}, ZoomTiles.clamp(cliff, 2, 12), "low focus clamps to bottom bound");
+        assertArrayEquals(new int[] {10, 21}, ZoomTiles.clamp(cliff, 20, 12), "high focus clamps to top bound");
+        assertArrayEquals(new int[] {10, 21}, ZoomTiles.clamp(cliff, 50, 12), "focus above range clamps to top bound");
+        assertArrayEquals(new int[] {0, 11}, ZoomTiles.clamp(cliff, -5, 12), "focus below range clamps to bottom bound");
+    }
 }

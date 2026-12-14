@@ -49,8 +49,8 @@ final class FarWaterBuffers {
 
     /** The corner of the cube (see {@link #REGION}) a block coordinate lies in. */
     static int region(int block) { return block & -REGION; }
-    /** A shared buffer's room at first, in quads; it doubles as it fills. */
-    private static final int FIRST_QUADS = 1 << 14;
+    /** A shared buffer's room, in quads (262,144 quads ≈ 32 MiB for vanilla BLOCK); capped by {@code gpu.pageBytes()} on Apple Metal. */
+    static final int FIRST_QUADS = 1 << 18;
 
     /** One surface or wall: a run of quads in a buffer. */
     static final class Mesh {
@@ -68,6 +68,9 @@ final class FarWaterBuffers {
             this.cpuVertices = cpuVertices;
             baseVertex = range == null ? 0 : range.start() * 4;
         }
+
+        /** Compact id of the backing shared buffer, for grouping non-blended depth-only passes. */
+        int bufferId() { return buffer == null ? 0 : buffer.id; }
     }
 
     /** Vertex buffers by format (two only while a shader pack comes or goes), each with its vertex array. */
@@ -364,6 +367,8 @@ final class FarWaterBuffers {
 
     /** One vertex buffer of meshes of one format, and the vertex array reading it with the shared quad indices. */
     private static final class Buffer {
+        private static int nextId = 1;
+        final int id = nextId++;
         final VertexFormat format;
         final FarArenaRanges ranges;
         private final int stride;

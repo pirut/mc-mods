@@ -1,0 +1,37 @@
+plugins {
+    id 'mcmods.neoforge'
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// CI-only screenshots (.github/workflows/chickenburger-screenshots.yml). The driver is its own mod (chickenburgershots) in
+// its own source set: never in the release jar (`jar` packages sourceSets.main only), loaded only by the shotsClient
+// run, and idle unless CHICKENBURGER_SHOTS_OUT is set.
+// ---------------------------------------------------------------------------------------------------------------
+sourceSets {
+    shots {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    shotsImplementation.extendsFrom implementation
+    shotsCompileOnly.extendsFrom compileOnly
+}
+
+neoForge {
+    addModdingDependenciesTo(sourceSets.shots)
+    mods {
+        chickenburgershots { sourceSet sourceSets.shots }
+    }
+    runs {
+        client { loadedMods = [mods."${mod_id}"] }
+        server { loadedMods = [mods."${mod_id}"] }
+        shotsClient {
+            client()
+            loadedMods = [mods."${mod_id}", mods.chickenburgershots]
+            gameDirectory = project.file('run-shots')
+            jvmArguments.addAll('-Xmx3G')
+            programArguments.addAll('--width', '1280', '--height', '720')
+        }
+    }
+}

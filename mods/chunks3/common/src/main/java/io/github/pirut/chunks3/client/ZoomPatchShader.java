@@ -1,23 +1,34 @@
 package io.github.pirut.chunks3.client;
 
 import io.github.pirut.chunks3.Cubic;
+import io.github.pirut.chunks3.far.FarCurve;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import java.util.Locale;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL20C;
 
 /**
- * The zoom patch's own block shader: the game's block vertices (position, colour with the model's shading baked in,
- * texture, light, normal) drawn as rendertype_solid, cutout and translucent draw them, in far terrain's own depth and
- * projection (see {@link FarPlainDepth}), with far terrain's fog, haze and edge fade rather than the game's fog, and
- * the same test against the game's blocks far terrain makes ({@link FarShaders#BEHIND_BLOCKS}), so a patch kilometres
- * out never paints over a block near the player. Render thread only.
+ * The zoom patch's own block shader (without a shader pack): the game's block vertices (position, colour with the
+ * model's shading baked in, texture, light, normal) drawn as rendertype_solid, cutout and translucent draw them, with:
+ * <ul>
+ *   <li>Per-vertex {@code earth_Curvature} drop ({@link FarCurve} math), eliminating flat tile-step seams.</li>
+ *   <li>Matching analytical Rayleigh + Mie aerial perspective ({@code earth_Haze}, {@code earth_Sun},
+ *       {@code earth_FogColor}, pre-curvature {@code earth_worldY}, smooth horizon blend) so zoomed real blocks blend
+ *       invisibly into surrounding far terrain.</li>
+ *   <li>{@code earth_VerticalView} clip planes and dither fade for Axis Mundi / vertical views.</li>
+ *   <li>Optional {@link FarShaders#BEHIND_BLOCKS} test ({@code earth_UseBehindBlocks}) when drawn in
+ *       {@link FarPlainDepth}.</li>
+ * </ul>
+ * Render thread only.
  */
 final class ZoomPatchShader {
     /** The block vertex format's elements, at the attribute locations {@code VertexFormat#setupBufferState} gives them. */
     private static final String[] ATTRIBUTES = {"Position", "Color", "UV0", "UV2", "Normal"};
 
     static String vertex(String version) {
-        return version + String.format(java.util.Locale.ROOT, "const float earth_HazeHeight = %.1f;\n", FarShaders.HAZE_HEIGHT) + """
+        return version + String.format(Locale.ROOT,
+                "const float earth_HazeHeight = %.1f;\nconst float earth_Flat = %.1f;\n",
+                FarShaders.HAZE_HEIGHT, FarCurve.FLAT) + """
                 in vec3 Position;
                 in vec4 Color;
                 in vec2 UV0;
@@ -29,6 +40,8 @@ final class ZoomPatchShader {
                 uniform vec3 earth_Origin;
                 uniform int earth_FogShape;
                 uniform float earth_Edge;
+                uniform float earth_Curvature;
+                uniform vec4 earth_VerticalView;
                 uniform sampler2D earth_Lightmap;
 
                 out vec4 earth_colour;
@@ -36,23 +49,32 @@ final class ZoomPatchShader {
                 out float earth_distance;
                 out float earth_edge;
                 out vec3 earth_position;
+                out float earth_worldY;
+                out float earth_normalY;
 
                 void main() {
                     vec3 position = Position + earth_Origin;
+                    gl_ClipDistance[0] = position.y - earth_VerticalView.x;
+                    gl_ClipDistance[1] = earth_VerticalView.w - position.y;
+                    earth_worldY = position.y;
+                    float flatDist = max(0.0, length(position.xz) - earth_Flat);
+                    position.y -= earth_Curvature * flatDist * flatDist;
                     gl_Position = earth_Projection * earth_ModelView * vec4(position, 1.0);
                     earth_distance = earth_FogShape == 0 ? length(position) : max(length(position.xz), abs(position.y));
-                    float rise = position.y / earth_HazeHeight;
+                    float rise = earth_worldY / earth_HazeHeight;
                     if (rise > 0.01) earth_distance *= (1.0 - exp(-rise)) / rise;
                     earth_edge = smoothstep(0.8 * earth_Edge, earth_Edge, length(position.xz));
-                    earth_colour = Color * texture(earth_Lightmap, clamp(vec2(UV2) / 256.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
+                    earth_colour = Color * texture(earth_Lightmap, clamp((vec2(UV2) / 16.0 + 0.5) / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0)));
                     earth_uv = UV0;
                     earth_position = position;
+                    earth_normalY = Normal.y;
                 }
                 """;
     }
 
     static String fragment(String version, boolean atmosphere) {
-        return version + (atmosphere ? "#define EARTH_ATMOSPHERE\n" : "") + FarShaders.BEHIND_BLOCKS + """
+        return version + (atmosphere ? "#define EARTH_ATMOSPHERE\n" : "")
+                + FarShaders.BEHIND_BLOCKS + """
                 uniform sampler2D earth_Atlas;
                 uniform vec4 earth_ColorModulator;
                 uniform float earth_FogStart;
@@ -61,17 +83,79 @@ final class ZoomPatchShader {
                 uniform float earth_AlphaCut;
                 uniform float earth_Opaque;
                 uniform float earth_Atmosphere;
+                uniform float earth_Haze;
+                uniform float earth_Edge;
+                uniform float earth_CameraAlt;
+                uniform float earth_NearReach;
+                uniform vec4 earth_Sun;
+                uniform vec4 earth_VerticalView;
+                uniform int earth_UseBehindBlocks;
 
                 in vec4 earth_colour;
                 in vec2 earth_uv;
                 in float earth_distance;
                 in float earth_edge;
                 in vec3 earth_position;
+                in float earth_worldY;
+                in float earth_normalY;
 
                 out vec4 earth_fragColor;
 
+                float earth_verticalFade() {
+                    float below = clamp((earth_worldY - earth_VerticalView.x) / max(earth_VerticalView.y - earth_VerticalView.x, 0.001), 0.0, 1.0);
+                    float above = clamp((earth_VerticalView.w - earth_worldY) / max(earth_VerticalView.w - earth_VerticalView.z, 0.001), 0.0, 1.0);
+                    float seen = min(below, above);
+                    if (seen >= 1.0) return 1.0;
+                    if (seen <= 0.0) discard;
+                    float fade = seen * seen * (3.0 - 2.0 * seen);
+                    float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                    if (dither >= fade) discard;
+                    return fade;
+                }
+
+                // Analytical Rayleigh + Mie atmospheric scattering using pre-curvature world Y, matching FarShaders.earth_scatter.
+                vec3 earth_scatter(vec3 col, vec3 fogCol, float fogAlpha, float baseFog) {
+                    vec3 ray = vec3(earth_position.x, earth_worldY, earth_position.z);
+                    float dist = length(ray);
+                    if (dist <= 1.0) return baseFog > 0.0 ? mix(col, fogCol, clamp(baseFog, 0.0, 1.0) * fogAlpha) : col;
+                    vec3 viewDir = ray / dist;
+                    float startMask = smoothstep(earth_NearReach * 0.85, earth_NearReach + 320.0, dist);
+                    float camH = max(earth_CameraAlt - 62.0, 0.0);
+                    float fragH = max(earth_CameraAlt + earth_worldY - 62.0, 0.0);
+                    float avgH = 0.5 * (camH + fragH);
+                    float dH = abs(fragH - camH);
+                    float rayleighPath = dist * exp(-avgH / 8000.0) * (dH > 80.0 ? (1.0 - exp(-dH / 8000.0)) / (dH / 8000.0) : 1.0);
+                    float miePath = dist * exp(-min(camH, fragH) / 1200.0) * (dH > 40.0 ? (1.0 - exp(-dH / 1200.0)) / (dH / 1200.0) : 1.0);
+                    float edgeScale = clamp(12000.0 / max(earth_Edge, 1024.0), 0.35, 2.2);
+                    vec3 betaR = vec3(0.000038, 0.000080, 0.000168) * edgeScale;
+                    float betaM = 0.000052 * edgeScale;
+                    vec3 tau = (betaR * rayleighPath + vec3(betaM * miePath)) * startMask;
+                    vec3 transmittance = exp(-tau);
+                    float cosTheta = dot(viewDir, earth_Sun.xyz);
+                    float g = 0.72;
+                    float g2 = g * g;
+                    float hg = (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * cosTheta, 0.08), 1.5);
+                    float dayFactor = smoothstep(-0.16, 0.16, earth_Sun.w);
+                    float tw = (earth_Sun.w - 0.06) * 4.2;
+                    float twilight = exp(-tw * tw);
+                    float skyLight = smoothstep(0.03, 0.25, dot(fogCol, vec3(0.299, 0.587, 0.114)));
+                    float dayScatter = clamp(dayFactor + twilight * 0.70, 0.0, 1.0) * skyLight;
+                    float rayleighPhase = mix(0.95, 0.85 + 0.30 * cosTheta * cosTheta, dayScatter);
+                    float miePhase = mix(0.85, 0.55 + min(hg * 0.08, 0.95), dayScatter);
+                    vec3 rayleighCol = mix(fogCol * 0.92,
+                            mix(fogCol * 0.75 + vec3(0.06, 0.16, 0.30), vec3(0.40, 0.38, 0.64), twilight * 0.65), dayScatter);
+                    vec3 mieCol = mix(fogCol * 0.85,
+                            mix(fogCol * 0.92 + vec3(0.10, 0.08, 0.04), vec3(1.25, 0.72, 0.40), twilight), dayScatter);
+                    vec3 scatterTint = (betaR * rayleighPhase * rayleighCol + vec3(betaM * miePhase) * mieCol)
+                            / max(betaR + vec3(betaM), vec3(1e-7));
+                    vec3 scattered = col * transmittance + scatterTint * (vec3(1.0) - transmittance);
+                    float safeEdge = max(earth_Edge, 1.0);
+                    float horizon = max(baseFog, smoothstep(0.82 * safeEdge, safeEdge, length(earth_position.xz)));
+                    return mix(scattered, fogCol, clamp(horizon, 0.0, 1.0) * fogAlpha);
+                }
+
                 void main() {
-                    earth_behindBlocks();
+                    if (earth_UseBehindBlocks != 0) earth_behindBlocks();
                     vec4 colour = texture(earth_Atlas, earth_uv) * earth_colour * earth_ColorModulator;
                     if (colour.a < earth_AlphaCut) discard;
                     float fog = earth_distance <= earth_FogStart ? 0.0
@@ -80,7 +164,34 @@ final class ZoomPatchShader {
                 #ifdef EARTH_ATMOSPHERE
                     fog = max(fog, earth_Atmosphere * (1.0 - exp(-length(earth_position) / 18000.0)) * 0.65);
                 #endif
-                    if (fog > 0.0) colour.rgb = mix(colour.rgb, earth_FogColor.rgb, fog * earth_FogColor.a);
+                    float viewFade = earth_verticalFade();
+                    if (viewFade < 1.0) fog = max(fog, 1.0 - viewFade);
+                    if (earth_Haze > 0.0) {
+                        // Match chunks3_water.fsh grazing-angle Fresnel sky reflection on distant translucent water/ice tops.
+                        if (earth_Opaque < 0.5 && earth_normalY > 0.5) {
+                            float dist = length(earth_position);
+                            if (dist > 1.0) {
+                                float ndv = clamp(-earth_position.y / dist, 0.0, 1.0);
+                                float fresnel = 0.03 + 0.97 * pow(1.0 - ndv, 4.5);
+                                float farWater = smoothstep(max(96.0, earth_NearReach * 0.75), max(260.0, earth_NearReach + 128.0), dist);
+                                float dayFactor = smoothstep(-0.16, 0.16, earth_Sun.w);
+                                float tw = (earth_Sun.w - 0.06) * 4.2;
+                                float twilight = exp(-tw * tw);
+                                float skyLight = smoothstep(0.03, 0.25, dot(earth_FogColor.rgb, vec3(0.299, 0.587, 0.114)));
+                                float dayRefl = clamp(dayFactor + twilight * 0.70, 0.0, 1.0) * skyLight;
+                                vec3 zenithSky = mix(earth_FogColor.rgb * 0.88,
+                                        mix(earth_FogColor.rgb * 0.60 + vec3(0.14, 0.30, 0.56), vec3(0.52, 0.36, 0.38), twilight * 0.55), dayRefl);
+                                vec3 horizonSky = mix(earth_FogColor.rgb * 0.96,
+                                        mix(earth_FogColor.rgb * 1.02, vec3(1.12, 0.66, 0.38), twilight * 0.65), dayRefl);
+                                vec3 skyReflect = mix(zenithSky, horizonSky, pow(1.0 - ndv, 1.6));
+                                colour.rgb = mix(colour.rgb, skyReflect, fresnel * 0.78 * farWater);
+                                colour.a = clamp(mix(colour.a, 0.985, fresnel * 0.85 * farWater), 0.55, 0.99);
+                            }
+                        }
+                        colour.rgb = earth_scatter(colour.rgb, earth_FogColor.rgb, earth_FogColor.a, fog);
+                    } else if (fog > 0.0) {
+                        colour.rgb = mix(colour.rgb, earth_FogColor.rgb, clamp(fog, 0.0, 1.0) * earth_FogColor.a);
+                    }
                     earth_fragColor = vec4(colour.rgb, earth_Opaque > 0.5 ? 1.0 : colour.a);
                 }
                 """;

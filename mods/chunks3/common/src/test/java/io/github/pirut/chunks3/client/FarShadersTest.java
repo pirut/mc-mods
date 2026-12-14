@@ -398,6 +398,24 @@ class FarShadersTest {
         }
     }
 
+    @Test void beta14ShaderConsistencyAndPackFastPath() {
+        String version = "#version 330 core\n";
+        String pack = FarShaders.packFragment(version, PHOTON_NORMAL, true, FarGpu.NO_FADE);
+        // Pack shaders skip EARTH_CROWNS (saves 27 sin()/px and removes L3 darkening cliff) and gate macro/strata under EARTH_RELIEF.
+        assertFalse(pack.contains("#define EARTH_CROWNS"), "shader packs must not enable EARTH_CROWNS");
+        assertFalse(pack.contains("#define EARTH_RELIEF"), "shader packs must not enable EARTH_RELIEF");
+        assertTrue(FarShaders.FRAGMENT.contains("#ifdef EARTH_RELIEF"), "plain fragment defines relief-gated detail");
+        // earth_faceShare measures voxel-scale pixels using earth_reach * 0.0625 and declares earth_reach before use.
+        int reachDecl = pack.indexOf("flat in float earth_reach;");
+        int faceShareUse = pack.indexOf("max(2.0, earth_reach * 0.0625)");
+        assertTrue(reachDecl >= 0 && faceShareUse > reachDecl, "SLOPE must declare earth_reach before earth_faceShare uses it");
+        // RGBA8 shadow buffer scales logZ by 1/16 on write and * 16.0 on read.
+        assertTrue(FarLodShaders.SUN.contains("clamp(log2(max(-start.z, 1.0)) * (1.0 / 16.0), 0.0, 1.0)"));
+        assertTrue(pack.contains("abs(reprojLogZ - prev.b * 16.0)"));
+        // FarLodShaders.SMOOTH matches earth_slopeDepth's [earth_NearReach, earth_NearReach + 192.0] ramp.
+        assertTrue(FarLodShaders.SMOOTH.contains("smoothstep(earth_NearReach, earth_NearReach + 192.0, z)"));
+    }
+
     private static int count(String text, String part) {
         int count = 0;
         for (int at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) count++;

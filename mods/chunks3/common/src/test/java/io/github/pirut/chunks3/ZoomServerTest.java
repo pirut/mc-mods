@@ -45,6 +45,10 @@ class ZoomServerTest {
         double lookX = 1.0 / Math.hypot(1.0, -0.1), lookY = -0.1 / Math.hypot(1.0, -0.1), lookZ = 0;
         double speed = 0;
         final List<CustomPacketPayload> sent = new ArrayList<>();
+        boolean localPipe = false;
+        final List<CubePayloads.ZoomPlan> localPlans = new ArrayList<>();
+        final List<ZoomTileData> localTiles = new ArrayList<>();
+        final List<Byte> localStatuses = new ArrayList<>();
 
         FakePlayer() { this(UUID.randomUUID()); }
         FakePlayer(UUID id) { this.id = id; }
@@ -61,6 +65,13 @@ class ZoomServerTest {
         @Override public double speedBlocksPerTick() { return speed; }
         @Override public boolean canSend(CustomPacketPayload.Type<?> type) { return supportsZoom; }
         @Override public void send(CustomPacketPayload payload) { sent.add(payload); }
+        @Override public boolean isLocalPipe() { return localPipe; }
+        @Override public boolean sendLocalPlan(CubePayloads.ZoomPlan plan) { localPlans.add(plan); return true; }
+        @Override public boolean sendLocalTile(int cx, int cz, long revision, byte status, ZoomTileData data) {
+            localStatuses.add(status);
+            if (data != null) localTiles.add(data);
+            return true;
+        }
 
         List<CubePayloads.ZoomCaps> caps() {
             return sent.stream().filter(CubePayloads.ZoomCaps.class::isInstance).map(CubePayloads.ZoomCaps.class::cast).toList();
@@ -85,6 +96,7 @@ class ZoomServerTest {
         ZoomRay.SurfaceLookup surface = (x, z) -> 64;
         final AtomicInteger snapshotCalls = new AtomicInteger();
         final AtomicInteger terrainCalls = new AtomicInteger();
+        final AtomicInteger encodeCalls = new AtomicInteger();
         final java.util.Set<Long> failColumns = new java.util.HashSet<>();
         final List<PendingSnap> pending = new ArrayList<>();
 
@@ -134,6 +146,7 @@ class ZoomServerTest {
         }
 
         @Override public ZoomWire.EncodedTile encode(ZoomTileData data, long revision) {
+            encodeCalls.incrementAndGet();
             if (data.status() != ZoomTileData.Status.READY) {
                 byte st = data.status() == ZoomTileData.Status.TALL
                         ? CubePayloads.ZoomTile.STATUS_TALL : CubePayloads.ZoomTile.STATUS_FAILED;
@@ -441,12 +454,14 @@ class ZoomServerTest {
         backend.pending.clear();
         for (var old : abandoned) backend.completeSnap(old);
         for (int i = 0; i < 10; i++) server.tickHandles(List.of(player));
-        assertEquals(1, backend.pending.size(), "old neighbors cannot occupy the new view's workers");
-        var center = backend.pending.remove(0);
-        assertEquals(player.plans().getLast().columns()[0], CubeKey.column(center.cx, center.cz));
-        backend.completeSnap(center);
+        assertEquals(4, backend.pending.size(), "retarget launches full parallel worker throughput without stalling behind tile 0");
+        assertEquals(player.plans().getLast().columns()[0], CubeKey.column(backend.pending.get(0).cx, backend.pending.get(0).cz),
+                "crosshair column is still dispatched first in spiral order");
+        var batch = List.copyOf(backend.pending);
+        backend.pending.clear();
+        for (var snap : batch) backend.completeSnap(snap);
         for (int i = 0; i < 10; i++) server.tickHandles(List.of(player));
-        assertEquals(4, backend.pending.size(), "the held view resumes full throughput");
+        assertEquals(4, backend.pending.size(), "the held view sustains full parallel throughput");
         server.close();
     }
 
@@ -930,6 +945,100 @@ class ZoomServerTest {
         server.handleRetry(p.id(), new CubePayloads.ZoomRetry(plan.sequence(), new long[] {sentCol}));
         for (int t = 0; t < 4; t++) server.tickHandles(List.of(p));
         assertTrue(p.tiles().subList(before, p.tiles().size()).stream().anyMatch(t -> CubeKey.column(t.cx(), t.cz()) == sentCol));
+        server.close();
+    }
+
+    @Test void localPipeBypassesWireEncodingAndByteCapsAndServesLruZeroCopy() {
+        FakeBackend backend = new FakeBackend();
+        backend.tileBodyBytes = 60 * 1024;
+        // Tiny wire caps would take hundreds of ticks over Netty, but ZoomLocalPipe bypasses wire framing/caps completely.
+        ZoomServer.Config cfg = new ZoomServer.Config(true, 48, 12, 1024, 1024, 16, 10, 1, 64, 256, 32L << 20);
+        ZoomServer server = new ZoomServer(backend, () -> cfg, DIRECT, System::nanoTime);
+        FakePlayer local = new FakePlayer();
+        local.localPipe = true;
+
+        server.tickHandles(List.of(local));
+        server.handleAim(local, aimFrom(local, 1, 32, 64));
+        for (int t = 0; t < 10; t++) server.tickHandles(List.of(local));
+
+        assertEquals(1, local.localPlans.size(), "plan delivered via ZoomLocalPipe");
+        assertTrue(local.plans().isEmpty(), "plan did not go over wire");
+        assertTrue(local.tiles().isEmpty(), "tiles did not go over wire");
+        int wantedCount = local.localPlans.get(0).columns().length;
+        assertTrue(wantedCount > 0);
+        assertEquals(wantedCount, local.localTiles.size(), "all tiles delivered zero-copy without wire byte caps");
+        assertEquals(0, backend.encodeCalls.get(), "ZoomWire.encodeTile never called for local singleplayer session");
+
+        // Clear and re-aim at the exact same target -> served zero-copy straight from server LRU!
+        int snapshotsBefore = backend.snapshotCalls.get();
+        server.handleAim(local, CubePayloads.ZoomAim.clear(2));
+        server.tickHandles(List.of(local));
+        server.handleAim(local, aimFrom(local, 3, 32, 64));
+        for (int t = 0; t < 5; t++) server.tickHandles(List.of(local));
+
+        assertEquals(snapshotsBefore, backend.snapshotCalls.get(), "pan-back reuses cached local ZoomTileData without re-snapshotting");
+        assertTrue(server.cacheHits() >= wantedCount, "LRU cache served every column zero-copy");
+        assertEquals(wantedCount * 2, local.localTiles.size());
+        assertEquals(0, backend.encodeCalls.get(), "still zero wire encodes");
+        server.close();
+    }
+
+    @Test void highAltitudeStraightDownZoomIsNotExcludedByHorizontalNearReach() {
+        FakeBackend backend = new FakeBackend();
+        backend.surface = (x, z) -> 64;
+        ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime);
+
+        // Flying high (Y=1000, cube 62) zooming straight down at Y=64 (cube 4): horizontal distance 0 < nearReach 256,
+        // but vertical delta is 58 cubes > Cubic.VERTICAL_RADIUS -> MUST NOT be excluded!
+        FakePlayer highFlyer = new FakePlayer();
+        highFlyer.eyeX = 0; highFlyer.eyeY = 1000; highFlyer.eyeZ = 0;
+        highFlyer.lookX = 0; highFlyer.lookY = -1; highFlyer.lookZ = 0;
+        server.tickHandles(List.of(highFlyer));
+        server.handleAim(highFlyer, aimFrom(highFlyer, 1, 32, 256));
+        for (int t = 0; t < 5; t++) server.tickHandles(List.of(highFlyer));
+        assertFalse(highFlyer.plans().isEmpty());
+        assertTrue(highFlyer.plans().getLast().active(), "high-altitude straight-down zoom stays active");
+        assertTrue(highFlyer.plans().getLast().columns().length > 0);
+
+        // Low altitude (Y=128, cube 8) zooming straight down at Y=64 (cube 4): inside BOTH nearReach and VERTICAL_RADIUS -> excluded!
+        FakePlayer lowFlyer = new FakePlayer();
+        lowFlyer.eyeX = 0; lowFlyer.eyeY = 128; lowFlyer.eyeZ = 0;
+        lowFlyer.lookX = 0; lowFlyer.lookY = -1; lowFlyer.lookZ = 0;
+        server.tickHandles(List.of(lowFlyer));
+        server.handleAim(lowFlyer, aimFrom(lowFlyer, 1, 32, 256));
+        for (int t = 0; t < 5; t++) server.tickHandles(List.of(lowFlyer));
+        assertFalse(lowFlyer.plans().isEmpty());
+        assertFalse(lowFlyer.plans().getLast().active(), "low-altitude straight-down zoom within 3D near reach is excluded");
+        server.close();
+    }
+
+    @Test void highZoomTinyPanTriggersFreshRayAndPlan() {
+        FakeBackend backend = new FakeBackend();
+        ZoomServer server = new ZoomServer(backend, () -> defaultConfig(true), DIRECT, System::nanoTime);
+        FakePlayer p = new FakePlayer();
+        server.tickHandles(List.of(p));
+
+        CubePayloads.ZoomAim aim1 = new CubePayloads.ZoomAim(
+                true, p.eyeX, p.eyeY, p.eyeZ, p.lookX, p.lookY, p.lookZ, 80.0F, 32, 0.0F, 64.0, 1);
+        server.handleAim(p, aim1);
+        for (int t = 0; t < 4; t++) server.tickHandles(List.of(p));
+        assertEquals(1, p.plans().size());
+        assertEquals(1, p.plans().get(0).sequence());
+
+        // Rotate horizontal yaw by just 0.05 degrees (~0.00087 rad): well below the old 0.81 deg fixed deadzone,
+        // but above the dynamic 80x zoom threshold (~0.021 deg), so the server MUST re-ray and emit plan seq 2!
+        double yaw = Math.toRadians(0.05);
+        double horiz = Math.hypot(p.lookX, p.lookZ);
+        double nx = horiz * Math.cos(yaw);
+        double nz = horiz * Math.sin(yaw);
+        p.lookX = nx;
+        p.lookZ = nz;
+        CubePayloads.ZoomAim aim2 = new CubePayloads.ZoomAim(
+                true, p.eyeX, p.eyeY, p.eyeZ, p.lookX, p.lookY, p.lookZ, 80.0F, 32, 0.0F, 64.0, 2);
+        server.handleAim(p, aim2);
+        for (int t = 0; t < 4; t++) server.tickHandles(List.of(p));
+        assertEquals(2, p.plans().size(), "0.05 deg pan at 80x zoom triggers fresh ray/plan");
+        assertEquals(2, p.plans().getLast().sequence());
         server.close();
     }
 }

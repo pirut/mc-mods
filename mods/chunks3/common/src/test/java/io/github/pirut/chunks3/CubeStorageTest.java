@@ -109,4 +109,47 @@ class CubeStorageTest {
 
         assertEquals(1, new CubeStorage(directory).read(CUBE).getInt("mark"), "after a restart the original contents load");
     }
+
+    @Test void hasRegionAndColumnIndexedSavedInMatchSavedRegions(@TempDir Path directory) throws Exception {
+        long a = CubeKey.pack(3, 10, -4);
+        long b = CubeKey.pack(3, 50, -4); // same column (rx=0, rz=-1), higher region ry=1
+        long c = CubeKey.pack(100, 10, 200);
+        long unexplored = CubeKey.pack(-500, 10, -500);
+
+        CubeStorage first = new CubeStorage(directory);
+        // Before the startup directory listing runs, hasRegion conservatively answers true.
+        assertTrue(first.hasRegion(a));
+        assertNull(first.read(unexplored));
+        assertFalse(first.hasRegion(a));
+        first.put(a, marked(11));
+        first.put(b, marked(22));
+        first.put(c, marked(33));
+        assertTrue(first.hasRegion(a));
+        assertTrue(first.hasRegion(b));
+        assertTrue(first.hasRegion(c));
+        assertFalse(first.hasRegion(unexplored));
+        first.close();
+
+        CubeStorage reopened = new CubeStorage(directory);
+        assertNull(reopened.read(unexplored));
+        assertTrue(reopened.hasRegion(a));
+        assertTrue(reopened.hasRegion(b));
+        assertTrue(reopened.hasRegion(c));
+        assertFalse(reopened.hasRegion(unexplored));
+        assertEquals(11, reopened.read(a).getInt("mark"));
+        assertEquals(22, reopened.read(b).getInt("mark"));
+        assertEquals(33, reopened.read(c).getInt("mark"));
+
+        var inCol = reopened.savedIn(0, 16, -16, 0);
+        assertEquals(2, inCol.size(), "column-indexed savedIn should find both vertical regions: " + inCol);
+        assertTrue(inCol.contains(a) && inCol.contains(b));
+
+        var farBox = reopened.savedIn(96, 112, 192, 208);
+        assertEquals(1, farBox.size());
+        assertTrue(farBox.contains(c));
+
+        var emptyBox = reopened.savedIn(-512, -496, -512, -496);
+        assertTrue(emptyBox.isEmpty());
+        reopened.close();
+    }
 }

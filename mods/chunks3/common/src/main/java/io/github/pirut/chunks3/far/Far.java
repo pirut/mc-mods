@@ -41,6 +41,8 @@ public final class Far {
     public static final int MAX_DETAIL = 48;
     /** Widest middle any sharpness gives a level, in its own columns. */
     public static final int MAX_HOLE = 48;
+    /** Widest middle level 1 gives level 0 (1x1x1 block LOD), in level-1 columns, capping L0 memory at extreme sharpness. */
+    public static final int MAX_BLOCK_HOLE = Math.clamp(Integer.getInteger("chunks3.far.blockHole", 12), 6, 16);
     /**
      * The detail: how far the coarsest level reaches. It starts from
      * {@code -Dchunks3.far.detail} (4 to 48, default 11; past 24 is the extreme range) and
@@ -228,7 +230,11 @@ public final class Far {
      * would otherwise cover it all, and while their many columns came in, the horizon and the
      * square's corners stood empty.
      */
-    private static int hole(int level, int hole, int outer) { return level == MAX_LEVEL ? Math.min(hole, outer - 1) : hole; }
+    private static int hole(int level, int hole, int outer) {
+        if (level == MAX_LEVEL) return Math.min(hole, outer - 1);
+        if (level == MIN_LEVEL) return Math.min(hole, MAX_BLOCK_HOLE);
+        return hole;
+    }
 
     /** True for the middle columns of a level around a position, which the next finer level draws instead. */
     public static boolean refined(int level, int x, int z, int bx, int bz) { return refined(level, x, z, bx, bz, MIN_LEVEL); }

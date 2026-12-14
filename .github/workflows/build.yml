@@ -10,7 +10,42 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Builds only the mods this change touches (plus the mods that build on them); a shared build file builds
+      # every mod, and a change Gradle doesn't build (docs, other workflows) builds nothing. See tools/ci/changed_mods.py.
+      - name: Pick the mods to build
+        id: pick
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = "pull_request" ]; then
+            # The checkout is the PR merged into its base, so its first parent is the base as it is now.
+            base="$(git rev-parse HEAD^1)"
+          else
+            base="$BEFORE_SHA"
+          fi
+          if [ -z "$base" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "No base commit to compare with; building every mod."
+            tasks="build"
+          else
+            git diff --name-only "$base" HEAD > "$RUNNER_TEMP/changed.txt"
+            echo "Changed files:"; sed 's/^/  /' "$RUNNER_TEMP/changed.txt"
+            tasks="$(python3 tools/ci/changed_mods.py < "$RUNNER_TEMP/changed.txt")"
+          fi
+          echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
+          if [ -z "$tasks" ]; then
+            echo "Nothing Gradle builds changed; skipping the build." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Gradle tasks: \`$tasks\`" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
       - uses: actions/setup-java@v4
+        if: steps.pick.outputs.tasks != ''
         with:
           distribution: temurin
           # A mod's Minecraft 1.20.1 Forge build (mods/<mod>-1.20.1/forge) compiles and tests on Java 17; the rest on
@@ -19,10 +54,16 @@ jobs:
             17
             21
       - uses: gradle/actions/setup-gradle@v4
-      - run: ./gradlew build --console=plain -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
+        if: steps.pick.outputs.tasks != ''
+      - if: steps.pick.outputs.tasks != ''
+        env:
+          TASKS: ${{ steps.pick.outputs.tasks }}
+        run: ./gradlew $TASKS --console=plain -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
       - uses: actions/upload-artifact@v4
+        if: steps.pick.outputs.tasks != ''
         with:
           name: jars
+          if-no-files-found: ignore
           path: |
             mods/*/neoforge/build/libs/*.jar
             mods/*/fabric/build/libs/*.jar

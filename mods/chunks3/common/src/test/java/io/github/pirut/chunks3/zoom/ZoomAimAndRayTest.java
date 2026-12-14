@@ -129,6 +129,45 @@ class ZoomAimAndRayTest {
         assertNull(ZoomRay.march(flat64, 0, 400, 0, 0, 0.5, 0.866, 0.0F, 4000, 320));
     }
 
+    @Test void zoomRayReachesFull400KmRefinesNarrowRidgesAndRespectsCanopy() {
+        assertTrue(ZoomRay.MAX_REACH >= 400_000.0);
+        ZoomRay.SurfaceLookup flat64 = (x, z) -> 64;
+
+        // 100 km reach (well beyond the old 16 km ceiling): eye Y=1064 looking down at slope -0.01 hits X=100,000.
+        double longLen = Math.hypot(1.0, -0.01);
+        ZoomRay.Hit longHit = ZoomRay.march(flat64, 0, 1064, 0, 1.0 / longLen, -0.01 / longLen, 0,
+                0.0F, ZoomRay.MAX_REACH, 320);
+        assertNotNull(longHit, "ray hits flat terrain at 100 km");
+        assertEquals(100_000.0, longHit.x(), 2.0, "binary refinement hits within 2 blocks at 100 km");
+        assertEquals(64.0, longHit.y(), 1.0);
+
+        // Narrow sloped mountain ridge peaking at Y=300 at X=25,000 (width ~160 blocks at base) is caught, not stepped over.
+        ZoomRay.SurfaceLookup ridge = (x, z) -> {
+            int d = Math.abs(x - 25_000);
+            return d < 80 ? 64 + (80 - d) * 3 : 64;
+        };
+        ZoomRay.Hit ridgeHit = ZoomRay.march(ridge, 0, 260, 0, 1.0, 0.0, 0.0, 0.0F, 50_000, 320);
+        assertNotNull(ridgeHit, "horizontal ray at Y=260 catches narrow ridge at 25 km");
+        assertTrue(ridgeHit.x() >= 24_920.0 && ridgeHit.x() <= 25_020.0, "hit lands on front face of ridge: " + ridgeHit.x());
+
+        // Canopy margin: forest canopy (+10 blocks) catches a ray passing at Y=72 above Y=64 ground.
+        ZoomRay.SurfaceLookup forest = new ZoomRay.SurfaceLookup() {
+            @Override public int topAt(int x, int z) { return 64; }
+            @Override public int canopyAt(int x, int z, int baseTop) { return x >= 2000 ? baseTop + 10 : baseTop; }
+        };
+        ZoomRay.Hit canopyHit = ZoomRay.march(forest, 0, 72, 0, 1.0, 0.0, 0.0, 0.0F, 10_000, 320);
+        assertNotNull(canopyHit, "ray grazing forest canopy hits the tree tops");
+        assertEquals(2000.0, canopyHit.x(), 2.0);
+        assertEquals(72.0, canopyHit.y(), 1.0);
+
+        // Curved Earth hit reports true uncurved world Y (around 64), not curved screen-space Y.
+        float curve = FarCurve.full(1.0);
+        double len = Math.hypot(1.0, -0.02);
+        ZoomRay.Hit curved = ZoomRay.march(flat64, 0, 464, 0, 1.0 / len, -0.02 / len, 0, curve, 50_000, 320);
+        assertNotNull(curved);
+        assertEquals(64.0, curved.y(), 2.0, "curved hit reports true world Y");
+    }
+
     @Test void reducedHaloLosslesslyPreservesOpacityAndEmissionSimultaneously() {
         PalettedContainer<BlockState> empty = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
         assertEquals(0, ZoomReducedHalo.encode(empty).length, "all-air encodes to 0 bytes");

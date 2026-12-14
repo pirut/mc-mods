@@ -1,6 +1,5 @@
 package io.github.pirut.chunks3.client;
 
-import io.github.pirut.chunks3.Cubic;
 import com.mojang.blaze3d.shaders.Uniform;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
@@ -13,6 +12,7 @@ import io.github.pirut.chunks3.Timings;
 import io.github.pirut.chunks3.VerticalView;
 import io.github.pirut.chunks3.ViewOrder;
 import io.github.pirut.chunks3.compat.FlywheelCompat;
+import io.github.pirut.chunks3.mixin.FrustumAccess;
 import io.github.pirut.chunks3.platform.ClientPlatform;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -21,7 +21,6 @@ import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +44,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.PalettedContainerRO;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import org.joml.FrustumIntersection;
 import org.joml.Matrix4f;
 
 /**
@@ -52,16 +52,17 @@ import org.joml.Matrix4f;
  * the vanilla terrain shaders, the way LevelRenderer draws its own sections.
  */
 public final class CubeRenderer {
-    /** Cube mesher threads: up to three, or {@code -Dchunks3.cubes.meshThreads}. */
-    private static final int THREAD_COUNT = Math.clamp(Integer.getInteger("chunks3.cubes.meshThreads", Math.min(3, Runtime.getRuntime().availableProcessors() / 2)), 1, 16);
+    /** Cube mesher threads: {@code clamp(cores / 2, 2, 6)}, or {@code -Dchunks3.cubes.meshThreads}. */
+    private static final int THREAD_COUNT = Math.clamp(Integer.getInteger("chunks3.cubes.meshThreads",
+            Math.clamp(Runtime.getRuntime().availableProcessors() / 2, 2, 6)), 1, 16);
     private static final ExecutorService POOL = Executors.newFixedThreadPool(THREAD_COUNT,
             NamedThreads.numbered("Cube mesher", Thread.NORM_PRIORITY - 1));
-    private static final int NEIGHBOUR_WAIT_TICKS = 20;
+    private static final int NEIGHBOUR_WAIT_TICKS = 4;
     /**
-     * {@code -Dchunks3.cubes.reuseSnapshots=true}: a cube's blocks are copied once for all the snapshots it is in
-     * ({@link CubeSnapshotCache}) instead of once for each of up to 27.
+     * Enabled by default ({@code -Dchunks3.cubes.reuseSnapshots=false} to disable): a cube's blocks are copied once
+     * for all the snapshots it is in ({@link CubeSnapshotCache}) instead of once for each of up to 27.
      */
-    private static final boolean REUSE_SNAPSHOTS = Boolean.getBoolean("chunks3.cubes.reuseSnapshots");
+    private static final boolean REUSE_SNAPSHOTS = !"false".equals(System.getProperty("chunks3.cubes.reuseSnapshots"));
     /**
      * A finished mesh made from older contents than its cube now has, while the cube has a mesh to go on drawing, is
      * thrown away rather than uploaded: the newer one follows. Not more than this many times running, so a cube that
@@ -71,7 +72,7 @@ public final class CubeRenderer {
 
     private final ClientCubeWorld world;
     private final LongFunction<Cube> lookup;
-    private final CubeSnapshotCache snapshots = new CubeSnapshotCache(1024);
+    private final CubeSnapshotCache snapshots = new CubeSnapshotCache(4096);
     /** Finished meshes of each cube thrown away as stale since it last had one uploaded. */
     private final Long2IntOpenHashMap staleDropped = new Long2IntOpenHashMap();
     private final Long2ObjectOpenHashMap<Mesh> meshes = new Long2ObjectOpenHashMap<>();
@@ -100,6 +101,9 @@ public final class CubeRenderer {
     private final Long2IntOpenHashMap retireBy = new Long2IntOpenHashMap();
     private static final int RETIRE_TICKS = 100;
     private final List<Mesh> visible = new ArrayList<>();
+    private final List<Mesh> shadowVisible = new ArrayList<>();
+    private long[] visibleKeys = new long[256];
+    private Mesh[] visibleScratch = new Mesh[256];
     /** The heights the camera of the pass last culled for sees (see {@link io.github.pirut.chunks3.CubicDimension#verticalView}); null for all. */
     @org.jetbrains.annotations.Nullable private VerticalView view;
     private final float[] viewBoundsBuffer = new float[4];
@@ -119,15 +123,24 @@ public final class CubeRenderer {
      * {@link #reached} is the last search's answer, made from {@link #reachedFrom} with {@link #visibilityVersion}.
      */
     private final it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap visibility = new it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap();
-    private int visibilityVersion, reachedVersion = -1;
+    private int visibilityVersion, reachedVersion = -1, lastNarrowFlushTick;
+    private boolean visibilityNarrowPending;
     private long reachedFrom = Long.MIN_VALUE;
     /** The box of cubes the last search went over. */
     private final int[] searchedLow = new int[3], searchedHigh = new int[3];
-    @org.jetbrains.annotations.Nullable private LongOpenHashSet reached;
+    private final CubeCaves.Reached caveWorkspace = new CubeCaves.Reached();
+    @org.jetbrains.annotations.Nullable private CubeCaves.Reached reached;
     /** Meshes in the frustum that cave culling left out of the last view, for the performance log. */
     private int caveCulled;
     /** The cubes the last cave search reached, or null when it culled nothing; block entities use it too. */
-    private @org.jetbrains.annotations.Nullable LongOpenHashSet caveSeen;
+    private @org.jetbrains.annotations.Nullable CubeCaves.Reached caveSeen;
+    /** Cached sorted dirty queue reused across frames until camera cube / yaw sector moves or 4 ticks elapse. */
+    private long[] cachedDirtyKeys = new long[256];
+    private long[] scheduleOrderScratch = new long[256];
+    private long[] scheduleReadyScratch = new long[256];
+    private int cachedDirtyCount, cachedDirtyCursor;
+    private int cachedDirtyCx = Integer.MIN_VALUE, cachedDirtyCy, cachedDirtyCz, cachedDirtyYawSector = Integer.MIN_VALUE;
+    private int cachedDirtyTick = Integer.MIN_VALUE;
     // Each view drawn last frame competes for the same bounded mesh budget. A portal camera can
     // be hundreds of blocks from the player even though its nearby wall fills the screen.
     private LongOpenHashSet camerasThisFrame = new LongOpenHashSet();
@@ -369,7 +382,13 @@ public final class CubeRenderer {
     // Scheduling ---------------------------------------------------------------------------------
 
     public void tick() {
+        if (world != null) world.drainLocalPipe();
         ticks++;
+        if (visibilityNarrowPending && ticks - lastNarrowFlushTick >= 4) {
+            visibilityNarrowPending = false;
+            lastNarrowFlushTick = ticks;
+            visibilityVersion++;
+        }
         retire();
         if (ticks % 20 == 0) regions.sweep();
     }
@@ -381,45 +400,93 @@ public final class CubeRenderer {
                 && world.cube(CubeKey.pack(x, y, z + 1)) != null && world.cube(CubeKey.pack(x, y, z - 1)) != null;
     }
 
+    private boolean scheduling;
+
+    boolean isScheduling() { return scheduling; }
+
     private void schedule(Vec3 camera, float yaw) {
+        if (world != null) world.drainLocalPipe();
         int limit = CubeWorkBudget.inFlight(paceNanos, THREAD_COUNT);
         // Every worker slot taken: nothing would start, so the dirty cubes need no look.
         if (dirty.isEmpty() || building.size() >= limit) return;
-        double lookX = ViewOrder.lookX(yaw), lookZ = ViewOrder.lookZ(yaw);
         int cx = (int) Math.floor(camera.x) >> 4, cy = (int) Math.floor(camera.y) >> 4, cz = (int) Math.floor(camera.z) >> 4;
-        LongArrayList ready = new LongArrayList(), order = new LongArrayList();
-        for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
-            long key = it.nextLong();
-            if (building.contains(key)) continue;
-            Cube cube = world.cube(key);
-            if (cube == null) { it.remove(); dirtySince.remove(key); continue; }
-            // Air needs no worker, so it never waits its turn: high in the sky every cube is air,
-            // and a per-frame cap on them all held back the ground cubes behind thousands of them.
-            // (Air that light is let into from elsewhere is lit as any other cube: what stands in it is drawn in that light.)
-            if (cube.isEmpty() && io.github.pirut.chunks3.Cubic.ambientSeeds(world.level(), cube.x, cube.y, cube.z) == null) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
-            if (!meshRetryAt.isEmpty() && meshRetryAt.containsKey(key) && ticks < meshRetryAt.get(key)) continue;
-            if (!neighboursReady(key) && ticks - dirtySince.get(key) < NEIGHBOUR_WAIT_TICKS) continue;
-            long dx = CubeKey.x(key) - cx, dy = CubeKey.y(key) - cy, dz = CubeKey.z(key) - cz, distance = dx * dx + dy * dy * 2 + dz * dz;
-            // Cubes out of view count as further off, so the view fills in first.
-            if (ViewOrder.ON) {
-                double later = ViewOrder.later(dx, dz, lookX, lookZ, 1.5);
-                distance = (long) (distance * later * later);
-            }
-            if (camerasLastFrame.size() > 1) {
-                for (var itCamera = camerasLastFrame.iterator(); itCamera.hasNext();) {
-                    long at = itCamera.nextLong();
-                    long x = CubeKey.x(key) - CubeKey.x(at), y = CubeKey.y(key) - CubeKey.y(at), z = CubeKey.z(key) - CubeKey.z(at);
-                    distance = Math.min(distance, x*x + 2*y*y + z*z);
+        int yawSector = Math.floorMod(Math.round(yaw / 15.0F), 24);
+        boolean multiCamera = camerasLastFrame.size() > 1;
+        boolean refresh = multiCamera
+                || cachedDirtyCursor >= cachedDirtyCount
+                || cx != cachedDirtyCx || cy != cachedDirtyCy || cz != cachedDirtyCz
+                || yawSector != cachedDirtyYawSector
+                || ticks - cachedDirtyTick >= 4;
+        if (refresh) {
+            double lookX = ViewOrder.lookX(yaw), lookZ = ViewOrder.lookZ(yaw);
+            int readyCount = 0;
+            scheduling = true;
+            try {
+                for (LongIterator it = dirty.iterator(); it.hasNext(); ) {
+                    long key = it.nextLong();
+                    if (building.contains(key)) continue;
+                    Cube cube = world.cube(key);
+                    if (cube == null) { it.remove(); dirtySince.remove(key); continue; }
+                    // Air needs no worker, so it never waits its turn: high in the sky every cube is air,
+                    // and a per-frame cap on them all held back the ground cubes behind thousands of them.
+                    // (Air that light is let into from elsewhere is lit as any other cube: what stands in it is drawn in that light.)
+                    if (cube.isEmpty() && io.github.pirut.chunks3.Cubic.ambientSeeds(world.level(), cube.x, cube.y, cube.z) == null) { it.remove(); dirtySince.remove(key); compileEmpty(key); continue; }
+                    if (!meshRetryAt.isEmpty() && meshRetryAt.containsKey(key) && ticks < meshRetryAt.get(key)) continue;
+                    if (!neighboursReady(key) && ticks - dirtySince.get(key) < NEIGHBOUR_WAIT_TICKS) continue;
+                    long dx = CubeKey.x(key) - cx, dy = CubeKey.y(key) - cy, dz = CubeKey.z(key) - cz, distance = dx * dx + dy * dy * 2 + dz * dz;
+                    // Cubes out of view count as further off, so the view fills in first.
+                    if (ViewOrder.ON) {
+                        double later = ViewOrder.later(dx, dz, lookX, lookZ, 1.5);
+                        distance = (long) (distance * later * later);
+                    }
+                    if (multiCamera) {
+                        for (var itCamera = camerasLastFrame.iterator(); itCamera.hasNext();) {
+                            long at = itCamera.nextLong();
+                            long x = CubeKey.x(key) - CubeKey.x(at), y = CubeKey.y(key) - CubeKey.y(at), z = CubeKey.z(key) - CubeKey.z(at);
+                            distance = Math.min(distance, x * x + 2 * y * y + z * z);
+                        }
+                    }
+                    if (readyCount == scheduleReadyScratch.length) {
+                        int grown = readyCount * 2;
+                        scheduleReadyScratch = Arrays.copyOf(scheduleReadyScratch, grown);
+                        scheduleOrderScratch = Arrays.copyOf(scheduleOrderScratch, grown);
+                    }
+                    scheduleOrderScratch[readyCount] = orderEntry(distance, readyCount);
+                    scheduleReadyScratch[readyCount] = key;
+                    readyCount++;
                 }
+            } finally {
+                scheduling = false;
             }
-            order.add(orderEntry(distance, ready.size()));
-            ready.add(key);
+            if (readyCount > 1) Arrays.sort(scheduleOrderScratch, 0, readyCount);
+            if (cachedDirtyKeys.length < readyCount) cachedDirtyKeys = new long[Math.max(readyCount, cachedDirtyKeys.length * 2)];
+            for (int i = 0; i < readyCount; i++) {
+                cachedDirtyKeys[i] = scheduleReadyScratch[(int) (scheduleOrderScratch[i] & ((1 << 22) - 1))];
+            }
+            cachedDirtyCount = readyCount;
+            cachedDirtyCursor = 0;
+            cachedDirtyCx = cx;
+            cachedDirtyCy = cy;
+            cachedDirtyCz = cz;
+            cachedDirtyYawSector = yawSector;
+            cachedDirtyTick = ticks;
         }
-        int count = Math.min(ready.size(), limit - building.size());
-        if (count <= 0) return;
+        int slots = limit - building.size();
+        if (slots <= 0 || cachedDirtyCursor >= cachedDirtyCount) return;
         // A snapshot copies 27 cubes' blocks on this thread: no more of them a frame than a share of it allows.
-        CubeWorkBudget budget = new CubeWorkBudget(System.nanoTime(), CubeWorkBudget.snapshotNanos(paceNanos), count);
-        submitNearest(order.toLongArray(), budget, System::nanoTime, i -> submit(ready.getLong(i), camera));
+        CubeWorkBudget budget = new CubeWorkBudget(System.nanoTime(), CubeWorkBudget.snapshotNanos(paceNanos), slots);
+        while (cachedDirtyCursor < cachedDirtyCount && building.size() < limit) {
+            long key = cachedDirtyKeys[cachedDirtyCursor++];
+            if (!dirty.contains(key) || building.contains(key)) continue;
+            Cube cube = world.cube(key);
+            if (cube == null) { dirty.remove(key); dirtySince.remove(key); continue; }
+            if (cube.isEmpty() && io.github.pirut.chunks3.Cubic.ambientSeeds(world.level(), cube.x, cube.y, cube.z) == null) { dirty.remove(key); dirtySince.remove(key); compileEmpty(key); continue; }
+            if (!budget.take(System.nanoTime())) {
+                cachedDirtyCursor--;
+                break;
+            }
+            submit(key, camera);
+        }
     }
 
     /** Distance in the high bits and the index below, so one primitive sort orders them. */
@@ -443,7 +510,16 @@ public final class CubeRenderer {
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
         boolean inside = x >= searchedLow[0] && x <= searchedHigh[0] && y >= searchedLow[1] && y <= searchedHigh[1]
                 && z >= searchedLow[2] && z <= searchedHigh[2];
-        if (reached == null || !inside || reached.contains(key)) visibilityVersion++;
+        if (reached == null || !inside || reached.contains(x, y, z)) {
+            if ((faces & ~old) != 0L) {
+                // Visibility opened: trigger an immediate cave re-search so newly revealed cubes draw without delay.
+                visibilityVersion++;
+                visibilityNarrowPending = false;
+            } else {
+                // Visibility only narrowed (solid cube finished meshing): coalesce re-search to every 4 ticks.
+                visibilityNarrowPending = true;
+            }
+        }
     }
 
     private void compileEmpty(long key) {
@@ -494,10 +570,11 @@ public final class CubeRenderer {
             states[i] = REUSE_SNAPSHOTS ? snapshots.get(cube.key, cube.section.getStates()) : cube.section.getStates().copy();
             biomes[i] = cube.section.getBiomes();
         }
+        boolean cowTops = world.sharedReads();
         int[][] tops = new int[9][];
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             int[] column = world.columnTops(x + dx, z + dz);
-            tops[(dz + 1) * 3 + (dx + 1)] = column == null ? null : column.clone();
+            tops[(dz + 1) * 3 + (dx + 1)] = column == null ? null : cowTops ? column : column.clone();
         }
         int version = versions.get(key);
         float[] from = CameraSpace.cubeCamera(camera.x, camera.y, camera.z, x, y, z);
@@ -634,20 +711,43 @@ public final class CubeRenderer {
         view = ViewHeights.near(position.y);
         viewBounds = ViewHeights.relative(view, position.y, viewBoundsBuffer);
         visible.clear();
-        LongOpenHashSet seen = CubeCaves.ON ? reach(position, view) : null;
+        CubeCaves.Reached seen = CubeCaves.ON ? reach(position, view) : null;
         caveSeen = seen;
         caveCulled = 0;
         for (Mesh mesh : meshes.values()) see(mesh, frustum, position, seen);
         // Retiring meshes stand in for far terrain still coming: always drawn while they last.
         for (Mesh mesh : retiring.values()) see(mesh, frustum, position, null);
-        visible.sort(Comparator.comparingDouble(mesh -> mesh.distance));
+        sortVisible();
+    }
+
+    /** Zero-allocation primitive distance sort for {@link #visible} (ascending distance, stable by original index). */
+    private void sortVisible() {
+        int n = visible.size();
+        if (n <= 1) return;
+        if (visibleKeys.length < n) {
+            int cap = Math.max(n, visibleKeys.length << 1);
+            visibleKeys = new long[cap];
+            visibleScratch = new Mesh[cap];
+        }
+        for (int i = 0; i < n; i++) {
+            Mesh mesh = visible.get(i);
+            visibleScratch[i] = mesh;
+            float dist = (float) Math.min(mesh.distance, Float.MAX_VALUE);
+            int key = dist > 0.0F ? Float.floatToRawIntBits(dist) : 0;
+            visibleKeys[i] = ((long) key << 32) | (i & 0xFFFFFFFFL);
+        }
+        Arrays.sort(visibleKeys, 0, n);
+        for (int i = 0; i < n; i++) {
+            visible.set(i, visibleScratch[(int) visibleKeys[i]]);
+        }
+        Arrays.fill(visibleScratch, 0, n, null);
     }
 
     /**
      * The cubes cave culling lets the camera see ({@link CubeCaves#reach}), searched again only when the camera enters
      * another cube or a cube's faces change; null where nothing is culled.
      */
-    @org.jetbrains.annotations.Nullable private LongOpenHashSet reach(Vec3 position, @org.jetbrains.annotations.Nullable VerticalView activeView) {
+    @org.jetbrains.annotations.Nullable private CubeCaves.Reached reach(Vec3 position, @org.jetbrains.annotations.Nullable VerticalView activeView) {
         BlockPos at = BlockPos.containing(position);
         // A camera inside a solid block (a spectator in rock) sees out through the faces round it, which no cube's
         // faces say: nothing is culled, as vanilla turns its own cave culling off there.
@@ -666,7 +766,8 @@ public final class CubeRenderer {
         }
         searchedLow[0] = minX; searchedLow[1] = minY; searchedLow[2] = minZ;
         searchedHigh[0] = maxX; searchedHigh[1] = maxY; searchedHigh[2] = maxZ;
-        reached = meshes.isEmpty() ? null : CubeCaves.reach(position.x, position.y, position.z, visibility, minX, minY, minZ, maxX, maxY, maxZ, activeView);
+        reached = !meshes.isEmpty() && CubeCaves.search(caveWorkspace, position.x, position.y, position.z, visibility, minX, minY, minZ, maxX, maxY, maxZ, activeView)
+                ? caveWorkspace : null;
         reachedFrom = from;
         reachedVersion = visibilityVersion;
         reachedFullMinY = fullMinY;
@@ -689,7 +790,7 @@ public final class CubeRenderer {
     static final boolean SHADOW_CAVES = !"false".equals(System.getProperty("chunks3.cubes.shadowCaves"));
     /** Blocks the sealed cave's box is grown by: models and entities reaching out of it, and a pack's soft shadow edges. */
     private static final double SHADOW_CAVE_GROW = 16.0;
-    private LongOpenHashSet sealedFor;
+    private int sealedGeneration = -1;
     private boolean sealed;
     private final double[] sealedBox = new double[6];
     private int sealedMeshes;
@@ -703,22 +804,18 @@ public final class CubeRenderer {
     @org.jetbrains.annotations.Nullable private double[] sealedCave(Vec3 position) {
         // Retiring meshes are drawn wherever they stand, and a mesh newer than the search may lie outside it.
         if (!SHADOW_CAVES || !CubeCaves.ON || !retiring.isEmpty()) return null;
-        LongOpenHashSet seen = reach(position, ViewHeights.near(position.y));
+        CubeCaves.Reached seen = reach(position, ViewHeights.near(position.y));
         if (seen == null) return null;
-        if (seen != sealedFor) {
-            sealedFor = seen;
+        if (seen.generation() != sealedGeneration) {
+            sealedGeneration = seen.generation();
             sealedMeshes = meshes.size();
-            int minX = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
-            int maxX = Integer.MIN_VALUE, maxY = Integer.MIN_VALUE, maxZ = Integer.MIN_VALUE;
-            for (long key : seen) {
-                int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-                minX = Math.min(minX, x); minY = Math.min(minY, y); minZ = Math.min(minZ, z);
-                maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); maxZ = Math.max(maxZ, z);
-            }
-            sealed = minX > searchedLow[0] && minY > searchedLow[1] && minZ > searchedLow[2]
-                    && maxX < searchedHigh[0] && maxY < searchedHigh[1] && maxZ < searchedHigh[2];
-            sealedBox[0] = (minX << 4) - SHADOW_CAVE_GROW; sealedBox[1] = (minY << 4) - SHADOW_CAVE_GROW; sealedBox[2] = (minZ << 4) - SHADOW_CAVE_GROW;
-            sealedBox[3] = (maxX + 1 << 4) + SHADOW_CAVE_GROW; sealedBox[4] = (maxY + 1 << 4) + SHADOW_CAVE_GROW; sealedBox[5] = (maxZ + 1 << 4) + SHADOW_CAVE_GROW;
+            sealed = seen.sealed();
+            sealedBox[0] = (seen.minReachedX() << 4) - SHADOW_CAVE_GROW;
+            sealedBox[1] = (seen.minReachedY() << 4) - SHADOW_CAVE_GROW;
+            sealedBox[2] = (seen.minReachedZ() << 4) - SHADOW_CAVE_GROW;
+            sealedBox[3] = ((seen.maxReachedX() + 1) << 4) + SHADOW_CAVE_GROW;
+            sealedBox[4] = ((seen.maxReachedY() + 1) << 4) + SHADOW_CAVE_GROW;
+            sealedBox[5] = ((seen.maxReachedZ() + 1) << 4) + SHADOW_CAVE_GROW;
         }
         if (!sealed) return null;
         if (meshes.size() != sealedMeshes) {
@@ -739,7 +836,7 @@ public final class CubeRenderer {
     static final boolean SHADOW_CULL = !"false".equals(System.getProperty("chunks3.cubes.shadowCull"));
     private int shadowDrawn;
 
-    private void see(Mesh mesh, Frustum frustum, Vec3 position, @org.jetbrains.annotations.Nullable LongOpenHashSet seen) {
+    private void see(Mesh mesh, Frustum frustum, Vec3 position, @org.jetbrains.annotations.Nullable CubeCaves.Reached seen) {
         if (!frustum.isVisible(mesh.box)) return;
         if (view != null && !view.anySeen(mesh.y, mesh.y + 16)) return;
         if (seen != null && !seen.contains(mesh.key)) {
@@ -755,6 +852,7 @@ public final class CubeRenderer {
 
     /** For a flawless frame: uploads every finished mesh and starts more; returns how many are still being meshed. */
     int settle(Vec3 camera, float yaw) {
+        if (world != null) world.drainLocalPipe();
         upload(true);
         schedule(camera, yaw);
         return building.size();
@@ -769,6 +867,7 @@ public final class CubeRenderer {
     public int regionUsedMegabytes() { return (int) (regions.usedBytes() >> 20); }
 
     public void beginFrame() {
+        if (world != null) world.drainLocalPipe();
         var reuse = camerasLastFrame;
         camerasLastFrame = camerasThisFrame;
         camerasThisFrame = reuse;
@@ -865,7 +964,6 @@ public final class CubeRenderer {
      * is in it.
      */
     public void drawShadow(Camera camera, Matrix4f modelView, Matrix4f projection) {
-        upload();
         Vec3 position = camera.getPosition();
         // Iris's own shadow frustum, as its own sections are culled by: past drawing only what lies in the map, it
         // leaves out what can cast no shadow into the view, where the pack allows (see ShaderBlocks#shadowFrustum).
@@ -879,7 +977,8 @@ public final class CubeRenderer {
         double[] cave = iris != null && ShaderBlocks.shadowCulls(iris) ? sealedCave(position) : null;
         // Shadows fall away from the light, which looks down its own -z.
         org.joml.Vector3f fall = cave == null ? null : new Matrix4f(modelView).invert().transformDirection(new org.joml.Vector3f(0.0F, 0.0F, -1.0F));
-        List<Mesh> all = new ArrayList<>(meshes.size());
+        List<Mesh> all = shadowVisible;
+        all.clear();
         VerticalView heights = ViewHeights.near(position.y);
         for (Mesh mesh : meshes.values()) {
             if (!shadow.isVisible(mesh.box)) continue;
@@ -895,6 +994,7 @@ public final class CubeRenderer {
             if (type == RenderType.translucent() || type == RenderType.tripwire()) continue;
             draw(i, all, camera.getPosition(), modelView, projection, false, false);
         }
+        all.clear();
     }
 
     /** {@code conditions}: meshes occlusion culling tested this pass draw only where their box was seen. */
@@ -959,9 +1059,17 @@ public final class CubeRenderer {
         Vec3 position = camera.getPosition();
         boolean any = false;
         prepare(camera, frustum);
-        LongOpenHashSet caves = caveSeen;
+        CubeCaves.Reached caves = caveSeen;
         VerticalView heights = ViewHeights.near(position.y);
         FlywheelCompat.sync(world.client(), world.cubesWithBlockEntities(), heights, entity -> ViewHeights.blockEntityVisible(heights, entity, dispatcher.getRenderer(entity)));
+        FrustumIntersection frustumTest = null;
+        double camX = 0, camY = 0, camZ = 0;
+        if (frustum.getClass() == Frustum.class && frustum instanceof FrustumAccess access) {
+            frustumTest = access.chunks3$intersection();
+            camX = access.chunks3$camX();
+            camY = access.chunks3$camY();
+            camZ = access.chunks3$camZ();
+        }
         for (Cube cube : world.cubesWithBlockEntities()) {
             if (cube.blockEntities().isEmpty()) continue;
             // In a cube behind rock, as its terrain is, unless the renderer reaches out of it (a beacon's beam).
@@ -969,9 +1077,17 @@ public final class CubeRenderer {
             for (BlockEntity entity : cube.blockEntities().values()) {
                 var renderer = dispatcher.getRenderer(entity);
                 if (renderer == null || FlywheelCompat.replacesRenderer(entity)) continue;
-                if (hidden && !renderer.shouldRenderOffScreen(entity)) continue;
+                boolean offScreen = renderer.shouldRenderOffScreen(entity);
+                if (hidden && !offScreen) continue;
                 BlockPos pos = entity.getBlockPos();
-                if (!frustum.isVisible(new AABB(pos).inflate(1.0)) && !renderer.shouldRenderOffScreen(entity)) continue;
+                if (!offScreen) {
+                    boolean inView = frustumTest != null
+                            ? frustumTest.testAab(
+                                    (float) (pos.getX() - 1.0 - camX), (float) (pos.getY() - 1.0 - camY), (float) (pos.getZ() - 1.0 - camZ),
+                                    (float) (pos.getX() + 2.0 - camX), (float) (pos.getY() + 2.0 - camY), (float) (pos.getZ() + 2.0 - camZ))
+                            : frustum.isVisible(new AABB(pos).inflate(1.0));
+                    if (!inView) continue;
+                }
                 if (heights != null && !ViewHeights.blockEntityVisible(heights, entity, renderer)) continue;
                 pose.pushPose();
                 pose.translate(pos.getX() - position.x, pos.getY() - position.y, pos.getZ() - position.z);
@@ -999,6 +1115,11 @@ public final class CubeRenderer {
         light.clear();
         visibility.clear();
         reached = null;
+        caveSeen = null;
+        sealedGeneration = -1;
+        visibilityNarrowPending = false;
+        cachedDirtyCount = cachedDirtyCursor = 0;
+        shadowVisible.clear();
         compiled.clear();
         compiledVersion++;
         dirty.clear();

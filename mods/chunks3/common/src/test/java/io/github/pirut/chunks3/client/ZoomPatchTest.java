@@ -837,4 +837,67 @@ class ZoomPatchTest {
         assertEquals(4L, patch.retryTarget(col));
         patch.close();
     }
+
+    @Test void shaderPackPatchSupportIsOptInOnlyByDefault() {
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(4L << 20));
+        String previous = System.getProperty("chunks3.zoom.cubes.shaders");
+        try {
+            System.clearProperty("chunks3.zoom.cubes.shaders");
+            assertFalse(patch.supportsShaderPack(), "shader packs default to full-frustum Level-0 without ZoomPatch");
+            System.setProperty("chunks3.zoom.cubes.shaders", "true");
+            assertTrue(patch.supportsShaderPack(), "explicit opt-in enables ZoomPatch under shader packs");
+        } finally {
+            if (previous == null) System.clearProperty("chunks3.zoom.cubes.shaders");
+            else System.setProperty("chunks3.zoom.cubes.shaders", previous);
+            patch.close();
+        }
+    }
+
+    @Test void fullViewportCoverageGatePreventsVisibleCircleAndRespectsOverride() {
+        String previous = System.getProperty("chunks3.zoom.cubes.fullScreenOnly");
+        try {
+            System.clearProperty("chunks3.zoom.cubes.fullScreenOnly");
+            // 16:9 @ 70 deg vertical FOV -> base halfTanH ~ 1.245; at 10x -> 0.1245; at 30x -> 0.0415.
+            assertFalse(ZoomPatch.fullViewportCovered(4.0F, 0.311, 200.0, 96), "below 8x zoom stays on Level-0");
+            assertFalse(ZoomPatch.fullViewportCovered(10.0F, 0.1245, 1000.0, 96), "124.5m half-width exceeds 96 * 0.95 -> no visible circle");
+            assertTrue(ZoomPatch.fullViewportCovered(10.0F, 0.1245, 700.0, 96), "87.15m half-width fits inside 91.2m patch");
+            assertTrue(ZoomPatch.fullViewportCovered(30.0F, 0.0415, 2000.0, 96), "83m half-width at 2km deep zoom fits inside 96m patch");
+
+            // Legacy override disables the viewport coverage gate.
+            System.setProperty("chunks3.zoom.cubes.fullScreenOnly", "false");
+            assertTrue(ZoomPatch.fullViewportCovered(4.0F, 0.311, 2000.0, 48));
+        } finally {
+            if (previous == null) System.clearProperty("chunks3.zoom.cubes.fullScreenOnly");
+            else System.setProperty("chunks3.zoom.cubes.fullScreenOnly", previous);
+        }
+    }
+
+    @Test void centerNeighborhoodMustBeReadyBeforeInitialPatchDraw() {
+        ZoomPatch patch = new ZoomPatch(null, new ZoomMemory(32 << 20));
+        LongArrayList want = new LongArrayList();
+        // Aim center (20, 20) plus its 8 immediate 3x3 neighbors.
+        want.add(CubeKey.column(20, 20));
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            if (dx == 0 && dz == 0) continue;
+            want.add(CubeKey.column(20 + dx, 20 + dz));
+        }
+        List<ZoomTileStore.Ask> asks = patch.store().want(want, 0);
+        assertEquals(9, asks.size());
+        // Mesh only the center tile first -> 8 neighbors still pending -> must NOT draw popping single square yet.
+        assertTrue(patch.store().sourced(asks.get(0).column(), asks.get(0).revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+        assertTrue(patch.store().meshed(asks.get(0).column(), asks.get(0).revision(), 4, emptyMesh(), 128, 0));
+        patch.drawsThisFrame(null);
+        assertNull(patch.ring(), "must not expose partial popping tiles before 3x3 center is ready");
+
+        // Mark one neighbor TALL (excluded) and mesh the remaining 7 neighbors -> whole 3x3 ready -> patch engages!
+        assertFalse(patch.store().sourced(asks.get(1).column(), asks.get(1).revision(), ZoomTileData.Status.TALL, 0, -1, false, 0));
+        assertEquals(ZoomTileData.Status.TALL, patch.store().tile(asks.get(1).column()).outcome);
+        for (int i = 2; i < asks.size(); i++) {
+            assertTrue(patch.store().sourced(asks.get(i).column(), asks.get(i).revision(), ZoomTileData.Status.READY, 4, 4, false, 0));
+            assertTrue(patch.store().meshed(asks.get(i).column(), asks.get(i).revision(), 4, emptyMesh(), 128, 0));
+        }
+        patch.drawsThisFrame(null);
+        assertNotNull(patch.ring(), "patch engages cleanly once the 3x3 center neighborhood is ready");
+        patch.close();
+    }
 }

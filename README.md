@@ -18,6 +18,7 @@ own version and changelog, and is released on its own.
 | [Pirut Lib](mods/pirutlib) | The shared library behind these mods: the same server hooks on NeoForge and Fabric, title cards, save data and spawn spots. Mods nest it, so players never install it by hand. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=pirutlib) |
 | [Bible Study](mods/biblestudy) | Craft a Holy Bible and read it in game: 98 downloadable public-domain translations in 41 languages, bookmarks, highlights, notes, verse of the day, reading plans and Bible studies. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=biblestudy) |
 | [Microcosm](mods/microcosm) | A Shrink Ray that shrinks you until every block is a landscape: one continuous small world of real blocks, 128 times the size, in the same Cubic world. Early alpha. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=microcosm) |
+| [Chicken Burger](mods/chickenburger) | Stack bread, cooked chicken and bread in a crafting table for a Chicken Burger that fills your hunger all the way. | NeoForge, Fabric | [Releases](https://github.com/pirut/mc-mods/releases?q=chickenburger) |
 | [Survey](mods/survey) | Places datapack-defined points at real places in Earth Platform worlds and records who finds them. Ships only inside the Pirut Pack; never released on its own. | NeoForge | Pirut Pack only |
 | [Earth Platform](https://github.com/pirut/earth-platform) | The real Earth in Minecraft at true scale, with real terrain and climate and a far view to the horizon. Lives in its own repo. | NeoForge, Fabric | [Modrinth](https://modrinth.com/mod/earth-platform) |
 
@@ -67,7 +68,16 @@ Java 21.
 ./gradlew build                          # every mod
 ./gradlew :cc-agent:build                # one mod
 ./gradlew :cc-agent:neoforge:runClient   # a dev game (also :fabric:runClient, runServer)
+./gradlew build -Pmods=cc-agent,survey   # only these mods
 ```
+
+A command that names a mod's tasks (`:cc-agent:...`), or runs from inside a mod's folder, configures only that mod
+and the mods it builds on (Pirut Lib, Chunks3), so one mod's build doesn't set up every other mod first. A plain task
+name at the top (`./gradlew build`), an IDE sync, or `-Pmods=all` configures every mod.
+
+CI (`.github/workflows/build.yml`) builds only the mods a change touches, plus the mods that build on them
+(`tools/ci/changed_mods.py`). A change to a shared build file (`build-logic/`, `settings.gradle`, `gradle/`, ...)
+builds every mod; a change to docs or other workflows builds nothing.
 
 Jars land in `mods/<mod>/<loader>/build/libs`, named `<mod_id>-<loader>-<minecraft>-<version>.jar`.
 

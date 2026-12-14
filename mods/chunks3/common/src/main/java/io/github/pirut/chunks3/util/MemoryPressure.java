@@ -75,6 +75,8 @@ public final class MemoryPressure {
     private static final AtomicBoolean untold = new AtomicBoolean();
     private static final AtomicBoolean started = new AtomicBoolean();
     private static volatile long usedMib, mostMib;
+    /** Long-lived heap pools (Tenured/Old Gen, ZGC Old Generation) so Eden growth never trips {@link #tight()}. */
+    private static volatile List<MemoryPoolMXBean> longLivedPools = List.of();
     /** Test stand-in for the live heap; negative means the real one. Cleared by {@link #reset}. */
     private static volatile long overrideUsed = -1, overrideMax = -1;
     private static volatile boolean testWatching;
@@ -321,8 +323,20 @@ public final class MemoryPressure {
 
     private static long usedBytes() {
         if (overrideUsed >= 0) return overrideUsed;
+        List<MemoryPoolMXBean> pools = longLivedPools;
+        if (!pools.isEmpty()) {
+            long used = 0L;
+            boolean any = false;
+            for (MemoryPoolMXBean pool : pools) {
+                try {
+                    MemoryUsage usage = pool.getUsage();
+                    if (usage != null) { used += usage.getUsed(); any = true; }
+                } catch (RuntimeException ignored) { /* pool gone mid-look */ }
+            }
+            if (any) return Math.max(0L, used);
+        }
         Runtime runtime = Runtime.getRuntime();
-        return Math.max(0, runtime.totalMemory() - runtime.freeMemory());
+        return Math.max(0L, runtime.totalMemory() - runtime.freeMemory());
     }
 
     /**
@@ -347,11 +361,12 @@ public final class MemoryPressure {
         static void start(Consumer<String> log) {
             List<MemoryPoolMXBean> pools = longLived(ManagementFactory.getMemoryPoolMXBeans());
             if (pools.isEmpty()) return;
-            List<MemoryPoolMXBean> heap = heap(ManagementFactory.getMemoryPoolMXBeans());
+            longLivedPools = List.copyOf(pools);
             List<GarbageCollectorMXBean> collectors = ManagementFactory.getGarbageCollectorMXBeans();
+            List<GarbageCollectorMXBean> evacuating = evacuating(collectors);
             List<GarbageCollectorMXBean> whole = wholeHeap(collectors);
             long most = Runtime.getRuntime().maxMemory();
-            listen(collectors, heap, most, log);
+            listen(evacuating, pools, most, log);
             Thread watcher = new Thread(() -> {
                 int above = 0;
                 long wholeBefore = collections(whole);
@@ -364,7 +379,7 @@ public final class MemoryPressure {
                     long wholeNow = collections(whole);
                     above = (double) used / most > HIGH ? above + 1 : 0;
                     long now = System.nanoTime();
-                    boolean sustained = span.update(tight(), collections(collectors), now);
+                    boolean sustained = span.update(tight(), collections(evacuating), now);
                     // Old-gen occupancy for the 80% mark; the whole heap once that is what ran short.
                     long reportedUsed = sustained ? usedBytes() : used;
                     long reportedMax = sustained ? maxBytes() : most;
@@ -379,16 +394,18 @@ public final class MemoryPressure {
         }
 
         /**
-         * After each collection, on a HotSpot JVM, looks at the heap it left. A young collection that
-         * freed the reserve does nothing; one that left the live set inside the reserve counts as short
-         * at once, which a poll every half second can miss by landing in the next eden peak.
+         * After each evacuating collection, on a HotSpot JVM, looks at the long-lived heap it left.
+         * Concurrent non-evacuating GC notifications (such as Java 21's {@code G1 Concurrent GC}, which ends
+         * concurrent marking without evacuating Eden) are ignored so un-evacuated Eden never trips false pressure.
          * The com.sun class is loaded by name so a Java release compile, which cannot see it, still builds.
          */
         @SuppressWarnings("unchecked")
-        private static void listen(List<GarbageCollectorMXBean> collectors, List<MemoryPoolMXBean> heap, long most, Consumer<String> log) {
+        private static void listen(List<GarbageCollectorMXBean> collectors, List<MemoryPoolMXBean> longLivedPools, long most, Consumer<String> log) {
             try {
                 Class<?> type = Class.forName("com.sun.management.GarbageCollectionNotificationInfo");
                 var from = type.getMethod("from", CompositeData.class);
+                var getGcName = type.getMethod("getGcName");
+                var getGcAction = type.getMethod("getGcAction");
                 var getGcInfo = type.getMethod("getGcInfo");
                 var getAfter = Class.forName("com.sun.management.GcInfo").getMethod("getMemoryUsageAfterGc");
                 String note = (String) type.getField("GARBAGE_COLLECTION_NOTIFICATION").get(null);
@@ -398,11 +415,14 @@ public final class MemoryPressure {
                         if (!note.equals(notification.getType())) return;
                         try {
                             Object info = from.invoke(null, notification.getUserData());
+                            String gcName = (String) getGcName.invoke(info);
+                            String gcAction = (String) getGcAction.invoke(info);
+                            if (!evacuatingNotification(gcName, gcAction)) return;
                             Object gcInfo = getGcInfo.invoke(info);
                             @SuppressWarnings("unchecked")
                             Map<String, MemoryUsage> after = (Map<String, MemoryUsage>) getAfter.invoke(gcInfo);
                             long used = 0;
-                            for (MemoryPoolMXBean pool : heap) {
+                            for (MemoryPoolMXBean pool : longLivedPools) {
                                 MemoryUsage usage = after.get(pool.getName());
                                 if (usage != null) used += usage.getUsed();
                             }
@@ -415,10 +435,30 @@ public final class MemoryPressure {
             }
         }
 
-        private static List<MemoryPoolMXBean> heap(List<MemoryPoolMXBean> all) {
-            List<MemoryPoolMXBean> heap = new ArrayList<>();
-            for (MemoryPoolMXBean pool : all) if (pool.getType() == MemoryType.HEAP) heap.add(pool);
-            return heap;
+        /** Whether a collector MXBean actually evacuates/reclaims heap rather than running concurrent marking or STW pauses. */
+        static boolean evacuatingCollector(String collectorName) {
+            if (collectorName == null) return false;
+            String lower = collectorName.toLowerCase(Locale.ROOT);
+            if (lower.contains("zgc")) return lower.contains("cycles");
+            return !lower.contains("concurrent") && !lower.contains("pauses")
+                    && !lower.contains("remark") && !lower.contains("marking");
+        }
+
+        /** Whether a GC notification represents a completed evacuating collection rather than a concurrent mark, pause, or no-op. */
+        static boolean evacuatingNotification(String gcName, String gcAction) {
+            if (!evacuatingCollector(gcName)) return false;
+            if (gcAction == null) return false;
+            String lower = gcAction.toLowerCase(Locale.ROOT);
+            return !lower.contains("no gc") && !lower.contains("concurrent")
+                    && !lower.contains("pause") && !lower.contains("remark") && !lower.contains("marking");
+        }
+
+        static List<GarbageCollectorMXBean> evacuating(List<GarbageCollectorMXBean> all) {
+            List<GarbageCollectorMXBean> filtered = new ArrayList<>();
+            for (GarbageCollectorMXBean collector : all) {
+                if (evacuatingCollector(collector.getName())) filtered.add(collector);
+            }
+            return filtered.isEmpty() ? all : filtered;
         }
 
         /**

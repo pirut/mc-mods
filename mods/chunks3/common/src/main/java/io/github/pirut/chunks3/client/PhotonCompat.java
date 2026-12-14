@@ -180,7 +180,7 @@ public final class PhotonCompat {
      * combined and far depths instead of also reading the game's depth.
      */
     private static String deferredShading(String text) {
-        String out = replace(text, "(#include \"/include/global.glsl\"\\n)", Matcher.quoteReplacement(DEFERRED_DEFINES), 1);
+        String out = replace(text, "(#include \"/include/global.glsl\"\\r?\\n)", Matcher.quoteReplacement(DEFERRED_DEFINES), 1);
         out = replace(out, "(?m)^([ \\t]*)(float depth_mc = texelFetch\\(depthtex1, texel, 0\\)\\.x;)[ \\t]*$",
                 "#ifdef EARTH_DEPTH_FROM_COMBINED\n$1float depth_mc = earth_gameDepth(texel, depth);\n#else\n$1$2\n#endif", 1);
         return replace(out, "(?m)^void main\\(\\) \\{$", Matcher.quoteReplacement(GAME_DEPTH + "void main() {"), 1);

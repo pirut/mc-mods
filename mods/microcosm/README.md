@@ -17,7 +17,7 @@ care about.
 ## Needs
 
 - Minecraft 1.21.1, NeoForge or Fabric (with Fabric API).
-- [Chunks3](../chunks3) 0.1.0-beta.13 or newer, and a **Cubic** world. With Microcosm installed, new worlds are
+- [Chunks3](../chunks3) 0.1.0-beta.17 or newer, and a **Cubic** world. With Microcosm installed, new worlds are
   Cubic: the World Type button on the Create World screen is set to Cubic and the other types are gone. A
   dedicated server makes its new world Cubic too, unless `server.properties` names another level type on purpose.
 - In a world that is not Cubic the mod stays quiet and the ray only tells you why it does nothing.

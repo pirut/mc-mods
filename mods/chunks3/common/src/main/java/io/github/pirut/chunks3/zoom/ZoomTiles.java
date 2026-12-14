@@ -29,8 +29,29 @@ public final class ZoomTiles {
         return cubeY > range[1] ? new int[] {range[0], cubeY} : range;
     }
 
-    /** Whether a range is taller than {@code cap} cubes, so its tile stays far terrain. */
+    /** Whether a range is taller than {@code cap} cubes. */
     public static boolean tooTall(int[] range, int cap) { return range[1] - range[0] + 1 > cap; }
+
+    /**
+     * Clamps a tall range (e.g. a sheer cliff or tall build exceeding {@code cap} cubes) to a {@code cap}-cube window
+     * centered around {@code centerCy} and kept within {@code [range[0], range[1]]}, so steep cliffs render real blocks
+     * around the crosshair instead of punching far-voxel holes.
+     */
+    public static int[] clamp(int[] range, int centerCy, int cap) {
+        int clampedCap = Math.max(1, cap);
+        if (range[1] - range[0] + 1 <= clampedCap) return range;
+        int minCy = range[0], maxCy = range[1];
+        int low = centerCy - clampedCap / 2;
+        int high = low + clampedCap - 1;
+        if (low < minCy) {
+            low = minCy;
+            high = low + clampedCap - 1;
+        } else if (high > maxCy) {
+            high = maxCy;
+            low = high - clampedCap + 1;
+        }
+        return new int[] {low, high};
+    }
 
     /**
      * The tiles a patch of {@code radius} blocks round the block {@code x}, {@code z} holds, as {@link CubeKey#column}

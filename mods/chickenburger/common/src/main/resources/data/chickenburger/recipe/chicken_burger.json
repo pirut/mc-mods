@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    "B",
+    "C",
+    "B"
+  ],
+  "key": {
+    "B": {"item": "minecraft:bread"},
+    "C": {"item": "minecraft:cooked_chicken"}
+  },
+  "result": {
+    "id": "chickenburger:chicken_burger",
+    "count": 1
+  }
+}

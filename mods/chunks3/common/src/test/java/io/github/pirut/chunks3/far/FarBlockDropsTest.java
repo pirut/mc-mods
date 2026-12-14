@@ -46,4 +46,63 @@ class FarBlockDropsTest {
         assertEquals(Math.round((1 - Far.WATER_SURFACE) * Far.DROP_UNIT), column.drops[0], "the surface from the top water alone");
         assertEquals(0, column.drops[2], "a fence on top: no drop");
     }
+
+    /**
+     * Saved/touched shallow-water cubes (1..11 blocks deep, as in the Florida Keys) must downsample to water
+     * at every edit LOD level (L1..L4) rather than turning into dry sand/stone land because of submerged seabed
+     * blocks underneath, while dry islands, piers/bridges standing above water, and fully solid seabed cubes stay solid.
+     */
+    @Test void shallowWaterDownsamplesToWaterNotDryLandWhileBuildsAboveWaterStaySolid() {
+        var sand = Blocks.SAND.defaultBlockState();
+        var water = Blocks.WATER.defaultBlockState();
+        var kelp = Blocks.SEAGRASS.defaultBlockState();
+        var bricks = Blocks.STONE_BRICKS.defaultBlockState();
+        var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+
+        // 1. 1-block and 2-block shallow water over sand at L2 (size=4), L3 (size=8), and L4 (size=16).
+        for (int size : new int[] {2, 4, 8, 16}) {
+            for (int depth : new int[] {1, Math.min(2, size - 1), Math.min(5, size - 1)}) {
+                LevelChunkSection cube = new LevelChunkSection(io.github.pirut.chunks3.gen.SurfacePacketFixtures.biomes());
+                int waterTop = size - 1;
+                int bedTop = waterTop - depth;
+                for (int z = 0; z < size; z++) for (int x = 0; x < size; x++) {
+                    for (int y = 0; y <= bedTop; y++) cube.setBlockState(x, y, z, sand, false);
+                    for (int y = bedTop + 1; y <= waterTop; y++) {
+                        cube.setBlockState(x, y, z, y == bedTop + 1 && depth >= 2 && ((x + z) & 1) == 0 ? kelp : water, false);
+                    }
+                }
+                var result = FarServer.downsample(cube, 0, 0, 0, size);
+                assertEquals(Blocks.WATER, result.getBlock(),
+                        "shallow water (depth=" + depth + ", size=" + size + ") must stay water, got " + result);
+            }
+        }
+
+        // 2. Underwater solid seabed cube (no water inside the box) stays solid sand.
+        LevelChunkSection solidBed = new LevelChunkSection(io.github.pirut.chunks3.gen.SurfacePacketFixtures.biomes());
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) solidBed.setBlockState(x, y, z, sand, false);
+        assertEquals(sand, FarServer.downsample(solidBed, 0, 0, 0, 16), "solid submerged seabed box with no water stays solid");
+
+        // 3. Bridge deck standing above shallow water stays solid stone bricks.
+        LevelChunkSection bridge = new LevelChunkSection(io.github.pirut.chunks3.gen.SurfacePacketFixtures.biomes());
+        for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) {
+            bridge.setBlockState(x, 0, z, sand, false);
+            bridge.setBlockState(x, 1, z, water, false);
+            bridge.setBlockState(x, 3, z, bricks, false);
+        }
+        assertEquals(bricks, FarServer.downsample(bridge, 0, 0, 0, 4), "bridge deck over water must stay solid");
+
+        // 4. Shoreline box: half dry grass island + half shallow water -> dry grass (never submerged seabed sand).
+        LevelChunkSection shore = new LevelChunkSection(io.github.pirut.chunks3.gen.SurfacePacketFixtures.biomes());
+        for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) {
+            if (x < 2) {
+                for (int y = 0; y < 3; y++) shore.setBlockState(x, y, z, sand, false);
+                shore.setBlockState(x, 3, z, grass, false);
+            } else {
+                shore.setBlockState(x, 0, z, sand, false);
+                shore.setBlockState(x, 1, z, sand, false);
+                shore.setBlockState(x, 2, z, water, false);
+            }
+        }
+        assertEquals(grass, FarServer.downsample(shore, 0, 0, 0, 4), "shoreline box picks dry island top, not submerged sand");
+    }
 }

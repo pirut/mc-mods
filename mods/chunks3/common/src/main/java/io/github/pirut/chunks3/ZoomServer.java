@@ -8,6 +8,7 @@ import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.platform.Platform;
 import io.github.pirut.chunks3.util.MemoryPressure;
 import io.github.pirut.chunks3.zoom.ZoomAimValidator;
+import io.github.pirut.chunks3.zoom.ZoomLocalPipe;
 import io.github.pirut.chunks3.zoom.ZoomRay;
 import io.github.pirut.chunks3.zoom.ZoomTileData;
 import io.github.pirut.chunks3.zoom.ZoomTiles;
@@ -41,8 +42,10 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.Level;
 
 /**
  * Per-world server coordinator for real-cube zoom patches:
@@ -73,20 +76,20 @@ public final class ZoomServer {
 
     /** Max time spent per tick draining sliced live-cube snapshot copies on the server thread (0.5 ms). */
     static final long LIVE_COPY_BUDGET_NANOS = TimeUnit.MICROSECONDS.toNanos(500);
-    /** Max tiles selected per player aim (radius 64 => ~55 tiles). */
-    static final int MAX_TILES_PER_AIM = 96;
+    /** Max tiles selected per player aim (radius 128 => ~201 tiles, matching ZoomPlan.MAX_COLUMNS). */
+    static final int MAX_TILES_PER_AIM = 256;
     /** Default world-wide cap on concurrent snapshot jobs. */
-    static final int DEFAULT_MAX_IN_FLIGHT_WORLD = 8;
+    static final int DEFAULT_MAX_IN_FLIGHT_WORLD = 16;
     /** Default per-player cap on concurrent snapshot jobs. */
-    static final int DEFAULT_MAX_IN_FLIGHT_PLAYER = 4;
+    static final int DEFAULT_MAX_IN_FLIGHT_PLAYER = 10;
     /** Default world-wide cap on concurrent worker ray marches. */
     static final int DEFAULT_MAX_RAYS_WORLD = 8;
     /** Default per-player retarget churn quota: refill rate (jobs/tick) and burst cap. */
     static final int DEFAULT_CHURN_REFILL_EVERY_TICKS = 4;
-    static final int DEFAULT_CHURN_BURST = 16;
+    static final int DEFAULT_CHURN_BURST = 32;
     /** Default bounded server-side LRU cache capacity (tiles and total wire bytes). */
-    static final int DEFAULT_MAX_CACHE_TILES = 512;
-    static final long DEFAULT_MAX_CACHE_BYTES = 32L * 1024 * 1024;
+    static final int DEFAULT_MAX_CACHE_TILES = 1024;
+    static final long DEFAULT_MAX_CACHE_BYTES = 64L * 1024 * 1024;
     /**
      * Max framed tile wire bytes queued per session awaiting outbound pacing (3 MiB). Strictly enforced, first entry
      * included, so it must hold one {@link CubePayloads.ZoomTile#MAX_TILE_WIRE_BYTES} body plus its worst-case framing.
@@ -150,6 +153,12 @@ public final class ZoomServer {
         double speedBlocksPerTick();
         boolean canSend(CustomPacketPayload.Type<?> type);
         void send(CustomPacketPayload payload);
+        /** Whether this player is the local integrated-server owner eligible for zero-copy {@link ZoomLocalPipe} handoff. */
+        default boolean isLocalPipe() { return false; }
+        /** Delivers a zoom plan via {@link ZoomLocalPipe} in FIFO order ahead of its tiles. */
+        default boolean sendLocalPlan(CubePayloads.ZoomPlan plan) { return false; }
+        /** Delivers an immutable post-anti-xray zoom tile directly via {@link ZoomLocalPipe}. */
+        default boolean sendLocalTile(int cx, int cz, long revision, byte status, @Nullable ZoomTileData data) { return false; }
     }
 
     /** World backend abstraction so {@link ZoomServer} can be unit-tested cleanly without a live ServerLevel. */
@@ -166,10 +175,19 @@ public final class ZoomServer {
         CompletableFuture<ZoomSource.SnapshotResult> snapshot(int cx, int cz, int maxHeight, long startRevision,
                                                               BooleanSupplier cancelled, LongSupplier revisionOnServer,
                                                               Consumer<ZoomSource.LiveCopyTask> copyScheduler);
+        /** Overload passing the ray hit's cube Y so extreme sheer cliffs clamp around the crosshair instead of returning TALL. */
+        default CompletableFuture<ZoomSource.SnapshotResult> snapshot(int cx, int cz, int maxHeight, int focusCy, long startRevision,
+                                                                      BooleanSupplier cancelled, LongSupplier revisionOnServer,
+                                                                      Consumer<ZoomSource.LiveCopyTask> copyScheduler) {
+            return snapshot(cx, cz, maxHeight, startRevision, cancelled, revisionOnServer, copyScheduler);
+        }
         ZoomWire.EncodedTile encode(ZoomTileData data, long revision);
     }
 
-    private record CachedTile(long column, long revision, ZoomWire.EncodedTile encoded, int bytes) {}
+    private record CachedTile(long column, long revision,
+                              @Nullable ZoomWire.EncodedTile encoded,
+                              @Nullable ZoomTileData data,
+                              byte status, int bytes) {}
 
     private record PendingAim(ZoomAimValidator.Validated aim, int sequence, int capsRevision) {}
 
@@ -182,17 +200,33 @@ public final class ZoomServer {
     private static final class QueuedTile {
         final long column;
         final long revision;
-        final List<CubePayloads.ZoomTile> frames;
+        final byte status;
+        final boolean local;
+        @Nullable final List<CubePayloads.ZoomTile> frames;
+        @Nullable final ZoomTileData localData;
         final int totalBytes;
         int nextPart;
 
         QueuedTile(long column, long revision, List<CubePayloads.ZoomTile> frames) {
             this.column = column;
             this.revision = revision;
+            this.status = frames.isEmpty() ? CubePayloads.ZoomTile.STATUS_FAILED : frames.get(0).status();
+            this.local = false;
             this.frames = frames;
+            this.localData = null;
             int sum = 0;
             for (CubePayloads.ZoomTile f : frames) sum += f.wireSize();
             this.totalBytes = sum;
+        }
+
+        QueuedTile(long column, long revision, byte status, @Nullable ZoomTileData localData) {
+            this.column = column;
+            this.revision = revision;
+            this.status = status;
+            this.local = true;
+            this.frames = null;
+            this.localData = localData;
+            this.totalBytes = 0;
         }
     }
 
@@ -202,6 +236,8 @@ public final class ZoomServer {
         final Session requester;
         final int aimEpoch;
         final AtomicBoolean cancelled = new AtomicBoolean();
+        /** True if any subscriber requires wire encoding (remote/multiplayer/test); false skips ZoomWire.encodeTile in singleplayer. */
+        volatile boolean needsWireEncode;
         /** Active subscribers that still want the tile's result (matched by Session identity). */
         final Set<Session> subscribers = Collections.newSetFromMap(new IdentityHashMap<>());
         /** Sessions charged for this job's in-flight slot until the worker exits (matched by Session identity). */
@@ -213,13 +249,14 @@ public final class ZoomServer {
             this.aimEpoch = requester.aimEpoch;
             this.column = column;
             this.startRevision = startRevision;
+            this.needsWireEncode = !requester.player.isLocalPipe();
         }
     }
 
     private static final class Session {
         final UUID id;
         PlayerHandle player;
-        boolean closed;
+        volatile boolean closed;
         int capsSentRevision = -1;
         int lastSequence = Integer.MIN_VALUE;
         /** Latest raw aim/clear from the packet handler, coalesced and processed at most once per tick in {@link #tickHandles}. */
@@ -231,7 +268,7 @@ public final class ZoomServer {
         boolean hadActiveAim;
         @Nullable ZoomAimValidator.Validated lastAim;
         boolean rayInFlight;
-        boolean crosshairChanged;
+        int hitCy = Integer.MIN_VALUE;
         @Nullable PendingAim pendingRay;
         long rayRetryAt;
         @Nullable CubePayloads.ZoomPlan pendingPlan;
@@ -259,6 +296,7 @@ public final class ZoomServer {
     private final Supplier<Config> configSupplier;
     private final Executor rayExecutor;
     private final LongSupplier clock;
+    @Nullable private final ResourceKey<Level> dimension;
 
     private final Map<UUID, Session> sessions = new LinkedHashMap<>();
     private final Long2ObjectOpenHashMap<InFlightJob> inFlightByColumn = new Long2ObjectOpenHashMap<>();
@@ -292,15 +330,21 @@ public final class ZoomServer {
 
     /** Production constructor bound to a live {@link ServerCubeWorld}. */
     ZoomServer(ServerCubeWorld world) {
-        this(liveBackend(world), Config::live, RAY_WORKERS, System::nanoTime);
+        this(liveBackend(world), Config::live, RAY_WORKERS, System::nanoTime, world.serverLevel().dimension());
     }
 
     /** Test-injectable constructor. */
     ZoomServer(Backend backend, Supplier<Config> configSupplier, Executor rayExecutor, LongSupplier clock) {
+        this(backend, configSupplier, rayExecutor, clock, null);
+    }
+
+    private ZoomServer(Backend backend, Supplier<Config> configSupplier, Executor rayExecutor, LongSupplier clock,
+                       @Nullable ResourceKey<Level> dimension) {
         this.backend = backend;
         this.configSupplier = configSupplier;
         this.rayExecutor = rayExecutor;
         this.clock = clock;
+        this.dimension = dimension;
         this.tileRevisions.defaultReturnValue(baseRevision);
         Config initial = configSupplier.get();
         this.lastCapsEnabled = isEnabled(initial);
@@ -311,7 +355,15 @@ public final class ZoomServer {
     private static Backend liveBackend(ServerCubeWorld world) {
         CubeGenerator generator = world.generator();
         ZoomSource.World sourceWorld = ZoomSource.of(world);
-        ZoomRay.SurfaceLookup surface = (x, z) -> Math.max(generator.surfaceY(x, z), generator.waterY(x, z));
+        ZoomRay.SurfaceLookup surface = new ZoomRay.SurfaceLookup() {
+            @Override public int topAt(int x, int z) {
+                return Math.max(Math.max(generator.surfaceY(x, z), generator.waterY(x, z)), generator.skyTopY(x, z));
+            }
+            @Override public int canopyAt(int x, int z, int baseTop) {
+                if (generator.waterY(x, z) >= baseTop) return baseTop;
+                return ZoomSource.tallCanopy(generator.biome(x, baseTop, z)) ? baseTop + 10 : baseTop;
+            }
+        };
         return new Backend() {
             @Override public boolean offThreadSupported() { return generator.zoomSnapshotsOffThread(); }
             @Override public double mercatorMetresPerBlock() { return world.mercatorMetresPerBlock(); }
@@ -333,13 +385,20 @@ public final class ZoomServer {
                     int cx, int cz, int maxHeight, long startRevision,
                     BooleanSupplier cancelled, LongSupplier revisionOnServer,
                     Consumer<ZoomSource.LiveCopyTask> copyScheduler) {
-                return ZoomSource.tile(sourceWorld, cx, cz, maxHeight, startRevision, cancelled, revisionOnServer, copyScheduler);
+                return ZoomSource.tile(sourceWorld, cx, cz, maxHeight, Integer.MIN_VALUE, startRevision, cancelled, revisionOnServer, copyScheduler);
+            }
+            @Override public CompletableFuture<ZoomSource.SnapshotResult> snapshot(
+                    int cx, int cz, int maxHeight, int focusCy, long startRevision,
+                    BooleanSupplier cancelled, LongSupplier revisionOnServer,
+                    Consumer<ZoomSource.LiveCopyTask> copyScheduler) {
+                return ZoomSource.tile(sourceWorld, cx, cz, maxHeight, focusCy, startRevision, cancelled, revisionOnServer, copyScheduler);
             }
             @Override public ZoomWire.EncodedTile encode(ZoomTileData data, long revision) { return ZoomWire.encodeTile(data, revision); }
         };
     }
 
     private static PlayerHandle wrapPlayer(ServerPlayer player, ServerCubeWorld world) {
+        ResourceKey<Level> dim = world.serverLevel().dimension();
         return new PlayerHandle() {
             @Override public UUID id() { return player.getUUID(); }
             @Override public boolean alive() { return player.isAlive() && !player.hasDisconnected(); }
@@ -353,6 +412,11 @@ public final class ZoomServer {
             @Override public double speedBlocksPerTick() { return player.getRootVehicle().getDeltaMovement().length(); }
             @Override public boolean canSend(CustomPacketPayload.Type<?> type) { return Platform.INSTANCE.canSendToPlayer(player, type); }
             @Override public void send(CustomPacketPayload payload) { Platform.INSTANCE.sendToPlayer(player, payload); }
+            @Override public boolean isLocalPipe() { return ZoomLocalPipe.isLocal(player, dim); }
+            @Override public boolean sendLocalPlan(CubePayloads.ZoomPlan plan) { return ZoomLocalPipe.sendPlan(dim, plan); }
+            @Override public boolean sendLocalTile(int cx, int cz, long revision, byte status, @Nullable ZoomTileData data) {
+                return ZoomLocalPipe.sendTile(dim, cx, cz, revision, status, data);
+            }
         };
     }
 
@@ -710,11 +774,21 @@ public final class ZoomServer {
                         if (hit != null) {
                             LongArrayList spiral = ZoomTiles.spiral(hit.x(), hit.z(), v.radius());
                             LongArrayList filtered = new LongArrayList(Math.min(spiral.size(), MAX_TILES_PER_AIM));
+                            int eyeCy = ((int) Math.floor(v.eyeY())) >> 4;
                             for (int i = 0; i < spiral.size() && filtered.size() < MAX_TILES_PER_AIM; i++) {
                                 long col = spiral.getLong(i);
-                                double ox = (CubeKey.columnX(col) << 4) + 8.0 - v.eyeX();
-                                double oz = (CubeKey.columnZ(col) << 4) + 8.0 - v.eyeZ();
-                                if (Math.sqrt(ox * ox + oz * oz) - 12.0 > v.nearReach()) filtered.add(col);
+                                int cx = CubeKey.columnX(col), cz = CubeKey.columnZ(col);
+                                double ox = (cx << 4) + 8.0 - v.eyeX();
+                                double oz = (cz << 4) + 8.0 - v.eyeZ();
+                                if (Math.sqrt(ox * ox + oz * oz) - 12.0 > v.nearReach()) {
+                                    filtered.add(col);
+                                } else {
+                                    // 3D near-reach exclusion: flying high and zooming straight down is outside vertical near cubes.
+                                    int colTop = surface.topAt((cx << 4) + 8, (cz << 4) + 8);
+                                    if (Math.abs((colTop >> 4) - eyeCy) > Cubic.VERTICAL_RADIUS) {
+                                        filtered.add(col);
+                                    }
+                                }
                             }
                             keys = filtered.toLongArray();
                         }
@@ -762,10 +836,7 @@ public final class ZoomServer {
                 deferRay(session, ray.request());
             }
 
-            // A moving aim can change again before its first snapshot finishes. Lead with that
-            // crosshair before starting speculative neighbors that would hold slots even after cancellation.
-            session.crosshairChanged = !session.wanted.isEmpty() && ray.keys().length > 0
-                    && session.wanted.getLong(0) != ray.keys()[0];
+            session.hitCy = ray.hit() != null ? ((int) Math.floor(ray.hit().y())) >> 4 : Integer.MIN_VALUE;
             session.wanted.clear();
             session.wantedSet.clear();
             for (long key : ray.keys()) {
@@ -835,15 +906,35 @@ public final class ZoomServer {
             // If an edit happened while the worker was running, discard stale snapshot so next tick refreshes it.
             if (capturedRev != currentRev) continue;
 
+            byte wireStatus = data.status() == ZoomTileData.Status.READY
+                    ? CubePayloads.ZoomTile.STATUS_READY : CubePayloads.ZoomTile.STATUS_TALL;
             ZoomWire.EncodedTile encoded = done.encoded();
-            if (encoded == null) continue;
+            ZoomTileData localData = data.status() == ZoomTileData.Status.READY ? data : null;
+            boolean keepLocalInCache = encoded == null || hasLocalSession();
             if (data.status() == ZoomTileData.Status.READY || data.status() == ZoomTileData.Status.TALL) {
-                putCache(done.column(), capturedRev, encoded, cfg);
+                putCache(done.column(), capturedRev, encoded, keepLocalInCache ? localData : null, wireStatus, cfg);
             }
             for (Session session : subs) {
                 if (!session.closed && sessions.get(session.id) == session && session.wantedSet.contains(done.column())) {
-                    // FULL: the result is cached, so scheduleOneFor queues it once the session's ready queue drains.
-                    int queued = enqueueReady(session, done.column(), encoded, maxFrameBytes, cfg.maxReadyBytesPerSession());
+                    int queued;
+                    if (session.player.isLocalPipe()) {
+                        queued = enqueueReadyLocal(session, done.column(), capturedRev, wireStatus, localData);
+                    } else {
+                        ZoomWire.EncodedTile wireTile = encoded;
+                        if (wireTile == null) {
+                            try {
+                                wireTile = backend.encode(data, capturedRev);
+                                encoded = wireTile;
+                                putCache(done.column(), capturedRev, wireTile, keepLocalInCache ? localData : null, wireStatus, cfg);
+                            } catch (Throwable encodeFailure) {
+                                Cubic.LOGGER.debug("Zoom tile lazy encode failed for {}", done.column(), encodeFailure);
+                                session.retryAfter.put(done.column(), ticks + FAILED_RETRY_TICKS);
+                                continue;
+                            }
+                        }
+                        // FULL: the result is cached, so scheduleOneFor queues it once the session's ready queue drains.
+                        queued = enqueueReady(session, done.column(), wireTile, maxFrameBytes, cfg.maxReadyBytesPerSession());
+                    }
                     // Reserve against retarget churn when starting the job. A result queued for its
                     // original aim is useful work. A cancelled, stale or superseded job stays charged.
                     if (queued == ENQUEUED && session == job.requester && session.aimEpoch == job.aimEpoch) {
@@ -874,7 +965,8 @@ public final class ZoomServer {
 
     /** Schedules at most one tile (cache hit or new/shared snapshot job) for {@code session}. */
     private boolean scheduleOneFor(Session session, Config cfg, int worldCap, int maxFrameBytes) {
-        if (session.readyBytes >= cfg.maxReadyBytesPerSession()) return false;
+        boolean local = session.player.isLocalPipe();
+        if (!local && session.readyBytes >= cfg.maxReadyBytesPerSession()) return false;
         for (int i = 0; i < session.wanted.size(); i++) {
             long col = session.wanted.getLong(i);
             long rev = tileRevision(col);
@@ -885,13 +977,21 @@ public final class ZoomServer {
             // Check bounded server LRU cache first (free of worker & churn cost!).
             CachedTile cached = getCache(col, rev);
             if (cached != null) {
-                int queued = enqueueReady(session, col, cached.encoded(), maxFrameBytes, cfg.maxReadyBytesPerSession());
-                if (queued == ENQUEUED) {
+                if (local && (cached.data() != null || cached.status() == CubePayloads.ZoomTile.STATUS_TALL)) {
+                    enqueueReadyLocal(session, col, rev, cached.status(), cached.data());
                     cacheHits++;
                     return true;
                 }
-                if (queued == READY_REJECTED) continue; // backed off in enqueueReady; try the next column
-                return false;
+                if (cached.encoded() != null) {
+                    int queued = enqueueReady(session, col, cached.encoded(), maxFrameBytes, cfg.maxReadyBytesPerSession());
+                    if (queued == ENQUEUED) {
+                        cacheHits++;
+                        return true;
+                    }
+                    if (queued == READY_REJECTED) continue; // backed off in enqueueReady; try the next column
+                    return false;
+                }
+                // Local-only cache entry without wire bytes for a remote player: fall through to worker snapshot.
             }
 
             // Already in flight for this column at this revision? Attach subscriber if player has in-flight headroom.
@@ -899,6 +999,7 @@ public final class ZoomServer {
             if (existing != null) {
                 if (existing.subscribers.contains(session)) continue;
                 if (existing.startRevision == rev && !existing.cancelled.get() && session.inFlight < cfg.maxInFlightPlayer()) {
+                    if (!local) existing.needsWireEncode = true;
                     existing.subscribers.add(session);
                     if (existing.charged.add(session)) session.inFlight++;
                     return true;
@@ -909,10 +1010,6 @@ public final class ZoomServer {
             // Cache hits and work shared with another player can still be served above. Do not
             // start cold snapshots for a superseded look while its replacement ray is resolving.
             if (session.rayInFlight || session.pendingRay != null) continue;
-            if (i > 0 && session.crosshairChanged) {
-                InFlightJob center = inFlightByColumn.get(session.wanted.getLong(0));
-                if (center != null && center.subscribers.contains(session)) continue;
-            }
             // Respect per-player in-flight cap, world-wide active worker cap (including draining cancelled jobs), and churn quota.
             if (session.inFlight >= cfg.maxInFlightPlayer()) return false;
             if (activeWorkerJobs >= worldCap) return false;
@@ -929,7 +1026,7 @@ public final class ZoomServer {
 
             int cx = CubeKey.columnX(col), cz = CubeKey.columnZ(col);
             try {
-                backend.snapshot(cx, cz, cfg.maxTileHeight(), rev,
+                backend.snapshot(cx, cz, cfg.maxTileHeight(), session.hitCy, rev,
                         () -> closed || job.cancelled.get(),
                         () -> tileRevision(col),
                         liveCopies::add)
@@ -942,8 +1039,9 @@ public final class ZoomServer {
                                             ZoomTileData.empty(cx, cz, 0, -1, ZoomTileData.Status.FAILED, 0L), rev);
                                 } else {
                                     outResult = result;
-                                    if (result.data().status() == ZoomTileData.Status.READY
-                                            || result.data().status() == ZoomTileData.Status.TALL) {
+                                    if ((result.data().status() == ZoomTileData.Status.READY
+                                            || result.data().status() == ZoomTileData.Status.TALL)
+                                            && job.needsWireEncode) {
                                         encoded = backend.encode(result.data(), result.revision());
                                     }
                                 }
@@ -981,6 +1079,29 @@ public final class ZoomServer {
     }
 
     private void sendFair(List<Session> active, Config cfg) {
+        // 0. Zero-copy singleplayer bypass: deliver plans and ready tiles straight to ZoomLocalPipe without wire caps.
+        for (Session session : active) {
+            if (!session.player.isLocalPipe()) continue;
+            CubePayloads.ZoomPlan plan = session.pendingPlan;
+            if (plan != null) {
+                if (session.player.sendLocalPlan(plan)) {
+                    if (session.pendingPlan == plan) session.pendingPlan = null;
+                } else {
+                    continue;
+                }
+            }
+            if (session.readyToSend.isEmpty()) continue;
+            for (int i = 0; i < session.wanted.size(); i++) {
+                long col = session.wanted.getLong(i);
+                QueuedTile candidate = session.readyToSend.get(col);
+                if (candidate == null || !candidate.local) continue;
+                int cx = CubeKey.columnX(col), cz = CubeKey.columnZ(col);
+                if (!session.player.sendLocalTile(cx, cz, candidate.revision, candidate.status, candidate.localData)) break;
+                removeReady(session, col);
+                session.sentRevision.put(col, candidate.revision);
+            }
+        }
+
         int n = active.size();
         int worldBudget = effectiveWorldByteCap(cfg);
         int start = Math.floorMod(sendCursor, n);
@@ -994,6 +1115,7 @@ public final class ZoomServer {
                 // 1. Send coalesced ZoomPlan first, strictly paced by exact wire bytes.
                 CubePayloads.ZoomPlan plan = session.pendingPlan;
                 if (plan != null) {
+                    if (session.player.isLocalPipe()) continue;
                     int planBytes = plan.wireSize();
                     if (planBytes <= session.byteBudget && planBytes <= worldBudget) {
                         // Debit before sending, so a send that throws or re-enters can never overshoot the caps.
@@ -1014,7 +1136,7 @@ public final class ZoomServer {
                 QueuedTile chosen = null;
                 for (int i = 0; i < session.wanted.size(); i++) {
                     QueuedTile candidate = session.readyToSend.get(session.wanted.getLong(i));
-                    if (candidate != null) { chosen = candidate; break; }
+                    if (candidate != null && !candidate.local && candidate.frames != null) { chosen = candidate; break; }
                 }
                 if (chosen == null) continue;
                 CubePayloads.ZoomTile frame = chosen.frames.get(chosen.nextPart);
@@ -1170,10 +1292,32 @@ public final class ZoomServer {
         return entry;
     }
 
-    private void putCache(long column, long revision, ZoomWire.EncodedTile encoded, Config cfg) {
-        int bytes = Math.max(1, encoded.bodyBytes() + CubePayloads.ZoomTile.FRAME_OVERHEAD);
+    private int enqueueReadyLocal(Session session, long col, long revision, byte status, @Nullable ZoomTileData data) {
+        QueuedTile existing = session.readyToSend.get(col);
+        if (existing != null) session.readyBytes = Math.max(0L, session.readyBytes - existing.totalBytes);
+        session.readyToSend.put(col, new QueuedTile(col, revision, status, data));
+        return ENQUEUED;
+    }
+
+    private boolean hasLocalSession() {
+        for (Session session : sessions.values()) {
+            if (!session.closed && session.player.isLocalPipe()) return true;
+        }
+        return false;
+    }
+
+    private static int estimateTileDataBytes(@Nullable ZoomTileData data) {
+        if (data == null || data.status() != ZoomTileData.Status.READY) return CubePayloads.ZoomTile.FRAME_OVERHEAD;
+        return Math.max(4096, Math.max(1, data.height()) * 9 * 4096);
+    }
+
+    private void putCache(long column, long revision, @Nullable ZoomWire.EncodedTile encoded,
+                          @Nullable ZoomTileData data, byte status, Config cfg) {
+        int bytes = encoded != null
+                ? Math.max(1, encoded.bodyBytes() + CubePayloads.ZoomTile.FRAME_OVERHEAD)
+                : estimateTileDataBytes(data);
         evictCache(column);
-        lru.put(column, new CachedTile(column, revision, encoded, bytes));
+        lru.put(column, new CachedTile(column, revision, encoded, data, status, bytes));
         cacheBytes += bytes;
         trimCache(cfg);
     }
@@ -1199,8 +1343,11 @@ public final class ZoomServer {
         if (a == null) return false;
         double dx = a.eyeX() - b.eyeX(), dy = a.eyeY() - b.eyeY(), dz = a.eyeZ() - b.eyeZ();
         if (dx * dx + dy * dy + dz * dz > 0.0625) return false;
+        double zoom = Math.max(1.0, Math.max(a.fovFactor(), b.fovFactor()));
+        double maxAngle = Math.clamp(0.03 / zoom, 0.00035, 0.014);
+        double minDot = Math.cos(maxAngle);
         double dot = a.lookX() * b.lookX() + a.lookY() * b.lookY() + a.lookZ() * b.lookZ();
-        if (dot < 0.9999) return false;
+        if (dot < minDot) return false;
         return a.radius() == b.radius()
                 && Math.abs(a.curvature() - b.curvature()) < 1e-4f
                 && Math.abs(a.nearReach() - b.nearReach()) < 8.0;
@@ -1210,6 +1357,7 @@ public final class ZoomServer {
     public void close() {
         if (closed) return;
         closed = true;
+        if (dimension != null) ZoomLocalPipe.clear(dimension);
         for (InFlightJob job : new ArrayList<>(inFlightByColumn.values())) cancelJob(job);
         inFlightByColumn.clear();
         for (Session session : sessions.values()) session.closed = true;

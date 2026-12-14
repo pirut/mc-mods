@@ -1,5 +1,6 @@
 package io.github.pirut.chunks3.client;
 
+import io.github.pirut.chunks3.util.MemoryPressure;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.PalettedContainer;
@@ -27,7 +28,8 @@ final class CubeSnapshotCache {
         PalettedContainer<BlockState> copy = source.copy();
         copies++;
         entries.putAndMoveToLast(key, new Entry(source, copy));
-        if (entries.size() > maximum) entries.removeFirst();
+        int limit = MemoryPressure.scaled(maximum);
+        while (entries.size() > limit) entries.removeFirst();
         return copy;
     }
 

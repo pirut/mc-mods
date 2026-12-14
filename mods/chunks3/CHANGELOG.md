@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0-beta.13
+## 0.1.0-beta.17
 
 - **Terrain can be made again without holding the server.** `ServerCubeWorld.beginRemake(keys)` starts making
   stale cubes again on the engine's threads and returns at once; `finishRemake` puts them in when
@@ -41,10 +41,28 @@
   when what is let in changes (the cube goes to the head of the server's line, and `ServerCubeWorld.lightFirst`
   moves a cube waiting for its light there without making any light out of date). Microcosm lights the small world under an overhang or by a torch of the normal world
   with it: a block there is 128 blocks across, far more than the 15 blocks light travels.
-- **Far cliffs and overhangs are lit.** A far face that looks out over the column beside it is in open sky, and is
-  now lit by it however far below its own column's top it is; sky light also reaches a few steps sideways under an
-  overhang, as it does near by. Faces more than 15 blocks down a cliff, and the stems of tall thin things, used to
-  draw black.
+
+## 0.1.0-beta.16
+
+- Chunks3: zero depth lines at any altitude and shallow water LOD fixes (#205)
+
+## 0.1.0-beta.15
+
+- Chunks3 0.1.0-beta.15: L0 near LODs, view-ray occluded zoom, high-alt water fix, and GPU/streaming turbo (#203)
+
+## 0.1.0-beta.14
+
+- **Seamless full-frustum progressive zoom (no visible circle):** Widened `FarZoom` cone (`FOCUS=0.55`, `FOCUS_WEIGHT=3.0`, `SHARPER=2.5`) so zoomed views stream uniform Level-0 1-block regular blocks across the entire viewport; disabled the mismatched 24-bit `depthtex0` `ZoomPatch` cutout under Iris/Photon by default and gated plain-mode `ZoomPatch` (`RADIUS=96`) to full-viewport coverage + center readiness so a circular boundary never appears inside the screen.
+- **LOD consistency & NVIDIA GL 4.6 fix:** Fixed `earth_faceShare()` / `earth_slopeDepth()` voxel-vs-block derivative collapse under `EARTH_BLOCK_TEXTURES`, removed the `prepassReady()` vs `compiledTexArray` shader-variant race, guarded 14-bit `FarLooks` palette overflow, smoothed L4↔L5 AO, and made `LocalPipe` pending far keys visible to `FarRenderer` to eliminate duplicate request floods.
+- **Fixed singleplayer `LocalPipe` dimension-entry & respawn cube stranding:** Added monotonic `cubeEpoch` synchronization between `LocalPipe` and `ServerCubeWorld` so near cubes pushed during shader compilation before `ClientCubeWorld.reset()` are immediately re-streamed instead of stranding the player with `"Loading terrain at Y ..."`.
+- **Photon / GL FPS & throughput improvements:** Switched `FarLod` shadow FBOs from `GL_RGBA16F` to `GL_RGBA8`, removed `macroDetail` / `cliffStrata` / `EARTH_CROWNS` noise from Photon's Voxy shader path, cached `FarLod` & `FarHiddenCull` uniform locations and FBOs, added `FarGpu.Kept.replay()` to avoid GPU buffer copy on resize, and restored full `FarWorkers` concurrency (`FarServer` no longer halves workers).
+- **Java 21 G1GC & Windows stability hardening:** Ignored Java 21 `G1 Concurrent GC` notifications in `MemoryPressure` (preventing false 30 s cache sheds), inherited heavy-slot permits across child virtual threads, added Windows AV file-lock retry (`SafeFiles.replace`), bounded & coalesced `FarStore.writeQueue` and `epochs`, made `ZoomServer.Session.closed` `volatile`, isolated `FarServer` session skips, and handled Windows CRLF in `PhotonCompat`.
+
+## 0.1.0-beta.13
+
+- **6.9x faster terrain generation & 2x+ faster live horizon fill:** Fixed live NeoForge `HOLDER_HELPER_CODEC` wrapping so `CompiledOverworld` activates in real worlds, added O(1) 5D `CompiledBiomes` (100% vanilla parity), branchless pre-baked `FastOctave`, band-limited noise, zero-copy singleplayer `LocalPipe`, async `FarDecodeQueue`, zero-alloc primitive far meshing, lock-free `FarStore`, and Apple Silicon P-core scheduling (`0.308 ms/col` mean in `CubeGenBench`; cold 360° horizon settle in ~11–12 s at ~4,500 cols/s).
+- **True-block zoom overhaul:** Zero-copy `ZoomLocalPipe`, single-flight `ZoomSource` halo/column deduplication, 4096-entry cache, up to 8 workers, 400 km ray reach with binary ridge refinement, `64x64` `GL_RG16I` `ZoomMask` cutout, per-vertex curvature + Rayleigh/Mie haze + Fresnel water lightmap fix, and full Iris/Photon shader-pack drawing so zoomed distant terrain renders as real Minecraft blocks.
+- **100x distant LOD visuals, 32-bit water & shaders:** 16x anisotropic sRGB-mipmapped `FarTextureArray` with default 1-block UV tiling, 2-octave macro detail, sedimentary cliff strata, two-pass grass sides, zero-VRAM 4-corner baked AO + neighbor cliff skylight + emissives, physically-based sunrise/sunset/midnight Rayleigh/Mie lighting, 32-bit depth merged distant water (Beer-Lambert absorption, scrolling waves, Schlick Fresnel reflections, GGX sun glint, 0 horizon cracks), and smooth Iris/Photon integration with `GL_RGBA16F` depth-disocclusion shadows.
 
 ## 0.1.0-beta.12
 
