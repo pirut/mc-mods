@@ -65,9 +65,10 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
    zoom timings. Forces 384 chunks, then 640 chunks past `chunkLoaderCubeLimit`, samples average server tick time and
    loaded cubes, verifies Chunks3 warns about `chunkLoaderCubeLimit`, and runs `/forceload remove all`.
 5. **Zoom cubes (`zoomcubes`, check `4-zoom-cubes`, optional second launch)**: when `ZoomPatch` exists in the build
-   and `zoom_cubes` is not `off`, launches the client a second time with `-Dchunks3.zoom.cubes=true`, reopens the saved
-   world at the exact same `zoomSpot` from `state.json`, repeats the zoom profile and screenshots, and captures the F3
-   `Zoom patch:` debug line.
+   and `zoom_cubes` is not `off`, launches the client a second time with both `-Dchunks3.zoom.cubes=true` and
+   `-Dchunks3.zoom.cubes.patch=true`. It reopens the saved world at the same `zoomSpot` from `state.json` and
+   captures the F3 `Zoom patch:` line. The second pass uses a 1° vertical FOV to fit the full viewport inside the
+   patch at 2 km. The main pass keeps its 7° FOV. Compare timings across runs of the same pass.
 
 ## Downloading and reading the report
 
@@ -96,7 +97,7 @@ Key files in the artifact:
 
 - **Software rendering caveat**: Mesa `llvmpipe` renders on CPU, so absolute FPS and frame times are much slower than
   a real GPU. Use frame-time percentiles, > 50 ms frame counts, and stage totals as **relative evidence** (comparing
-  before/after PRs or main vs. `-Dchunks3.zoom.cubes=true`), not against hardware FPS targets.
+  the same phase before and after a PR), not against hardware FPS targets.
 - **`needs-eyes` status**: zoom checks verify that `FarZoom` engaged and screenshots are not black/flat, then mark
   `needs-eyes` so a human or reviewer inspects the `0-before`, `1s`, `6s`, `15s`, `pan-end`, and `pan-hold-10s` images
   to judge terrain sharpening and visual quality.

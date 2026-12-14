@@ -37,7 +37,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The Chunks3 play-test: a cold join of a new Cubic world, a 2 km arrival quit and rejoined mid-wait then landed, the
  * zoom profile, and the {@code /forceload} area near the cube limit; and, in a second launch with
- * {@code -Dchunks3.zoom.cubes=true}, the same zoom again with the zoom cubes spike on (see PLAYTEST.md). Each check
+ * {@code -Dchunks3.zoom.cubes=true}, a narrower zoom with the real-cube patch enabled (see PLAYTEST.md). Each check
  * records pass / fail / inconclusive / needs-eyes / skipped with its evidence; a check that throws is recorded as
  * inconclusive with the error, and the run moves on. The CI supervisor adds the log scan and the perf-log windows.
  */
@@ -180,6 +180,7 @@ final class Scenario extends Harness implements Runnable {
             s.put("gpu", com.mojang.blaze3d.platform.GlUtil.getRenderer());
             s.put("flawlessFrames", PlaytestFlawless.available());
             s.put("chunks3.zoom.cubes", System.getProperty("chunks3.zoom.cubes"));
+            s.put("chunks3.zoom.cubes.patch", System.getProperty("chunks3.zoom.cubes.patch"));
             s.put("zoomPatchClass", zoomPatchPresent());
             return s;
         });
@@ -572,7 +573,7 @@ final class Scenario extends Harness implements Runnable {
         zoomProfile(c, "3-zoom", false);
     }
 
-    /** The zoom sequence, the same in both launches; screenshots without flawless frames show what a player sees then. */
+    /** The same camera motion in both launches; screenshots without flawless frames show what a player sees then. */
     private void zoomProfile(Report.Check c, String prefix, boolean patch) throws Exception {
         double x = zoomSpot.get("x").getAsDouble(), y = zoomSpot.get("y").getAsDouble(), z = zoomSpot.get("z").getAsDouble();
         float yaw = zoomSpot.get("yaw").getAsFloat(), pitch = zoomSpot.get("pitch").getAsFloat();
@@ -584,13 +585,18 @@ final class Scenario extends Harness implements Runnable {
         double[] s0 = shot(c, prefix + "-0-before", false);
 
         JsonArray timeline = new JsonArray();
+        // The default 7° view spans about 435 blocks at 2 km. The optional patch
+        // only draws when the whole viewport fits in a 96-block radius. At 1°
+        // the half-width is about 31 blocks, leaving room for the pan.
+        double targetFov = patch ? 1.0 : ZOOM_FOV;
+        c.put("targetFovDegrees", targetFov);
         Phase in = begin("zoom-in", c);
         long z0 = System.currentTimeMillis();
         for (int i = 1; i <= 8; i++) {
-            mod.zoomFov = NORMAL_FOV * Math.pow(ZOOM_FOV / NORMAL_FOV, i / 8.0);
+            mod.zoomFov = NORMAL_FOV * Math.pow(targetFov / NORMAL_FOV, i / 8.0);
             frames(1);
         }
-        mod.zoomFov = ZOOM_FOV;
+        mod.zoomFov = targetFov;
         double[] last = null;
         for (int at : new int[]{1, 6, 15}) {
             while (System.currentTimeMillis() - z0 < at * 1000L) {
@@ -625,7 +631,7 @@ final class Scenario extends Harness implements Runnable {
 
         Phase out = begin("zoom-out", c);
         for (int i = 7; i >= 0; i--) {
-            mod.zoomFov = i == 0 ? 0 : NORMAL_FOV * Math.pow(ZOOM_FOV / NORMAL_FOV, i / 8.0);
+            mod.zoomFov = i == 0 ? 0 : NORMAL_FOV * Math.pow(targetFov / NORMAL_FOV, i / 8.0);
             frames(1);
         }
         long o0 = System.currentTimeMillis();
@@ -695,7 +701,7 @@ final class Scenario extends Harness implements Runnable {
     // ---- 4. zoom cubes (second launch) -------------------------------------------------------------------------------
 
     private void runZoomCubes() throws Exception {
-        Report.Check c = report.check("4-zoom-cubes", "Zoom cubes pass (-Dchunks3.zoom.cubes=true): the same zoom, screenshots and the Zoom patch line");
+        Report.Check c = report.check("4-zoom-cubes", "Real-cube patch at a 1-degree field of view, screenshots and the Zoom patch line");
         if (!zoomPatchPresent()) {
             c.status(SKIPPED, "this build has no ZoomPatch class (PR #60's zoom cubes are not in it)");
             return;
