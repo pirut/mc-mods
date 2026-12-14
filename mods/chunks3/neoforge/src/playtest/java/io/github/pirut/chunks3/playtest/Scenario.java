@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -641,6 +642,24 @@ final class Scenario extends Harness implements Runnable {
         double[] held = shot(c, prefix + "-pan-hold-10s", false);
         end(hold);
 
+        // Keep the timed, cloud-on frame and its original assertion. A cloud at
+        // camera height can trip the low-contrast check. Record a control at the
+        // same pose outside the measured phases to distinguish it from a blank mesh.
+        CloudStatus clouds = client(() -> mc.options.cloudStatus().get());
+        c.put("holdCloudSetting", clouds.name());
+        if (clouds != CloudStatus.OFF) {
+            try {
+                client(() -> { mc.options.cloudStatus().set(CloudStatus.OFF); return null; });
+                frames(3);
+                double[] clear = shot(c, prefix + "-pan-hold-clear", false);
+                c.put("holdClearLooksLikeWorld", looksLikeWorld(clear));
+            } finally {
+                client(() -> { mc.options.cloudStatus().set(clouds); return null; });
+                frames(2);
+            }
+        }
+        c.put("holdLooksLikeWorld", looksLikeWorld(held));
+
         Phase out = begin("zoom-out", c);
         for (int i = 7; i >= 0; i--) {
             mod.zoomFov = i == 0 ? 0 : NORMAL_FOV * Math.pow(targetFov / NORMAL_FOV, i / 8.0);
@@ -675,8 +694,11 @@ final class Scenario extends Harness implements Runnable {
         boolean patchDrew = maxReadyCubes > 0;
         c.put("zoomEngaged", engaged);
         boolean frames = looksLikeWorld(s0) && looksLikeWorld(last) && looksLikeWorld(held);
+        c.put("beforeLooksLikeWorld", looksLikeWorld(s0));
+        c.put("zoomLooksLikeWorld", looksLikeWorld(last));
         String summary = (engaged ? "Chunks3's zoom engaged (" + firstZoomLine(timeline) + ")" : "Chunks3 never reported a zoomed view")
-                + "; " + phaseSummary(c);
+                + "; " + phaseSummary(c)
+                + (looksLikeWorld(held) ? "" : "; held frame failed image check, see cloud control");
         if (!patch) {
             c.status(!engaged || !frames ? Report.FAIL : Report.NEEDS_EYES, summary + (frames ? "" : "; a screenshot looks black or flat"));
         } else {

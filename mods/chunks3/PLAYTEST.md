@@ -61,6 +61,8 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
    waits for far terrain to settle, then narrows the FOV via `ViewportEvent.ComputeFov` from 70 deg to 7 deg (the same
    projection path used by spyglasses and zoom mods so Chunks3's `FarZoom` engages naturally). Captures non-flawless
    timed screenshots before zoom and at 1 s, 6 s, and 15 s, then pans 30 deg over 6 s, holds 10 s, and zooms back out.
+   After the measured hold, a second screenshot at the same camera pose temporarily disables clouds and restores
+   their prior setting. This control helps diagnose low contrast and never replaces the normal image check.
    Records per-phase frame-time percentiles, frames > 50 ms / > 100 ms, and Chunks3 stage timings (`far_plan`,
    `far_horizon`, `far_decode`, `far_decode_tick`, `far_upload`, `far_mesh`, `far_draw`, `far_walk`, `cube_mesh`,
    `frame`) plus `far_uploads` from the perf log.
