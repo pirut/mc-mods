@@ -851,12 +851,15 @@ public final class Smoke implements ClientModInitializer {
         boolean there = false;
         while (!there && System.currentTimeMillis() - asked < 60_000) {
             var under = net.minecraft.core.BlockPos.containing(x, y - 8, z);
-            boolean server = onServer(() -> serverPlayer().serverLevel().isLoaded(under) && !serverPlayer().serverLevel().getBlockState(under).is(net.minecraft.world.level.block.Blocks.VOID_AIR));
-            boolean client = call(() -> mc().level != null && !mc().level.getBlockState(under).is(net.minecraft.world.level.block.Blocks.VOID_AIR));
+            // Ground or water, not air: a cube not sent yet reads as air on the client.
+            boolean server = onServer(() -> serverPlayer().serverLevel().isLoaded(under) && !serverPlayer().serverLevel().getBlockState(under).isAir());
+            boolean client = call(() -> mc().level != null && !mc().level.getBlockState(under).isAir());
             there = server && client;
             if (!there) Thread.sleep(250);
         }
-        LOG.info("[smoke] seams: the small world under {} was there after {} ms: {}", name, System.currentTimeMillis() - asked, there);
+        var spot = net.minecraft.core.BlockPos.containing(x, y - 8, z);
+        String found = onServer(() -> String.valueOf(serverPlayer().serverLevel().getBlockState(spot).getBlock())) + " on the server, " + call(() -> String.valueOf(mc().level.getBlockState(spot).getBlock())) + " on the client";
+        LOG.info("[smoke] seams: the small world under {} was there after {} ms: {} (8 under the spot: {})", name, System.currentTimeMillis() - asked, there, found);
         if (up == 0) {
             onServer(() -> {
                 serverPlayer().getAbilities().flying = false;
