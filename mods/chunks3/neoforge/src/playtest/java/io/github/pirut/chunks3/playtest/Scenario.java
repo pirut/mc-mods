@@ -298,7 +298,7 @@ final class Scenario extends Harness implements Runnable {
             if (s0 == null) s0 = s;
         }
         boolean settledFar = reached.containsKey("inView90");
-        boolean ok = cubicLevel && firstFrameMs > 0 && Boolean.TRUE.equals(ground.get("onSolidGround")) && looksLikeWorld(s0);
+        boolean ok = settledFar && cubicLevel && firstFrameMs > 0 && Boolean.TRUE.equals(ground.get("onSolidGround")) && looksLikeWorld(s0);
         c.result(ok, String.format(Locale.ROOT, "first frame %.1f s after Create (in world %.1f s); far view %s; %s",
                 firstFrameMs / 1000.0, inWorldMs / 1000.0,
                 reached.containsKey("all99") ? "settled (99%) at " + reached.get("all99") / 1000 + " s" :
@@ -363,8 +363,20 @@ final class Scenario extends Harness implements Runnable {
                 arrivedPos = f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ());
             });
         }
-        int tx = spawn.getX() + TRIP, tz = spawn.getZ();
-        arrival = new int[]{tx, tz};
+        // This check asserts solid footing. A fixed eastward offset can fall in
+        // open water, where standOn legitimately permits a swimming arrival. Pick
+        // a dry destination on the same 2 km circle before requesting either trip.
+        arrival = server(() -> {
+            CubeGenerator g = cubes().generator();
+            for (int degrees = 0; degrees < 360; degrees += 5) {
+                double angle = Math.toRadians(degrees);
+                int x = spawn.getX() + (int) Math.round(TRIP * Math.cos(angle));
+                int z = spawn.getZ() + (int) Math.round(TRIP * Math.sin(angle));
+                if (g.surfaceY(x, z) > g.waterY(x, z)) return new int[]{x, z};
+            }
+            throw new IllegalStateException("No dry destination on the 2 km test circle");
+        });
+        int tx = arrival[0], tz = arrival[1];
         quit.put("target", tx + " " + tz);
 
         // 2a: ask for the arrival, and save and quit while it still waits.
