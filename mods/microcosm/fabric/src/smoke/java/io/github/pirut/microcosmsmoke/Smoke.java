@@ -324,6 +324,8 @@ public final class Smoke implements ClientModInitializer {
         });
         int nx = space[0], ny = space[1], nz = space[2];
         java.util.ArrayList<net.minecraft.core.BlockPos> laid = new java.util.ArrayList<>();
+        // What stood where the step put something of its own in place of it (a layer of snow, grass): put back after.
+        java.util.HashMap<net.minecraft.core.BlockPos, net.minecraft.world.level.block.state.BlockState> stood = new java.util.HashMap<>();
         try {
             Thread.sleep(6000);
             int[] open = zoneLightAt();
@@ -381,15 +383,19 @@ public final class Smoke implements ClientModInitializer {
                 Thread.sleep(2000);
                 int[] now = zoneLightAt();
                 // The roof itself is too far overhead to be loaded as blocks: what is asked is whether the sky is shut.
-                boolean roofed = onServer(() -> {
+                // The world's sky top over the player, the generator's, and the eye's height: the roof is told by the first,
+                // and where it never comes the second says whether the generator saw the roof at all.
+                int[] tops = onServer(() -> {
                     var p = serverPlayer();
-                    return io.github.pirut.chunks3.CubicLevel.at(p.serverLevel(), p.getBlockX(), p.getBlockZ()) instanceof io.github.pirut.chunks3.CubeWorld cubes
-                            && cubes.skyTop(p.getBlockX(), p.getBlockZ()) > p.getEyeY();
+                    int world = io.github.pirut.chunks3.CubicLevel.at(p.serverLevel(), p.getBlockX(), p.getBlockZ()) instanceof io.github.pirut.chunks3.CubeWorld cubes
+                            ? cubes.skyTop(p.getBlockX(), p.getBlockZ()) : Integer.MIN_VALUE;
+                    return new int[] {world, io.github.pirut.microcosm.Microcosm.generator(p.serverLevel()).skyTopY(p.getBlockX(), p.getBlockZ()), net.minecraft.util.Mth.floor(p.getEyeY())};
                 });
+                boolean roofed = tops[0] > tops[2];
                 // Steady only once both sides have the shade: the server works its light out some ticks after the client.
                 steady = roofed && now[0] < 15 && now[2] < 15 && java.util.Arrays.equals(now, shade) ? steady + 1 : 0;
                 shade = now;
-                LOG.info("[smoke] zone light: under the roof (the sky shut over the small world: {}): client sky {} lamp {}, server sky {} lamp {}", roofed, now[0], now[1], now[2], now[3]);
+                LOG.info("[smoke] zone light: under the roof (the sky shut over the small world: {}): client sky {} lamp {}, server sky {} lamp {}; sky top {} in the world, {} by the generator, eye at {}", roofed, now[0], now[1], now[2], now[3], tops[0], tops[1], tops[2]);
             }
             shot("fabric-17-light-under-roof");
             run(() -> mc().player.setXRot(-50));
@@ -411,11 +417,14 @@ public final class Smoke implements ClientModInitializer {
                 // In the first block space beside the player's that is open: east, west, south, north.
                 for (var side : new net.minecraft.core.Direction[] {net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.WEST, net.minecraft.core.Direction.SOUTH, net.minecraft.core.Direction.NORTH}) {
                     var pos = new net.minecraft.core.BlockPos(nx, ny, nz).relative(side);
-                    if (!level.getBlockState(pos).isAir()) continue;
+                    var there = level.getBlockState(pos);
+                    // Open, or holding only what gives way to a block put there (a layer of snow, grass, a flower).
+                    if (!there.isAir() && !(there.canBeReplaced() && there.getFluidState().isEmpty())) continue;
+                    if (!there.isAir()) stood.put(pos, there);
                     // No word to its neighbours: it stays whatever it stands on.
                     level.setBlock(pos, net.minecraft.world.level.block.Blocks.TORCH.defaultBlockState(), 2 | 16);
                     laid.add(pos);
-                    LOG.info("[smoke] zone light: a torch stands at {} {} {} of the normal world", pos.getX(), pos.getY(), pos.getZ());
+                    LOG.info("[smoke] zone light: a torch stands at {} {} {} of the normal world, in place of {}", pos.getX(), pos.getY(), pos.getZ(), there.getBlock());
                     return null;
                 }
                 throw new IllegalStateException("no open block space beside " + nx + " " + ny + " " + nz + " of the normal world to stand a torch in");
@@ -438,7 +447,7 @@ public final class Smoke implements ClientModInitializer {
             // Night in the open, for judging it: torch and roof taken away again, the sky left dark.
             onServer(() -> {
                 var level = serverPlayer().serverLevel();
-                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), stood.getOrDefault(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()), 3);
                 laid.clear();
                 return null;
             });
@@ -462,7 +471,7 @@ public final class Smoke implements ClientModInitializer {
             onServer(() -> {
                 var p = serverPlayer();
                 var level = p.serverLevel();
-                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                for (int i = laid.size() - 1; i >= 0; i--) level.setBlock(laid.get(i), stood.getOrDefault(laid.get(i), net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()), 3);
                 level.setDayTime((long) was[6]);
                 p.teleportTo(level, was[0], was[1], was[2], (float) was[3], (float) was[4]);
                 p.setGameMode(net.minecraft.world.level.GameType.byId((int) was[5]));
