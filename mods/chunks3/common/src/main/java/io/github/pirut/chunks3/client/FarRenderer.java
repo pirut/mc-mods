@@ -1614,6 +1614,10 @@ public final class FarRenderer {
                 if (window.contains(key)) return;
                 counts[4]++;
                 if (!want(key)) missing.add(key);
+                else if (previews) {
+                    Column column = columns.get(key);
+                    if (column != null && column.preview) missing.add(key);
+                }
             });
             // Zoomed, the columns the zoomed view splits its own columns into too (see FarZoom#plan): the spot
             // the player looks at first, down to its blocks, then the rest of the view as evenly as
