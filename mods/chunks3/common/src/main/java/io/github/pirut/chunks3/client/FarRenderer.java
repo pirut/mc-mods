@@ -519,9 +519,9 @@ public final class FarRenderer {
     private int meshCap = MESHES_IN_FLIGHT;
     /** That queue as it would be without {@link #flight}, which the upload deadline goes by. */
     private int pacedCap = MESHES_IN_FLIGHT;
-    /** Shortens that queue in flight while frames are slow (see {@link FarFlightPace}), {@code -Dchunks3.far.flightPace=false} off. */
+    /** Shortens that queue in flight while frames are slow (see {@link FarFlightPace}), an experiment: {@code -Dchunks3.far.flightPace=true} on. */
     private final FarFlightPace flight = new FarFlightPace();
-    private static final boolean FLIGHT_PACE = !"false".equals(System.getProperty("chunks3.far.flightPace"));
+    private static final boolean FLIGHT_PACE = "true".equals(System.getProperty("chunks3.far.flightPace"));
     /** Far mesh uploads since the performance log last read them: how many, their bytes, and the biggest one's bytes and time. */
     private long uploadCount, uploadBytes, largestUploadBytes, largestUploadNanos;
     /** The longest tick's read of the far columns received (see {@link #decode()}) since the performance log last read it. */
@@ -1318,7 +1318,7 @@ public final class FarRenderer {
         double blocksPerSecond = motion.horizontalDistance() * 20.0;
         double height = player.getY() - ground(player.getBlockX(), player.getBlockZ(), player.getY());
         finest = finest(height, blocksPerSecond, finest, blockLevelActive());
-        if (FLIGHT_PACE) flight.tick(blocksPerSecond, pace.smoothed());
+        if (MESH_QUEUE && FLIGHT_PACE) flight.tick(blocksPerSecond, pace.smoothed());
         if (FarAtmosphere.cruises()) cruise(height);
         fadeLength.tick(blocksPerSecond);
         if (ticks % MASK_TICKS == 0) mask();
@@ -2419,7 +2419,7 @@ public final class FarRenderer {
         if (!now) {
             pacedCap = FarFramePace.meshCap(pacedCap, target);
             // Let go, the queue grows back a step at a time too.
-            meshCap = FarFramePace.meshCap(meshCap, MESH_QUEUE ? flight.meshCap(pacedCap, MESHES_IN_FLIGHT / 2) : pacedCap);
+            meshCap = FarFramePace.meshCap(meshCap, MESH_QUEUE && FLIGHT_PACE ? flight.meshCap(pacedCap, MESHES_IN_FLIGHT / 2) : pacedCap);
         }
         int admission = now ? target : meshCap;
         if (!now && fillingPatch()) admission = Math.min(admission, PATCH_BACKGROUND_COLUMNS);
@@ -2560,7 +2560,7 @@ public final class FarRenderer {
         long begin = System.nanoTime();
         gpu.reclaim(all ? Long.MAX_VALUE : begin + UPLOAD_NANOS / 4);
         // Every result taken counts against the time, thrown away and empty ones too (see FarUploadBudget).
-        FarUploadBudget budget = all ? null : new FarUploadBudget(begin, pace.uploadNanos(UPLOAD_NANOS, flight.backlog(meshing, dueColumns.size(), pacedCap), pacedCap),
+        FarUploadBudget budget = all ? null : new FarUploadBudget(begin, pace.uploadNanos(UPLOAD_NANOS, MESH_QUEUE && FLIGHT_PACE ? flight.backlog(meshing, dueColumns.size(), pacedCap) : meshing, pacedCap),
                 FarFramePace.uploadBytes(UPLOAD_BYTES, pace.smoothed()));
         while (pendingUpload != null || built.peek() != null) {
             FarMesher.Built next = pendingUpload == null ? built.peek() : pendingUpload.result;
