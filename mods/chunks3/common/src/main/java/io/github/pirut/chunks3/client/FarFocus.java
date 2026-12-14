@@ -19,14 +19,21 @@ final class FarFocus {
 
     private FarFocus() { ranks.defaultReturnValue(-1); }
 
-    static FarFocus from(LongList zoom) {
+    static FarFocus from(LongList zoom) { return from(zoom, LongList.of()); }
+
+    static FarFocus from(LongList zoom, LongList aim) {
         if (zoom.isEmpty()) return EMPTY;
         FarFocus focus = new FarFocus();
-        for (int i = 0; i < zoom.size() && focus.size() <= LIMIT - 4; i++) {
-            long key = zoom.getLong(i);
-            if (focus.rank(key) < 0) focus.path(Far.level(key), Far.x(key), Far.z(key));
-        }
+        focus.include(aim);
+        focus.include(zoom);
         return focus;
+    }
+
+    private void include(LongList keys) {
+        for (int i = 0; i < keys.size() && size() <= LIMIT - 4; i++) {
+            long key = keys.getLong(i);
+            if (rank(key) < 0) path(Far.level(key), Far.x(key), Far.z(key));
+        }
     }
 
     private void path(int level, int x, int z) {

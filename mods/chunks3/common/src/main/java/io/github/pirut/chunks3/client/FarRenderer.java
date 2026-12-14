@@ -1621,11 +1621,12 @@ public final class FarRenderer {
                 Timings.FAR_HORIZON.since(start); // Worker time.
                 double thH = tanHalfH > 1e-4 ? tanHalfH : view.tanHalfH();
                 double thV = tanHalfV > 1e-4 ? tanHalfV : view.tanHalfV();
+                LongArrayList aim = new LongArrayList(8);
                 LongArrayList seen = view.plan(horizon, eye.x, eye.y, eye.z, yaw, pitch, Far.column(bx, Far.MAX_LEVEL), Far.column(bz, Far.MAX_LEVEL), outer,
                         (level, x, z) -> columns.get(Far.key(level, x, z)),
                         window::contains, FarZoom.MAX_COLUMNS, split, ring,
-                        motion == null ? FarZoom.Motion.STILL : motion, thH, thV, oldSplit);
-                out.focus = FarFocus.from(seen);
+                        motion == null ? FarZoom.Motion.STILL : motion, thH, thV, oldSplit, aim);
+                out.focus = FarFocus.from(seen, aim);
                 for (int i = 0; i < seen.size(); i++) {
                     long key = seen.getLong(i);
                     zoomed.add(key);
