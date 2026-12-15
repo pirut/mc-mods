@@ -164,8 +164,9 @@ public final class Shrinking {
         if (!MicroSpace.covers(player.getBlockX(), player.getBlockY(), player.getBlockZ())) return refuse(player, "microcosm.ray.out_of_reach");
         slot = generator.slots().give(player.getBlockX(), player.getBlockY(), player.getBlockZ());
         if (slot == null) return refuse(player, "microcosm.ray.no_space");
-        Vec3 at = new Vec3(slot.toRealX(player.getX()), slot.toRealY(player.getY()), slot.toRealZ(player.getZ()));
-        return begin(session, player, new Trip(player, world, new TravelSite(at, Search.ENTRY), slot));
+        TravelSite site = TravelSite.inSlot(generator.slots(), slot, player.getX(), player.getY(), player.getZ(), Search.ENTRY);
+        if (site == null) return refuse(player, "microcosm.ray.no_space");
+        return begin(session, player, new Trip(player, world, site, slot));
     }
 
     private static boolean begin(Session session, ServerPlayer player, Trip trip) {
@@ -476,9 +477,6 @@ public final class Shrinking {
         if (scale != null) player.connection.send(new net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket(player.getId(), List.of(scale)));
     }
 
-    /** How near the side of their sector, in normal blocks, a small player is when the sector beside it is given its slot. */
-    private static final int AHEAD = 512;
-
     /**
      * Keeps the small world unbroken round a player in it: the sectors beside theirs are given slots before they come
      * near (beside their own slot wherever there is room, so they walk on without a break). A player who has all the
@@ -491,13 +489,10 @@ public final class Shrinking {
             rescue(session, player, world);
             return;
         }
-        if (player.isPassenger() || player.isSleeping()) return;
         double x = slot.toNormalX(player.getX()), y = slot.toNormalY(player.getY()), z = slot.toNormalZ(player.getZ());
-        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
-            if (dx == 0 && dz == 0) continue;
-            int bx = net.minecraft.util.Mth.floor(x + dx * AHEAD), bz = net.minecraft.util.Mth.floor(z + dz * AHEAD);
-            if (MicroSpace.covers(bx, bz)) slots.giveSector(Slots.sectorX(bx), slot.sy(), Slots.sectorZ(bz));
-        }
+        slots.prepareView(slot, Mth.floor(x), Mth.floor(z));
+        // Riders also stream terrain as they approach a seam. Only the handoff requires dismounting.
+        if (player.isPassenger() || player.isSleeping()) return;
         // Within two small blocks of a side that is walled, or of the top or bottom of the world: over to where the small world goes on.
         double edge = 2.0 / MicroSpace.SCALE;
         double px = x - slot.baseX(), pz = z - slot.baseZ(), py = y - slot.baseY();
@@ -511,8 +506,8 @@ public final class Shrinking {
         // A little way in, so they are not handed straight back.
         double nx = Math.clamp(x, next.baseX() + edge * 2, next.baseX() + Slots.SPAN - edge * 2), nz = Math.clamp(z, next.baseZ() + edge * 2, next.baseZ() + Slots.SPAN - edge * 2);
         double ny = Math.clamp(y, next.baseY() + edge * 4, next.baseY() + Slots.SPAN_Y - edge * 6);
-        Vec3 at = new Vec3(next.toRealX(nx), next.toRealY(ny), next.toRealZ(nz));
-        begin(session, player, new Trip(player, world, new TravelSite(at, Search.CROSS), next));
+        TravelSite site = TravelSite.inSlot(slots, next, nx, ny, nz, Search.CROSS);
+        if (site != null) begin(session, player, new Trip(player, world, site, next));
     }
 
     /**

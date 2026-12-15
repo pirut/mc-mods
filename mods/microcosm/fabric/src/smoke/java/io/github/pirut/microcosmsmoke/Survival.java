@@ -6,6 +6,7 @@ import static io.github.pirut.microcosmsmoke.Smoke.onServer;
 import static io.github.pirut.microcosmsmoke.Smoke.run;
 import static io.github.pirut.microcosmsmoke.Smoke.serverPlayer;
 
+import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.client.ClientCubeWorld;
 import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.InPlace;
@@ -47,6 +48,8 @@ import org.slf4j.LoggerFactory;
 /** MICROCOSM_SURVIVAL=1. Run again with giant_steps=false (or vanilla_friendly=true) to test opt-out. */
 final class Survival {
     private static final Logger LOG = LoggerFactory.getLogger("microcosmsmoke");
+    // With MICROCOSM_SURVIVAL=1, put the grass and sand in different sectors of the fresh smoke world.
+    private static final boolean BOUNDARY = "1".equals(System.getenv("MICROCOSM_SURVIVAL_BOUNDARY"));
     private static final Item RAY = BuiltInRegistries.ITEM.get(Microcosm.id("shrink_ray"));
     private final Path out;
 
@@ -113,7 +116,7 @@ final class Survival {
             check(ids.contains(Microcosm.id(path)) && !done(path), "missing or already earned " + path);
         level.setDayTime(6000);
         level.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
-        var start = p.blockPosition().above(16);
+        var start = BOUNDARY ? new BlockPos(-4, 86, -1) : p.blockPosition().above(16);
         for (int x = -4; x <= 4; x++) for (int z = -3; z <= 4; z++) {
             BlockPos floor = start.offset(x, -1, z);
             level.setBlock(floor.below(), Blocks.STONE.defaultBlockState(), 3);
@@ -303,6 +306,26 @@ final class Survival {
         }
     }
 
+    private static void checkBoundary(BlockPos edge) {
+        var level = serverPlayer().serverLevel();
+        var cubes = CubicLevel.of(level);
+        var generator = Microcosm.generator(level);
+        for (int dz : new int[]{16, 22, 28}) {
+            var base = edge.south(dz);
+            var slot = generator.slots().atReal(base.getX(), base.getZ());
+            check(slot != null && slot.equals(generator.slots().of(-4, 86, 0)), "wrong sector at " + base);
+            int expected = 0, observed = 0;
+            for (int dy = 0; dy <= InPlace.RELIEF; dy++) {
+                var pos = base.above(dy);
+                check(cubes.isLoaded(pos), "unloaded sand probe at " + pos);
+                if (generator.real(slot, pos.getX(), pos.getY(), pos.getZ(), true).is(Blocks.SAND)) expected++;
+                if (level.getBlockState(pos).is(Blocks.SAND)) observed++;
+            }
+            LOG.info("[smoke] Survival sand at {} expected {} observed {}", base, expected, observed);
+            check(expected == 5 && observed == expected, "missing sand at " + base);
+        }
+    }
+
     private static BlockPos desertBuild(BlockPos start) throws Exception {
         // Cross the source boundary within the loaded cubes. Find actual, dry sand with a clear spot in reach.
         var feet = onServer(() -> {
@@ -310,6 +333,7 @@ final class Survival {
             var level = p.serverLevel();
             var slot = Microcosm.generator(level).slots().atReal(p.getBlockX(), p.getBlockZ());
             BlockPos edge = BlockPos.containing(slot.toRealX(start.getX() + 0.5), slot.toRealY(start.getY()), slot.toRealZ(start.getZ() + 1));
+            if (BOUNDARY) checkBoundary(edge);
             for (int z = 16; z <= 28; z++) for (int x = -6; x <= 6; x++) for (int y = InPlace.RELIEF; y >= 0; y--) {
                 BlockPos floor = edge.offset(x, y, z);
                 if (!level.getBlockState(floor).is(Blocks.SAND) || !level.getBlockState(floor.south(2)).is(Blocks.SAND)) continue;

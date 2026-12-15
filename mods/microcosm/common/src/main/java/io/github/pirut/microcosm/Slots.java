@@ -381,6 +381,30 @@ public final class Slots {
         return beside != null && beside.sx == slot.sx + dx && beside.sz == slot.sz + dz && beside.sy == slot.sy;
     }
 
+    /** Normal blocks ahead of a small player to map, less than half a sector in each direction. */
+    private static final int AHEAD = 512;
+
+    /**
+     * Map only the sectors within sight on this floor. Give the two sides their slots before the corner so even
+     * on the first visit the diagonal sector has a neighbour to join. Existing mappings never move.
+     */
+    boolean prepareView(Slot slot, int x, int z) {
+        int otherX = across(x, slot.baseX()), otherZ = across(z, slot.baseZ());
+        if (otherX != x && !mapColumn(otherX, slot.sy, z)) return false;
+        if (otherZ != z && !mapColumn(x, slot.sy, otherZ)) return false;
+        return otherX == x || otherZ == z || mapColumn(otherX, slot.sy, otherZ);
+    }
+
+    private static int across(int block, int base) {
+        if (block < base + AHEAD) return base - 1;
+        if (block >= base + SPAN - AHEAD) return base + SPAN;
+        return block;
+    }
+
+    private boolean mapColumn(int x, int sy, int z) {
+        return !MicroSpace.covers(x, z) || giveSector(sectorX(x), sy, sectorZ(z)) != null;
+    }
+
     /** The slot of the sector a normal block is in, given out now if it had none. Null if no slot can safely be assigned. */
     public synchronized @Nullable Slot give(int normalX, int normalY, int normalZ) {
         return giveSector(sectorX(normalX), sectorY(normalY), sectorZ(normalZ));

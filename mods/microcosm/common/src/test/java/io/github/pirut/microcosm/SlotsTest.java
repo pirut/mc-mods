@@ -70,6 +70,34 @@ class SlotsTest {
         }
     }
 
+    @Test void movingTowardAnEdgeMapsOnlyTheApproachingSector() {
+        Slots slots = new Slots(null);
+        var home = slots.give(1024, 86, 1024);
+        assertTrue(slots.prepareView(home, 1024, 512));
+        assertEquals(1, slots.version());
+        assertTrue(slots.prepareView(home, 1024, 511));
+        assertTrue(slots.joined(home, 0, -1));
+        assertTrue(slots.prepareView(home, 1024, 0));
+        assertEquals(2, slots.version());
+        assertEquals(home, slots.of(1024, 86, 0));
+        var last = slots.give(1024, 86, Slots.zoneStart() - 1);
+        assertTrue(slots.prepareView(last, 1024, Slots.zoneStart() - 1));
+        assertEquals(3, slots.version());
+    }
+
+    @Test void preparingAViewKeepsPreviouslySeparatedSectorsInTheirSavedSlots() {
+        Slots slots = new Slots(null);
+        var home = slots.give(1024, 86, 0);
+        // An earlier visit assigned the sector across the seam elsewhere. Builds stay at those real coordinates.
+        var other = new Slots.Slot(home.index() + 3, 0, 0, -1);
+        slots.told(new int[]{other.index(), other.sx(), other.sy(), other.sz()});
+        assertTrue(slots.prepareView(home, 1024, 0));
+        assertEquals(2, slots.version());
+        assertFalse(slots.joined(home, 0, -1));
+        assertEquals(other, slots.of(1024, 86, -1));
+        assertEquals(other, slots.atReal(other.originX(), other.originZ()));
+    }
+
     @Test void neighbouringSectorsGetNeighbouringSlotsInBothBands() {
         Slots.layout(EARTH_ZONE);
         Slots slots = new Slots(null);

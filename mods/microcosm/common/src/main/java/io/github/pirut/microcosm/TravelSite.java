@@ -34,6 +34,13 @@ final class TravelSite {
     private final long[] keys;
     private static final double EPS = 1.0E-6;
 
+    static @Nullable TravelSite inSlot(Slots slots, Slots.Slot slot, double x, double y, double z, Search search) {
+        // Both the landing request and the first view after teleport can cross a seam before the next player
+        // tick. An unmapped cube generates as air and stays loaded even after the slot is assigned.
+        if (!slots.prepareView(slot, Mth.floor(x), Mth.floor(z))) return null;
+        return new TravelSite(new Vec3(slot.toRealX(x), slot.toRealY(y), slot.toRealZ(z)), search);
+    }
+
     TravelSite(Vec3 at, Search search) {
         this.at = at;
         this.search = search;

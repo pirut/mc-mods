@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.microcosm.TravelSite.Search;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 import net.minecraft.SharedConstants;
@@ -20,6 +22,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class TravelSiteTest {
     @BeforeAll static void boot() {
@@ -45,6 +48,36 @@ class TravelSiteTest {
         }
 
         default Vec3 find(TravelSite site) { return site.find(this, this::free, false); }
+    }
+
+    @Test void entryAndCrossMapEveryRequestedCornerBeforeLoading() {
+        for (Search search : new Search[]{Search.ENTRY, Search.CROSS}) {
+            for (double x : new double[]{-0.01, 0.01}) for (double z : new double[]{-0.01, 0.01}) {
+                Slots slots = new Slots(null);
+                int y = search == Search.ENTRY ? 86 : 192;
+                var home = slots.give((int) Math.floor(x), y, (int) Math.floor(z));
+                TravelSite site = TravelSite.inSlot(slots, home, x, y, z, search);
+                assertNotNull(site);
+                assertEquals(4, slots.version());
+                assertTrue(site.ready(key -> {
+                    int rx = CubeKey.x(key) << 4, rz = CubeKey.z(key) << 4;
+                    var expected = slots.of(home.normalX(rx), y, home.normalZ(rz));
+                    assertNotNull(expected);
+                    assertEquals(expected, slots.atReal(rx, rz));
+                    return true;
+                }));
+            }
+        }
+    }
+
+    @Test void failedNeighbourSavePreventsTheRequestAndKeepsExistingMappings(@TempDir Path folder) throws Exception {
+        Slots slots = Slots.load(folder);
+        var home = slots.give(1024, 86, 0);
+        Files.createDirectory(folder.resolve("microcosm-slots.txt.tmp"));
+        assertNull(TravelSite.inSlot(slots, home, 1024, 86, 0, Search.ENTRY));
+        assertEquals(1, slots.version());
+        assertEquals(home, Slots.load(folder).of(1024, 86, 0));
+        assertNotNull(TravelSite.inSlot(slots, home, 1024, 86, 1024, Search.ENTRY));
     }
 
     @Test void requestsAllSearchCubesAndClipsAtVerticalBoundaries() {
