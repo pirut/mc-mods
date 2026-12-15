@@ -14,6 +14,7 @@ import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
@@ -356,6 +357,57 @@ final class RestartSmoke {
         if (unsafe != null) throw new IllegalStateException("unsafe after " + block, unsafe);
     }
 
+    private void checkCancelledReturn(String savedPosition) {
+        safe();
+        check(Shrinking.inside(player) && player.getScale() == 1 && position(player.blockPosition()).equals(savedPosition),
+                "moved or changed size during cancelled return at " + player.position());
+    }
+
+    private void returnAfterRelog(String savedPosition) throws Exception {
+        var timedOut = new CompletableFuture<Boolean>();
+        onServer(() -> {
+            check(Shrinking.start(player), "could not start return trip");
+            // Run just after Shrinking.tick. A missing cube can load before the next smoke poll.
+            ServerTickEvents.END_SERVER_TICK.register(new ServerTickEvents.EndTick() {
+                private int ticks;
+                private boolean leftSmallWorld;
+
+                @Override
+                public void onEndTick(MinecraftServer current) {
+                    if (current != server || timedOut.isDone()) return;
+                    try {
+                        ticks++;
+                        boolean inside = Shrinking.inside(player);
+                        if (!inside) leftSmallWorld = true;
+                        if (Shrinking.onTrip(player)) return;
+                        if (inside) {
+                            // Only a cold wait for one of the two cubes above the platform may time out.
+                            check(!leftSmallWorld && ticks == 200 && (!cubes.isLoaded(START.above(2))
+                                    || !cubes.isLoaded(START.west(4).above(2))),
+                                    "unexpected return cancellation after " + ticks + " ticks at " + player.position());
+                            checkCancelledReturn(savedPosition);
+                        }
+                        timedOut.complete(inside);
+                    } catch (Throwable failure) {
+                        timedOut.completeExceptionally(failure);
+                    }
+                }
+            });
+        });
+        if (!timedOut.get(3, TimeUnit.MINUTES)) return;
+        LOG.info("[restart] return timed out safely, waiting for platform cubes before retry");
+        try {
+            onServer(() -> cubes.keepAround(this, START));
+            waitServer("return platform cubes", () -> cubes.readyAround(START));
+            onServer(() -> {
+                checkCancelledReturn(savedPosition);
+                check(Shrinking.start(player), "could not retry return trip");
+            });
+        } finally {
+            onServer(() -> cubes.release(this));
+        }
+    }
+
     private void verify(String mode, List<String> data) throws Exception {
         boolean small = mode.equals("verify");
         waitServer("safe relog", () -> settled(small));
@@ -382,8 +434,12 @@ final class RestartSmoke {
                 checkChest();
             });
         }
-        startTrip();
-        waitServer("return from small world", () -> settled(false));
+        if (small) returnAfterRelog(data.get(2));
+        else startTrip();
+        waitServer("return from small world", () -> {
+            check(Shrinking.onTrip(player) || !Shrinking.inside(player), "return cancelled at " + player.position());
+            return settled(false);
+        });
         onServer(() -> {
             safe();
             check(START.equals(player.blockPosition()), "returned to wrong place " + player.position());
