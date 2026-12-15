@@ -21,7 +21,7 @@ jobs:
       group: microcosm-fabric-${{ github.ref }}
       cancel-in-progress: true
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,24 +50,30 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
         run: |
-          out="${{ runner.temp }}/microcosm-smoke"
-          mkdir -p "$out" mods/microcosm/fabric/run-smoke
+          mkdir -p mods/microcosm/fabric/run-smoke
           printf '%s\n' renderDistance:8 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false \
             tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
             soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 \
             > mods/microcosm/fabric/run-smoke/options.txt
-          export MICROCOSM_SMOKE_OUT="$out"
-          timeout 30m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
-            :microcosm:fabric:runSmokeClient > "$out/client.log" 2>&1 || true
-          grep -v 'Native library' "$out/client.log" | cut -c1-600 | tail -n 400
-          grep '\[smoke\]' "$out/client.log" || true
-          cat "$out/done" || { echo "::error::the Fabric client run did not finish"; exit 1; }
-          grep -q '^ok' "$out/done" || exit 1
+          run_client() {
+            local out="$RUNNER_TEMP/microcosm-$1" status=0
+            mkdir -p "$out"
+            MICROCOSM_SMOKE_OUT="$out" timeout 30m xvfb-run -a -s "-screen 0 1280x720x24" \
+              ./gradlew --no-daemon --console=plain :microcosm:fabric:runSmokeClient > "$out/client.log" 2>&1 || status=$?
+            grep -v 'Native library' "$out/client.log" | cut -c1-600 | tail -n 400 || true
+            if [ "$status" -ne 0 ] || ! grep -qx 'ok' "$out/done"; then
+              echo "::error::Fabric $1 failed (Gradle exit $status)"
+              exit 1
+            fi
+          }
+          run_client smoke
+          export MICROCOSM_SURVIVAL=1 MICROCOSM_SURVIVAL_BOUNDARY=1 MICROCOSM_FIELDWORK=1
+          run_client fieldwork
       - name: Print the screenshots into the log (base64)
         if: always()
         run: |
           shopt -s nullglob
-          for f in "${{ runner.temp }}"/microcosm-smoke/screenshots/*.png; do
+          for f in "$RUNNER_TEMP"/microcosm-{smoke,fieldwork}/screenshots/*.png; do
             echo "BEGIN-SHOT $(basename "$f")"
             base64 -w 0 "$f"; echo
             echo "END-SHOT"

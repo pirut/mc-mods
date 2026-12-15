@@ -2,7 +2,7 @@
   "item.microcosm.shrink_ray": "Shrink Ray",
   "item.microcosm.shrink_ray.hint": "Use to shrink to 1/128 of your size.",
   "item.microcosm.shrink_ray.grow": "Use again to grow back.",
-  "item.microcosm.shrink_ray.cooldown": "Travel starts a %s-second cooldown.",
+  "item.microcosm.shrink_ray.cooldown": "Travel locks all ray controls for %s seconds.",
   "item.microcosm.shrink_ray.journal": "Crouch and use in empty air for the Field Journal.",
   "item.microcosm.shrink_ray.banner": "While tiny, crouch and use on a banner to mark it.",
   "item.microcosm.shrink_ray.clear": "Repeat to clear the mark. Mark another to move it.",
