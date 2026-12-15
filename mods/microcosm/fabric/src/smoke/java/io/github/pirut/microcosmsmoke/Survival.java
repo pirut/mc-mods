@@ -196,6 +196,12 @@ final class Survival {
                 p.setRemainingFireTicks(fire);
                 p.setLastHurtByMob(new Cow(EntityType.COW, p.serverLevel()));
                 check(!Shrinking.start(p) && !Shrinking.onTrip(p), "ray protected a player in combat");
+                check(p.setGameMode(GameType.ADVENTURE), "could not test Adventure travel");
+                try {
+                    check(!Shrinking.start(p) && !Shrinking.onTrip(p), "ray protected an Adventure player in combat");
+                } finally {
+                    p.setGameMode(GameType.SURVIVAL);
+                }
                 check(slots.version() == version, "refused ray reserved a slot");
             } finally {
                 p.setRemainingFireTicks(fire);

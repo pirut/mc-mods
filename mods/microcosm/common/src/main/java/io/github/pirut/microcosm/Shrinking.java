@@ -156,7 +156,7 @@ public final class Shrinking {
             slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
             if (slot == null) return rescue(session, player, world);
         }
-        if (usingRay && LostRay.survival(player) && inDanger(player)) return refuse(player, "microcosm.ray.danger");
+        if (usingRay && player.gameMode.isSurvival() && inDanger(player)) return refuse(player, "microcosm.ray.danger");
         if (slot != null) {
             Vec3 at = new Vec3(slot.toNormalX(player.getX()), slot.toNormalY(player.getY()), slot.toNormalZ(player.getZ()));
             return begin(session, player, new Trip(player, world, new TravelSite(at, Search.GROW), slot));
