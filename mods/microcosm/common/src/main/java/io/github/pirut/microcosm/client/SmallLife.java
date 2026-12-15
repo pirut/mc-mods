@@ -99,7 +99,8 @@ public final class SmallLife {
             if (slot == null || cubes == null || !cubes.isLoaded(player.blockPosition())) return null;
             return new Habitat(level, player, slot, cubes, null);
         }
-        MicroTerrain terrain = SmallCubes.drawing() ? InPlace.terrain(level) : null;
+        // Wrapped small-block coordinates need the terrain view nearest the player.
+        MicroTerrain terrain = SmallCubes.drawing() ? InPlace.terrain(level, player.getX(), player.getZ()) : null;
         return terrain == null ? null : new Habitat(level, player, null, null, terrain);
     }
 

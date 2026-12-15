@@ -12,7 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
-/** A little brass compass and a swatch of the banner, tucked above the chat. */
+/** A brass compass and a swatch of the banner in the upper left corner. */
 public final class WaymarkHud {
     private static final int BRASS = 0xFFE0B86E, CREAM = 0xFFFFF2CF, INK = 0xED14232B;
 
@@ -22,6 +22,7 @@ public final class WaymarkHud {
         Minecraft mc = Minecraft.getInstance();
         var player = mc.player;
         if (player == null || mc.level == null || player.level() != mc.level || mc.options.hideGui
+                || mc.getDebugOverlay().showDebugScreen()
                 || mc.screen != null || mc.getCameraEntity() != player || !player.isAlive() || player.isSpectator()
                 || player.getScale() < 0.999F || Handoff.holding()) return;
         Waymark mark = held(player.getMainHandItem());
