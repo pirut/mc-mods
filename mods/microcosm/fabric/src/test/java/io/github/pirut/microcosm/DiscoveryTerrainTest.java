@@ -55,7 +55,7 @@ class DiscoveryTerrainTest {
         check(Blocks.OAK_LEAVES, "canopy");
     }
 
-    private static Cells.Cell check(Block original, String landscape) {
+    static Cells.Cell check(Block original, String landscape) {
         Cells cells = new Cells((x, y, z) -> (y == 0 ? original : Blocks.AIR).defaultBlockState());
         Cells.Cell cell = cells.at(0, 0, 0);
         assertSame(original, cell.original());

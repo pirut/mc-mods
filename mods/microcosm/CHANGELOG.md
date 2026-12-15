@@ -2,8 +2,17 @@
 
 ## Unreleased
 
-- Picking up an amethyst shard unlocks the Shrink Ray recipe. Landscape names and five advancements give
-  you places to explore and a reason to look back at what you built.
+- Picking up an amethyst shard unlocks the Shrink Ray recipe. Landscape names and five advancements
+  guide your first trips.
+- Crouch and use the ray in empty air at either size to open the illustrated field journal. Aiming at
+  ordinary ground still changes your size. Wait for the ten-second travel cooldown before using the ray again.
+- Collect stamps for 32 landscapes and earn eight optional advancements. The journal counts visits from
+  this update onward. You keep your progress on the original five advancements. Only the eighth expedition
+  requires a Lava Sea stamp, which you can earn with Fire Resistance active.
+- While tiny, crouch and use the ray on a banner to mark a spot, then hold the ray to find it at either
+  size in the Overworld. The mark stays with the ray, even if you give it away or break the banner.
+- Bees and fish now appear among the real small blocks. They're scenery. Each player can turn them off
+  with the `bees` and `fish` settings.
 - Lost your ray in Survival? Empty both hands, look straight up and crouch for three seconds. The countdown
   resets if you stop. This works only when you have no ray in your inventory or on the cursor.
 - Travel waits for loaded ground and checks for hazards and headroom. Interrupted trips check for a safe

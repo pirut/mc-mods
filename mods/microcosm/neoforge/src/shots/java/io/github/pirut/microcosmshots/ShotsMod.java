@@ -1,11 +1,15 @@
 package io.github.pirut.microcosmshots;
 
+import io.github.pirut.microcosm.FieldJournal;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.Waymark;
 import io.github.pirut.microcosm.client.GiantsClient;
+import io.github.pirut.microcosm.client.JournalScreen;
 import io.github.pirut.microcosm.client.TinyBuilds;
 import io.github.pirut.microcosm.neoforge.MicrocosmNeoForge;
+import io.github.pirut.microcosm.net.JournalPayload;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
@@ -26,6 +30,7 @@ import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -55,6 +60,7 @@ import org.slf4j.LoggerFactory;
 @Mod("microcosmshots")
 public final class ShotsMod {
     static final Logger LOG = LoggerFactory.getLogger("microcosmshots");
+    private static final boolean FIELDWORK = "1".equals(System.getenv("MICROCOSM_FIELDWORK"));
     private final Path out;
     private int titleTicks;
     private boolean started;
@@ -470,6 +476,7 @@ public final class ShotsMod {
         Thread.sleep(500);
         shot(shotBuilt);
         if (built < bases.length) throw new IllegalStateException("only " + built + " of " + bases.length + " planks could be placed:" + missed);
+        if (FIELDWORK) bannerSite = middle.above(3);
         return dug;
     }
 
@@ -1004,6 +1011,8 @@ public final class ShotsMod {
 
     /** Where the player stood in the normal world when the patch was laid. */
     private volatile BlockPos start;
+    /** Top of the two-plank wall just built by the survival stage. */
+    private BlockPos bannerSite;
 
     /** Where the player first stood in the small world: the middle of the patch's middle block. */
     private double[] home;
@@ -1187,6 +1196,15 @@ public final class ShotsMod {
                 LOG.info("[shots] duo: small dug {} and built 5 of 5; carried {} before, carries {} now", dug.getBlock(), had, call(() -> carrying()));
             });
             mark("dug");
+            if (FIELDWORK) {
+                await("builds-seen", patient);
+                stage("Small pins the banner", () -> pinBanner("duo-06c-small-banner"));
+                stage("Small's journal", () -> {
+                    select(0);
+                    journal("duo-06d-small-journal", true);
+                });
+                mark("small-journal");
+            }
         } else {
             await("dug", patient);
             stage("big sees the builds", () -> {
@@ -1199,11 +1217,17 @@ public final class ShotsMod {
                 fov = Double.NaN;
                 if (models < 1) throw new IllegalStateException("Big was not shown what Small built");
             });
+            if (FIELDWORK) {
+                mark("builds-seen");
+                await("small-journal", patient);
+            }
             // Big comes down beside Small: a dozen small blocks off from where Small shrank, clear of what they built.
             stage("both small", () -> {
                 command(String.format(java.util.Locale.ROOT, "tp @s %.3f %.3f %.3f", spot[0] + 0.09, spot[1], spot[2] + 0.05));
                 command("give @s microcosm:shrink_ray");
                 Thread.sleep(2000);
+                if (FIELDWORK) waitClient("Big's ray", () -> mc().player.getInventory()
+                        .contains(stack -> stack.is(MicrocosmNeoForge.SHRINK_RAY.get())));
                 int ray = call(() -> {
                     var inv = mc().player.getInventory();
                     for (int i = 0; i < 9; i++) if (inv.getItem(i).getItem() instanceof io.github.pirut.microcosm.ShrinkRayItem) return i;
@@ -1211,6 +1235,7 @@ public final class ShotsMod {
                 });
                 select(ray);
                 Thread.sleep(500);
+                if (FIELDWORK) stage("Big's journal", () -> journal("duo-06e-big-journal", false));
                 shrink(patient);
                 Thread.sleep(5000);
                 LOG.info("[shots] duo: big is in the small world too {}; {}", where(), stuck());
@@ -1245,6 +1270,7 @@ public final class ShotsMod {
         }
         if (small) {
             await("both", patient);
+            if (FIELDWORK) stage("Small received no journal from Big", () -> run(ShotsMod::checkPrivateJournal));
             stage("small sees big small", () -> {
                 LOG.info("[shots] duo: small sees {}", seen(them));
                 lookAt(them);
@@ -1271,6 +1297,126 @@ public final class ShotsMod {
         }
         command("say duo done");
         Thread.sleep(2000);
+    }
+
+    private static void waitClient(String what, BooleanSupplier ready) throws Exception {
+        waitFor(what, 120_000, () -> mc().submit(ready::getAsBoolean).orTimeout(120, TimeUnit.SECONDS).join());
+    }
+
+    private static void checkPrivateJournal() {
+        if (mc().screen instanceof JournalScreen) {
+            mc().screen.onClose();
+            throw new IllegalStateException("received another player's journal");
+        }
+    }
+
+    private static void crouchWithRay() throws Exception {
+        var ray = MicrocosmNeoForge.SHRINK_RAY.get();
+        waitClient("equipped ray off cooldown", () -> mc().player.getMainHandItem().is(ray)
+                && !mc().player.getCooldowns().isOnCooldown(ray));
+        int tick = call(() -> {
+            mc().options.keyShift.setDown(true);
+            return mc().player.tickCount;
+        });
+        // Let the client send its crouch packet ahead of use, even at a low frame rate.
+        waitClient("crouch", () -> mc().player.isSecondaryUseActive() && mc().player.tickCount >= tick + 3);
+    }
+
+    private void pinBanner(String name) throws Exception {
+        BlockPos pos = bannerSite;
+        if (pos == null) throw new IllegalStateException("missing plank wall for the banner");
+        select(0);
+        command("setblock " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " minecraft:blue_banner");
+        waitClient("blue banner", () -> mc().level.getBlockState(pos).is(Blocks.BLUE_BANNER));
+        try {
+            crouchWithRay();
+            lookAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
+            waitClient("banner in crosshair", () -> aimed() != null && pos.equals(aimed().getBlockPos()));
+            run(() -> {
+                var hit = aimed();
+                if (hit == null || !pos.equals(hit.getBlockPos())
+                        || !mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit).consumesAction())
+                    throw new IllegalStateException("ray missed banner at " + pos);
+            });
+            waitClient("server-synced banner pin", () -> Waymark.read(mc().player.getMainHandItem()) != null);
+        } finally {
+            run(() -> mc().options.keyShift.setDown(false));
+        }
+        run(() -> {
+            var p = mc().player;
+            var pin = Waymark.read(p.getMainHandItem());
+            if (pin == null) throw new IllegalStateException("lost the synced banner pin");
+            var offset = pin.offset(mc().level.dimension(), p.position(), Slots.CLIENT);
+            if (!in() || p.getCooldowns().isOnCooldown(p.getMainHandItem().getItem()) || pin.color() != DyeColor.BLUE
+                    || offset == null || offset.add(p.position()).distanceToSqr(pos.getCenter()) > 1.0e-8)
+                throw new IllegalStateException("incorrect banner pin " + pin + " at " + pos);
+        });
+        shot(name);
+    }
+
+    private long journal(String name, boolean small) throws Exception {
+        run(ShotsMod::checkPrivateJournal);
+        float[] aim = call(() -> new float[]{mc().player.getYRot(), mc().player.getXRot()});
+        long mask;
+        try {
+            crouchWithRay();
+            int tick = call(() -> {
+                var p = mc().player;
+                // A tree above Small may block a straight-up pick.
+                for (int i = 0; i <= 8; i++) {
+                    lookNow(aim[0] + 45 * i, i == 0 ? -90 : -45);
+                    if (p.pick(p.blockInteractionRange(), 1, false).getType() == HitResult.Type.MISS) return p.tickCount;
+                }
+                throw new IllegalStateException("no clear view of the sky for " + name);
+            });
+            waitClient("look packet before use", () -> mc().player.tickCount >= tick + 2);
+            run(() -> {
+                var p = mc().player;
+                if (mc().screen != null || in() != small || p.pick(p.blockInteractionRange(), 1, false).getType() != HitResult.Type.MISS)
+                    throw new IllegalStateException("expected a clear view of the sky for " + name);
+                mc().gameMode.useItem(p, InteractionHand.MAIN_HAND);
+            });
+            waitClient("journal screen", () -> mc().screen instanceof JournalScreen);
+            mask = call(() -> {
+                var journal = (JournalScreen) mc().screen;
+                LOG.info("[shots] {} mask {}, selected {}", name, journal.seen(), journal.selected());
+                return journal.seen();
+            });
+            shot(name);
+            if ((mask != 0) != small) throw new IllegalStateException("unexpected survey for " + name + ": " + mask);
+        } finally {
+            run(() -> {
+                mc().options.keyShift.setDown(false);
+                if (mc().screen instanceof JournalScreen journal) journal.onClose();
+                lookNow(aim[0], aim[1]);
+            });
+            waitClient("journal closed and crouch released", () -> mc().screen == null && !mc().player.isSecondaryUseActive());
+        }
+        if (call(() -> in() != small || mc().player.getCooldowns().isOnCooldown(MicrocosmNeoForge.SHRINK_RAY.get())))
+            throw new IllegalStateException("journal changed size or started a cooldown");
+        return mask;
+    }
+
+    /** On the integrated server we can also compare the outgoing payload with what the client received. */
+    private void firstJournal() throws Exception {
+        var sent = new CompletableFuture<JournalPayload>();
+        var send = FieldJournal.sender;
+        server((level, player) -> FieldJournal.sender = (recipient, payload) -> {
+            send.accept(recipient, payload);
+            if (recipient == player) sent.complete(payload);
+        });
+        try {
+            long mask = journal("01a-journal", false);
+            JournalPayload snapshot = sent.get(10, TimeUnit.SECONDS);
+            if (snapshot.seen() != mask || snapshot.current() != -1)
+                throw new IllegalStateException("unexpected first journal snapshot " + snapshot);
+        } finally {
+            server((level, p) -> FieldJournal.sender = send);
+        }
+        server((level, p) -> {
+            if (Shrinking.onTrip(p) || Shrinking.inside(p) || p.getCooldowns().isOnCooldown(MicrocosmNeoForge.SHRINK_RAY.get()))
+                throw new IllegalStateException("journal started a trip or cooldown");
+        });
     }
 
     private void script() throws Exception {
@@ -1349,6 +1495,7 @@ public final class ShotsMod {
             else film();
             return;
         }
+        if (FIELDWORK) stage("journal", this::firstJournal);
         stage("before", () -> {
             LOG.info("[shots] blocks with a tiny world in sight: {}", io.github.pirut.microcosm.client.MiniWorlds.count());
             look(-45, 55);
@@ -1406,6 +1553,7 @@ public final class ShotsMod {
             try {
                 BlockState dug = digAndBuild(3, 2, "13-dug", "14-built");
                 LOG.info("[shots] dug {} and built 5 of 5 planks in survival; carrying {}", dug.getBlock(), call(() -> carrying()));
+                if (FIELDWORK) stage("pin banner", () -> pinBanner("14a-banner"));
             } finally {
                 // Whatever came of it, the tour goes on in creative: the stages after this one fly.
                 server((level, p) -> p.setGameMode(net.minecraft.world.level.GameType.CREATIVE));

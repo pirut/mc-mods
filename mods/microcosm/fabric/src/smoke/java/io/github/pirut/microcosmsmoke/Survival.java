@@ -50,7 +50,8 @@ final class Survival {
     private static final Logger LOG = LoggerFactory.getLogger("microcosmsmoke");
     // With MICROCOSM_SURVIVAL=1, put the grass and sand in different sectors of the fresh smoke world.
     private static final boolean BOUNDARY = "1".equals(System.getenv("MICROCOSM_SURVIVAL_BOUNDARY"));
-    private static final Item RAY = BuiltInRegistries.ITEM.get(Microcosm.id("shrink_ray"));
+    private static final boolean FIELDWORK = BOUNDARY && "1".equals(System.getenv("MICROCOSM_FIELDWORK"));
+    static final Item RAY = BuiltInRegistries.ITEM.get(Microcosm.id("shrink_ray"));
     private final Path out;
 
     Survival(Path out) { this.out = out; }
@@ -64,9 +65,12 @@ final class Survival {
                 && mc().level.getBlockState(table).is(Blocks.CRAFTING_TABLE)));
         craft(table, true);
         checkDanger();
-        shrink();
+        var field = FIELDWORK ? new Fieldwork(this) : null;
+        if (FIELDWORK) field.firstTrip(start);
+        else shrink();
         earned("root");
         checkGround(shot("02-meadow"));
+        if (FIELDWORK) field.meadow();
         footsteps(start);
         rain();
         check(!onServer(() -> done("landscapes") || done("build")), "earned exploration or building too soon");
@@ -74,18 +78,21 @@ final class Survival {
         earned("build");
         shot("05-built");
         check(!onServer(() -> done("return") || done("revisit")), "earned return or revisit too soon");
+        if (FIELDWORK) field.desert(built);
         checkDanger();
-        recover();
+        ItemStack lost = recover();
         earned("return");
         check(onServer(() -> serverPlayer().blockPosition().equals(start.south()) && !done("revisit")),
                 "did not return to the sand, or already earned revisit");
         checkGround(shot("06-return"));
         craft(table, false);
+        if (FIELDWORK) field.restore(lost);
         shrink();
         earned("revisit");
         await("the original build after returning", () -> onServer(() -> serverPlayer().serverLevel().getBlockState(built).is(Blocks.OAK_PLANKS))
                 && call(() -> mc().level.getBlockState(built).is(Blocks.OAK_PLANKS)));
         checkGround(shot("07-revisit"));
+        if (FIELDWORK) field.revisit(start, built);
         LOG.info("[smoke] Survival complete, revisited planks at {}", built);
     }
 
@@ -96,7 +103,9 @@ final class Survival {
             config.load(reader);
         }
         boolean plain = Boolean.parseBoolean(config.getProperty("vanilla_friendly", "false").trim());
-        for (var extra : new Extras[]{Extras.GIANT_STEPS, Extras.SMALL_RAIN}) {
+        Extras[] tested = FIELDWORK ? new Extras[]{Extras.GIANT_STEPS, Extras.SMALL_RAIN, Extras.BEES, Extras.FISH, Extras.DUST_MOTES}
+                : new Extras[]{Extras.GIANT_STEPS, Extras.SMALL_RAIN};
+        for (var extra : tested) {
             String key = extra.name().toLowerCase(java.util.Locale.ROOT);
             boolean expected = !plain && Boolean.parseBoolean(config.getProperty(key, "true").trim());
             check(call(extra::on) == expected, "expected " + key + "=" + expected);
@@ -122,6 +131,7 @@ final class Survival {
             level.setBlock(floor.below(), Blocks.STONE.defaultBlockState(), 3);
             level.setBlock(floor, (z > 0 ? Blocks.SAND : Blocks.GRASS_BLOCK).defaultBlockState(), 3);
         }
+        if (FIELDWORK) level.setBlock(Fieldwork.pond(start), Blocks.WATER.defaultBlockState(), 3);
         level.setBlock(start.north(2), Blocks.CRAFTING_TABLE.defaultBlockState(), 3);
         p.teleportTo(level, start.getX() + 0.5, start.getY(), start.getZ() + 0.80, 180, 20);
         return start;
@@ -214,9 +224,13 @@ final class Survival {
         });
     }
 
-    private static void shrink() throws Exception {
+    static void rayReady() throws Exception {
         await("ray ready", () -> call(() -> !mc().player.getCooldowns().isOnCooldown(RAY))
                 && onServer(() -> !serverPlayer().getCooldowns().isOnCooldown(RAY)));
+    }
+
+    private static void shrink() throws Exception {
+        rayReady();
         int before = Handoff.count;
         run(() -> {
             var inv = mc().player.getInventory();
@@ -230,7 +244,7 @@ final class Survival {
         landed(true, before);
     }
 
-    private static void landed(boolean small, int before) throws Exception {
+    static void landed(boolean small, int before) throws Exception {
         // The teleport packet can arrive before afterWorld starts holding the old picture.
         await(small ? "small world" : "full size", () -> onServer(() -> {
             var p = serverPlayer();
@@ -295,6 +309,7 @@ final class Survival {
         onServer(() -> { serverPlayer().serverLevel().setWeatherParameters(0, 1200, true, false); return null; });
         try {
             await("rain in the small world", () -> call(() -> mc().level.getRainLevel(1) > 0.8F));
+            if (FIELDWORK) Fieldwork.rain();
             boolean enabled = call(Extras.SMALL_RAIN::on);
             if (enabled) await("drops landing on the meadow", () -> call(() -> Weather.counts()[1] > before[1]));
             int[] after = call(Weather::counts);
@@ -363,14 +378,17 @@ final class Survival {
         return built;
     }
 
-    private static void recover() throws Exception {
+    private static ItemStack recover() throws Exception {
         int before = Handoff.count;
-        onServer(() -> {
+        var lost = onServer(() -> {
             var p = serverPlayer();
-            int slot = p.getInventory().findSlotMatchingItem(new ItemStack(RAY));
-            check(slot >= 0 && p.getInventory().removeItem(slot, 1).is(RAY), "no ray to lose");
+            // A marked ray no longer matches a fresh stack's components.
+            int slot = FIELDWORK ? p.getInventory().selected : p.getInventory().findSlotMatchingItem(new ItemStack(RAY));
+            check(slot >= 0 && p.getInventory().getItem(slot).is(RAY), "no ray to lose");
+            var removed = p.getInventory().removeItem(slot, 1);
+            check(removed.is(RAY) && p.getInventory().countItem(RAY) == 0, "ray still in inventory");
             p.inventoryMenu.broadcastChanges();
-            return null;
+            return removed;
         });
         await("empty hands and no ray", () -> call(() -> mc().player.getInventory().countItem(RAY) == 0
                 && mc().player.getMainHandItem().isEmpty() && mc().player.getOffhandItem().isEmpty()));
@@ -406,6 +424,7 @@ final class Survival {
         landed(false, before);
         // A return teleport can restore the upward recovery pitch. Aim at the sand after landing.
         run(() -> mc().player.setXRot(20));
+        return lost;
     }
 
     // At noon the meadow and sand both have more green than blue. Sample below the crosshair,
@@ -421,7 +440,7 @@ final class Survival {
         check(ground > samples / 2, file + " shows too little ground (" + ground + "/" + samples + " samples)");
     }
 
-    private Path shot(String name) throws Exception {
+    Path shot(String name) throws Exception {
         String file = "survival-" + name + ".png";
         int tick = call(() -> mc().player.tickCount);
         await("frame for " + file, () -> call(() -> mc().player.tickCount >= tick + 2 && !Handoff.holding()));
@@ -434,7 +453,7 @@ final class Survival {
         return path;
     }
 
-    private static void await(String what, Callable<Boolean> ready) throws Exception {
+    static void await(String what, Callable<Boolean> ready) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
         while (!ready.call()) {
             check(System.nanoTime() < end, "timed out waiting for " + what);
@@ -442,7 +461,7 @@ final class Survival {
         }
     }
 
-    private static void check(boolean ok, String why) {
+    static void check(boolean ok, String why) {
         if (!ok) throw new IllegalStateException(why);
     }
 }

@@ -1,14 +1,11 @@
 # Microcosm
 
-A Shrink Ray that shrinks you, in plain sight and right where you stand, until every block is a landscape. The
-grass block under your feet is a meadow 128 blocks wide, the sand next to it a desert, the stone a mountain range.
-The cow beside you is still beside you, now the size of a hill, and the flower you stood next to is a tower. Walk
-from block to block, climb the hills, dig into them and build on them.
+Stand on a grass block and use the Shrink Ray. As you shrink to 1/128 of your size, the grass under your
+feet becomes a meadow 128 blocks wide. The cow beside you is now the size of a hill. Walk onto the next
+block and you could be crossing a desert.
 
-Down there it is simply Minecraft. The small world is made of real blocks, 128 to each block of the normal world, so
-everything works as it does anywhere: digging and building, water and lava, redstone, crafting tables, chests and
-furnaces, mobs, light, falling sand. There is no loading screen, no other dimension and no menu on the way: you
-shrink in one unbroken view, and the world you were standing in stays round you, huge.
+You're still in the Overworld. Dig into a hillside, build a cabin out of real blocks and plant a banner
+outside so you can find it again. Grow back and look down to see what you built.
 
 **Early alpha.** Use a fresh world or a copy of a save. Keep a backup of the whole world before updating.
 
@@ -18,7 +15,7 @@ shrink in one unbroken view, and the world you were standing in stays round you,
 - [Chunks3](../chunks3) 0.1.0-beta.17 or newer, and a **Cubic** world. With Microcosm installed, new worlds are
   Cubic: the World Type button on the Create World screen is set to Cubic and the other types are gone. A
   dedicated server makes its new world Cubic too, unless `server.properties` names another level type on purpose.
-- In a world that is not Cubic the mod stays quiet and the ray only tells you why it does nothing.
+- You can only change size in the Cubic Overworld.
 
 The test packs match the standard Axis Mundi loader versions for consistent Chunks3 testing
 across packs. NeoForge 21.1.259 matches the build. The Fabric pack pins Loader 0.20.1 and uses the same Fabric API
@@ -29,19 +26,53 @@ download as Axis Mundi. Microcosm still builds against Fabric Loader 0.16.14, it
 Pick up an amethyst shard to unlock the Shrink Ray in your recipe book. At a crafting table, use one shard,
 four copper ingots, one redstone block and one iron ingot. In Creative, look under Tools & Utilities.
 
-Use the ray on dry ground to shrink where you stand. It takes about eight seconds to reach 1/128 size. The
-ray has a ten-second cooldown. Use it again to grow back where your feet are now. Travel can take longer
-while the ground loads. The ray checks the floor and headroom, and can move you up to one normal block
-sideways to grow. If it can't find a safe spot, move away from low ceilings, water or hazards and try again.
+### Your first expedition
 
-In Survival and Adventure, the ray won't work while your head is underwater, you're in lava or you're on
-fire. After a mob or another player hits you, give it about five seconds before trying again. A refusal
-won't start the cooldown. During a trip, you stop falling and ordinary damage pauses, including damage
-from poison and Wither. The effects themselves keep counting down.
+1. Find a grass block on dry ground. Make a level row of four blocks by adding sand, dirt and oak planks
+   in that order. The sand keeps grass from spreading directly onto the dirt.
+2. Stand on the grass block and use the ray. Shrinking takes about eight seconds, sometimes longer while
+   the ground loads. **Each trip starts a ten-second cooldown.** Wait for it to finish before using the ray again.
+3. Walk from the meadow across the dunes and fields to the rolling hills on the oak planks. Spend about a
+   second in each landscape to earn a stamp, even if its name doesn't appear. Try placing a block while tiny.
+4. Check your stamps in the field journal, then use the ray without crouching to grow back where you are.
 
-Stay in a landscape for about a second to see its name and the block it comes from. Try walking from grass
-onto sand. The Microcosm advancements track your first trip, finding two landscapes in one visit, placing a
-block while small, growing back and shrinking again. A new visit starts a fresh landscape count.
+### Field journal
+
+At either size, **aim into empty air**, crouch and use the ray to open the illustrated journal. If you
+aim at ordinary ground, you'll change size even while crouching. Browse with the mouse or keyboard and
+press Escape to close.
+
+Pictures and clues suggest blocks to try next. Collect all 32 stamps over as many trips as you like.
+Each of the eight expeditions earns you an optional advancement when you find all four landscapes.
+
+Stamps belong to you, even if you lose the ray. The journal counts visits from this update onward.
+You keep your progress on the five original advancements for shrinking, visiting two landscapes in one
+trip, placing a block while tiny, growing back and shrinking again.
+
+Only the eighth expedition requires the Lava Sea, and its stamp requires **Fire Resistance**. Shrink on
+dry ground nearby, drink the potion and build a cobblestone bridge over the lava. Pause on the bridge
+while the effect is active. You can earn all five original advancements without going near lava.
+
+### Finding your way back
+
+Once you're tiny, place a standing or wall banner in the small world. Crouch and use the ray on it to
+mark the spot without changing size or starting a cooldown. Hold that ray in either hand to see a compass.
+It measures distance in normal blocks at full size and small blocks when tiny. The needle only points in
+the Overworld. The ray won't teleport you to the mark.
+
+Each ray remembers one spot. Give it to another player and the mark goes with it. Crouch and use it on
+the same banner again to clear the mark, or on another banner to move it. Breaking the banner leaves
+the mark in place. To clear it, put a banner of the same colour back in the same spot and mark it again.
+
+### Room to grow
+
+The ray checks the floor and headroom, and can move you up to one normal block sideways to grow. If it
+can't find a safe spot, move away from low ceilings, water or hazards and try again.
+
+In Survival and Adventure, you can't change size with the ray while your head is underwater, you're in
+lava or you're on fire. After a mob or another player hits you, wait about five seconds before trying again.
+A refusal won't start the cooldown. During a trip, you stop falling and ordinary damage pauses, including
+damage from poison and Wither. The effects themselves keep counting down.
 
 ### Lost your ray?
 
@@ -105,10 +136,11 @@ From below, the players, mobs and dropped things of the normal world are giants:
 | Podzol, moss block, mycelium | Taiga, jungle, mushroom fields |
 | Sand, red sand, sandstone, red sandstone, terracotta | Desert, badlands, canyons and mesas |
 | Snow block, ice | Tundra, a glacier with ice spikes |
-| Stone, deepslate, gravel, clay, mud | Mountains, dark peaks, gravel hills, river clay, mangrove swamp |
+| Stone, deepslate, gravel, clay, packed mud | Mountains, dark peaks, gravel hills, river clay, mangrove swamp |
 | Granite, basalt, obsidian and other rocks | Bare hills of that rock, with boulders or pillars |
 | Logs | Bark country with moss and giant mushrooms |
-| Netherrack, nylium, soul sand | Nether wastes, crimson and warped forests, a soul sand valley with bones |
+| Leaves | Treetops |
+| Netherrack, nylium, soul soil | Nether wastes, crimson and warped forests, a soul sand valley with bones |
 | End stone, sculk | End highlands with obsidian pillars, the deep dark |
 | Short grass, flowers, mushrooms, saplings and other small plants | Themselves, exactly as they look at full size, 128 times bigger (you walk through them) |
 | Water, lava | A sea of it, filling the block |
@@ -121,8 +153,8 @@ Valuable blocks do not multiply: an ore or a diamond block is a plain look-alike
 
 Edit `config/microcosm.properties` after the first launch and restart the game or server. Options default to
 `true` except `lens_edges` and `vanilla_friendly`. Set `vanilla_friendly=true` to turn off the extras on that
-installation. On a dedicated server, each player still controls their own client effects. The ray, rescue
-gesture, landscape names, advancements and real terrain are always available in a Cubic Overworld.
+installation. On a dedicated server, each player still controls their own client effects. The ray, journal,
+banner marks, rescue gesture, landscape names, advancements and real terrain still work in a Cubic Overworld.
 
 - **Server** — `grown_plants` controls tall plants and `deep_shade` darkens roofed areas. `small_sounds` controls
   ray activation, private travel chimes and the shorter range of small players' sounds. Ray sounds use the
@@ -130,6 +162,8 @@ gesture, landscape names, advancements and real terrain are always available in 
 - **Client** — `small_rain` adds large drops and splashes in rain. `giant_steps` adds directional thuds and
   camera movement when giants walk nearby. Use the Weather and Friendly Creatures sliders for those sounds
   and Distortion Effects for the camera movement.
+- **Wildlife** — Look for bees near flowers on dry days and fish in the water. Turn off `bees` or `fish`
+  in your client settings to hide them.
 - **View** — `macro_focus`, `wide_lens`, `looming_haze`, `dust_motes`, `lens_edges` and `shadows` control
   individual visual effects.
 
@@ -139,6 +173,8 @@ gesture, landscape names, advancements and real terrain are always available in 
   limit horizontal travel. Each world has a finite number of slots. A custom border can block a landing.
 - F3 and commands show the hidden coordinates while you are small. Moving between height bands or between
   distant regions that meet can involve a brief wait for the next piece of terrain.
-- `animals`, `monsters`, `small_items`, `small_falls`, `fish` and `bees` apply to the original scaled view or
-  entities. They don't control ordinary spawning, item physics or fall damage among the real small blocks.
+- The extra bees and fish are scenery. You can't catch them, and other players may see different ones.
+  Their settings leave ordinary mobs alone.
+- `animals`, `monsters`, `small_items` and `small_falls` apply to the original scaled view or entities.
+  They don't control ordinary spawning, item physics or fall damage among the real small blocks.
 - There are no generated settlements or other structures that somebody "built long ago".

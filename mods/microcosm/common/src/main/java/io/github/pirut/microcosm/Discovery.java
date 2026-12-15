@@ -15,6 +15,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -82,11 +83,21 @@ public final class Discovery {
         if (Extras.SMALL_SOUNDS.on()) player.playNotifySound(SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.28F, pitch);
     }
 
+    /** Reuse the regular survey. Opening a journal never samples terrain or assigns a slot. */
+    static @Nullable String current(ServerPlayer player) {
+        Discovery visit = ACTIVE.get(player);
+        if (visit == null || !player.isAlive() || player.isSpectator() || Shrinking.onTrip(player)) return null;
+        MicroGenerator generator = Microcosm.generator(player.serverLevel());
+        return generator != null && slotOf(player, generator) != null ? visit.trail.settled() : null;
+    }
+
     private void explore(ServerPlayer player, MicroGenerator generator, Slots.Slot slot) {
         if (player.tickCount % DiscoveryTrail.SAMPLE_TICKS != 0) return;
         Cells.Cell cell = ground(generator.terrain().cells(), slot, player.getBlockX(), player.getBlockY(), player.getBlockZ());
         String name = cell == null ? null : landscape(cell);
         if (trail.sample(name)) award(player, "landscapes");
+        String surveyed = trail.survey(player.hasEffect(MobEffects.FIRE_RESISTANCE));
+        if (surveyed != null) FieldJournal.record(player, surveyed);
         // The countdown owns the action bar while the player holds the rescue gesture.
         if (Shrinking.escaping(player)) return;
         DiscoveryTrail.Cue cue = trail.cue(LostRay.survival(player), LostRay.hasRay(player));

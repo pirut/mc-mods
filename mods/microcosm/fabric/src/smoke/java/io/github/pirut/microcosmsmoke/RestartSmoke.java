@@ -2,15 +2,19 @@ package io.github.pirut.microcosmsmoke;
 
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import io.github.pirut.microcosm.FieldJournal;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.Waymark;
+import io.github.pirut.microcosm.client.Handoff;
 import io.github.pirut.microcosm.gen.MicroGenerator;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
@@ -20,21 +24,25 @@ import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.BackupConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtIo;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.UseOnContext;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
@@ -48,11 +56,14 @@ import org.slf4j.LoggerFactory;
  * Opt in with MICROCOSM_SMOKE_RESTART=save, then verify, sharing a fresh MICROCOSM_SMOKE_OUT.
  * The runner terminates only its own client when "ready" contains its PID. Append -shrink or -grow
  * to both phases to interrupt that trip. "baseline" copies the archived 618f7e4f smoke save first.
+ * MICROCOSM_FIELDWORK=1 on both plain save and verify also checks a pinned ray and the player's survey.
  */
 final class RestartSmoke {
     private static final Logger LOG = LoggerFactory.getLogger("microcosmsmoke");
     private static final BlockPos START = new BlockPos(3, 94, 7);
+    private static final boolean FIELDWORK = "1".equals(System.getenv("MICROCOSM_FIELDWORK"));
     private final Minecraft mc = Minecraft.getInstance();
+    private final CompletableFuture<Long> surveyAtLogin = new CompletableFuture<>();
     private MinecraftServer server;
     private ServerCubeWorld cubes;
     private MicroGenerator generator;
@@ -131,6 +142,7 @@ final class RestartSmoke {
             String savedName = NbtIo.readCompressed(world.resolve("level.dat"), NbtAccounter.create(16 << 20))
                     .getCompound("Data").getString("LevelName");
             check(savedName.equals(baseline ? "Microcosm smoke" : name), "wrong smoke save");
+            if (FIELDWORK && mode.equals("verify")) prepareSurveyLogin(world, previous);
             mc.submit(() -> mc.createWorldOpenFlows().openWorld(name, () -> {})).get(120, TimeUnit.SECONDS);
         }
         await("integrated server", () -> mc.submit(() -> {
@@ -151,13 +163,24 @@ final class RestartSmoke {
         } else if (create) {
             Files.writeString(world.resolve(".restart-smoke"), id.toString(), StandardOpenOption.CREATE_NEW);
             prepare(mode);
+            boolean fieldwork = FIELDWORK && mode.equals("save");
+            if (fieldwork) {
+                waitServer("settled survey", () -> settled(true) && FieldJournal.seen(player) != 0);
+                onServer(this::pinBanner);
+            }
             List<String> data = onServer(() -> {
                 check(mode.equals("save") ? settled(true) : Shrinking.onTrip(player) && !Shrinking.inside(player)
                         && player.getScale() > 0 && player.getScale() < 1, "missed save point");
+                long mask = fieldwork ? checkFieldwork() : 0;
                 cubes.release(this);
                 check(server.saveEverything(false, true, true), "save with flush failed");
-                return List.of(id.toString(), mode.replace("save", "verify"), position(player.blockPosition()),
-                        chest == null ? "-" : position(chest), slots());
+                var rows = new ArrayList<>(List.of(id.toString(), mode.replace("save", "verify"), position(player.blockPosition()),
+                        chest == null ? "-" : position(chest), slots()));
+                if (fieldwork) {
+                    rows.add(player.getUUID().toString());
+                    rows.add(Long.toString(mask));
+                }
+                return rows;
             });
             // A clean shutdown or another autosave would mask a broken flush, particularly mid-trip.
             Files.copy(world.resolve("level.dat"), levelData);
@@ -280,6 +303,60 @@ final class RestartSmoke {
 
     private void startTrip() throws Exception {
         check(onServer(() -> Shrinking.start(player)), "could not start trip");
+    }
+
+    private BlockPos banner() {
+        return player.blockPosition().south(2).above();
+    }
+
+    private void pinBanner() {
+        var level = server.overworld();
+        BlockPos pos = banner();
+        level.setBlock(pos.below(), Blocks.BRICKS.defaultBlockState(), 3);
+        level.setBlock(pos, Blocks.BLUE_BANNER.defaultBlockState(), 3);
+        check(level.getBlockState(pos).is(Blocks.BLUE_BANNER), "could not place banner at " + pos);
+        var ray = new ItemStack(BuiltInRegistries.ITEM.get(Microcosm.id("shrink_ray")));
+        player.setItemInHand(InteractionHand.MAIN_HAND, ray);
+        int handoffs = Handoff.count;
+        var hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.NORTH, pos, false);
+        player.setShiftKeyDown(true);
+        try {
+            check(ray.useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit)).consumesAction(), "banner use passed through");
+        } finally {
+            player.setShiftKeyDown(false);
+        }
+        check(settled(true) && handoffs == Handoff.count && !player.getCooldowns().isOnCooldown(ray.getItem()),
+                "pin started travel or cooldown");
+    }
+
+    private long checkFieldwork() {
+        BlockPos pos = banner();
+        var slot = generator.slots().atReal(pos.getX(), pos.getZ());
+        var expected = new Waymark(Level.OVERWORLD, slot.toNormalX(pos.getX() + 0.5), slot.toNormalY(pos.getY() + 0.5),
+                slot.toNormalZ(pos.getZ() + 0.5), DyeColor.BLUE);
+        var ray = player.getMainHandItem();
+        check(ray.is(BuiltInRegistries.ITEM.get(Microcosm.id("shrink_ray"))) && expected.equals(Waymark.read(ray)),
+                "missing or changed ray pin at " + pos);
+        var root = server.getAdvancements().get(Microcosm.id("root"));
+        check(root != null && player.getAdvancements().getOrStartProgress(root).isDone(), "lost original root advancement");
+        long seen = FieldJournal.seen(player);
+        check(seen != 0, "empty survey");
+        LOG.info("[restart] pin {}, survey mask {}, root complete", expected, seen);
+        return seen;
+    }
+
+    private void prepareSurveyLogin(Path world, List<String> data) throws Exception {
+        check(data.size() == 7, "missing fieldwork checkpoint");
+        UUID saved = UUID.fromString(data.get(5)), current = mc.getGameProfile().getId();
+        // Loom can pick a different offline player on each launch. Only touch the checked disposable save.
+        if (!saved.equals(current)) {
+            Path dir = world.resolve("advancements");
+            Files.copy(dir.resolve(saved + ".json"), dir.resolve(current + ".json"));
+            LOG.info("[restart] copied saved advancements for the new offline profile");
+        }
+        // Read before the first terrain sample. Standing in the same spot could earn a lost stamp again.
+        ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
+                surveyAtLogin.complete(FieldJournal.seen(handler.player)));
     }
 
     private void build() {
@@ -411,6 +488,11 @@ final class RestartSmoke {
     private void verify(String mode, List<String> data) throws Exception {
         boolean small = mode.equals("verify");
         waitServer("safe relog", () -> settled(small));
+        if (FIELDWORK && small) {
+            long expected = Long.parseLong(data.get(6));
+            check(surveyAtLogin.get(10, TimeUnit.SECONDS) == expected, "survey changed before first tick");
+            check(onServer(this::checkFieldwork) == expected, "survey changed after login");
+        }
         onServer(() -> {
             safe();
             var item = player.getInventory().getItem(8);

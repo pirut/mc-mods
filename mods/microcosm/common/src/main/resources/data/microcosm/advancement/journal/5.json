@@ -1,0 +1,43 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:mycelium"
+    },
+    "title": {
+      "translate": "microcosm.journal.chapter.5"
+    },
+    "description": {
+      "translate": "advancements.microcosm.journal.5.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "savanna": {
+      "trigger": "minecraft:impossible"
+    },
+    "roots": {
+      "trigger": "minecraft:impossible"
+    },
+    "mushrooms": {
+      "trigger": "minecraft:impossible"
+    },
+    "terraces": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "savanna"
+    ],
+    [
+      "roots"
+    ],
+    [
+      "mushrooms"
+    ],
+    [
+      "terraces"
+    ]
+  ]
+}

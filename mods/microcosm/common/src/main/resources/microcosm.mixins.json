@@ -34,6 +34,7 @@
     "client.EntityRendererMixin",
     "client.FogRendererMixin",
     "client.GameRendererMixin",
+    "client.GuiMixin",
     "client.LevelRendererDepthMixin",
     "client.LevelRendererMixin",
     "client.LocalPlayerMixin",

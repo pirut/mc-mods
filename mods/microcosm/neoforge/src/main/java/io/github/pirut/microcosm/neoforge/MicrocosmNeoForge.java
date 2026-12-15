@@ -1,8 +1,10 @@
 package io.github.pirut.microcosm.neoforge;
 
 import io.github.pirut.microcosm.Discovery;
+import io.github.pirut.microcosm.FieldJournal;
 import io.github.pirut.microcosm.Giants;
 import io.github.pirut.microcosm.net.GiantsPayload;
+import io.github.pirut.microcosm.net.JournalPayload;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import io.github.pirut.microcosm.Microcosm;
@@ -41,6 +43,7 @@ public final class MicrocosmNeoForge {
         };
         // Optional: a player without the mod could not use the ray anyway.
         modBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1").optional()
+                .playToClient(JournalPayload.TYPE, JournalPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.journal(payload)))
                 .playToClient(GiantsPayload.TYPE, GiantsPayload.CODEC, (payload, context) -> context.enqueueWork(() -> ClientHooks.giants(payload)))
                 .playToServer(io.github.pirut.microcosm.net.TinyEditPayload.TYPE, io.github.pirut.microcosm.net.TinyEditPayload.CODEC, (payload, context) -> context.enqueueWork(() -> {
                     if (context.player() instanceof net.minecraft.server.level.ServerPlayer player) io.github.pirut.microcosm.InPlace.edit(player, payload);
@@ -50,6 +53,9 @@ public final class MicrocosmNeoForge {
                         (payload, context) -> context.enqueueWork(() -> ClientHooks.seed(payload)))
                 .playToClient(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE, io.github.pirut.microcosm.net.ZoneLightPayload.CODEC,
                         (payload, context) -> context.enqueueWork(() -> ClientHooks.zoneLight(payload))));
+        FieldJournal.sender = (player, payload) -> {
+            if (player.connection.hasChannel(JournalPayload.TYPE)) PacketDistributor.sendToPlayer(player, payload);
+        };
         TinyWorld.seedSender = (player, payload) -> {
             if (!player.connection.hasChannel(io.github.pirut.microcosm.net.SeedPayload.TYPE)) return false;
             PacketDistributor.sendToPlayer(player, payload);

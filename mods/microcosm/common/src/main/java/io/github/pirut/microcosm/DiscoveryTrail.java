@@ -8,6 +8,7 @@ import javax.annotation.Nullable;
 final class DiscoveryTrail {
     static final int SAMPLE_TICKS = 5;
     private static final int SETTLE = 20 / SAMPLE_TICKS, QUIET = 140 / SAMPLE_TICKS;
+    private final Set<String> surveyed = new HashSet<>();
     private final Set<String> announced = new HashSet<>();
     private String candidate, first;
     private int samples, quiet, missing;
@@ -37,6 +38,15 @@ final class DiscoveryTrail {
         if (crossed || first.equals(name)) return false;
         crossed = true;
         return true;
+    }
+
+    @Nullable String settled() { return samples >= SETTLE ? candidate : null; }
+
+    /** A survey can happen during quiet time, rescue, or after the original crossing milestone. */
+    @Nullable String survey(boolean fireResistant) {
+        String name = settled();
+        if (name == null || ("lava".equals(name) && !fireResistant)) return null;
+        return surveyed.add(name) ? name : null;
     }
 
     /** A lost ray takes priority. Never queue a place name that may be stale by the time it can be shown. */

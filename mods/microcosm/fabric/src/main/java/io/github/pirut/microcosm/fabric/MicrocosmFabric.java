@@ -1,8 +1,10 @@
 package io.github.pirut.microcosm.fabric;
 
 import io.github.pirut.microcosm.Discovery;
+import io.github.pirut.microcosm.FieldJournal;
 import io.github.pirut.microcosm.Giants;
 import io.github.pirut.microcosm.net.GiantsPayload;
+import io.github.pirut.microcosm.net.JournalPayload;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import io.github.pirut.microcosm.Microcosm;
@@ -31,6 +33,10 @@ public final class MicrocosmFabric implements ModInitializer {
         PayloadTypeRegistry.playS2C().register(io.github.pirut.microcosm.net.ZoneLightPayload.TYPE, io.github.pirut.microcosm.net.ZoneLightPayload.CODEC);
         io.github.pirut.microcosm.ZoneLight.sender = (player, payload) -> {
             if (ServerPlayNetworking.canSend(player, io.github.pirut.microcosm.net.ZoneLightPayload.TYPE)) ServerPlayNetworking.send(player, payload);
+        };
+        PayloadTypeRegistry.playS2C().register(JournalPayload.TYPE, JournalPayload.CODEC);
+        FieldJournal.sender = (player, payload) -> {
+            if (ServerPlayNetworking.canSend(player, JournalPayload.TYPE)) ServerPlayNetworking.send(player, payload);
         };
         PayloadTypeRegistry.playS2C().register(GiantsPayload.TYPE, GiantsPayload.CODEC);
         PayloadTypeRegistry.playS2C().register(TinyBuildPayload.TYPE, TinyBuildPayload.CODEC);

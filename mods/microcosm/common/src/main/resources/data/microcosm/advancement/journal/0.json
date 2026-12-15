@@ -1,0 +1,43 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:grass_block"
+    },
+    "title": {
+      "translate": "microcosm.journal.chapter.0"
+    },
+    "description": {
+      "translate": "advancements.microcosm.journal.0.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "meadow": {
+      "trigger": "minecraft:impossible"
+    },
+    "field": {
+      "trigger": "minecraft:impossible"
+    },
+    "desert": {
+      "trigger": "minecraft:impossible"
+    },
+    "plain": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "meadow"
+    ],
+    [
+      "field"
+    ],
+    [
+      "desert"
+    ],
+    [
+      "plain"
+    ]
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:oak_log"
+    },
+    "title": {
+      "translate": "microcosm.journal.chapter.1"
+    },
+    "description": {
+      "translate": "advancements.microcosm.journal.1.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "taiga": {
+      "trigger": "minecraft:impossible"
+    },
+    "jungle": {
+      "trigger": "minecraft:impossible"
+    },
+    "woody": {
+      "trigger": "minecraft:impossible"
+    },
+    "canopy": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "taiga"
+    ],
+    [
+      "jungle"
+    ],
+    [
+      "woody"
+    ],
+    [
+      "canopy"
+    ]
+  ]
+}

@@ -65,6 +65,38 @@ class DiscoveryTrailTest {
         assertEquals(LANDSCAPE, stay("glacier", true));
     }
 
+    @Test void surveysAreDistinctEvenDuringQuietTimeAndWithoutCallingCue() {
+        for (int i = 0; i < 12; i++) {
+            trail.sample(i % 2 == 0 ? "field" : null);
+            assertNull(trail.survey(false));
+            assertNull(trail.settled());
+        }
+        assertEquals(ARRIVAL, stay("meadow", true));
+        assertEquals("meadow", trail.survey(false));
+        for (int i = 0; i < 4; i++) {
+            assertEquals(i == 3, trail.sample("field"));
+            assertEquals(i == 3 ? "field" : null, trail.survey(false));
+            assertEquals(NONE, trail.cue(true, true));
+        }
+        // The countdown can skip cue() entirely. Surveys still work past the second landscape.
+        for (int i = 0; i < 4; i++) assertFalse(trail.sample("desert"));
+        assertEquals("desert", trail.survey(false));
+        assertFalse(trail.sample("desert"));
+        assertNull(trail.survey(false));
+        for (int i = 0; i < 4; i++) assertFalse(trail.sample("meadow"));
+        assertEquals("meadow", trail.settled());
+        assertNull(trail.survey(false));
+    }
+
+    @Test void lavaSurveyNeedsFireResistanceButDoesNotChangeTheOriginalMilestone() {
+        assertEquals(ARRIVAL, stay("meadow", true));
+        for (int i = 0; i < 4; i++) assertEquals(i == 3, trail.sample("lava"));
+        assertNull(trail.survey(false));
+        assertFalse(trail.sample("lava"));
+        assertEquals("lava", trail.survey(true));
+        assertNull(trail.survey(true));
+    }
+
     @Test void aMissingRayGetsOneHintEvenIfALandscapeWasJustShown() {
         assertEquals(ARRIVAL, stay("meadow", true));
         assertEquals(RESCUE, stay("meadow", false));
