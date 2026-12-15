@@ -62,6 +62,7 @@ public final class GiantsClient {
     /** Kinds of thing that could not be drawn this way: tried once, then left out. */
     private static final Set<EntityType<?>> BROKEN = new HashSet<>();
     private static ClientLevel world;
+    private static int localLight;
     private static Slots.Slot lastSlot;
     /** Whether dropped things are ticked so that they turn: given up on the first failure. */
     private static boolean turning = true;
@@ -79,6 +80,7 @@ public final class GiantsClient {
         }
         if (level != world || payload.tiny() != tiny) {
             GHOSTS.clear();
+            localLight = LightTexture.pack(0, 8);
             world = level;
             tiny = payload.tiny();
         }
@@ -229,7 +231,7 @@ public final class GiantsClient {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
                 double walked = Math.sqrt(dx * dx + dz * dz);
                 living.walkAnimation.update(Math.min((float) walked * 4.0F, 1.0F), 0.4F);
-                if (!tiny && !BROKEN.contains(living.getType())) {
+                if (!tiny && Extras.GIANT_STEPS.on() && !BROKEN.contains(living.getType())) {
                     Ambience.step(living, ghost.feet.advance(walked, ghost.toY - ghost.y, living.getBbWidth()));
                 }
             }
@@ -238,10 +240,10 @@ public final class GiantsClient {
     }
 
     /** Use raw sky and block light. Minecraft's light map already accounts for night and storms. */
-    private static int light(ClientLevel level, double x, double y, double z) {
-        BlockPos probe = BlockPos.containing(x, y, z);
+    private static int light(ClientLevel level, BlockPos probe, int fallback) {
         CubeWorld cubes = CubicLevel.at(level, probe.getX(), probe.getZ());
-        return cubes != null && cubes.isLoaded(probe) ? LevelRenderer.getLightColor(level, probe) : LightTexture.pack(0, 15);
+        if (cubes == null || !cubes.isLoaded(probe) || cubes.getBlockState(probe).isSolidRender(level, probe)) return fallback;
+        return LevelRenderer.getLightColor(level, probe);
     }
 
     /**
@@ -274,6 +276,9 @@ public final class GiantsClient {
         // Giants and specks are told of in the normal world's places: a small player sees them through their slot.
         Slots.Slot slot = tiny ? null : Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
         if (!tiny && slot == null) return;
+        // A giant's eyes can be hundreds of blocks away, beyond the loaded cubes or inside a wall.
+        // Keep the last local sample if the listener's cube is briefly missing too.
+        if (!tiny) localLight = light(mc.level, BlockPos.containing(mc.player.getEyePosition()), localLight);
         // A change of render type may flush midway through the herd. Extend the fog for the whole
         // batch, leaving water, blindness and darkness alone. The lens adds its own distant haze.
         boolean clear = !tiny && camera.getFluidInCamera() == FogType.NONE
@@ -293,7 +298,7 @@ public final class GiantsClient {
                 double x = tiny ? gx : slot.toRealX(gx), y = tiny ? gy : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
                 int lit = tiny ? SmallLight.at(mc.level, x, y + 0.01, z)
-                        : light(mc.level, x, y + ghost.entity.getEyeHeight() * size, z);
+                        : light(mc.level, BlockPos.containing(x, y + ghost.entity.getEyeHeight() * size, z), localLight);
                 pose.pushPose();
                 pose.translate(x - eye.x, y - eye.y, z - eye.z);
                 pose.scale(size, size, size);

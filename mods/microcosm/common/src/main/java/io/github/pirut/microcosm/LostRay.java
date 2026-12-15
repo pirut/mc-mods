@@ -6,6 +6,7 @@ import net.minecraft.world.level.GameType;
 /** Progress belongs to one connected player. Releasing any part of the gesture resets it. */
 final class LostRay {
     static final int LENGTH = 60;
+    static final int HELD = -1;
     private int ticks;
 
     static boolean survival(ServerPlayer player) {
@@ -21,9 +22,13 @@ final class LostRay {
         return survival && inSlot && crouching && pitch <= -85 && emptyHands;
     }
 
+    boolean complete() { return ticks == LENGTH; }
+
+    /** Fire once per hold, even if the landing check takes several ticks and then refuses. */
     int tick(boolean pose, boolean hasRay) {
         if (!pose || hasRay) ticks = 0;
-        else if (ticks < LENGTH) ticks++;
+        else if (complete()) return HELD;
+        else ticks++;
         return ticks;
     }
 }

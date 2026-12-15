@@ -38,7 +38,8 @@ public final class Ambience {
     static void tick(Slots.Slot here) {
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;
-        if (mc.level == null || player == null || mc.getCameraEntity() != player || !Extras.GIANT_STEPS.on()
+        if (mc.level == null || player == null || mc.getCameraEntity() != player
+                || (!Extras.GIANT_STEPS.on() && !Extras.SMALL_RAIN.on())
                 || (Shrinking.inside(player) ? here == null : player.getScale() > 0.2F)) player = null;
         if (listener != player || !Objects.equals(slot, here)) {
             WALKERS.clear();
@@ -56,7 +57,7 @@ public final class Ambience {
         ticks++;
         if (quiet > 0) quiet--;
         // During the shrink the giants are still ordinary nearby entities, with a real ground flag.
-        if (slot == null) {
+        if (slot == null && Extras.GIANT_STEPS.on()) {
             IntOpenHashSet near = new IntOpenHashSet();
             for (Entity entity : mc.level.getEntities(player, new AABB(player.position(), player.position()).inflate(9))) {
                 if (!(entity instanceof LivingEntity giant) || !walks(giant)) continue;
@@ -86,7 +87,7 @@ public final class Ambience {
     }
 
     static void step(LivingEntity giant, float impact) {
-        if (impact == 0 || listener == null || quiet > 0) return;
+        if (impact == 0 || listener == null || quiet > 0 || !Extras.GIANT_STEPS.on()) return;
         Vec3 foot = giant.position();
         if (slot != null) foot = new Vec3(slot.toRealX(foot.x), slot.toRealY(foot.y), slot.toRealZ(foot.z));
         double distance = foot.distanceTo(listener.position()) / (slot == null ? 1 : MicroSpace.SCALE);

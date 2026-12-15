@@ -123,4 +123,16 @@ class TravelSiteTest {
         for (int i = 1; i <= 60; i++) assertEquals(i, gesture.tick(true, false));
         assertEquals(60, LostRay.LENGTH);
     }
+
+    @Test void refusedGrowthNeedsAReleaseBeforeAnotherCountdown() {
+        LostRay gesture = new LostRay();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            for (int i = 1; i <= LostRay.LENGTH; i++) assertEquals(i, gesture.tick(true, false));
+            // A cold landing can pause gesture ticks until the server refuses it.
+            assertTrue(gesture.complete());
+            for (int i = 0; i <= LostRay.LENGTH; i++) assertEquals(LostRay.HELD, gesture.tick(true, false));
+            assertEquals(0, gesture.tick(false, false));
+            assertFalse(gesture.complete());
+        }
+    }
 }

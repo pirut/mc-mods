@@ -207,9 +207,12 @@ public final class Weather {
                 || Shrinking.inside(listener) != (slot != null)) return false;
         var blocks = mc.getBlockRenderer();
         double unit = unit();
+        boolean drew = false;
         for (Drop drop : DROPS) {
             double x = drop.x * unit, y = Mth.lerp(partialTick, drop.oy, drop.y) * unit, z = drop.z * unit;
             float wide = (float) (drop.size * unit), high = wide * 1.9F;
+            // The drop rises from y and is taller than it is wide. Enclose it in a cube for the near pass.
+            if (Depths.beyond(x - eye.x - high / 2, y - eye.y, z - eye.z - high / 2, high)) continue;
             pose.pushPose();
             pose.translate(x - eye.x, y - eye.y, z - eye.z);
             pose.scale(wide, high, wide);
@@ -217,6 +220,7 @@ public final class Weather {
             try {
                 int light = slot == null ? SmallLight.at(world, x, y, z) : LevelRenderer.getLightColor(world, POS.set(x, y, z));
                 blocks.renderSingleBlock(WATER, pose, buffers, light, OverlayTexture.NO_OVERLAY);
+                drew = true;
             } catch (RuntimeException failure) {
                 failed = true;
                 DROPS.clear();
@@ -226,6 +230,6 @@ public final class Weather {
                 pose.popPose();
             }
         }
-        return true;
+        return drew;
     }
 }

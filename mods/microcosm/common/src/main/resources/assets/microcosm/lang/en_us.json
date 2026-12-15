@@ -54,6 +54,7 @@
   "microcosm.ray.out_of_reach": "There is no small world this far out, or this high or deep.",
   "microcosm.ray.no_space": "Cannot reserve a small world. Check the server log or try a known spot.",
   "microcosm.ray.busy": "Stand on your own feet to use the Shrink Ray.",
+  "microcosm.ray.danger": "Get to safety before using the Shrink Ray.",
   "microcosm.ray.no_room": "No safe room to grow. Try open, dry ground.",
   "microcosm.small.wont_work": "That block does nothing at this size, so it stays in your hand.",
   "microcosm.small.full": "This block's small world can take no more changes.",

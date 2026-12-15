@@ -6,6 +6,7 @@ import static io.github.pirut.microcosmsmoke.Smoke.onServer;
 import static io.github.pirut.microcosmsmoke.Smoke.run;
 import static io.github.pirut.microcosmsmoke.Smoke.serverPlayer;
 
+import io.github.pirut.chunks3.client.ClientCubeWorld;
 import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Microcosm;
@@ -20,6 +21,7 @@ import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
 import net.minecraft.client.Screenshot;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -58,9 +60,10 @@ final class Survival {
         await("workbench", () -> call(() -> mc().player.blockPosition().equals(start) && mc().player.onGround()
                 && mc().level.getBlockState(table).is(Blocks.CRAFTING_TABLE)));
         craft(table, true);
+        checkDanger();
         shrink();
         earned("root");
-        shot("02-meadow");
+        checkGround(shot("02-meadow"));
         footsteps(start);
         rain();
         check(!onServer(() -> done("landscapes") || done("build")), "earned exploration or building too soon");
@@ -68,17 +71,18 @@ final class Survival {
         earned("build");
         shot("05-built");
         check(!onServer(() -> done("return") || done("revisit")), "earned return or revisit too soon");
+        checkDanger();
         recover();
         earned("return");
         check(onServer(() -> serverPlayer().blockPosition().equals(start.south()) && !done("revisit")),
                 "did not return to the sand, or already earned revisit");
-        shot("06-return");
+        checkGround(shot("06-return"));
         craft(table, false);
         shrink();
         earned("revisit");
         await("the original build after returning", () -> onServer(() -> serverPlayer().serverLevel().getBlockState(built).is(Blocks.OAK_PLANKS))
                 && call(() -> mc().level.getBlockState(built).is(Blocks.OAK_PLANKS)));
-        shot("07-revisit");
+        checkGround(shot("07-revisit"));
         LOG.info("[smoke] Survival complete, revisited planks at {}", built);
     }
 
@@ -178,9 +182,33 @@ final class Survival {
         LOG.info("[smoke] Survival crafted ray in the workbench");
     }
 
+    // Exercise both directions before the normal trip and the lost-ray return.
+    private static void checkDanger() throws Exception {
+        onServer(() -> {
+            var p = serverPlayer();
+            var slots = Microcosm.generator(p.serverLevel()).slots();
+            int version = slots.version();
+            int fire = p.getRemainingFireTicks();
+            var attacker = p.getLastHurtByMob();
+            try {
+                p.setRemainingFireTicks(20);
+                check(!Shrinking.start(p) && !Shrinking.onTrip(p), "ray protected a burning player");
+                p.setRemainingFireTicks(fire);
+                p.setLastHurtByMob(new Cow(EntityType.COW, p.serverLevel()));
+                check(!Shrinking.start(p) && !Shrinking.onTrip(p), "ray protected a player in combat");
+                check(slots.version() == version, "refused ray reserved a slot");
+            } finally {
+                p.setRemainingFireTicks(fire);
+                p.setLastHurtByMob(attacker);
+            }
+            return null;
+        });
+    }
+
     private static void shrink() throws Exception {
         await("ray ready", () -> call(() -> !mc().player.getCooldowns().isOnCooldown(RAY))
                 && onServer(() -> !serverPlayer().getCooldowns().isOnCooldown(RAY)));
+        int before = Handoff.count;
         run(() -> {
             var inv = mc().player.getInventory();
             int slot = inv.findSlotMatchingItem(new ItemStack(RAY));
@@ -190,14 +218,26 @@ final class Survival {
             mc().player.setXRot(8);
             mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND);
         });
-        landed(true);
+        landed(true, before);
     }
 
-    private static void landed(boolean small) throws Exception {
+    private static void landed(boolean small, int before) throws Exception {
+        // The teleport packet can arrive before afterWorld starts holding the old picture.
         await(small ? "small world" : "full size", () -> onServer(() -> {
             var p = serverPlayer();
             return Shrinking.inside(p) == small && !Shrinking.onTrip(p) && p.onGround() && p.isAlive() && p.getScale() >= 0.999;
-        }) && call(() -> Shrinking.inside(mc().player) == small && mc().player.getScale() >= 0.999 && mc().player.onGround() && !Handoff.holding()));
+        }) && call(() -> {
+            var p = mc().player;
+            if (Shrinking.inside(p) != small || p.getScale() < 0.999 || !p.onGround()
+                    || Handoff.count == before || Handoff.holding()) return false;
+            // Assert on the first uncovered view we see. Waiting for meshes here would hide an early release.
+            var world = ClientCubeWorld.current();
+            check(world != null, "lost Cubic terrain on landing");
+            var renderer = world.renderer();
+            int visible = renderer.visibleMeshCount(), calls = renderer.drawCallCount();
+            check(visible > 0 && calls > 0, "landed with " + visible + " visible meshes and " + calls + " draw calls");
+            return true;
+        }));
     }
 
     private void footsteps(BlockPos start) throws Exception {
@@ -294,6 +334,7 @@ final class Survival {
     }
 
     private static void recover() throws Exception {
+        int before = Handoff.count;
         onServer(() -> {
             var p = serverPlayer();
             int slot = p.getInventory().findSlotMatchingItem(new ItemStack(RAY));
@@ -332,18 +373,33 @@ final class Survival {
                 mc().player.setXRot(20);
             });
         }
-        landed(false);
+        landed(false, before);
     }
 
-    private void shot(String name) throws Exception {
+    // At noon the meadow and sand both have more green than blue. Sample below the crosshair,
+    // above the hotbar and left of the ray so even a block outline against empty sky fails.
+    private static void checkGround(Path file) throws Exception {
+        var image = ImageIO.read(file.toFile());
+        int w = image.getWidth(), h = image.getHeight(), ground = 0, samples = 0;
+        for (int y = h * 2 / 3; y < h * 4 / 5; y += 4) for (int x = w / 4; x < w * 3 / 5; x += 4) {
+            int rgb = image.getRGB(x, y);
+            if ((rgb >> 8 & 255) > (rgb & 255) + 12) ground++;
+            samples++;
+        }
+        check(ground > samples / 2, file + " shows too little ground (" + ground + "/" + samples + " samples)");
+    }
+
+    private Path shot(String name) throws Exception {
         String file = "survival-" + name + ".png";
         int tick = call(() -> mc().player.tickCount);
         await("frame for " + file, () -> call(() -> mc().player.tickCount >= tick + 2 && !Handoff.holding()));
         var saved = new CompletableFuture<String>();
         run(() -> Screenshot.grab(out.toFile(), file, mc().getMainRenderTarget(), message -> saved.complete(message.getString())));
         String result = saved.get(30, TimeUnit.SECONDS);
-        check(Files.size(out.resolve("screenshots").resolve(file)) > 0, result);
+        Path path = out.resolve("screenshots").resolve(file);
+        check(Files.size(path) > 0, result);
         LOG.info("[smoke] Survival saved {}", file);
+        return path;
     }
 
     private static void await(String what, Callable<Boolean> ready) throws Exception {

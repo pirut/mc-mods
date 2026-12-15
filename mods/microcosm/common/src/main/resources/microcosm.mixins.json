@@ -6,6 +6,7 @@
   "mixins": [
     "ArrowScaleMixin",
     "BlockItemMixin",
+    "ChunkMapMixin",
     "EntityMixin",
     "EntityScaleMixin",
     "ExperienceOrbScaleMixin",

@@ -34,6 +34,10 @@ ray has a ten-second cooldown. Use it again to grow back where your feet are now
 while the ground loads. The ray checks the floor and headroom, and can move you up to one normal block
 sideways to grow. If it can't find a safe spot, move away from low ceilings, water or hazards and try again.
 
+In Survival, the ray won't shrink or grow you while your head is underwater, you're in lava or you're on
+fire. After a mob or another player hits you, give it about five seconds before trying again. These checks
+don't start the cooldown. You stay protected from ordinary damage while the ray holds you still.
+
 Stay in a landscape for about a second to see its name and the block it comes from. Try walking from grass
 onto sand. The Microcosm advancements track your first trip, finding two landscapes in one visit, placing a
 block while small, growing back and shrinking again. A new visit starts a fresh landscape count.
@@ -43,7 +47,7 @@ block while small, growing back and shrinking again. A new visit starts a fresh 
 In **Survival**, empty both hands, look straight up and hold crouch for three seconds. Keep looking up until
 the countdown ends. Letting go or looking away resets it. A ray anywhere in your inventory or on the inventory
 cursor blocks the gesture. It uses the same landing checks as the ray and gives you no replacement item.
-In Creative, take another ray from the inventory.
+If there’s no room to grow, release crouch before trying again. In Creative, take another ray from the inventory.
 
 If you disconnect halfway through a change, rejoin and let the ground load. Microcosm checks for room to
 restore full size nearby. If that fails in the Cubic Overworld, it looks for safe ground near world spawn.

@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.RelativeMovement;
 import net.minecraft.world.entity.ai.attributes.Attribute;
@@ -130,8 +131,19 @@ public final class Shrinking {
         return io.github.pirut.chunks3.CubicLevel.of(level) instanceof ServerCubeWorld world ? world : null;
     }
 
-    /** The ray and the lost-ray gesture share every growth check. */
+    /** A manual use of the ray, in either direction. */
     public static boolean start(ServerPlayer player) {
+        return start(player, true);
+    }
+
+    private static boolean inDanger(ServerPlayer player) {
+        // Vanilla forgets an attacker after 100 ticks or when it dies. A fall alone doesn't count.
+        var attacker = player.getLastHurtByMob();
+        return player.isEyeInFluid(FluidTags.WATER) || player.isInLava() || player.isOnFire()
+                || (attacker != null && attacker != player);
+    }
+
+    private static boolean start(ServerPlayer player, boolean usingRay) {
         ServerLevel level = player.serverLevel();
         MicroGenerator generator = Microcosm.generator(level);
         ServerCubeWorld world = cubes(level);
@@ -139,14 +151,18 @@ public final class Shrinking {
         Session session = session(level);
         if (!player.isAlive() || session.trips.containsKey(player) || player.getTags().contains(TAG)) return false;
         if (player.isPassenger() || player.isSleeping()) return refuse(player, "microcosm.ray.busy");
+        Slots.Slot slot = null;
         if (inside(player)) {
-            Slots.Slot slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
+            slot = generator.slots().atReal(player.getBlockX(), player.getBlockZ());
             if (slot == null) return rescue(session, player, world);
+        }
+        if (usingRay && LostRay.survival(player) && inDanger(player)) return refuse(player, "microcosm.ray.danger");
+        if (slot != null) {
             Vec3 at = new Vec3(slot.toNormalX(player.getX()), slot.toNormalY(player.getY()), slot.toNormalZ(player.getZ()));
             return begin(session, player, new Trip(player, world, new TravelSite(at, Search.GROW), slot));
         }
         if (!MicroSpace.covers(player.getBlockX(), player.getBlockY(), player.getBlockZ())) return refuse(player, "microcosm.ray.out_of_reach");
-        Slots.Slot slot = generator.slots().give(player.getBlockX(), player.getBlockY(), player.getBlockZ());
+        slot = generator.slots().give(player.getBlockX(), player.getBlockY(), player.getBlockZ());
         if (slot == null) return refuse(player, "microcosm.ray.no_space");
         Vec3 at = new Vec3(slot.toRealX(player.getX()), slot.toRealY(player.getY()), slot.toRealZ(player.getZ()));
         return begin(session, player, new Trip(player, world, new TravelSite(at, Search.ENTRY), slot));
@@ -164,7 +180,9 @@ public final class Shrinking {
             }
             if (!player.getTags().contains(TAG) && !player.addTag(TAG)) return refuse(player, "microcosm.travel.failed");
             hold(player, true);
-            session.escapes.remove(player);
+            // Keep the spent gesture through a pending landing check. A crossing cancels a partial hold.
+            LostRay gesture = session.escapes.get(player);
+            if (gesture != null && !gesture.complete()) session.escapes.remove(player);
             session.trips.put(player, trip);
             if (trip.back != null && Extras.SMALL_SOUNDS.on()) {
                 session.level.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BEACON_ACTIVATE,
@@ -242,7 +260,13 @@ public final class Shrinking {
             }
         }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-            if (session.trips.containsKey(player)) continue;
+            if (session.trips.containsKey(player)) {
+                // A release while waiting for terrain also arms the next gesture.
+                if (session.escapes.containsKey(player) && (!escapePose(player) || LostRay.hasRay(player))) {
+                    session.escapes.remove(player);
+                }
+                continue;
+            }
             if (!player.isAlive()) {
                 session.escapes.remove(player);
                 session.retry.remove(player);
@@ -271,10 +295,14 @@ public final class Shrinking {
         return session != null && session.escapes.containsKey(player);
     }
 
-    private static boolean escape(Session session, ServerPlayer player, boolean inZone) {
-        boolean pose = LostRay.pose(LostRay.survival(player),
-                inZone && !player.isPassenger() && !player.isSleeping(), player.isShiftKeyDown(), player.getXRot(),
+    private static boolean escapePose(ServerPlayer player) {
+        return LostRay.pose(LostRay.survival(player),
+                !player.isPassenger() && !player.isSleeping(), player.isShiftKeyDown(), player.getXRot(),
                 player.getMainHandItem().isEmpty() && player.getOffhandItem().isEmpty());
+    }
+
+    private static boolean escape(Session session, ServerPlayer player, boolean inZone) {
+        boolean pose = inZone && escapePose(player);
         boolean hasRay = pose && LostRay.hasRay(player);
         LostRay gesture = session.escapes.get(player);
         if (gesture == null) {
@@ -282,16 +310,15 @@ public final class Shrinking {
             gesture = new LostRay();
             session.escapes.put(player, gesture);
         }
+        boolean complete = gesture.complete();
         int ticks = gesture.tick(pose, hasRay);
+        if (ticks == LostRay.HELD) return false;
         if (ticks == 0) {
             session.escapes.remove(player);
-            refuse(player, "microcosm.travel.cancel");
+            if (!complete) refuse(player, "microcosm.travel.cancel");
             return false;
         }
-        if (ticks == LostRay.LENGTH) {
-            session.escapes.remove(player);
-            return start(player);
-        }
+        if (ticks == LostRay.LENGTH) return start(player, false);
         if (ticks % 20 == 1) player.displayClientMessage(Component.translatable("microcosm.travel.escape",
                 (LostRay.LENGTH - ticks + 19) / 20), true);
         return false;
