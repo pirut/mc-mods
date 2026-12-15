@@ -107,12 +107,12 @@ public final class GiantsClient {
                 if (!fresh) place(ghost);
             }
             if (giant.pose() >= 0 && giant.pose() < POSES.length) ghost.entity.setPose(POSES[giant.pose()]);
-            double dy = giant.y() - ghost.toY;
-            if (!fresh && Footfalls.discontinuity(giant.x() - ghost.toX, dy, giant.z() - ghost.toZ)) fresh = true;
+            double dx = giant.x() - ghost.toX, dy = giant.y() - ghost.toY, dz = giant.z() - ghost.toZ;
+            if (!fresh && Footfalls.discontinuity(dx, dy, dz)) fresh = true;
             if (fresh || tiny || !Extras.GIANT_STEPS.on() || !(ghost.entity instanceof LivingEntity living) || !Ambience.walks(living)) {
                 ghost.feet.reset();
             } else {
-                ghost.feet.target(giant.y(), dy);
+                ghost.feet.target(giant.y(), dy, Math.hypot(dx, dz), 2);
             }
             ghost.toX = giant.x();
             ghost.toY = giant.y();

@@ -68,8 +68,9 @@ public final class Ambience {
                     feet.reset();
                     continue;
                 }
-                feet.target(entity.getY(), dy);
-                if (entity.onGround()) step(giant, feet.advance(Math.hypot(dx, dz), 0, giant.getBbWidth()));
+                double walked = Math.hypot(dx, dz);
+                feet.target(entity.getY(), dy, walked, 1);
+                if (entity.onGround()) step(giant, feet.advance(walked, 0, giant.getBbWidth()));
             }
             WALKERS.keySet().removeIf(id -> !near.contains(id));
             finish();
