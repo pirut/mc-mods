@@ -404,6 +404,8 @@ final class Survival {
             });
         }
         landed(false, before);
+        // A return teleport can restore the upward recovery pitch. Aim at the sand after landing.
+        run(() -> mc().player.setXRot(20));
     }
 
     // At noon the meadow and sand both have more green than blue. Sample below the crosshair,
