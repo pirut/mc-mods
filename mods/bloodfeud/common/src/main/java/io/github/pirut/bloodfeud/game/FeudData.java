@@ -68,6 +68,8 @@ public final class FeudData extends SavedData {
         tag.putInt("version", VERSION);
         tag.putLong("lastNight", feud.lastNight);
         tag.putLong("nextWorksite", feud.nextWorksite);
+        tag.putLong("nextCaravan", feud.nextCaravan);
+        if (!feud.caravans.isEmpty()) tag.put("caravans", saveCaravans(feud)); // trades on their way (TRADE.md)
         ListTag brutes = new ListTag();
         for (Brute b : feud.brutes.values()) brutes.add(saveBrute(b, registries));
         tag.put("brutes", brutes);
@@ -341,6 +343,9 @@ public final class FeudData extends SavedData {
             t.putLongArray("cells", cells);
         }
         if (!p.worksites.isEmpty()) t.put("worksites", saveWorksites(p));
+        if (p.armed > 0) t.putInt("armed", p.armed); // its grunts' kit (CRAFTS.md)
+        if (p.armoured > 0) t.putInt("armoured", p.armoured);
+        if (p.plated > 0) t.putInt("plated", p.plated);
         if (!p.noRoom.isEmpty()) {
             CompoundTag nr = new CompoundTag();
             for (Map.Entry<Integer, java.util.Set<Long>> e : p.noRoom.entrySet()) {
@@ -387,6 +392,47 @@ public final class FeudData extends SavedData {
             l.add(c);
         }
         return l;
+    }
+
+    private static ListTag saveCaravans(Feud f) {
+        ListTag l = new ListTag();
+        for (io.github.pirut.bloodfeud.feud.Caravan c : f.caravans.values()) {
+            CompoundTag t = new CompoundTag();
+            t.putLong("id", c.id);
+            t.putUUID("buyer", c.buyer);
+            t.putUUID("seller", c.seller);
+            t.putString("dim", c.dimension);
+            t.putString("give", Resource.values()[c.give].key());
+            t.putDouble("giveAmount", c.giveAmount);
+            t.putString("take", Resource.values()[c.take].key());
+            t.putDouble("takeAmount", c.takeAmount);
+            t.putLongArray("route", c.route);
+            t.putDouble("length", c.length);
+            t.putBoolean("back", c.back);
+            t.putDouble("progress", c.progress);
+            t.putLong("movedAt", c.movedAt);
+            CompoundTag load = new CompoundTag();
+            for (Resource r : Resource.values()) if (c.load[r.ordinal()] > 0) load.putDouble(r.key(), c.load[r.ordinal()]);
+            t.put("load", load);
+            l.add(t);
+        }
+        return l;
+    }
+
+    static void loadCaravans(ListTag list, Feud f) {
+        for (Tag raw : list) {
+            CompoundTag t = (CompoundTag) raw;
+            Resource give = Resource.byKey(t.getString("give")), take = Resource.byKey(t.getString("take"));
+            if (give == null || take == null || !t.hasUUID("buyer") || !t.hasUUID("seller")) continue;
+            io.github.pirut.bloodfeud.feud.Caravan c = new io.github.pirut.bloodfeud.feud.Caravan(t.getLong("id"), t.getUUID("buyer"),
+                    t.getUUID("seller"), t.getString("dim"), give.ordinal(), finite(t.getDouble("giveAmount")), take.ordinal(),
+                    finite(t.getDouble("takeAmount")), t.getLongArray("route"), finite(t.getDouble("length")), t.getLong("movedAt"));
+            c.back = t.getBoolean("back");
+            c.progress = Math.max(0, finite(t.getDouble("progress")));
+            CompoundTag load = t.getCompound("load");
+            for (Resource r : Resource.values()) if (load.contains(r.key())) c.load[r.ordinal()] = Math.max(0, finite(load.getDouble(r.key())));
+            f.caravans.put(c.id, c);
+        }
     }
 
     static void loadWorksites(ListTag list, Pack p) {
@@ -457,6 +503,9 @@ public final class FeudData extends SavedData {
         }
         for (long k : t.getLongArray("cells")) p.cells.add(k);
         loadWorksites(t.getList("worksites", Tag.TAG_COMPOUND), p);
+        p.armed = Math.max(0, t.getInt("armed"));
+        p.armoured = Math.max(0, t.getInt("armoured"));
+        p.plated = Math.max(0, t.getInt("plated"));
         CompoundTag nr = t.getCompound("noRoom");
         for (io.github.pirut.bloodfeud.feud.Worksite.Kind k : io.github.pirut.bloodfeud.feud.Worksite.Kind.values()) {
             long[] cells = nr.getLongArray(k.key());
@@ -649,6 +698,11 @@ public final class FeudData extends SavedData {
                 BloodFeud.LOG.warn("Skipped an abandoned site that couldn't be read: {}", e.toString());
             }
         }
+        loadCaravans(tag.getList("caravans", Tag.TAG_COMPOUND), f);
+        f.caravans.values().removeIf(c -> f.pack(c.buyer) == null);
+        long nextC = Math.max(1, tag.getLong("nextCaravan"));
+        for (io.github.pirut.bloodfeud.feud.Caravan c : f.caravans.values()) nextC = Math.max(nextC, c.id + 1);
+        f.nextCaravan = nextC;
         long next = Math.max(1, tag.getLong("nextWorksite"));
         for (io.github.pirut.bloodfeud.feud.Pack p : f.packs.values()) {
             for (io.github.pirut.bloodfeud.feud.Worksite w : p.worksites) next = Math.max(next, w.id + 1);

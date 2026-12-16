@@ -60,6 +60,18 @@ laboratório: valem pela forma, não pelo milissegundo.
 | AC-46 | GameTest `playersRobAndWreckWorksites` e `worksitesAreBuiltAndMended` | passa: colher uma cultura madura rouba, partir uma vedação estraga, os Brutos lembram-se; o estrago é visto e reparado |
 | AC-47 | cenário `sites` | passa: p95 do mod 0,54 a 1,2 ms com obras, trabalhadores, marcos e mineiros; a parte das obras 0,17 a 0,37 ms (D-48) |
 | AC-48 | `WorksCalibrationTest` | passa: 41 clãs, 7,2 capangas, nível 1,56 contra 35, 5,8 e 1,58 sem obras (D-47) |
+| AC-49 | `CraftsTest`, `SaveCompatTest` | passa: vacas dão couro, ovelhas lã, porcos só mais comida; gravados |
+| AC-50 | `CraftsTest` | passa: oficinas ao nível certo, a 3 chunks da povoação, nunca duas do mesmo tipo (torres à parte); mesma semente, mesmas escolhas |
+| AC-51 | `CraftsTest` | passa: o celeiro sobe os limites; curtume e forja equipam só até onde as reservas e os capangas chegam; meio destruída não faz nada |
+| AC-52 | `CraftsTest`, `LegacyEquivalenceTest` | passa: equipamento e torres tornam o clã mais forte; sem obras, a força e o motor antigo ficam iguais |
+| AC-53 | GameTest `hallsStandAndGruntsWearTheirKit` e cenário `sites --tier outpost` | passa: 29 oficinas de pé em terreno real, iguais depois de um reinício real; guardas a trabalhar (D-50) |
+| AC-54 | GameTest `hallsStandAndGruntsWearTheirKit` | passa: um capanga de um clã equipado sai com armadura de couro e arma de ferro |
+| AC-55 | `WorksCalibrationTest` | passa: 42 clãs, 7,8 capangas, nível 1,40 contra 35, 5,8 e 1,58 sem obras; 1,8 oficinas e 2 capangas armados por clã (D-50) |
+| AC-56 | `CaravanTest` | passa: a taxa fica entre o que cada lado aceita, o mais ganancioso leva a melhor parte, nunca se paga mais do que se tem, sem acordo quando nenhum preço serve |
+| AC-57 | `CaravanTest`, `SaveCompatTest` | passa: os recursos conservam-se na ida, na entrega e na volta; roubo e caravana desfeita tiram só o que se perdeu; uma caravana de cada vez; a rota contorna o rio pelo vau |
+| AC-58 | GameTest `caravansWalkAndCanBeRobbed` e cenário `trade` | passa: mulas com a carga nos baús, escolta a andar, roubo, escolta morta deixa as mulas; caravanas reais na estrada, uma de volta a casa, iguais depois de um reinício (D-52) |
+| AC-59 | cenário `trade` | passa: p95 do mod 0,88 ms com caravanas na estrada (D-52) |
+| AC-60 | `WorksCalibrationTest` | passa: 41 clãs, 8,1 capangas (no limite de 1,4 vezes), nível 1,40, 88 trocas (D-52) |
 
 Correr: `./gradlew :bloodfeud:neoforge:test :bloodfeud:fabric:test`. O laboratório corre à mão com
 `StrategyLab packs noites semente on|off [raio] [uniform|varied]` (classe de teste em `common/src/test`).
@@ -833,6 +845,83 @@ falta (sem o fator 0,6 por cada obra do mesmo tipo, os pastos quase não apareci
 cuidaram das culturas, não colheram (a colheita está provada no teste, com culturas maduras). No NeoForge, os testes
 unitários passam e o mixin usa os nomes do próprio jogo, mas só o Fabric foi corrido com um jogador a partir blocos.
 
+## Ofícios (CRAFTS.md)
+
+### D-49 Forja, celeiro, curtume e tear, e torres, com couro e lã
+
+(a) Terceira parte antes das Vendetas e da sala de guerra: o que o clã faz com a terra e as reservas que tem.
+(b) Escolhas do utilizador: entram os **quatro ofícios** (forja, celeiro e armazém, curtume e tecelagem, muralhas e
+torres); **couro e lã são recursos novos** (sétimo e oitavo), dados pelos pastos; os ofícios constroem-se **como obras
+no território**, perto da povoação, com blocos reais; os jogadores podem **roubá-los e destruí-los**, como as obras.
+O desenho e os critérios (AC-49 a AC-55) estão no CRAFTS.md. (c) Os ofícios são obras de quatro tipos novos: herdam o
+que as obras já sabem (construção, estado, roubo, estragos, reparação, mudança de dono, gravação), por isso o trabalho
+novo é o que fazem. O efeito militar entra na força do clã (incursões) e vê-se nos capangas (o equipamento com que
+saem), não em números escondidos. As "muralhas" ficam como torres de vigia em chunks junto à povoação: uma muralha à
+volta do acampamento pediria mexer no construtor da povoação (código do dono), e o utilizador escolheu obras no
+território. (d) Sem obras (território desligado), não há couro, lã nem ofícios, e a força dos clãs fica igual
+(INV-3, teste de equivalência com o motor antigo). Rejeitado por agora: o ofício de cerco (máquinas para as
+incursões), porque toca nos cercos do dono e nas Vendetas, que esperam a resposta dele (pirut/mc-mods#112).
+
+### D-50 Os ofícios, feitos e medidos (C1 e C2)
+
+(a) O D-49 fixou o desenho; esta entrada diz o que a construção mostrou. (b) e (c):
+- **A povoação cresce por cima das obras.** Num teste, o acampamento que o construtor do clã ergue à volta de casa
+  cobriu de terra batida o chão de uma quinta e de um celeiro construídos no chunk ao lado. No jogo seria igual quando
+  a povoação sobe de nível (uma vila chega a 29 blocos do centro). Agora nenhuma obra fica a menos de 32 blocos do
+  centro da povoação (mais o seu próprio raio), as obras da terra só a partir do segundo anel de chunks e as oficinas
+  no terceiro.
+- **Terceiro anel.** Com as oficinas no segundo e terceiro anéis, um cenário real (10 postos avançados, 5 noites) deu
+  4338 recusas "perto da povoação" e 11 oficinas de pé; só no terceiro, 1806 recusas e **29 oficinas de pé** (10
+  celeiros, 6 curtumes, 5 forjas, 8 torres), mais 5 quintas e 6 pastos, todas iguais depois de parar e arrancar.
+- **Equipamento.** No mesmo cenário, clãs com 10 a 14 capangas em armadura de couro em 12 a 15, e outros com 4 armados.
+  Ninguém chegou à malha e ferro em 5 noites: precisa de curtume e forja no mesmo clã. **p95 do mod 1,24 ms**, a parte
+  das obras 0,86 ms; 28 trabalhadores e guardas à vista.
+- **Laboratório.** Com ofícios: 42 clãs, 7,8 capangas, nível 1,40 (sem obras: 35, 5,8 e 1,58), 1,8 oficinas de pé e 2
+  capangas armados por clã. O nível desce um pouco porque madeira e pedra vão para as oficinas; fica dentro da margem
+  (0,8 a 1,4 vezes).
+- **Pormenores do jogo.** A lanterna do celeiro pendura-se do telhado (pousada sobre ar, caía e a obra contava como
+  estragada); o vigia sobe à torre de uma vez, ao chegar ao pé da escada (os mobs não sobem escadas pelos caminhos).
+(d) Por fazer: o critério de trabalho do cenário (AC-45) só conta colheitas, árvores e pesca, que não houve nesta volta
+(culturas ainda verdes, nenhuma serração nem pescaria de pé); as entregas (20) e os animais (27) mostram trabalho. Um
+tick dos trabalhadores chegou a 17,7 ms uma vez, fora da janela medida; fica para ver.
+
+## Comércio (TRADE.md)
+
+### D-51 Caravanas, preços pela falta, e depois rotas e estradas
+
+(a) O comércio era uma troca instantânea e invisível de 3 por 3 (D-8). Com oito recursos repartidos pela terra, obras e
+ofícios, o utilizador quer explorá-lo a sério. (b) Escolhas do utilizador: seguir a recomendação, **caravanas e preços
+primeiro**, depois **rotas, estradas e portagens**, depois **o jogador como comerciante** (que espera a resposta do
+dono às Vendetas, pirut/mc-mods#112); caravanas de **mulas carregadas com escolta** (matar a escolta deixa as mulas e a
+carga); preços em **troca direta com taxa**, sem moeda; estradas com **blocos reais** só em chão natural. O desenho e os
+critérios (AC-56 a AC-60) estão no TRADE.md. (c) O estratega continua a decidir quem troca o quê com quem; as condições
+(a taxa) acertam-se no motor, ao executar, entre o que cada lado aceitaria, mais perto do lado mais ganancioso: o
+contrato do estratega não muda e os testes de equivalência continuam a valer. A caravana é estado do motor, como a
+frente dos mineiros: anda fora de vista ao passo de quem caminha, e o jogo só a mostra (e a move) quando há quem veja.
+Fecha o A15 (intercetar caravanas). (d) Rejeitado: moeda (esmeraldas), por ser um recurso novo sem uso próprio e mais
+uma reafinação; caravanas que só existem à vista (um clã que ninguém vê teria comércio instantâneo, outro não).
+
+### D-52 Caravanas e preços, feitos e medidos (R1)
+
+(a) O D-51 fixou o desenho; esta entrada diz o que a construção mostrou. (b) e (c):
+- **Preços colados ao máximo.** Com um clã cheio de madeira e outro sem nenhuma, o intervalo entre o que cada lado
+  aceita é enorme (de 0,03 a 70 por 1), e o meio desse intervalo batia sempre no limite de 5 por 1: num servidor real,
+  todas as trocas saíram a 5 por 1, nos dois sentidos. Agora o acordo é a média geométrica dos dois extremos (inclinada
+  para o mais ganancioso): no mesmo cenário saíram 1,55, 0,84 e 0,44.
+- **Mulas sem baú e mulas sufocadas.** Pôr o baú numa mula não lhe muda o inventário (o jogo fá-lo noutro método, que
+  não é público); a mula passa a ser criada com o baú já nos dados, como o jogo a carrega. E a caravana aparecia no
+  centro do acampamento do comprador, que o construtor ia erguendo por cima: as mulas vão para um sítio seguro perto do
+  ponto da rota.
+- **Ritmo.** À vista, a escolta andava a uns 0,6 blocos por segundo (parava em cada ponto da rota); agora segue logo
+  para o seguinte e anda mais depressa, e fora de vista a caravana anda a 90 blocos por minuto.
+- **Cenário `trade`** (servidor real, 5 acampamentos a 260 a 450 blocos uns dos outros, metade com madeira e metade com
+  minério, 4 noites com 3 minutos de dia): 4 caravanas, todas vistas na estrada com mulas e escolta, uma de volta a casa
+  com a troca feita, as outras a caminho e iguais depois de parar e arrancar. **p95 do mod 0,88 ms**; o pior tick das
+  caravanas, 9,6 ms, é o de uma caravana a entrar no mundo (três capangas e duas mulas de uma vez).
+- **Laboratório:** 41 clãs, 8,1 capangas, nível 1,40, 88 trocas. Os capangas ficam no limite da margem (1,4 vezes os
+  5,8 sem obras): as caravanas atrasam as trocas, e um clã que espera pela madeira gasta menos e cria mais capangas.
+(d) Por fazer: rotas, estradas e portagens (R2); o jogador como comerciante (R3, depois da resposta do dono às Vendetas).
+
 ## Ambiguidades do blueprint
 
 | ID | Estado | Resolução |
@@ -851,7 +940,7 @@ unitários passam e o mixin usa os nomes do próprio jogo, mas só o Fabric foi 
 | A12 | Resolvido | O custo de guerra (`raidCost`) mantém-se |
 | A13 | Resolvido | Economia abstrata substituída por recursos tipados (D-5) |
 | A14 | Resolvido | Amostragem do ruído de biomas, sem ler blocos (D-5) |
-| A15 | Em parte | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: não feito |
+| A15 | Resolvido | Roubar minério: matar um mineiro deixa cair a carga (D-38). Intercetar caravanas: as trocas viajam em caravanas de mulas com escolta que se podem roubar ou desfazer (D-51, D-52) |
 | A16 | Resolvido | A hipótese "o softmax e o ruído causam a divergência" foi falsificada; a nova formulação foi aceite (D-6) |
 | A17 | Resolvido | O Clojure (EPL-1.0) foi trocado pelo Kawa (MIT), compatível com LGPL/GPL (D-35) |
 | A18 | Para depois | Ver ao vivo os packs e os seus líderes a fazer incursões (hoje só se sabe delas pelas notícias): o utilizador viu a de um rival sem ver os mobs. Fica para depois das Vendetas e da sala de guerra, que lhe dão a forma |

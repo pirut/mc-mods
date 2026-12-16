@@ -34,7 +34,7 @@ class WorksitesTest {
         return f;
     }
 
-    /** A settled pack at the origin holding the chunks within two of home. */
+    /** A settled pack at the origin holding the chunks within three of home. */
     static Pack pack(Feud f) {
         Brute boss = f.rise(Family.ROTTEN.defaultType, Family.ROTTEN, OW, 8, 8, null, null, null, null, 0);
         Pack p = f.form(boss, PLACES, 0, 6);
@@ -44,7 +44,7 @@ class WorksitesTest {
         p.homeZ = 8;
         p.settling = false;
         f.updateSettlement(p);
-        for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) p.cells.add(Territory.key(x, z));
+        for (int x = -3; x <= 3; x++) for (int z = -3; z <= 3; z++) p.cells.add(Territory.key(x, z));
         return p;
     }
 
@@ -62,10 +62,11 @@ class WorksitesTest {
         p.stores[Resource.WOOD.ordinal()] = 10;
         p.stores[Resource.STONE.ordinal()] = 5;
         night(f, 1);
-        assertEquals(1, p.worksites.size(), "one worksite under way");
-        Worksite w = p.worksites.get(0);
+        List<Worksite> land = p.worksites.stream().filter(x -> !x.kind.hall()).toList();
+        assertEquals(1, land.size(), "one worksite under way");
+        Worksite w = land.get(0);
         assertEquals(Worksite.Kind.FARM, w.kind);
-        assertEquals(Territory.key(1, 0), w.cell, "the nearest fertile chunk, never home");
+        assertEquals(Territory.key(2, 0), w.cell, "the nearest fertile chunk clear of the settlement");
         assertTrue(w.built < 1, "under way, not built");
     }
 
@@ -77,9 +78,10 @@ class WorksitesTest {
         p.stores[Resource.WOOD.ordinal()] = 0;
         p.stores[Resource.STONE.ordinal()] = 5;
         night(f, 1);
-        assertEquals(1, p.worksites.size());
-        assertEquals(Worksite.Kind.LUMBER, p.worksites.get(0).kind);
-        assertTrue(Territory.cx(p.worksites.get(0).cell) < 0, "in the forest");
+        List<Worksite> land = p.worksites.stream().filter(x -> !x.kind.hall()).toList();
+        assertEquals(1, land.size());
+        assertEquals(Worksite.Kind.LUMBER, land.get(0).kind);
+        assertTrue(Territory.cx(land.get(0).cell) < 0, "in the forest");
     }
 
     @Test
@@ -89,7 +91,9 @@ class WorksitesTest {
         p.stores[Resource.FOOD.ordinal()] = 0;
         p.stores[Resource.WOOD.ordinal()] = 10;
         p.stores[Resource.STONE.ordinal()] = 5;
+        p.worksites.removeIf(x -> x.kind.hall()); // the land's worksites only, here
         night(f, 1);
+        p.worksites.removeIf(x -> x.kind.hall());
         Worksite first = p.worksites.get(0);
         double woodBefore = p.stores[Resource.WOOD.ordinal()];
         f.noRoom(p, first);
@@ -97,11 +101,12 @@ class WorksitesTest {
         assertTrue(p.stores[Resource.WOOD.ordinal()] > woodBefore, "paid back");
         p.stores[Resource.FOOD.ordinal()] = 0;
         night(f, 2);
+        p.worksites.removeIf(x -> x.kind.hall());
         assertEquals(1, p.worksites.size());
         assertNotEquals(first.cell, p.worksites.get(0).cell, "not the chunk with no room");
         assertTrue(p.worksites.get(0).id > first.id, "ids are never reused");
         night(f, 3); // still under way after one more night? then nothing new starts beside it
-        long underWay = p.worksites.stream().filter(w -> !w.whole()).count();
+        long underWay = p.worksites.stream().filter(w -> !w.kind.hall() && !w.whole()).count();
         assertTrue(underWay <= 1, "one at a time");
     }
 

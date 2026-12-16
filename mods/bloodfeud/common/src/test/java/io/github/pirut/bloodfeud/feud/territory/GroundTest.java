@@ -91,6 +91,7 @@ class GroundTest {
         for (int r = 0; r < Resource.COUNT; r++) {
             double want = t.want(r);
             double lack = want > 0 ? Math.max(0, Math.min(1, (want - a.stores()[r]) / want)) : 0;
+            if (io.github.pirut.bloodfeud.feud.strategy.Terrain.AVERAGE[r] <= 0) continue; // leather and wool: no land gives them
             sum += lack * Math.max(0, b.ground()[r] / io.github.pirut.bloodfeud.feud.strategy.Terrain.AVERAGE[r] - 0.8);
         }
         return sum;

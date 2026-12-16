@@ -92,6 +92,19 @@ made. Take it, harvest its crops, kill or lead away its animals, or break the wo
 mends it when it can, and remembers who did it. A worksite goes with its chunk when another pack takes the ground.
 See [WORKSITES.md](WORKSITES.md).
 
+**Crafts.** Near its settlement a pack raises halls: a **granary** (its stores hold half as much again), a **tannery
+and loom** (hides and wool from its pens become armour), a **forge** (ore and wood become weapons, and plate over the
+armour; its Brutes are a tier better armed) and **watchtowers** (it holds its home better against raids). Its grunts
+then come out in its kit: dyed leather in its colour, chainmail and iron, iron swords and axes. Pens now give
+**leather** (cows) and **wool** (sheep). A smith works the anvil, a tanner the racks, a lookout stands on each tower;
+the halls can be robbed and wrecked like worksites. See [CRAFTS.md](CRAFTS.md).
+
+**Trade by caravan.** Packs trade what their land gives for what it lacks, at a price set by how much each side
+needs it and how hard each haggles. A deal goes out as a caravan: one or two mules with the goods in their chests,
+led by the buyer's grunts along the cheapest way over the land to the seller's camp and back. Out of sight it walks on;
+in sight it is there on the road. Take from a mule's chest and you rob the buyer; kill the escort and the mules and
+their load are yours. See [TRADE.md](TRADE.md).
+
 Every choice is written in the pack's story with its reason, and the Ledger shows each pack's mind: its mood, its plan,
 why it did the last thing it did, its stores, how it stands with its neighbours and with you. `/bloodfeud mind` tells
 you about the nearest pack you know. With `strategy=false` the feud plays exactly as before. Every number the packs

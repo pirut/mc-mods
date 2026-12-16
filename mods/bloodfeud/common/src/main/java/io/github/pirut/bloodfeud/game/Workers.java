@@ -196,6 +196,7 @@ final class Workers {
             uncrack(level, wk, mob);
             return true;
         }
+        if (w.kind.hall()) return keep(level, w, wk, mob, gt);
         double carried = carried(f, p, wk);
         switch (wk.state) {
             case GOING -> {
@@ -254,6 +255,58 @@ final class Workers {
                 } else if (gt - wk.lastPath >= 20 && mob.getNavigation().isDone()) {
                     walk(mob, wk, home, gt);
                 }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * A hall's keeper (CRAFTS.md): a smith at the anvil, a tanner at the racks, a granary hand, a lookout on its tower.
+     * It carries nothing: the hall's work is in the pack's stores; it is there to be seen at it.
+     */
+    private boolean keep(ServerLevel level, Worksite w, Worker wk, Mob mob, long gt) {
+        WorkBlueprint.Grid g = new WorkBlueprint.Grid(BlockPos.of(w.pos), Direction.from2DDataValue(w.facing));
+        BlockPos stand = switch (w.kind) {
+            case FORGE -> g.at(1, 1, 1);
+            case TOWER -> g.at(1, 7, 1);
+            default -> g.at(0, 1, 0);
+        };
+        BlockPos at = switch (w.kind) {
+            case FORGE -> g.at(1, 1, 0); // the anvil
+            case TANNERY -> g.at(0, 1, -1); // the racks
+            case GRANARY -> g.at(-2, 1, -2); // the hay
+            default -> null;
+        };
+        double d2 = mob.distanceToSqr(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+        if (w.kind == Worksite.Kind.TOWER) {
+            if (d2 > 2.5 * 2.5) {
+                // up the ladder: it climbs from the foot of the tower straight to the lookout
+                if (mob.distanceToSqr(stand.getX() + 0.5, stand.getY() - 7, stand.getZ() + 0.5) <= 4 * 4) {
+                    mob.teleportTo(stand.getX() + 0.5, stand.getY(), stand.getZ() + 0.5);
+                    mob.getNavigation().stop();
+                } else if (gt - wk.lastPath >= 40 && mob.getNavigation().isDone()) {
+                    walk(mob, wk, stand.below(7), gt);
+                }
+                return true;
+            }
+            mob.getNavigation().stop();
+            net.minecraft.world.entity.player.Player near = level.getNearestPlayer(mob, 32);
+            if (near != null && !near.isSpectator()) mob.getLookControl().setLookAt(near, 30, 30);
+            return true;
+        }
+        if (d2 > 2.0 * 2.0) {
+            if (gt - wk.lastPath >= 40 && mob.getNavigation().isDone()) walk(mob, wk, stand, gt);
+            return true;
+        }
+        mob.getNavigation().stop();
+        if (at != null) mob.getLookControl().setLookAt(at.getX() + 0.5, at.getY() + 0.5, at.getZ() + 0.5);
+        if ((gt + wk.id.hashCode()) % 20 == 0) {
+            mob.swing(InteractionHand.MAIN_HAND);
+            if (w.kind == Worksite.Kind.FORGE && at != null) {
+                level.playSound(null, at, SoundEvents.ANVIL_USE, SoundSource.NEUTRAL, 0.25f, 1.2f);
+                level.sendParticles(ParticleTypes.ELECTRIC_SPARK, at.getX() + 0.5, at.getY() + 1.0, at.getZ() + 0.5, 6, 0.2, 0.1, 0.2, 0.05);
+            } else if (w.kind == Worksite.Kind.TANNERY && at != null) {
+                level.playSound(null, at, SoundEvents.WOOL_PLACE, SoundSource.NEUTRAL, 0.5f, 0.9f);
             }
         }
         return true;
@@ -555,7 +608,7 @@ final class Workers {
                     sendBackIn(f, p, w.id);
                     continue;
                 }
-                if (!seen || has(w.id) || w.stock[w.kind.gives.ordinal()] < STOCK_MIN || w.condition < 0.5) continue;
+                if (!seen || has(w.id) || (!w.kind.hall() && w.stock[w.kind.gives.ordinal()] < STOCK_MIN) || w.condition < 0.5) continue;
                 if (gt < nextHire.getOrDefault(w.id, 0L)) continue;
                 if (count(p.id) + live.miners.count(p.id) >= Math.max(1, p.grunts / 3) || p.grunts < 2) continue;
                 if (w.kind == Worksite.Kind.LUMBER && (groves.get(w.id) == null || groves.get(w.id).trees.isEmpty())) continue;
@@ -583,6 +636,10 @@ final class Workers {
             case PEN -> Items.WHEAT;
             case FISHERY -> Items.FISHING_ROD;
             case LUMBER -> iron ? Items.IRON_AXE : Items.STONE_AXE;
+            case FORGE -> Items.IRON_AXE;
+            case TANNERY -> Items.SHEARS;
+            case GRANARY -> Items.WHEAT;
+            case TOWER -> Items.SPYGLASS;
         };
     }
 

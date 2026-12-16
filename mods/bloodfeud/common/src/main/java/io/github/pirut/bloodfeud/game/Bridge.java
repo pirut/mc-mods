@@ -87,6 +87,7 @@ public final class Bridge {
                             l.miners.setSight(watched); // the miners go out under the same eyes
                             l.works.setSight(watched); // and the worksites' crews and workers (WORKSITES.md)
                             l.workers.setSight(watched);
+                            l.caravans.setSight(watched); // and the caravans on their routes (TRADE.md)
                             return reply(c, List.of("sight=watchers range=" + SIGHT_RANGE));
                         }))
                         .then(Commands.literal("real").executes(c -> {
@@ -122,6 +123,20 @@ public final class Bridge {
                         .then(Commands.literal("who").executes(c -> reply(c, live(c).miners.who()))))
                 .then(Commands.literal("works").executes(c -> reply(c, works(live(c)))))
                 .then(Commands.literal("workers").executes(c -> reply(c, live(c).workers.report())))
+                .then(Commands.literal("caravans").executes(c -> reply(c, live(c).caravans.report()))
+                        .then(Commands.literal("fund").executes(c -> {
+                            // half the packs rich in wood and short of ore, half the other way round: they have reason to trade
+                            Live l = live(c);
+                            int i = 0;
+                            for (io.github.pirut.bloodfeud.feud.Pack p : l.feud().packs.values()) {
+                                boolean woody = (i++ & 1) == 0;
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOD.ordinal()] = woody ? 12 : 0;
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.ORE.ordinal()] = woody ? 0 : 8;
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = Math.max(8, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()]);
+                            }
+                            l.changed();
+                            return reply(c, List.of("funded=" + i));
+                        })))
                 .then(Commands.literal("sites").executes(c -> reply(c, live(c).works.report()))
                         .then(Commands.literal("fund").executes(c -> {
                             // every pack gets what starting a worksite takes, so a scenario needn't wait weeks for it
@@ -131,6 +146,10 @@ public final class Bridge {
                                 p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()] = Math.max(6, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()]);
                                 // short of food, as a pack that hasn't worked its land yet is: it wants food more than anything
                                 p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 4;
+                                // and what its halls work with (CRAFTS.md)
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.ORE.ordinal()] = Math.max(8, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.ORE.ordinal()]);
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.LEATHER.ordinal()] = Math.max(4, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.LEATHER.ordinal()]);
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOL.ordinal()] = Math.max(4, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOL.ordinal()]);
                             }
                             l.changed();
                             return reply(c, List.of("funded=" + l.feud().packs.size()));

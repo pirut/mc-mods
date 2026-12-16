@@ -481,4 +481,75 @@ public final class Territory {
         if (cells.isEmpty()) return 0;
         return perimeter(cells) / (2 * Math.sqrt(Math.PI * cells.size()));
     }
+
+    // ---------------------------------------------------------------- routes (TRADE.md)
+
+    /** Land not read yet costs this much to cross on a route: middling ground, neither open nor closed. */
+    public static final double UNKNOWN_ROUTE_COST = 1.5;
+
+    /**
+     * The cheapest way over the land from one chunk to another (A* over the eight steps, by the same crossing cost as
+     * territory; land not read yet costs {@link #UNKNOWN_ROUTE_COST}; closed land is a wall), as the chunks walked in
+     * order, both ends included. A straight line when no way is found within {@code maxCells} chunks looked at.
+     */
+    public long[] route(Ground ground, String dim, long from, long to, int maxCells) {
+        if (from == to) return new long[]{from};
+        int tx = cx(to), tz = cz(to);
+        Map<Long, Double> best = new HashMap<>();
+        Map<Long, Long> came = new HashMap<>();
+        java.util.PriorityQueue<RouteNode> open = new java.util.PriorityQueue<>(java.util.Comparator.comparingDouble(RouteNode::f)
+                .thenComparingLong(RouteNode::k));
+        best.put(from, 0.0);
+        open.add(new RouteNode(from, Math.hypot(cx(from) - tx, cz(from) - tz), 0));
+        int looked = 0;
+        while (!open.isEmpty() && looked < maxCells) {
+            RouteNode e = open.poll();
+            long k = e.k();
+            double g = e.g();
+            if (g > best.getOrDefault(k, Double.MAX_VALUE) + 1e-9) continue;
+            looked++;
+            if (k == to) {
+                ArrayDeque<Long> path = new ArrayDeque<>();
+                for (Long c = to; c != null; c = came.get(c)) path.addFirst(c);
+                long[] out = new long[path.size()];
+                int i = 0;
+                for (long c : path) out[i++] = c;
+                return out;
+            }
+            int x = cx(k), z = cz(k);
+            for (int[] st : STEPS) {
+                long n = key(x + st[0], z + st[1]);
+                CellInfo info = info(ground, dim, n);
+                double cost = info == null ? UNKNOWN_ROUTE_COST : info.cost();
+                if (!(cost < CellInfo.CLOSED)) continue;
+                boolean diagonal = st[0] != 0 && st[1] != 0;
+                if (diagonal) { // only between two open sides, as territory steps
+                    CellInfo a = info(ground, dim, key(x + st[0], z)), b = info(ground, dim, key(x, z + st[1]));
+                    if ((a != null && !a.open()) || (b != null && !b.open())) continue;
+                }
+                double ng = g + Math.max(1, cost) * (diagonal ? SQRT2 : 1);
+                if (ng + 1e-9 >= best.getOrDefault(n, Double.MAX_VALUE)) continue;
+                best.put(n, ng);
+                came.put(n, k);
+                open.add(new RouteNode(n, ng + Math.hypot(x + st[0] - tx, z + st[1] - tz), ng));
+            }
+        }
+        // no way found in time: straight across
+        int fx = cx(from), fz = cz(from), steps = Math.max(Math.abs(tx - fx), Math.abs(tz - fz));
+        long[] out = new long[steps + 1];
+        for (int i = 0; i <= steps; i++) {
+            out[i] = key(fx + (int) Math.round((tx - fx) * (double) i / steps), fz + (int) Math.round((tz - fz) * (double) i / steps));
+        }
+        return out;
+    }
+
+    private record RouteNode(long k, double f, double g) {
+    }
+
+    /** How long a route is in blocks, chunk middle to chunk middle. */
+    public static double routeLength(long[] route) {
+        double d = 0;
+        for (int i = 1; i < route.length; i++) d += 16 * Math.hypot(cx(route[i]) - cx(route[i - 1]), cz(route[i]) - cz(route[i - 1]));
+        return d;
+    }
 }

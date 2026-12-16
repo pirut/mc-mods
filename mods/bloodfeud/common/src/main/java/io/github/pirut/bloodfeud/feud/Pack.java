@@ -29,6 +29,8 @@ public final class Pack {
     public double[] groundGives, groundYields;
     /** Its worksites (WORKSITES.md): farms, pens, fisheries, lumber camps on its own chunks. Saved. */
     public final java.util.List<Worksite> worksites = new java.util.ArrayList<>();
+    /** Grunts with kit from its halls (CRAFTS.md): forged weapons, armour from the tannery, plate from the forge. Saved. */
+    public int armed, armoured, plated;
     /** Chunks the game found no room on, for each kind of worksite (by {@code Worksite.Kind} ordinal). Saved. */
     public final java.util.Map<Integer, Set<Long>> noRoom = new java.util.HashMap<>();
     /** What each of its miners out right now carries, by the miner's id. Saved as part of {@link #face}. */
