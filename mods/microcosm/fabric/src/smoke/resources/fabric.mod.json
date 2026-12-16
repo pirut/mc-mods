@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "microcosmsmoke",
+  "version": "0",
+  "name": "Microcosm Fabric smoke test (CI only)",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["io.github.pirut.microcosmsmoke.Smoke"]
+  },
+  "depends": { "microcosm": "*", "fabric-api": "*" }
+}

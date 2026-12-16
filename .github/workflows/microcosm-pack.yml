@@ -1,0 +1,45 @@
+name: Microcosm test pack
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mods/microcosm/**'
+      - 'mods/chunks3/**'
+      - '.github/microcosm-pack/**'
+      - '.github/workflows/microcosm-pack.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build production jars
+        run: ./gradlew --console=plain :chunks3:neoforge:jar :microcosm:neoforge:jar :chunks3:fabric:remapJar :microcosm:fabric:remapJar
+      - name: Package
+        run: python3 .github/microcosm-pack/build.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: microcosm-test-packs
+          path: build/microcosm-packs/*.mrpack
+          if-no-files-found: error
+      - name: Print packs into the log
+        # The packs are also printed here so they can be fetched from the job log.
+        run: |
+          for f in build/microcosm-packs/*.mrpack; do
+            n=$(basename "$f")
+            echo "BEGIN-FILE $n $(sha256sum < "$f" | cut -c1-64)"
+            base64 -w 8000 "$f"
+            echo "END-FILE"
+          done

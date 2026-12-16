@@ -115,4 +115,50 @@ class CubeLightTest {
             assertSameLight(states, tops, cy, "round " + round);
         }
     }
+
+    /**
+     * Light let in from elsewhere ({@link AmbientLight}): under a roof that shuts out the sky, seeded air is as bright
+     * as it is told to be, the light falls down through clear air and a shaft without fading, fades a level a block in
+     * under a ledge, never lights stone, and the fast light and the block-by-block one still agree.
+     */
+    @SuppressWarnings("unchecked")
+    @Test void ambientLightIsSeededAndSpreads() {
+        BlockState air = Blocks.AIR.defaultBlockState(), stone = Blocks.STONE.defaultBlockState();
+        PalettedContainer<BlockState>[] states = new PalettedContainer[27];
+        for (int c = 0; c < 27; c++) {
+            states[c] = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, air, PalettedContainer.Strategy.SECTION_STATES);
+            // A stone floor 20 blocks thick with a shaft down it, under open air.
+            for (int y = 0; y < (c / 9 == 0 ? 16 : c / 9 == 1 ? 4 : 0); y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+                if (c % 9 == 4 && x == 8 && z == 8) continue;
+                states[c].getAndSetUnchecked(x, y, z, stone);
+            }
+            // And a ledge over part of it, five blocks above the floor: the whole of one cube wide.
+            if (c == 12) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) states[c].getAndSetUnchecked(x, 9, z, stone);
+        }
+        // The sky is shut out far above: every column's top is over the neighbourhood.
+        int[][] tops = new int[9][];
+        for (int c = 0; c < 9; c++) java.util.Arrays.fill(tops[c] = new int[256], 1000);
+        // Everything from 30 blocks up is as bright as told, stone or not.
+        AmbientLight.Seeds seeds = (x, y, z) -> y >= 30 ? 12 << 4 | 9 : 0;
+        for (boolean fast : new boolean[] {false, true}) {
+            CubeLight.Field field = CubeLight.light(states, tops, 0, fast, SkylightPolicy.DEFAULT, null, seeds);
+            String how = fast ? "fast" : "block by block";
+            org.junit.jupiter.api.Assertions.assertEquals(12, field.sky[CubeLight.index(40, 40, 5)], how);
+            org.junit.jupiter.api.Assertions.assertEquals(9, field.block[CubeLight.index(40, 40, 5)], how);
+            // It falls through the air under the seeded air to the floor's top, and on down the shaft, without fading.
+            org.junit.jupiter.api.Assertions.assertEquals(12, field.sky[CubeLight.index(40, 20, 5)], how);
+            org.junit.jupiter.api.Assertions.assertEquals(9, field.block[CubeLight.index(40, 20, 5)], how);
+            org.junit.jupiter.api.Assertions.assertEquals(12, field.sky[CubeLight.index(24, 0, 24)], how + ": down the shaft");
+            org.junit.jupiter.api.Assertions.assertEquals(0, field.sky[CubeLight.index(40, 19, 5)], how + ": stone is dark");
+            org.junit.jupiter.api.Assertions.assertEquals(0, field.sky[CubeLight.index(5, 25, 20)], how + ": the ledge is dark");
+            // Under the ledge (x 0 to 15, z 16 to 31, y 25) it comes in from the sides, a level a block.
+            org.junit.jupiter.api.Assertions.assertEquals(11, field.sky[CubeLight.index(15, 24, 20)], how);
+            org.junit.jupiter.api.Assertions.assertEquals(7, field.sky[CubeLight.index(5, 24, 20)], how);
+            org.junit.jupiter.api.Assertions.assertEquals(4, field.sky[CubeLight.index(8, 24, 23)], how);
+            org.junit.jupiter.api.Assertions.assertEquals(1, field.block[CubeLight.index(8, 24, 23)], how);
+        }
+        // With no seeds nothing has changed: all is dark under that roof.
+        CubeLight.Field dark = CubeLight.light(states, tops, 0, true, SkylightPolicy.DEFAULT, null, null);
+        org.junit.jupiter.api.Assertions.assertEquals(0, dark.sky[CubeLight.index(40, 40, 5)]);
+    }
 }

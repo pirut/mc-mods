@@ -1,0 +1,76 @@
+name: Microcosm dedicated server
+
+# Boots a real dedicated server (NeoForge and Fabric) with Chunks3 and Microcosm's release jars, and checks it comes
+# up, makes its new world Cubic by itself, and stops cleanly.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mods/microcosm/**'
+      - 'mods/chunks3/**'
+      - '.github/workflows/microcosm-server.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    strategy:
+      fail-fast: false
+      matrix:
+        loader: [neoforge, fabric]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
+      - name: Build the release jars
+        run: |
+          loader='${{ matrix.loader }}'
+          release=jar
+          [[ "$loader" == fabric ]] && release=remapJar
+          for attempt in 1 2 3; do
+            ./gradlew --configure-on-demand --console=plain ":chunks3:$loader:$release" ":microcosm:$loader:$release" && exit 0
+            [[ $attempt == 3 ]] && exit 1
+            sleep $(( 30 * attempt + RANDOM % 60 ))
+          done
+      - name: Install the dedicated server
+        run: |
+          loader='${{ matrix.loader }}'
+          mc=$(sed -n 's/^minecraft_version=//p' gradle.properties)
+          server="$RUNNER_TEMP/server"
+          mkdir -p "$server/mods"
+          for mod in chunks3 microcosm; do
+            cp $(ls mods/$mod/$loader/build/libs/$mod-*.jar | grep -v -- '-sources\|-dev\|-shots' | head -1) "$server/mods/"
+          done
+          if [[ "$loader" == neoforge ]]; then
+            neo=$(sed -n 's/^neo_version=//p' gradle.properties)
+            curl -fsSL --retry 3 "https://maven.neoforged.net/releases/net/neoforged/neoforge/$neo/neoforge-$neo-installer.jar" -o "$RUNNER_TEMP/installer.jar"
+            (cd "$server" && java -jar "$RUNNER_TEMP/installer.jar" --install-server . > "$RUNNER_TEMP/install.log")
+            echo 'bash run.sh nogui' > "$RUNNER_TEMP/launch"
+          else
+            fabric_loader=$(sed -n 's/^loader_version=//p' gradle.properties)
+            api=$(sed -n 's/^fabric_api_version=//p' gradle.properties)
+            installer=$(curl -fsSL --retry 3 https://meta.fabricmc.net/v2/versions/installer | python3 -c 'import json,sys; print(next(v["version"] for v in json.load(sys.stdin) if v["stable"]))')
+            curl -fsSL --retry 3 "https://meta.fabricmc.net/v2/versions/loader/$mc/$fabric_loader/$installer/server/jar" -o "$server/server.jar"
+            curl -fsSL --retry 3 "https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/$api/fabric-api-$api.jar" -o "$server/mods/fabric-api.jar"
+            echo 'java -Xmx4G -jar server.jar nogui' > "$RUNNER_TEMP/launch"
+          fi
+          ls -la "$server/mods"
+      - name: Boot, check and stop
+        run: |
+          read -r -a launch < "$RUNNER_TEMP/launch"
+          python3 mods/microcosm/servertest/boot.py "$RUNNER_TEMP/server" -- "${launch[@]}"

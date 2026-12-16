@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "${mod_id}",
+  "version": "${mod_version}",
+  "name": "${mod_name}",
+  "description": "${mod_description}",
+  "authors": ["${mod_authors}"],
+  "contact": {
+    "homepage": "https://github.com/pirut/mc-mods/tree/main/mods/microcosm",
+    "sources": "https://github.com/pirut/mc-mods",
+    "issues": "https://github.com/pirut/mc-mods/issues"
+  },
+  "license": "${mod_license}",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["io.github.pirut.microcosm.fabric.MicrocosmFabric"],
+    "client": ["io.github.pirut.microcosm.fabric.MicrocosmFabricClient"]
+  },
+  "mixins": ["microcosm.mixins.json"],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-api": "*",
+    "chunks3": "${chunks3_fabric_range}",
+    "minecraft": "${minecraft_version}",
+    "java": ">=21"
+  }
+}

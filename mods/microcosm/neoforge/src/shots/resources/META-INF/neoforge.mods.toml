@@ -1,0 +1,17 @@
+# CI-only screenshot driver. Never released: it lives in the shots source set, which no jar packages.
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "LGPL-3.0-only"
+
+[[mods]]
+modId = "microcosmshots"
+version = "0.0.0"
+displayName = "Microcosm CI screenshots"
+description = '''Takes the Microcosm screenshots on a GitHub Actions runner. Does nothing elsewhere.'''
+
+[[dependencies.microcosmshots]]
+modId = "microcosm"
+type = "required"
+versionRange = "[0,)"
+ordering = "AFTER"
+side = "CLIENT"

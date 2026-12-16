@@ -1,0 +1,72 @@
+name: Microcosm Fabric client
+
+# Runs the Fabric build of Microcosm in a real Fabric client on a GitHub-hosted runner (Xvfb + Mesa llvmpipe). The CI-only
+# microcosmsmoke mod (mods/microcosm/fabric/src/smoke) makes a Cubic world, shrinks, walks, digs, builds and grows back,
+# and takes screenshots on the way. Runs on pull requests that touch the mod or Chunks3, or by hand.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'mods/microcosm/**'
+      - 'mods/chunks3/**'
+      - '.github/workflows/microcosm-fabric.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  fabric-client:
+    concurrency:
+      group: microcosm-fabric-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Xvfb and Mesa
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri libglx-mesa0
+      - name: Build
+        run: ./gradlew --console=plain :microcosm:fabric:build :microcosm:fabric:smokeClasses
+      - name: Release jar carries no smoke test
+        run: |
+          for jar in mods/microcosm/fabric/build/libs/*.jar; do
+            if unzip -l "$jar" | grep -q microcosmsmoke; then echo "::error::$jar contains the smoke test"; exit 1; fi
+          done
+      - name: Play in a Fabric client
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+          ALSOFT_DRIVERS: 'null'
+        run: |
+          out="${{ runner.temp }}/microcosm-smoke"
+          mkdir -p "$out" mods/microcosm/fabric/run-smoke
+          printf '%s\n' renderDistance:8 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false \
+            tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false \
+            soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 \
+            > mods/microcosm/fabric/run-smoke/options.txt
+          export MICROCOSM_SMOKE_OUT="$out"
+          timeout 30m xvfb-run -a -s "-screen 0 1280x720x24" ./gradlew --no-daemon --console=plain \
+            :microcosm:fabric:runSmokeClient > "$out/client.log" 2>&1 || true
+          grep -v 'Native library' "$out/client.log" | cut -c1-600 | tail -n 400
+          grep '\[smoke\]' "$out/client.log" || true
+          cat "$out/done" || { echo "::error::the Fabric client run did not finish"; exit 1; }
+          grep -q '^ok' "$out/done" || exit 1
+      - name: Print the screenshots into the log (base64)
+        if: always()
+        run: |
+          shopt -s nullglob
+          for f in "${{ runner.temp }}"/microcosm-smoke/screenshots/*.png; do
+            echo "BEGIN-SHOT $(basename "$f")"
+            base64 -w 0 "$f"; echo
+            echo "END-SHOT"
+          done
