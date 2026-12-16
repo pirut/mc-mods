@@ -20,7 +20,7 @@ class WorksCalibrationTest {
      * fisheries, lumber camps (per pack), mean wood in store, mean food in store} over 4 worlds.
      */
     static double[] run(boolean works) {
-        double[] out = new double[14];
+        double[] out = new double[18];
         int count = 0;
         for (long s = 1; s <= 4; s++) {
             StrategyLab lab = StrategyLab.of(48, s, s + 1, true, 900, true);
@@ -32,6 +32,7 @@ class WorksCalibrationTest {
                 f.tuning.lumberFood = 1e9;
                 f.tuning.woodPerTier = 0;
                 f.tuning.woodWear = 0;
+                f.tuning.granaryStone = f.tuning.tanneryStone = f.tuning.forgeStone = f.tuning.towerStone = 1e9;
             }
             for (int n = 0; n < 100; n++) {
                 lab.night();
@@ -47,7 +48,13 @@ class WorksCalibrationTest {
                 out[2] += p.tier == null ? 0 : p.tier.level;
                 out[6] += p.cells.size();
                 out[7] += p.worksites.size();
-                for (Worksite w : p.worksites) out[8 + w.kind.ordinal()]++;
+                for (Worksite w : p.worksites) {
+                    if (!w.kind.hall()) out[8 + w.kind.ordinal()]++;
+                    else if (w.whole()) out[14]++;
+                }
+                out[15] += p.armed;
+                out[16] += p.armoured;
+                out[17] += p.stores[Resource.LEATHER.ordinal()] + p.stores[Resource.WOOL.ordinal()];
                 out[12] += p.stores[Resource.WOOD.ordinal()];
                 out[13] += p.stores[Resource.FOOD.ordinal()];
                 count++;
@@ -61,8 +68,9 @@ class WorksCalibrationTest {
     static String describe(double[] r) {
         return String.format(java.util.Locale.ROOT,
                 "%.0f packs, %.1f grunts, level %.2f, %.0f raids, %.0f pacts, %.0f trades, %.0f cells, "
-                        + "%.2f worksites (farm %.2f, pen %.2f, fishery %.2f, lumber %.2f), wood %.1f, food %.1f",
-                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13]);
+                        + "%.2f worksites (farm %.2f, pen %.2f, fishery %.2f, lumber %.2f), wood %.1f, food %.1f, "
+                        + "%.2f halls standing, %.1f armed, %.1f armoured, %.1f leather and wool",
+                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11], r[12], r[13], r[14], r[15], r[16], r[17]);
     }
 
     @Test
@@ -75,5 +83,6 @@ class WorksCalibrationTest {
         assertTrue(on[0] > 0.7 * off[0] && on[0] < 1.4 * off[0], "packs out of measure: " + report);
         assertTrue(on[7] > 0.8, "few worksites: " + report);
         for (int k = 8; k <= 11; k++) assertTrue(on[k] > 0.05, "a kind of worksite never built: " + report);
+        assertTrue(on[14] > 0.5 && on[15] > 0.5 && on[16] > 0.3, "halls built and grunts kitted (CRAFTS.md, AC-55): " + report);
     }
 }

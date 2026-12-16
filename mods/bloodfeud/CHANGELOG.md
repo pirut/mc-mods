@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Crafts, leather and wool.** Packs raise a granary, a tannery and loom, a forge and watchtowers near their
+  settlement, and their grunts come out in the pack's kit: dyed leather, chainmail and iron, iron weapons. Pens give
+  leather and wool. Halls can be robbed and wrecked like worksites; worksites and halls now keep clear of the ground
+  a settlement grows over. See CRAFTS.md.
+
 ## 0.1.0-beta.4
 
 - **Pirut Lib is now a separate download.** It is no longer packed inside this mod. Launchers that install from Modrinth or CurseForge add it for you; if you install jars by hand, put [Pirut Lib](https://modrinth.com/mod/pirut-lib) in your mods folder too.

@@ -1045,7 +1045,7 @@ def scenario_sites(args):
                 break
             # the pack's ground reaches some 4 to 6 chunks from its camp, and its worksites stand anywhere on it
             cmd(f"forceload add {x - 88} {z - 88} {x + 88} {z + 88}", quiet=True)
-            out = cmd(f"bloodfeud bridge camp illagers {x} {z} camp", quiet=True)
+            out = cmd(f"bloodfeud bridge camp illagers {x} {z} {args.tier}", quiet=True)
             if "error=" in out or "id=" not in out:
                 cmd(f"forceload remove {x - 88} {z - 88} {x + 88} {z + 88}", quiet=True)
                 continue
@@ -1096,6 +1096,10 @@ def scenario_sites(args):
         kinds = {}
         for r in standing:
             kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+        halls = sum(v for k, v in kinds.items() if k in ("granary", "tannery", "forge", "tower"))
+        minds = cmd("bloodfeud bridge minds", quiet=True)
+        kit_lines = [l.strip() for l in minds.splitlines() if "Kit:" in l]
+        log.append(f"halls standing: {halls}; kit: {kit_lines[:6]}")
         variants = sorted({f"{r['kind']}:{r['variant']}" for r in standing})
         log.append(f"worksites: {len(rows)} chosen, {len(sited)} sited, {len(standing)} standing {kinds}; "
                    f"no room on {head.get('noRoom')} chunks; {variants}")
@@ -1326,6 +1330,7 @@ def main(argv):
     sc.add_argument("--min-done", type=int, default=20)
     sc.add_argument("--window", type=int, default=20, help="seconds measured per perf window")
     sc.add_argument("--day", type=int, default=45, help="sites: seconds of day after each night")
+    sc.add_argument("--tier", default="camp", help="sites: the settlement every pack starts with (camp, outpost...)")
     sc.add_argument("--settle", type=int, default=480, help="mine: seconds to wait for every pack to send miners")
     sc.add_argument("--world-name", dest="world_name", default="Blood Feud - guerra dos clas", help="showcase: the world's name and folder")
     sc.add_argument("--zip", default="blood-feud-guerra-dos-clas-1.21.1.zip", help="showcase: the zip in dist/")

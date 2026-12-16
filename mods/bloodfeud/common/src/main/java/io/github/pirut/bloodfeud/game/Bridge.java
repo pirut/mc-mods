@@ -131,6 +131,10 @@ public final class Bridge {
                                 p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()] = Math.max(6, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.STONE.ordinal()]);
                                 // short of food, as a pack that hasn't worked its land yet is: it wants food more than anything
                                 p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.FOOD.ordinal()] = 4;
+                                // and what its halls work with (CRAFTS.md)
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.ORE.ordinal()] = Math.max(8, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.ORE.ordinal()]);
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.LEATHER.ordinal()] = Math.max(4, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.LEATHER.ordinal()]);
+                                p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOL.ordinal()] = Math.max(4, p.stores[io.github.pirut.bloodfeud.feud.strategy.Resource.WOOL.ordinal()]);
                             }
                             l.changed();
                             return reply(c, List.of("funded=" + l.feud().packs.size()));
