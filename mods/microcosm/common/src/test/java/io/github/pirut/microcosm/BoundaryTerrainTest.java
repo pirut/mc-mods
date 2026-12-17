@@ -196,6 +196,12 @@ class BoundaryTerrainTest {
             sea.setBlockState(3, row, 0, flowing, false);
             roof.setBlockState(4, 1, 0, stone, false);
             sea.setBlockState(5, row, 0, Blocks.SAND.defaultBlockState(), false);
+            // Air, stone, sand and two water states plus eleven lava levels fill the 4-bit palette.
+            // The edit at level 7 and the water adjustment at level 8 each need a 17th state.
+            for (int i = 0; i < 11; i++) {
+                sea.setBlockState(i, 0, 15, Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, i), false);
+            }
+            int sourceSize = sea.getStates().getSerializedSize();
             var main = new CubeGenerator() {
                 public String id() { return "sea"; }
                 public LevelChunkSection generate(int x, int y, int z) { throw new AssertionError("unexpected near generation"); }
@@ -216,18 +222,26 @@ class BoundaryTerrainTest {
             int x = slot.realX(-32 * MicroSpace.SCALE), z = slot.realZ(-32 * MicroSpace.SCALE);
             int y = slot.realY(62 * MicroSpace.SCALE), voxel = 1 << level;
             // A normal edit and a micro edit each protect the entire footprint, including its far corner.
-            generator.normalBlockChanged(new BlockPos(-32 + 7 * v - 1, 62, -32 + v - 1), stone);
+            var grass = Blocks.GRASS_BLOCK.defaultBlockState();
+            generator.normalBlockChanged(new BlockPos(-32 + 7 * v - 1, 62, -32 + v - 1), grass);
             var far = new FarColumn();
             far.edited = (cx, cz) -> cx == (x + 8 * voxel - 1 >> 4) && cz == (z + voxel - 1 >> 4);
             generator.farColumn(level, x >> (level + 4), z >> (level + 4), far);
             assertEquals(112, Far.fill(sample(far, level, x, y, z)) * voxel);
+            assertEquals(sourceSize, sea.getStates().getSerializedSize(), "the source palette must not grow");
+            assertSame(sea.getBiomes(), far.sections.getFirst().getBiomes());
+            for (int i = 0; i < 11; i++) {
+                var lava = Blocks.LAVA.defaultBlockState().setValue(LiquidBlock.LEVEL, i);
+                assertSame(lava, sea.getBlockState(i, 0, 15));
+                assertSame(lava, far.sections.getFirst().getBlockState(i, 0, 15));
+            }
             assertSame(still, sea.getBlockState(0, row, 0));
             assertSame(still, sea.getBlockState(6, row, 0));
             for (int i = 0; i < 8; i++) {
                 assertEquals(0, far.drops[i]);
                 assertSame(stone, sample(far, level, x + i * voxel, y - voxel, z));
                 if (i == 0) continue;
-                var expected = i == 6 && level == 7 ? stone : sea.getBlockState(i, row, 0);
+                var expected = i == 6 && level == 7 ? grass : sea.getBlockState(i, row, 0);
                 assertSame(expected, sample(far, level, x + i * voxel, y, z), "level " + level + ", column " + i);
             }
         }

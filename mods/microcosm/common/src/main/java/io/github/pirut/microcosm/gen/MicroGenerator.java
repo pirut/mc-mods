@@ -2,6 +2,7 @@ package io.github.pirut.microcosm.gen;
 
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.PalettedContainerDeepCopy;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.CubeGenerator;
@@ -632,10 +633,31 @@ public final class MicroGenerator implements CubeGenerator {
     private static LevelChunkSection writable(FarColumn normal, List<LevelChunkSection> sections, int index) {
         LevelChunkSection section = sections.get(index);
         if (index < normal.sections.size() && section == normal.sections.get(index)) {
-            section = new LevelChunkSection(section.getStates().copy(), section.getBiomes());
+            section = new LevelChunkSection(copyStates(section.getStates()), section.getBiomes());
             sections.set(index, section);
         }
         return section;
+    }
+
+    // Vanilla copy() keeps the source palette's resize handler. Adding a 17th state would
+    // grow the source while the copy still has only four bits per voxel.
+    private static PalettedContainer<BlockState> copyStates(PalettedContainer<BlockState> source) {
+        if (source instanceof PalettedContainerDeepCopy.ContainerHook<?> hook) {
+            try {
+                @SuppressWarnings("unchecked")
+                var states = (PalettedContainerDeepCopy.ContainerHook<BlockState>) hook;
+                return states.chunks3$deepCopy();
+            } catch (RuntimeException unsupported) {
+                // A modded palette may not support the Chunks3 fast copy.
+            }
+        }
+        var copy = source.recreate();
+        BlockState fill = copy.get(0, 0, 0);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            BlockState state = source.get(x, y, z);
+            if (state != fill) copy.getAndSetUnchecked(x, y, z, state);
+        }
+        return copy;
     }
 
     /** Lays the changed blocks of a 16 by 16 column of normal blocks over its far sections. */
