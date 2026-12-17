@@ -203,7 +203,7 @@ public final class ShotsMod {
         long now = net.minecraft.Util.getMillis();
         if (now < nextDiamondSample) return false;
         nextDiamondSample = now + 150;
-        int cyan = 0, upper = 0;
+        int cyan = 0, upper = 0, leftWater = 0, rightWater = 0;
         try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
             int w = image.getWidth(), h = image.getHeight();
             for (int y = 108; y < 164; y++) {
@@ -214,17 +214,24 @@ public final class ShotsMod {
                         cyan++;
                         if (y < 136) upper++;
                     }
+                    // A sand bar behind the diamond would let the old renderer pass. Sample the lake
+                    // on both sides at the same height as the part of the sprite it used to cover.
+                    if (y >= 116 && y < 136 && b > g + 34 && g > r + 12 && g > 85 && g < 181) {
+                        if (x < 38) leftWater++;
+                        if (x >= 60) rightWater++;
+                    }
                 }
             }
         }
-        if (cyan >= 160 && upper >= 20) {
-            LOG.info("[shots] diamond facing camera, {} cyan samples, {} above lake", cyan, upper);
+        if (cyan >= 160 && upper >= 20 && leftWater >= 50 && rightWater >= 50) {
+            LOG.info("[shots] diamond facing camera, {} cyan samples, {} above lake, lake on both sides {}/{}",
+                    cyan, upper, leftWater, rightWater);
             return true;
         }
         if (now < diamondDeadline) return false;
         Screenshot.grab(out.toFile(), DIAMOND_SHOT + ".png", mc.getMainRenderTarget(), m -> {});
-        throw new IllegalStateException("No clear broadside diamond in 30s, last frame had " + cyan
-                + "/160 cyan samples and " + upper + "/20 above lake");
+        throw new IllegalStateException("No clear broadside diamond against the lake in 30s, last frame had " + cyan
+                + "/160 cyan samples, " + upper + "/20 above lake, water left " + leftWater + "/50 and right " + rightWater + "/50");
     }
 
     CompletableFuture<Void> queueShot(String name) {

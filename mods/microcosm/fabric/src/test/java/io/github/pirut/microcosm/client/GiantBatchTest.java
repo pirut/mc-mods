@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.SharedConstants;
+import net.minecraft.client.model.TridentModel;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.Sheets;
 import net.minecraft.resources.ResourceLocation;
@@ -63,6 +64,28 @@ class GiantBatchTest {
             var order = new ArrayList<RenderType>();
             batch.drawLayers(order::add);
             assertEquals(List.of(sheet, glint), order);
+        }
+    }
+
+    @Test void heldShieldAndTridentKeepTheirGlintInTheSamePassAsTheirModel() {
+        var shield = RenderType.entitySolid(Sheets.SHIELD_SHEET);
+        var trident = RenderType.entitySolid(TridentModel.TEXTURE);
+        var skin = RenderType.entityTranslucent(ResourceLocation.withDefaultNamespace("test_skin"));
+        for (var body : new RenderType[]{null, skin}) {
+            try (var batch = new GiantBatch()) {
+                // Vanilla requests the glint first, even when both hands carry enchanted gear.
+                assertSame(batch.bodies, batch.source(RenderType.entityGlintDirect(), body));
+                assertSame(batch.bodies, batch.source(trident, body));
+                assertSame(batch.layers, batch.source(RenderType.glint(), body));
+                assertSame(batch.layers, batch.source(shield, body));
+                var order = new ArrayList<RenderType>();
+                batch.drawLayers(order::add);
+                assertEquals(List.of(shield, RenderType.glint()), order);
+
+                var drop = Sheets.translucentCullBlockSheet();
+                assertSame(batch.bodies, batch.source(RenderType.glint(), drop));
+                assertSame(batch.bodies, batch.source(shield, drop));
+            }
         }
     }
 }

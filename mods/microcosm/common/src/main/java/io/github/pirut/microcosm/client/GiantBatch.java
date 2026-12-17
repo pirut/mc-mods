@@ -51,14 +51,19 @@ final class GiantBatch implements AutoCloseable {
     MultiBufferSource source(RenderType type, RenderType body) {
         // Glint needs the exact depth written by its base. A fixed buffer flushes after the shared
         // body buffer, before the intervening far terrain pass can round the depth value.
-        if (type == RenderType.armorEntityGlint() || body == Sheets.translucentCullBlockSheet() && glint(type)) {
+        boolean drop = body == Sheets.translucentCullBlockSheet();
+        // Tridents have a solid model and use the direct entity glint.
+        if (type == RenderType.armorEntityGlint() || type == RenderType.entityGlintDirect() || drop && glint(type)) {
             bodyGlints.computeIfAbsent(type, key -> new ByteBufferBuilder(2048));
             return bodies;
         }
-        if (type == body || type.format() == DefaultVertexFormat.NEW_ENTITY && !type.sortOnUpload() && type.outline().isPresent())
+        // A held shield has a solid model too, but uses the same glint as a held item sprite.
+        boolean heldShield = !drop && type == RenderType.entitySolid(Sheets.SHIELD_SHEET);
+        if (type == body || !heldShield && type.format() == DefaultVertexFormat.NEW_ENTITY
+                && !type.sortOnUpload() && type.outline().isPresent())
             return bodies;
-        // A held item and a drop can use the same sheet in different passes. Only the late source
-        // has fixed buffers, so a pending hand layer never captures the drop too.
+        // Only the late source keeps the item sheet in a fixed buffer. A pending hand layer
+        // cannot capture a dropped item that uses the same sheet.
         overlays.computeIfAbsent(type, key -> new ByteBufferBuilder(2048));
         return layers;
     }

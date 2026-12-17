@@ -5,6 +5,7 @@ import static io.github.pirut.microcosmshots.ShotsMod.*;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.client.Handoff;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.DyeColor;
@@ -26,7 +27,7 @@ final class GardenTour {
         select(0);
         waitClient("ready to shrink again", () -> !mc().player.getCooldowns().isOnCooldown(mc().player.getMainHandItem().getItem()));
         shrink(120_000);
-        waitClient("settled in meadow", () -> arrived() && mc().player.onGround());
+        waitClient("settled in meadow", () -> arrived() && mc().player.onGround() && !Handoff.holding());
         BlockPos meadow = call(() -> {
             var slot = Slots.CLIENT.atReal(feet().getX(), feet().getZ());
             return BlockPos.containing(slot.toRealX(start.getX() + 0.5), slot.toRealY(start.getY()), slot.toRealZ(start.getZ() + 0.5));
