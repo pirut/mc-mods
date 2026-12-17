@@ -14,6 +14,7 @@ import io.github.pirut.microcosm.Microcosm;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket.Action;
@@ -178,12 +179,19 @@ final class GardenSmoke {
         await("broken " + target, () -> onServer(() -> serverPlayer().serverLevel().isEmptyBlock(target))
                 && call(() -> mc().level.isEmptyBlock(target)));
         // Drops bounce off the stalk. Follow the actual item and let normal player collision collect it.
+        var loggedMissing = new AtomicBoolean();
         await("one " + drop + " from " + target, () -> onServer(() -> {
             var p = serverPlayer();
             var loose = p.serverLevel().getEntitiesOfClass(ItemEntity.class, new AABB(target).inflate(8), e -> e.getItem().is(drop));
             int picked = p.getInventory().countItem(drop) - before;
             int dropped = loose.stream().mapToInt(e -> e.getItem().getCount()).sum();
-            check(picked + dropped == 1, "wrong yield at " + target + ": picked " + picked + ", loose " + dropped);
+            // The block can be gone before the new item appears in server entity queries.
+            if (picked == 0 && dropped == 0) {
+                if (!loggedMissing.getAndSet(true)) LoggerFactory.getLogger("microcosmsmoke").info(
+                        "[smoke] Waiting for {} from {} at player tick {}: picked 0, loose 0", drop, target, p.tickCount);
+                return false;
+            }
+            check(picked >= 0 && picked + dropped == 1, "wrong yield at " + target + ": picked " + picked + ", loose " + dropped);
             if (picked == 1) return true;
             var item = loose.getFirst();
             if (item.onGround() && !item.hasPickUpDelay() && p.distanceToSqr(item) > 0.25)
