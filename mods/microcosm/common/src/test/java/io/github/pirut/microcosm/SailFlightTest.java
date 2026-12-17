@@ -13,6 +13,7 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.BeforeAll;
@@ -80,16 +81,41 @@ class SailFlightTest {
         assertTrue(SailFlight.steer(new Vec3(3, -4, -3), -45).horizontalDistance() <= 0.42);
     }
 
+    @Test void holdingBeforeTheLedgeGetsOneAirborneAttemptAfterAGroundRefusal() {
+        var input = new SailControls();
+        assertTrue(input.press(true, false));
+        for (int tick = 1; tick <= 100; tick++) {
+            assertFalse(input.release(true, false));
+            if (tick % 4 == 0) assertFalse(input.press(true, false));
+        }
+        assertTrue(input.press(true, true));
+        assertFalse(input.press(true, true));
+        assertFalse(input.press(true, false));
+    }
+
+    @Test void aLaunchOrGlideCannotReopenAfterAHandChangeWhileUseIsHeld() {
+        for (boolean airborne : new boolean[]{false, true}) {
+            var input = new SailControls();
+            assertTrue(input.press(true, airborne));
+            assertFalse(input.release(true, true));
+            assertFalse(input.release(true, false));
+            assertFalse(input.press(true, true));
+            assertFalse(input.press(true, false));
+            assertFalse(input.release(false, false));
+            assertTrue(input.press(true, true));
+        }
+    }
+
     @Test void landingBeforeOrAfterCooldownCannotReuseAHeldPress() {
         for (int landing : new int[] {35, 150}) {
             SailControls input = new SailControls();
-            assertTrue(input.press(true));
+            assertTrue(input.press(true, false));
             for (int tick = 1; tick <= 240; tick++) {
                 assertFalse(input.release(true, tick < landing));
-                if (tick >= landing && tick % 4 == 0) assertFalse(input.press(true));
+                if (tick >= landing && tick % 4 == 0) assertFalse(input.press(true, false));
             }
             assertFalse(input.release(false, false));
-            assertTrue(input.press(true));
+            assertTrue(input.press(true, false));
         }
     }
 
@@ -97,18 +123,18 @@ class SailFlightTest {
         SailControls input = new SailControls();
         assertFalse(input.release(true, true));
         assertFalse(input.release(true, false));
-        assertFalse(input.press(true));
+        assertFalse(input.press(true, false));
         assertFalse(input.release(false, false));
-        assertTrue(input.press(true));
+        assertTrue(input.press(true, false));
     }
 
     @Test void tapReleasedBeforeUseFlagStillReleasesTheLateSail() {
         SailControls input = new SailControls();
-        assertTrue(input.press(true));
+        assertTrue(input.press(true, false));
         assertFalse(input.release(false, false));
         assertTrue(input.release(false, true));
         assertFalse(input.release(false, false));
-        assertTrue(input.press(true));
+        assertTrue(input.press(true, false));
         assertTrue(input.release(false, true));
     }
 
@@ -146,9 +172,25 @@ class SailFlightTest {
         }
     }
 
-    private record Floor(BlockState state) implements BlockGetter {
+    @Test void aFenceOrWallCanSupportThePilotAboveItsOwnBlock() {
+        Vec3 feet = new Vec3(-0.5, 1.5, 0.5);
+        for (var block : new Block[]{Blocks.OAK_FENCE, Blocks.COBBLESTONE_WALL}) {
+            var dry = block.defaultBlockState();
+            var floor = new Floor(dry);
+            assertTrue(SailFlight.supported(floor, feet));
+            assertFalse(SailFlight.supported(floor, feet.add(0, 0.01, 0)));
+            assertFalse(SailFlight.supported(floor, feet.add(0.45, 0, 0.45)));
+            assertFalse(SailFlight.supported(new Floor(dry.setValue(BlockStateProperties.WATERLOGGED, true)), feet));
+            assertFalse(SailFlight.supported(new Floor(dry, Blocks.FIRE.defaultBlockState()), feet));
+        }
+        assertFalse(SailFlight.supported(new Floor(Blocks.STONE.defaultBlockState()), feet));
+    }
+
+    private record Floor(BlockState state, BlockState above) implements BlockGetter {
+        private Floor(BlockState state) { this(state, Blocks.AIR.defaultBlockState()); }
+
         @Override public BlockState getBlockState(BlockPos pos) {
-            return pos.getY() == 0 ? state : Blocks.AIR.defaultBlockState();
+            return pos.getY() == 0 ? state : pos.getY() == 1 ? above : Blocks.AIR.defaultBlockState();
         }
         @Override public BlockEntity getBlockEntity(BlockPos pos) { return null; }
         @Override public FluidState getFluidState(BlockPos pos) { return getBlockState(pos).getFluidState(); }

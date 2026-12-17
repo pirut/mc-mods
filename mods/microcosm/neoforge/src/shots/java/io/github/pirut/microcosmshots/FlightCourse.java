@@ -54,8 +54,12 @@ final class FlightCourse {
 
     private static void stand(BlockPos feet, int yaw) throws Exception {
         command(String.format(Locale.ROOT, "tp @s %.1f %d %.1f %d 10", feet.getX() + 0.5, feet.getY(), feet.getZ() + 0.5, yaw));
-        waitClient("steady feet at " + feet, () -> mc().player.onGround() && mc().player.position()
-                .distanceToSqr(feet.getBottomCenter()) < 0.01 && mc().player.getDeltaMovement().horizontalDistance() < 0.01);
+        // The teleport acknowledgement can briefly report air while the player is still on the ledge.
+        waitClient("arrival at " + feet, () -> mc().player.position().distanceToSqr(feet.getBottomCenter()) < 0.01);
+        int arrival = call(() -> mc().player.tickCount);
+        waitClient("steady feet at " + feet, () -> mc().player.tickCount >= arrival + 4 && mc().player.onGround()
+                && mc().player.position().distanceToSqr(feet.getBottomCenter()) < 0.01
+                && mc().player.getDeltaMovement().horizontalDistance() < 0.01 && !mc().player.isUsingItem());
     }
 
     static Item item(String name) {

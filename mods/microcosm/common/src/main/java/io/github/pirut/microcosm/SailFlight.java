@@ -42,6 +42,16 @@ final class SailFlight {
         if (!CubeWorld.inRange(pos.getY())) return false;
         BlockState state = level.getBlockState(pos);
         if (unsafe(state)) return false;
+        if (supports(level, pos, state, feet)) return true;
+
+        // A fence or wall can reach half a block into the space above its origin.
+        BlockPos below = pos.below();
+        if (!CubeWorld.inRange(below.getY())) return false;
+        BlockState base = level.getBlockState(below);
+        return !unsafe(base) && supports(level, below, base, feet);
+    }
+
+    private static boolean supports(BlockGetter level, BlockPos pos, BlockState state, Vec3 feet) {
         double x = feet.x - pos.getX(), z = feet.z - pos.getZ();
         for (AABB part : state.getCollisionShape(level, pos).toAabbs()) {
             if (x >= part.minX && x < part.maxX && z >= part.minZ && z < part.maxZ

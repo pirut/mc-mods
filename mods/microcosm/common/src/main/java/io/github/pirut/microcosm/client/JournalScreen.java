@@ -273,6 +273,7 @@ public final class JournalScreen extends Screen {
         } else if (y >= 55 && y < 146 && x >= 15 && x < 149) return CHAPTERS + (y - 55) / 23;
         if (y >= 148 && y < 165) {
             if (x >= 14 && x < 40) return PREVIOUS;
+            if (gearOpen && x >= 40 && x < 122) return LIFT;
             if (x >= 122 && x < 149) return NEXT;
             if (!gearOpen && x >= 166 && x < 180) return UP;
             if (!gearOpen && x >= 180 && x < 195) return DOWN;

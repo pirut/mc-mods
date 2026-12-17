@@ -36,8 +36,8 @@ sails in turn and a lantern with the flowers you'll find along the way.
 2. Stand on the grass block and use the ray. Shrinking takes about eight seconds, sometimes longer while
    the ground loads. **Each trip starts a ten-second cooldown.** Wait for it to finish before using the ray again.
 3. Look for blue **Dewbells** near the middle of the meadow. Break two glowing flower heads by hand for
-   two Dew Silk. Climb onto a low leaf to reach a tall one. Make a Petal Sail, step off a ledge and
-   hold **Use** until you land.
+   two Dew Silk. Climb onto a low leaf to reach a tall one. Make a Petal Sail, hold **Use** as you step
+   off a ledge and keep holding until you land.
 4. Cross onto the sand. Break two amber **Sunbell** heads for two Sun Resin. Upgrade your sail, then
    walk across the dirt to the oak planks. Spend about a second in each landscape, even if its name
    doesn't appear. Those four stamps finish **Open Country**.
@@ -83,8 +83,8 @@ while the effect is active. You can earn all five original advancements without 
 ### Flying over camp
 
 Both sails work only while you're tiny in a loaded, mapped part of the Cubic Overworld. They need
-no fuel. With a **Petal Sail**, step off a ledge and hold **Use** as you fall. Look where you want to
-go. Turning steers you, and looking up won't make you climb.
+no fuel. With a **Petal Sail**, hold **Use** before stepping off a ledge or while falling. Look where
+you want to go. Turning steers you, and looking up won't make you climb.
 
 With a **Sun Sail**, press **Use** on solid ground with two clear blocks above your head. You get
 one upward push. Keep holding to glide all the way to the ground. You can't launch in midair, and

@@ -26,7 +26,7 @@ abstract class SailControlsMixin {
     @Inject(method = "useItem", at = @At("HEAD"), cancellable = true)
     private void microcosm$press(Player player, InteractionHand hand, CallbackInfoReturnable<InteractionResult> info) {
         if (!(player.getItemInHand(hand).getItem() instanceof SailItem)) return;
-        if (!microcosm$sail.press(minecraft.options.keyUse.isDown())) {
+        if (!microcosm$sail.press(minecraft.options.keyUse.isDown(), !player.onGround())) {
             info.setReturnValue(InteractionResult.CONSUME);
             return;
         }

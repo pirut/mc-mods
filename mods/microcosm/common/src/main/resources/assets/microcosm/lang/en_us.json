@@ -227,7 +227,7 @@
   "microcosm.journal.gear.recipe": "%1$s takes %2$s.",
   "microcosm.journal.gear.read": "%1$s. %2$s. %3$s %4$s %5$s %6$s. %7$s %8$s. %9$s. %10$s.",
   "microcosm.journal.gear.usage": "Use the arrow keys or numbers 1 to 3 to choose gear. Press G to return to your entry or Escape to close.",
-  "microcosm.sail.ledge": "Step off a ledge and hold Use to glide.",
+  "microcosm.sail.ledge": "Hold Use as you step off a ledge to glide.",
   "microcosm.sail.clearance": "Find solid ground with room overhead.",
   "microcosm.sail.cooling": "The sail needs a moment. You can still glide."
 }

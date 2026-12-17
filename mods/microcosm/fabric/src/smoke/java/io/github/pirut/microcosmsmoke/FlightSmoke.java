@@ -312,7 +312,7 @@ final class FlightSmoke {
         run(() -> {
             flight.begin();
             active = flight;
-            if (trial.sun()) mc().options.keyUse.setDown(true);
+            if (trial.sun() || trial == Trial.GAP) mc().options.keyUse.setDown(true);
             else mc().options.keyUp.setDown(true);
         });
         if (trial == Trial.GAP || trial == Trial.EIGHT) {
@@ -454,10 +454,18 @@ final class FlightSmoke {
             distance = last.z - start.getZ() - 0.5;
             speed = Math.max(speed, step.horizontalDistance());
             unsafe |= p.getAbilities().flying || p.getAbilities().mayfly || !p.isAlive();
+            // Hold before stepping off the gap. The wall trial still opens the same sail in midair.
+            if (trial == Trial.GAP) {
+                unsafe |= !use.isDown();
+                if (ticks <= 8) unsafe |= !p.onGround() || p.isUsingItem();
+                if (ticks == 8) mc().options.keyUp.setDown(true);
+                if (ticks == 8 || !airborne && !p.onGround() || ticks == 24)
+                    startTicks.add("gap " + ticks + sample(p) + " keyUse=" + use.isDown());
+            }
             if (!p.onGround()) {
                 if (!airborne && !trial.sun()) {
                     mc().options.keyUp.setDown(false);
-                    use.setDown(true);
+                    if (trial == Trial.WALL) use.setDown(true);
                 }
                 airborne = true;
                 inAir(step);

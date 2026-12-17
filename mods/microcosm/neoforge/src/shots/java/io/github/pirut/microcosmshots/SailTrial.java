@@ -22,6 +22,7 @@ final class SailTrial {
     private final BlockPos floor;
     private final Item sail;
     private final float health;
+    private final double startY;
     private Vec3 last;
     private int ticks, heading, consecutive, longest, landed, wet;
     private boolean airborne, falling, cut, fastFall;
@@ -34,10 +35,11 @@ final class SailTrial {
         this.sail = sail;
         var player = mc().player;
         last = player.position();
+        startY = last.y;
         health = lowest = player.getHealth();
         check(player.onGround() && player.getMainHandItem().is(sail) && !player.isUsingItem(), "not ready");
         lookNow(-90, 8);
-        if (test == Test.LAUNCH) use();
+        if (test == Test.LAUNCH || test == Test.GLIDE) use();
         else mc().options.keyUp.setDown(true);
     }
 
@@ -86,14 +88,22 @@ final class SailTrial {
         check(height >= -2 && Math.abs(here.x - floor.getX()) < 14 && Math.abs(here.z - floor.getZ()) < 14,
                 "left the course");
         if (!airborne) {
-            if (player.onGround()) {
+            // Require vertical motion away from the pad. A changing ground flag alone isn't a flight.
+            if (player.onGround() || Math.abs(here.y - startY) < 0.001) {
                 check(ticks < 50, "never left the ground");
+                // Hold Use before stepping off. Only the other glide trials press it in midair.
+                if (test == Test.GLIDE) {
+                    check(mc().options.keyUse.isDown() && !player.isUsingItem(), "unexpected Petal use on ground");
+                    if (ticks == 8) mc().options.keyUp.setDown(true);
+                }
                 return;
             }
+            check(test == Test.LAUNCH ? here.y > startY : here.y < startY, "wrong takeoff direction");
             airborne = true;
             if (test != Test.LAUNCH) {
                 mc().options.keyUp.setDown(false);
-                use();
+                if (test == Test.GLIDE) check(ticks > 8 && mc().options.keyUse.isDown(), "lost held glide input");
+                else use();
             }
         }
         if (test == Test.WATER && player.isInWater()) {

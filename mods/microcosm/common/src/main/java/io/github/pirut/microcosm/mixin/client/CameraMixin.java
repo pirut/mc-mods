@@ -44,10 +44,16 @@ public abstract class CameraMixin implements SmallCamera.View {
     @Override
     public AABB microcosm$model() { return microcosm$model; }
 
-    // Move the pivot before vanilla traces its eight rays, after it has reversed a front view.
-    @Inject(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(F)F"))
-    private void microcosm$pivot(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
+    // Camera mods can skip vanilla's zoom call. Never clip against a previous frame.
+    @Inject(method = "setup", at = @At("HEAD"))
+    private void microcosm$reset(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
+        microcosm$pivot = null;
         microcosm$model = null;
+    }
+
+    // Move the pivot before vanilla traces its eight rays, after it has reversed a front view.
+    @Inject(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(F)F"), require = 0)
+    private void microcosm$pivot(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
         if (!(entity instanceof LivingEntity living) || living.getScale() >= 0.999F) return;
         double lift = MiniWorlds.cameraLift(partialTick);
         if (living == Minecraft.getInstance().player) {
@@ -65,7 +71,7 @@ public abstract class CameraMixin implements SmallCamera.View {
 
     @Inject(method = "setup", at = @At("TAIL"))
     private void microcosm$shake(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
-        if (detached && entity instanceof LivingEntity living && living.getScale() < 0.999F) {
+        if (detached && microcosm$pivot != null) {
             Vec3 clipped = SmallCamera.clip(entity.level(), microcosm$pivot, position, MiniWorlds.sink());
             if (clipped != null) setPosition(clipped);
             return;

@@ -21,16 +21,20 @@ import net.minecraft.world.phys.Vec3;
 
 /** One gesture per continuous Use press, local to this connection. */
 public final class SailControls {
-    private boolean spent;
+    private boolean spent, waitingForEdge;
 
-    public boolean press(boolean down) {
-        if (down && spent) return false;
+    public boolean press(boolean down, boolean airborne) {
+        // A Petal Sail (or a cooling Sun Sail) can be held before leaving the ground.
+        // Allow one airborne retry, but never reopen after a landing or hand change.
+        if (down && spent && !(waitingForEdge && airborne)) return false;
         spent = down;
+        waitingForEdge = down && !airborne;
         return true;
     }
 
     /** A server use flag can arrive after a quick tap, even when a screen has suspended normal key handling. */
     public boolean release(boolean down, boolean usingSail) {
+        if (!down || usingSail) waitingForEdge = false;
         spent = down && (spent || usingSail);
         return !down && usingSail;
     }
