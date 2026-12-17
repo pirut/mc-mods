@@ -2001,6 +2001,9 @@ public final class ShotsMod {
             });
             // Ground contact can cancel flight before the first teleport reaches the client.
             waitClient("airborne above the meadow", () -> mc().player.getAbilities().mayfly && mc().player.getY() > vantage.y - 50);
+            // The client can still report ground contact on the arrival tick and cancel flight.
+            int arrived = call(() -> mc().player.tickCount);
+            waitClient("clear of the ground", () -> mc().player.tickCount - arrived >= 4 && !mc().player.onGround());
             run(() -> {
                 mc().player.getAbilities().flying = true;
                 mc().player.onUpdateAbilities();
