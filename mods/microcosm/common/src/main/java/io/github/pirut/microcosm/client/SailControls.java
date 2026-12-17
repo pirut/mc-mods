@@ -17,24 +17,30 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.InventoryMenu;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
 /** One gesture per continuous Use press, local to this connection. */
 public final class SailControls {
     private boolean spent, waitingForEdge;
+    private ItemStack held;
 
-    public boolean press(boolean down, boolean airborne) {
-        // A Petal Sail (or a cooling Sun Sail) can be held before leaving the ground.
-        // Allow one airborne retry, but never reopen after a landing or hand change.
-        if (down && spent && !(waitingForEdge && airborne)) return false;
+    public boolean press(boolean down, boolean falling, ItemStack stack) {
+        // One launch per press, one glide per ledge. A held retry must use the original sail.
+        if (down && spent && !(waitingForEdge && falling && held == stack)) return false;
         spent = down;
-        waitingForEdge = down && !airborne;
+        held = down ? stack : null;
+        waitingForEdge = down && !falling;
         return true;
     }
 
     /** A server use flag can arrive after a quick tap, even when a screen has suspended normal key handling. */
-    public boolean release(boolean down, boolean usingSail) {
-        if (!down || usingSail) waitingForEdge = false;
+    public boolean release(boolean down, boolean usingSail, boolean grounded, ItemStack current) {
+        if (!down || held != current) held = null;
+        // Landing folds the sail. Keep ground retries blocked even after the launch cooldown.
+        if (held == null) waitingForEdge = false;
+        else if (grounded) waitingForEdge = true;
+        else if (usingSail) waitingForEdge = false;
         spent = down && (spent || usingSail);
         return !down && usingSail;
     }

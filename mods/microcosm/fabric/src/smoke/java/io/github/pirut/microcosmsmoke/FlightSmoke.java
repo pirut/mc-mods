@@ -106,12 +106,13 @@ final class FlightSmoke {
             var seam = plateau();
             if (sun) launches(seam.south(2));
             else {
-                var ledge = seam.north(13).above(13);
-                stand(ledge);
+                var approach = seam.north(13 + RUN_UP).above(15);
+                stand(approach);
                 await("client landing strip", () -> call(() -> mc().level.getBlockState(seam.south(18).below()).is(Blocks.MOSS_BLOCK)));
-                refused(ledge);
-                Flight glide = fly(Trial.GAP, ledge, seam);
-                check(glide.crossed && glide.distance > 13 && glide.lift < 0.01, "missed joined seam or launched with Petal");
+                refused(approach);
+                Flight glide = fly(Trial.GAP, approach, seam);
+                check(glide.openOnStep && glide.stepped && glide.crossed && glide.distance > 13 + RUN_UP && glide.lift < 0.01,
+                        "missed the approach step or joined seam, or launched with Petal" + glide.trace());
                 wall();
             }
         } finally {
@@ -151,6 +152,8 @@ final class FlightSmoke {
         }));
     }
 
+    private static final int RUN_UP = 8;
+
     private BlockPos plateau() throws Exception {
         var seam = onServer(() -> {
             var slots = Microcosm.generator(serverPlayer().serverLevel()).slots();
@@ -161,13 +164,16 @@ final class FlightSmoke {
         // Above the tallest trees. The ledge ends at -13, followed by twelve empty rows.
         var ledge = seam.north(13).above(13);
         keep(ledge);
+        keep(ledge.north(RUN_UP).above(2));
         keep(seam.south(12));
         keep(seam.south(36));
         onServer(() -> {
             var level = serverPlayer().serverLevel();
             for (int z = 0; z <= 46; z++) for (int x = -1; x <= 1; x++)
                 level.setBlock(seam.offset(x, -1, z), Blocks.MOSS_BLOCK.defaultBlockState(), 2);
-            level.setBlock(ledge.below(), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+            // A small drop comes before the real gap. Holding Use must catch both falls.
+            level.setBlock(ledge.north(RUN_UP).above(), Blocks.OAK_PLANKS.defaultBlockState(), 2);
+            for (int i = 0; i < RUN_UP; i++) level.setBlock(ledge.north(i).below(), Blocks.OAK_PLANKS.defaultBlockState(), 2);
             check(BlockPos.betweenClosedStream(seam.north().below(), ledge.south().above(2))
                     .allMatch(level::isEmptyBlock), "obstructed gap");
             return null;
@@ -359,7 +365,7 @@ final class FlightSmoke {
         int ticks, held, glideTicks, launches, grounded, release;
         long retry = -1;
         boolean rising, airborne, openOnAscent, folded, released, reopened, unsafe;
-        boolean crossed, turned, atWall;
+        boolean openOnStep, stepped, crossed, turned, atWall;
         double glideDistance;
         volatile boolean gliding, finished;
         volatile long firstUse = -1, elapsed;
@@ -459,6 +465,13 @@ final class FlightSmoke {
                 unsafe |= !use.isDown();
                 if (ticks <= 8) unsafe |= !p.onGround() || p.isUsingItem();
                 if (ticks == 8) mc().options.keyUp.setDown(true);
+                if (!stepped) {
+                    openOnStep |= !p.onGround() && p.isUsingItem();
+                    if (!p.onGround() || p.getBlockY() == start.getY()) return;
+                    stepped = true;
+                    unsafe |= p.getBlockY() != start.getY() - 2;
+                    LOG.info("[smoke] Survival GAP first landing tick={} openOnStep={} held={}", ticks, openOnStep, use.isDown());
+                }
                 if (ticks == 8 || !airborne && !p.onGround() || ticks == 24)
                     startTicks.add("gap " + ticks + sample(p) + " keyUse=" + use.isDown());
             }

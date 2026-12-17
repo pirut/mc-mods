@@ -8,6 +8,8 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -81,61 +83,110 @@ class SailFlightTest {
         assertTrue(SailFlight.steer(new Vec3(3, -4, -3), -45).horizontalDistance() <= 0.42);
     }
 
+    // The control latch tracks the stack in the pressed hand, independently of the sail model.
+    private final ItemStack sail = new ItemStack(Items.FEATHER);
+
     @Test void holdingBeforeTheLedgeGetsOneAirborneAttemptAfterAGroundRefusal() {
         var input = new SailControls();
-        assertTrue(input.press(true, false));
+        assertTrue(input.press(true, false, sail));
         for (int tick = 1; tick <= 100; tick++) {
-            assertFalse(input.release(true, false));
-            if (tick % 4 == 0) assertFalse(input.press(true, false));
+            assertFalse(input.release(true, false, true, sail));
+            if (tick % 4 == 0) assertFalse(input.press(true, false, sail));
         }
-        assertTrue(input.press(true, true));
-        assertFalse(input.press(true, true));
-        assertFalse(input.press(true, false));
+        assertTrue(input.press(true, true, sail));
+        assertFalse(input.press(true, true, sail));
+        assertFalse(input.press(true, false, sail));
     }
 
     @Test void aLaunchOrGlideCannotReopenAfterAHandChangeWhileUseIsHeld() {
         for (boolean airborne : new boolean[]{false, true}) {
             var input = new SailControls();
-            assertTrue(input.press(true, airborne));
-            assertFalse(input.release(true, true));
-            assertFalse(input.release(true, false));
-            assertFalse(input.press(true, true));
-            assertFalse(input.press(true, false));
-            assertFalse(input.release(false, false));
-            assertTrue(input.press(true, true));
+            assertTrue(input.press(true, airborne, sail));
+            assertFalse(input.release(true, true, false, sail));
+            assertFalse(input.release(true, false, false, ItemStack.EMPTY));
+            assertFalse(input.release(true, false, true, sail));
+            assertFalse(input.press(true, true, sail));
+            assertFalse(input.press(true, false, sail));
+            assertFalse(input.release(false, false, false, sail));
+            assertTrue(input.press(true, true, sail));
         }
     }
 
-    @Test void landingBeforeOrAfterCooldownCannotReuseAHeldPress() {
+    @Test void aShortDropBeforeTheLedgeDoesNotSpendTheNextGlide() {
+        for (boolean airborne : new boolean[]{false, true}) {
+            var input = new SailControls();
+            assertTrue(input.press(true, airborne, sail));
+            if (!airborne) assertTrue(input.press(true, true, sail));
+            for (int fall = 0; fall < 4; fall++) {
+                assertFalse(input.release(true, true, false, sail));
+                assertFalse(input.press(true, true, sail));
+                // The sail folds after touching down. A held press can glide again but never launch.
+                assertFalse(input.release(true, false, true, sail));
+                assertFalse(input.press(true, false, sail));
+                assertTrue(input.press(true, true, sail));
+                assertFalse(input.press(true, true, sail));
+            }
+        }
+    }
+
+    @Test void launchImpulseBeforeTheUseFlagDoesNotSendAnotherPress() {
+        var input = new SailControls();
+        assertTrue(input.press(true, false, sail));
+        for (int risingTick = 0; risingTick < 6; risingTick++) {
+            assertFalse(input.release(true, false, false, sail));
+            assertFalse(input.press(true, false, sail));
+        }
+        assertFalse(input.release(true, true, false, sail));
+        assertFalse(input.press(true, true, sail));
+        // The feet can touch the ground before the use flag clears.
+        assertFalse(input.release(true, true, true, sail));
+        assertFalse(input.press(true, false, sail));
+        assertFalse(input.release(true, false, false, sail));
+        assertTrue(input.press(true, true, sail));
+    }
+
+    @Test void landingBeforeOrAfterCooldownCannotLaunchAgainOnAHeldPress() {
         for (int landing : new int[] {35, 150}) {
             SailControls input = new SailControls();
-            assertTrue(input.press(true, false));
+            assertTrue(input.press(true, false, sail));
             for (int tick = 1; tick <= 240; tick++) {
-                assertFalse(input.release(true, tick < landing));
-                if (tick >= landing && tick % 4 == 0) assertFalse(input.press(true, false));
+                assertFalse(input.release(true, tick < landing, tick >= landing, sail));
+                if (tick >= landing && tick % 4 == 0) assertFalse(input.press(true, false, sail));
             }
-            assertFalse(input.release(false, false));
-            assertTrue(input.press(true, false));
+            assertFalse(input.release(false, false, false, sail));
+            assertTrue(input.press(true, false, sail));
         }
     }
 
     @Test void aHoldSeenFirstThroughTheUseFlagAlsoNeedsARelease() {
         SailControls input = new SailControls();
-        assertFalse(input.release(true, true));
-        assertFalse(input.release(true, false));
-        assertFalse(input.press(true, false));
-        assertFalse(input.release(false, false));
-        assertTrue(input.press(true, false));
+        assertFalse(input.release(true, true, false, sail));
+        assertFalse(input.release(true, false, false, sail));
+        assertFalse(input.press(true, false, sail));
+        assertFalse(input.release(false, false, false, sail));
+        assertTrue(input.press(true, false, sail));
     }
 
     @Test void tapReleasedBeforeUseFlagStillReleasesTheLateSail() {
         SailControls input = new SailControls();
-        assertTrue(input.press(true, false));
-        assertFalse(input.release(false, false));
-        assertTrue(input.release(false, true));
-        assertFalse(input.release(false, false));
-        assertTrue(input.press(true, false));
-        assertTrue(input.release(false, true));
+        assertTrue(input.press(true, false, sail));
+        assertFalse(input.release(false, false, false, sail));
+        assertTrue(input.release(false, true, false, sail));
+        assertFalse(input.release(false, false, false, sail));
+        assertTrue(input.press(true, false, sail));
+        assertTrue(input.release(false, true, false, sail));
+    }
+
+    @Test void changingSailsAtTheEdgeRequiresAFreshPressEvenIfTheItemsMatch() {
+        var input = new SailControls();
+        var replacement = sail.copy();
+        assertTrue(input.press(true, false, sail));
+        assertFalse(input.press(true, true, replacement));
+        assertFalse(input.release(true, false, true, replacement));
+        assertFalse(input.release(true, false, true, sail));
+        assertFalse(input.press(true, true, sail));
+        assertFalse(input.release(false, false, false, sail));
+        assertTrue(input.press(true, true, replacement));
     }
 
     @Test void mappedHeightAndSeamsAreCheckedWithoutAssigningSlots() {
