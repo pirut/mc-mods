@@ -10,6 +10,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 
@@ -90,20 +91,43 @@ final class GardenTour {
         waitClient("generated " + name, () -> find(center, head) != null);
         BlockPos flower = call(() -> find(center, head));
         BlockPos view = flower.north(5).west();
+        // The flower can arrive before the neighboring cubes that hold the porch.
+        waitClient("loaded " + name + " porch at " + view, () -> porchLoaded(mc().level, view));
         // Set a three-plank porch beside the cluster. Never create the flower used as the witness.
         server((level, p) -> {
             if (!level.getBlockState(flower).is(head)) throw new IllegalStateException("missing server " + name);
+            if (!porchLoaded(level, view)) throw new IllegalStateException("unloaded server porch at " + view);
             for (int step = 0; step <= 2; step++) {
                 BlockPos pos = view.south(step);
                 level.setBlock(pos.below(), Blocks.OAK_PLANKS.defaultBlockState(), 3);
                 for (int i = 0; i <= 2; i++) level.setBlock(pos.above(i), Blocks.AIR.defaultBlockState(), 3);
             }
+            if (!porchReady(level, view)) throw new IllegalStateException("incomplete server porch at " + view);
+        });
+        waitClient("synced " + name + " porch at " + view, () -> porchReady(mc().level, view));
+        server((level, p) -> {
             p.setGameMode(GameType.SURVIVAL);
             p.teleportTo(level, view.getX() + 0.5, view.getY(), view.getZ() + 0.5, 0, 10);
         });
         waitAt(view);
         shots.landscape(shot, flower);
         return flower;
+    }
+
+    private static boolean porchLoaded(Level level, BlockPos view) {
+        var cubes = CubicLevel.of(level);
+        for (var pos : BlockPos.betweenClosed(view.below(), view.south(2).above(2)))
+            if (!cubes.isLoaded(pos)) return false;
+        return true;
+    }
+
+    private static boolean porchReady(Level level, BlockPos view) {
+        if (!porchLoaded(level, view)) return false;
+        for (var pos : BlockPos.betweenClosed(view.below(), view.south(2).above(2))) {
+            var state = level.getBlockState(pos);
+            if (pos.getY() < view.getY() ? !state.is(Blocks.OAK_PLANKS) : !state.isAir()) return false;
+        }
+        return true;
     }
 
     private static BlockPos find(BlockPos center, Block head) {
