@@ -130,6 +130,8 @@ final class Fieldwork {
         await("journal from server", () -> call(() -> mc().screen instanceof JournalScreen));
         var screen = call(() -> (JournalScreen) mc().screen);
         check(call(() -> screen.seen() == mask && (current < 0 || screen.selected() == current)), "wrong journal for " + name);
+        // The discovery toast can cover the last chapter tab at 720p.
+        run(() -> mc().getToasts().clear());
         survival.shot("journal-" + name);
         if (current == 0) {
             for (int chapter = 1; chapter < 8; chapter++) {

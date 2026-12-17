@@ -26,8 +26,11 @@ final class GardenTour {
         shots.landscape("60-lantern-at-full-size", start.north(2));
         select(0);
         waitClient("ready to shrink again", () -> !mc().player.getCooldowns().isOnCooldown(mc().player.getMainHandItem().getItem()));
+        int handoffs = Handoff.count;
         shrink(120_000);
-        waitClient("settled in meadow", () -> arrived() && mc().player.onGround() && !Handoff.holding());
+        // The arrival packet can land before the first frame starts the crossfade.
+        waitClient("settled in meadow", () -> arrived() && mc().player.onGround()
+                && Handoff.count != handoffs && !Handoff.holding());
         BlockPos meadow = call(() -> {
             var slot = Slots.CLIENT.atReal(feet().getX(), feet().getZ());
             return BlockPos.containing(slot.toRealX(start.getX() + 0.5), slot.toRealY(start.getY()), slot.toRealZ(start.getZ() + 0.5));
