@@ -66,7 +66,7 @@ jobs:
             soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
             > mods/microcosm/neoforge/run-shots/options.txt
           export MICROCOSM_SHOTS_OUT="$out"
-          if [ -z "$MICROCOSM_FILM" ]; then export MICROCOSM_FIELDWORK=1; fi
+          if [ -z "$MICROCOSM_FILM" ]; then export MICROCOSM_FIELDWORK=1 MICROCOSM_EXPEDITION=1; fi
           status=0
           timeout 45m xvfb-run -a -s "-screen 0 $([ "$MICROCOSM_FILM" = teaser ] && echo 1080x1920x24 || echo 1280x720x24)" ./gradlew --no-daemon --console=plain \
             :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1 || status=$?

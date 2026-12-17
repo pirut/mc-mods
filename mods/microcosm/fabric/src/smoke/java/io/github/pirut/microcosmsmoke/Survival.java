@@ -15,6 +15,8 @@ import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.client.Ambience;
 import io.github.pirut.microcosm.client.GiantsClient;
 import io.github.pirut.microcosm.client.Handoff;
+import io.github.pirut.microcosm.client.LensMath;
+import io.github.pirut.microcosm.client.TinyLens;
 import io.github.pirut.microcosm.client.Weather;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,10 +25,13 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.client.Screenshot;
+import net.minecraft.commands.arguments.EntityAnchorArgument.Anchor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MoverType;
@@ -39,6 +44,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
@@ -51,6 +57,8 @@ final class Survival {
     // With MICROCOSM_SURVIVAL=1, put the grass and sand in different sectors of the fresh smoke world.
     private static final boolean BOUNDARY = "1".equals(System.getenv("MICROCOSM_SURVIVAL_BOUNDARY"));
     private static final boolean FIELDWORK = BOUNDARY && "1".equals(System.getenv("MICROCOSM_FIELDWORK"));
+    private static final boolean EXPEDITION = FIELDWORK && "1".equals(System.getenv("MICROCOSM_EXPEDITION"));
+    private static final boolean ADVENTURE_RESCUE = "1".equals(System.getenv("MICROCOSM_ADVENTURE_RESCUE"));
     static final Item RAY = BuiltInRegistries.ITEM.get(Microcosm.id("shrink_ray"));
     private final Path out;
 
@@ -64,6 +72,10 @@ final class Survival {
         await("workbench", () -> call(() -> mc().player.blockPosition().equals(start) && mc().player.onGround()
                 && mc().level.getBlockState(table).is(Blocks.CRAFTING_TABLE)));
         craft(table, true);
+        if ("1".equals(System.getenv("MICROCOSM_SURVEY"))) {
+            new SurveyCircuit(this).play(start);
+            return;
+        }
         checkDanger();
         var field = FIELDWORK ? new Fieldwork(this) : null;
         if (FIELDWORK) field.firstTrip(start);
@@ -80,7 +92,7 @@ final class Survival {
         check(!onServer(() -> done("return") || done("revisit")), "earned return or revisit too soon");
         if (FIELDWORK) field.desert(built);
         checkDanger();
-        ItemStack lost = recover();
+        ItemStack lost = ADVENTURE_RESCUE ? adventureRecovery() : recover();
         earned("return");
         check(onServer(() -> serverPlayer().blockPosition().equals(start.south()) && !done("revisit")),
                 "did not return to the sand, or already earned revisit");
@@ -93,6 +105,7 @@ final class Survival {
                 && call(() -> mc().level.getBlockState(built).is(Blocks.OAK_PLANKS)));
         checkGround(shot("07-revisit"));
         if (FIELDWORK) field.revisit(start, built);
+        if (EXPEDITION) new Expedition(this).play(start, built);
         LOG.info("[smoke] Survival complete, revisited planks at {}", built);
     }
 
@@ -103,7 +116,8 @@ final class Survival {
             config.load(reader);
         }
         boolean plain = Boolean.parseBoolean(config.getProperty("vanilla_friendly", "false").trim());
-        Extras[] tested = FIELDWORK ? new Extras[]{Extras.GIANT_STEPS, Extras.SMALL_RAIN, Extras.BEES, Extras.FISH, Extras.DUST_MOTES}
+        Extras[] tested = FIELDWORK ? new Extras[]{Extras.GIANT_STEPS, Extras.SMALL_RAIN, Extras.BEES, Extras.FISH,
+                Extras.DUST_MOTES, Extras.MACRO_FOCUS}
                 : new Extras[]{Extras.GIANT_STEPS, Extras.SMALL_RAIN};
         for (var extra : tested) {
             String key = extra.name().toLowerCase(java.util.Locale.ROOT);
@@ -137,13 +151,13 @@ final class Survival {
         return start;
     }
 
-    private static boolean done(String path) {
+    static boolean done(String path) {
         var p = serverPlayer();
         var advancement = p.serverLevel().getServer().getAdvancements().get(Microcosm.id(path));
         return p.getAdvancements().getOrStartProgress(advancement).isDone();
     }
 
-    private static void earned(String path) throws Exception {
+    static void earned(String path) throws Exception {
         await("advancement " + path, () -> onServer(() -> done(path)));
         LOG.info("[smoke] Survival earned {}", Microcosm.id(path));
     }
@@ -299,9 +313,60 @@ final class Survival {
             float after = call(() -> Ambience.felt()[0]);
             LOG.info("[smoke] Survival giants {} -> {}, giant_steps={}, thuds {} -> {}", giants, call(GiantsClient::count), enabled, before, after);
             check(enabled ? after > before : after == before, "unexpected footstep count for giant_steps=" + enabled);
+            if (EXPEDITION) giantFocus(cow);
         } finally {
             onServer(() -> { cow.discard(); return null; });
         }
+    }
+
+    private void giantFocus(Cow cow) throws Exception {
+        // The strip spans sectors. Project the cow through the viewer's slot, just as the renderer does.
+        AABB bounds = onServer(() -> {
+            var p = serverPlayer();
+            var slot = Microcosm.generator(p.serverLevel()).slots().atReal(p.getBlockX(), p.getBlockZ());
+            var box = cow.getBoundingBox();
+            return new AABB(slot.toRealX(box.minX), slot.toRealY(box.minY), slot.toRealZ(box.minZ),
+                    slot.toRealX(box.maxX), slot.toRealY(box.maxY), slot.toRealZ(box.maxZ));
+        });
+        Vec3 chest = bounds.getCenter().add(0, bounds.getYsize() * 0.18, 0);
+        boolean enabled = call(Extras.MACRO_FOCUS::on);
+        var rotation = call(() -> mc().player.getRotationVector());
+        double before = call(() -> TinyLens.seen()[1]);
+        try {
+            double face = call(() -> {
+                var p = mc().player;
+                check(mc().getCameraEntity() == p, "camera is not following the tiny player");
+                p.lookAt(Anchor.EYES, chest);
+                Vec3 eye = p.getEyePosition();
+                return eye.distanceTo(bounds.clip(eye, chest).orElseThrow());
+            });
+            double[] far = settledFocus("cow", enabled);
+            LOG.info("[smoke] Survival macro_focus={}, chest={}, face={}, hit={}, sharp {} -> {}", enabled, chest, face, far[3], before, far[1]);
+            if (enabled) {
+                check(Double.isFinite(far[3]) && Math.abs(far[3] - face) < 2
+                                && Double.isFinite(far[1]) && far[1] > before && far[1] >= far[3],
+                        "expected cow face at " + face + ", hit=" + far[3] + ", sharp=" + before + " -> " + far[1]);
+            }
+            shot("giant-in-focus");
+            run(() -> mc().player.setXRot(90));
+            double[] near = settledFocus("ground", false);
+            var ground = call(() -> mc().player.pick(mc().player.blockInteractionRange(), 1, false));
+            LOG.info("[smoke] Survival ground={}, hit={}, sharp {} -> {}", ground, near[3], far[1], near[1]);
+            check(ground.getType() == HitResult.Type.BLOCK && Math.abs(near[1] - LensMath.sharpTo(0)) < 2
+                    && (!enabled || near[1] < far[1]), "failed to refocus on " + ground + ", sharp=" + far[1] + " -> " + near[1]);
+        } finally {
+            run(() -> { mc().player.setYRot(rotation.y); mc().player.setXRot(rotation.x); });
+        }
+    }
+
+    private static double[] settledFocus(String target, boolean expectGiant) throws Exception {
+        int start = call(() -> mc().player.tickCount);
+        // Each tick closes a quarter of the remaining gap. After 24 ticks less than 0.11% remains.
+        await("focus on " + target, () -> call(() -> mc().player.tickCount - start >= 24));
+        double[] seen = call(TinyLens::seen);
+        if (!expectGiant) check(Double.isNaN(seen[3]), "unexpected giant at " + seen[3] + " looking at " + target
+                + ", sharp=" + seen[1] + ", macro_focus=" + call(Extras.MACRO_FOCUS::on));
+        return seen;
     }
 
     private void rain() throws Exception {
@@ -378,7 +443,24 @@ final class Survival {
         return built;
     }
 
-    private static ItemStack recover() throws Exception {
+    private ItemStack adventureRecovery() throws Exception {
+        try {
+            check(onServer(() -> serverPlayer().setGameMode(GameType.ADVENTURE)), "could not enter Adventure for recovery");
+            await("Adventure rescue mode", () -> call(() -> mc().gameMode.getPlayerMode() == GameType.ADVENTURE));
+            return recover();
+        } finally {
+            onServer(() -> serverPlayer().setGameMode(GameType.SURVIVAL));
+            await("Survival restored", () -> onServer(() -> serverPlayer().gameMode.getGameModeForPlayer() == GameType.SURVIVAL)
+                    && call(() -> mc().gameMode.getPlayerMode() == GameType.SURVIVAL));
+        }
+    }
+
+    private ItemStack recover() throws Exception {
+        var hint = new CompletableFuture<String>();
+        if (ADVENTURE_RESCUE) run(() -> ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            if (overlay && message.getContents() instanceof TranslatableContents text && text.getKey().equals("microcosm.discovery.rescue"))
+                hint.complete(message.getString());
+        }));
         int before = Handoff.count;
         var lost = onServer(() -> {
             var p = serverPlayer();
@@ -392,6 +474,12 @@ final class Survival {
         });
         await("empty hands and no ray", () -> call(() -> mc().player.getInventory().countItem(RAY) == 0
                 && mc().player.getMainHandItem().isEmpty() && mc().player.getOffhandItem().isEmpty()));
+        if (ADVENTURE_RESCUE) {
+            // Give the discovery hint time to arrive before the crouch countdown takes over the action bar.
+            await("Adventure lost-ray hint", hint::isDone);
+            LOG.info("[smoke] Adventure rescue hint received: {}", hint.join());
+            shot("adventure-rescue-hint");
+        }
         try {
             run(() -> {
                 mc().player.setXRot(-90);

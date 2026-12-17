@@ -1,0 +1,24 @@
+{
+  "variants": {
+    "facing=north,part=root": {"model": "microcosm:block/dewbell_stalk_root", "y": 0},
+    "facing=east,part=root": {"model": "microcosm:block/dewbell_stalk_root", "y": 90},
+    "facing=south,part=root": {"model": "microcosm:block/dewbell_stalk_root", "y": 180},
+    "facing=west,part=root": {"model": "microcosm:block/dewbell_stalk_root", "y": 270},
+    "facing=north,part=leaf": {"model": "microcosm:block/dewbell_stalk_leaf", "y": 0},
+    "facing=east,part=leaf": {"model": "microcosm:block/dewbell_stalk_leaf", "y": 90},
+    "facing=south,part=leaf": {"model": "microcosm:block/dewbell_stalk_leaf", "y": 180},
+    "facing=west,part=leaf": {"model": "microcosm:block/dewbell_stalk_leaf", "y": 270},
+    "facing=north,part=shaft": {"model": "microcosm:block/dewbell_stalk_shaft", "y": 0},
+    "facing=east,part=shaft": {"model": "microcosm:block/dewbell_stalk_shaft", "y": 90},
+    "facing=south,part=shaft": {"model": "microcosm:block/dewbell_stalk_shaft", "y": 180},
+    "facing=west,part=shaft": {"model": "microcosm:block/dewbell_stalk_shaft", "y": 270},
+    "facing=north,part=bend": {"model": "microcosm:block/dewbell_stalk_bend", "y": 0},
+    "facing=east,part=bend": {"model": "microcosm:block/dewbell_stalk_bend", "y": 90},
+    "facing=south,part=bend": {"model": "microcosm:block/dewbell_stalk_bend", "y": 180},
+    "facing=west,part=bend": {"model": "microcosm:block/dewbell_stalk_bend", "y": 270},
+    "facing=north,part=neck": {"model": "microcosm:block/dewbell_stalk_neck", "y": 0},
+    "facing=east,part=neck": {"model": "microcosm:block/dewbell_stalk_neck", "y": 90},
+    "facing=south,part=neck": {"model": "microcosm:block/dewbell_stalk_neck", "y": 180},
+    "facing=west,part=neck": {"model": "microcosm:block/dewbell_stalk_neck", "y": 270}
+  }
+}

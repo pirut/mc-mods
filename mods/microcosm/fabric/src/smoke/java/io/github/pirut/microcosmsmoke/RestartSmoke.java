@@ -5,6 +5,7 @@ import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.microcosm.FieldJournal;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.SailProgress;
 import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.Slots;
 import io.github.pirut.microcosm.Waymark;
@@ -57,11 +58,15 @@ import org.slf4j.LoggerFactory;
  * The runner terminates only its own client when "ready" contains its PID. Append -shrink or -grow
  * to both phases to interrupt that trip. "baseline" copies the archived 618f7e4f smoke save first.
  * MICROCOSM_FIELDWORK=1 on both plain save and verify also checks a pinned ray and the player's survey.
+ * Add MICROCOSM_EXPEDITION=1 to both phases for the lantern, gear and sail rank.
  */
 final class RestartSmoke {
     private static final Logger LOG = LoggerFactory.getLogger("microcosmsmoke");
     private static final BlockPos START = new BlockPos(3, 94, 7);
     private static final boolean FIELDWORK = "1".equals(System.getenv("MICROCOSM_FIELDWORK"));
+    private static final boolean EXPEDITION = FIELDWORK && "1".equals(System.getenv("MICROCOSM_EXPEDITION"));
+    private static final int EXPEDITION_STAMPS = 9;
+    private static final long EXPEDITION_MASK = (1L << EXPEDITION_STAMPS) - 1;
     private final Minecraft mc = Minecraft.getInstance();
     private final CompletableFuture<Long> surveyAtLogin = new CompletableFuture<>();
     private MinecraftServer server;
@@ -166,12 +171,16 @@ final class RestartSmoke {
             boolean fieldwork = FIELDWORK && mode.equals("save");
             if (fieldwork) {
                 waitServer("settled survey", () -> settled(true) && FieldJournal.seen(player) != 0);
-                onServer(this::pinBanner);
+                onServer(() -> {
+                    if (EXPEDITION) prepareExpedition();
+                    pinBanner();
+                });
             }
             List<String> data = onServer(() -> {
                 check(mode.equals("save") ? settled(true) : Shrinking.onTrip(player) && !Shrinking.inside(player)
                         && player.getScale() > 0 && player.getScale() < 1, "missed save point");
                 long mask = fieldwork ? checkFieldwork() : 0;
+                if (fieldwork && EXPEDITION) checkCamp();
                 cubes.release(this);
                 check(server.saveEverything(false, true, true), "save with flush failed");
                 var rows = new ArrayList<>(List.of(id.toString(), mode.replace("save", "verify"), position(player.blockPosition()),
@@ -305,6 +314,48 @@ final class RestartSmoke {
         check(onServer(() -> Shrinking.start(player)), "could not start trip");
     }
 
+    private static ItemStack stack(String name, int count) {
+        return new ItemStack(BuiltInRegistries.ITEM.getOptional(Microcosm.id(name)).orElseThrow(), count);
+    }
+
+    private void prepareExpedition() {
+        var level = server.overworld();
+        BlockPos lamp = chest.south();
+        level.setBlock(lamp, Blocks.AIR.defaultBlockState(), 3);
+        level.setBlock(lamp.below(), Blocks.BRICKS.defaultBlockState(), 3);
+        var hit = new BlockHitResult(Vec3.atBottomCenterOf(lamp), Direction.UP, lamp.below(), false);
+        player.setItemInHand(InteractionHand.MAIN_HAND, stack("field_lantern", 1));
+        check(player.getMainHandItem().useOn(new UseOnContext(player, InteractionHand.MAIN_HAND, hit)).consumesAction(),
+                "lantern placement failed at " + lamp);
+        var box = (ChestBlockEntity) level.getBlockEntity(chest);
+        box.setItem(1, stack("sun_sail", 1));
+        box.setItem(2, stack("dew_silk", 3));
+        box.setItem(3, stack("sun_resin", 5));
+        box.setChanged();
+
+        // Complete two chapters and start a third, keeping every stamp earned on the platform.
+        long seen = FieldJournal.seen(player);
+        for (int i = 0; i < EXPEDITION_STAMPS; i++) {
+            if ((seen & (1L << i)) != 0) continue;
+            var chapter = server.getAdvancements().get(Microcosm.id("journal/" + i / 4));
+            check(chapter != null && player.getAdvancements().award(chapter, FieldJournal.key(i)), "missing criterion " + i);
+        }
+        check(FieldJournal.seen(player) == (seen | EXPEDITION_MASK), "unexpected journal grants");
+    }
+
+    private void checkCamp() {
+        var level = server.overworld();
+        BlockPos lamp = chest.south();
+        var lantern = BuiltInRegistries.BLOCK.getOptional(Microcosm.id("field_lantern")).orElseThrow();
+        check(level.getBlockState(lamp.below()).is(Blocks.BRICKS) && level.getBlockState(lamp).is(lantern),
+                "lost lantern or support at " + lamp);
+        model(lamp, lantern);
+        check(level.getBlockEntity(chest) instanceof ChestBlockEntity box
+                && ItemStack.matches(box.getItem(1), stack("sun_sail", 1))
+                && ItemStack.matches(box.getItem(2), stack("dew_silk", 3))
+                && ItemStack.matches(box.getItem(3), stack("sun_resin", 5)), "lost expedition supplies at " + chest);
+    }
+
     private BlockPos banner() {
         return player.blockPosition().south(2).above();
     }
@@ -341,6 +392,11 @@ final class RestartSmoke {
         check(root != null && player.getAdvancements().getOrStartProgress(root).isDone(), "lost original root advancement");
         long seen = FieldJournal.seen(player);
         check(seen != 0, "empty survey");
+        if (EXPEDITION) {
+            check((seen & EXPEDITION_MASK) == EXPEDITION_MASK
+                    && SailProgress.completed(seen) == 2 && SailProgress.rank(seen) == 1,
+                    "expected two full chapters, a partial third and sail rank 1 for mask " + seen);
+        }
         LOG.info("[restart] pin {}, survey mask {}, root complete", expected, seen);
         return seen;
     }
@@ -507,6 +563,7 @@ final class RestartSmoke {
             startTrip();
             waitServer("shrink after interruption", () -> settled(true));
         }
+        if (small && EXPEDITION) check(!data.get(3).equals("-"), "missing expedition chest checkpoint");
         if (!data.get(3).equals("-")) {
             String[] at = data.get(3).split(" ");
             chest = new BlockPos(Integer.parseInt(at[0]), Integer.parseInt(at[1]), Integer.parseInt(at[2]));
@@ -514,6 +571,7 @@ final class RestartSmoke {
             onServer(() -> {
                 safe();
                 checkChest();
+                if (small && EXPEDITION) checkCamp();
             });
         }
         if (small) returnAfterRelog(data.get(2));

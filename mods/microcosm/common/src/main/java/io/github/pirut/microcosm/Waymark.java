@@ -6,15 +6,21 @@ import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 
-/** A banner's center in normal blocks. The ray remembers the spot even if the banner is taken down. */
+/** A banner or Field Lantern's center in normal blocks. The ray remembers the spot after removal. */
 public record Waymark(ResourceKey<Level> dimension, double x, double y, double z, DyeColor color) {
     private static final String KEY = "microcosm:waymark";
+    private static final ResourceLocation FIELD_LANTERN = Microcosm.id("field_lantern");
+
+    static @Nullable DyeColor lanternColor(ResourceLocation blockId) {
+        return FIELD_LANTERN.equals(blockId) ? DyeColor.ORANGE : null;
+    }
 
     static @Nullable Waymark at(Slots slots, BlockPos pos, DyeColor color) {
         Slots.Slot slot = slots.atReal(pos.getX(), pos.getZ());

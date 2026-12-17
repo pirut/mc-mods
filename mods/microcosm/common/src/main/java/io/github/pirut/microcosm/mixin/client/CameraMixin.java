@@ -1,19 +1,28 @@
 package io.github.pirut.microcosm.mixin.client;
 
+import io.github.pirut.microcosm.InPlace;
+import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.client.Ambience;
+import io.github.pirut.microcosm.client.MiniWorlds;
+import io.github.pirut.microcosm.client.SmallCamera;
 import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /** The ground shakes under a giant's step, and rises under a shrinking player: the camera with it. */
 @Mixin(Camera.class)
-public abstract class CameraMixin {
+public abstract class CameraMixin implements SmallCamera.View {
     @Shadow private Vec3 position;
     @Shadow private float eyeHeight;
     @Shadow private float eyeHeightOld;
@@ -29,22 +38,40 @@ public abstract class CameraMixin {
     @Shadow
     protected abstract void setPosition(Vec3 pos);
 
+    @Unique private Vec3 microcosm$pivot;
+    @Unique private AABB microcosm$model;
+
+    @Override
+    public AABB microcosm$model() { return microcosm$model; }
+
+    // Move the pivot before vanilla traces its eight rays, after it has reversed a front view.
+    @Inject(method = "setup", at = @At(value = "INVOKE", target = "Lnet/minecraft/client/Camera;getMaxZoom(F)F"))
+    private void microcosm$pivot(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
+        microcosm$model = null;
+        if (!(entity instanceof LivingEntity living) || living.getScale() >= 0.999F) return;
+        double lift = MiniWorlds.cameraLift(partialTick);
+        if (living == Minecraft.getInstance().player) {
+            Vec3 feet = living.getPosition(partialTick);
+            var speed = living.getAttribute(Attributes.MOVEMENT_SPEED);
+            if (living.getScale() <= InPlace.WALKS && speed != null && speed.hasModifier(Shrinking.HOLD)) {
+                lift = SmallCamera.lift(entity.level(), feet, lift, MiniWorlds.sink());
+            }
+            microcosm$model = SmallCamera.project(living.getBoundingBox(), living.position(), feet, lift);
+        }
+        Vec3 sway = Ambience.sway(partialTick);
+        microcosm$pivot = position.add(sway.x, sway.y + lift, sway.z);
+        setPosition(microcosm$pivot);
+    }
+
     @Inject(method = "setup", at = @At("TAIL"))
     private void microcosm$shake(BlockGetter level, Entity entity, boolean detached, boolean mirrored, float partialTick, CallbackInfo info) {
-        Vec3 sway = Ambience.sway(partialTick);
-        // Shrinking, the small world's ground comes up out of the block underfoot: the eye rides up on it.
-        double lift = io.github.pirut.microcosm.client.MiniWorlds.cameraLift(partialTick);
-        if (sway != Vec3.ZERO || lift != 0) setPosition(position.add(sway.x, sway.y + lift, sway.z));
-        // A small or shrinking player's camera, behind or in front of them, stops at the small world's blocks where
-        // they are seen (still rising, while shrinking), as the game's own camera stops at its blocks.
-        if (detached && entity instanceof net.minecraft.world.entity.LivingEntity living && living.getScale() < 0.999F) {
-            boolean small = living.getScale() <= io.github.pirut.microcosm.InPlace.SMALL * 1.02;
-            double sink = small ? 0 : io.github.pirut.microcosm.client.MiniWorlds.sink();
-            if (small || sink > 0) {
-                Vec3 clipped = io.github.pirut.microcosm.client.SmallCamera.clip(level instanceof net.minecraft.world.level.Level world ? world : entity.level(),
-                        entity.getEyePosition(partialTick).add(0, lift, 0), position, sink);
-                if (clipped != null) setPosition(clipped);
-            }
+        if (detached && entity instanceof LivingEntity living && living.getScale() < 0.999F) {
+            Vec3 clipped = SmallCamera.clip(entity.level(), microcosm$pivot, position, MiniWorlds.sink());
+            if (clipped != null) setPosition(clipped);
+            return;
         }
+        Vec3 sway = Ambience.sway(partialTick);
+        double lift = MiniWorlds.cameraLift(partialTick);
+        if (sway != Vec3.ZERO || lift != 0) setPosition(position.add(sway.x, sway.y + lift, sway.z));
     }
 }

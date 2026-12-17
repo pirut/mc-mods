@@ -14,6 +14,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.DyeColor;
@@ -46,6 +47,51 @@ class WaymarkTest {
         assertEquals(InteractionResult.PASS, ShrinkRayItem.useBanner(false, Blocks.DIRT, pos, ray, slots, messages::add));
         assertTrue(messages.isEmpty());
         assertNull(Waymark.read(ray));
+    }
+
+    @Test void fieldLanternConsumesUseEvenWithoutASlotMap() {
+        DyeColor lantern = Waymark.lanternColor(ResourceLocation.parse("microcosm:field_lantern"));
+        assertEquals(DyeColor.ORANGE, lantern);
+        assertNull(Waymark.lanternColor(ResourceLocation.parse("other:field_lantern")));
+        ItemStack ray = new ItemStack(Items.SPYGLASS);
+        List<String> messages = new ArrayList<>();
+        Slots slots = new Slots(null);
+        Slots.Slot slot = slots.give(1, 64, 1);
+        BlockPos pos = new BlockPos(slot.originX(), 0, slot.originZ());
+        assertEquals(InteractionResult.PASS, ShrinkRayItem.useBanner(true, Blocks.LANTERN, pos, ray, null, messages::add));
+        assertEquals(InteractionResult.SUCCESS, ShrinkRayItem.useMarker(true, lantern, pos, ray, null, messages::add));
+        assertEquals(InteractionResult.SUCCESS, ShrinkRayItem.useMarker(true, lantern, pos, ray, slots, messages::add));
+        assertEquals(InteractionResult.CONSUME, ShrinkRayItem.useMarker(false, lantern, pos, ray, null, messages::add));
+        Slots missing = new Slots(null);
+        assertEquals(InteractionResult.CONSUME, ShrinkRayItem.useMarker(false, lantern, pos, ray, missing, messages::add));
+        assertEquals(0, missing.version());
+        assertTrue(messages.isEmpty());
+        assertNull(Waymark.read(ray));
+    }
+
+    @Test void lanternAndBannerShareOneSavedMark() {
+        DyeColor lantern = Waymark.lanternColor(ResourceLocation.parse("microcosm:field_lantern"));
+        Slots slots = new Slots(null);
+        Slots.Slot slot = slots.give(-1, 64, 1);
+        BlockPos pos = BlockPos.containing(slot.toRealX(-1), slot.toRealY(64), slot.toRealZ(1));
+        ItemStack ray = new ItemStack(Items.SPYGLASS);
+        CustomData.update(DataComponents.CUSTOM_DATA, ray, data -> data.putInt("unrelated", 42));
+        List<String> messages = new ArrayList<>();
+        assertEquals(InteractionResult.CONSUME, ShrinkRayItem.useMarker(false, lantern, pos, ray, slots, messages::add));
+        var registry = RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
+        ItemStack saved = ItemStack.parse(registry, ray.save(registry)).orElseThrow();
+        double half = 0.5 / MicroSpace.SCALE;
+        Waymark camp = new Waymark(Level.OVERWORLD, -1 + half, 64 + half, 1 + half, DyeColor.ORANGE);
+        assertEquals(camp, Waymark.read(saved));
+        ShrinkRayItem.useBanner(false, Blocks.BLUE_WALL_BANNER, pos.east(), saved, slots, messages::add);
+        assertEquals(Waymark.at(slots, pos.east(), DyeColor.BLUE), Waymark.read(saved));
+        ShrinkRayItem.useMarker(false, lantern, pos, saved, slots, messages::add);
+        assertEquals(camp, Waymark.read(saved));
+        ShrinkRayItem.useMarker(false, lantern, pos, saved, slots, messages::add);
+        assertNull(Waymark.read(saved));
+        assertEquals(42, saved.get(DataComponents.CUSTOM_DATA).copyTag().getInt("unrelated"));
+        assertEquals(List.of("microcosm.waymark.marked", "microcosm.waymark.replaced",
+                "microcosm.waymark.replaced", "microcosm.waymark.cleared"), messages);
     }
 
     @Test void markReplaceClearAndTradeRetainUnrelatedDataAndExactNegativeCoordinates() {

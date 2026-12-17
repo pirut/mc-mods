@@ -46,15 +46,22 @@ jobs:
         run: |
           server="$RUNNER_TEMP/server"
           mkdir -p "$server/mods"
+          minecraft_version=$(sed -n 's/^minecraft_version=//p' gradle.properties)
           for mod in chunks3 microcosm; do
-            cp $(ls mods/$mod/neoforge/build/libs/$mod-*.jar | grep -v -- '-sources\|-dev\|-shots' | head -1) "$server/mods/"
+            mod_version=$(sed -n 's/^mod_version=//p' "mods/$mod/gradle.properties")
+            jar="mods/$mod/neoforge/build/libs/$mod-neoforge-$minecraft_version-$mod_version.jar"
+            if [[ -z "$minecraft_version" || -z "$mod_version" || ! -f "$jar" ]]; then
+              echo "::error::Missing production jar $jar"
+              exit 1
+            fi
+            cp "$jar" "$server/mods/"
           done
           neo=$(sed -n 's/^neo_version=//p' gradle.properties)
           curl -fsSL --retry 3 "https://maven.neoforged.net/releases/net/neoforged/neoforge/$neo/neoforge-$neo-installer.jar" -o "$RUNNER_TEMP/installer.jar"
           (cd "$server" && java -jar "$RUNNER_TEMP/installer.jar" --install-server . > "$RUNNER_TEMP/install.log")
           echo 'eula=true' > "$server/eula.txt"
           printf '%s\n' online-mode=false spawn-protection=0 view-distance=6 simulation-distance=5 level-seed=microcosm \
-            enable-command-block=true > "$server/server.properties"
+            enable-command-block=true server-ip=127.0.0.1 allow-flight=false > "$server/server.properties"
           python3 - "$server/ops.json" <<'PY'
           import hashlib, json, sys, uuid
           def offline(name):
@@ -66,7 +73,7 @@ jobs:
           cat "$server/ops.json"
           echo '-Xmx3G' > "$server/user_jvm_args.txt"
           (cd "$server" && nohup bash run.sh nogui > "$RUNNER_TEMP/server.log" 2>&1 &)
-          for i in $(seq 1 180); do
+          for _ in $(seq 1 180); do
             grep -q 'Done (' "$RUNNER_TEMP/server.log" && break
             sleep 2
           done
@@ -78,18 +85,23 @@ jobs:
       - name: Two clients play
         env:
           MICROCOSM_FIELDWORK: '1'
+          MICROCOSM_EXPEDITION: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
           ALSOFT_DRIVERS: 'null'
         run: |
           sync="$RUNNER_TEMP/duo-sync"
           mkdir -p "$sync"
-          options='renderDistance:6 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true realmsNotifications:false soundCategory_master:0.0 maxFps:30 enableVsync:false guiScale:2'
+          options=(
+            renderDistance:6 simulationDistance:5 pauseOnLostFocus:false onboardAccessibility:false
+            tutorialStep:none narrator:0 joinedFirstServer:true skipMultiplayerWarning:true
+            realmsNotifications:false soundCategory_master:0.0 maxFps:30 enableVsync:false guiScale:2
+          )
           start() {
             dir=$1; role=$2
             out="$RUNNER_TEMP/duo-$role"
             mkdir -p "$out" "$dir/mods/microcosm/neoforge/run-shots"
-            printf '%s\n' $options > "$dir/mods/microcosm/neoforge/run-shots/options.txt"
+            printf '%s\n' "${options[@]}" > "$dir/mods/microcosm/neoforge/run-shots/options.txt"
             (cd "$dir" && MICROCOSM_DUO=$role MICROCOSM_DUO_SYNC="$sync" MICROCOSM_SHOTS_OUT="$out" \
               timeout 60m xvfb-run -a -s "-screen 0 960x540x24" ./gradlew --no-daemon --console=plain \
               :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1) &

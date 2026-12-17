@@ -15,7 +15,7 @@ public final class LensMath {
     static final double SHARP = 64, SOFTENS = 5;
     /** What a small eye looks at is sharp, and so is all up to this many times as far. */
     static final double PAST = 1.5;
-    /** The furthest thing a small eye can bring into focus by looking at it. */
+    /** The block outline check stops here. A giant can be visible much farther away. */
     static final double FOCUS_REACH = 256;
     /** The air starts to show between a small eye and what is this far off, and is as thick as it gets by {@link #HAZE_FULL}. */
     static final double HAZE_START = 96, HAZE_FULL = 1400;
@@ -50,6 +50,15 @@ public final class LensMath {
     public static double sharpTo(double looked) {
         if (!(looked > 0)) return SHARP;
         return Math.max(SHARP, Math.min(looked, FOCUS_REACH) * PAST);
+    }
+
+    /** A block outline wins ties. */
+    static boolean giantFirst(double block, double giant) {
+        return giant > 0 && Double.isFinite(giant) && (!(block >= 0) || giant < block);
+    }
+
+    static double sharpTo(double block, double giant) {
+        return giantFirst(block, giant) ? Math.max(SHARP, giant * PAST) : sharpTo(block);
     }
 
     /** How soft a thing this far off is drawn, 0 to 1, with the picture sharp out to {@code sharpTo}. The shader does the same sum. */

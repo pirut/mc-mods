@@ -5,6 +5,7 @@ import java.util.function.Consumer;
 import javax.annotation.Nullable;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -12,6 +13,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.InteractionResultHolder;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
@@ -37,14 +39,21 @@ public final class ShrinkRayItem extends Item {
         Slots slots = generator == null || Shrinking.onTrip(player) || player.getCooldowns().isOnCooldown(this)
                 ? null : generator.slots();
         return useBanner(level.isClientSide(), level.getBlockState(pos).getBlock(), pos, context.getItemInHand(),
-                slots, key -> player.displayClientMessage(Component.translatable(key), true));
+                slots, key -> SmallBlocks.say(player, key));
     }
 
     static InteractionResult useBanner(boolean client, Block block, BlockPos pos, ItemStack stack,
             @Nullable Slots slots, Consumer<String> feedback) {
-        if (!(block instanceof AbstractBannerBlock banner)) return InteractionResult.PASS;
+        DyeColor color = block instanceof AbstractBannerBlock banner ? banner.getColor()
+                : Waymark.lanternColor(BuiltInRegistries.BLOCK.getKey(block));
+        return useMarker(client, color, pos, stack, slots, feedback);
+    }
+
+    static InteractionResult useMarker(boolean client, @Nullable DyeColor color, BlockPos pos, ItemStack stack,
+            @Nullable Slots slots, Consumer<String> feedback) {
+        if (color == null) return InteractionResult.PASS;
         if (!client && slots != null) {
-            Waymark mark = Waymark.at(slots, pos, banner.getColor());
+            Waymark mark = Waymark.at(slots, pos, color);
             if (mark != null) feedback.accept(mark.toggle(stack));
         }
         // Returning PASS while the client's slot map catches up would send a second use and start a trip.

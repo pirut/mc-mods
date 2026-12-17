@@ -9,6 +9,7 @@ import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.gen.Cells;
+import io.github.pirut.microcosm.gen.Gardens;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import io.github.pirut.microcosm.gen.Profile;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -108,6 +109,7 @@ public final class SmallCubes {
         volatile SmallLight.Field light;
         /** Whether a plant of the normal world is grown here in small blocks: the game's own flat one is then not drawn. */
         volatile boolean grown;
+        @Nullable Gardens.Layout garden;
         /** Whether this is a small sea in a block of water or lava: the game's own flat sheet of it is then not drawn. */
         volatile boolean sea;
         /** Whether lamps or a fire burn here, in a village, a camp or a tower: by night the space is lit by them. */
@@ -372,6 +374,7 @@ public final class SmallCubes {
         // The blocks cornerwise to it, whose corners stand in its own, and those a step down beside it, whose ground's edge does.
         for (int[] side : CORNERS) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
         for (int[] side : SIDES) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by - 1, bz + side[1])))) * 31;
+        for (int[] side : CORNERS) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by - 1, bz + side[1])))) * 31;
         // A block of water is a sea, whose shores and bed come from every block round it, over it and under it.
         if (!level.getFluidState(pos.set(bx, by, bz)).isEmpty()) {
             for (int[] side : CORNERS) stamp = (stamp + Block.getId(level.getBlockState(pos.set(bx + side[0], by, bz + side[1])))) * 31;
@@ -397,7 +400,8 @@ public final class SmallCubes {
             if (SAMPLING.contains(space)) continue;
             Volume held = latest(space);
             int step = held != null && held.step != wanted && (held.step == step(far - SLACK) || held.step == step(far + SLACK)) ? held.step : wanted;
-            int stamp = stamp(level, bx, by, bz) * 16 + step;
+            // A harvested head can reveal a different stalk in the same coarse voxel.
+            int stamp = (stamp(level, bx, by, bz) + (step > 1 ? TinyBuilds.version(space) : 0)) * 16 + step;
             if (NOTHING.containsKey(space) && NOTHING.get(space) == stamp) continue;
             Volume have = COMING.get(space);
             if (have == null) have = SHOWN.get(space);
@@ -443,6 +447,7 @@ public final class SmallCubes {
                     if (cliffs) cliffs(made, volume);
                     if (ground) sample(made, volume);
                     if (ground) wonders(made, volume);
+                    if (ground) volume.garden = made.garden(bx, by, bz);
                     if (flora) flora(made, volume);
                     // Where sky light stops in every column: a great many blocks to look through, so done here.
                     for (int z = 0; z < volume.n; z++) for (int x = 0; x < volume.n; x++) volume.top(x, z);
@@ -599,6 +604,15 @@ public final class SmallCubes {
             Volume volume = next;
             if (!SAMPLING.remove(volume.space) || volume.closed) continue;
             int step = volume.step;
+            // Consult the live edit map here on the client thread, before several garden blocks collapse
+            // into one coarse voxel. Heads come first, and existing ground and trees keep their place.
+            if (volume.garden != null) volume.garden.each((x, y, z, foot, state) -> {
+                if (TinyBuilds.at(volume.space, Builds.local(x, y, z)) != null) return;
+                int sx = x / step, sy = y / step, sz = z / step;
+                if (!volume.get(sx, sy, sz).isAir()) return;
+                volume.set(sx, sy, sz, state);
+                volume.top(sx, sz);
+            });
             // Coarse cubes show what was built, not what was dug: a dug small block is less than one of theirs.
             TinyBuilds.each(volume.space, (local, state) -> {
                 if (step > 1 && state.isAir()) return;

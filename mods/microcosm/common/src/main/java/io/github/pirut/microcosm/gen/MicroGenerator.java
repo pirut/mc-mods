@@ -64,6 +64,10 @@ public final class MicroGenerator implements CubeGenerator {
     @Nullable private volatile ServerLevel level;
 
     public MicroGenerator(long seed, Registry<Biome> biomes, CubeGenerator main, Edits edits) {
+        this(seed, biomes, main, edits, Gardens.Heads.registered());
+    }
+
+    MicroGenerator(long seed, Registry<Biome> biomes, CubeGenerator main, Edits edits, Gardens.Heads heads) {
         this.main = main;
         this.edits = edits;
         this.source = new Source(main, edits);
@@ -77,7 +81,7 @@ public final class MicroGenerator implements CubeGenerator {
 
             @Override public boolean settled(int x, int y, int z) { return live(x, y, z) != null; }
         });
-        this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed));
+        this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed), heads);
         this.biomes = biomes;
         this.biomeIds = biomes.asHolderIdMap();
         this.plains = biomes.getHolderOrThrow(Biomes.PLAINS);
@@ -311,6 +315,16 @@ public final class MicroGenerator implements CubeGenerator {
         for (int dy = -BELOW; dy <= ABOVE; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             hash = hash * 31 + Block.getId(source.block(nx + dx, ny + dy, nz + dz));
         }
+        // Only cubes with actual garden blocks need a new revision in existing worlds. Chunks3 keeps edited cubes.
+        int ly = MicroSpace.local(slot.iy(cubeY << 4));
+        if (ly < Gardens.LIMIT && terrain.garden(nx, ny, nz).touches(MicroSpace.local(ox), ly, MicroSpace.local(oz))) {
+            hash ^= 0x42454C4C;
+        }
+        // A raised leaf shell can straddle the top cube of the leaves and either of the first two above.
+        if ((ly == MicroSpace.SCALE - 16 || ly < InPlace.RELIEF)
+                && terrain(slot).crownTouches(nx, ny, nz, MicroSpace.local(ox), ly, MicroSpace.local(oz))) {
+            hash ^= 0x4C454146;
+        }
         return hash == 0 ? 1 : hash;
     }
 
@@ -368,7 +382,7 @@ public final class MicroGenerator implements CubeGenerator {
         int ix = slot.ix(x), iy = slot.iy(y), iz = slot.iz(z);
         MicroTerrain terrain = terrain(slot);
         if (InPlace.open(terrain, ix, iy, iz)) {
-            BlockState made = InPlace.made(terrain, ix, iy, iz);
+            BlockState made = InPlace.made(terrain, ix, iy, iz, plants);
             return plants || made.blocksMotion() || !made.getFluidState().isEmpty() ? made : AIR;
         }
         return inside(terrain, ix, iy, iz);
@@ -379,6 +393,18 @@ public final class MicroGenerator implements CubeGenerator {
      * from X 0 and Z 0, and the view takes each for the normal block of the slot's own sector.
      */
     private MicroTerrain terrain(Slots.Slot slot) { return terrain.near(slot.baseX() + Slots.SPAN / 2, slot.baseZ() + Slots.SPAN / 2); }
+
+    /** Expected support when shrinking from the top of a leaf, or the original search height elsewhere. */
+    public int crownFloor(int x, int y, int z) {
+        Slots.Slot slot = slots.atReal(x, z);
+        if (slot == null) return y;
+        int nx = slot.normalX(x), ny = slot.normalY(y), nz = slot.normalZ(z);
+        Cell below = cells.at(nx, ny - 1, nz);
+        if (!below.hollow() || !below.openTop()) return y;
+        int base = MicroSpace.microY(ny);
+        int ground = terrain(slot).groundY(MicroSpace.ORIGIN_X + slot.ix(x), slot.iz(z), base + 1);
+        return ground == Integer.MIN_VALUE ? y : y + InPlace.RELIEF + (ground - base);
+    }
 
     /** What stands between one slot and the next, which holds another part of the world: nothing is seen of it, and no water passes. */
     private static final BlockState WALL = Blocks.BARRIER.defaultBlockState();

@@ -13,6 +13,7 @@ import net.minecraft.SharedConstants;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -139,6 +140,21 @@ class TravelSiteTest {
         assertThrows(IllegalStateException.class, () -> crossing.find(air, box -> { throw new IllegalStateException(); }, true));
         TravelSite ceiling = new TravelSite(new Vec3(0, CubeWorld.MAX_Y, 0), Search.CROSS);
         assertNull(ceiling.find(air, air::free, true));
+    }
+
+    @Test void onlySurvivalAndAdventureGetTheLostRayHintAndGesture() {
+        for (GameType mode : GameType.values()) {
+            boolean eligible = LostRay.survival(mode);
+            boolean expected = mode == GameType.SURVIVAL || mode == GameType.ADVENTURE;
+            DiscoveryTrail trail = new DiscoveryTrail();
+            for (int i = 0; i < 3; i++) assertEquals(DiscoveryTrail.Cue.NONE, trail.cue(eligible, false));
+            assertEquals(expected ? DiscoveryTrail.Cue.RESCUE : DiscoveryTrail.Cue.NONE,
+                    trail.cue(eligible, false), mode.getName());
+            boolean pose = LostRay.pose(eligible, true, true, -90, true);
+            LostRay gesture = new LostRay();
+            for (int i = 1; i <= LostRay.LENGTH; i++) assertEquals(expected ? i : 0, gesture.tick(pose, false), mode.getName());
+            assertEquals(expected, gesture.complete(), mode.getName());
+        }
     }
 
     @Test void lostRayRequiresACompleteUninterruptedGesture() {

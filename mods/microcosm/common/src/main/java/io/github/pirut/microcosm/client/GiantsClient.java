@@ -33,6 +33,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
@@ -63,7 +64,8 @@ public final class GiantsClient {
     private static final Set<EntityType<?>> BROKEN = new HashSet<>();
     private static ClientLevel world;
     private static int localLight;
-    private static Slots.Slot lastSlot;
+    private static Slots.Slot lastSlot, listSlot;
+    private static int freshTicks;
     /** Whether dropped things are ticked so that they turn: given up on the first failure. */
     private static boolean turning = true;
     /** Whether the stand-ins are the micro-world's players seen from the normal world, drawn 128 times smaller, rather than giants. */
@@ -84,6 +86,8 @@ public final class GiantsClient {
             world = level;
             tiny = payload.tiny();
         }
+        listSlot = tiny || mc.player == null ? null : Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
+        freshTicks = 20; // Lists normally arrive every two ticks. Allow for batching on a slow client.
         IntOpenHashSet listed = new IntOpenHashSet();
         for (Giant giant : payload.giants()) {
             if (BROKEN.contains(giant.type())) continue;
@@ -196,6 +200,7 @@ public final class GiantsClient {
             return;
         }
         if (GHOSTS.isEmpty() || mc.isPaused()) return;
+        if (freshTicks > 0) freshTicks--;
         for (Ghost ghost : GHOSTS.values()) {
             ghost.oldX = ghost.x;
             ghost.oldY = ghost.y;
@@ -223,10 +228,6 @@ public final class GiantsClient {
                 }
             }
             place(ghost);
-            // A speck is a centimetre tall: a glint now and then says someone is there.
-            if (tiny && ghost.entity.tickCount % 30 == 0) {
-                mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.END_ROD, ghost.x, ghost.y + 0.05, ghost.z, 0, 0.004, 0);
-            }
             if (ghost.entity instanceof LivingEntity living) {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
                 double walked = Math.sqrt(dx * dx + dz * dz);
@@ -237,6 +238,44 @@ public final class GiantsClient {
             }
         }
         Ambience.finish();
+    }
+
+    private static boolean clearView(Minecraft mc, Camera camera) {
+        return camera.getFluidInCamera() == FogType.NONE
+                && !mc.player.hasEffect(MobEffects.BLINDNESS) && !mc.player.hasEffect(MobEffects.DARKNESS);
+    }
+
+    /** Transform the ray once, keeping each stand-in's actual posed bounds in normal blocks. */
+    record FocusRay(Vec3 from, Vec3 to) {
+        static FocusRay inSlot(Slots.Slot slot, Vec3 eye, Vec3 look, double limit) {
+            Vec3 start = new Vec3(slot.toNormalX(eye.x), slot.toNormalY(eye.y), slot.toNormalZ(eye.z));
+            return new FocusRay(start, start.add(look.scale(limit / MicroSpace.SCALE)));
+        }
+
+        double nearer(AABB bounds, double best) {
+            var hit = bounds.clip(from, to);
+            return hit.isEmpty() ? best : Math.min(best, from.distanceTo(hit.get()) * MicroSpace.SCALE);
+        }
+    }
+
+    /** Both loaders call the lens immediately after tick. place() has already moved the box to the
+     * renderer's partialTick=1 endpoint, matching the eye and look vector, even between packets. */
+    static double focus(Minecraft mc, LivingEntity eye, Vec3 from, Vec3 look, double limit) {
+        Slots.Slot slot = lastSlot;
+        if (tiny || GHOSTS.isEmpty() || freshTicks == 0 || mc.level != world || eye != mc.player
+                || slot == null || !slot.equals(listSlot) || mc.options.getCameraType().isMirrored()
+                || !clearView(mc, mc.gameRenderer.getMainCamera())) return Double.NaN;
+        int x = eye.getBlockX(), y = eye.getBlockY(), z = eye.getBlockZ();
+        if (!CubeWorld.inRange(y) || !slot.equals(Slots.CLIENT.atReal(x, z))
+                || !MicroSpace.covers(slot.normalX(x), slot.normalY(y), slot.normalZ(z))) return Double.NaN;
+        FocusRay ray = FocusRay.inSlot(slot, from, look, limit);
+        double best = Double.POSITIVE_INFINITY;
+        for (Ghost ghost : GHOSTS.values()) {
+            Entity entity = ghost.entity;
+            if (BROKEN.contains(entity.getType()) || !entity.isAlive() || entity.isInvisible() || entity.isSpectator()) continue;
+            best = ray.nearer(entity.getBoundingBox(), best);
+        }
+        return Double.isFinite(best) ? best : Double.NaN;
     }
 
     /** Use raw sky and block light. Minecraft's light map already accounts for night and storms. */
@@ -281,8 +320,7 @@ public final class GiantsClient {
         if (!tiny) localLight = light(mc.level, BlockPos.containing(mc.player.getEyePosition()), localLight);
         // A change of render type may flush midway through the herd. Extend the fog for the whole
         // batch, leaving water, blindness and darkness alone. The lens adds its own distant haze.
-        boolean clear = !tiny && camera.getFluidInCamera() == FogType.NONE
-                && !mc.player.hasEffect(MobEffects.BLINDNESS) && !mc.player.hasEffect(MobEffects.DARKNESS);
+        boolean clear = !tiny && clearView(mc, camera);
         if (clear && !drew) buffers.endBatch();
         float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
         dispatcher.setRenderShadow(false);
@@ -295,7 +333,7 @@ public final class GiantsClient {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
                 double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
-                double x = tiny ? gx : slot.toRealX(gx), y = tiny ? gy : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
+                double x = tiny ? gx : slot.toRealX(gx), y = tiny ? TinySurface.displayY(gx, gy, gz) : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
                 int lit = tiny ? SmallLight.at(mc.level, x, y + 0.01, z)
                         : light(mc.level, BlockPos.containing(x, y + ghost.entity.getEyeHeight() * size, z), localLight);

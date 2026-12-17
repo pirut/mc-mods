@@ -1,0 +1,12 @@
+{
+  "parent": "microcosm:block/field_lantern",
+  "display": {
+    "gui": {"rotation": [17, 28, 0], "translation": [0, 0.55, 0], "scale": [0.95, 0.95, 0.95]},
+    "firstperson_righthand": {"rotation": [0, 22, 0], "translation": [0, 2, 0], "scale": [0.55, 0.55, 0.55]},
+    "firstperson_lefthand": {"rotation": [0, 22, 0], "translation": [0, 2, 0], "scale": [0.55, 0.55, 0.55]},
+    "thirdperson_righthand": {"rotation": [72, 0, 0], "translation": [0, -1.45, -4.3], "scale": [0.75, 0.75, 0.75]},
+    "thirdperson_lefthand": {"rotation": [72, 0, 0], "translation": [0, -1.45, -4.3], "scale": [0.75, 0.75, 0.75]},
+    "ground": {"rotation": [0, 0, 0], "translation": [0, 3, 0], "scale": [0.45, 0.45, 0.45]},
+    "fixed": {"rotation": [0, 0, 0], "translation": [0, 0, 0], "scale": [0.9, 0.9, 0.9]}
+  }
+}

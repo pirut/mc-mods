@@ -180,6 +180,7 @@ public final class Shrinking {
                 if (trip.landing == null) return refuse(player, SmallBlocks.NO_ROOM);
             }
             if (!player.getTags().contains(TAG) && !player.addTag(TAG)) return refuse(player, "microcosm.travel.failed");
+            if (player.getUseItem().getItem() instanceof SailItem) player.stopUsingItem();
             hold(player, true);
             // Keep the spent gesture through a pending landing check. A crossing cancels a partial hold.
             LostRay gesture = session.escapes.get(player);
@@ -202,7 +203,7 @@ public final class Shrinking {
     }
 
     private static boolean refuse(ServerPlayer player, String key) {
-        player.displayClientMessage(Component.translatable(key), true);
+        SmallBlocks.say(player, key);
         return false;
     }
 
@@ -407,6 +408,8 @@ public final class Shrinking {
         size(player, scale);
         tellSize(player);
         player.teleportTo(player.serverLevel(), at.x, at.y, at.z, player.getYRot(), player.getXRot());
+        // A same-level teleport leaves this tick's movement baseline in the old zone.
+        player.connection.resetPosition();
         player.setDeltaMovement(Vec3.ZERO);
         player.resetFallDistance();
         if (flying && !player.getAbilities().flying) {

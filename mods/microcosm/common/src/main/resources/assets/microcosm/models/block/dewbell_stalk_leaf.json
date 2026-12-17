@@ -1,0 +1,108 @@
+{
+  "parent": "minecraft:block/block",
+  "render_type": "minecraft:cutout",
+  "ambientocclusion": false,
+  "textures": {"particle": "#stem", "stem": "microcosm:block/dewbell_stalk", "leaf": "microcosm:block/dewbell_stalk_leaf"},
+  "elements": [
+    {
+      "from": [6, 8, 12],
+      "to": [10, 10, 16],
+      "faces": {
+        "north": {"uv": [8, 2, 12, 4], "texture": "#stem"},
+        "south": {"uv": [8, 2, 12, 4], "texture": "#stem"},
+        "east": {"uv": [12, 2, 8, 4], "texture": "#stem"},
+        "west": {"uv": [8, 2, 12, 4], "texture": "#stem"},
+        "up": {"uv": [6, 12, 10, 16], "texture": "#stem"},
+        "down": {"uv": [6, 16, 10, 12], "texture": "#stem"}
+      }
+    },
+    {
+      "from": [5, 8.6, 11],
+      "to": [11, 10.4, 14],
+      "faces": {
+        "north": {"uv": [3, 11, 13, 12], "texture": "#leaf"},
+        "south": {"uv": [3, 11, 13, 12], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [5, 11, 11, 14], "texture": "#leaf"},
+        "down": {"uv": [5, 14, 11, 11], "texture": "#leaf"}
+      }
+    },
+    {
+      "from": [3, 9, 5],
+      "to": [13, 10.75, 12],
+      "faces": {
+        "north": {"uv": [3, 5, 13, 6], "texture": "#leaf"},
+        "south": {"uv": [3, 5, 13, 6], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [3, 5, 13, 12], "texture": "#leaf"},
+        "down": {"uv": [3, 12, 13, 5], "texture": "#leaf"}
+      }
+    },
+    {
+      "from": [1, 9.1, 6],
+      "to": [3.3, 10.6, 10],
+      "rotation": {"origin": [3, 10, 8], "axis": "z", "angle": -22.5},
+      "faces": {
+        "north": {"uv": [3, 6, 13, 7], "texture": "#leaf"},
+        "south": {"uv": [3, 6, 13, 7], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [1, 6, 3, 10], "texture": "#leaf"},
+        "down": {"uv": [1, 10, 3, 6], "texture": "#leaf"}
+      }
+    },
+    {
+      "from": [12.7, 9.15, 5.15],
+      "to": [15, 10.65, 9],
+      "rotation": {"origin": [13, 10, 8], "axis": "z", "angle": 22.5},
+      "faces": {
+        "north": {"uv": [3, 5, 13, 6], "texture": "#leaf"},
+        "south": {"uv": [3, 5, 13, 6], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [13, 5, 15, 9], "texture": "#leaf"},
+        "down": {"uv": [13, 9, 15, 5], "texture": "#leaf"}
+      }
+    },
+    {
+      "from": [5, 9.1, 2.1],
+      "to": [12, 10.65, 5.5],
+      "rotation": {"origin": [8, 10, 5.5], "axis": "x", "angle": 22.5},
+      "faces": {
+        "north": {"uv": [3, 2, 13, 3], "texture": "#leaf"},
+        "south": {"uv": [3, 2, 13, 3], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [5, 2, 12, 6], "texture": "#leaf"},
+        "down": {"uv": [5, 6, 12, 2], "texture": "#leaf"}
+      }
+    },
+    {
+      "from": [7, 10.5, -0.2],
+      "to": [11, 11.9, 2.9],
+      "rotation": {"origin": [8, 11.2, 2.9], "axis": "x", "angle": 45},
+      "faces": {
+        "north": {"uv": [3, 0, 13, 1], "texture": "#leaf"},
+        "south": {"uv": [3, 0, 13, 1], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [7, 0, 11, 3], "texture": "#leaf"},
+        "down": {"uv": [7, 3, 11, 0], "texture": "#leaf"}
+      }
+    },
+    {
+      "from": [7.3, 10.71, 5.1],
+      "to": [8.7, 11.08, 11.7],
+      "faces": {
+        "north": {"uv": [3, 5, 13, 6], "texture": "#leaf"},
+        "south": {"uv": [3, 5, 13, 6], "texture": "#leaf"},
+        "east": {"uv": [13, 5, 2, 7], "texture": "#leaf"},
+        "west": {"uv": [2, 5, 13, 7], "texture": "#leaf"},
+        "up": {"uv": [7, 5, 9, 12], "texture": "#leaf"},
+        "down": {"uv": [7, 12, 9, 5], "texture": "#leaf"}
+      }
+    }
+  ]
+}

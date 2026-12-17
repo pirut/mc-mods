@@ -119,6 +119,9 @@ public final class Cells {
 
     public int epoch() { return epoch; }
 
+    /** Rails, cave air, unloaded space and other passable cells are not an open planting site. */
+    boolean clearAir(int x, int y, int z) { return source.block(x, y, z).is(Blocks.AIR); }
+
     private static long key(int x, int y, int z) {
         // 26 bits of X, 26 of Z, 12 of Y: every column of a world, each with a key of its own.
         return ((long) (x & 0x3FFFFFF) << 38) | ((long) (z & 0x3FFFFFF) << 12) | (y - MicroSpace.PLACE_MIN_Y);
@@ -197,9 +200,26 @@ public final class Cells {
                 && shape.max(Direction.Axis.Z) >= 0.999 && shape.min(Direction.Axis.Y) <= 0.001 && shape.max(Direction.Axis.Y) >= 0.85;
     }
 
+    /** A full-size garden block keeps its shape, but its small blocks must never be harvestable copies. */
+    private static @Nullable BlockState gardenBulk(ResourceLocation id) {
+        if (!id.getNamespace().equals("microcosm")) return null;
+        return switch (id.getPath()) {
+            case "dewbell", "dewbell_stalk" -> Blocks.CYAN_TERRACOTTA.defaultBlockState();
+            case "sunbell_stalk" -> Blocks.GREEN_TERRACOTTA.defaultBlockState();
+            case "sunbell" -> Blocks.YELLOW_TERRACOTTA.defaultBlockState();
+            case "field_lantern" -> Blocks.ORANGE_TERRACOTTA.defaultBlockState();
+            default -> null;
+        };
+    }
+
     /** As {@link #classify}, but a block that cannot say its shape throws: for the test that walks every block. */
     static Cell classifyUnsafe(BlockState state, BlockState above) {
         if (state.isAir()) return EMPTY;
+        return classifyUnsafe(state, above, BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+    }
+
+    /** Accept the source ID separately so vanilla-only tests can exercise modded lights of either shape. */
+    static Cell classifyUnsafe(BlockState state, BlockState above, ResourceLocation id) {
         boolean wet = !state.getFluidState().isEmpty();
         if (state.getBlock() instanceof LiquidBlock) return fluid(state, above);
         // Powder snow lets everything sink in, so it says it has no shape: to the small world it is a block of snow.
@@ -214,7 +234,12 @@ public final class Cells {
             if (wet) return fluid(state, above);
             return plant(state) ? new Cell(Kind.PLANT, state.getBlock(), state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
         }
+        BlockState standIn = gardenBulk(id);
         if (wholeCube(shape)) {
+            if (standIn != null) {
+                boolean open = open(above);
+                return new Cell(Kind.SOLID, state.getBlock(), standIn, Profile.plain(standIn), open, !open, false, null, false, NO_BOXES, false, false);
+            }
             Profile profile = Profile.of(state);
             boolean hollow = state.getBlock() instanceof LeavesBlock;
             BlockState bulk = hollow ? leaves(state) : profile != null ? profile.core() : Bulk.of(state);
@@ -227,7 +252,7 @@ public final class Cells {
             boolean covered = !aboveOpen && above.getFluidState().isEmpty() && wholeCube(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
             return new Cell(Kind.SOLID, state.getBlock(), bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);
         }
-        BlockState bulk = state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
+        BlockState bulk = standIn != null ? standIn : state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
         int[] boxes = boxes(shape);
         boolean inWater = wet && state.getFluidState().is(Fluids.WATER);
         // A thin thing (a fence, a wall, a pane, a door) is no ground of its own: it stands in open air, and whatever

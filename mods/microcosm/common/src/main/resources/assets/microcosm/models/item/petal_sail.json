@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {"layer0": "microcosm:item/petal_sail"},
+  "overrides": [
+    {"predicate": {"microcosm:open": 1}, "model": "microcosm:item/petal_sail_open"},
+    {"predicate": {"microcosm:open": 1, "microcosm:pilot": 1}, "model": "microcosm:item/petal_sail_pilot"}
+  ]
+}

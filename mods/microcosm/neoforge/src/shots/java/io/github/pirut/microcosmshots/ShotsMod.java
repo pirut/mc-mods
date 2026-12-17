@@ -1,6 +1,7 @@
 package io.github.pirut.microcosmshots;
 
 import io.github.pirut.microcosm.FieldJournal;
+import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.Slots;
@@ -8,6 +9,7 @@ import io.github.pirut.microcosm.Waymark;
 import io.github.pirut.microcosm.client.GiantsClient;
 import io.github.pirut.microcosm.client.JournalScreen;
 import io.github.pirut.microcosm.client.TinyBuilds;
+import io.github.pirut.microcosm.client.TinySurface;
 import io.github.pirut.microcosm.neoforge.MicrocosmNeoForge;
 import io.github.pirut.microcosm.net.JournalPayload;
 import java.nio.file.Files;
@@ -18,6 +20,7 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import net.minecraft.client.CameraType;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.Button;
@@ -25,6 +28,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.commands.arguments.EntityAnchorArgument.Anchor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.server.level.ServerLevel;
@@ -32,12 +36,15 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -61,6 +68,7 @@ import org.slf4j.LoggerFactory;
 public final class ShotsMod {
     static final Logger LOG = LoggerFactory.getLogger("microcosmshots");
     private static final boolean FIELDWORK = "1".equals(System.getenv("MICROCOSM_FIELDWORK"));
+    private static final boolean EXPEDITION = FIELDWORK && "1".equals(System.getenv("MICROCOSM_EXPEDITION"));
     private final Path out;
     private int titleTicks;
     private boolean started;
@@ -132,6 +140,7 @@ public final class ShotsMod {
     private void tick() {
         Minecraft mc = Minecraft.getInstance();
         hold(mc);
+        if (EXPEDITION) SailTrial.tick(this);
         if (started) return;
         if (mc.screen instanceof TitleScreen && mc.getOverlay() == null) {
             if (++titleTicks < 40) return;
@@ -142,29 +151,71 @@ public final class ShotsMod {
         }
     }
 
+    private static final String SHRINKING_SHOT = "duo-02-big-sees-small-shrinking";
+    private static final String SPYGLASS_SHOT = "duo-06d-big-spyglass";
+
     private void frame() {
-        if (pendingName == null) return;
-        if (++frames < 4) return;
         String name = pendingName;
+        if (name == null) return;
         CompletableFuture<Void> done = pendingDone;
-        pendingName = null;
         Minecraft mc = Minecraft.getInstance();
         try {
+            if (EXPEDITION && name.equals(SHRINKING_SHOT)) {
+                // Aim on entry into the window and take the very next frame, even at low FPS.
+                var small = other("Small");
+                float scale = small == null ? 0 : small.getScale();
+                if (scale > 0.60F) return;
+                if (scale < 0.18F) throw new IllegalStateException("missed Small shrinking, scale " + scale);
+                if (++frames == 1) {
+                    mc.player.lookAt(Anchor.EYES, small.getBoundingBox().getCenter());
+                    return;
+                }
+                LOG.info("[shots] duo: Big sees Small shrinking at scale {}", scale);
+            } else if (++frames < 4) return;
+            if (name.equals(SPYGLASS_SHOT) && (!mc.player.isScoping() || !mc.options.getCameraType().isFirstPerson()
+                    || noHud || mc.options.hideGui || !Double.isNaN(fov)))
+                throw new IllegalStateException("missing vanilla spyglass view");
+            pendingName = null;
             Screenshot.grab(out.toFile(), name + ".png", mc.getMainRenderTarget(), m -> {});
+            if (EXPEDITION && (name.equals("duo-05-big-sees-small-zoomed") || name.equals("duo-06c-big-sees-the-builds"))) {
+                checkCloseUp(name);
+            }
             done.complete(null);
         } catch (Throwable t) {
+            pendingName = null;
             done.completeExceptionally(t);
         }
     }
 
-    private void shot(String name) throws Exception {
-        Thread.sleep(300);
+    CompletableFuture<Void> queueShot(String name) {
         CompletableFuture<Void> done = new CompletableFuture<>();
         frames = 0;
         pendingDone = done;
         pendingName = name;
-        done.get(120, TimeUnit.SECONDS);
+        return done;
+    }
+
+    void shot(String name) throws Exception {
+        Thread.sleep(300);
+        queueShot(name).get(120, TimeUnit.SECONDS);
         LOG.info("[shots] saved {} {}", name, where());
+    }
+
+    void landscape(String name, BlockPos subject) throws Exception {
+        lookAt(subject.getX() + 0.5, subject.getY() + 0.4, subject.getZ() + 0.5);
+        portrait(name, 54);
+    }
+
+    private void portrait(String name, double degrees) throws Exception {
+        run(() -> mc().getToasts().clear());
+        try {
+            noHud = noHand = true;
+            fov = degrees;
+            shot(name);
+        } finally {
+            noHud = noHand = false;
+            fov = Double.NaN;
+        }
     }
 
     /** Where the player is and how big, for the log next to each screenshot. */
@@ -188,11 +239,11 @@ public final class ShotsMod {
         }
     }
 
-    private static Minecraft mc() {
+    static Minecraft mc() {
         return Minecraft.getInstance();
     }
 
-    private static <T> T call(Callable<T> c) throws Exception {
+    static <T> T call(Callable<T> c) throws Exception {
         try {
             return mc().submit(() -> {
                 try {
@@ -206,18 +257,18 @@ public final class ShotsMod {
         }
     }
 
-    private static void run(Runnable r) throws Exception {
+    static void run(Runnable r) throws Exception {
         call(() -> {
             r.run();
             return null;
         });
     }
 
-    private interface OnServer {
+    interface OnServer {
         void run(ServerLevel level, ServerPlayer player) throws Exception;
     }
 
-    private static void server(OnServer work) throws Exception {
+    static void server(OnServer work) throws Exception {
         var server = mc().getSingleplayerServer();
         server.submit(() -> {
             try {
@@ -228,7 +279,7 @@ public final class ShotsMod {
         }).get(120, TimeUnit.SECONDS);
     }
 
-    private static void waitFor(String what, long ms, BooleanSupplier ok) throws Exception {
+    static void waitFor(String what, long ms, BooleanSupplier ok) throws Exception {
         long end = System.currentTimeMillis() + ms;
         while (!ok.getAsBoolean()) {
             if (System.currentTimeMillis() > end) throw new IllegalStateException("timed out waiting for " + what);
@@ -279,12 +330,12 @@ public final class ShotsMod {
     }
 
     /** Whether the player has shrunk and been handed into the small world: there, and their own size again. */
-    private static boolean arrived() {
+    static boolean arrived() {
         return in() && scale() >= 0.999;
     }
 
     /** Whether the player is back in the normal world at full size. */
-    private static boolean back() {
+    static boolean back() {
         return mc().player != null && !in() && scale() >= 0.999;
     }
 
@@ -321,7 +372,7 @@ public final class ShotsMod {
     }
 
     /** Uses the Shrink Ray in hand and waits to be in the small world, shrunk and handed over. */
-    private static void shrink(long ms) throws Exception {
+    static void shrink(long ms) throws Exception {
         run(() -> mc().gameMode.useItem(mc().player, InteractionHand.MAIN_HAND));
         waitFor("the hand-off into the small world", ms, ShotsMod::arrived);
     }
@@ -359,7 +410,7 @@ public final class ShotsMod {
      * Builds as a player does: uses the block in hand on the block under the crosshair, and checks it is there a moment
      * later (a server that refused would have taken it away). Where the block went, or null if it did not go anywhere.
      */
-    private static BlockPos place(Block block) throws Exception {
+    static BlockPos place(Block block) throws Exception {
         BlockHitResult hit = call(ShotsMod::aimed);
         if (hit == null) return null;
         BlockPos put = call(() -> mc().level.getBlockState(hit.getBlockPos()).canBeReplaced() ? hit.getBlockPos() : hit.getBlockPos().relative(hit.getDirection()));
@@ -375,7 +426,7 @@ public final class ShotsMod {
     }
 
     /** The player's feet as a block. */
-    private static BlockPos feet() {
+    static BlockPos feet() {
         var p = mc().player;
         return BlockPos.containing(p.getX(), p.getY() + 0.01, p.getZ());
     }
@@ -399,31 +450,39 @@ public final class ShotsMod {
         return null;
     }
 
-    /** Looks at the middle of a block's top, a hair under it, so the crosshair is on that face. */
-    private static void aimAtTop(BlockPos block) throws Exception {
-        lookAt(block.getX() + 0.5, block.getY() + 0.98, block.getZ() + 0.5);
-        Thread.sleep(500);
+    /** An offset flower can block placement even when the crosshair sees the ground through it. */
+    private static Vec3 buildAim(BlockPos block, boolean placing) {
+        if (placing) {
+            var level = mc().level;
+            BlockPos above = block.above();
+            BlockState state = level.getBlockState(above);
+            if (!state.canBeReplaced()) {
+                var shape = state.getShape(level, above);
+                if (shape.isEmpty() || !state.getCollisionShape(level, above).isEmpty()) return null;
+                return shape.bounds().move(above).getCenter();
+            }
+        }
+        return Vec3.atBottomCenterOf(block).add(0, 0.98, 0);
     }
 
-    /**
-     * Brings the crosshair on to the top of a block: looks at it, and digs away any plant that the line of sight catches
-     * on the way (grass a block nearer takes the click otherwise). With {@code orOnIt}, a plant standing on the block
-     * itself will do, since a block built there takes its place. Whether the crosshair got there.
-     */
-    private static boolean clearTo(BlockPos block, boolean orOnIt) throws Exception {
+    /** Dig through intervening plants, then aim at the support or a plant the held block can replace. */
+    static boolean clearTo(BlockPos block, boolean placing) throws Exception {
         for (int tries = 0; tries < 6; tries++) {
-            aimAtTop(block);
+            Vec3 aim = call(() -> buildAim(block, placing));
+            if (aim == null) return false;
+            lookAt(aim.x, aim.y, aim.z);
+            Thread.sleep(500);
             BlockHitResult hit = call(ShotsMod::aimed);
             if (hit == null) return false;
             BlockPos on = hit.getBlockPos();
-            if (on.equals(block)) return true;
+            if (on.equals(block)) return !placing || call(() -> mc().level.getBlockState(block.above()).canBeReplaced());
             boolean soft = ShotsMod.<Boolean>call(() -> mc().level.getBlockState(on).getCollisionShape(mc().level, on).isEmpty());
             if (!soft) {
                 LOG.info("[shots] aimed at {} but {} is in the way", block.toShortString(), on.toShortString());
                 return false;
             }
             // Only a plant a click replaces (grass) may stay on the block: a flower or sapling there sends the block beside it.
-            if (orOnIt && on.equals(block.above()) && ShotsMod.<Boolean>call(() -> mc().level.getBlockState(on).canBeReplaced())) return true;
+            if (placing && on.equals(block.above()) && ShotsMod.<Boolean>call(() -> mc().level.getBlockState(on).canBeReplaced())) return true;
             dig(20_000);
         }
         return false;
@@ -550,7 +609,7 @@ public final class ShotsMod {
         }
     }
 
-    private static void lookNow(float yaw, float pitch) {
+    static void lookNow(float yaw, float pitch) {
         var p = mc().player;
         if (p == null) return;
         p.setYRot(yaw);
@@ -1028,11 +1087,11 @@ public final class ShotsMod {
     // they keep step through marker files in a shared folder.
     // ---------------------------------------------------------------------------------------------------------------
 
-    private static Path sync() {
+    static Path sync() {
         return Path.of(System.getenv("MICROCOSM_DUO_SYNC"));
     }
 
-    private static void mark(String what) throws Exception {
+    static void mark(String what) throws Exception {
         Files.writeString(sync().resolve(what), "1");
         LOG.info("[shots] duo: marked {}", what);
     }
@@ -1042,13 +1101,13 @@ public final class ShotsMod {
         LOG.info("[shots] duo: saw {}", what);
     }
 
-    private static void command(String command) throws Exception {
+    static void command(String command) throws Exception {
         run(() -> mc().player.connection.sendCommand(command));
         Thread.sleep(400);
     }
 
     /** Picks a hotbar slot as the player would: the server is told at once. */
-    private static void select(int slot) throws Exception {
+    static void select(int slot) throws Exception {
         run(() -> {
             mc().player.getInventory().selected = slot;
             mc().player.connection.send(new net.minecraft.network.protocol.game.ServerboundSetCarriedItemPacket(slot));
@@ -1057,7 +1116,7 @@ public final class ShotsMod {
     }
 
     /** The other player, as this client sees them. */
-    private static net.minecraft.world.entity.player.Player other(String name) {
+    static net.minecraft.world.entity.player.Player other(String name) {
         for (var p : mc().level.players()) if (p.getGameProfile().getName().equals(name)) return p;
         return null;
     }
@@ -1086,12 +1145,119 @@ public final class ShotsMod {
         });
     }
 
+    /** Keep spawn cliffs out of the sight line in both worlds. The sand strip has a stone foundation. */
+    private static void meadow() throws Exception {
+        BlockPos here = call(() -> feet().above(8));
+        command("fill ~-4 ~8 ~-4 ~5 ~15 ~4 minecraft:air");
+        command("fill ~-4 ~6 ~-4 ~5 ~6 ~4 minecraft:stone");
+        command("fill ~-4 ~7 ~-4 ~5 ~7 ~2 minecraft:grass_block");
+        command("fill ~-4 ~7 ~3 ~5 ~7 ~4 minecraft:sand");
+        command("tp @s " + here.getX() + " " + here.getY() + " " + here.getZ() + " -90 0");
+        waitClient("Small on the meadow", () -> feet().equals(here) && mc().player.onGround()
+                && mc().level.getBlockState(here.below()).is(Blocks.GRASS_BLOCK));
+    }
+
+    private static BlockHitResult sightLine(Vec3 target) {
+        var player = mc().player;
+        return mc().level.clip(new ClipContext(player.getEyePosition(), target, ClipContext.Block.COLLIDER,
+                ClipContext.Fluid.NONE, player));
+    }
+
+    private static void checkView(Vec3 target) {
+        var hit = sightLine(target);
+        if (hit.getType() != HitResult.Type.MISS)
+            throw new IllegalStateException("view to " + target + " blocked by " + hit.getBlockPos());
+    }
+
+    // The surface relief can move the speck many pixels away from the original point at this magnification.
+    private static void shareTarget(String name, Vec3 at) throws Exception {
+        Slots.Slot slot = call(() -> Slots.CLIENT.atReal(feet().getX(), feet().getZ()));
+        Files.writeString(sync().resolve(name), slot.toNormalX(at.x) + " " + slot.toNormalY(at.y) + " " + slot.toNormalZ(at.z));
+    }
+
+    // A full-size white particle once covered both subjects despite the correct player and build counts.
+    // Sample the same frame after requesting the save so a failed shot is still available for inspection.
+    private static void checkCloseUp(String name) {
+        try (var image = Screenshot.takeScreenshot(mc().getMainRenderTarget())) {
+            int white = 0, samples = 0;
+            for (int y = image.getHeight() / 4; y < 3 * image.getHeight() / 4; y += 8) {
+                for (int x = image.getWidth() / 4; x < 3 * image.getWidth() / 4; x += 8) {
+                    if ((image.getPixelRGBA(x, y) & 0xF0F0F0) == 0xF0F0F0) white++;
+                    samples++;
+                }
+            }
+            if (white * 2 > samples) throw new IllegalStateException("white flash obscures " + name);
+        }
+    }
+
+    private static Vec3 displayedTarget(String target) throws Exception {
+        String[] xyz = Files.readString(sync().resolve(target)).split(" ");
+        double x = Double.parseDouble(xyz[0]), y = Double.parseDouble(xyz[1]), z = Double.parseDouble(xyz[2]);
+        return call(() -> new Vec3(x, TinySurface.displayY(x, y, z), z));
+    }
+
+    private void zoom(String name, String target, double[] spot, int degrees) throws Exception {
+        if (EXPEDITION) {
+            Vec3 at = displayedTarget(target);
+            boolean wall = target.equals("wall");
+            Vec3 person = wall ? displayedTarget("builder") : at;
+            if (wall) {
+                // From directly east the row can be edge-on. Look across the builder's shoulder at the wall.
+                Vec3 forward = new Vec3(at.x - person.x, 0, at.z - person.z).normalize();
+                Vec3 eye = new Vec3(spot[0], spot[1], spot[2]).subtract(forward.scale(1.5))
+                        .add(2 * forward.z, 0, -2 * forward.x);
+                command(String.format(java.util.Locale.ROOT, "tp @s %.3f %.3f %.3f", eye.x, eye.y, eye.z));
+                waitClient("oblique view of wall", () -> mc().player.position().distanceToSqr(eye) < 0.001);
+            }
+            run(() -> {
+                checkView(at);
+                checkView(person);
+            });
+            Vec3 center = person.lerp(at, 0.5);
+            lookAt(center.x, center.y, center.z);
+            double distance = call(() -> mc().player.getEyePosition().distanceTo(center));
+            double height = (wall ? 6.5 : 4.0) / MicroSpace.SCALE;
+            LOG.info("[shots] duo: {} displayed at {}, person at {}", target, at, person);
+            portrait(name, Math.toDegrees(2 * Math.atan(height / (2 * distance))));
+        } else {
+            lookAt(spot[0], spot[1], spot[2]);
+            fov = degrees;
+            shot(name);
+            fov = Double.NaN;
+        }
+    }
+
+    private void spyglass() throws Exception {
+        // Keep the wall portrait's position and aim. Its FOV and HUD overrides have already been released.
+        int previous = call(() -> mc().player.getInventory().selected);
+        if (!call(() -> mc().player.getInventory().getItem(8).isEmpty()))
+            throw new IllegalStateException("Big's spyglass slot is occupied");
+        try {
+            command("item replace entity @s hotbar.8 with minecraft:spyglass");
+            select(8);
+            waitClient("spyglass in hand", () -> mc().player.getMainHandItem().is(Items.SPYGLASS));
+            run(() -> {
+                var use = mc().options.keyUse;
+                use.setDown(true);
+                KeyMapping.click(use.getKey());
+            });
+            waitClient("steady spyglass", () -> mc().player.isScoping() && mc().player.getTicksUsingItem() >= 20);
+            shot(SPYGLASS_SHOT);
+        } finally {
+            run(() -> mc().options.keyUse.setDown(false));
+            select(previous);
+            command("item replace entity @s hotbar.8 with minecraft:air");
+            waitClient("spyglass put away", () -> !mc().player.isUsingItem() && mc().player.getInventory().getItem(8).isEmpty());
+        }
+    }
+
     private void duo(String role) throws Exception {
         boolean small = role.equals("small");
         String me = small ? "Small" : "Big", them = small ? "Big" : "Small";
+        String host = "127.0.0.1";
         run(() -> net.minecraft.client.gui.screens.ConnectScreen.startConnecting(mc().screen, mc(),
-                net.minecraft.client.multiplayer.resolver.ServerAddress.parseString("localhost"),
-                new net.minecraft.client.multiplayer.ServerData("duo", "localhost", net.minecraft.client.multiplayer.ServerData.Type.OTHER), false, null));
+                net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(host),
+                new net.minecraft.client.multiplayer.ServerData("duo", host, net.minecraft.client.multiplayer.ServerData.Type.OTHER), false, null));
         waitFor("joined", 900_000, () -> {
             try {
                 return call(() -> mc().level != null && mc().player != null && mc().screen == null);
@@ -1117,11 +1283,12 @@ public final class ShotsMod {
             command("gamemode survival");
             command("fill ~-5 ~ ~-5 ~5 ~2 ~5 air replace minecraft:short_grass");
             command("fill ~-5 ~ ~-5 ~5 ~2 ~5 air replace minecraft:tall_grass");
+            if (EXPEDITION) meadow();
             command("clear");
             command("give @s microcosm:shrink_ray");
             command("give @s minecraft:oak_planks 16");
             command("give @s minecraft:iron_shovel");
-            command("execute at @s run tp Big ~3 ~ ~ 90 25");
+            command(EXPEDITION ? "execute at @s run tp Big ~2 ~ ~ 90 25" : "execute at @s run tp Big ~3 ~ ~ 90 25");
             command("gamemode survival Big");
             Thread.sleep(3000);
             select(0);
@@ -1136,14 +1303,24 @@ public final class ShotsMod {
                 return o == null ? null : new double[] {o.getX(), o.getY(), o.getZ()};
             });
             if (spot == null) throw new IllegalStateException("Big does not see Small beside them before anything began");
-            lookAt(them);
-            stage("big sees small before", () -> shot("duo-01-big-sees-small-before"));
+            stage("big sees small before", () -> {
+                if (EXPEDITION) {
+                    run(() -> checkView(other(them).getEyePosition()));
+                    lookAt(spot[0], spot[1] + 0.95, spot[2]);
+                    portrait("duo-01-big-sees-small-before", 64);
+                } else {
+                    lookAt(them);
+                    shot("duo-01-big-sees-small-before");
+                }
+            });
+            if (EXPEDITION) mark("before-seen");
         }
         LOG.info("[shots] duo: the spot is {} {} {}", spot[0], spot[1], spot[2]);
 
         // Small shrinks and is handed into the small world; Big watches, and is left looking at a speck.
         if (small) {
-            Thread.sleep(2000);
+            if (EXPEDITION) await("before-seen", patient);
+            else Thread.sleep(2000);
             mark("shrinking");
             stage("small shrinks", () -> {
                 shrink(patient);
@@ -1152,13 +1329,24 @@ public final class ShotsMod {
                 double[] now = normal();
                 if (Math.hypot(now[0] - spot[0], now[2] - spot[2]) > 0.5 || Math.abs(now[1] - spot[1]) > 1.5)
                     throw new IllegalStateException("the small world Small is in is not that of where they shrank: " + java.util.Arrays.toString(now));
-                // Big stands three blocks east in the normal world: a giant, from down here.
-                double[] giant = real(spot[0] + 3, spot[1] + 1.2, spot[2]);
+                // Big stands just east in the normal world, a giant from down here.
+                double[] giant = real(spot[0] + (EXPEDITION ? 2 : 3), spot[1] + (EXPEDITION ? 0.95 : 1.2), spot[2]);
+                if (EXPEDITION) {
+                    shareTarget("speck", call(() -> mc().player.position().add(0, 0.9, 0)));
+                    Vec3 chest = new Vec3(giant[0], giant[1], giant[2]);
+                    // A tiny tree can still stand directly in front of the camera on an open normal grass block.
+                    if (call(() -> sightLine(chest).getType() != HitResult.Type.MISS)) {
+                        command("fill ~1 ~1 ~-1 ~32 ~17 ~1 minecraft:air");
+                        waitClient("clear view east", () -> sightLine(chest).getType() == HitResult.Type.MISS);
+                    }
+                    run(() -> checkView(chest));
+                }
                 lookAt(giant[0], giant[1], giant[2]);
                 Thread.sleep(1500);
                 int giants = GiantsClient.count();
                 LOG.info("[shots] duo: small sees {} giants; {}", giants, seen(them));
-                shot("duo-03-small-sees-big");
+                if (EXPEDITION) portrait("duo-03-small-sees-big", 58);
+                else shot("duo-03-small-sees-big");
                 camera(CameraType.THIRD_PERSON_FRONT);
                 Thread.sleep(800);
                 shot("duo-04-small-third-person");
@@ -1166,26 +1354,27 @@ public final class ShotsMod {
                 if (giants < 1) throw new IllegalStateException("Small does not see Big as a giant");
             });
             mark("small");
+            if (EXPEDITION) await("speck-seen", patient);
         } else {
             await("shrinking", patient);
-            for (int i = 0; i < 4; i++) {
-                Thread.sleep(2500);
-                LOG.info("[shots] duo: big sees {}", seen(them));
+            if (!EXPEDITION) {
+                for (int i = 0; i < 4; i++) {
+                    Thread.sleep(2500);
+                    LOG.info("[shots] duo: big sees {}", seen(them));
+                }
+                lookAt(them);
             }
-            lookAt(them);
-            stage("big sees small shrinking", () -> shot("duo-02-big-sees-small-shrinking"));
+            stage("big sees small shrinking", () -> shot(SHRINKING_SHOT));
             await("small", patient);
             stage("big sees the speck", () -> {
                 Thread.sleep(2000);
                 // Small is far away in the small world now: what Big has of them is the speck the server tells of.
                 int specks = GiantsClient.count();
                 LOG.info("[shots] duo: big sees {} specks; the player themself: {}", specks, seen(them));
-                lookAt(spot[0], spot[1], spot[2]);
-                fov = 12;
-                shot("duo-05-big-sees-small-zoomed");
-                fov = Double.NaN;
+                zoom("duo-05-big-sees-small-zoomed", "speck", spot, 12);
                 if (specks < 1) throw new IllegalStateException("Big does not see Small as a speck where they shrank");
             });
+            if (EXPEDITION) mark("speck-seen");
         }
 
         // Small digs and builds, by the game's own rules; Big should see what was built, from full size.
@@ -1193,6 +1382,10 @@ public final class ShotsMod {
             stage("small digs and builds", () -> {
                 String had = call(() -> carrying());
                 BlockState dug = digAndBuild(2, 1, "duo-06a-small-dug", "duo-06-small-dug-and-built");
+                if (EXPEDITION) {
+                    shareTarget("wall", bannerSite.below(2).getCenter().add(0, 0.5, 0));
+                    shareTarget("builder", call(() -> mc().player.position().add(0, 0.9, 0)));
+                }
                 LOG.info("[shots] duo: small dug {} and built 5 of 5; carried {} before, carries {} now", dug.getBlock(), had, call(() -> carrying()));
             });
             mark("dug");
@@ -1211,12 +1404,10 @@ public final class ShotsMod {
                 Thread.sleep(4000);
                 int models = TinyBuilds.count();
                 LOG.info("[shots] duo: big has {} block spaces with something Small built", models);
-                lookAt(spot[0], spot[1], spot[2]);
-                fov = 6;
-                shot("duo-06c-big-sees-the-builds");
-                fov = Double.NaN;
+                zoom("duo-06c-big-sees-the-builds", "wall", spot, 6);
                 if (models < 1) throw new IllegalStateException("Big was not shown what Small built");
             });
+            if (EXPEDITION) stage("Big views Small and the wall through a spyglass", this::spyglass);
             if (FIELDWORK) {
                 mark("builds-seen");
                 await("small-journal", patient);
@@ -1278,6 +1469,11 @@ public final class ShotsMod {
                 shot("duo-09-small-sees-big-small");
                 if (call(() -> other(them)) == null) throw new IllegalStateException("Small does not see Big, who shrank beside them");
             });
+        }
+        if (EXPEDITION) {
+            stage("shared sail in Survival", () -> FlightCourse.duo(this, small));
+        }
+        if (small) {
             // And back: Small grows where the small world they are in belongs.
             stage("small grows back", () -> {
                 select(0);
@@ -1299,7 +1495,7 @@ public final class ShotsMod {
         Thread.sleep(2000);
     }
 
-    private static void waitClient(String what, BooleanSupplier ready) throws Exception {
+    static void waitClient(String what, BooleanSupplier ready) throws Exception {
         waitFor(what, 120_000, () -> mc().submit(ready::getAsBoolean).orTimeout(120, TimeUnit.SECONDS).join());
     }
 
@@ -1325,36 +1521,43 @@ public final class ShotsMod {
     private void pinBanner(String name) throws Exception {
         BlockPos pos = bannerSite;
         if (pos == null) throw new IllegalStateException("missing plank wall for the banner");
-        select(0);
         command("setblock " + pos.getX() + " " + pos.getY() + " " + pos.getZ() + " minecraft:blue_banner");
         waitClient("blue banner", () -> mc().level.getBlockState(pos).is(Blocks.BLUE_BANNER));
+        pin(pos, DyeColor.BLUE);
+        shot(name);
+    }
+
+    static void pin(BlockPos pos, DyeColor color) throws Exception {
+        select(0);
         try {
             crouchWithRay();
             lookAt(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5);
-            waitClient("banner in crosshair", () -> aimed() != null && pos.equals(aimed().getBlockPos()));
+            waitClient("marker in crosshair", () -> aimed() != null && pos.equals(aimed().getBlockPos()));
             run(() -> {
                 var hit = aimed();
                 if (hit == null || !pos.equals(hit.getBlockPos())
                         || !mc().gameMode.useItemOn(mc().player, InteractionHand.MAIN_HAND, hit).consumesAction())
-                    throw new IllegalStateException("ray missed banner at " + pos);
+                    throw new IllegalStateException("ray missed marker at " + pos);
             });
-            waitClient("server-synced banner pin", () -> Waymark.read(mc().player.getMainHandItem()) != null);
+            waitClient("server-synced " + color + " marker", () -> {
+                var pin = Waymark.read(mc().player.getMainHandItem());
+                return pin != null && pin.color() == color;
+            });
         } finally {
             run(() -> mc().options.keyShift.setDown(false));
         }
         run(() -> {
             var p = mc().player;
             var pin = Waymark.read(p.getMainHandItem());
-            if (pin == null) throw new IllegalStateException("lost the synced banner pin");
+            if (pin == null) throw new IllegalStateException("lost the synced marker");
             var offset = pin.offset(mc().level.dimension(), p.position(), Slots.CLIENT);
-            if (!in() || p.getCooldowns().isOnCooldown(p.getMainHandItem().getItem()) || pin.color() != DyeColor.BLUE
+            if (!in() || p.getCooldowns().isOnCooldown(p.getMainHandItem().getItem()) || pin.color() != color
                     || offset == null || offset.add(p.position()).distanceToSqr(pos.getCenter()) > 1.0e-8)
-                throw new IllegalStateException("incorrect banner pin " + pin + " at " + pos);
+                throw new IllegalStateException("incorrect marker " + pin + " at " + pos);
         });
-        shot(name);
     }
 
-    private long journal(String name, boolean small) throws Exception {
+    long journal(String name, boolean small) throws Exception {
         run(ShotsMod::checkPrivateJournal);
         float[] aim = call(() -> new float[]{mc().player.getYRot(), mc().player.getXRot()});
         long mask;
@@ -1383,6 +1586,11 @@ public final class ShotsMod {
                 return journal.seen();
             });
             shot(name);
+            if (EXPEDITION) {
+                run(() -> toggleGear(true));
+                shot(name + "-gear");
+                run(() -> toggleGear(false));
+            }
             if ((mask != 0) != small) throw new IllegalStateException("unexpected survey for " + name + ": " + mask);
         } finally {
             run(() -> {
@@ -1395,6 +1603,12 @@ public final class ShotsMod {
         if (call(() -> in() != small || mc().player.getCooldowns().isOnCooldown(MicrocosmNeoForge.SHRINK_RAY.get())))
             throw new IllegalStateException("journal changed size or started a cooldown");
         return mask;
+    }
+
+    private static void toggleGear(boolean open) {
+        var journal = (JournalScreen) mc().screen;
+        journal.keyPressed(org.lwjgl.glfw.GLFW.GLFW_KEY_G, 0, 0);
+        if (journal.gearOpen() != open) throw new IllegalStateException("G did not toggle Gear to " + open);
     }
 
     /** On the integrated server we can also compare the outgoing payload with what the client received. */
@@ -1638,10 +1852,7 @@ public final class ShotsMod {
                 level.setBlock(start.offset(-1, -1, -1), Blocks.AIR.defaultBlockState(), 18);
                 level.setBlock(start.offset(-1, 0, 1), Blocks.OAK_STAIRS.defaultBlockState(), 18);
                 // Company in the normal world: they are giants from below.
-                var cow = net.minecraft.world.entity.EntityType.COW.create(level);
-                cow.moveTo(start.getX() + 2.5, start.getY(), start.getZ() + 2.5, 135, 0);
-                cow.setNoAi(true);
-                level.addFreshEntity(cow);
+                CowWalk.meadow(level, start);
                 var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
                 villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() + 0.5, 90, 0);
                 villager.setNoAi(true);
@@ -1684,54 +1895,38 @@ public final class ShotsMod {
             shot("44-new-stairs");
             int giants = GiantsClient.count();
             LOG.info("[shots] giants in sight: {}", giants);
-            look(-45, -20);
-            shot("46-giant-cow");
             look(-90, -10);
             shot("47-giant-villager-and-diamond");
             look(-135, -20);
             shot("48-giant-sheep");
-            // The cow walks over the spot the player stands on: they are flung clear of its foot.
-            double[] before = new double[3], under = new double[3];
-            // A cow that has stood still without a mind is not on the ground yet, and cannot find a way until it is.
-            server((level, p) -> {
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(8))) cow.setNoAi(false);
-            });
-            Thread.sleep(1500);
+            double[] before = new double[3];
             server((level, p) -> {
                 before[0] = p.getX();
                 before[1] = p.getY();
                 before[2] = p.getZ();
-                // The player's spot as the cow has it: a point of the normal world.
-                double[] spot = normal(level, p);
-                System.arraycopy(spot, 0, under, 0, 3);
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(8))) {
-                    cow.setNoAi(false);
-                    // Straight to the very spot: a found way stops at the middle of a block, which may be short of it.
-                    cow.goalSelector.removeAllGoals(goal -> true);
-                    cow.getMoveControl().setWantedPosition(spot[0], start.getY(), spot[2], 1.3);
-                    LOG.info("[shots] cow at {} sent to {} {} {}", cow.position(), spot[0], start.getY(), spot[2]);
+            });
+            stage("a cow walks over the meadow", () -> {
+                CowWalk walk = new CowWalk(start);
+                try {
+                    Vec3 chest = walk.prepare();
+                    run(() -> {
+                        checkView(chest);
+                        checkView(chest.add(0, 0, -0.4 * MicroSpace.SCALE));
+                        checkView(chest.add(0, 0, 0.4 * MicroSpace.SCALE));
+                    });
+                    portrait("46-giant-cow", 55);
+                    walk.approach();
+                    run(() -> lookNow(-90, -27));
+                    queueShot("54-the-cow-comes").get(120, TimeUnit.SECONDS);
+                    LOG.info("[shots] saved 54-the-cow-comes {}", where());
+                    walk.checkLanding();
+                    run(() -> lookNow(-90, -48));
+                    shot("55-after-the-cow");
+                    walk.checkDamage();
+                } finally {
+                    server(walk::restore);
                 }
             });
-            look(-45, -35);
-            boolean flung = false;
-            for (int i = 0; i < 60 && !flung; i++) {
-                Thread.sleep(250);
-                if (i == 6) shot("54-the-cow-comes");
-                flung = mc().player.distanceToSqr(before[0], before[1], before[2]) > 36;
-            }
-            LOG.info("[shots] flung clear of the cow's foot: {}", flung);
-            server((level, p) -> {
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(12)))
-                    LOG.info("[shots] cow ended at {}, player's normal spot {} {} {}", cow.position(), under[0], under[1], under[2]);
-            });
-            Thread.sleep(1500);
-            look(-45, -35);
-            shot("55-after-the-cow");
-            server((level, p) -> {
-                for (var cow : level.getEntitiesOfClass(net.minecraft.world.entity.animal.Cow.class, new AABB(start).inflate(12))) cow.setNoAi(true);
-                p.teleportTo(level, before[0], before[1], before[2], p.getYRot(), p.getXRot());
-            });
-            Thread.sleep(1500);
             stood = before;
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
@@ -1764,9 +1959,14 @@ public final class ShotsMod {
                 p.teleportTo(level, stood[0], stood[1], stood[2], -45, 0);
             });
             Thread.sleep(6000);
+            Vec3[] towerCenter = new Vec3[1];
             server((level, p) -> {
                 BlockPos feet = p.blockPosition();
                 tower(level, feet);
+                var slot = Microcosm.generator(level).slots().atReal(feet.getX(), feet.getZ());
+                // Walls span [12, 34) in X and Z. Foundation to spire spans [-6, 70) in Y.
+                towerCenter[0] = new Vec3(slot.toNormalX(feet.getX() + 23), slot.toNormalY(feet.getY() + 32),
+                        slot.toNormalZ(feet.getZ() + 23));
                 LOG.info("[shots] built a tower by {}, the small world of {}", feet, java.util.Arrays.toString(normal(level, p)));
             });
             Thread.sleep(4000);
@@ -1784,13 +1984,17 @@ public final class ShotsMod {
             server((level, p) -> {
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
-                p.teleportTo(level, start.getX() - 0.9, start.getY() - 0.9, start.getZ() - 0.9, -45, 18);
+                // Look across the water from the west, clear of the solid edges of the pit.
+                p.teleportTo(level, start.getX() - 0.55, start.getY() - 0.86, start.getZ(), -60, 16);
             });
             Thread.sleep(1500);
-            shot("53-the-tower-from-beside");
+            Vec3 center = towerCenter[0];
+            lookAt(center.x, call(() -> TinySurface.displayY(center.x, center.y, center.z)), center.z);
+            portrait("53-the-tower-from-beside", 32);
             run(() -> mc().options.fov().set(70));
             if (models < 1) throw new IllegalStateException("what was built while small is not shown at full size");
         });
+        if (EXPEDITION) stage("garden expedition", () -> GardenTour.play(this, start));
         LOG.info("[shots] finished with {} failed stages", failures);
     }
 }

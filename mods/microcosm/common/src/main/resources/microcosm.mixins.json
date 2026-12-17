@@ -41,6 +41,9 @@
     "client.LocalPlayerScaleMixin",
     "client.MinecraftMixin",
     "client.PickMixin",
+    "client.SailAdvancementsAccess",
+    "client.SailControlsMixin",
+    "client.SailPoseMixin",
     "client.WorldCreationUiStateMixin"
   ],
   "injectors": {

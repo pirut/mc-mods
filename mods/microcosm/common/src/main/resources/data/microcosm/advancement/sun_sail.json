@@ -1,0 +1,27 @@
+{
+  "parent": "microcosm:petal_sail",
+  "display": {
+    "icon": {
+      "id": "microcosm:sun_sail"
+    },
+    "title": {
+      "translate": "advancements.microcosm.sun_sail.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.sun_sail.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "has_sun_sail": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:sun_sail"
+          }
+        ]
+      }
+    }
+  }
+}

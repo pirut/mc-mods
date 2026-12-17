@@ -1,0 +1,27 @@
+{
+  "parent": "microcosm:dew_silk",
+  "display": {
+    "icon": {
+      "id": "microcosm:petal_sail"
+    },
+    "title": {
+      "translate": "advancements.microcosm.petal_sail.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.petal_sail.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "has_petal_sail": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:petal_sail"
+          }
+        ]
+      }
+    }
+  }
+}
