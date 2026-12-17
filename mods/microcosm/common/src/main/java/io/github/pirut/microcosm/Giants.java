@@ -153,6 +153,8 @@ public final class Giants {
                 BlockPos spot = BlockPos.containing(x, y, z);
                 level.getChunkSource().addRegionTicket(TICKET, new ChunkPos(spot), 3, player.getUUID());
                 world.keepAround(new Hold(player.getUUID()), spot);
+                // The hold alone cannot reload cubes that unloaded while the player shrank.
+                world.readyAround(spot);
             }
             if (player.tickCount % EVERY != 0) continue;
             AABB box = new AABB(x - REACH, y - REACH_UP, z - REACH, x + REACH, y + REACH_UP, z + REACH);

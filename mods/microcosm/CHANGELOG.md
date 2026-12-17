@@ -28,6 +28,7 @@
 - Giant footsteps now follow moving creatures in the small world. Large raindrops splash on exposed surfaces.
   Use `giant_steps` and `small_rain` to switch these effects off independently.
 - Giant footsteps no longer cause fall damage on level ground or interrupt a fall or glide.
+- Fixed a bug that could freeze giants when you shrank.
 - Changes to normal blocks wait to reshape occupied cubes until players move clear. Edited cubes and block
   entities retain Chunks3's existing protection.
 - New slot tables include a checksum. Microcosm saves new mappings before use and writes normal block edits

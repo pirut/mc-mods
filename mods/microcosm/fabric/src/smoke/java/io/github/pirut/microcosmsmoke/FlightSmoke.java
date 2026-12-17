@@ -341,6 +341,17 @@ final class FlightSmoke {
         stand(ledge);
         await("client barrier", () -> call(() -> mc().level.getBlockState(ledge.south(13)).is(Blocks.BARRIER)));
         fly(Trial.WALL, ledge, landing);
+
+        // The course holds only tiny terrain. Giants must request the full-size cubes itself.
+        var spot = onServer(() -> {
+            var p = serverPlayer();
+            var slot = Microcosm.generator(p.serverLevel()).slots().atReal(p.getBlockX(), p.getBlockZ());
+            check(slot != null, "missing resident slot after WALL");
+            return BlockPos.containing(slot.toNormalX(p.getX()), slot.toNormalY(p.getY()), slot.toNormalZ(p.getZ()));
+        });
+        await("WALL giant terrain at " + spot, () -> onServer(() ->
+                cubes().isLoaded(spot) && cubes().isLoaded(spot.below()) && cubes().isLoaded(spot.east(16))));
+        LOG.info("[smoke] WALL giant terrain loaded at {} including footing and east cube", spot);
     }
 
     private enum Trial {

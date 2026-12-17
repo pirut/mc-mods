@@ -1958,7 +1958,7 @@ public final class ShotsMod {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
-                p.teleportTo(level, before[0], before[1] + 38, before[2], -84, -12);
+                p.teleportTo(level, before[0], before[1] + 150, before[2], -86, 7);
             });
             // The player's own game lets go of flight when it has them on the ground: told again once they are up there.
             Thread.sleep(300);
@@ -1966,9 +1966,9 @@ public final class ShotsMod {
                 mc().player.getAbilities().flying = true;
                 mc().player.onUpdateAbilities();
             });
-            // Rise above the meadow foliage while keeping both giants in the same frame.
-            look(-84, -12);
-            portrait("47-giant-villager-and-diamond", 48);
+            // Keep the grass below the villager's nose.
+            look(-86, 7);
+            portrait("47-giant-villager-and-diamond", 46);
             server((level, p) -> p.teleportTo(level, before[0] + 40, before[1] + 150, before[2], 90, 45));
             Thread.sleep(15_000);
             LOG.info("[shots] from above {}", where());

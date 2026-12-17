@@ -35,7 +35,7 @@ final class CowWalk extends Goal {
     private BlockPos feet;
     private Vec3 home;
     private float yaw, pitch, health, beforeBrush;
-    private int damageBefore, groundedSamples;
+    private int damageBefore, groundedSamples, sentSamples;
     private boolean flying;
     private ListTag inventory;
     private GameType mode;
@@ -136,6 +136,7 @@ final class CowWalk extends Goal {
     }
 
     private void sample(ServerPlayer p) {
+        sentSamples++;
         if (cow.onGround()) visible.complete(null);
         if ((!walking && !brushed) || landed.isDone()) return;
         double gap = cow.getX() - spot.x;
@@ -205,6 +206,11 @@ final class CowWalk extends Goal {
     void restore(ServerLevel level, ServerPlayer p) {
         if (send != null) Giants.sender = send;
         if (cow != null) {
+            BlockPos pos = cow.blockPosition();
+            var cubes = CubicLevel.of(level);
+            LOG.info("[shots] cow ageTicks={} sentToPlayer={} grounded={} cowCubeLoaded={} footingCubeLoaded={} tracked={} entityTicking={}",
+                    cow.tickCount, sentSamples, cow.onGround(), cubes.isLoaded(pos), cubes.isLoaded(pos.below()),
+                    level.getEntity(cow.getId()) == cow, level.isPositionEntityTicking(pos));
             BlockPos under = BlockPos.containing(p.getX(), p.getY() - 0.01, p.getZ());
             LOG.info("[shots] cow ended at {}, brushed={}, server={} expected Y={} ground={} on {} flying={} mayfly={} health={} damage stat={}",
                     cow.position(), brushed, p.position(), feet.getY(), p.onGround(), level.getBlockState(under).getBlock(),
