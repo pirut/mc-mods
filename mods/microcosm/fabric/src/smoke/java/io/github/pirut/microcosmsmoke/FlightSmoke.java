@@ -175,8 +175,9 @@ final class FlightSmoke {
             stand(approach);
             await("vine beside seam", () -> call(() -> mc().level.getBlockState(root.above(6)).is(Blocks.VINE)));
             Flight trial = fly(Trial.VINES, approach, seam);
-            check(trial.vineTicks > 0 && trial.resumedTicks >= 6,
-                    "expected a fold in vines and a new glide in clear air" + trial.trace());
+            check(trial.vineTicks >= 5 && trial.resumedTicks >= 6,
+                    "expected a full retry interval in vines and a new glide in clear air, got "
+                            + trial.vineTicks + " and " + trial.resumedTicks + " ticks" + trial.trace());
             LOG.info("[smoke] Survival Petal folded for {} vine ticks and glided {} ticks after clearing them",
                     trial.vineTicks, trial.resumedTicks);
         } finally {

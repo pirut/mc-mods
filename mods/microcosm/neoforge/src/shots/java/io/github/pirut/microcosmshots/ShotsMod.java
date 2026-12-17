@@ -541,7 +541,12 @@ public final class ShotsMod {
         Thread.sleep(500);
         shot(shotBuilt);
         if (built < bases.length) throw new IllegalStateException("only " + built + " of " + bases.length + " planks could be placed:" + missed);
-        if (FIELDWORK) bannerSite = middle.above(3);
+        if (FIELDWORK) {
+            wallCenter = middle.above().getCenter().add(0, 0.5, 0);
+            // Only the first plank has no second course. Its banner stays inside the two
+            // clear blocks checked by levelWay, below any leaves overhanging the wall.
+            bannerSite = bases[0].above(2);
+        }
         return dug;
     }
 
@@ -1076,7 +1081,8 @@ public final class ShotsMod {
 
     /** Where the player stood in the normal world when the patch was laid. */
     private volatile BlockPos start;
-    /** Top of the two-plank wall just built by the survival stage. */
+    /** The observer frames the wall independently of the banner on its lower end. */
+    private Vec3 wallCenter;
     private BlockPos bannerSite;
 
     /** Where the player first stood in the small world: the middle of the patch's middle block. */
@@ -1372,6 +1378,7 @@ public final class ShotsMod {
                         captured.get(120, TimeUnit.SECONDS);
                         LOG.info("[shots] saved {} {}", SHRINKING_SHOT, where());
                     } finally {
+                        if (SHRINKING_SHOT.equals(pendingName)) pendingName = null;
                         noHud = noHand = false;
                         fov = Double.NaN;
                     }
@@ -1403,7 +1410,7 @@ public final class ShotsMod {
                 String had = call(() -> carrying());
                 BlockState dug = digAndBuild(2, 1, "duo-06a-small-dug", "duo-06-small-dug-and-built");
                 if (EXPEDITION) {
-                    shareTarget("wall", bannerSite.below(2).getCenter().add(0, 0.5, 0));
+                    shareTarget("wall", wallCenter);
                     shareTarget("builder", call(() -> mc().player.position().add(0, 0.9, 0)));
                 }
                 LOG.info("[shots] duo: small dug {} and built 5 of 5; carried {} before, carries {} now", dug.getBlock(), had, call(() -> carrying()));
