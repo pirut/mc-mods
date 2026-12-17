@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import net.minecraft.client.CloudStatus;
 import net.minecraft.client.gui.screens.GenericMessageScreen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
@@ -37,7 +38,7 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The Chunks3 play-test: a cold join of a new Cubic world, a 2 km arrival quit and rejoined mid-wait then landed, the
  * zoom profile, and the {@code /forceload} area near the cube limit; and, in a second launch with
- * {@code -Dchunks3.zoom.cubes=true}, the same zoom again with the zoom cubes spike on (see PLAYTEST.md). Each check
+ * {@code -Dchunks3.zoom.cubes=true}, a narrower zoom with the real-cube patch enabled (see PLAYTEST.md). Each check
  * records pass / fail / inconclusive / needs-eyes / skipped with its evidence; a check that throws is recorded as
  * inconclusive with the error, and the run moves on. The CI supervisor adds the log scan and the perf-log windows.
  */
@@ -180,6 +181,7 @@ final class Scenario extends Harness implements Runnable {
             s.put("gpu", com.mojang.blaze3d.platform.GlUtil.getRenderer());
             s.put("flawlessFrames", PlaytestFlawless.available());
             s.put("chunks3.zoom.cubes", System.getProperty("chunks3.zoom.cubes"));
+            s.put("chunks3.zoom.cubes.patch", System.getProperty("chunks3.zoom.cubes.patch"));
             s.put("zoomPatchClass", zoomPatchPresent());
             return s;
         });
@@ -297,7 +299,7 @@ final class Scenario extends Harness implements Runnable {
             if (s0 == null) s0 = s;
         }
         boolean settledFar = reached.containsKey("inView90");
-        boolean ok = cubicLevel && firstFrameMs > 0 && Boolean.TRUE.equals(ground.get("onSolidGround")) && looksLikeWorld(s0);
+        boolean ok = settledFar && cubicLevel && firstFrameMs > 0 && Boolean.TRUE.equals(ground.get("onSolidGround")) && looksLikeWorld(s0);
         c.result(ok, String.format(Locale.ROOT, "first frame %.1f s after Create (in world %.1f s); far view %s; %s",
                 firstFrameMs / 1000.0, inWorldMs / 1000.0,
                 reached.containsKey("all99") ? "settled (99%) at " + reached.get("all99") / 1000 + " s" :
@@ -362,8 +364,20 @@ final class Scenario extends Harness implements Runnable {
                 arrivedPos = f(p.getX()) + " " + f(p.getY()) + " " + f(p.getZ());
             });
         }
-        int tx = spawn.getX() + TRIP, tz = spawn.getZ();
-        arrival = new int[]{tx, tz};
+        // This check asserts solid footing. A fixed eastward offset can fall in
+        // open water, where standOn legitimately permits a swimming arrival. Pick
+        // a dry destination on the same 2 km circle before requesting either trip.
+        arrival = server(() -> {
+            CubeGenerator g = cubes().generator();
+            for (int degrees = 0; degrees < 360; degrees += 5) {
+                double angle = Math.toRadians(degrees);
+                int x = spawn.getX() + (int) Math.round(TRIP * Math.cos(angle));
+                int z = spawn.getZ() + (int) Math.round(TRIP * Math.sin(angle));
+                if (g.surfaceY(x, z) > g.waterY(x, z)) return new int[]{x, z};
+            }
+            throw new IllegalStateException("No dry destination on the 2 km test circle");
+        });
+        int tx = arrival[0], tz = arrival[1];
         quit.put("target", tx + " " + tz);
 
         // 2a: ask for the arrival, and save and quit while it still waits.
@@ -572,7 +586,7 @@ final class Scenario extends Harness implements Runnable {
         zoomProfile(c, "3-zoom", false);
     }
 
-    /** The zoom sequence, the same in both launches; screenshots without flawless frames show what a player sees then. */
+    /** The same camera motion in both launches; screenshots without flawless frames show what a player sees then. */
     private void zoomProfile(Report.Check c, String prefix, boolean patch) throws Exception {
         double x = zoomSpot.get("x").getAsDouble(), y = zoomSpot.get("y").getAsDouble(), z = zoomSpot.get("z").getAsDouble();
         float yaw = zoomSpot.get("yaw").getAsFloat(), pitch = zoomSpot.get("pitch").getAsFloat();
@@ -584,13 +598,18 @@ final class Scenario extends Harness implements Runnable {
         double[] s0 = shot(c, prefix + "-0-before", false);
 
         JsonArray timeline = new JsonArray();
+        // The default 7° view spans about 435 blocks at 2 km. The optional patch
+        // only draws when the whole viewport fits in a 96-block radius. At 1°
+        // the half-width is about 31 blocks, leaving room for the pan.
+        double targetFov = patch ? 1.0 : ZOOM_FOV;
+        c.put("targetFovDegrees", targetFov);
         Phase in = begin("zoom-in", c);
         long z0 = System.currentTimeMillis();
         for (int i = 1; i <= 8; i++) {
-            mod.zoomFov = NORMAL_FOV * Math.pow(ZOOM_FOV / NORMAL_FOV, i / 8.0);
+            mod.zoomFov = NORMAL_FOV * Math.pow(targetFov / NORMAL_FOV, i / 8.0);
             frames(1);
         }
-        mod.zoomFov = ZOOM_FOV;
+        mod.zoomFov = targetFov;
         double[] last = null;
         for (int at : new int[]{1, 6, 15}) {
             while (System.currentTimeMillis() - z0 < at * 1000L) {
@@ -623,9 +642,27 @@ final class Scenario extends Harness implements Runnable {
         double[] held = shot(c, prefix + "-pan-hold-10s", false);
         end(hold);
 
+        // Keep the timed, cloud-on frame and its original assertion. A cloud at
+        // camera height can trip the low-contrast check. Record a control at the
+        // same pose outside the measured phases to distinguish it from a blank mesh.
+        CloudStatus clouds = client(() -> mc.options.cloudStatus().get());
+        c.put("holdCloudSetting", clouds.name());
+        if (clouds != CloudStatus.OFF) {
+            try {
+                client(() -> { mc.options.cloudStatus().set(CloudStatus.OFF); return null; });
+                frames(3);
+                double[] clear = shot(c, prefix + "-pan-hold-clear", false);
+                c.put("holdClearLooksLikeWorld", looksLikeWorld(clear));
+            } finally {
+                client(() -> { mc.options.cloudStatus().set(clouds); return null; });
+                frames(2);
+            }
+        }
+        c.put("holdLooksLikeWorld", looksLikeWorld(held));
+
         Phase out = begin("zoom-out", c);
         for (int i = 7; i >= 0; i--) {
-            mod.zoomFov = i == 0 ? 0 : NORMAL_FOV * Math.pow(ZOOM_FOV / NORMAL_FOV, i / 8.0);
+            mod.zoomFov = i == 0 ? 0 : NORMAL_FOV * Math.pow(targetFov / NORMAL_FOV, i / 8.0);
             frames(1);
         }
         long o0 = System.currentTimeMillis();
@@ -657,8 +694,11 @@ final class Scenario extends Harness implements Runnable {
         boolean patchDrew = maxReadyCubes > 0;
         c.put("zoomEngaged", engaged);
         boolean frames = looksLikeWorld(s0) && looksLikeWorld(last) && looksLikeWorld(held);
+        c.put("beforeLooksLikeWorld", looksLikeWorld(s0));
+        c.put("zoomLooksLikeWorld", looksLikeWorld(last));
         String summary = (engaged ? "Chunks3's zoom engaged (" + firstZoomLine(timeline) + ")" : "Chunks3 never reported a zoomed view")
-                + "; " + phaseSummary(c);
+                + "; " + phaseSummary(c)
+                + (looksLikeWorld(held) ? "" : "; held frame failed image check, see cloud control");
         if (!patch) {
             c.status(!engaged || !frames ? Report.FAIL : Report.NEEDS_EYES, summary + (frames ? "" : "; a screenshot looks black or flat"));
         } else {
@@ -695,7 +735,7 @@ final class Scenario extends Harness implements Runnable {
     // ---- 4. zoom cubes (second launch) -------------------------------------------------------------------------------
 
     private void runZoomCubes() throws Exception {
-        Report.Check c = report.check("4-zoom-cubes", "Zoom cubes pass (-Dchunks3.zoom.cubes=true): the same zoom, screenshots and the Zoom patch line");
+        Report.Check c = report.check("4-zoom-cubes", "Real-cube patch at a 1-degree field of view, screenshots and the Zoom patch line");
         if (!zoomPatchPresent()) {
             c.status(SKIPPED, "this build has no ZoomPatch class (PR #60's zoom cubes are not in it)");
             return;

@@ -780,21 +780,22 @@ final class VanillaTerrain {
 
     // Octave-major batch grid evaluators for farGrid ----------------------------------------------
 
-    /**
-     * Batch smooth 18x18 heights + 16x16 biomes for preview columns (and smooth 3D columns).
-     * Evaluates each 2D noise octave-major so Perlin tables stay L1-resident; returns false if compiled path is off.
-     */
-    boolean fillSmoothGrid(int level, int x0, int z0, int v, int half, int sea, int seaFloor,
-                           int[] ground, int[] water, Holder<Biome>[] interiorBiomes, @Nullable int[] centres) {
-        CompiledOverworld c = this.compiled;
-        if (c == null) return false;
-        int eff = BAND_LIMIT && level >= 3 ? Math.min(level, 8) : 0;
-        int tag = eff == 0 ? 0 : eff - 2;
-        BatchScratch s = BATCH_SCRATCH.get();
-        int gx0 = x0 - v + half, gz0 = z0 - v + half;
+    // A preview and its final L5+ column use identical centre samples, but the final shoreline
+    // also votes in two corners. Keep both biome choices for a dry centre that may become wet.
+    // Per generator, bounded, atomically handed between preview and generation workers. A collision
+    // simply recomputes the column, with no waiting or dependency on preview arrival order.
+    private record PreviewGrid(int level, int x, int z, int sea, int[] raw, Holder<Biome>[] dry, Holder<Biome>[] wet) {}
+    private final AtomicReferenceArray<PreviewGrid> previewGrids = new AtomicReferenceArray<>(1024);
+
+    private int previewIndex(int level, int x, int z) {
+        int h = (x >> (level + 4)) * 0x9e3779b9 ^ (z >> (level + 4)) * 0x85ebca6b ^ level * 0xc2b2ae35;
+        return (h ^ (h >>> 16)) & (previewGrids.length() - 1);
+    }
+
+    private static void sampleCentres(CompiledOverworld c, int gx0, int gz0, int v, int eff, BatchScratch s) {
         if (c.skipShift(eff)) {
             c.eval2DGrid(gx0, gz0, v, 18, 18, eff, s.cont, s.ero, s.rid);
-            c.evalTempVegGrid(x0 + half, z0 + half, v, 16, 16, eff, s.temp, s.veg);
+            c.evalTempVegGrid(gx0 + v, gz0 + v, v, 16, 16, eff, s.temp, s.veg);
         } else {
             int p = 0;
             for (int j = 0; j < 18; j++) {
@@ -825,6 +826,25 @@ final class VanillaTerrain {
             }
             c.veg.samplePointsXZ(s.qx, s.qz, 256, c.vegOcts[eff], s.veg);
         }
+    }
+
+    /**
+     * Batch smooth 18x18 heights + 16x16 biomes for preview columns (and smooth 3D columns).
+     * Evaluates each 2D noise octave-major so Perlin tables stay L1-resident; returns false if compiled path is off.
+     */
+    boolean fillSmoothGrid(int level, int x0, int z0, int v, int half, int sea, int seaFloor,
+                           int[] ground, int[] water, Holder<Biome>[] interiorBiomes, @Nullable int[] centres) {
+        CompiledOverworld c = this.compiled;
+        if (c == null) return false;
+        int eff = BAND_LIMIT && level >= 3 ? Math.min(level, 8) : 0;
+        int tag = eff == 0 ? 0 : eff - 2;
+        BatchScratch s = BATCH_SCRATCH.get();
+        int gx0 = x0 - v + half, gz0 = z0 - v + half;
+        sampleCentres(c, gx0, gz0, v, eff, s);
+        boolean save = centres == null && level >= Math.max(5, OverworldGenerator.SMOOTH_LEVEL);
+        int[] rawGrid = save ? new int[324] : null;
+        Holder<Biome>[] wetBiomes = save ? interiorBiomes.clone() : null;
+        int seaY = QuartPos.toBlock(QuartPos.fromBlock(sea));
         for (int j = 0; j < 18; j++) {
             int wz = gz0 + j * v;
             boolean inZ = j >= 1 && j <= 16;
@@ -837,6 +857,7 @@ final class VanillaTerrain {
                 double fac = c.factor(fc, fe, fw, fpv);
                 double jag = c.jaggedTerm(wx, wz, fc, fe, fw, fpv, eff);
                 int raw = analyticSmoothHeight(off, fac, jag);
+                if (save) rawGrid[g] = raw;
                 storeHeight(smoothHeights, tag, wx, wz, raw);
                 if (raw < sea) {
                     ground[g] = Math.max(raw, seaFloor);
@@ -850,9 +871,13 @@ final class VanillaTerrain {
                     if (centres != null) centres[cell] = raw;
                     int by = QuartPos.toBlock(QuartPos.fromBlock(Math.max(raw, sea)));
                     interiorBiomes[cell] = lookupBiomeDirect(s.temp[cell], s.veg[cell], cont, ero, rid, off, by);
+                    if (save) wetBiomes[cell] = by == seaY ? interiorBiomes[cell]
+                            : lookupBiomeDirect(s.temp[cell], s.veg[cell], cont, ero, rid, off, seaY);
                 }
             }
         }
+        if (save) previewGrids.set(previewIndex(level, x0, z0),
+                new PreviewGrid(level, x0, z0, sea, rawGrid, interiorBiomes.clone(), wetBiomes));
         return true;
     }
 
@@ -903,38 +928,13 @@ final class VanillaTerrain {
         }
 
         int gx0 = x0 - v + half, gz0 = z0 - v + half;
-        if (c.skipShift(eff)) {
-            c.eval2DGrid(gx0, gz0, v, 18, 18, eff, s.cont, s.ero, s.rid);
-            c.evalTempVegGrid(x0 + half, z0 + half, v, 16, 16, eff, s.temp, s.veg);
+        int slot = previewIndex(level, x0, z0);
+        PreviewGrid grid = previewGrids.get(slot);
+        if (grid != null && grid.level == level && grid.x == x0 && grid.z == z0 && grid.sea == sea) {
+            previewGrids.compareAndSet(slot, grid, null);
         } else {
-            int p = 0;
-            for (int j = 0; j < 18; j++) {
-                int wz = gz0 + j * v;
-                for (int i = 0; i < 18; i++, p++) { s.ix[p] = gx0 + i * v; s.iz[p] = wz; }
-            }
-            c.eval2DPoints(s.ix, s.iz, 324, eff, s.sx, s.sz, s.qx, s.qz, s.cont, s.ero, s.rid);
-            int ip = 0;
-            for (int cz = 0; cz < 16; cz++) {
-                int row = (cz + 1) * 18 + 1;
-                for (int cx = 0; cx < 16; cx++, ip++) {
-                    int g = row + cx;
-                    s.qx[ip] = s.ix[g] * c.tempScale + s.sx[g];
-                    s.qz[ip] = s.iz[g] * c.tempScale + s.sz[g];
-                }
-            }
-            c.temp.samplePointsXZ(s.qx, s.qz, 256, c.tempOcts[eff], s.temp);
-            if (c.vegScale != c.tempScale) {
-                ip = 0;
-                for (int cz = 0; cz < 16; cz++) {
-                    int row = (cz + 1) * 18 + 1;
-                    for (int cx = 0; cx < 16; cx++, ip++) {
-                        int g = row + cx;
-                        s.qx[ip] = s.ix[g] * c.vegScale + s.sx[g];
-                        s.qz[ip] = s.iz[g] * c.vegScale + s.sz[g];
-                    }
-                }
-            }
-            c.veg.samplePointsXZ(s.qx, s.qz, 256, c.vegOcts[eff], s.veg);
+            grid = null;
+            sampleCentres(c, gx0, gz0, v, eff, s);
         }
 
         for (int j = 0; j < 18; j++) {
@@ -951,13 +951,19 @@ final class VanillaTerrain {
                     a = corner[cRow1 + i];
                     b = corner[cRow0 + i + 1];
                 }
-                double cont = s.cont[g], ero = s.ero[g], rid = s.rid[g];
-                float fc = (float) cont, fe = (float) ero, fw = (float) rid, fpv = CompiledOverworld.peaksAndValleys(rid);
-                double off = c.offset(fc, fe, fw, fpv);
-                double fac = c.factor(fc, fe, fw, fpv);
-                double jag = c.jaggedTerm(wx, wz, fc, fe, fw, fpv, eff);
-                int centre = analyticSmoothHeight(off, fac, jag);
-                storeHeight(smoothHeights, tag, wx, wz, centre);
+                int centre;
+                double off = 0;
+                if (grid != null) {
+                    centre = grid.raw[g];
+                } else {
+                    float fc = (float) s.cont[g], fe = (float) s.ero[g], fw = (float) s.rid[g];
+                    float fpv = CompiledOverworld.peaksAndValleys(s.rid[g]);
+                    off = c.offset(fc, fe, fw, fpv);
+                    double fac = c.factor(fc, fe, fw, fpv);
+                    double jag = c.jaggedTerm(wx, wz, fc, fe, fw, fpv, eff);
+                    centre = analyticSmoothHeight(off, fac, jag);
+                    storeHeight(smoothHeights, tag, wx, wz, centre);
+                }
                 int mean = (2 * centre + a + b + 2) >> 2;
                 int peak = Math.max(centre, Math.max(a, b));
                 int y = mean + (peak - mean) / 4;
@@ -973,8 +979,11 @@ final class VanillaTerrain {
                     int cell = (j - 1) * 16 + (i - 1);
                     centres[cell] = centre;
                     diagSlope[cell] = (Math.abs(a - centre) + Math.abs(b - centre)) / half;
-                    int by = QuartPos.toBlock(QuartPos.fromBlock(wet ? sea : Math.max(centre, sea)));
-                    interiorBiomes[cell] = lookupBiomeDirect(s.temp[cell], s.veg[cell], cont, ero, rid, off, by);
+                    if (grid != null) interiorBiomes[cell] = wet ? grid.wet[cell] : grid.dry[cell];
+                    else {
+                        int by = QuartPos.toBlock(QuartPos.fromBlock(wet ? sea : Math.max(centre, sea)));
+                        interiorBiomes[cell] = lookupBiomeDirect(s.temp[cell], s.veg[cell], s.cont[g], s.ero[g], s.rid[g], off, by);
+                    }
                 }
             }
         }

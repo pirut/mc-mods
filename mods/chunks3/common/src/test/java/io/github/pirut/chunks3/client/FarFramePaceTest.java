@@ -58,4 +58,24 @@ class FarFramePaceTest {
         long per60 = 2048 * 1024L;
         assertTrue(FarFramePace.uploadBytes(per60, pace.smoothed()) < per60 * 11 / 10);
     }
+
+    @Test void aBacklogGetsPastTheFirstSlowTransferWithoutRespondingToHitches() {
+        var pace = new FarFramePace();
+        long normal = 3 * MS;
+        for (int i = 0; i < 100; i++) pace.frame(33 * MS);
+        assertEquals(normal, pace.uploadNanos(normal, 512, 512));
+        pace.frame(900 * MS);
+        assertEquals(normal, pace.uploadNanos(normal, 512, 512));
+        for (int i = 0; i < 100; i++) pace.frame(510 * MS);
+        long budget = pace.uploadNanos(normal, 511, 512);
+        assertTrue(budget >= 30 * MS && budget <= FarFramePace.MOST / 8);
+        var uploads = new FarUploadBudget(0, budget, 65536);
+        uploads.spend(4096);
+        assertTrue(uploads.mayStart(12 * MS, 4096));
+        assertFalse(uploads.mayStart(12 * MS, 65536));
+        assertFalse(uploads.mayStart(32 * MS, 4096));
+        assertEquals(normal, pace.uploadNanos(normal, 255, 512));
+        pace.frame(16 * MS);
+        assertEquals(normal, pace.uploadNanos(normal, 511, 512));
+    }
 }

@@ -12,6 +12,8 @@ import io.github.pirut.chunks3.CubeStorage;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
 import io.github.pirut.chunks3.gen.FarFeatures;
+import io.github.pirut.chunks3.gen.SurfacePacketFixtures;
+import io.github.pirut.chunks3.net.LocalPipe;
 import java.nio.file.Path;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -107,6 +109,44 @@ class FarServerEditsTest {
             PalettedContainer<BlockState> states = new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, Blocks.AIR.defaultBlockState(), PalettedContainer.Strategy.SECTION_STATES);
             for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 6; y <= 9; y++) states.set(x, y, z, Blocks.STONE.defaultBlockState());
             server.summarize(CubeKey.pack(cx, 9, cz), states);
+        }
+    }
+
+    private static LocalPipe.FarColumn generate(FarServer server, long key) throws Exception {
+        var make = FarServer.class.getDeclaredMethod("make", long.class, boolean.class);
+        make.setAccessible(true);
+        var entry = make.invoke(server, key, false);
+        var local = entry.getClass().getDeclaredMethod("toLocal");
+        local.setAccessible(true);
+        return (LocalPipe.FarColumn) local.invoke(entry);
+    }
+
+    @Test void undergroundEditsStayOutOfSurfaceWorkButHighBuildsSurvive(@TempDir Path world) throws Exception {
+        var registry = SurfacePacketFixtures.biomes();
+        var storage = new CubeStorage(world.resolve("cubes"));
+        var codec = new CubeCodec(registry);
+        var server = new FarServer(new SurfacePacketFixtures.Country(5), storage, codec, registry);
+        long key = Far.key(0, 0, 0);
+        try {
+            server.settle();
+            var cube = new LevelChunkSection(registry);
+            cube.setBlockState(2, 7, 4, Blocks.GOLD_BLOCK.defaultBlockState(), false);
+            var deep = codec.writeGenerated(0, -12000, 0, cube, java.util.List.of());
+            deep.remove(CubeCodec.UNTOUCHED);
+            storage.put(CubeKey.pack(0, -12000, 0), deep);
+            var ground = generate(server, key);
+            assertTrue(ground.packet() != null);
+            int y = ground.bottom() + Far.MAX_SECTIONS - 1;
+            var tower = codec.writeGenerated(0, y, 0, cube, java.util.List.of());
+            tower.remove(CubeCodec.UNTOUCHED);
+            storage.put(CubeKey.pack(0, y, 0), tower);
+            var built = generate(server, key);
+            assertEquals(Far.MAX_SECTIONS, built.sections().length);
+            assertTrue(built.sections()[Far.MAX_SECTIONS - 1].getBlockState(2, 7, 4).is(Blocks.GOLD_BLOCK));
+            assertTrue(built.sections()[0] != null && !built.sections()[0].hasOnlyAir());
+        } finally {
+            server.close();
+            storage.close();
         }
     }
 
