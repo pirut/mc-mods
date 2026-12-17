@@ -1738,7 +1738,8 @@ public final class ShotsMod {
             level.setWeatherParameters(100000, 0, false, false);
             level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DAYLIGHT).set(false, level.getServer());
             level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_DOMOBSPAWNING).set(false, level.getServer());
-            BlockPos feet = p.blockPosition();
+            // On this seed the lake lies behind the spinning diamond here. Random spawn can put sand behind it.
+            BlockPos feet = EXPEDITION && film == null ? new BlockPos(-2, 70, -1) : p.blockPosition();
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
             for (int dx = -REACH; dx <= REACH; dx++) {
                 for (int dz = -REACH; dz <= REACH; dz++) {

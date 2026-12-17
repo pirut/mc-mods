@@ -29,7 +29,8 @@
   Use `giant_steps` and `small_rain` to switch these effects off independently.
 - Giant footsteps no longer cause fall damage on level ground or interrupt a fall or glide.
 - Fixed a bug that could freeze giants when you shrank.
-- In normal rendering, distant water no longer covers giant mobs and dropped items in front of it.
+- On Fast or Fancy graphics without Iris, distant water stays behind giant vanilla mobs, loose items
+  and solid block drops. Translucent blocks still use the regular item renderer.
 - Changes to normal blocks wait to reshape occupied cubes until players move clear. Edited cubes and block
   entities retain Chunks3's existing protection.
 - New slot tables include a checksum. Microcosm saves new mappings before use and writes normal block edits

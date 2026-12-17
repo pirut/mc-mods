@@ -383,7 +383,7 @@ public final class GiantsClient {
                 RenderSystem.setShaderFogStart(1.0e7F);
                 RenderSystem.setShaderFogEnd(2.0e7F);
             }
-            if (!beforeCutout && batch != null) batch.layers.endBatch();
+            if (!beforeCutout && batch != null) batch.drawLayers(batch.layers::endBatch);
             for (var entry : GHOSTS.int2ObjectEntrySet()) {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;

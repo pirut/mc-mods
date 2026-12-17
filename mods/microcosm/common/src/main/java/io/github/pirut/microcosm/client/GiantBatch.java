@@ -4,33 +4,43 @@ import com.mojang.blaze3d.vertex.ByteBufferBuilder;
 import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import io.github.pirut.chunks3.client.LevelPasses;
 import java.util.LinkedHashMap;
+import java.util.function.Consumer;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.Sheets;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.EmptyBlockGetter;
 
 /** Private buffers so drawing giants before terrain cannot flush another renderer's vertices or change their fog. */
 final class GiantBatch implements AutoCloseable {
     final int pass = LevelPasses.current();
     private final ByteBufferBuilder solid = new ByteBufferBuilder(32768);
+    private final LinkedHashMap<RenderType, ByteBufferBuilder> bodyGlints = new LinkedHashMap<>();
     private final LinkedHashMap<RenderType, ByteBufferBuilder> overlays = new LinkedHashMap<>();
-    final MultiBufferSource.BufferSource bodies = MultiBufferSource.immediate(solid);
+    final MultiBufferSource.BufferSource bodies = MultiBufferSource.immediateWithBuffers(bodyGlints, solid);
     final MultiBufferSource.BufferSource layers = MultiBufferSource.immediateWithBuffers(overlays, solid);
 
-    /** Leave custom entities, custom items and blocks (which can be glass) at the normal entity stage. */
+    /** Leave custom content and non-solid blocks such as stained glass at the normal entity stage. */
     static boolean eligible(Entity entity) {
         if (entity.isInvisible() || !BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).getNamespace().equals("minecraft")) return false;
         if (entity instanceof LivingEntity) return true;
-        return entity instanceof ItemEntity drop && !(drop.getItem().getItem() instanceof BlockItem)
-                && BuiltInRegistries.ITEM.getKey(drop.getItem().getItem()).getNamespace().equals("minecraft");
+        return entity instanceof ItemEntity drop && eligibleDrop(drop.getItem().getItem());
     }
 
-    /** Keep blended layers, labels and glint in fixed buffers until after entities. Ordinary item sprites
+    static boolean eligibleDrop(Item item) {
+        if (!BuiltInRegistries.ITEM.getKey(item).getNamespace().equals("minecraft")) return false;
+        return !(item instanceof BlockItem block)
+                || block.getBlock().defaultBlockState().isSolidRender(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+    }
+
+    /** Keep blended layers, labels and held items in fixed buffers until after entities. Ordinary item sprites
      * and player skins use a translucent sheet even for their solid faces. */
     MultiBufferSource forEntity(Entity entity) {
         RenderType body = entity instanceof ItemEntity ? Sheets.translucentCullBlockSheet()
@@ -39,6 +49,12 @@ final class GiantBatch implements AutoCloseable {
     }
 
     MultiBufferSource source(RenderType type, RenderType body) {
+        // Glint needs the exact depth written by its base. A fixed buffer flushes after the shared
+        // body buffer, before the intervening far terrain pass can round the depth value.
+        if (type == RenderType.armorEntityGlint() || body == Sheets.translucentCullBlockSheet() && glint(type)) {
+            bodyGlints.computeIfAbsent(type, key -> new ByteBufferBuilder(2048));
+            return bodies;
+        }
         if (type == body || type.format() == DefaultVertexFormat.NEW_ENTITY && !type.sortOnUpload() && type.outline().isPresent())
             return bodies;
         // A held item and a drop can use the same sheet in different passes. Only the late source
@@ -47,8 +63,20 @@ final class GiantBatch implements AutoCloseable {
         return layers;
     }
 
+    private static boolean glint(RenderType type) {
+        return type == RenderType.glint() || type == RenderType.glintTranslucent()
+                || type == RenderType.entityGlint() || type == RenderType.entityGlintDirect();
+    }
+
+    // Vanilla requests the glint buffer before the held item's sheet. Draw the sheet first.
+    void drawLayers(Consumer<RenderType> draw) {
+        for (RenderType type : overlays.keySet()) if (!glint(type)) draw.accept(type);
+        for (RenderType type : overlays.keySet()) if (glint(type)) draw.accept(type);
+    }
+
     @Override public void close() {
         solid.close();
+        bodyGlints.values().forEach(ByteBufferBuilder::close);
         overlays.values().forEach(ByteBufferBuilder::close);
     }
 }
