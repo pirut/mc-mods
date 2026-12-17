@@ -104,6 +104,11 @@ public final class SailItem extends Item {
         player.setDeltaMovement(SailFlight.steer(motion, player.getYRot()));
     }
 
+    /** A held retry waits for clear air. The server still checks eligibility on every use. */
+    public static boolean clearDescent(Player player) {
+        return !player.onGround() && player.getDeltaMovement().y <= 0 && !player.isUsingItem() && eligible(player);
+    }
+
     private static boolean eligible(Player player) {
         if (!Shrinking.inside(player) || !player.isAlive() || player.isSleeping() || player.isSpectator()
                 || player.isPassenger() || player.noPhysics || player.isNoGravity() || player.getAbilities().flying

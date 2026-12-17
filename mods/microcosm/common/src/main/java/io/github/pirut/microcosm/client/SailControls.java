@@ -22,25 +22,32 @@ import net.minecraft.world.phys.Vec3;
 
 /** One gesture per continuous Use press, local to this connection. */
 public final class SailControls {
-    private boolean spent, waitingForEdge;
+    /** Implemented by the connection's game mode. Consult before vanilla sends Use or animates the hand. */
+    public interface Input {
+        boolean microcosm$allowUse(InteractionHand hand);
+    }
+
+    private boolean spent, retryGlide, wasOpen;
     private ItemStack held;
 
-    public boolean press(boolean down, boolean falling, ItemStack stack) {
-        // One launch per press, one glide per ledge. A held retry must use the original sail.
-        if (down && spent && !(waitingForEdge && falling && held == stack)) return false;
+    public boolean press(boolean down, boolean clearDescent, ItemStack stack) {
+        // One launch per press. A retry must use the same sail, in clear air, on the way down.
+        if (down && spent && !(retryGlide && clearDescent && held == stack)) return false;
         spent = down;
         held = down ? stack : null;
-        waitingForEdge = down && !falling;
+        retryGlide = down && !clearDescent;
+        wasOpen = false;
         return true;
     }
 
     /** A server use flag can arrive after a quick tap, even when a screen has suspended normal key handling. */
     public boolean release(boolean down, boolean usingSail, boolean grounded, ItemStack current) {
         if (!down || held != current) held = null;
-        // Landing folds the sail. Keep ground retries blocked even after the launch cooldown.
-        if (held == null) waitingForEdge = false;
-        else if (grounded) waitingForEdge = true;
-        else if (usingSail) waitingForEdge = false;
+        // A landing or a brush with a vine folds the sail. Keep the retry until the path is clear.
+        if (held == null) retryGlide = false;
+        else if (grounded || wasOpen && !usingSail) retryGlide = true;
+        else if (usingSail) retryGlide = false;
+        wasOpen = usingSail && held != null;
         spent = down && (spent || usingSail);
         return !down && usingSail;
     }

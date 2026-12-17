@@ -200,6 +200,8 @@ final class Expedition {
         run(() -> {
             check(journal.seen() == seen && !journal.gearOpen(), "unexpected journal state");
             check(journal.keyPressed(GLFW.GLFW_KEY_G, 0, 0) && journal.gearOpen(), "G did not open Gear");
+            // Keep the top row of chapter tabs visible even on a 720p display.
+            mc().getToasts().clear();
         });
         photo("journal-gear");
         for (int page : new int[]{2, 3}) {

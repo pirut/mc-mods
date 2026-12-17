@@ -88,7 +88,21 @@ final class FlightCourse {
     static void solo() throws Exception {
         FlightCourse course = build();
         equip(6, "petal_sail");
-        course.glide(GLIDE, 21);
+        var camera = call(() -> mc().options.getCameraType());
+        boolean hidden = call(() -> mc().options.hideGui);
+        try {
+            run(() -> {
+                mc().options.setCameraType(net.minecraft.client.CameraType.THIRD_PERSON_BACK);
+                mc().options.hideGui = true;
+                mc().getToasts().clear();
+            });
+            course.glide(GLIDE, 21);
+        } finally {
+            run(() -> {
+                mc().options.setCameraType(camera);
+                mc().options.hideGui = hidden;
+            });
+        }
     }
 
     private static void awaitFlight(String marker) throws Exception {

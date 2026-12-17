@@ -90,6 +90,7 @@ public final class ShotsMod {
         out = dir == null ? null : Path.of(dir);
         if (out == null) return;
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> tick());
+        if (EXPEDITION) NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Pre.class, e -> aimAtShrinkingPlayer());
         NeoForge.EVENT_BUS.addListener(RenderFrameEvent.Post.class, e -> frame());
         // The teaser has no HUD but keeps the hand, which the game's own hide-the-HUD key would hide too.
         NeoForge.EVENT_BUS.addListener(net.neoforged.neoforge.client.event.RenderGuiEvent.Pre.class, e -> { if (noHud) e.setCanceled(true); });
@@ -153,6 +154,18 @@ public final class ShotsMod {
 
     private static final String SHRINKING_SHOT = "duo-02-big-sees-small-shrinking";
     private static final String SPYGLASS_SHOT = "duo-06d-big-spyglass";
+    private float shrinkingScale = Float.NaN;
+
+    // Software rendering can take longer than Small spends in the target scale range.
+    // Aim before drawing and capture that same frame, without waiting for a second one.
+    private void aimAtShrinkingPlayer() {
+        shrinkingScale = Float.NaN;
+        if (!SHRINKING_SHOT.equals(pendingName)) return;
+        var small = mc().level == null ? null : other("Small");
+        shrinkingScale = small == null ? 0 : small.getScale();
+        if (shrinkingScale >= 0.18F && shrinkingScale <= 0.60F)
+            mc().player.lookAt(Anchor.EYES, small.getBoundingBox().getCenter());
+    }
 
     private void frame() {
         String name = pendingName;
@@ -161,16 +174,9 @@ public final class ShotsMod {
         Minecraft mc = Minecraft.getInstance();
         try {
             if (EXPEDITION && name.equals(SHRINKING_SHOT)) {
-                // Aim on entry into the window and take the very next frame, even at low FPS.
-                var small = other("Small");
-                float scale = small == null ? 0 : small.getScale();
-                if (scale > 0.60F) return;
-                if (scale < 0.18F) throw new IllegalStateException("missed Small shrinking, scale " + scale);
-                if (++frames == 1) {
-                    mc.player.lookAt(Anchor.EYES, small.getBoundingBox().getCenter());
-                    return;
-                }
-                LOG.info("[shots] duo: Big sees Small shrinking at scale {}", scale);
+                if (Float.isNaN(shrinkingScale) || shrinkingScale > 0.60F) return;
+                if (shrinkingScale < 0.18F) throw new IllegalStateException("missed Small shrinking, scale " + shrinkingScale);
+                LOG.info("[shots] duo: Big sees Small shrinking at scale {}", shrinkingScale);
             } else if (++frames < 4) return;
             if (name.equals(SPYGLASS_SHOT) && (!mc.player.isScoping() || !mc.options.getCameraType().isFirstPerson()
                     || noHud || mc.options.hideGui || !Double.isNaN(fov)))
@@ -1313,7 +1319,6 @@ public final class ShotsMod {
                     shot("duo-01-big-sees-small-before");
                 }
             });
-            if (EXPEDITION) mark("before-seen");
         }
         LOG.info("[shots] duo: the spot is {} {} {}", spot[0], spot[1], spot[2]);
 
@@ -1356,15 +1361,30 @@ public final class ShotsMod {
             mark("small");
             if (EXPEDITION) await("speck-seen", patient);
         } else {
-            await("shrinking", patient);
-            if (!EXPEDITION) {
+            if (EXPEDITION) {
+                stage("big sees small shrinking", () -> {
+                    try {
+                        noHud = noHand = true;
+                        fov = 64;
+                        var captured = queueShot(SHRINKING_SHOT);
+                        mark("before-seen");
+                        await("shrinking", patient);
+                        captured.get(120, TimeUnit.SECONDS);
+                        LOG.info("[shots] saved {} {}", SHRINKING_SHOT, where());
+                    } finally {
+                        noHud = noHand = false;
+                        fov = Double.NaN;
+                    }
+                });
+            } else {
+                await("shrinking", patient);
                 for (int i = 0; i < 4; i++) {
                     Thread.sleep(2500);
                     LOG.info("[shots] duo: big sees {}", seen(them));
                 }
                 lookAt(them);
+                stage("big sees small shrinking", () -> shot(SHRINKING_SHOT));
             }
-            stage("big sees small shrinking", () -> shot(SHRINKING_SHOT));
             await("small", patient);
             stage("big sees the speck", () -> {
                 Thread.sleep(2000);
@@ -1856,6 +1876,7 @@ public final class ShotsMod {
                 var villager = net.minecraft.world.entity.EntityType.VILLAGER.create(level);
                 villager.moveTo(start.getX() + 3.5, start.getY(), start.getZ() + 0.5, 90, 0);
                 villager.setNoAi(true);
+                villager.yHeadRot = villager.yBodyRot = 90;
                 level.addFreshEntity(villager);
                 var sheep = net.minecraft.world.entity.EntityType.SHEEP.create(level);
                 sheep.moveTo(start.getX() + 2.5, start.getY(), start.getZ() - 1.5, 45, 0);
@@ -1895,8 +1916,6 @@ public final class ShotsMod {
             shot("44-new-stairs");
             int giants = GiantsClient.count();
             LOG.info("[shots] giants in sight: {}", giants);
-            look(-90, -10);
-            shot("47-giant-villager-and-diamond");
             look(-135, -20);
             shot("48-giant-sheep");
             double[] before = new double[3];
@@ -1932,7 +1951,7 @@ public final class ShotsMod {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
-                p.teleportTo(level, before[0] + 40, before[1] + 150, before[2], 90, 45);
+                p.teleportTo(level, before[0], before[1] + 38, before[2], -84, -12);
             });
             // The player's own game lets go of flight when it has them on the ground: told again once they are up there.
             Thread.sleep(300);
@@ -1940,6 +1959,10 @@ public final class ShotsMod {
                 mc().player.getAbilities().flying = true;
                 mc().player.onUpdateAbilities();
             });
+            // Rise above the meadow foliage while keeping both giants in the same frame.
+            look(-84, -12);
+            portrait("47-giant-villager-and-diamond", 48);
+            server((level, p) -> p.teleportTo(level, before[0] + 40, before[1] + 150, before[2], 90, 45));
             Thread.sleep(15_000);
             LOG.info("[shots] from above {}", where());
             shot("45-changes-from-above");

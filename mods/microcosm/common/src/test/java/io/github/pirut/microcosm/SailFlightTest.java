@@ -129,6 +129,21 @@ class SailFlightTest {
         }
     }
 
+    @Test void aClimbableCanInterruptAGlideWithoutSpendingTheRestOfTheFall() {
+        var input = new SailControls();
+        assertTrue(input.press(true, true, sail));
+        assertFalse(input.release(true, true, false, sail));
+        // A vine folds the sail. A held retry must wait for clear air, even across multiple ticks.
+        for (int tick = 0; tick < 12; tick++) {
+            assertFalse(input.release(true, false, false, sail));
+            assertFalse(input.press(true, false, sail));
+        }
+        assertTrue(input.press(true, true, sail));
+        // An attempt that never opened must not repeat.
+        assertFalse(input.release(true, false, false, sail));
+        assertFalse(input.press(true, true, sail));
+    }
+
     @Test void launchImpulseBeforeTheUseFlagDoesNotSendAnotherPress() {
         var input = new SailControls();
         assertTrue(input.press(true, false, sail));

@@ -111,8 +111,10 @@ final class FlightSmoke {
                 await("client landing strip", () -> call(() -> mc().level.getBlockState(seam.south(18).below()).is(Blocks.MOSS_BLOCK)));
                 refused(approach);
                 Flight glide = fly(Trial.GAP, approach, seam);
-                check(glide.openOnStep && glide.stepped && glide.crossed && glide.distance > 13 + RUN_UP && glide.lift < 0.01,
-                        "missed the approach step or joined seam, or launched with Petal" + glide.trace());
+                check(glide.openOnStep && glide.foldedOnStep && glide.crossed
+                                && glide.distance > 13 + RUN_UP && glide.lift < 0.01,
+                        "missed the step, fold or joined seam, or launched with Petal" + glide.trace());
+                throughVines(approach, seam);
                 wall();
             }
         } finally {
@@ -153,6 +155,41 @@ final class FlightSmoke {
     }
 
     private static final int RUN_UP = 8;
+
+    private void throughVines(BlockPos approach, BlockPos seam) throws Exception {
+        // Keep the unobstructed crossing above. On the second pass, fly through a real vine
+        // long enough to interrupt Use and at least one automatic retry before reaching clear air.
+        BlockPos root = seam.north().above();
+        onServer(() -> {
+            var level = serverPlayer().serverLevel();
+            for (int i = 0; i < 12; i++) {
+                BlockPos pos = root.above(i);
+                check(level.isEmptyBlock(pos) && level.isEmptyBlock(pos.east()), "obstructed vine course");
+                level.setBlock(pos.east(), Blocks.OAK_LOG.defaultBlockState(), 2);
+                level.setBlock(pos, Blocks.VINE.defaultBlockState()
+                        .setValue(net.minecraft.world.level.block.VineBlock.EAST, true), 2);
+            }
+            return null;
+        });
+        try {
+            stand(approach);
+            await("vine beside seam", () -> call(() -> mc().level.getBlockState(root.above(6)).is(Blocks.VINE)));
+            Flight trial = fly(Trial.VINES, approach, seam);
+            check(trial.vineTicks > 0 && trial.resumedTicks >= 6,
+                    "expected a fold in vines and a new glide in clear air" + trial.trace());
+            LOG.info("[smoke] Survival Petal folded for {} vine ticks and glided {} ticks after clearing them",
+                    trial.vineTicks, trial.resumedTicks);
+        } finally {
+            onServer(() -> {
+                var level = serverPlayer().serverLevel();
+                for (int i = 0; i < 12; i++) {
+                    level.setBlock(root.above(i), Blocks.AIR.defaultBlockState(), 2);
+                    level.setBlock(root.above(i).east(), Blocks.AIR.defaultBlockState(), 2);
+                }
+                return null;
+            });
+        }
+    }
 
     private BlockPos plateau() throws Exception {
         var seam = onServer(() -> {
@@ -306,10 +343,11 @@ final class FlightSmoke {
     }
 
     private enum Trial {
-        GAP(-1), WALL(-1), BASE(0), TWO(2), FOUR(4), EIGHT(8);
+        GAP(-1), VINES(-1), WALL(-1), BASE(0), TWO(2), FOUR(4), EIGHT(8);
         final int chapters;
         Trial(int chapters) { this.chapters = chapters; }
         boolean sun() { return chapters >= 0; }
+        boolean acrossGap() { return this == GAP || this == VINES; }
     }
 
     private Flight fly(Trial trial, BlockPos start, BlockPos target) throws Exception {
@@ -318,7 +356,7 @@ final class FlightSmoke {
         run(() -> {
             flight.begin();
             active = flight;
-            if (trial.sun() || trial == Trial.GAP) mc().options.keyUse.setDown(true);
+            if (trial.sun() || trial.acrossGap()) mc().options.keyUse.setDown(true);
             else mc().options.keyUp.setDown(true);
         });
         if (trial == Trial.GAP || trial == Trial.EIGHT) {
@@ -365,7 +403,8 @@ final class FlightSmoke {
         int ticks, held, glideTicks, launches, grounded, release;
         long retry = -1;
         boolean rising, airborne, openOnAscent, folded, released, reopened, unsafe;
-        boolean openOnStep, stepped, crossed, turned, atWall;
+        boolean openOnStep, stepped, foldedOnStep, crossed, turned, atWall;
+        int vineTicks, resumedTicks;
         double glideDistance;
         volatile boolean gliding, finished;
         volatile long firstUse = -1, elapsed;
@@ -461,19 +500,20 @@ final class FlightSmoke {
             speed = Math.max(speed, step.horizontalDistance());
             unsafe |= p.getAbilities().flying || p.getAbilities().mayfly || !p.isAlive();
             // Hold before stepping off the gap. The wall trial still opens the same sail in midair.
-            if (trial == Trial.GAP) {
+            if (trial.acrossGap()) {
                 unsafe |= !use.isDown();
                 if (ticks <= 8) unsafe |= !p.onGround() || p.isUsingItem();
                 if (ticks == 8) mc().options.keyUp.setDown(true);
+                if (ticks == 8 || ticks == 24 || stepped && !airborne && !p.onGround())
+                    startTicks.add("gap " + ticks + sample(p) + " keyUse=" + use.isDown());
                 if (!stepped) {
                     openOnStep |= !p.onGround() && p.isUsingItem();
                     if (!p.onGround() || p.getBlockY() == start.getY()) return;
                     stepped = true;
                     unsafe |= p.getBlockY() != start.getY() - 2;
-                    LOG.info("[smoke] Survival GAP first landing tick={} openOnStep={} held={}", ticks, openOnStep, use.isDown());
+                    LOG.info("[smoke] Survival {} first landing tick={} openOnStep={} held={}", trial, ticks, openOnStep, use.isDown());
                 }
-                if (ticks == 8 || !airborne && !p.onGround() || ticks == 24)
-                    startTicks.add("gap " + ticks + sample(p) + " keyUse=" + use.isDown());
+                if (!airborne && p.onGround() && !p.isUsingItem()) foldedOnStep = true;
             }
             if (!p.onGround()) {
                 if (!airborne && !trial.sun()) {
@@ -497,12 +537,16 @@ final class FlightSmoke {
             var p = mc().player;
             var use = mc().options.keyUse;
             boolean open = p.isUsingItem() && p.getUseItem() == p.getMainHandItem();
+            if (trial == Trial.VINES && !open && gliding && p.onClimbable()) vineTicks++;
             openOnAscent |= open && rising;
             if (release > 0 && !open) released = true;
             if (release > 0 && ticks == release + 2) use.setDown(true);
             if (!open || step.y >= 0) return;
 
-            if (step.y >= -0.181 && step.y <= -0.139) glideTicks++;
+            if (step.y >= -0.181 && step.y <= -0.139) {
+                glideTicks++;
+                if (vineTicks > 0 && !p.onClimbable()) resumedTicks++;
+            }
             if (glideTicks >= 6) gliding = true;
             glideDistance += step.z;
             if (trial == Trial.GAP && last.z >= target.getZ() && last.z - step.z < target.getZ())

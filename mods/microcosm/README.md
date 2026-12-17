@@ -85,7 +85,8 @@ while the effect is active. You can earn all five original advancements without 
 Both sails work only while you're tiny in a loaded, mapped part of the Cubic Overworld. They need
 no fuel. With a **Petal Sail**, hold **Use** before stepping off a ledge or while falling. Look where
 you want to go. Turning steers you, and looking up won't make you climb. Keep holding the same
-sail as you cross a terrace. It folds when you land and opens again at the next drop.
+sail as you cross a terrace. It folds when you land and opens again at the next drop. If you
+brush a vine in midair, keep holding. The sail reopens once you're falling in clear air.
 
 With a **Sun Sail**, press **Use** on solid ground with two clear blocks above your head. You get
 one upward push. Keep holding to glide all the way to the ground. You can't launch in midair, and
