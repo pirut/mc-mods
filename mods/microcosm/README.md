@@ -1,5 +1,7 @@
 # Microcosm
 
+<img src="common/src/main/resources/assets/microcosm/logo.png" alt="Microcosm" width="512">
+
 Stand on a grass block and use the Shrink Ray. As you shrink to 1/128 of your size, the grass under your
 feet becomes a meadow 128 blocks wide. The cow beside you is now the size of a hill. Walk onto the next
 block and you could be crossing a desert.
