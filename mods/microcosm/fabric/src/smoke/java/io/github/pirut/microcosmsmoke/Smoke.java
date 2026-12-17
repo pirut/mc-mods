@@ -49,11 +49,11 @@ public final class Smoke implements ClientModInitializer {
         });
     }
 
-    private static Minecraft mc() {
+    static Minecraft mc() {
         return Minecraft.getInstance();
     }
 
-    private static <T> T call(Callable<T> c) throws Exception {
+    static <T> T call(Callable<T> c) throws Exception {
         CompletableFuture<T> f = new CompletableFuture<>();
         mc().execute(() -> {
             try {
@@ -65,7 +65,7 @@ public final class Smoke implements ClientModInitializer {
         return f.get(120, TimeUnit.SECONDS);
     }
 
-    private static void run(Runnable r) throws Exception {
+    static void run(Runnable r) throws Exception {
         call(() -> {
             r.run();
             return null;
@@ -144,6 +144,11 @@ public final class Smoke implements ClientModInitializer {
     }
 
     private void run() {
+        String restart = System.getenv("MICROCOSM_SMOKE_RESTART");
+        if (restart != null) {
+            RestartSmoke.run(out, restart, Smoke::press);
+            return;
+        }
         try {
             Files.createDirectories(out.resolve("screenshots"));
             script();
@@ -949,14 +954,16 @@ public final class Smoke implements ClientModInitializer {
     }
 
     private void script() throws Exception {
+        boolean survival = "1".equals(System.getenv("MICROCOSM_SURVIVAL"));
         run(() -> CreateWorldScreen.openFresh(mc(), mc().screen));
         waitFor("create world screen", 60_000, () -> mc().screen instanceof CreateWorldScreen);
         run(() -> {
             var ui = ((CreateWorldScreen) mc().screen).getUiState();
             ui.setName("Microcosm smoke");
             ui.setSeed("microcosm");
-            ui.setGameMode(net.minecraft.client.gui.screens.worldselection.WorldCreationUiState.SelectedGameMode.CREATIVE);
-            ui.setAllowCommands(true);
+            ui.setGameMode(survival ? net.minecraft.client.gui.screens.worldselection.WorldCreationUiState.SelectedGameMode.SURVIVAL
+                    : net.minecraft.client.gui.screens.worldselection.WorldCreationUiState.SelectedGameMode.CREATIVE);
+            ui.setAllowCommands(!survival);
             LOG.info("[smoke] world type {}", ui.getWorldType().preset() == null ? "(none)" : ui.getWorldType().preset().unwrapKey());
         });
         run(() -> {
@@ -972,6 +979,10 @@ public final class Smoke implements ClientModInitializer {
                 return false;
             }
         });
+        if (survival) {
+            step("Survival", () -> new Survival(out).play());
+            return;
+        }
         Thread.sleep(10_000);
         LOG.info("[smoke] in the world {}", where());
         LOG.info("[smoke] small terrain known on the client: {}", call(() -> io.github.pirut.microcosm.InPlace.terrain(mc().level) != null));
@@ -1088,11 +1099,11 @@ public final class Smoke implements ClientModInitializer {
         return new double[] {Double.parseDouble(parts[0].trim()), Double.parseDouble(parts[1].trim())};
     }
 
-    private static net.minecraft.server.level.ServerPlayer serverPlayer() {
+    static net.minecraft.server.level.ServerPlayer serverPlayer() {
         return mc().getSingleplayerServer().getPlayerList().getPlayers().get(0);
     }
 
-    private static <T> T onServer(Callable<T> c) throws Exception {
+    static <T> T onServer(Callable<T> c) throws Exception {
         var server = mc().getSingleplayerServer();
         return server.submit(() -> {
             try {

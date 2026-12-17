@@ -1,0 +1,8 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {"layer0": "microcosm:item/sun_sail"},
+  "overrides": [
+    {"predicate": {"microcosm:open": 1}, "model": "microcosm:item/sun_sail_open"},
+    {"predicate": {"microcosm:open": 1, "microcosm:pilot": 1}, "model": "microcosm:item/sun_sail_pilot"}
+  ]
+}

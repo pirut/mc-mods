@@ -1,0 +1,43 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:red_sandstone"
+    },
+    "title": {
+      "translate": "microcosm.journal.chapter.2"
+    },
+    "description": {
+      "translate": "advancements.microcosm.journal.2.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "badlands": {
+      "trigger": "minecraft:impossible"
+    },
+    "canyon": {
+      "trigger": "minecraft:impossible"
+    },
+    "red_canyon": {
+      "trigger": "minecraft:impossible"
+    },
+    "mesa": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "badlands"
+    ],
+    [
+      "canyon"
+    ],
+    [
+      "red_canyon"
+    ],
+    [
+      "mesa"
+    ]
+  ]
+}

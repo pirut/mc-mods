@@ -11,6 +11,7 @@ import com.mojang.blaze3d.vertex.Tesselator;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.vertex.VertexSorting;
 import io.github.pirut.chunks3.client.ClientCubeWorld;
+import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Shrinking;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.GameRenderer;
@@ -32,7 +33,7 @@ public final class Handoff {
     private static RenderTarget kept;
     private static boolean wasInside, wasTiny, known, held;
     private static float sizeBefore = 1;
-    private static long since, ready;
+    private static long since, visibleSince, meltAt;
     /** Set for the camera at a hand-off: the eye is at its height at once, not eased up from the height it had at the other size. */
     public static volatile long snapEyeUntil;
     /** Counts hand-offs and the frames a kept picture was shown in: for tests. */
@@ -74,7 +75,7 @@ public final class Handoff {
                 count++;
             }
             held = true;
-            ready = 0;
+            visibleSince = meltAt = 0;
             snapEyeUntil = now + 800;
         }
         known = true;
@@ -87,11 +88,15 @@ public final class Handoff {
             return;
         }
         long age = now - since;
-        if (ready == 0 && age >= LEAST && there(player)) ready = now + SETTLE;
-        if (ready == 0 && age > MOST) ready = now;
-        // Full size in the normal world with no move to come (made big again all at once, as at a death): nothing to wait for.
-        if (ready == 0 && age > 600 && !inside && size > 0.5F) ready = now;
-        float alpha = ready == 0 || now < ready ? 1 : 1 - (now - ready) / (float) MELT;
+        if (meltAt == 0 && age >= LEAST) {
+            // A respawn can put us back at full size without another move.
+            if (age >= MOST || (age > 600 && !inside && size > 0.5F)) meltAt = now;
+            // The destination must stay in view across consecutive renders for the whole settling interval.
+            else if (!there(player, age)) visibleSince = 0;
+            else if (visibleSince == 0) visibleSince = now;
+            else if (now - visibleSince >= SETTLE) meltAt = now;
+        }
+        float alpha = meltAt == 0 ? 1 : 1 - (now - meltAt) / (float) MELT;
         if (alpha <= 0 || kept == null || kept.width != main.width || kept.height != main.height) {
             held = false;
             return;
@@ -100,21 +105,36 @@ public final class Handoff {
         shown++;
     }
 
-    /** Whether the blocks round the player have come from the server. */
-    private static boolean there(Player player) {
+    /** Whether the destination has both block data and terrain in view. */
+    private static boolean there(Player player, long age) {
+        boolean inside = Shrinking.inside(player);
+        var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        var eye = camera.getPosition();
+        if (MicroSpace.inZone(eye.x, eye.z) != inside) return false;
         // Out of the small world, small in the normal one: its small blocks are drawn by this mod, and must be made first.
-        if (!Shrinking.inside(player)) {
+        if (!inside) {
             if (player.getScale() > 0.05F) return false;
             if (!SmallCubes.covers(io.github.pirut.microcosm.Builds.at(player.getBlockX(), player.getBlockY(), player.getBlockZ()))) return false;
         }
         // In the small world but not yet their size there: half of a hand-off has still to come.
         else if (player.getScale() < 0.5F) return false;
         ClientCubeWorld world = ClientCubeWorld.current();
-        if (world == null) return true;
+        if (world == null) return false;
         for (int dy = -2; dy <= 2; dy += 2) {
             if (world.cubeAtBlock(player.getBlockX(), player.getBlockY() + dy * 8, player.getBlockZ()) == null) return false;
         }
-        return true;
+        if (!inside) return true; // SmallCubes supplies the ground on the way out.
+        // Collision can be live while the mesher is still working. A stray mesh can leave just sky.
+        var renderer = world.renderer();
+        int visible = renderer.visibleMeshCount();
+        if (visible >= 4 && renderer.drawCallCount() > 0) return true;
+        // A tight cave may fit in one section. Looking straight up may show no terrain at all.
+        // Give ordinary views a head start, then still require the full settling interval.
+        if (age < 750) return false;
+        boolean up = camera.getXRot() <= -80;
+        boolean roof = world.skyTop(player.getBlockX(), player.getBlockZ()) >= player.getEyeY();
+        if (visible == 0) return up && !roof && renderer.meshCount() > 0;
+        return renderer.drawCallCount() > 0 && (roof || up || renderer.pendingCount() == 0);
     }
 
     private static void keep(RenderTarget main) {

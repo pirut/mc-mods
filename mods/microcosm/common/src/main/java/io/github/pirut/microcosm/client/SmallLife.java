@@ -1,9 +1,15 @@
 package io.github.pirut.microcosm.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.Shrinking;
+import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.client.WildlifeHabitat.Cell;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -12,11 +18,12 @@ import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
-import net.minecraft.tags.FluidTags;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
@@ -26,99 +33,156 @@ import net.minecraft.world.entity.animal.Bee;
 import net.minecraft.world.entity.animal.Cod;
 import net.minecraft.world.entity.animal.Salmon;
 import net.minecraft.world.entity.animal.TropicalFish;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
-/**
- * The small world is lived in. Shoals of fish swim in its seas and bees drift over its meadows by day, each the size
- * it would be to someone who belongs down there: a cod half a small block long. They are part of the scenery, as the
- * small trees are: each player's game makes its own round its player, with the game's own models, and nothing of them
- * is on the server. They keep to the water, or to the air over the ground, of the small world as it is, dug and built.
- */
+/** Client-only models, never added to the level. All motion and sampling use small blocks. */
 public final class SmallLife {
     private SmallLife() {}
 
-    private static final int FISH = 36, BEES = 10;
-    /** How far from the player, in small blocks, they are made, and how far before they are let go. */
-    private static final double NEAR = 14, REACH = 110, GONE = 170;
-    private static final double SMALL = 1.0 / MicroSpace.SCALE;
+    private static final int FISH = 16, BEES = 6;
+    private static final double GONE = 40;
+    private static final RandomSource RANDOM = RandomSource.create();
+    private static final List<Animal> ANIMALS = new ArrayList<>();
+    private static final BlockPos.MutableBlockPos POS = new BlockPos.MutableBlockPos();
+    private static Habitat habitat;
+    private static boolean broken;
+    private static int fish, bees;
+
+    private record Habitat(ClientLevel level, Entity player, Slots.Slot slot, CubeWorld cubes, MicroTerrain terrain)
+            implements WildlifeHabitat {
+        double unit() { return slot == null ? 1.0 / MicroSpace.SCALE : 1; }
+
+        boolean matches(@Nullable Habitat other) {
+            return other != null && player == other.player && equals(other);
+        }
+
+        boolean sunlit(Vec3 flower) {
+            if (slot == null) {
+                double scale = unit();
+                return LightTexture.sky(SmallLight.at(level, flower.x * scale, (flower.y + 1) * scale, flower.z * scale)) >= 9;
+            }
+            POS.set(flower.x, flower.y, flower.z);
+            return cubes.isLoaded(POS) && cubes.getBrightness(LightLayer.SKY, POS) >= 9;
+        }
+
+        @Override public Cell at(int x, int y, int z) {
+            BlockState state;
+            if (slot == null) {
+                state = InPlace.block(level, terrain, x, y, z);
+                if (state == null) return Cell.BLOCKED;
+            } else {
+                if (Slots.indexAt(x, z) != slot.index() || CubicLevel.at(level, x, z) != cubes
+                        || !cubes.isLoaded(POS.set(x, y, z))) return Cell.BLOCKED;
+                state = cubes.getBlockState(POS);
+            }
+            if (state.isAir()) return Cell.AIR;
+            // A waterlogged fence or a shallow stream cannot hold a fish.
+            if (state.is(Blocks.WATER) && state.getFluidState().isSource()) return Cell.WATER;
+            if (state.is(BlockTags.SMALL_FLOWERS) && !state.is(Blocks.WITHER_ROSE)) return Cell.FLOWER;
+            if (state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.SHORT_GRASS) || state.is(Blocks.MOSS_BLOCK)
+                    || state.is(Blocks.MUD) || state.is(Blocks.LILY_PAD) || state.is(Blocks.FERN)) return Cell.GREEN;
+            return Cell.BLOCKED;
+        }
+    }
+
+    private static @Nullable Habitat current(Minecraft mc) {
+        var player = mc.player;
+        var level = mc.level;
+        if (player == null || level == null || player.level() != level || mc.getCameraEntity() != player) return null;
+        if (Shrinking.inside(player)) {
+            int x = player.getBlockX(), z = player.getBlockZ();
+            Slots.Slot slot = Slots.CLIENT.atReal(x, z);
+            CubeWorld cubes = CubicLevel.at(level, x, z);
+            if (slot == null || cubes == null || !cubes.isLoaded(player.blockPosition())) return null;
+            return new Habitat(level, player, slot, cubes, null);
+        }
+        // Wrapped small-block coordinates need the terrain view nearest the player.
+        MicroTerrain terrain = SmallCubes.drawing() ? InPlace.terrain(level, player.getX(), player.getZ()) : null;
+        return terrain == null ? null : new Habitat(level, player, null, null, terrain);
+    }
+
+    /** TinyLens runs after us on both loaders. Its particles use real blocks only. */
+    static @Nullable WildlifeHabitat loaded() {
+        return habitat != null && habitat.slot != null ? habitat : null;
+    }
 
     private static final class Animal {
         final Entity entity;
         final boolean swims;
-        /** Where it is and was a tick ago, in small blocks. */
+        final int life = 1200 + RANDOM.nextInt(1200);
+        final float away = RANDOM.nextBoolean() ? 1 : -1;
         double x, y, z, oldX, oldY, oldZ;
-        float yaw, oldYaw, turn, pitch, oldPitch;
-        double speed, climb;
-        int age, life;
-        /** The way it turns when something is in its way. */
-        final float away;
+        float yaw, oldYaw, pitch, oldPitch;
+        double speed, phase;
+        int age, blocked, visit;
+        Vec3 flower;
 
-        Animal(Entity entity, boolean swims, RandomSource random) {
+        Animal(Entity entity, boolean swims, double x, double y, double z, float yaw) {
             this.entity = entity;
+            entity.tickCount = RANDOM.nextInt(40); // Stagger tail beats within a school.
             this.swims = swims;
-            away = random.nextBoolean() ? 1 : -1;
-            life = 1200 + random.nextInt(2400);
+            this.x = oldX = x;
+            this.y = oldY = y;
+            this.z = oldZ = z;
+            this.yaw = oldYaw = yaw;
         }
     }
-
-    private static final List<Animal> ANIMALS = new ArrayList<>();
-    private static final RandomSource RANDOM = RandomSource.create();
-    private static ClientLevel world;
-    private static boolean broken;
-    private static int fish, bees;
 
     /** How many fish and bees there are, for tests. */
     public static int[] counts() { return new int[] {fish, bees}; }
 
-    /** Where the fish nearest a point of the normal world is, in blocks; null when there is none. For tests. */
+    /** Nearest fish in client world coordinates; null when there is none. For tests. */
     public static @Nullable double[] fishNear(double x, double y, double z) {
+        if (habitat == null) return null;
+        double unit = habitat.unit();
         Animal best = null;
         double least = Double.MAX_VALUE;
         for (Animal animal : ANIMALS) {
             if (!animal.swims) continue;
-            double dx = animal.x * SMALL - x, dy = animal.y * SMALL - y, dz = animal.z * SMALL - z, far = dx * dx + dy * dy + dz * dz;
+            double dx = animal.x * unit - x, dy = animal.y * unit - y, dz = animal.z * unit - z, far = dx * dx + dy * dy + dz * dz;
             if (far < least) {
                 least = far;
                 best = animal;
             }
         }
-        return best == null ? null : new double[] {best.x * SMALL, best.y * SMALL, best.z * SMALL};
+        return best == null ? null : new double[] {best.x * unit, best.y * unit, best.z * unit};
     }
 
-    /** Run once a client tick. */
     static void tick() {
         Minecraft mc = Minecraft.getInstance();
-        ClientLevel level = mc.level;
-        if (broken || level == null || mc.player == null || !SmallCubes.drawing()) {
-            if (!ANIMALS.isEmpty()) clear();
-            return;
-        }
-        MicroTerrain terrain = InPlace.terrain(level);
-        if (terrain == null || level != world) {
+        Habitat here = current(mc);
+        if (habitat == null && here == null) return;
+        if (habitat == null || !habitat.matches(here)) {
             clear();
-            world = level;
-            if (terrain == null) return;
+            habitat = here;
+            broken = false;
         }
-        if (mc.isPaused()) return;
-        double scale = MicroSpace.SCALE, px = mc.player.getX() * scale, py = mc.player.getEyeY() * scale, pz = mc.player.getZ() * scale;
+        if (habitat == null || broken || mc.isPaused()) return;
+        boolean swim = Extras.FISH.on();
+        boolean fly = Extras.BEES.on() && WildlifeHabitat.daylight(mc.level.getDayTime()) && !mc.level.isRaining();
+        double unit = habitat.unit();
+        double px = mc.player.getX() / unit, py = mc.player.getEyeY() / unit, pz = mc.player.getZ() / unit;
         try {
-            for (int tries = 0; tries < 3; tries++) spawn(level, terrain, px, py, pz);
-            Iterator<Animal> each = ANIMALS.iterator();
-            while (each.hasNext()) {
+            // At most one school and three short flower columns per tick.
+            if (swim && fish < FISH) school(px, py, pz);
+            for (int i = 0; fly && bees < BEES && i < 3; i++) bee(px, py, pz);
+            for (Iterator<Animal> each = ANIMALS.iterator(); each.hasNext();) {
                 Animal animal = each.next();
                 double dx = animal.x - px, dy = animal.y - py, dz = animal.z - pz;
-                if (++animal.age > animal.life || dx * dx + dy * dy + dz * dz > GONE * GONE) {
+                double near = dx * dx + dy * dy + dz * dz;
+                if (!(animal.swims ? swim : fly) || ++animal.age > animal.life || near > GONE * GONE
+                        || !move(animal, dx, dz, near)) {
                     each.remove();
                     if (animal.swims) fish--; else bees--;
-                    continue;
                 }
-                move(level, terrain, animal, px, py, pz);
             }
         } catch (RuntimeException failure) {
             broken = true;
             clear();
-            Microcosm.LOGGER.warn("The small world's animals cannot be kept here; leaving them out", failure);
+            Microcosm.LOGGER.warn("Could not update the small world's wildlife", failure);
         }
     }
 
@@ -127,66 +191,51 @@ public final class SmallLife {
         fish = bees = 0;
     }
 
-    private static boolean water(ClientLevel level, MicroTerrain terrain, double x, double y, double z) {
-        BlockState state = InPlace.block(level, terrain, MicroSpace.wrap(x), Mth.floor(y), MicroSpace.wrap(z));
-        return state != null && state.getFluidState().is(FluidTags.WATER);
-    }
-
-    private static boolean air(ClientLevel level, MicroTerrain terrain, double x, double y, double z) {
-        BlockState state = InPlace.block(level, terrain, MicroSpace.wrap(x), Mth.floor(y), MicroSpace.wrap(z));
-        return state != null && state.isAir();
-    }
-
-    /** How many small blocks of air are under a place before ground or water, up to {@code most}; {@code most + 1} for none found. */
-    private static int over(ClientLevel level, MicroTerrain terrain, double x, double y, double z, int most) {
-        for (int down = 1; down <= most; down++) if (!air(level, terrain, x, y - down, z)) return down - 1;
-        return most + 1;
-    }
-
-    /** Tries one spot near the player: a shoal where it is deep water, a bee where it is open air a little over the ground by day. */
-    private static void spawn(ClientLevel level, MicroTerrain terrain, double px, double py, double pz) {
-        double angle = RANDOM.nextDouble() * Math.PI * 2, far = NEAR + RANDOM.nextDouble() * (REACH - NEAR);
-        double x = px + Math.cos(angle) * far, z = pz + Math.sin(angle) * far, y = py + (RANDOM.nextDouble() - 0.6) * 44;
-        if (io.github.pirut.microcosm.Extras.FISH.on() && fish < FISH && water(level, terrain, x, y, z) && water(level, terrain, x, y + 2, z) && water(level, terrain, x, y - 1, z)) {
-            int kind = RANDOM.nextInt(5), variant = RANDOM.nextInt(6) | RANDOM.nextInt(2) << 8 | RANDOM.nextInt(15) << 16 | RANDOM.nextInt(15) << 24;
-            float yaw = RANDOM.nextFloat() * 360;
-            int shoal = 3 + RANDOM.nextInt(5);
-            for (int i = 0; i < shoal && fish < FISH; i++) {
-                double fx = x + (RANDOM.nextDouble() - 0.5) * 5, fy = y + (RANDOM.nextDouble() - 0.5) * 2.5, fz = z + (RANDOM.nextDouble() - 0.5) * 5;
-                if (!water(level, terrain, fx, fy, fz) || !water(level, terrain, fx, fy + 1, fz)) continue;
-                Entity made = fish(level, kind, variant);
-                if (made == null) return;
-                Animal animal = new Animal(made, true, RANDOM);
-                animal.x = animal.oldX = fx;
-                animal.y = animal.oldY = fy;
-                animal.z = animal.oldZ = fz;
-                animal.yaw = animal.oldYaw = yaw + (RANDOM.nextFloat() - 0.5F) * 30;
-                animal.speed = 0.035 + RANDOM.nextDouble() * 0.03;
-                ANIMALS.add(animal);
-                fish++;
-            }
-            return;
-        }
-        long time = level.getDayTime() % 24000;
-        if (io.github.pirut.microcosm.Extras.BEES.on() && bees < BEES && time < 12000 && !level.isRaining() && air(level, terrain, x, y, z)) {
-            int up = over(level, terrain, x, y, z, 8);
-            // Over ground, not over the sea.
-            if (up < 1 || up > 8 || water(level, terrain, x, y - up - 1, z)) return;
-            Entity made;
-            try {
-                made = new Bee(EntityType.BEE, level);
-            } catch (RuntimeException failure) {
-                return;
-            }
-            Animal animal = new Animal(made, false, RANDOM);
-            animal.x = animal.oldX = x;
-            animal.y = animal.oldY = y;
-            animal.z = animal.oldZ = z;
-            animal.yaw = animal.oldYaw = RANDOM.nextFloat() * 360;
-            animal.speed = 0.05 + RANDOM.nextDouble() * 0.04;
+    private static void school(double px, double py, double pz) {
+        double angle = RANDOM.nextDouble() * Math.PI * 2, far = 5 + RANDOM.nextDouble() * 16;
+        double x = px + Math.cos(angle) * far, z = pz + Math.sin(angle) * far, y = py + 2 - RANDOM.nextDouble() * 10;
+        if (habitat.at(MicroSpace.wrap(x), Mth.floor(y), MicroSpace.wrap(z)) != Cell.WATER) return;
+        int kind = RANDOM.nextInt(5);
+        int variant = RANDOM.nextInt(2) | RANDOM.nextInt(6) << 8 | RANDOM.nextInt(15) << 16 | RANDOM.nextInt(15) << 24;
+        float yaw = RANDOM.nextFloat() * 360;
+        double phase = RANDOM.nextDouble() * Math.PI * 2, speed = 0.04 + RANDOM.nextDouble() * 0.02;
+        double sin = Mth.sin(yaw * Mth.DEG_TO_RAD), cos = Mth.cos(yaw * Mth.DEG_TO_RAD);
+        int size = 3 + RANDOM.nextInt(3);
+        for (int i = 0; i < size && fish < FISH; i++) {
+            // A loose chevron. Schoolmates share the same rolling turn and pace.
+            double back = ((i + 1) / 2) * 1.55, side = ((i + 1) / 2) * (i % 2 == 0 ? 1.0 : -1.0);
+            double fx = x + back * sin + side * cos, fz = z - back * cos + side * sin;
+            double fy = i == 0 ? y : y + RANDOM.nextDouble() - 0.5;
+            if (!habitat.clear(Cell.WATER, fx, fy, fz, 0, 0, 0)) continue;
+            Entity made = fish(habitat.level, kind, variant);
+            if (made == null) return;
+            Animal animal = new Animal(made, true, fx, fy, fz, yaw);
+            animal.phase = phase;
+            animal.speed = speed;
             ANIMALS.add(animal);
-            bees++;
+            fish++;
         }
+    }
+
+    private static @Nullable Vec3 bloom(double px, double py, double pz, double radius) {
+        double angle = RANDOM.nextDouble() * Math.PI * 2;
+        double x = Math.floor(px + Math.cos(angle) * radius) + 0.5, z = Math.floor(pz + Math.sin(angle) * radius) + 0.5;
+        int h = habitat.flower(MicroSpace.wrap(x), Mth.floor(py), MicroSpace.wrap(z));
+        if (h == Integer.MIN_VALUE) return null;
+        Vec3 flower = new Vec3(x, h, z);
+        for (Animal animal : ANIMALS) if (flower.equals(animal.flower)) return null;
+        return habitat.sunlit(flower) ? flower : null;
+    }
+
+    private static void bee(double px, double py, double pz) {
+        Vec3 flower = bloom(px, py, pz, 4 + RANDOM.nextDouble() * 15);
+        if (flower == null || !habitat.clear(Cell.AIR, flower.x, flower.y + 2, flower.z, 0, 0, 0)) return;
+        Animal bee = new Animal(new Bee(EntityType.BEE, habitat.level), false, flower.x, flower.y + 2, flower.z, RANDOM.nextFloat() * 360);
+        bee.flower = flower;
+        bee.phase = RANDOM.nextDouble() * Math.PI * 2;
+        bee.speed = 0.055 + RANDOM.nextDouble() * 0.018;
+        ANIMALS.add(bee);
+        bees++;
     }
 
     private static @Nullable Entity fish(ClientLevel level, int kind, int variant) {
@@ -214,55 +263,22 @@ public final class SmallLife {
         }
     }
 
-    private static void move(ClientLevel level, MicroTerrain terrain, Animal animal, double px, double py, double pz) {
+    private static boolean move(Animal animal, double dx, double dz, double near) {
         animal.oldX = animal.x;
         animal.oldY = animal.y;
         animal.oldZ = animal.z;
         animal.oldYaw = animal.yaw;
         animal.oldPitch = animal.pitch;
-        animal.turn = animal.turn * 0.92F + (RANDOM.nextFloat() - 0.5F) * (animal.swims ? 1.6F : 5.0F);
-        // They shy from a small player who comes close.
-        double dx = animal.x - px, dy = animal.y - py, dz = animal.z - pz, near = dx * dx + dy * dy + dz * dz;
-        double speed = animal.speed;
-        if (animal.swims && near < 16) {
-            float flee = (float) (Mth.atan2(-dx, dz) * Mth.RAD_TO_DEG);
-            animal.yaw += Mth.wrapDegrees(flee - animal.yaw) * 0.3F;
-            speed *= 2.6;
-        }
-        animal.yaw += animal.turn;
-        animal.climb = animal.climb * 0.9 + (RANDOM.nextDouble() - 0.5) * (animal.swims ? 0.006 : 0.02);
-        double sin = Mth.sin(animal.yaw * Mth.DEG_TO_RAD), cos = Mth.cos(animal.yaw * Mth.DEG_TO_RAD);
-        double x = animal.x - sin * speed, z = animal.z + cos * speed, y = animal.y + animal.climb;
-        // What lies a little ahead decides, so they turn before they are at the wall.
-        double aheadX = animal.x - sin * 1.2, aheadZ = animal.z + cos * 1.2;
-        boolean free;
-        if (animal.swims) {
-            free = water(level, terrain, aheadX, y, aheadZ) && water(level, terrain, x, y, z);
-            if (!water(level, terrain, x, y + 1.2, z)) animal.climb = -0.02;
-            else if (!water(level, terrain, x, y - 0.8, z)) animal.climb = 0.02;
-        } else {
-            free = air(level, terrain, aheadX, y, aheadZ) && air(level, terrain, x, y, z) && air(level, terrain, x, y + 0.7, z);
-            int up = over(level, terrain, x, y, z, 7);
-            if (up < 2) animal.climb = 0.03;
-            else if (up > 5) animal.climb = -0.03;
-        }
-        if (free) {
-            animal.x = x;
-            animal.y = y;
-            animal.z = z;
-        } else {
-            animal.turn = 0;
-            animal.yaw += animal.away * (25 + RANDOM.nextFloat() * 30);
-            // Somewhere there is no way on from: gone, and another turns up elsewhere.
-            if (animal.swims ? !water(level, terrain, animal.x, animal.y, animal.z) : !air(level, terrain, animal.x, animal.y, animal.z)) animal.age = animal.life;
-        }
-        animal.pitch = (float) Mth.clamp(-animal.climb / Math.max(speed, 0.01) * 40, -35, 35);
+        boolean alive = animal.swims ? swim(animal, dx, dz, near) : visit(animal);
+        if (!alive) return false;
+        animal.pitch = (float) Math.clamp((animal.oldY - animal.y) * 360, -18, 18);
+        double unit = habitat.unit();
         Entity entity = animal.entity;
         entity.tickCount++;
-        entity.setPos(animal.x * SMALL, animal.y * SMALL, animal.z * SMALL);
-        entity.xo = entity.xOld = animal.oldX * SMALL;
-        entity.yo = entity.yOld = animal.oldY * SMALL;
-        entity.zo = entity.zOld = animal.oldZ * SMALL;
+        entity.setPos(animal.x * unit, animal.y * unit, animal.z * unit);
+        entity.xo = entity.xOld = animal.oldX * unit;
+        entity.yo = entity.yOld = animal.oldY * unit;
+        entity.zo = entity.zOld = animal.oldZ * unit;
         entity.setYRot(animal.yaw);
         entity.yRotO = animal.oldYaw;
         entity.setXRot(animal.pitch);
@@ -270,8 +286,68 @@ public final class SmallLife {
         if (entity instanceof LivingEntity living) {
             living.yBodyRot = living.yHeadRot = animal.yaw;
             living.yBodyRotO = living.yHeadRotO = animal.oldYaw;
-            living.walkAnimation.update(1.0F, 0.4F);
+            living.walkAnimation.update(0.55F, 0.4F);
         }
+        return true;
+    }
+
+    private static boolean swim(Animal a, double dx, double dz, double near) {
+        double wave = a.phase + a.age * 0.023;
+        double speed = a.speed;
+        if (a.blocked > 0) a.yaw += a.away * 9;
+        else if (near < 9) {
+            float flee = (float) (Mth.atan2(-dx, dz) * Mth.RAD_TO_DEG);
+            a.yaw += Math.clamp(Mth.wrapDegrees(flee - a.yaw), -7F, 7F);
+            speed *= 1.7;
+        } else a.yaw += (float) (Math.sin(wave) * 0.9);
+        double x = -Mth.sin(a.yaw * Mth.DEG_TO_RAD) * speed, z = Mth.cos(a.yaw * Mth.DEG_TO_RAD) * speed;
+        double y = Math.sin(wave * 1.7) * 0.008;
+        if (!habitat.clear(Cell.WATER, a.x, a.y, a.z, x, y, z)) {
+            if (!habitat.clear(Cell.WATER, a.x, a.y, a.z, x, 0, z)) {
+                return ++a.blocked < 45 && habitat.clear(Cell.WATER, a.x, a.y, a.z, 0, 0, 0);
+            }
+            y = 0;
+        }
+        a.blocked = 0;
+        a.x += x;
+        a.y += y;
+        a.z += z;
+        return true;
+    }
+
+    private static boolean visit(Animal a) {
+        if (habitat.at(MicroSpace.wrap(a.flower.x), (int) a.flower.y, MicroSpace.wrap(a.flower.z)) != Cell.FLOWER
+                || !habitat.sunlit(a.flower)) return false;
+        // Linger at the flower, then test one nearby column every few ticks for the next visit.
+        if (a.visit >= 50 && a.age % 4 == 0) {
+            Vec3 next = bloom(a.x, a.y, a.z, 2 + RANDOM.nextDouble() * 5);
+            if (next != null) {
+                a.flower = next;
+                a.visit = 0;
+            }
+        }
+        double wave = a.phase + a.age * 0.09;
+        double dx = a.flower.x - a.x, dz = a.flower.z - a.z, distance = Math.hypot(dx, dz);
+        if (distance < 0.45) a.visit++;
+        else {
+            float toward = (float) (Mth.atan2(-dx, dz) * Mth.RAD_TO_DEG);
+            a.yaw += Math.clamp(Mth.wrapDegrees(toward - a.yaw), -8F, 8F);
+        }
+        // Rise between flowers and ease down to hover at petal height.
+        double target = a.flower.y + 1.14 + Math.min(1.2, distance * 0.5) + Math.sin(wave) * 0.1;
+        double y = Math.clamp((target - a.y) * 0.1, -0.045, 0.055);
+        double factor = Math.min(0.08, a.speed / Math.max(0.1, distance));
+        double x = (dx + 0.12 * Math.cos(wave)) * factor, z = (dz + 0.12 * Math.sin(wave)) * factor;
+        if (!habitat.clear(Cell.AIR, a.x, a.y, a.z, x, y, z)) {
+            if (++a.blocked > 45 || !habitat.clear(Cell.AIR, a.x, a.y, a.z, 0, 0.05, 0)) return false;
+            a.y += 0.05;
+        } else {
+            a.blocked = 0;
+            a.x += x;
+            a.y += y;
+            a.z += z;
+        }
+        return true;
     }
 
     /**
@@ -280,32 +356,37 @@ public final class SmallLife {
     static void render(PoseStack pose, Vec3 eye, MultiBufferSource.BufferSource buffers, EntityRenderDispatcher dispatcher, float partialTick) {
         if (broken || ANIMALS.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
-        if (mc.level != world) return;
-        dispatcher.setRenderShadow(false);
+        if (!habitat.matches(current(mc))) return;
+        double unit = habitat.unit();
         try {
             BlockPos.MutableBlockPos at = new BlockPos.MutableBlockPos();
             for (Animal animal : ANIMALS) {
-                double x = Mth.lerp(partialTick, animal.oldX, animal.x) * SMALL, y = Mth.lerp(partialTick, animal.oldY, animal.y) * SMALL,
-                        z = Mth.lerp(partialTick, animal.oldZ, animal.z) * SMALL;
-                if (Depths.beyond(x - eye.x - SMALL, y - eye.y - SMALL, z - eye.z - SMALL, 2 * SMALL)) continue;
-                int light = SmallLight.at(mc.level, x, y, z);
+                double x = Mth.lerp(partialTick, animal.oldX, animal.x) * unit, y = Mth.lerp(partialTick, animal.oldY, animal.y) * unit,
+                        z = Mth.lerp(partialTick, animal.oldZ, animal.z) * unit;
+                if (Depths.beyond(x - eye.x - unit, y - eye.y - unit, z - eye.z - unit, 2 * unit)) continue;
+                if (habitat.cubes != null && !habitat.cubes.isLoaded(at.set(x, y, z))) continue;
+                int light = habitat.cubes == null ? SmallLight.at(mc.level, x, y, z) : LevelRenderer.getLightColor(mc.level, at);
                 pose.pushPose();
-                pose.translate(x - eye.x, y - eye.y, z - eye.z);
-                pose.scale((float) SMALL, (float) SMALL, (float) SMALL);
-                dispatcher.render(animal.entity, 0, 0, 0, Mth.rotLerp(partialTick, animal.oldYaw, animal.yaw), partialTick, pose, buffers, light);
-                pose.popPose();
+                try {
+                    pose.translate(x - eye.x, y - eye.y, z - eye.z);
+                    pose.scale((float) unit, (float) unit, (float) unit);
+                    // Draw just the model. The dispatcher would add world shadows and debug hitboxes.
+                    dispatcher.getRenderer(animal.entity).render(animal.entity, Mth.rotLerp(partialTick, animal.oldYaw, animal.yaw),
+                            partialTick, pose, buffers, light);
+                } finally {
+                    pose.popPose();
+                }
             }
             buffers.endBatch();
         } catch (RuntimeException failure) {
             broken = true;
+            clear();
             Microcosm.LOGGER.warn("The small world's animals cannot be drawn here; leaving them out", failure);
             try {
                 buffers.endBatch();
             } catch (RuntimeException ignored) {
                 // Whatever was half drawn is dropped.
             }
-        } finally {
-            dispatcher.setRenderShadow(true);
         }
     }
 }

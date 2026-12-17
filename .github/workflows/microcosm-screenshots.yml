@@ -38,6 +38,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - uses: gradle/actions/setup-gradle@v4
+      - name: Use a Maven Central mirror
+        run: mkdir -p ~/.gradle/init.d && cp .github/scripts/maven-central-mirror.gradle ~/.gradle/init.d/
       - name: Install Xvfb and Mesa
         run: |
           sudo apt-get update
@@ -64,12 +66,19 @@ jobs:
             soundCategory_master:0.0 maxFps:60 enableVsync:false guiScale:2 bobView:false \
             > mods/microcosm/neoforge/run-shots/options.txt
           export MICROCOSM_SHOTS_OUT="$out"
+          if [ -z "$MICROCOSM_FILM" ]; then export MICROCOSM_FIELDWORK=1 MICROCOSM_EXPEDITION=1; fi
+          status=0
           timeout 45m xvfb-run -a -s "-screen 0 $([ "$MICROCOSM_FILM" = teaser ] && echo 1080x1920x24 || echo 1280x720x24)" ./gradlew --no-daemon --console=plain \
-            :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1 || true
+            :microcosm:neoforge:runShotsClient > "$out/client.log" 2>&1 || status=$?
           grep -v 'Native library' "$out/client.log" | cut -c1-600 | tail -n 700
           grep '\[shots\]' "$out/client.log" || true
           cat "$out/done" || { echo "::error::the screenshot run did not finish"; exit 1; }
-          grep -q '^ok' "$out/done" || exit 1
+          echo
+          grep -qx 'ok' "$out/done" || exit 1
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Screenshot client failed (Gradle exit $status)"
+            exit "$status"
+          fi
       - name: Upload screenshots and log
         if: always()
         uses: actions/upload-artifact@v4

@@ -1,0 +1,43 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:ice"
+    },
+    "title": {
+      "translate": "microcosm.journal.chapter.3"
+    },
+    "description": {
+      "translate": "advancements.microcosm.journal.3.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "mountains": {
+      "trigger": "minecraft:impossible"
+    },
+    "rocky": {
+      "trigger": "minecraft:impossible"
+    },
+    "tundra": {
+      "trigger": "minecraft:impossible"
+    },
+    "glacier": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "mountains"
+    ],
+    [
+      "rocky"
+    ],
+    [
+      "tundra"
+    ],
+    [
+      "glacier"
+    ]
+  ]
+}

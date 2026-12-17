@@ -1,0 +1,43 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "has_dew_silk": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:dew_silk"
+          }
+        ]
+      }
+    },
+    "has_sun_resin": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:sun_resin"
+          }
+        ]
+      }
+    },
+    "has_the_recipe": {
+      "trigger": "minecraft:recipe_unlocked",
+      "conditions": {
+        "recipe": "microcosm:field_lantern"
+      }
+    }
+  },
+  "requirements": [
+    [
+      "has_dew_silk",
+      "has_sun_resin",
+      "has_the_recipe"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "microcosm:field_lantern"
+    ]
+  }
+}

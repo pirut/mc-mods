@@ -33,6 +33,7 @@ public final class MicroTerrain {
     private static final int MEMO = 32;
 
     private final Cells cells;
+    private final Gardens gardens;
     private final long seed;
     /**
      * Where this view of the terrain looks: small-block ints wrap round every 2^25 normal blocks, and a view takes each
@@ -54,6 +55,11 @@ public final class MicroTerrain {
     private final ThreadLocal<Ground[]> memo;
 
     public MicroTerrain(Cells cells, long seed) {
+        this(cells, seed, Gardens.Heads.registered());
+    }
+
+    MicroTerrain(Cells cells, long seed, Gardens.Heads heads) {
+        this.gardens = new Gardens(heads);
         this.cells = cells;
         this.seed = seed;
         this.nearX = 0;
@@ -69,6 +75,7 @@ public final class MicroTerrain {
 
     private MicroTerrain(MicroTerrain first, int nearX, int nearZ) {
         this.cells = first.cells;
+        this.gardens = first.gardens;
         this.seed = first.seed;
         this.nearX = nearX;
         this.nearZ = nearZ;
@@ -119,6 +126,9 @@ public final class MicroTerrain {
 
     public Cells cells() { return cells; }
 
+    /** Bell clusters in the air space at these normal coordinates, shared by real cubes and both miniature views. */
+    public Gardens.Layout garden(int bx, int by, int bz) { return gardens.of(this, bx, by, bz); }
+
     /** The seed the terrain is made from, for a client to make the same terrain: it does not give the world's seed away. */
     public long seed() { return seed; }
 
@@ -160,12 +170,17 @@ public final class MicroTerrain {
         void block(int localX, int y, int localZ, BlockState state);
     }
 
-    /**
-     * The trees and other standing things on a normal block's open top, block by block: where each is in the block's
-     * region, and how far above the ground under its tree. It is how the normal world shows them, standing on the
-     * block's flat top. Nothing for a block with no open ground.
-     */
+    /** Tree blocks at their actual heights, including any below the normal block's top. */
     public void trees(int nx, int ny, int nz, TreeBlocks out) {
+        trees(nx, ny, nz, (x, y, z, sunk, state) -> out.block(x, y, z, state));
+    }
+
+    /** As in {@link TreeBlocks}, with the depth of the tree's root even for leaves in another normal block. */
+    public interface RootedTreeBlocks {
+        void block(int localX, int y, int localZ, int sunk, BlockState state);
+    }
+
+    public void trees(int nx, int ny, int nz, RootedTreeBlocks out) {
         Cell cell = cells.at(nx, ny, nz);
         if (cell.kind() != Kind.SOLID || !cell.openTop() || cell.profile() == null) return;
         int last = MicroSpace.SCALE - 1;
@@ -189,7 +204,7 @@ public final class MicroTerrain {
                     if (lx < 0 || lx > last || lz < 0 || lz > last) continue;
                     for (int dy = 1; dy <= TREE_HEIGHT; dy++) {
                         BlockState part = part(tree, dx, dy, dz, size);
-                        if (part != null) out.block(lx, dy - 1 - sunk, lz, part);
+                        if (part != null) out.block(lx, dy - 1 - sunk, lz, sunk, part);
                     }
                 }
             }
@@ -216,11 +231,10 @@ public final class MicroTerrain {
             default:
                 break;
         }
-        if (cell.hollow() && lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && ly < MicroSpace.SCALE - SHELL
-                && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) return AIR;
-        // A crown is not a lid: shafts of open air run down through its shell, and daylight with them.
-        // (Not through its top, which is the small ground a small player walks on: they would fall through every third step.)
-        if (cell.hollow() && ly < MicroSpace.SCALE - Profile.DEEPEST && Noise.hash(seed ^ SHAFTS, x >> 1, z >> 1) % 3 == 0) return AIR;
+        // Keep the old side walls, bottom and daylight shafts. Only an exposed crown can
+        // dip below the flat lid, and only the top band needs a ground sample.
+        boolean cavity = cell.hollow() && cavity(x, ly, z);
+        if (cavity && (!cell.openTop() || ly < MicroSpace.SCALE - Profile.DEEPEST - SHELL)) return AIR;
         Profile profile = cell.profile();
         if (profile == null) {
             return cell.sparse() != null && Noise.hash(seed ^ VEINS, x, y, z) % Cells.SPARSE_ONE_IN == 0 ? cell.sparse() : cell.bulk();
@@ -230,6 +244,7 @@ public final class MicroTerrain {
         if (cell.openTop()) {
             Ground ground = ground(x, z, nx, ny, nz, profile);
             if (y > ground.y) return standing(x, y, z, plants);
+            if (cavity && ground.y - y >= SHELL) return AIR;
             top = ground.y;
             surface = ground.surface;
         } else if (cell.covered()) {
@@ -239,6 +254,34 @@ public final class MicroTerrain {
         if (depth == 0) return surface.top();
         if (depth <= surface.fillDepth()) return surface.filler();
         return rock(profile, x, y, z);
+    }
+
+    /** Inside the flat shell, or in a daylight shaft below the hills. */
+    private boolean cavity(int x, int ly, int z) {
+        int lx = MicroSpace.local(x), lz = MicroSpace.local(z);
+        if (lx >= SHELL && lx < MicroSpace.SCALE - SHELL && ly >= SHELL && ly < MicroSpace.SCALE - SHELL
+                && lz >= SHELL && lz < MicroSpace.SCALE - SHELL) return true;
+        return ly < MicroSpace.SCALE - Profile.DEEPEST && Noise.hash(seed ^ SHAFTS, x >> 1, z >> 1) % 3 == 0;
+    }
+
+    /** Does this cube contain any of the crown that the old flat hollowing cut away? */
+    boolean crownTouches(int nx, int ny, int nz, int lx, int ly, int lz) {
+        // Work relative to the base of the space above the leaf. The lowest shell blocks can be below it.
+        if (ly == MicroSpace.SCALE - 16) ly -= MicroSpace.SCALE;
+        else ny--;
+        Cell cell = cells.at(nx, ny, nz);
+        if (!cell.hollow() || !cell.openTop()) return false;
+        int base = MicroSpace.microY(ny + 1) - Profile.DEEPEST;
+        int low = base + ly, high = Math.min(low + 15, base + Profile.DEEPEST - SHELL - 1);
+        for (int z = lz; z < lz + 16; z++) for (int x = lx; x < lx + 16; x++) {
+            int mx = MicroSpace.microX(nx) + x, mz = MicroSpace.microZ(nz) + z;
+            if (!cavity(mx, MicroSpace.local(high), mz)) continue;
+            int top = ground(mx, mz, nx, ny, nz, cell.profile()).y;
+            if (top >= low && top - SHELL + 1 <= high) return true;
+            // Plants and trees on a blended seam may also have been clipped above the new shell.
+            for (int y = Math.max(low, top + 1); y <= high; y++) if (!standing(mx, y, mz, true).isAir()) return true;
+        }
+        return false;
     }
 
     private BlockState rock(Profile profile, int x, int y, int z) {

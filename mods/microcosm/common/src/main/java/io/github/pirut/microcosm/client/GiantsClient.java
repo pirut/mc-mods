@@ -1,10 +1,19 @@
 package io.github.pirut.microcosm.client;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.chunks3.client.LevelPasses;
+import io.github.pirut.chunks3.platform.Loader;
+import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
+import io.github.pirut.microcosm.Shrinking;
+import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.mixin.client.DispatcherAccess;
 import io.github.pirut.microcosm.net.GiantsPayload;
 import io.github.pirut.microcosm.net.GiantsPayload.Giant;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -17,15 +26,18 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
-import net.minecraft.core.BlockPos;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 
@@ -46,9 +58,8 @@ public final class GiantsClient {
         final Entity entity;
         double x, y, z, oldX, oldY, oldZ, toX, toY, toZ;
         float yRot, oldYRot, toYRot, xRot, oldXRot, toXRot, head, oldHead, toHead;
-        int steps;
-        /** How far it has walked since its last footfall, in normal blocks. */
-        double stride;
+        int steps, drawnPass = -1;
+        final Footfalls feet = new Footfalls();
         Ghost(Entity entity) { this.entity = entity; }
     }
 
@@ -56,6 +67,9 @@ public final class GiantsClient {
     /** Kinds of thing that could not be drawn this way: tried once, then left out. */
     private static final Set<EntityType<?>> BROKEN = new HashSet<>();
     private static ClientLevel world;
+    private static int localLight;
+    private static Slots.Slot lastSlot, listSlot;
+    private static int freshTicks;
     /** Whether dropped things are ticked so that they turn: given up on the first failure. */
     private static boolean turning = true;
     /** Whether the stand-ins are the micro-world's players seen from the normal world, drawn 128 times smaller, rather than giants. */
@@ -66,11 +80,18 @@ public final class GiantsClient {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) return;
+        if (level != world) {
+            BROKEN.clear();
+            turning = true;
+        }
         if (level != world || payload.tiny() != tiny) {
             GHOSTS.clear();
+            localLight = LightTexture.pack(0, 8);
             world = level;
             tiny = payload.tiny();
         }
+        listSlot = tiny || mc.player == null ? null : Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
+        freshTicks = 20; // Lists normally arrive every two ticks. Allow for batching on a slow client.
         IntOpenHashSet listed = new IntOpenHashSet();
         for (Giant giant : payload.giants()) {
             if (BROKEN.contains(giant.type())) continue;
@@ -94,6 +115,13 @@ public final class GiantsClient {
                 if (!fresh) place(ghost);
             }
             if (giant.pose() >= 0 && giant.pose() < POSES.length) ghost.entity.setPose(POSES[giant.pose()]);
+            double dx = giant.x() - ghost.toX, dy = giant.y() - ghost.toY, dz = giant.z() - ghost.toZ;
+            if (!fresh && Footfalls.discontinuity(dx, dy, dz)) fresh = true;
+            if (fresh || tiny || !Extras.GIANT_STEPS.on() || !(ghost.entity instanceof LivingEntity living) || !Ambience.walks(living)) {
+                ghost.feet.reset();
+            } else {
+                ghost.feet.target(giant.y(), dy, Math.hypot(dx, dz), 2);
+            }
             ghost.toX = giant.x();
             ghost.toY = giant.y();
             ghost.toZ = giant.z();
@@ -161,15 +189,22 @@ public final class GiantsClient {
         TinyReach.tick();
         SmallBits.tick();
         SmallLife.tick();
-        Ambience.tick();
-        Weather.tick();
-        if (GHOSTS.isEmpty()) return;
-        // Giants are seen from the micro-world, specks from the normal one.
-        if (mc.level == null || mc.level != world || mc.player == null || MicroSpace.inZone(mc.player.getX(), mc.player.getZ()) == tiny) {
+        boolean inside = mc.player != null && Shrinking.inside(mc.player);
+        Slots.Slot slot = inside ? Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ()) : null;
+        if (!java.util.Objects.equals(lastSlot, slot)) {
+            for (Ghost ghost : GHOSTS.values()) ghost.feet.reset();
+            lastSlot = slot;
+        }
+        Ambience.tick(slot);
+        Weather.tick(slot);
+        // A dimension change or the other side of a hand-off invalidates every stand-in.
+        if (mc.level == null || mc.level != world || mc.player == null || inside == tiny || inside && slot == null) {
             GHOSTS.clear();
+            world = null;
             return;
         }
-        if (mc.isPaused()) return;
+        if (GHOSTS.isEmpty() || mc.isPaused()) return;
+        if (freshTicks > 0) freshTicks--;
         for (Ghost ghost : GHOSTS.values()) {
             ghost.oldX = ghost.x;
             ghost.oldY = ghost.y;
@@ -197,26 +232,108 @@ public final class GiantsClient {
                 }
             }
             place(ghost);
-            // A speck is a centimetre tall: a glint now and then says someone is there.
-            if (tiny && ghost.entity.tickCount % 30 == 0) {
-                mc.level.addParticle(net.minecraft.core.particles.ParticleTypes.END_ROD, ghost.x, ghost.y + 0.05, ghost.z, 0, 0.004, 0);
-            }
             if (ghost.entity instanceof LivingEntity living) {
                 double dx = ghost.x - ghost.oldX, dz = ghost.z - ghost.oldZ;
                 double walked = Math.sqrt(dx * dx + dz * dz);
                 living.walkAnimation.update(Math.min((float) walked * 4.0F, 1.0F), 0.4F);
+                if (!tiny && Extras.GIANT_STEPS.on() && !BROKEN.contains(living.getType())) {
+                    Ambience.step(living, ghost.feet.advance(walked, ghost.toY - ghost.y, living.getBbWidth()));
+                }
             }
+        }
+        Ambience.finish();
+    }
+
+    private static boolean clearView(Minecraft mc, Camera camera) {
+        return camera.getFluidInCamera() == FogType.NONE
+                && !mc.player.hasEffect(MobEffects.BLINDNESS) && !mc.player.hasEffect(MobEffects.DARKNESS);
+    }
+
+    /** Transform the ray once, keeping each stand-in's actual posed bounds in normal blocks. */
+    record FocusRay(Vec3 from, Vec3 to) {
+        static FocusRay inSlot(Slots.Slot slot, Vec3 eye, Vec3 look, double limit) {
+            Vec3 start = new Vec3(slot.toNormalX(eye.x), slot.toNormalY(eye.y), slot.toNormalZ(eye.z));
+            return new FocusRay(start, start.add(look.scale(limit / MicroSpace.SCALE)));
+        }
+
+        double nearer(AABB bounds, double best) {
+            var hit = bounds.clip(from, to);
+            return hit.isEmpty() ? best : Math.min(best, from.distanceTo(hit.get()) * MicroSpace.SCALE);
         }
     }
 
-    /** Seen from the small world, the normal one lies as far under its true place as the small ground is cut into the blocks. */
-    private static final int SUNK = io.github.pirut.microcosm.gen.Profile.DEEPEST;
+    /** Both loaders call the lens immediately after tick. place() has already moved the box to the
+     * renderer's partialTick=1 endpoint, matching the eye and look vector, even between packets. */
+    static double focus(Minecraft mc, LivingEntity eye, Vec3 from, Vec3 look, double limit) {
+        Slots.Slot slot = lastSlot;
+        if (tiny || GHOSTS.isEmpty() || freshTicks == 0 || mc.level != world || eye != mc.player
+                || slot == null || !slot.equals(listSlot) || mc.options.getCameraType().isMirrored()
+                || !clearView(mc, mc.gameRenderer.getMainCamera())) return Double.NaN;
+        int x = eye.getBlockX(), y = eye.getBlockY(), z = eye.getBlockZ();
+        if (!CubeWorld.inRange(y) || !slot.equals(Slots.CLIENT.atReal(x, z))
+                || !MicroSpace.covers(slot.normalX(x), slot.normalY(y), slot.normalZ(z))) return Double.NaN;
+        FocusRay ray = FocusRay.inSlot(slot, from, look, limit);
+        double best = Double.POSITIVE_INFINITY;
+        for (Ghost ghost : GHOSTS.values()) {
+            Entity entity = ghost.entity;
+            if (BROKEN.contains(entity.getType()) || !entity.isAlive() || entity.isInvisible() || entity.isSpectator()) continue;
+            best = ray.nearer(entity.getBoundingBox(), best);
+        }
+        return Double.isFinite(best) ? best : Double.NaN;
+    }
 
-    /**
-     * Draws the giants. Call once a frame while the world is drawn, after its own entities.
-     *
-     * @param view the camera's rotation, for where the game has not already applied it
-     */
+    /** Use raw sky and block light. Minecraft's light map already accounts for night and storms. */
+    private static int light(ClientLevel level, BlockPos probe, int fallback) {
+        CubeWorld cubes = CubicLevel.at(level, probe.getX(), probe.getZ());
+        if (cubes == null || !cubes.isLoaded(probe) || cubes.getBlockState(probe).isSolidRender(level, probe)) return fallback;
+        return LevelRenderer.getLightColor(level, probe);
+    }
+
+    private static GiantBatch early;
+
+    /** Give the far terrain and water the giants' depth too. Only the plain, clear-air pass needs it. */
+    public static void beforeCutout(Matrix4f view, Camera camera, float partialTick) {
+        // A cancelled render can skip RETURN. Reclaim its buffers even if this view has no giants.
+        if (early != null) {
+            if (early.pass == LevelPasses.current() || LevelPasses.inFrame() != 0) return;
+            early.close();
+            early = null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (tiny || GHOSTS.isEmpty() || mc.level == null || mc.level != world || mc.player == null
+                || !Shrinking.inside(mc.player) || !clearView(mc, camera) || camera != mc.gameRenderer.getMainCamera()
+                || Minecraft.useShaderTransparency() || Loader.INSTANCE.isModLoaded("iris")
+                || CubicLevel.at(mc.level, mc.player.getBlockX(), mc.player.getBlockZ()) == null) return;
+        Slots.Slot slot = Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
+        if (slot == null) return;
+        // Match LevelRenderer's entity lighting and camera transform, normally applied just after cutout.
+        if (mc.level.effects().constantAmbientLight()) Lighting.setupNetherLevel();
+        else Lighting.setupLevel();
+        var matrices = RenderSystem.getModelViewStack();
+        matrices.pushMatrix();
+        try {
+            matrices.mul(view);
+            RenderSystem.applyModelViewMatrix();
+            early = new GiantBatch();
+            ghosts(mc, new PoseStack(), camera, partialTick, slot, early.bodies, true);
+        } catch (RuntimeException | Error failure) {
+            endPass();
+            throw failure;
+        } finally {
+            matrices.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+        }
+    }
+
+    /** Release this view's buffers even if a renderer omitted AFTER_ENTITIES. The near slice has its own projection. */
+    public static void endPass() {
+        if (early != null && early.pass == LevelPasses.current()) {
+            early.close();
+            early = null;
+        }
+    }
+
+    /** Both loaders call this after entities. Also used for the near slice. */
     public static void render(Matrix4f view, Camera camera, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
@@ -238,46 +355,67 @@ public final class GiantsClient {
         if (SmallBits.render(pose, eye, buffers, partialTick)) drew = true;
         if (Weather.render(pose, eye, buffers, partialTick)) drew = true;
         if (drew) buffers.endBatch();
-        if (GHOSTS.isEmpty() || mc.level != world || MicroSpace.inZone(mc.player.getX(), mc.player.getZ()) == tiny) return;
+        if (GHOSTS.isEmpty() || mc.level != world || Shrinking.inside(mc.player) == tiny) return;
         // Giants and specks are told of in the normal world's places: a small player sees them through their slot.
-        io.github.pirut.microcosm.Slots.Slot slot = tiny ? null : io.github.pirut.microcosm.Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
+        Slots.Slot slot = tiny ? null : Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
         if (!tiny && slot == null) return;
-        // Daylight: a giant stands in the open sky of the micro-world, far above what is loaded round the player.
-        int light = LightTexture.pack(0, 15);
-        dispatcher.setRenderShadow(false);
-        // No fog: the game's fog ends at the edge of the loaded world, and a giant stands far beyond it.
+        if (!tiny && clearView(mc, camera) && !drew) buffers.endBatch();
+        ghosts(mc, pose, camera, partialTick, slot, buffers, false);
+    }
+
+    private static void ghosts(Minecraft mc, PoseStack pose, Camera camera, float partialTick, Slots.Slot slot,
+            MultiBufferSource.BufferSource buffers, boolean beforeCutout) {
+        Vec3 eye = camera.getPosition();
+        EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+        GiantBatch batch = early != null && early.pass == LevelPasses.current() ? early : null;
+        // A giant's eyes can be hundreds of blocks away, beyond the loaded cubes or inside a wall.
+        // Keep the last local sample if the listener's cube is briefly missing too.
+        if (!tiny && (beforeCutout || batch == null))
+            localLight = light(mc.level, BlockPos.containing(mc.player.getEyePosition()), localLight);
+        // A change of render type may flush midway through the herd. Extend the fog for the whole
+        // batch, leaving water, blindness and darkness alone. The lens adds its own distant haze.
+        boolean clear = !tiny && clearView(mc, camera);
+        boolean shadows = ((DispatcherAccess) dispatcher).microcosm$renderShadow();
         float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
+        dispatcher.setRenderShadow(false);
         try {
+            if (clear) {
+                RenderSystem.setShaderFogStart(1.0e7F);
+                RenderSystem.setShaderFogEnd(2.0e7F);
+            }
+            if (!beforeCutout && batch != null) batch.drawLayers(batch.layers::endBatch);
             for (var entry : GHOSTS.int2ObjectEntrySet()) {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
+                if (beforeCutout) {
+                    if (!GiantBatch.eligible(ghost.entity)) continue;
+                } else if (batch != null && ghost.drawnPass == batch.pass) continue;
                 double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
-                double x = tiny ? gx : slot.toRealX(gx), y = tiny ? gy : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
+                double x = tiny ? gx : slot.toRealX(gx), y = tiny ? TinySurface.displayY(gx, gy, gz) : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
-                // A speck is lit by where it stands; a giant by the open sky.
-                int lit = tiny ? SmallLight.at(mc.level, x, y + 0.01, z) : light;
+                int lit = tiny ? SmallLight.at(mc.level, x, y + 0.01, z)
+                        : light(mc.level, BlockPos.containing(x, y + ghost.entity.getEyeHeight() * size, z), localLight);
                 pose.pushPose();
                 pose.translate(x - eye.x, y - eye.y, z - eye.z);
                 pose.scale(size, size, size);
                 try {
-                    dispatcher.render(ghost.entity, 0, 0, 0, Mth.rotLerp(partialTick, ghost.oldYRot, ghost.yRot), partialTick, pose, buffers, lit);
+                    dispatcher.render(ghost.entity, 0, 0, 0, Mth.rotLerp(partialTick, ghost.oldYRot, ghost.yRot), partialTick, pose,
+                            beforeCutout ? batch.forEntity(ghost.entity) : buffers, lit);
+                    if (beforeCutout) ghost.drawnPass = batch.pass;
                 } catch (RuntimeException failure) {
                     BROKEN.add(ghost.entity.getType());
                     Microcosm.LOGGER.warn("Giant {} could not be drawn; leaving them out", ghost.entity.getType(), failure);
                     // Whatever it left half drawn is not built on: the rest are drawn next frame.
                     break;
+                } finally {
+                    pose.popPose();
                 }
-                pose.popPose();
-            }
-            if (!tiny) {
-                RenderSystem.setShaderFogStart(1.0e7F);
-                RenderSystem.setShaderFogEnd(2.0e7F);
             }
             buffers.endBatch();
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
-            dispatcher.setRenderShadow(true);
+            dispatcher.setRenderShadow(shadows);
         }
     }
 

@@ -1,8 +1,11 @@
 package io.github.pirut.microcosm;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.pirut.microcosm.gen.Cells;
+import io.github.pirut.microcosm.gen.GardenFixtures;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import net.minecraft.SharedConstants;
 import net.minecraft.server.Bootstrap;
@@ -40,7 +43,7 @@ class EdgesTest {
     private static MicroTerrain terrain(Scene scene, long seed) {
         BlockState air = Blocks.AIR.defaultBlockState(), grass = Blocks.GRASS_BLOCK.defaultBlockState(), dirt = Blocks.DIRT.defaultBlockState(),
                 sand = Blocks.SAND.defaultBlockState(), water = Blocks.WATER.defaultBlockState();
-        return new MicroTerrain(new Cells((x, y, z) -> {
+        return GardenFixtures.planted(new Cells((x, y, z) -> {
             int top = LAND + scene.raised(x, z);
             if (y > top) return air;
             if (scene.water(x, z) && y == top) return water;
@@ -49,10 +52,16 @@ class EdgesTest {
         }), seed);
     }
 
-    /** Whether a small block is ground: solid, and no part of a tree or a cactus standing on the ground. */
+    /** Whether a small block is ground: solid and outside the vegetation standing on it. */
     private static boolean ground(MicroTerrain terrain, int ix, int iy, int iz) {
         if (!InPlace.open(terrain, ix, iy, iz)) return terrain.cells().at(ix >> 7, iy >> 7, iz >> 7).kind() == Cells.Kind.SOLID;
         BlockState state = InPlace.made(terrain, ix, iy, iz);
+        BlockState part = terrain.garden(terrain.spaceX(ix), iy >> 7, terrain.spaceZ(iz)).at(Builds.local(ix & 127, iy & 127, iz & 127));
+        if (part != null) {
+            assertSame(part, state);
+            assertTrue(InPlace.made(terrain, ix, iy, iz, false).isAir(), "garden displaced terrain");
+            return false;
+        }
         return state.blocksMotion() && !(state.getBlock() instanceof RotatedPillarBlock) && !(state.getBlock() instanceof LeavesBlock)
                 && !(state.getBlock() instanceof CactusBlock);
     }
@@ -88,12 +97,26 @@ class EdgesTest {
         }
     }
 
+    /** A leaf or a bend over an air gap used to count as the terrain top. Check the original five reports. */
+    private static void underOverhang(MicroTerrain terrain, int x, int y, int z, BlockState cover) {
+        int land = (y >> 7) - 1;
+        assertEquals(y - 1, top(terrain, x, z, land));
+        assertSame(cover, InPlace.made(terrain, x, y, z, false));
+        assertSame(Blocks.GRASS_BLOCK.defaultBlockState(), InPlace.made(terrain, x, y - 1, z, false));
+        for (int at = (land + 1) * S; at < y; at++) {
+            BlockState bare = InPlace.made(terrain, x, at, z, false);
+            assertTrue(bare.blocksMotion());
+            assertSame(bare, InPlace.made(terrain, x, at, z));
+        }
+    }
+
     @Test void twoBlocksAtOneHeightAreOneLand() {
         for (long seed : SEEDS) {
             MicroTerrain terrain = terrain(new Scene() {
                 @Override public int raised(int x, int z) { return 0; }
                 @Override public boolean sand(int x, int z) { return x >= 1 != z >= 1; }
             }, seed);
+            if (seed == SEEDS[0]) underOverhang(terrain, -79, 1427, -100, Blocks.SHORT_GRASS.defaultBlockState());
             for (int iz = -100; iz < 228; iz += 7) runsOn(terrain, "grass to sand", -100, 228, iz, LAND);
         }
     }
@@ -105,6 +128,7 @@ class EdgesTest {
                 @Override public int raised(int x, int z) { return x <= 0 ? 1 : 0; }
                 @Override public boolean sand(int x, int z) { return z >= 1; }
             }, seed);
+            if (seed == SEEDS[0]) underOverhang(terrain, 100, 1544, -60, Blocks.AIR.defaultBlockState());
             for (int iz = -60; iz < 188; iz += 5) {
                 runsOn(terrain, "up on the step", 0, 127, iz, LAND + 1);
                 for (int ix = 124; ix < 128; ix++) low(terrain, "the step's edge", ix, iz, LAND + 1);
@@ -119,6 +143,7 @@ class EdgesTest {
     @Test void aWallTwoBlocksHighIsOneFaceFromFootToTop() {
         for (long seed : SEEDS) {
             MicroTerrain terrain = terrain((x, z) -> x >= 1 ? 2 : 0, seed);
+            if (seed == SEEDS[0]) underOverhang(terrain, 75, 1423, 28, Blocks.AIR.defaultBlockState());
             for (int iz = 3; iz < 128; iz += 5) {
                 runsOn(terrain, "at the wall's foot", 0, 127 - InPlace.CLIFF - 1, iz, LAND);
                 faced(terrain, "the wall low", 127, iz, LAND + 1);
@@ -132,6 +157,7 @@ class EdgesTest {
         for (long seed : SEEDS) {
             // A block standing out cornerwise, and a block-sized bay cut into higher land.
             MicroTerrain out = terrain((x, z) -> x >= 1 && z >= 1 ? 1 : 0, seed), bay = terrain((x, z) -> x >= 1 || z >= 1 ? 1 : 0, seed);
+            if (seed == SEEDS[0]) underOverhang(bay, 75, 1423, 28, Blocks.AIR.defaultBlockState());
             for (int i = 128; i < 256; i += 5) {
                 faced(out, "the corner's side across x", 127, i, LAND + 1);
                 faced(out, "the corner's side across z", i, 127, LAND + 1);
@@ -154,6 +180,7 @@ class EdgesTest {
                 @Override public int raised(int x, int z) { return 0; }
                 @Override public boolean water(int x, int z) { return x >= 1; }
             }, seed);
+            if (seed == SEEDS[0]) underOverhang(terrain, 75, 1423, 28, Blocks.AIR.defaultBlockState());
             for (int iz = 3; iz < 128; iz += 5) {
                 runsOn(terrain, "down to the beach", 0, 127, iz, LAND);
                 for (int ix = 124; ix < 128; ix++) low(terrain, "the water's edge", ix, iz, LAND);

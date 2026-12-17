@@ -1,0 +1,43 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:warped_nylium"
+    },
+    "title": {
+      "translate": "microcosm.journal.chapter.6"
+    },
+    "description": {
+      "translate": "advancements.microcosm.journal.6.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "nether": {
+      "trigger": "minecraft:impossible"
+    },
+    "souls": {
+      "trigger": "minecraft:impossible"
+    },
+    "crimson": {
+      "trigger": "minecraft:impossible"
+    },
+    "warped": {
+      "trigger": "minecraft:impossible"
+    }
+  },
+  "requirements": [
+    [
+      "nether"
+    ],
+    [
+      "souls"
+    ],
+    [
+      "crimson"
+    ],
+    [
+      "warped"
+    ]
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "minecraft:bricks"
+    },
+    "title": {
+      "translate": "advancements.microcosm.build.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.build.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "discovered": {
+      "trigger": "minecraft:impossible"
+    }
+  }
+}

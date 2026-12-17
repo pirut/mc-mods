@@ -8,10 +8,12 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.BiConsumer;
+import javax.annotation.Nullable;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -54,7 +56,10 @@ public final class TinyWorld {
     }
 
     /** A player placed or broke a block: where it is in the micro-world, it is noted for the normal world to show. */
-    public static void built(ServerLevel level, BlockPos pos) {
+    public static void built(ServerLevel level, BlockPos pos) { built(level, pos, null); }
+
+    /** Only a successful placement carries a builder. Breaking a block may also leave a non-air state. */
+    public static void built(ServerLevel level, BlockPos pos, @Nullable Player builder) {
         MicroGenerator generator = Microcosm.generator(level);
         if (generator == null || !MicroSpace.inZone(pos.getX(), pos.getZ())) return;
         Slots.Slot slot = generator.slots().atReal(pos.getX(), pos.getZ());
@@ -67,8 +72,10 @@ public final class TinyWorld {
         long space = Builds.at(nx, ny, nz);
         int local = Builds.local(MicroSpace.local(ix), MicroSpace.local(iy), MicroSpace.local(iz));
         // What was built is kept for the normal world to show; what was dug is kept only where the ground itself was.
-        if (!state.isAir()) generator.builds().set(space, local, state);
-        else if (generator.builds().full(space, local)) return;
+        if (!state.isAir()) {
+            generator.builds().set(space, local, state);
+            if (builder instanceof ServerPlayer player) Discovery.placed(player, generator, pos, state);
+        } else if (generator.builds().full(space, local)) return;
         else generator.builds().set(space, local, InPlace.made(generator.terrain().near(nx, nz), ix, iy, iz).isAir() ? null : state);
     }
 

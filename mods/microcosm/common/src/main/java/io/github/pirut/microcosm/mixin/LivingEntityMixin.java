@@ -3,7 +3,7 @@ package io.github.pirut.microcosm.mixin;
 import io.github.pirut.microcosm.InPlace;
 import io.github.pirut.microcosm.Shrinking;
 import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
@@ -36,12 +36,12 @@ abstract class LivingEntityMixin {
     }
 
     /**
-     * A player changing size is not hurt by the walls they grow into or the ground they are set down on.
+     * The ray protects its passenger only during a live trip. Damage such as /kill still works.
      */
     @Inject(method = "hurt", at = @At("HEAD"), cancellable = true)
     private void microcosm$soft(DamageSource source, float amount, CallbackInfoReturnable<Boolean> info) {
         if (!((Object) this instanceof Player player)) return;
-        if (Shrinking.onTrip(player) && (source.is(DamageTypes.IN_WALL) || source.is(DamageTypes.FALL) || source.is(DamageTypes.CRAMMING))) info.setReturnValue(false);
+        if (Shrinking.onTrip(player) && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) info.setReturnValue(false);
     }
 
     /** A cow that brushes past someone 1/128 of its size would throw them a block away: the small are not shoved. */

@@ -8,15 +8,22 @@ import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexFormat;
+import io.github.pirut.microcosm.BellBlock;
+import io.github.pirut.microcosm.BellStalkBlock;
+import io.github.pirut.microcosm.BellStalkBlock.Part;
 import io.github.pirut.microcosm.Builds;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.gen.Cells;
+import io.github.pirut.microcosm.gen.Gardens;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import io.github.pirut.microcosm.gen.Profile;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
 import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -24,17 +31,26 @@ import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.ShaderInstance;
 import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.BlockElementFace;
+import net.minecraft.client.renderer.block.model.BlockElementRotation;
+import net.minecraft.client.renderer.block.model.BlockFaceUV;
+import net.minecraft.client.renderer.block.model.FaceBakery;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.BlockModelRotation;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 
 /**
  * The small worlds, seen in the normal world: on every block near a full-size player stand the trees of its small
@@ -223,13 +239,17 @@ public final class MiniWorlds {
                 for (int dy = -REACH_UP; dy <= REACH_UP; dy++) for (int dx = -REACH; dx <= REACH; dx++) for (int dz = -REACH; dz <= REACH; dz++) {
                     pos.set(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz);
                     BlockState state = level.getBlockState(pos);
-                    if (state.isAir() || !MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
+                    if (state.isAir()) {
+                        Mini gone = MINIS.remove(pos.asLong());
+                        if (gone != null) gone.close();
+                        continue;
+                    }
+                    if (!MicroSpace.covers(pos.getX(), pos.getY(), pos.getZ())) continue;
                     // Blocks the cubes cover are made too, coarse: they are what is seen the moment the cubes are put away.
                     int stamp = stamp(level, pos, state);
                     Mini mini = MINIS.get(pos.asLong());
                     int step = !small ? 0 : cubes ? COARSE : step(dx, dy, dz);
-                    // Finer ground than is called for is kept: it is made already.
-                    if (mini != null && mini.stamp == stamp && (step == 0 || mini.step != 0 && mini.step <= step)) continue;
+                    if (mini != null && mini.stamp == stamp && canReuse(mini.step, step)) continue;
                     int far = dx * dx + dy * dy + dz * dz;
                     if (far < bestFar) {
                         bestFar = far;
@@ -241,10 +261,13 @@ public final class MiniWorlds {
                 Mini old = MINIS.remove(best);
                 if (old != null) old.close();
                 // Whatever was worked out about this block before may be of an older block.
-                cells.changed(BlockPos.getX(best), BlockPos.getY(best), BlockPos.getZ(best));
                 BlockPos block = BlockPos.of(best);
+                int reach = Gardens.supports(level.getBlockState(block).getBlock()) ? 1 : 0;
+                for (int dx = -reach; dx <= reach; dx++) for (int dz = -reach; dz <= reach; dz++) {
+                    cells.changed(block.getX() + dx, block.getY(), block.getZ() + dz);
+                }
                 int step = !small ? 0 : cubes ? COARSE : step(block.getX() - feet.getX(), block.getY() - feet.getY(), block.getZ() - feet.getZ());
-                MINIS.put(best, new Mini(make(level, block), step == 0 ? null : ground(level, block, step), step, bestStamp));
+                MINIS.put(best, new Mini(make(level, block, step == 0), step == 0 ? null : ground(level, block, step), step, bestStamp));
             }
             if (mc.player.tickCount % 40 == 0) {
                 var each = MINIS.long2ObjectEntrySet().iterator();
@@ -264,14 +287,30 @@ public final class MiniWorlds {
         }
     }
 
+    /** Flat previews lift trees and flowers to the block top. Only ground meshes can stand in for coarser ground. */
+    static boolean canReuse(int built, int requested) {
+        return requested == 0 ? built == 0 : built > 0 && built <= requested;
+    }
+
     /** What a block's tiny world depends on: the block, what is on it, and the light it stands in. */
     private static int stamp(ClientLevel level, BlockPos.MutableBlockPos pos, BlockState state) {
         int stamp = Block.getId(state) * 31;
         pos.move(0, 1, 0);
-        stamp = (stamp + Block.getId(level.getBlockState(pos))) * 31 + SmallLight.of(level, pos.getX(), pos.getY(), pos.getZ()).stamp();
+        BlockState cover = level.getBlockState(pos);
+        stamp = (stamp + Block.getId(cover)) * 31 + SmallLight.of(level, pos.getX(), pos.getY(), pos.getZ()).stamp();
         // And on what was dug out of it, which is kept with the space over the block.
         stamp = stamp * 31 + TinyBuilds.version(pos.asLong());
         pos.move(0, -1, 0);
+        // A garden follows slopes blended with the surrounding columns at patch edges.
+        if (Gardens.supports(state.getBlock()) && cover.is(Blocks.AIR)) {
+            int x = pos.getX(), y = pos.getY(), z = pos.getZ();
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                if (dx == 0 && dz == 0) continue;
+                stamp = stamp * 31 + Block.getId(level.getBlockState(pos.set(x + dx, y, z + dz)));
+                stamp = stamp * 31 + Block.getId(level.getBlockState(pos.set(x + dx, y + 1, z + dz)));
+            }
+            pos.set(x, y, z);
+        }
         return stamp;
     }
 
@@ -289,8 +328,7 @@ public final class MiniWorlds {
     public static @Nullable double[] treesOn(BlockPos block) {
         if (!known || broken || terrain == null) return null;
         double[] sum = new double[4];
-        terrain.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, state) -> {
-            if (up < 0) return;
+        treesOn(terrain, block, true, (x, up, z, state) -> {
             sum[0]++;
             sum[1] += x + 0.5;
             sum[2] += up + 0.5;
@@ -303,14 +341,25 @@ public final class MiniWorlds {
 
     private static int key(int x, int y, int z) { return x | z << 7 | (y + 64) << 14; }
 
-    private static @Nullable VertexBuffer make(ClientLevel level, BlockPos block) {
+    static void treesOn(MicroTerrain source, BlockPos block, boolean flat, MicroTerrain.TreeBlocks out) {
+        long space = block.above().asLong();
+        boolean edited = TinyBuilds.any(space);
+        source.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, sunk, state) -> {
+            // Edits stay at the real height. At full size lift the entire crown by the depth of its trunk.
+            if (edited && TinyBuilds.at(space, Builds.local(x, up + Profile.DEEPEST, z)) != null) return;
+            out.block(x, flat ? up + sunk : up, z, state);
+        });
+    }
+
+    private static @Nullable VertexBuffer make(ClientLevel level, BlockPos block, boolean flat) {
         Int2ObjectOpenHashMap<BlockState> blocks = new Int2ObjectOpenHashMap<>();
-        terrain.trees(block.getX(), block.getY(), block.getZ(), (x, up, z, state) -> blocks.put(key(x, up, z), state));
-        // Less whatever of them was broken, or built over.
+        treesOn(terrain, block, flat, (x, up, z, state) -> blocks.put(key(x, up, z), state));
         int relief = Profile.DEEPEST;
-        blocks.int2ObjectEntrySet().removeIf(entry -> {
-            int at = entry.getIntKey(), up = (at >> 14) - 64 + relief;
-            return up >= 0 && TinyBuilds.at(BlockPos.asLong(block.getX(), block.getY() + 1 + (up >> 7), block.getZ()), Builds.local(at & 127, up & 127, at >> 7 & 127)) != null;
+        // At full size the ground mesh is skipped and the real surface is inside the normal block.
+        // Lift each stalk by its own root depth, checking edits at the original small coordinates.
+        long space = block.above().asLong();
+        terrain.garden(block.getX(), block.getY() + 1, block.getZ()).each((x, y, z, foot, state) -> {
+            if (TinyBuilds.at(space, Builds.local(x, y, z)) == null) blocks.put(key(x, y - (flat ? foot : relief), z), state);
         });
         if (blocks.isEmpty()) return null;
         Minecraft mc = Minecraft.getInstance();
@@ -319,6 +368,8 @@ public final class MiniWorlds {
         PoseStack pose = new PoseStack();
         try (ByteBufferBuilder bytes = new ByteBufferBuilder(1 << 18)) {
             BufferBuilder builder = new BufferBuilder(bytes, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+            // Keep baked sprites local to this upload. With rising ground we want the real models again.
+            var preview = new IdentityHashMap<BlockState, List<BakedQuad>>();
             for (Int2ObjectMap.Entry<BlockState> entry : blocks.int2ObjectEntrySet()) {
                 BlockState state = entry.getValue();
                 if (state.getRenderShape() != RenderShape.MODEL) continue;
@@ -326,10 +377,20 @@ public final class MiniWorlds {
                 BakedModel model = mc.getBlockRenderer().getBlockModel(state);
                 pose.pushPose();
                 pose.translate(x, y, z);
+                if (flat && (state.getBlock() instanceof BellBlock || state.getBlock() instanceof BellStalkBlock)) {
+                    for (BakedQuad face : preview.computeIfAbsent(state, part -> miniature(part, model.getParticleIcon()))) {
+                        quad(level, block, state, face, pose, builder, light);
+                    }
+                    pose.popPose();
+                    continue;
+                }
                 for (Direction side : SIDES) {
                     int bx = x + side.getStepX(), by = y + side.getStepY(), bz = z + side.getStepZ();
-                    // A face against another block of the tree is never seen.
-                    if (bx >= 0 && bx < 128 && bz >= 0 && bz < 128 && blocks.containsKey(key(bx, by, bz))) continue;
+                    // A bell head has gaps around its base. Leave the top of the stem visible.
+                    if (bx >= 0 && bx < 128 && bz >= 0 && bz < 128) {
+                        BlockState other = blocks.get(key(bx, by, bz));
+                        if (other != null && other.getLightEmission() == 0) continue;
+                    }
                     random.setSeed(42);
                     for (BakedQuad quad : model.getQuads(state, side, random)) quad(level, block, state, quad, pose, builder, light);
                 }
@@ -338,6 +399,52 @@ public final class MiniWorlds {
                 pose.popPose();
             }
             return upload(builder);
+        }
+    }
+
+    /** A flower is only a few pixels tall at full size. Use the same atlas, lighting and local joints as its model. */
+    private static List<BakedQuad> miniature(BlockState state, TextureAtlasSprite sprite) {
+        List<BakedQuad> faces = new ArrayList<>(12);
+        if (state.getBlock() instanceof BellBlock) {
+            boolean sun = BuiltInRegistries.BLOCK.getKey(state.getBlock()).equals(Microcosm.id("sunbell"));
+            // Crossed petals with a stepped crown. The upper strip of each bloom sprite is cyan or orange.
+            float radius = sun ? 9 : 6, height = sun ? 8 : 12;
+            box(faces, sprite, BlockModelRotation.X0_Y0, null, new Vector3f(8 - radius, 2, 5),
+                    new Vector3f(8 + radius, height, 11), new float[]{4, 2, 8, 5});
+            box(faces, sprite, BlockModelRotation.X0_Y0, null, new Vector3f(5, 0, 8 - radius),
+                    new Vector3f(11, height + 2, 8 + radius), new float[]{7, 2, 10, 5});
+            return faces;
+        }
+        BellStalkBlock stalk = (BellStalkBlock) state.getBlock();
+        Direction facing = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+        BlockModelRotation turn = BlockModelRotation.by(0, (int) facing.getOpposite().toYRot());
+        boolean root = state == stalk.state(Part.ROOT, facing);
+        boolean leaf = state == stalk.state(Part.LEAF, facing);
+        if (!leaf) {
+            boolean bend = state == stalk.state(Part.BEND, facing), neck = state == stalk.state(Part.NECK, facing);
+            // Rescaled 45-degree halves meet at the middle of their shared face. Overlap the upright ends.
+            var lean = bend || neck ? new BlockElementRotation(new Vector3f(0.5F, bend ? 0 : 1, 0.5F),
+                    Direction.Axis.X, -45, true) : null;
+            box(faces, sprite, turn, lean, new Vector3f(6, bend ? -1 : neck ? 8 : 0, 6),
+                    new Vector3f(10, bend ? 8 : neck ? 17 : 16, 10), new float[]{0, 0, 8, 16});
+        }
+        if (leaf || root || state == stalk.state(Part.SHAFT, facing)) {
+            // Two-sided blade. The root's tip and the neighbouring blade share the edge at y=9.
+            float width = leaf ? 6 : root ? 3 : 5;
+            var tilt = new BlockElementRotation(new Vector3f(0.5F, 9 / 16F, leaf ? 1 : 0), Direction.Axis.X, 22.5F, true);
+            box(faces, sprite, turn, tilt, new Vector3f(8 - width, 9, 0),
+                    new Vector3f(8 + width, 9, leaf ? 16 : 8), new float[]{12, 8, 16, 12});
+        }
+        return faces;
+    }
+
+    private static void box(List<BakedQuad> faces, TextureAtlasSprite sprite, BlockModelRotation turn,
+                            @Nullable BlockElementRotation tilt, Vector3f from, Vector3f to, float[] uv) {
+        FaceBakery bakery = new FaceBakery();
+        var face = new BlockElementFace(null, -1, "", new BlockFaceUV(uv, 0));
+        for (Direction side : SIDES) {
+            if (from.y == to.y && side.getAxis() != Direction.Axis.Y) continue;
+            faces.add(bakery.bakeQuad(from, to, face, sprite, side, turn, tilt, true));
         }
     }
 
@@ -457,7 +564,8 @@ public final class MiniWorlds {
             // The ground lies in the space over its block, from the block's top up.
             float u = CORNER.x * small, v = (CORNER.y + Profile.DEEPEST) * small, w = CORNER.z * small;
             BRIGHT[i] = shade * light.shade(u, v, w);
-            LIT[i] = light.packed(u, v, w);
+            int packed = light.packed(u, v, w);
+            LIT[i] = (packed & 0xFFFF0000) | Math.max(packed & 0xFFFF, state.getLightEmission() << 4);
         }
         builder.putBulkData(pose.last(), quad, BRIGHT, red, green, blue, 1.0F, LIT, OverlayTexture.NO_OVERLAY, false);
     }
@@ -505,7 +613,7 @@ public final class MiniWorlds {
                 // Close to a small player the space over the block is drawn as true cubes of blocks instead.
                 if (SmallCubes.covers(BlockPos.asLong(BlockPos.getX(at), BlockPos.getY(at) + 1, BlockPos.getZ(at)))) continue;
                 if (Depths.beyond(BlockPos.getX(at) - eye.x, BlockPos.getY(at) + rise - eye.y, BlockPos.getZ(at) - eye.z, 2)) continue;
-                Matrix4f view = Waters.place(shader, pose, BlockPos.getX(at) - eye.x, BlockPos.getY(at) + 1 + rise - eye.y, BlockPos.getZ(at) - eye.z, size);
+                Matrix4f view = Waters.place(shader, pose, BlockPos.getX(at) - eye.x, BlockPos.getY(at) + 1 + (mini.step == 0 ? 0 : rise) - eye.y, BlockPos.getZ(at) - eye.z, size);
                 if (mini.mesh != null) {
                     mini.mesh.bind();
                     mini.mesh.drawWithShader(view, RenderSystem.getProjectionMatrix(), shader);

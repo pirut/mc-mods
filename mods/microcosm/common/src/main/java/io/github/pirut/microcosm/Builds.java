@@ -1,12 +1,12 @@
 package io.github.pirut.microcosm;
 
+import io.github.pirut.microcosm.gen.MicroGenerator;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -84,7 +84,7 @@ public final class Builds {
     /** Reads a dimension's builds from its folder; none when there is no file yet or it cannot be read. */
     public static Builds load(Path folder) {
         Builds builds = new Builds(folder.resolve(FILE));
-        if (!Files.exists(builds.file)) return builds;
+        if (Files.notExists(builds.file)) return builds;
         try {
             CompoundTag root = NbtIo.readCompressed(builds.file, NbtAccounter.unlimitedHeap());
             ListTag palette = root.getList("palette", Tag.TAG_COMPOUND);
@@ -102,6 +102,8 @@ public final class Builds {
             }
         } catch (IOException | RuntimeException failure) {
             Microcosm.LOGGER.error("Could not read {}: builds made while small are not shown in the normal world", builds.file, failure);
+            // Keep an unreadable file available for recovery, even after the next autosave.
+            return new Builds(null);
         }
         return builds;
     }
@@ -110,6 +112,15 @@ public final class Builds {
     public void save() {
         if (!dirty || file == null) return;
         dirty = false;
+        try {
+            MicroGenerator.saveData(file, snapshot());
+        } catch (IOException | RuntimeException failure) {
+            dirty = true;
+            Microcosm.LOGGER.error("Could not save {}", file, failure);
+        }
+    }
+
+    private CompoundTag snapshot() {
         Map<BlockState, Integer> ids = new IdentityHashMap<>();
         List<BlockState> palette = new ArrayList<>();
         ListTag saved = new ListTag();
@@ -135,15 +146,7 @@ public final class Builds {
         CompoundTag root = new CompoundTag();
         root.put("palette", states);
         root.put("spaces", saved);
-        try {
-            Files.createDirectories(file.getParent());
-            Path fresh = file.resolveSibling(FILE + ".tmp");
-            NbtIo.writeCompressed(root, fresh);
-            Files.move(fresh, file, StandardCopyOption.REPLACE_EXISTING);
-        } catch (IOException failure) {
-            dirty = true;
-            Microcosm.LOGGER.error("Could not save {}", file, failure);
-        }
+        return root;
     }
 
     /** The normal block space a spot of the normal world is in, for {@link #spaces}. */

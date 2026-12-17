@@ -179,23 +179,27 @@ public record Profile(String name, ResourceKey<Biome> biome, BlockState top, Blo
     private static final Set<Block> ROCKS = Set.of(Blocks.GRANITE, Blocks.DIORITE, Blocks.ANDESITE, Blocks.COBBLESTONE, Blocks.MOSSY_COBBLESTONE,
             Blocks.TUFF, Blocks.CALCITE, Blocks.DRIPSTONE_BLOCK, Blocks.BASALT, Blocks.SMOOTH_BASALT, Blocks.BLACKSTONE, Blocks.OBSIDIAN);
 
-    /** Profiles made for one block each, as blocks of those kinds turn up. */
-    private static final Map<Block, Profile> MADE = new ConcurrentHashMap<>();
+    // Tags can change on reload. Cache each kind separately so the current tags always decide.
+    private static final Map<Block, Profile> ROCKY = new ConcurrentHashMap<>();
+    private static final Map<Block, Profile> MESA = new ConcurrentHashMap<>();
+    private static final Map<Block, Profile> WOODY = new ConcurrentHashMap<>();
+    // Plain ground keeps the exact bulk state, even when it stands in for another block (e.g. cobblestone for a furnace).
+    private static final Map<BlockState, Profile> PLAIN = new ConcurrentHashMap<>();
 
     /** The world that grows on a block that has one of its own, or null: see {@link #plain} for the rest. */
     public static @Nullable Profile of(BlockState state) {
         Block block = state.getBlock();
         Profile known = BY_BLOCK.get(block);
         if (known != null) return known;
-        if (ROCKS.contains(block)) return MADE.computeIfAbsent(block, Profile::rocky);
-        if (state.is(BlockTags.TERRACOTTA)) return MADE.computeIfAbsent(block, Profile::mesa);
-        if (state.is(BlockTags.LOGS)) return MADE.computeIfAbsent(block, Profile::woody);
+        if (ROCKS.contains(block)) return ROCKY.computeIfAbsent(block, Profile::rocky);
+        if (state.is(BlockTags.TERRACOTTA)) return MESA.computeIfAbsent(block, Profile::mesa);
+        if (state.is(BlockTags.LOGS)) return WOODY.computeIfAbsent(block, Profile::woody);
         return null;
     }
 
     /** Gentle bare ground of one block, for a whole-cube block with no world of its own: {@code bulk} is what its region is made of. */
     public static Profile plain(BlockState bulk) {
-        return MADE.computeIfAbsent(bulk.getBlock(), block -> new Profile("plain", Biomes.PLAINS, bulk, bulk, 0, bulk, of(), 2, 5, of(), of()));
+        return PLAIN.computeIfAbsent(bulk, state -> new Profile("plain", Biomes.PLAINS, state, state, 0, state, of(), 2, 5, of(), of()));
     }
 
     private static Profile rocky(Block block) {

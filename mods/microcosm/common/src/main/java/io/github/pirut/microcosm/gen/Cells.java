@@ -49,6 +49,7 @@ public final class Cells {
     }
 
     /**
+     * @param original the normal block, before substituting its bulk material, for the landscape name
      * @param bulk what a solid or shaped region is made of, or the fluid of a fluid one
      * @param profile the world that grows on a solid block, or null
      * @param openTop a solid block with a profile and open air above: its top is shaped ground
@@ -61,7 +62,7 @@ public final class Cells {
      * @param waterlogged a shaped block standing in water
      * @param glowTop a shaped block whose top glows (a torch)
      */
-    public record Cell(Kind kind, BlockState bulk, @Nullable Profile profile, boolean openTop, boolean covered, boolean hollow,
+    public record Cell(Kind kind, Block original, BlockState bulk, @Nullable Profile profile, boolean openTop, boolean covered, boolean hollow,
                        @Nullable BlockState sparse, boolean surface, int[] boxes, boolean waterlogged, boolean glowTop) {
         /** Whether a place inside the region (0 to 127 each way) is inside the block's shape. */
         public boolean inside(int x, int y, int z) {
@@ -81,7 +82,7 @@ public final class Cells {
 
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
     private static final int[] NO_BOXES = {};
-    static final Cell EMPTY = new Cell(Kind.AIR, AIR, null, false, false, false, null, false, NO_BOXES, false, false);
+    static final Cell EMPTY = new Cell(Kind.AIR, Blocks.AIR, AIR, null, false, false, false, null, false, NO_BOXES, false, false);
     /** One ore block to this many blocks of rock in an ore's region. */
     static final int SPARSE_ONE_IN = 4096;
     private static final int KEPT = 1 << 19, MEMO = 64;
@@ -117,6 +118,9 @@ public final class Cells {
     public Cells(Normal source) { this.source = source; }
 
     public int epoch() { return epoch; }
+
+    /** Rails, cave air, unloaded space and other passable cells are not an open planting site. */
+    boolean clearAir(int x, int y, int z) { return source.block(x, y, z).is(Blocks.AIR); }
 
     private static long key(int x, int y, int z) {
         // 26 bits of X, 26 of Z, 12 of Y: every column of a world, each with a key of its own.
@@ -196,9 +200,26 @@ public final class Cells {
                 && shape.max(Direction.Axis.Z) >= 0.999 && shape.min(Direction.Axis.Y) <= 0.001 && shape.max(Direction.Axis.Y) >= 0.85;
     }
 
+    /** A full-size garden block keeps its shape, but its small blocks must never be harvestable copies. */
+    private static @Nullable BlockState gardenBulk(ResourceLocation id) {
+        if (!id.getNamespace().equals("microcosm")) return null;
+        return switch (id.getPath()) {
+            case "dewbell", "dewbell_stalk" -> Blocks.CYAN_TERRACOTTA.defaultBlockState();
+            case "sunbell_stalk" -> Blocks.GREEN_TERRACOTTA.defaultBlockState();
+            case "sunbell" -> Blocks.YELLOW_TERRACOTTA.defaultBlockState();
+            case "field_lantern" -> Blocks.ORANGE_TERRACOTTA.defaultBlockState();
+            default -> null;
+        };
+    }
+
     /** As {@link #classify}, but a block that cannot say its shape throws: for the test that walks every block. */
     static Cell classifyUnsafe(BlockState state, BlockState above) {
         if (state.isAir()) return EMPTY;
+        return classifyUnsafe(state, above, BuiltInRegistries.BLOCK.getKey(state.getBlock()));
+    }
+
+    /** Accept the source ID separately so vanilla-only tests can exercise modded lights of either shape. */
+    static Cell classifyUnsafe(BlockState state, BlockState above, ResourceLocation id) {
         boolean wet = !state.getFluidState().isEmpty();
         if (state.getBlock() instanceof LiquidBlock) return fluid(state, above);
         // Powder snow lets everything sink in, so it says it has no shape: to the small world it is a block of snow.
@@ -207,13 +228,18 @@ public final class Cells {
             if (state.getBlock() instanceof BaseTorchBlock) {
                 // A torch is a post of wood with a glowing head, standing in open air: the land goes on round its foot.
                 int[] boxes = boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
-                return new Cell(Kind.AIR, Blocks.STRIPPED_OAK_WOOD.defaultBlockState(), null, false, false, false, null, false, boxes, false, true);
+                return new Cell(Kind.AIR, state.getBlock(), Blocks.STRIPPED_OAK_WOOD.defaultBlockState(), null, false, false, false, null, false, boxes, false, true);
             }
             // Plants and other things you walk through: water plants leave their water, the rest leave nothing.
             if (wet) return fluid(state, above);
-            return plant(state) ? new Cell(Kind.PLANT, state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
+            return plant(state) ? new Cell(Kind.PLANT, state.getBlock(), state, null, false, false, false, null, false, NO_BOXES, false, false) : EMPTY;
         }
+        BlockState standIn = gardenBulk(id);
         if (wholeCube(shape)) {
+            if (standIn != null) {
+                boolean open = open(above);
+                return new Cell(Kind.SOLID, state.getBlock(), standIn, Profile.plain(standIn), open, !open, false, null, false, NO_BOXES, false, false);
+            }
             Profile profile = Profile.of(state);
             boolean hollow = state.getBlock() instanceof LeavesBlock;
             BlockState bulk = hollow ? leaves(state) : profile != null ? profile.core() : Bulk.of(state);
@@ -224,15 +250,15 @@ public final class Cells {
             if (profile == null) profile = Profile.plain(bulk);
             boolean aboveOpen = open(above);
             boolean covered = !aboveOpen && above.getFluidState().isEmpty() && wholeCube(above.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
-            return new Cell(Kind.SOLID, bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);
+            return new Cell(Kind.SOLID, state.getBlock(), bulk, profile, profile != null && aboveOpen, covered, hollow, sparse, false, NO_BOXES, false, false);
         }
-        BlockState bulk = state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
+        BlockState bulk = standIn != null ? standIn : state.getLightEmission() >= 10 ? Blocks.GLOWSTONE.defaultBlockState() : Bulk.substitute(state);
         int[] boxes = boxes(shape);
         boolean inWater = wet && state.getFluidState().is(Fluids.WATER);
         // A thin thing (a fence, a wall, a pane, a door) is no ground of its own: it stands in open air, and whatever
         // the block under it has for ground runs on round its foot, trees and all. In water it stays a thing in water.
-        if (!inWater && !Ledges.ledge(boxes)) return new Cell(Kind.AIR, bulk, null, false, false, false, null, false, boxes, false, false);
-        return new Cell(Kind.SHAPED, bulk, null, false, false, false, null, false, boxes, inWater, false);
+        if (!inWater && !Ledges.ledge(boxes)) return new Cell(Kind.AIR, state.getBlock(), bulk, null, false, false, false, null, false, boxes, false, false);
+        return new Cell(Kind.SHAPED, state.getBlock(), bulk, null, false, false, false, null, false, boxes, inWater, false);
     }
 
     private static Cell fluid(BlockState state, BlockState above) {
@@ -240,7 +266,7 @@ public final class Cells {
         BlockState bulk = (lava ? Blocks.LAVA : Blocks.WATER).defaultBlockState();
         // How it lies or flows in the normal world (its level), kept beside the still fluid it is made of: see Seas.
         BlockState flows = state.getBlock() instanceof LiquidBlock && state.getValue(LiquidBlock.LEVEL) != 0 ? bulk.setValue(LiquidBlock.LEVEL, state.getValue(LiquidBlock.LEVEL)) : null;
-        return new Cell(Kind.FLUID, bulk, null, false, false, false, flows, above.getFluidState().isEmpty(), NO_BOXES, false, false);
+        return new Cell(Kind.FLUID, state.getBlock(), bulk, null, false, false, false, flows, above.getFluidState().isEmpty(), NO_BOXES, false, false);
     }
 
     private static BlockState leaves(BlockState state) {

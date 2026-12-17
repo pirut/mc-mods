@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "category": "equipment",
+  "ingredients": [
+    {
+      "item": "microcosm:petal_sail"
+    },
+    {
+      "item": "microcosm:sun_resin"
+    },
+    {
+      "item": "minecraft:copper_ingot"
+    }
+  ],
+  "result": {
+    "id": "microcosm:sun_sail",
+    "count": 1
+  }
+}
