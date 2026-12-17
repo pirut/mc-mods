@@ -1,15 +1,19 @@
 package io.github.pirut.microcosm.client;
 
 import com.mojang.authlib.GameProfile;
+import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.CubicLevel;
+import io.github.pirut.chunks3.client.LevelPasses;
+import io.github.pirut.chunks3.platform.Loader;
 import io.github.pirut.microcosm.Extras;
 import io.github.pirut.microcosm.MicroSpace;
 import io.github.pirut.microcosm.Microcosm;
 import io.github.pirut.microcosm.Shrinking;
 import io.github.pirut.microcosm.Slots;
+import io.github.pirut.microcosm.mixin.client.DispatcherAccess;
 import io.github.pirut.microcosm.net.GiantsPayload;
 import io.github.pirut.microcosm.net.GiantsPayload.Giant;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
@@ -54,7 +58,7 @@ public final class GiantsClient {
         final Entity entity;
         double x, y, z, oldX, oldY, oldZ, toX, toY, toZ;
         float yRot, oldYRot, toYRot, xRot, oldXRot, toXRot, head, oldHead, toHead;
-        int steps;
+        int steps, drawnPass = -1;
         final Footfalls feet = new Footfalls();
         Ghost(Entity entity) { this.entity = entity; }
     }
@@ -285,11 +289,51 @@ public final class GiantsClient {
         return LevelRenderer.getLightColor(level, probe);
     }
 
-    /**
-     * Draws the giants. Call once a frame while the world is drawn, after its own entities.
-     *
-     * @param view the camera's rotation, for where the game has not already applied it
-     */
+    private static GiantBatch early;
+
+    /** Give the far terrain and water the giants' depth too. Only the plain, clear-air pass needs it. */
+    public static void beforeCutout(Matrix4f view, Camera camera, float partialTick) {
+        // A cancelled render can skip RETURN. Reclaim its buffers even if this view has no giants.
+        if (early != null) {
+            if (early.pass == LevelPasses.current() || LevelPasses.inFrame() != 0) return;
+            early.close();
+            early = null;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (tiny || GHOSTS.isEmpty() || mc.level == null || mc.level != world || mc.player == null
+                || !Shrinking.inside(mc.player) || !clearView(mc, camera) || camera != mc.gameRenderer.getMainCamera()
+                || Minecraft.useShaderTransparency() || Loader.INSTANCE.isModLoaded("iris")
+                || CubicLevel.at(mc.level, mc.player.getBlockX(), mc.player.getBlockZ()) == null) return;
+        Slots.Slot slot = Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
+        if (slot == null) return;
+        // Match LevelRenderer's entity lighting and camera transform, normally applied just after cutout.
+        if (mc.level.effects().constantAmbientLight()) Lighting.setupNetherLevel();
+        else Lighting.setupLevel();
+        var matrices = RenderSystem.getModelViewStack();
+        matrices.pushMatrix();
+        try {
+            matrices.mul(view);
+            RenderSystem.applyModelViewMatrix();
+            early = new GiantBatch();
+            ghosts(mc, new PoseStack(), camera, partialTick, slot, early.bodies, true);
+        } catch (RuntimeException | Error failure) {
+            endPass();
+            throw failure;
+        } finally {
+            matrices.popMatrix();
+            RenderSystem.applyModelViewMatrix();
+        }
+    }
+
+    /** Release this view's buffers even if a renderer omitted AFTER_ENTITIES. The near slice has its own projection. */
+    public static void endPass() {
+        if (early != null && early.pass == LevelPasses.current()) {
+            early.close();
+            early = null;
+        }
+    }
+
+    /** Both loaders call this after entities. Also used for the near slice. */
     public static void render(Matrix4f view, Camera camera, float partialTick) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null || mc.player == null) return;
@@ -315,13 +359,23 @@ public final class GiantsClient {
         // Giants and specks are told of in the normal world's places: a small player sees them through their slot.
         Slots.Slot slot = tiny ? null : Slots.CLIENT.atReal(mc.player.getBlockX(), mc.player.getBlockZ());
         if (!tiny && slot == null) return;
+        if (!tiny && clearView(mc, camera) && !drew) buffers.endBatch();
+        ghosts(mc, pose, camera, partialTick, slot, buffers, false);
+    }
+
+    private static void ghosts(Minecraft mc, PoseStack pose, Camera camera, float partialTick, Slots.Slot slot,
+            MultiBufferSource.BufferSource buffers, boolean beforeCutout) {
+        Vec3 eye = camera.getPosition();
+        EntityRenderDispatcher dispatcher = mc.getEntityRenderDispatcher();
+        GiantBatch batch = early != null && early.pass == LevelPasses.current() ? early : null;
         // A giant's eyes can be hundreds of blocks away, beyond the loaded cubes or inside a wall.
         // Keep the last local sample if the listener's cube is briefly missing too.
-        if (!tiny) localLight = light(mc.level, BlockPos.containing(mc.player.getEyePosition()), localLight);
+        if (!tiny && (beforeCutout || batch == null))
+            localLight = light(mc.level, BlockPos.containing(mc.player.getEyePosition()), localLight);
         // A change of render type may flush midway through the herd. Extend the fog for the whole
         // batch, leaving water, blindness and darkness alone. The lens adds its own distant haze.
         boolean clear = !tiny && clearView(mc, camera);
-        if (clear && !drew) buffers.endBatch();
+        boolean shadows = ((DispatcherAccess) dispatcher).microcosm$renderShadow();
         float fogStart = RenderSystem.getShaderFogStart(), fogEnd = RenderSystem.getShaderFogEnd();
         dispatcher.setRenderShadow(false);
         try {
@@ -329,9 +383,13 @@ public final class GiantsClient {
                 RenderSystem.setShaderFogStart(1.0e7F);
                 RenderSystem.setShaderFogEnd(2.0e7F);
             }
+            if (!beforeCutout && batch != null) batch.layers.endBatch();
             for (var entry : GHOSTS.int2ObjectEntrySet()) {
                 Ghost ghost = entry.getValue();
                 if (BROKEN.contains(ghost.entity.getType())) continue;
+                if (beforeCutout) {
+                    if (!GiantBatch.eligible(ghost.entity)) continue;
+                } else if (batch != null && ghost.drawnPass == batch.pass) continue;
                 double gx = Mth.lerp(partialTick, ghost.oldX, ghost.x), gy = Mth.lerp(partialTick, ghost.oldY, ghost.y), gz = Mth.lerp(partialTick, ghost.oldZ, ghost.z);
                 double x = tiny ? gx : slot.toRealX(gx), y = tiny ? TinySurface.displayY(gx, gy, gz) : slot.toRealY(gy), z = tiny ? gz : slot.toRealZ(gz);
                 float size = tiny ? 1.0F / MicroSpace.SCALE : MicroSpace.SCALE;
@@ -341,7 +399,9 @@ public final class GiantsClient {
                 pose.translate(x - eye.x, y - eye.y, z - eye.z);
                 pose.scale(size, size, size);
                 try {
-                    dispatcher.render(ghost.entity, 0, 0, 0, Mth.rotLerp(partialTick, ghost.oldYRot, ghost.yRot), partialTick, pose, buffers, lit);
+                    dispatcher.render(ghost.entity, 0, 0, 0, Mth.rotLerp(partialTick, ghost.oldYRot, ghost.yRot), partialTick, pose,
+                            beforeCutout ? batch.forEntity(ghost.entity) : buffers, lit);
+                    if (beforeCutout) ghost.drawnPass = batch.pass;
                 } catch (RuntimeException failure) {
                     BROKEN.add(ghost.entity.getType());
                     Microcosm.LOGGER.warn("Giant {} could not be drawn; leaving them out", ghost.entity.getType(), failure);
@@ -355,7 +415,7 @@ public final class GiantsClient {
         } finally {
             RenderSystem.setShaderFogStart(fogStart);
             RenderSystem.setShaderFogEnd(fogEnd);
-            dispatcher.setRenderShadow(true);
+            dispatcher.setRenderShadow(shadows);
         }
     }
 

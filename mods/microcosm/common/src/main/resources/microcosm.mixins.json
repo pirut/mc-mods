@@ -30,6 +30,7 @@
     "client.AbstractClientPlayerMixin",
     "client.CameraMixin",
     "client.CameraScaleMixin",
+    "client.DispatcherAccess",
     "client.EntityRenderDispatcherScaleMixin",
     "client.EntityRendererMixin",
     "client.FogRendererMixin",

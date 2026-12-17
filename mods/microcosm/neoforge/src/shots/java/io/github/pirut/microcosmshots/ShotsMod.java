@@ -154,6 +154,8 @@ public final class ShotsMod {
 
     private static final String SHRINKING_SHOT = "duo-02-big-sees-small-shrinking";
     private static final String SPYGLASS_SHOT = "duo-06d-big-spyglass";
+    private static final String DIAMOND_SHOT = "47-giant-villager-and-diamond";
+    private long nextDiamondSample, diamondDeadline;
     private float shrinkingScale = Float.NaN;
 
     // Software rendering can take longer than Small spends in the target scale range.
@@ -178,6 +180,8 @@ public final class ShotsMod {
                 if (shrinkingScale < 0.18F) throw new IllegalStateException("missed Small shrinking, scale " + shrinkingScale);
                 LOG.info("[shots] duo: Big sees Small shrinking at scale {}", shrinkingScale);
             } else if (++frames < 4) return;
+            if (EXPEDITION && name.equals(DIAMOND_SHOT) && !Minecraft.useShaderTransparency()
+                    && !net.neoforged.fml.ModList.get().isLoaded("iris") && !diamondVisible(mc)) return;
             if (name.equals(SPYGLASS_SHOT) && (!mc.player.isScoping() || !mc.options.getCameraType().isFirstPerson()
                     || noHud || mc.options.hideGui || !Double.isNaN(fov)))
                 throw new IllegalStateException("missing vanilla spyglass view");
@@ -193,9 +197,43 @@ public final class ShotsMod {
         }
     }
 
+    // At 46 degrees vertical FOV, measure both axes in 1/200ths of the image height from the top centre.
+    // Wait for the spinning diamond to face us. The lake used to leave just a thin cyan strip below y=0.69.
+    private boolean diamondVisible(Minecraft mc) {
+        long now = net.minecraft.Util.getMillis();
+        if (now < nextDiamondSample) return false;
+        nextDiamondSample = now + 150;
+        int cyan = 0, upper = 0;
+        try (var image = Screenshot.takeScreenshot(mc.getMainRenderTarget())) {
+            int w = image.getWidth(), h = image.getHeight();
+            for (int y = 108; y < 164; y++) {
+                for (int x = 30; x < 68 && w / 2 + x * h / 200 < w; x++) {
+                    int abgr = image.getPixelRGBA(w / 2 + x * h / 200, y * h / 200);
+                    int r = abgr & 255, g = abgr >> 8 & 255, b = abgr >> 16 & 255;
+                    if (g > r + 25 && b > r + 25 && g > 62 && Math.abs(g - b) < 35) {
+                        cyan++;
+                        if (y < 136) upper++;
+                    }
+                }
+            }
+        }
+        if (cyan >= 160 && upper >= 20) {
+            LOG.info("[shots] diamond facing camera, {} cyan samples, {} above lake", cyan, upper);
+            return true;
+        }
+        if (now < diamondDeadline) return false;
+        Screenshot.grab(out.toFile(), DIAMOND_SHOT + ".png", mc.getMainRenderTarget(), m -> {});
+        throw new IllegalStateException("No clear broadside diamond in 30s, last frame had " + cyan
+                + "/160 cyan samples and " + upper + "/20 above lake");
+    }
+
     CompletableFuture<Void> queueShot(String name) {
         CompletableFuture<Void> done = new CompletableFuture<>();
         frames = 0;
+        if (name.equals(DIAMOND_SHOT)) {
+            nextDiamondSample = net.minecraft.Util.getMillis();
+            diamondDeadline = nextDiamondSample + 30_000;
+        }
         pendingDone = done;
         pendingName = name;
         return done;
@@ -1954,21 +1992,33 @@ public final class ShotsMod {
                 }
             });
             stood = before;
+            Vec3 vantage = new Vec3(before[0], before[1] + 150, before[2]);
             server((level, p) -> {
                 p.getAbilities().mayfly = true;
                 p.getAbilities().flying = true;
                 p.onUpdateAbilities();
-                p.teleportTo(level, before[0], before[1] + 150, before[2], -86, 7);
+                p.teleportTo(level, vantage.x, vantage.y, vantage.z, -86, 7);
             });
-            // The player's own game lets go of flight when it has them on the ground: told again once they are up there.
-            Thread.sleep(300);
+            // Ground contact can cancel flight before the first teleport reaches the client.
+            waitClient("airborne above the meadow", () -> mc().player.getAbilities().mayfly && mc().player.getY() > vantage.y - 50);
             run(() -> {
                 mc().player.getAbilities().flying = true;
                 mc().player.onUpdateAbilities();
             });
-            // Keep the grass below the villager's nose.
-            look(-86, 7);
-            portrait("47-giant-villager-and-diamond", 46);
+            // Restore the exact viewpoint after any fall. Moving 40 blocks closer misses the distant water overlap.
+            server((level, p) -> {
+                p.getAbilities().flying = true;
+                p.onUpdateAbilities();
+                p.teleportTo(level, vantage.x, vantage.y, vantage.z, -86, 7);
+            });
+            BooleanSupplier hovering = () -> mc().player.getAbilities().flying
+                    && mc().player.position().distanceToSqr(vantage) < 0.001;
+            waitClient("hovering for the distant diamond", hovering);
+            Thread.sleep(15_000);
+            stage("distant water behind the giants", () -> {
+                if (!call(hovering::getAsBoolean)) throw new IllegalStateException("drifted from " + vantage);
+                portrait(DIAMOND_SHOT, 46);
+            });
             server((level, p) -> p.teleportTo(level, before[0] + 40, before[1] + 150, before[2], 90, 45));
             Thread.sleep(15_000);
             LOG.info("[shots] from above {}", where());
