@@ -1,0 +1,27 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "microcosm:sun_resin"
+    },
+    "title": {
+      "translate": "advancements.microcosm.sun_resin.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.sun_resin.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "has_sun_resin": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:sun_resin"
+          }
+        ]
+      }
+    }
+  }
+}

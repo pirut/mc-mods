@@ -4,6 +4,8 @@ import io.github.pirut.microcosm.net.JournalPayload;
 import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 import javax.annotation.Nullable;
 import net.minecraft.advancements.AdvancementHolder;
 import net.minecraft.advancements.AdvancementProgress;
@@ -48,11 +50,17 @@ public final class FieldJournal {
 
     private static String chapterPath(int index) { return "journal/" + index / PER_CHAPTER; }
 
-    static void record(ServerPlayer player, String name) {
+    static void record(ServerPlayer player, String name, DiscoveryTrail trail) {
+        record(name, trail, path -> {
+            AdvancementHolder chapter = player.server.getAdvancements().get(Microcosm.id(path));
+            return chapter != null && chapter.value().criteria().containsKey(name)
+                    && player.getAdvancements().award(chapter, name);
+        }, () -> seen(player));
+    }
+
+    static void record(String name, DiscoveryTrail trail, Predicate<String> award, LongSupplier progress) {
         int index = index(name);
-        if (index < 0) return;
-        AdvancementHolder chapter = player.server.getAdvancements().get(Microcosm.id(chapterPath(index)));
-        if (chapter != null && chapter.value().criteria().containsKey(name)) player.getAdvancements().award(chapter, name);
+        if (index >= 0 && award.test(chapterPath(index))) trail.stamped(index, progress.getAsLong());
     }
 
     /** Read the player's vanilla progress on demand, including partial chapters and changes since a pack reload. */
@@ -77,6 +85,7 @@ public final class FieldJournal {
     }
 
     public static void open(ServerPlayer player) {
+        Discovery.journalOpened(player);
         sender.accept(player, new JournalPayload(seen(player), index(Discovery.current(player))));
     }
 }

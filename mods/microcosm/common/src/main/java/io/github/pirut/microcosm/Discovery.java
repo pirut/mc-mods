@@ -83,6 +83,16 @@ public final class Discovery {
         if (Extras.SMALL_SOUNDS.on()) player.playNotifySound(SoundEvents.AMETHYST_BLOCK_CHIME, SoundSource.PLAYERS, 0.28F, pitch);
     }
 
+    static void prompt(ServerPlayer player) {
+        Discovery visit = ACTIVE.get(player);
+        if (visit != null) visit.trail.prompt();
+    }
+
+    static void journalOpened(ServerPlayer player) {
+        Discovery visit = ACTIVE.get(player);
+        if (visit != null) visit.trail.dismissGear();
+    }
+
     /** Reuse the regular survey. Opening a journal never samples terrain or assigns a slot. */
     static @Nullable String current(ServerPlayer player) {
         Discovery visit = ACTIVE.get(player);
@@ -97,17 +107,31 @@ public final class Discovery {
         String name = cell == null ? null : landscape(cell);
         if (trail.sample(name)) award(player, "landscapes");
         String surveyed = trail.survey(player.hasEffect(MobEffects.FIRE_RESISTANCE));
-        if (surveyed != null) FieldJournal.record(player, surveyed);
+        if (surveyed != null) FieldJournal.record(player, surveyed, trail);
         // The countdown owns the action bar while the player holds the rescue gesture.
         if (Shrinking.escaping(player)) return;
         DiscoveryTrail.Cue cue = trail.cue(LostRay.survival(player), LostRay.hasRay(player));
-        if (cue == DiscoveryTrail.Cue.RESCUE) {
-            player.displayClientMessage(Component.translatable("microcosm.discovery.rescue"), true);
-        } else if (cue != DiscoveryTrail.Cue.NONE && cell != null) {
-            String key = cue == DiscoveryTrail.Cue.ARRIVAL ? "microcosm.discovery.arrival" : "microcosm.discovery.landscape";
-            player.displayClientMessage(Component.translatable(key,
-                    Component.translatable("microcosm.landscape." + name).withStyle(ChatFormatting.AQUA),
-                    cell.original().getName()), true);
+        switch (cue) {
+            case NONE -> {}
+            case RESCUE -> player.displayClientMessage(Component.translatable("microcosm.discovery.rescue"), true);
+            case ARRIVAL, LANDSCAPE -> {
+                if (cell == null) return;
+                String key = cue == DiscoveryTrail.Cue.ARRIVAL ? "microcosm.discovery.arrival" : "microcosm.discovery.landscape";
+                player.displayClientMessage(Component.translatable(key,
+                        Component.translatable("microcosm.landscape." + name).withStyle(ChatFormatting.AQUA),
+                        cell.original().getName()), true);
+            }
+            case GEAR -> {
+                if (player.isHolding(stack -> stack.getItem() instanceof ShrinkRayItem ray
+                        && !player.getCooldowns().isOnCooldown(ray))) {
+                    player.displayClientMessage(Component.translatable("microcosm.discovery.gear"), true);
+                }
+            }
+            case HIGH_LIFT, MAX_LIFT, PRISM_WAKE -> {
+                String key = "microcosm.discovery." + cue.name().toLowerCase(java.util.Locale.ROOT);
+                player.displayClientMessage(Component.translatable(key).withStyle(ChatFormatting.GOLD), true);
+                chime(player, 1.75F);
+            }
         }
     }
 

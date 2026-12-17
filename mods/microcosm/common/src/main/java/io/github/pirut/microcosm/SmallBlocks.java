@@ -144,6 +144,7 @@ public final class SmallBlocks {
 
     /** Tells a player something over their hotbar. */
     public static void say(Player player, String key) {
+        if (player instanceof ServerPlayer server) Discovery.prompt(server);
         player.displayClientMessage(Component.translatable(key), true);
     }
 }

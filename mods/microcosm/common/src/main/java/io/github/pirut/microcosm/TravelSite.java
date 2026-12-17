@@ -3,6 +3,7 @@ package io.github.pirut.microcosm;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.ServerCubeWorld;
+import io.github.pirut.microcosm.gen.MicroGenerator;
 import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 import javax.annotation.Nullable;
@@ -79,17 +80,21 @@ final class TravelSite {
     @Nullable Vec3 find(ServerPlayer player, boolean flying) {
         ServerLevel level = player.serverLevel();
         return find(level, body -> level.getWorldBorder().getDistanceToBorder(body.getCenter().x, body.getCenter().z) >= 0.3
-                && level.noCollision(player, body), flying);
+                && level.noCollision(player, body), flying, Microcosm.generator(level));
     }
 
     /** Recheck a previously chosen landing. A newly opened hole is as unsafe as a newly closed roof. */
     boolean stillSafe(ServerPlayer player, Vec3 feet, boolean flying) {
         ServerLevel level = player.serverLevel();
-        return (flying || Math.abs(surface(level, feet.x, feet.z) - feet.y) < EPS)
+        return (flying || Math.abs(surface(level, feet.x, feet.z, Microcosm.generator(level)) - feet.y) < EPS)
                 && clearAt(player, feet, 1);
     }
 
     @Nullable Vec3 find(BlockGetter level, Predicate<AABB> free, boolean flying) {
+        return find(level, free, flying, null);
+    }
+
+    @Nullable Vec3 find(BlockGetter level, Predicate<AABB> free, boolean flying, @Nullable MicroGenerator generator) {
         if (flying && clear(level, free, at)) return at;
         Vec3 best = null;
         double nearest = Double.POSITIVE_INFINITY;
@@ -103,12 +108,12 @@ final class TravelSite {
                 double x = fine ? at.x + dx / 8.0 : Mth.floor(at.x) + dx + 0.5;
                 double z = fine ? at.z + dz / 8.0 : Mth.floor(at.z) + dz + 0.5;
                 if (!fine && ring == 0) {
-                    Vec3 exact = new Vec3(at.x, surface(level, at.x, at.z), at.z);
+                    Vec3 exact = new Vec3(at.x, surface(level, at.x, at.z, generator), at.z);
                     if (clear(level, free, exact)) return exact;
                 }
                 double horizontal = Mth.square(x - at.x) + Mth.square(z - at.z);
                 if (horizontal >= nearest || horizontal > Mth.square(search.radius)) continue;
-                double y = surface(level, x, z);
+                double y = surface(level, x, z, generator);
                 double distance = horizontal + Mth.square(y - at.y);
                 if (!(distance < nearest)) continue;
                 Vec3 feet = new Vec3(x, y, z);
@@ -126,8 +131,17 @@ final class TravelSite {
      * Once there is air over it we must fit under any roof there. Never climb through that roof
      * to stand on its top, or look through an unsafe floor for a cave underneath.
      */
-    private double surface(BlockGetter level, double x, double z) {
+    private double surface(BlockGetter level, double x, double z, @Nullable MicroGenerator generator) {
         int start = Mth.floor(at.y);
+        // Standing on a full-size leaf maps to the hollow space below its raised crown.
+        // Check the actual block at the predicted surface. Never scan up through air for a roof.
+        if (search == Search.ENTRY && generator != null && MicroSpace.local(start) == 0 && Math.abs(at.y - start) < EPS) {
+            int floor = generator.crownFloor(Mth.floor(x), start, Mth.floor(z));
+            if (floor > start && CubeWorld.inRange(floor)) {
+                double height = top(level, x, floor, z);
+                return height <= at.y + search.up + EPS ? height : Double.NaN;
+            }
+        }
         double top = Double.NaN;
         for (int y = start; y <= start + search.up && CubeWorld.inRange(y); y++) {
             double height = top(level, x, y, z);

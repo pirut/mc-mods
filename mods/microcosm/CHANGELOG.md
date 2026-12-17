@@ -9,16 +9,31 @@
 - Collect stamps for 32 landscapes and earn eight optional advancements. The journal counts visits from
   this update onward. You keep your progress on the original five advancements. Only the eighth expedition
   requires a Lava Sea stamp, which you can earn with Fire Resistance active.
-- While tiny, crouch and use the ray on a banner to mark a spot, then hold the ray to find it at either
-  size in the Overworld. The mark stays with the ray, even if you give it away or break the banner.
+- Break blue Dewbell heads on open grass or dirt for Dew Silk and amber Sunbell heads on sand or red
+  sand for Sun Resin. Press **G** in the journal for recipes, flight controls and your next launch goal.
+- Hold Use while falling to glide with a Petal Sail. Upgrade to a Sun Sail to launch from solid ground.
+  You can glide during the four-second launch cooldown. Release Use and normal fall damage
+  resumes from that height. Both sails work only in the mapped tiny world.
+- Complete any two journal chapters for more lift and any four for maximum lift. All eight add a prismatic
+  trail. Your progress works with borrowed sails too.
+- While tiny, crouch and use the ray on a Field Lantern or banner to mark camp. Hold the ray to find it at
+  either size in the Overworld. The mark stays with the ray even if you give it away or break the marker.
 - Bees and fish now appear among the real small blocks. They're scenery. Each player can turn them off
   with the `bees` and `fish` settings.
-- Lost your ray in Survival? Empty both hands, look straight up and crouch for three seconds. The countdown
-  resets if you stop. This works only when you have no ray in your inventory or on the cursor.
+- Lost your ray in Survival or Adventure? Empty both hands, look straight up and crouch for three seconds.
+  The countdown resets if you stop. This works only when you have no ray in your inventory or on the cursor.
+- Fixed holes in Treetops so you can shrink onto leaves and walk across the hollow crowns.
 - Travel waits for loaded ground and checks for hazards and headroom. Interrupted trips check for a safe
   return nearby, then near world spawn in the Cubic Overworld. Travel sounds respect `small_sounds`.
 - Giant footsteps now follow moving creatures in the small world. Large raindrops splash on exposed surfaces.
   Use `giant_steps` and `small_rain` to switch these effects off independently.
+- Giant footsteps no longer cause fall damage on level ground or interrupt a fall or glide.
+- Fixed a bug that could freeze giants when you shrank.
+- On Fast or Fancy graphics without Iris, distant water stays behind giant vanilla mobs, non-block
+  items and solid block drops. Glass, ice, plants, torches and other non-solid blocks still use the
+  regular item renderer.
+- Distant meadows keep their grass color when the view skips over the thin grass surface.
+- Fixed dark lines that appeared on open water when viewed from above.
 - Changes to normal blocks wait to reshape occupied cubes until players move clear. Edited cubes and block
   entities retain Chunks3's existing protection.
 - New slot tables include a checksum. Microcosm saves new mappings before use and writes normal block edits

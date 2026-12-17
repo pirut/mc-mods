@@ -82,7 +82,11 @@ public final class Depths {
                 }
             }
         }
-        Entity self = camera.isDetached() ? null : camera.getEntity();
+        // The server can still have the local player's box down at the anchor. The near pass draws only
+        // small terrain, so it must end before the player as rendered, even between the server's corrections.
+        AABB model = SmallCamera.model(camera);
+        if (model != null) best = Math.min(best, Math.sqrt(model.distanceToSqr(eye)));
+        Entity self = camera.isDetached() && model == null ? null : camera.getEntity();
         for (Entity entity : mc.level.getEntities(self, new AABB(eye, eye).inflate(best))) {
             AABB box = entity.getBoundingBox();
             best = Math.min(best, away(eye, box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ));

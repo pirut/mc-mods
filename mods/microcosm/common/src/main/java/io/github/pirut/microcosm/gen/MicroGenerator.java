@@ -2,6 +2,7 @@ package io.github.pirut.microcosm.gen;
 
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.PalettedContainerDeepCopy;
 import io.github.pirut.chunks3.ServerCubeWorld;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.CubeGenerator;
@@ -48,6 +49,7 @@ import net.minecraft.world.level.chunk.PalettedContainer;
 public final class MicroGenerator implements CubeGenerator {
     public static final String ID = "microcosm-v1";
     private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+    private static final BlockState STILL_WATER = Blocks.WATER.defaultBlockState();
     /** The far level whose voxels are one normal block: from here up the main generator's far terrain is used. */
     private static final int NORMAL_LEVEL = MicroSpace.SHIFT;
 
@@ -64,6 +66,10 @@ public final class MicroGenerator implements CubeGenerator {
     @Nullable private volatile ServerLevel level;
 
     public MicroGenerator(long seed, Registry<Biome> biomes, CubeGenerator main, Edits edits) {
+        this(seed, biomes, main, edits, Gardens.Heads.registered());
+    }
+
+    MicroGenerator(long seed, Registry<Biome> biomes, CubeGenerator main, Edits edits, Gardens.Heads heads) {
         this.main = main;
         this.edits = edits;
         this.source = new Source(main, edits);
@@ -77,7 +83,7 @@ public final class MicroGenerator implements CubeGenerator {
 
             @Override public boolean settled(int x, int y, int z) { return live(x, y, z) != null; }
         });
-        this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed));
+        this.terrain = new MicroTerrain(cells, MicroTerrain.seedOf(seed), heads);
         this.biomes = biomes;
         this.biomeIds = biomes.asHolderIdMap();
         this.plains = biomes.getHolderOrThrow(Biomes.PLAINS);
@@ -311,6 +317,16 @@ public final class MicroGenerator implements CubeGenerator {
         for (int dy = -BELOW; dy <= ABOVE; dy++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
             hash = hash * 31 + Block.getId(source.block(nx + dx, ny + dy, nz + dz));
         }
+        // Only cubes with actual garden blocks need a new revision in existing worlds. Chunks3 keeps edited cubes.
+        int ly = MicroSpace.local(slot.iy(cubeY << 4));
+        if (ly < Gardens.LIMIT && terrain.garden(nx, ny, nz).touches(MicroSpace.local(ox), ly, MicroSpace.local(oz))) {
+            hash ^= 0x42454C4C;
+        }
+        // A raised leaf shell can straddle the top cube of the leaves and either of the first two above.
+        if ((ly == MicroSpace.SCALE - 16 || ly < InPlace.RELIEF)
+                && terrain(slot).crownTouches(nx, ny, nz, MicroSpace.local(ox), ly, MicroSpace.local(oz))) {
+            hash ^= 0x4C454146;
+        }
         return hash == 0 ? 1 : hash;
     }
 
@@ -368,7 +384,7 @@ public final class MicroGenerator implements CubeGenerator {
         int ix = slot.ix(x), iy = slot.iy(y), iz = slot.iz(z);
         MicroTerrain terrain = terrain(slot);
         if (InPlace.open(terrain, ix, iy, iz)) {
-            BlockState made = InPlace.made(terrain, ix, iy, iz);
+            BlockState made = InPlace.made(terrain, ix, iy, iz, plants);
             return plants || made.blocksMotion() || !made.getFluidState().isEmpty() ? made : AIR;
         }
         return inside(terrain, ix, iy, iz);
@@ -379,6 +395,18 @@ public final class MicroGenerator implements CubeGenerator {
      * from X 0 and Z 0, and the view takes each for the normal block of the slot's own sector.
      */
     private MicroTerrain terrain(Slots.Slot slot) { return terrain.near(slot.baseX() + Slots.SPAN / 2, slot.baseZ() + Slots.SPAN / 2); }
+
+    /** Expected support when shrinking from the top of a leaf, or the original search height elsewhere. */
+    public int crownFloor(int x, int y, int z) {
+        Slots.Slot slot = slots.atReal(x, z);
+        if (slot == null) return y;
+        int nx = slot.normalX(x), ny = slot.normalY(y), nz = slot.normalZ(z);
+        Cell below = cells.at(nx, ny - 1, nz);
+        if (!below.hollow() || !below.openTop()) return y;
+        int base = MicroSpace.microY(ny);
+        int ground = terrain(slot).groundY(MicroSpace.ORIGIN_X + slot.ix(x), slot.iz(z), base + 1);
+        return ground == Integer.MIN_VALUE ? y : y + InPlace.RELIEF + (ground - base);
+    }
 
     /** What stands between one slot and the next, which holds another part of the world: nothing is seen of it, and no water passes. */
     private static final BlockState WALL = Blocks.BARRIER.defaultBlockState();
@@ -551,39 +579,131 @@ public final class MicroGenerator implements CubeGenerator {
         main.farColumn(normalLevel, normalColumnX, normalColumnZ, normal);
         List<LevelChunkSection> sections = new ArrayList<>(normal.sections);
         int bottom = normal.bottom;
-        if (normalLevel == 0) bottom = overlay(normalColumnX, normalColumnZ, bottom, sections);
+        if (normalLevel == 0) overlay(normalColumnX, normalColumnZ, normal, sections);
         // The slot's lowest normal block is the world's floor: so many sections of this level down.
         int shift = Math.floorDiv(slot.baseY(), width) - (CubeWorld.MIN_Y >> (level + 4));
         int lowest = CubeWorld.MIN_Y >> (level + 4), highest = CubeWorld.MAX_Y >> (level + 4);
         int first = Math.max(0, lowest - (bottom - shift));
         int last = Math.min(sections.size(), highest - (bottom - shift) + 1);
         if (first >= last) return;
+        seaSurface(slot, x0, z0, normalLevel, normal, sections, out);
         out.bottom = bottom - shift + first;
         out.sections.addAll(sections.subList(first, last));
     }
 
-    /** Lays the changed blocks of a 16 by 16 column of normal blocks over its far sections; returns the new bottom. */
-    private int overlay(int chunkX, int chunkZ, int bottom, List<LevelChunkSection> sections) {
-        int[] base = {bottom};
+    // A normal drop moves the whole stack. Use it only as a depth measurement for an
+    // exposed sea voxel, and only when it agrees with still water at this sea level.
+    private void seaSurface(Slots.Slot slot, int x0, int z0, int normalLevel, FarColumn normal,
+                            List<LevelChunkSection> sections, FarColumn out) {
+        int sea = main.seaLevel();
+        if (sea < slot.baseY() || sea >= slot.baseY() + Slots.SPAN_Y) return;
+        int voxel = 1 << normalLevel, row = sea >> normalLevel, index = (row >> 4) - normal.bottom;
+        if (index < 0 || index >= sections.size() || sections.get(index) == null) return;
+        int drop = Math.round((voxel - Math.floorMod(sea, voxel) - Far.WATER_SURFACE) * Far.DROP_UNIT);
+        BlockState water = Far.water(voxel - drop / (float) Far.DROP_UNIT, voxel);
+        if (water == null || water == STILL_WATER) return;
+        LevelChunkSection section = sections.get(index);
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            if (Short.toUnsignedInt(normal.drops[x + 16 * z]) != drop
+                    || section.getBlockState(x, row & 15, z) != STILL_WATER || covered(sections, index, x, row & 15, z)) continue;
+            int nx = x0 + x * voxel, nz = z0 + z * voxel;
+            if (normalEditsIn(nx, nz, voxel)
+                    || out.editedIn(slot.realX(nx * MicroSpace.SCALE), slot.realZ(nz * MicroSpace.SCALE), voxel * MicroSpace.SCALE)) continue;
+            writable(normal, sections, index).setBlockState(x, row & 15, z, water, false);
+        }
+    }
+
+    private static boolean covered(List<LevelChunkSection> sections, int index, int x, int y, int z) {
+        for (int i = index; i < sections.size(); i++) {
+            LevelChunkSection section = sections.get(i);
+            if (section == null) continue;
+            for (int h = i == index ? y + 1 : 0; h < 16; h++) if (!section.getBlockState(x, h, z).isAir()) return true;
+        }
+        return false;
+    }
+
+    private boolean normalEditsIn(int x, int z, int voxel) {
+        for (int dz = 0; dz < voxel; dz++) for (int dx = 0; dx < voxel; dx++) {
+            if (edits.lowest(x + dx, z + dz) != Integer.MAX_VALUE) return true;
+        }
+        return false;
+    }
+
+    // The list is local but its sections can still belong to the normal generator.
+    private static LevelChunkSection writable(FarColumn normal, List<LevelChunkSection> sections, int index) {
+        LevelChunkSection section = sections.get(index);
+        if (index < normal.sections.size() && section == normal.sections.get(index)) {
+            section = new LevelChunkSection(copyStates(section.getStates()), section.getBiomes());
+            sections.set(index, section);
+        }
+        return section;
+    }
+
+    // Vanilla copy() keeps the source palette's resize handler. Adding a 17th state would
+    // grow the source while the copy still has only four bits per voxel.
+    private static PalettedContainer<BlockState> copyStates(PalettedContainer<BlockState> source) {
+        if (source instanceof PalettedContainerDeepCopy.ContainerHook<?> hook) {
+            try {
+                @SuppressWarnings("unchecked")
+                var states = (PalettedContainerDeepCopy.ContainerHook<BlockState>) hook;
+                return states.chunks3$deepCopy();
+            } catch (RuntimeException unsupported) {
+                // A modded palette may not support the Chunks3 fast copy.
+            }
+        }
+        var copy = source.recreate();
+        BlockState fill = copy.get(0, 0, 0);
+        for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) {
+            BlockState state = source.get(x, y, z);
+            if (state != fill) copy.getAndSetUnchecked(x, y, z, state);
+        }
+        return copy;
+    }
+
+    /** Lays the changed blocks of a 16 by 16 column of normal blocks over its far sections. */
+    private void overlay(int chunkX, int chunkZ, FarColumn normal, List<LevelChunkSection> sections) {
         edits.forEachIn(chunkX, chunkZ, (x, y, z, state) -> {
-            int index = (y >> 4) - base[0];
+            int index = (y >> 4) - normal.bottom;
             if (index < 0 || index >= Far.MAX_SECTIONS) return;
             while (sections.size() <= index) sections.add(null);
-            LevelChunkSection section = sections.get(index);
-            if (section == null) {
+            if (sections.get(index) == null) {
                 if (state.isAir()) return;
-                section = section(AIR, plains);
-                sections.set(index, section);
+                sections.set(index, section(AIR, plains));
             }
-            section.setBlockState(x & 15, y & 15, z & 15, state.isAir() ? AIR : farState(state), false);
+            writable(normal, sections, index).setBlockState(x & 15, y & 15, z & 15, state.isAir() ? AIR : farState(state), false);
         });
-        return base[0];
     }
 
     /** A block as far terrain shows it: whole cubes only. */
     private static BlockState farState(BlockState state) {
         Cell cell = Cells.classify(state, AIR);
         return cell.kind() == Kind.AIR || cell.kind() == Kind.PLANT ? AIR : cell.kind() == Kind.SOLID && cell.profile() != null ? cell.profile().top() : cell.bulk();
+    }
+
+    // A coarse centre can fall below a meadow's one-block grass skin. Keep the voxel
+    // in place and borrow only the visible grass between this centre and the next.
+    private boolean meadowTop(Slots.Slot slot, int x, int y, int z, int voxel) {
+        int ny = slot.normalY(y + voxel - 1), base = slot.realY(ny << MicroSpace.SHIFT);
+        if (y >= base + InPlace.RELIEF - 1) return false;
+        int nx = slot.normalX(x), nz = slot.normalZ(z);
+        if (source.top(nx, nz) != ny - 1 || cells.at(nx, ny - 1, nz).profile() != Profile.MEADOW) return false;
+        int zero = MicroSpace.microY(ny);
+        int ground = terrain(slot).groundY(MicroSpace.ORIGIN_X + slot.ix(x), slot.iz(z), zero + 1);
+        if (ground == Integer.MIN_VALUE) return false;
+        int top = base + InPlace.RELIEF + (ground - zero);
+        // At a shore or cliff the actual block can differ from the meadow profile.
+        return top > y && top < y + voxel && real(slot, x, top, z, false).is(Blocks.GRASS_BLOCK);
+    }
+
+    // A flowing pool can have still blocks inside it. Check the normal source as well as
+    // the actual water line, which may be sand or rock at the edge of a lake.
+    private boolean openWater(Slots.Slot slot, int x, int top, int z) {
+        int nx = slot.normalX(x), ny = slot.normalY(top), nz = slot.normalZ(z);
+        Cell cell = cells.at(nx, ny, nz);
+        return cell.original() == Blocks.WATER && cell.sparse() == null && cell.surface()
+                && source.top(nx, nz) == ny
+                && real(slot, x, top, z, false) == STILL_WATER
+                && real(slot, x, top + 1, z, false).isAir();
     }
 
     /** A far column whose voxels are smaller than a normal block: sampled from the micro-world itself, without its small plants. */
@@ -610,14 +730,37 @@ public final class MicroGenerator implements CubeGenerator {
         bottom = Math.max(bottom, highest - Far.MAX_SECTIONS + 1);
         out.bottom = bottom;
         Holder<Biome> biome = biomeAt(x0 + width / 2, regionTop(slot, high), z0 + width / 2);
+        // Only the voxel containing the water line needs a fractional fill. Its centre
+        // can lie in air (level 4) or in the lake (level 5). Leave the bed in place.
+        int waterRow = Seas.TOP / voxel * voxel;
+        BlockState waterTop = level == Far.FINEST_LEVEL ? null : Far.water(Seas.TOP - waterRow + Far.WATER_SURFACE, voxel);
+        boolean coarse = level > Far.FINEST_LEVEL && level < NORMAL_LEVEL;
         for (int index = 0; index <= highest - bottom; index++) {
             int y0 = (bottom + index) * width;
             LevelChunkSection section = null;
-            for (int cz = 0; cz < 16; cz++) for (int cx = 0; cx < 16; cx++) for (int vy = 0; vy < 16; vy++) {
-                BlockState state = real(slot, x0 + cx * voxel + half, y0 + vy * voxel + half, z0 + cz * voxel + half, level == Far.FINEST_LEVEL);
-                if (state.isAir()) continue;
-                if (section == null) section = section(AIR, biome);
-                section.setBlockState(cx, vy, cz, state, false);
+            // The dirt and the first air above it can fall in different sections.
+            LevelChunkSection previous = coarse && index > 0 ? out.sections.get(index - 1) : null;
+            for (int cz = 0; cz < 16; cz++) for (int cx = 0; cx < 16; cx++) {
+                int x = x0 + cx * voxel + half, z = z0 + cz * voxel + half;
+                BlockState below = previous == null ? AIR : previous.getBlockState(cx, 15, cz);
+                for (int vy = 0; vy < 16; vy++) {
+                    int y = y0 + vy * voxel + half;
+                    BlockState state = real(slot, x, y, z, level == Far.FINEST_LEVEL);
+                    if (waterTop != null && MicroSpace.local(slot.iy(y - half)) == waterRow
+                            && (state == STILL_WATER || state.isAir() && below == STILL_WATER)
+                            && openWater(slot, x, y - half + Seas.TOP - waterRow, z)
+                            && !out.editedIn(x - half, z - half, voxel)) {
+                        state = waterTop;
+                    }
+                    if (!state.isAir()) {
+                        if (section == null) section = section(AIR, biome);
+                        section.setBlockState(cx, vy, cz, state, false);
+                    } else if (coarse && below.is(Blocks.DIRT)
+                            && meadowTop(slot, x, y - voxel, z, voxel) && !out.editedIn(x - half, z - half, voxel)) {
+                        (vy == 0 ? previous : section).setBlockState(cx, (vy - 1) & 15, cz, Profile.MEADOW.top(), false);
+                    }
+                    below = state;
+                }
             }
             out.sections.add(section);
         }

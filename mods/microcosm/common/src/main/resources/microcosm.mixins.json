@@ -30,6 +30,7 @@
     "client.AbstractClientPlayerMixin",
     "client.CameraMixin",
     "client.CameraScaleMixin",
+    "client.DispatcherAccess",
     "client.EntityRenderDispatcherScaleMixin",
     "client.EntityRendererMixin",
     "client.FogRendererMixin",
@@ -41,6 +42,9 @@
     "client.LocalPlayerScaleMixin",
     "client.MinecraftMixin",
     "client.PickMixin",
+    "client.SailAdvancementsAccess",
+    "client.SailControlsMixin",
+    "client.SailPoseMixin",
     "client.WorldCreationUiStateMixin"
   ],
   "injectors": {

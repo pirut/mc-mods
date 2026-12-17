@@ -25,6 +25,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The normal world seen from the micro-world: the players, mobs and things round the spot a small player stands on
@@ -89,8 +90,8 @@ public final class Giants {
     private static final Map<UUID, Integer> BRUSHED = new HashMap<>();
 
     /**
-     * A giant that walks over a small player does not notice them, but they notice it: they are flung clear of its
-     * foot, unhurt. {@code x}, {@code y}, {@code z} are where the player is in the normal world.
+     * A giant's foot sweeps a grounded player sideways. A drop over an edge still counts as a fall.
+     * {@code x}, {@code y}, {@code z} are where the player is in the normal world.
      */
     private static void brush(ServerPlayer player, Entity giant, double x, double y, double z) {
         double dx = giant.getX() - giant.xo, dz = giant.getZ() - giant.zo;
@@ -98,19 +99,28 @@ public final class Giants {
         AABB box = giant.getBoundingBox();
         if (x < box.minX - 0.04 || x > box.maxX + 0.04 || z < box.minZ - 0.04 || z > box.maxZ + 0.04 || y < box.minY - 0.3 || y > box.minY + 0.3) return;
         if (player.getAbilities().flying || player.isSpectator() || Shrinking.onTrip(player)) return;
-        Integer last = BRUSHED.get(player.getUUID());
-        if (last != null && player.tickCount - last >= 0 && player.tickCount - last < 15) return;
+        boolean gliding = player.isFallFlying() || player.getUseItem().getItem() instanceof SailItem;
+        if (!canBrush(player.onGround(), player.fallDistance, gliding, player.tickCount, BRUSHED.get(player.getUUID()))) return;
         BRUSHED.put(player.getUUID(), player.tickCount);
+        player.setDeltaMovement(brushMotion(x - giant.getX(), z - giant.getZ(), dx, dz));
+        player.hurtMarked = true;
+    }
+
+    static boolean canBrush(boolean onGround, float fallDistance, boolean gliding, int tick, Integer last) {
+        if (!onGround || fallDistance > 0 || gliding) return false;
+        return last == null || tick - last < 0 || tick - last >= 15;
+    }
+
+    static Vec3 brushMotion(double ax, double az, double dx, double dz) {
         // Away from the middle of the giant, or along its way if they are right under it.
-        double ax = x - giant.getX(), az = z - giant.getZ(), far = Math.sqrt(ax * ax + az * az);
+        double far = Math.sqrt(ax * ax + az * az);
         if (far < 0.02) {
             far = Math.sqrt(dx * dx + dz * dz);
             ax = dx;
             az = dz;
         }
-        player.setDeltaMovement(ax / far * 2.4, 1.0, az / far * 2.4);
-        player.hurtMarked = true;
-        player.fallDistance = 0;
+        // 0.52 survives packet rounding and rises 1.84 blocks, leaving room for a one-block step down.
+        return new Vec3(ax / far * 2.4, 0.52, az / far * 2.4);
     }
 
     static void tick(MinecraftServer server) {
@@ -143,6 +153,8 @@ public final class Giants {
                 BlockPos spot = BlockPos.containing(x, y, z);
                 level.getChunkSource().addRegionTicket(TICKET, new ChunkPos(spot), 3, player.getUUID());
                 world.keepAround(new Hold(player.getUUID()), spot);
+                // The hold alone cannot reload cubes that unloaded while the player shrank.
+                world.readyAround(spot);
             }
             if (player.tickCount % EVERY != 0) continue;
             AABB box = new AABB(x - REACH, y - REACH_UP, z - REACH, x + REACH, y + REACH_UP, z + REACH);

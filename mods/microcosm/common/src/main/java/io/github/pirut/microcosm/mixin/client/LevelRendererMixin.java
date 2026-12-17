@@ -1,12 +1,18 @@
 package io.github.pirut.microcosm.mixin.client;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.PoseStack;
+import io.github.pirut.microcosm.client.SmallCamera;
 import net.minecraft.client.Camera;
 import net.minecraft.client.CloudStatus;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.FogRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
@@ -28,6 +34,23 @@ abstract class LevelRendererMixin {
     private static final float NEAR = 0.05F;
 
     @Unique private boolean microcosm$early, microcosm$drawing;
+
+    /** Draw the local model on the same rising surface as the camera. Only omit it if the wall left the eye inside. */
+    @WrapOperation(method = "renderEntity", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/renderer/entity/EntityRenderDispatcher;render(Lnet/minecraft/world/entity/Entity;DDDFFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V"))
+    private void microcosm$localModel(EntityRenderDispatcher dispatcher, Entity entity, double x, double y, double z,
+            float yaw, float partialTick, PoseStack pose, MultiBufferSource buffers, int light, Operation<Void> render) {
+        Minecraft mc = Minecraft.getInstance();
+        if (entity == mc.player) {
+            Camera camera = mc.gameRenderer.getMainCamera();
+            var model = SmallCamera.model(camera);
+            if (model != null && camera.getEntity() == entity) {
+                if (model.contains(camera.getPosition())) return;
+                y = model.minY - camera.getPosition().y;
+            }
+        }
+        render.call(dispatcher, entity, x, y, z, yaw, partialTick, pose, buffers, light);
+    }
 
     @Shadow
     public abstract void renderClouds(PoseStack poseStack, Matrix4f frustumMatrix, Matrix4f projectionMatrix, float partialTick, double camX, double camY, double camZ);

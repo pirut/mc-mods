@@ -1,0 +1,27 @@
+{
+  "parent": "microcosm:sun_resin",
+  "display": {
+    "icon": {
+      "id": "microcosm:field_lantern"
+    },
+    "title": {
+      "translate": "advancements.microcosm.field_lantern.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.field_lantern.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "has_field_lantern": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:field_lantern"
+          }
+        ]
+      }
+    }
+  }
+}

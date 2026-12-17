@@ -10,7 +10,12 @@ final class LostRay {
     private int ticks;
 
     static boolean survival(ServerPlayer player) {
-        return player.gameMode.getGameModeForPlayer() == GameType.SURVIVAL;
+        return survival(player.gameMode.getGameModeForPlayer());
+    }
+
+    static boolean survival(GameType mode) {
+        // Match the ray's danger check, which also covers Adventure.
+        return mode.isSurvival();
     }
 
     static boolean hasRay(ServerPlayer player) {

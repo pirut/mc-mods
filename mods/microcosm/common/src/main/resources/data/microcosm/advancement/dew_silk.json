@@ -1,0 +1,27 @@
+{
+  "parent": "microcosm:root",
+  "display": {
+    "icon": {
+      "id": "microcosm:dew_silk"
+    },
+    "title": {
+      "translate": "advancements.microcosm.dew_silk.title"
+    },
+    "description": {
+      "translate": "advancements.microcosm.dew_silk.description"
+    },
+    "announce_to_chat": false
+  },
+  "criteria": {
+    "has_dew_silk": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": "microcosm:dew_silk"
+          }
+        ]
+      }
+    }
+  }
+}

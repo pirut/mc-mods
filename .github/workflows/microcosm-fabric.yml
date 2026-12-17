@@ -67,7 +67,7 @@ jobs:
             fi
           }
           run_client smoke
-          export MICROCOSM_SURVIVAL=1 MICROCOSM_SURVIVAL_BOUNDARY=1 MICROCOSM_FIELDWORK=1
+          export MICROCOSM_SURVIVAL=1 MICROCOSM_SURVIVAL_BOUNDARY=1 MICROCOSM_FIELDWORK=1 MICROCOSM_EXPEDITION=1
           run_client fieldwork
       - name: Print the screenshots into the log (base64)
         if: always()

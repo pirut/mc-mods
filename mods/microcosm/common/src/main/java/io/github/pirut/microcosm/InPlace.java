@@ -1,6 +1,7 @@
 package io.github.pirut.microcosm;
 
 import io.github.pirut.microcosm.gen.Cells;
+import io.github.pirut.microcosm.gen.Gardens;
 import io.github.pirut.microcosm.gen.MicroGenerator;
 import io.github.pirut.microcosm.gen.MicroTerrain;
 import io.github.pirut.microcosm.gen.Noise;
@@ -137,6 +138,11 @@ public final class InPlace {
      * and the small plants on the ground, which are blocks like any other (looked at, broken, and gone with their floor).
      */
     public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz) {
+        return made(terrain, ix, iy, iz, true);
+    }
+
+    /** Coarse far columns omit small vegetation, so a single distant sample need not plan a whole garden. */
+    public static BlockState made(MicroTerrain terrain, int ix, int iy, int iz, boolean gardens) {
         int bx = terrain.spaceX(ix), by = iy >> SHIFT, bz = terrain.spaceZ(iz);
         Cells.Cell cell = terrain.cells().at(bx, by, bz);
         Cells.Kind kind = cell.kind();
@@ -159,6 +165,10 @@ public final class InPlace {
         if (built != null && ground.isAir()) {
             BlockState soft = built.soft.get(at);
             if (soft != null) return soft;
+        }
+        if (gardens && kind == Cells.Kind.AIR && ground.isAir() && (iy & MASK) < Gardens.LIMIT) {
+            BlockState bell = terrain.garden(bx, by, bz).at(at);
+            if (bell != null) return bell;
         }
         if (kind == Cells.Kind.PLANT && !ground.blocksMotion()) {
             // A plant of the normal world stands here, grown of small blocks: over the small grass, not under the ground.
