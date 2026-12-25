@@ -78,3 +78,5 @@ neoForge {
         }
     }
 }
+
+sourceSets.test.java.srcDir("../common/src/sableTest/java")

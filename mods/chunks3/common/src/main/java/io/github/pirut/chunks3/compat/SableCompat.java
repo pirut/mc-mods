@@ -150,6 +150,22 @@ public final class SableCompat {
         }
     }
 
+    /**
+     * Resolves Sable's server container accessor for optional integrations. Its parameter is
+     * {@link ServerLevel} and its return type is Sable's concrete server container, so callers
+     * can resolve further server-only operations without linking Sable into their own API.
+     * Returns empty if Sable is absent or its server API is incompatible.
+     */
+    public static java.util.Optional<MethodHandle> findServerContainer() {
+        if (!LOADED) return java.util.Optional.empty();
+        try {
+            return java.util.Optional.of(serverContainerHandle());
+        } catch (ReflectiveOperationException | LinkageError failure) {
+            Cubic.LOGGER.warn("Sable server container lookup unavailable", failure);
+            return java.util.Optional.empty();
+        }
+    }
+
     /** Resolves only the server overload. Reflection enumerates the client overload on dedicated servers. */
     static MethodHandle serverContainerHandle() throws ReflectiveOperationException {
         Class<?> containers = Class.forName("dev.ryanhcode.sable.api.sublevel.SubLevelContainer");
