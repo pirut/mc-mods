@@ -10,6 +10,15 @@ also set by the settings files; a value given on the command line wins over the 
 These are Earth Platform's engine flags (its `docs/FLAGS.md`), renamed from `earthplatform.*` to `chunks3.*`, with
 Earth's own (its map data, clouds and flight) left out. Each port from Earth checks this list against the code.
 
+## World creation
+
+`-Dchunks3.showStandalonePreset=true` keeps `chunks3:cubic` in the normal and alternate world-type pickers
+when a consumer calls `PresetVisibility.hideStandaloneByDefault()`. Without an override, only that choice is hidden in opted-in packs; standalone
+Chunks3 and Axis Mundi keep their existing choices. `false` hides it even without Earth. Set this JVM property
+before opening Create World. The policy runs before the picker appears and again after datapack changes.
+It does not remove registry or datapack entries, change an explicitly selected preset, or affect existing worlds,
+generators, dimension identity, attachment or spawn. A datapack can still use `chunks3:cubic` directly.
+
 ## World data
 
 | Flag | Default | What it does | Read in |

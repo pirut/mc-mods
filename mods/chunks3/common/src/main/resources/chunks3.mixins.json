@@ -76,6 +76,7 @@
     "ByteBufferBuilderCapacityMixin",
     "FrustumAccess",
     "CubicCreateWorldMixin",
+    "CubicPresetListMixin",
     "CubicPredictionMixin",
     "CubicDestroyProgressMixin",
     "CubicFarPlaneMixin",
