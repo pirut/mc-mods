@@ -36,7 +36,9 @@ class FarEvictionTest {
 
     private void collect() {
         listed++;
-        eviction.collect(held.values(), column -> !wanted.contains(column.key), lastWanted::get, ticks);
+        eviction.collect(held.values(), ticks);
+        // The clock stands still for listing here: one slice does it, and frees nothing.
+        assertEquals(0, slice(1, MS));
     }
 
     private int slice(int most, long nanos) {
@@ -56,7 +58,16 @@ class FarEvictionTest {
         eviction.collect(new AbstractCollection<>() {
             @Override public Iterator<Held> iterator() { walked[0]++; return source.iterator(); }
             @Override public int size() { return source.size(); }
-        }, column -> true, lastWanted::get, ticks);
+        }, ticks);
+        // Looking at one takes a third of a microsecond: 17,000 take six slices, none over a millisecond by more than a handful.
+        int listing = 0;
+        while (eviction.running() && freed.isEmpty() && listing < 6) {
+            long before = clock;
+            assertEquals(0, eviction.slice(512, MS, () -> clock, tick -> true, column -> true, column -> { clock += 333; return lastWanted.get(column); }, column -> fail()));
+            assertTrue(clock - before <= MS + 32 * 333, "listing took " + (clock - before));
+            listing++;
+        }
+        assertEquals(6, listing);
         int slices = 0;
         while (eviction.running()) {
             long before = clock;

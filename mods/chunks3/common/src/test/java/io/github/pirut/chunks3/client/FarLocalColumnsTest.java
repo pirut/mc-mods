@@ -242,9 +242,13 @@ class FarLocalColumnsTest {
         until(() -> columns.size() == 2000);
         FarRendererFixture.set(FarRenderer.class, renderer, "ticks", 5000);
         renderer.evict();
-        assertEquals(2000, columns.size(), "the list alone is one tick's work");
-        FarRendererFixture.set(FarRenderer.class, renderer, "ticks", 5001);
-        renderer.evictSlice();
+        assertEquals(2000, columns.size(), "nothing goes in the tick of the plan");
+        // A tick or a few to list them, then the first go.
+        int now = 5000;
+        while (columns.size() == 2000 && now < 5100) {
+            FarRendererFixture.set(FarRenderer.class, renderer, "ticks", ++now);
+            renderer.evictSlice();
+        }
         int left = columns.size();
         assertTrue(left < 2000 && left >= 2000 - 512, "" + left);
         renderer.evictSlice();
@@ -252,7 +256,7 @@ class FarLocalColumnsTest {
         var again = new LongOpenHashSet();
         for (var it = columns.keySet().iterator(); again.size() < 25; ) again.add(it.nextLong());
         FarRendererFixture.set(FarRenderer.class, renderer, "wantedKeys", again);
-        for (int tick = 5002; tick < 5600; tick++) {
+        for (int tick = now + 1; tick < 5600; tick++) {
             FarRendererFixture.set(FarRenderer.class, renderer, "ticks", tick);
             renderer.evictSlice();
         }

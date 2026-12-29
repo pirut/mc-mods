@@ -2261,9 +2261,9 @@ public final class FarRenderer {
         // every column for the unwanted ones, each reached on the heap, twice a second even standing still.
         if (!eviction.running() && (excess() > 0 || !CubicClient.inReplay() && ticks - oldestUnwanted > KEEP_TICKS)) {
             long start = System.nanoTime();
-            eviction.collect(columns.values(), column -> !wantedKeys.contains(column.key), places::lastWanted, ticks);
+            eviction.collect(columns.values(), ticks);
             Timings.FAR_EVICT.since(start);
-            // The list is a tick's work of its own; freeing begins with the next.
+            // Listing and freeing begin with the next tick.
             evictedAt = ticks;
         }
         evictSlice();
@@ -2293,11 +2293,7 @@ public final class FarRenderer {
                 tick -> excess() > 0 || !replay && ticks - tick > KEEP_TICKS,
                 column -> columns.get(column.key) == column && !wantedKeys.contains(column.key), places::lastWanted, this::evict);
         work.freed(gone);
-        if (!eviction.running()) {
-            oldestUnwanted = eviction.oldest();
-            // Places a column left crowded may be free again: look them up directly once more.
-            if (places.crowdedLeft()) places.placeAll(columns.values());
-        }
+        if (!eviction.running()) oldestUnwanted = eviction.oldest();
         Timings.FAR_EVICT.since(start);
     }
 
