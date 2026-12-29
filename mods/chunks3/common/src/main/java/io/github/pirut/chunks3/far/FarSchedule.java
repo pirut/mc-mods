@@ -80,12 +80,27 @@ final class FarSchedule {
         int slot = next[0];
         if (slot == 0) return NONE;
         long key = keys[slot];
-        slots.remove(key);
         zoomedTaken = zoomed[slot];
+        drop(key);
+        return key;
+    }
+
+    /** Takes a column out wherever it stands; false if it does not wait here. */
+    boolean drop(long key) {
+        int slot = slots.remove(key);
+        if (slot == 0) return false;
         unlink(slot);
         next[slot] = free;
         free = slot;
-        return key;
+        return true;
+    }
+
+    /** Takes every column out; returns how many there were. */
+    int clear() {
+        int size = slots.size();
+        slots.clear();
+        tail = free = used = next[0] = prev[0] = 0;
+        return size;
     }
 
     boolean zoomedTaken() { return zoomedTaken; }

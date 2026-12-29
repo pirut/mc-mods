@@ -292,6 +292,50 @@ class FarServerEditsTest {
         } finally { server.close(); storage.close(); }
     }
 
+    /** The world closes while the last saved cube is read, and that one holds no build: the scan comes to its end as if all were well. */
+    @Test void aScanCutShortByTheWorldClosingIsNotMarkedDone(@TempDir Path world) throws Exception {
+        CubeCodec codec = new CubeCodec(biomes);
+        CubeStorage storage = new CubeStorage(world.resolve("cubes"));
+        save(storage, codec, CubeKey.pack(-2, 9, 3), solid(Blocks.STONE.defaultBlockState()));
+        storage.close();
+        FarBuilds builds = new FarBuilds(world.resolve("builds"));
+        FarServer[] opened = new FarServer[1];
+        boolean[] closes = {true};
+        Forest forest = new Forest("");
+        CubeGenerator generator = new CubeGenerator() {
+            @Override public String id() { return forest.id(); }
+            @Override public LevelChunkSection generate(int x, int y, int z) { return section(); }
+            @Override public int seaLevel() { return 0; }
+            @Override public void farColumn(int level, int x, int z, FarColumn out) { forest.farColumn(level, x, z, out); }
+            @Override public int surfaceY(int x, int z) {
+                if (closes[0]) {
+                    closes[0] = false;
+                    opened[0].close();
+                }
+                // The cube is all ground: nothing built in it.
+                return 1000;
+            }
+        };
+        // Told it is done while the server opens, so its own scan does not run beside this one.
+        builds.markScanned();
+        storage = new CubeStorage(world.resolve("cubes"));
+        try {
+            opened[0] = new FarServer(generator, storage, codec, biomes);
+            try (var files = java.nio.file.Files.list(world.resolve("builds"))) { for (Path file : files.toList()) java.nio.file.Files.delete(file); }
+            scanOldSaves(opened[0]);
+            assertFalse(closes[0], "the world closed during the scan");
+            assertFalse(builds.scanned(), "the next opening reads the saves again");
+        } finally { storage.close(); }
+        storage = new CubeStorage(world.resolve("cubes"));
+        builds.markScanned();
+        opened[0] = new FarServer(generator, storage, codec, biomes);
+        try {
+            try (var files = java.nio.file.Files.list(world.resolve("builds"))) { for (Path file : files.toList()) java.nio.file.Files.delete(file); }
+            scanOldSaves(opened[0]);
+            assertTrue(builds.scanned(), "one that ran to its end is");
+        } finally { opened[0].close(); storage.close(); }
+    }
+
     @Test void savedBuildAndItsRemovalSurviveReopeningWithoutATick(@TempDir Path world) throws Exception {
         long cubeKey = CubeKey.pack(-2, 9, 3), coarse = Far.key(5, -1, 0), fine = Far.key(0, -2, 3);
         CubeCodec codec = new CubeCodec(biomes);

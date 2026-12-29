@@ -1,0 +1,273 @@
+package io.github.pirut.chunks3.client;
+
+import io.github.pirut.chunks3.CubeCodec;
+import io.github.pirut.chunks3.CubeStorage;
+import io.github.pirut.chunks3.far.FakeViewer;
+import io.github.pirut.chunks3.far.Far;
+import io.github.pirut.chunks3.far.FarServer;
+import io.github.pirut.chunks3.gen.CubeGenerator;
+import io.github.pirut.chunks3.gen.SurfacePacketFixtures;
+import io.github.pirut.chunks3.net.CubePayloads;
+import io.github.pirut.chunks3.net.LocalPipe;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.nio.file.Path;
+import java.util.List;
+import javax.annotation.Nullable;
+import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
+
+/**
+ * A player's far view loading over the real {@link FarServer}, tick by tick: the client's half is the far renderer's own
+ * order, request window and asking ({@link FarRenderer#priority}, {@link FarRequests}, {@link FarRequestWindow}), put
+ * together here as {@code FarRenderer} does, without the drawing. Packets take a tick each way. The server makes all it is asked
+ * for before its tick, so what is measured is the wait for the connection and not for the processor, and a run gives
+ * the same answer every time.
+ */
+final class FarViewOrderSim implements AutoCloseable {
+    private static final int PLAN_TICKS = 10, RETRY_TICKS = 200, REFRESH = 2048;
+
+    final FarServer server;
+    final FakeViewer viewer;
+    private final CubeStorage storage;
+    /** The connection takes a tick's share of bytes every so many ticks. */
+    private final int every;
+    private final FarRequestLink link;
+    @Nullable private final Object pipe;
+    private final FarRequestWindow window = new FarRequestWindow(512, 4096);
+    final Long2IntOpenHashMap requested = new Long2IntOpenHashMap(), previewsAsked = new Long2IntOpenHashMap();
+    final LongOpenHashSet real = new LongOpenHashSet(), standIns = new LongOpenHashSet(), unmeshed = new LongOpenHashSet();
+    private LongArrayList plan = new LongArrayList(), previewPlan = new LongArrayList();
+    private Plan pending;
+    private int planned, previewCursor;
+    private boolean replanned, planNow = true, previews;
+    int ticks, bx, bz;
+    private double lookX, lookZ = 1;
+    /** Real columns sent, by key, and the tick the first of each went; what they and the stand-ins weighed. */
+    final Long2IntOpenHashMap sentAt = new Long2IntOpenHashMap();
+    /** Places sent anything at all, a stand-in or the real column. */
+    final LongOpenHashSet shown = new LongOpenHashSet();
+    long columnBytes, standInBytes;
+    int columnsSent, standInsSent, unwanted, refused, expired, forgotten;
+
+    private record Plan(LongArrayList plan, LongArrayList previews, int bx, int bz) {}
+
+    /** {@code every} 0 is a player in the server's own process, whom nothing holds back; {@code linked} has the client half. */
+    FarViewOrderSim(CubeGenerator generator, Path world, int every, boolean linked) {
+        var biomes = SurfacePacketFixtures.biomes();
+        storage = new CubeStorage(world.resolve("cubes"));
+        server = new FarServer(generator, storage, new CubeCodec(biomes), biomes);
+        this.every = every;
+        viewer = FakeViewer.at(0, 0, every > 0);
+        viewer.knowsRefusals(linked);
+        requested.defaultReturnValue(Integer.MIN_VALUE / 2);
+        link = linked ? new FarRequestLink(() -> true, packet -> {
+            forgotten += packet.keys().length;
+            server.forget(viewer, packet.keys());
+        }) : null;
+        sentAt.defaultReturnValue(-1);
+        pipe = every == 0 ? attach() : null;
+    }
+
+    /** Hands columns over in this process, as singleplayer does; the tests' loader counts as a dedicated server, which never does. */
+    private static Object attach() {
+        bypass(1);
+        return LocalPipe.attach(FakeViewer.DIMENSION);
+    }
+
+    private static void bypass(int state) {
+        try {
+            var field = LocalPipe.class.getDeclaredField("bypassDisabled");
+            field.setAccessible(true);
+            field.setInt(null, state);
+        } catch (ReflectiveOperationException broken) { throw new AssertionError(broken); }
+    }
+
+    void look(double x, double z) {
+        lookX = x;
+        lookZ = z;
+        viewer.look(x, z);
+        planNow = true;
+    }
+
+    void teleport(int x, int z) {
+        bx = x;
+        bz = z;
+        viewer.move(x, z);
+        planNow = true;
+    }
+
+    private boolean wanted(long key) { return Far.kept(key, bx, bz, Far.MIN_LEVEL, Far.hole(), Far.outer()); }
+
+    /** The columns drawn within 60 degrees of the look, as the renderer counts its view. */
+    LongOpenHashSet drawnInView() {
+        LongOpenHashSet out = new LongOpenHashSet();
+        Far.around(bx, bz, key -> { if (!Far.refined(Far.level(key), Far.x(key), Far.z(key), bx, bz) && inView(key)) out.add(key); });
+        return out;
+    }
+
+    private boolean inView(long key) {
+        int width = Far.width(Far.level(key));
+        double cx = (Far.x(key) + 0.5) * width - bx, cz = (Far.z(key) + 0.5) * width - bz, length = Math.sqrt(cx * cx + cz * cz);
+        return length < width || cx * lookX + cz * lookZ >= 0.5 * length;
+    }
+
+    void tick() throws InterruptedException {
+        ticks++;
+        window.tick();
+        for (CustomPacketPayload packet : viewer.take()) receive(packet);
+        if (pipe != null) {
+            for (LocalPipe.FarColumn column; (column = LocalPipe.pollFarReal(FakeViewer.DIMENSION)) != null; ) receive(column.key(), false);
+            for (LocalPipe.FarColumn column; (column = LocalPipe.pollFarPreview(FakeViewer.DIMENSION)) != null; ) receive(column.key(), true);
+        }
+        if (pending != null) {
+            if (pending.bx == bx && pending.bz == bz) apply(pending);
+            pending = null;
+        }
+        if (planNow || ticks % PLAN_TICKS == 0) {
+            planNow = false;
+            pending = plan();
+        }
+        if (link != null) link.readRefusals(requested, previewsAsked, key -> false);
+        request();
+        askPreviews();
+        FakeViewer.settle(server);
+        viewer.writable(every <= 1 || ticks % every == 0);
+        server.tick(List.of(viewer));
+        for (CustomPacketPayload packet : viewer.sentSoFar()) if (packet instanceof CubePayloads.FarColumnData column) {
+            shown.add(column.key());
+            if (column.preview()) {
+                standInsSent++;
+                standInBytes += column.size();
+                continue;
+            }
+            columnsSent++;
+            columnBytes += column.size();
+            sentAt.putIfAbsent(column.key(), ticks);
+            if (!wanted(column.key())) unwanted++;
+        }
+    }
+
+    private void receive(CustomPacketPayload packet) {
+        if (packet instanceof CubePayloads.FarScale scale) previews = scale.previews();
+        else if (packet instanceof CubePayloads.FarColumnData column) receive(column.key(), column.preview());
+        else if (packet instanceof CubePayloads.FarRefused no) {
+            refused += no.keys().length + no.standIns().length;
+            link.refused(no);
+        }
+    }
+
+    private void receive(long key, boolean preview) {
+        if (pipe != null) {
+            shown.add(key);
+            if (!preview) {
+                columnsSent++;
+                sentAt.putIfAbsent(key, ticks - 1);
+                if (!wanted(key)) unwanted++;
+            }
+        }
+        previewsAsked.remove(key);
+        if (preview) {
+            if (!real.contains(key)) standIns.add(key);
+            return;
+        }
+        window.received();
+        requested.remove(key);
+        standIns.remove(key);
+        real.add(key);
+        if (link != null && link.holdsBack(key)) unmeshed.add(key);
+    }
+
+    /** What {@code FarRenderer.PlanSnapshot#compute} gives a player standing still, with every column that came taken as meshed. */
+    private Plan plan() {
+        LongArrayList missing = new LongArrayList(), bare = new LongArrayList(), bareLater = new LongArrayList();
+        int[] near = new int[2];
+        int finest = Far.MIN_LEVEL;
+        Far.around(bx, bz, key -> {
+            int level = Far.level(key);
+            boolean held = real.contains(key) || standIns.contains(key), refined = Far.refined(level, Far.x(key), Far.z(key), bx, bz);
+            if (previews && !held) {
+                if (level >= Far.BACKDROP_LEVEL) bare.add(key);
+                else if (level > finest + 1 && !refined) bareLater.add(key);
+            }
+            if (!refined && level <= finest + 1 && inView(key)) { near[0]++; if (!held) near[1]++; }
+            if (!real.contains(key)) missing.add(key);
+        });
+        LongArrayList order = new LongArrayList(), standInOrder = new LongArrayList();
+        FarRequests.order(order, new LongArrayList(), missing, key -> FarRenderer.priority(key, bx, bz, lookX, lookZ, finest, previews, this::childrenReady));
+        if (previews) {
+            FarRequests.sortByRank(bare, key -> FarRenderer.standInOrder(key, bx, bz, lookX, lookZ, finest));
+            FarRequests.sortByRank(bareLater, key -> FarRenderer.standInOrder(key, bx, bz, lookX, lookZ, finest));
+            standInOrder.addAll(bare);
+            if (near[1] * 8 <= near[0]) standInOrder.addAll(bareLater);
+        }
+        return new Plan(order, standInOrder, bx, bz);
+    }
+
+    private boolean childrenReady(int level, int x, int z, int bx, int bz) {
+        for (int i = 0; i < 4; i++) {
+            int child = level - 1, cx = 2 * x + (i & 1), cz = 2 * z + (i >> 1);
+            long key = Far.key(child, cx, cz);
+            if (!real.contains(key) && !standIns.contains(key) && (!Far.refined(child, cx, cz, bx, bz) || !childrenReady(child, cx, cz, bx, bz))) return false;
+        }
+        return true;
+    }
+
+    private void apply(Plan next) {
+        for (var entry : requested.long2IntEntrySet()) if (ticks - entry.getIntValue() > RETRY_TICKS) expired++;
+        if (link != null) link.planned(requested, previewsAsked, key -> !wanted(key), key -> false, real::contains, ticks, RETRY_TICKS, unmeshed::remove);
+        else requested.long2IntEntrySet().removeIf(entry -> FarRequests.letGo(!wanted(entry.getLongKey()), ticks - entry.getIntValue() > RETRY_TICKS, false));
+        previewsAsked.long2IntEntrySet().removeIf(entry -> ticks - entry.getIntValue() > RETRY_TICKS);
+        plan = next.plan;
+        previewPlan = next.previews;
+        planned = previewCursor = 0;
+        replanned = true;
+    }
+
+    /** {@code FarRenderer#request} and {@code #refresh}. */
+    private void request() {
+        var onItsWay = FarRequests.onItsWay(real::contains, requested::containsKey, key -> false);
+        if (replanned) {
+            replanned = false;
+            if (!requested.isEmpty()) {
+                LongArrayList keys = new LongArrayList(), fresh = new LongArrayList();
+                planned = FarRequests.again(plan, REFRESH, Math.min(4096, 2 * window.size()) - requested.size(), requested::containsKey, onItsWay, keys, fresh);
+                for (int i = 0; i < fresh.size(); i++) requested.put(fresh.getLong(i), ticks);
+                if (!keys.isEmpty()) {
+                    server.request(viewer, new long[0]);
+                    for (int from = 0; from < keys.size(); from += 512) server.request(viewer, keys.subList(from, Math.min(keys.size(), from + 512)).toLongArray());
+                }
+            }
+        }
+        int room = window.size() - requested.size();
+        for (int packets = 0; packets < 4 && planned < plan.size() && room > 0; packets++) {
+            LongArrayList keys = new LongArrayList();
+            planned = FarRequests.next(plan, planned, Math.min(room, 512), onItsWay, keys);
+            if (keys.isEmpty()) break;
+            for (int i = 0; i < keys.size(); i++) requested.put(keys.getLong(i), ticks);
+            server.request(viewer, keys.toLongArray());
+            room -= keys.size();
+        }
+    }
+
+    private void askPreviews() {
+        int room = window.size() - previewsAsked.size();
+        LongArrayList ask = new LongArrayList();
+        for (int stop = Math.min(previewPlan.size(), previewCursor + Math.max(0, room)); previewCursor < stop; ) {
+            long key = previewPlan.getLong(previewCursor++);
+            if (real.contains(key) || standIns.contains(key) || previewsAsked.containsKey(key)) continue;
+            ask.add(key);
+            previewsAsked.put(key, ticks);
+        }
+        if (!ask.isEmpty()) server.requestPreviews(viewer, ask.toLongArray());
+    }
+
+    @Override public void close() throws Exception {
+        if (pipe != null) {
+            LocalPipe.detach(FakeViewer.DIMENSION, pipe);
+            bypass(0);
+        }
+        server.close();
+        storage.close();
+    }
+}

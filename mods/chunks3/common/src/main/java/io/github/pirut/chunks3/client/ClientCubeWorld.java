@@ -10,6 +10,7 @@ import io.github.pirut.chunks3.compat.CubicMaps;
 import io.github.pirut.chunks3.compat.FlywheelCompat;
 import io.github.pirut.chunks3.net.CubePayloads;
 import io.github.pirut.chunks3.net.LocalPipe;
+import io.github.pirut.chunks3.platform.ClientPlatform;
 import io.github.pirut.chunks3.platform.Platform;
 import java.util.List;
 import javax.annotation.Nullable;
@@ -31,6 +32,8 @@ public final class ClientCubeWorld extends CubeWorld {
     private final ClientLevel client;
     private final Registry<Biome> biomes;
     final CubeRenderer renderer;
+    private final FarRequestLink farLink = new FarRequestLink(
+            () -> ClientPlatform.INSTANCE.canSendToServer(CubePayloads.FarForget.TYPE), Platform.INSTANCE::sendToServer);
     private final FarRenderer far;
     private final Object localPipeToken;
     private boolean drainingLocalPipe;
@@ -63,6 +66,9 @@ public final class ClientCubeWorld extends CubeWorld {
     public ClientLevel client() { return client; }
     public CubeRenderer renderer() { return renderer; }
     public FarRenderer far() { return far; }
+    FarRequestLink farLink() { return farLink; }
+    /** The server will not send these far columns now (see {@link FarRequestLink}). */
+    public void farRefused(CubePayloads.FarRefused payload) { farLink.refused(payload); }
     @Override public double mercatorMetresPerBlock() { return far.metresPerBlock(); }
 
     /** Unknown columns count as open sky until the server sends their tops. */
