@@ -17,6 +17,8 @@ import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.diagnostics.PerfFailures;
 import io.github.pirut.chunks3.platform.Platform;
 import it.unimi.dsi.fastutil.HashCommon;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
@@ -593,9 +595,9 @@ public final class FarServer {
             }
             Entry made = previewCache.get(key);
             if (made != null) { session.queue(made); continue; }
-            if (session.previewsWanted.size() >= PREVIEW_QUEUE) { session.refuseStandIn(key); continue; }
+            if (session.standInsUnmade() >= PREVIEW_QUEUE) { session.refuseStandIn(key); continue; }
             session.refusedStandIns.remove(key);
-            session.previewsWanted.add(key);
+            session.standInTurn(key);
             submitPreview(key, true);
         }
     }
@@ -659,12 +661,26 @@ public final class FarServer {
         final LongOpenHashSet sent = new LongOpenHashSet();
         /** Edited columns made again that the player already sees, oldest edit first, each once with its newest make (see {@link FarServer#EDIT_SHARE}). */
         final Long2ObjectLinkedOpenHashMap<Entry> edits = new Long2ObjectLinkedOpenHashMap<>();
-        /** Quick stand-ins asked for and not made yet, and those ready to send, which go first. */
-        final LongOpenHashSet previewsWanted = new LongOpenHashSet();
-        final Long2ObjectLinkedOpenHashMap<Entry> previews = new Long2ObjectLinkedOpenHashMap<>();
+        /**
+         * The turn of each quick stand-in asked for and not sent yet, and by turn those ready to send. Several threads
+         * make them, so the order they finish in is chance; the order they are sent in is not.
+         */
+        final Long2LongOpenHashMap standInTurns = new Long2LongOpenHashMap();
+        final Long2ObjectAVLTreeMap<Entry> standIns = new Long2ObjectAVLTreeMap<>();
+        private long nextTurn;
+        { standInTurns.defaultReturnValue(-1); }
+        int standInsUnmade() { return standInTurns.size() - standIns.size(); }
+        long standInTurn(long key) {
+            long turn = standInTurns.putIfAbsent(key, nextTurn);
+            return turn < 0 ? nextTurn++ : turn;
+        }
         void queue(Entry standIn) {
             refusedStandIns.remove(standIn.key);
-            previews.putIfAbsent(standIn.key, standIn);
+            standIns.putIfAbsent(standInTurn(standIn.key), standIn);
+        }
+        void dropStandIn(long key) {
+            long turn = standInTurns.remove(key);
+            if (turn >= 0) standIns.remove(turn);
         }
         /** Queues a real column that is at hand without a far worker, unless it is queued already. */
         void offer(Entry real, boolean zoomed) {
@@ -886,8 +902,7 @@ public final class FarServer {
         for (int i = 0; i < allowed; i++) {
             long key = keys[i];
             letGo(session, key);
-            session.previewsWanted.remove(key);
-            session.previews.remove(key);
+            session.dropStandIn(key);
             session.refused.remove(key);
             session.refusedStandIns.remove(key);
         }
@@ -1518,7 +1533,7 @@ public final class FarServer {
         }
         workers.giveWay(GIVE_WAY ? previewsAtWork.get() : 0);
         for (Entry standIn; (standIn = previewsMade.poll()) != null; )
-            for (Session session : sessions.values()) if (session.previewsWanted.remove(standIn.key)) session.queue(standIn);
+            for (Session session : sessions.values()) if (session.standInTurns.containsKey(standIn.key)) session.queue(standIn);
         for (Made done; (done = made.poll()) != null; ) {
             if (done.player != null) {
                 Session session = sessions.get(done.player);
@@ -1599,7 +1614,7 @@ public final class FarServer {
             if (ticks % 200 == 0) {
                 int bx = player.getBlockX(), bz = player.getBlockZ();
                 session.sent.removeIf(key -> !Far.near(key, bx, bz));
-                session.previewsWanted.removeIf(key -> !Far.inReach(key, bx, bz));
+                session.standInTurns.long2LongEntrySet().removeIf(turn -> !Far.inReach(turn.getLongKey(), bx, bz) && !session.standIns.containsKey(turn.getLongValue()));
             }
         }
         // Told it is gone, not only dropped: its queued columns each hold it, with the position it left at, so the
@@ -1643,10 +1658,11 @@ public final class FarServer {
     private int sendStandIns(ServerPlayer player, Session session, ResourceKey<Level> dimension, boolean local, boolean inView, int most) {
         int spent = 0;
         double yaw = Math.toRadians(player.getYRot()), lookX = -Math.sin(yaw), lookZ = Math.cos(yaw);
-        for (var it = session.previews.values().iterator(); session.standInsLeft > 0 && spent < most && it.hasNext(); ) {
+        for (var it = session.standIns.values().iterator(); session.standInsLeft > 0 && spent < most && it.hasNext(); ) {
             Entry standIn = it.next();
             if (inView && !inView(standIn.key, session.bx, session.bz, lookX, lookZ)) continue;
             it.remove();
+            session.standInTurns.remove(standIn.key);
             // One whose real column went out already is dropped.
             if (session.sent.contains(standIn.key)) continue;
             Entry real = local ? null : cache.get(standIn.key);
