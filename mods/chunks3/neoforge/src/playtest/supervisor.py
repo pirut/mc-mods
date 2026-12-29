@@ -2,7 +2,7 @@
 
 Launches the NeoForge dev client (the playtestClient run, which alone loads the chunks3playtest driver) under Xvfb
 with Mesa llvmpipe, once for the main scenarios and, when the build has PR #60's zoom cubes, once more with
--Dchunks3.zoom.cubes=true. For each launch it enforces a time budget, times the shutdown after the driver asks the
+the opt-in real-cube patch enabled. For each launch it enforces a time budget, times the shutdown after the driver asks the
 game to quit, copies the logs and the Chunks3 perf log, and scans the log for errors section by section. Then it
 merges the launches into playtest-report.json, with the perf-log windows of each timed phase.
 
@@ -314,7 +314,7 @@ def main():
     elif not (out / "state.json").is_file():
         skipped_cubes = "the main launch left no world or zoom spot to reuse"
     if skipped_cubes is None:
-        launches.append(launch("zoomcubes", out, BASE_JVM + " -Dchunks3.zoom.cubes=true", scenarios, zoom_cubes, budget_min=10, wall_min=14))
+        launches.append(launch("zoomcubes", out, BASE_JVM + " -Dchunks3.zoom.cubes=true -Dchunks3.zoom.cubes.patch=true", scenarios, zoom_cubes, budget_min=10, wall_min=14))
 
     checks, phases, meta = [], [], {}
     for facts in launches:
