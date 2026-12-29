@@ -51,7 +51,7 @@ public final class OptionalMixins implements IMixinConfigPlugin {
      */
     static final Set<String> ON_FABRIC = Set.of("ComputerCraftTurtleMoveMixin", "PhysicsModWaterSnowMixin", "ComputerCraftModemRangeMixin", "SodiumSectionDirtyMixin",
             "XaeroMinimapWriterMixin", "XaeroWorldMapWriterMixin", "XaeroWorldMapDimensionMixin", "XaeroWorldMapSlopeMixin",
-            "FlashbackSnapshotMixin");
+            "FlashbackSnapshotMixin", "GrassierGrassSectionMixin", "GrassierGrassRegionMixin");
 
     /** Compat mixins targeting vanilla classes that should only apply when their companion mod is loaded. */
     private static final Map<String, List<String>> REQUIRES_MOD_CLASS = Map.of(
