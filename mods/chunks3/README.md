@@ -90,7 +90,7 @@ own programs. Lithium: Chunks3 turns off the Lithium features that read chunk se
 content mods: Create (machines, contraptions and schematics at any height, elevators whose floors are thousands of blocks apart, Flywheel's moving parts), Mekanism, AE2,
 Waystones, Xaero's maps, JourneyMap, vanilla filled maps, Chunky, Cobblemon, Twilight Forest, the Aether, Sable
 (ships far from the origin), CC: Tweaked, WorldEdit (NeoForge), Axiom (Fabric, and NeoForge through Sinytra
-Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes and
+Connector), ProtoManly's Weather, Cold Sweat, Homeostatic, Tough as Nails, Ragdollified, Bloody Bits, Wakes, Superb Warfare and
 Immersive Vehicles; ores and trees other mods add to biomes, and biome mods' blocks. `/forceload`, portal tickets and
 chunk-loader mods keep their cubes loaded (`chunkLoaderCubeLimit` in `config/chunks3-server.properties`). Distant
 Horizons is paused in cubic dimensions, since Chunks3 draws its own distant terrain. On Fabric the mod-compat
