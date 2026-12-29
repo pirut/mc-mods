@@ -217,6 +217,72 @@ class FarLocalColumnsTest {
         assertEquals(new LongOpenHashSet(new long[] {Far.key(LEVEL, there, there)}), columns.keySet());
     }
 
+    @Test void aTeleportKeepsANewerVersionOfAColumnStillHeld() throws Exception {
+        long edited = Far.key(LEVEL, 0, 0), fresh = Far.key(LEVEL, 1, 0), standIn = Far.key(LEVEL, 2, 0);
+        renderer.leaveBehind(0, 0);
+        send(edited, false, drops);
+        send(standIn, true, drops);
+        until(() -> columns.size() == 2);
+        holdDecoders();
+        short[] later = drops.clone();
+        later[0] = 77;
+        for (long key : new long[] {edited, fresh, standIn}) {
+            send(key, false, later);
+            requested.put(key, 0);
+        }
+        frames(3);
+        renderer.leaveBehind(4_000_000, 0);
+        renderer.leaveBehind(0, 0);
+        assertEquals(new LongOpenHashSet(new long[] {edited}), requested.keySet(), "the others are asked for again");
+        hold.countDown();
+        until(() -> columns.get(edited).drops[0] == 77);
+        settleDecoders();
+        frames(20);
+        assertEquals(new LongOpenHashSet(new long[] {edited, standIn}), columns.keySet());
+        assertTrue(columns.get(standIn).preview);
+    }
+
+    @Test void aTeleportForgetsTheStandInsAskedForAlongWithTheColumnsDropped() throws Exception {
+        var asked = (Long2IntOpenHashMap) FarRendererFixture.get(renderer, "previewsAsked");
+        renderer.leaveBehind(0, 0);
+        holdDecoders();
+        for (int i = 0; i < 4; i++) {
+            send(i, 0, i % 2 == 0);
+            asked.put(Far.key(LEVEL, i, 0), 0);
+            requested.put(Far.key(LEVEL, i, 0), 0);
+        }
+        frames(3);
+        renderer.leaveBehind(4_000_000, 0);
+        assertTrue(asked.isEmpty());
+        assertEquals(new LongOpenHashSet(new long[] {Far.key(LEVEL, 0, 0), Far.key(LEVEL, 2, 0)}), requested.keySet(),
+                "only the stand-ins of these came: their real columns are still on their way");
+    }
+
+    @Test void aJumpInAReplayDropsNothing() throws Exception {
+        FarRendererFixture.game(FarRendererFixture.replay());
+        assertTrue(CubicClient.inReplay());
+        renderer.leaveBehind(0, 0);
+        holdDecoders();
+        for (int i = 0; i < 30; i++) send(i, 0, i % 3 == 0);
+        frames(3);
+        renderer.leaveBehind(4_000_000, 0);
+        // Back in a game, only what is a jump from where the replay ended up counts as one.
+        FarRendererFixture.game(FarRendererFixture.emptyGame());
+        renderer.leaveBehind(4_000_000, 0);
+        hold.countDown();
+        until(() -> columns.size() == 30);
+    }
+
+    @Test void atOneMillisecondATickAndManyFramesColumnsKeepComing() throws Exception {
+        FarRendererFixture.set(FarRenderer.class, renderer, "installs", new FarInstallBudget(1_000_000));
+        for (int i = 0; i < 1500; i++) send(i % 50, i / 50, false);
+        for (long end = System.nanoTime() + 20_000_000_000L; columns.size() < 1500 && System.nanoTime() < end; ) {
+            java.util.concurrent.locks.LockSupport.parkNanos(500_000);
+            renderer.installFrame();
+        }
+        assertEquals(1500, columns.size());
+    }
+
     @Test void closingAndJumpingWhileTheDecodersRunNeverPutsAnOldColumnIn() throws Exception {
         Random random = new Random(5);
         for (int round = 0; round < 60; round++) {

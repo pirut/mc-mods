@@ -1007,7 +1007,7 @@ public final class FarRenderer {
         takeLocal(dim, filling ? PATCH_BACKGROUND_COLUMNS : LOCAL_AHEAD, LOCAL_TAKEN);
         // Handing work to the decoders goes on in a frame with nothing left to spend, or the next would find nothing decoded;
         // never more than half of a frame's share, so installing always gets its turn.
-        decodes.prepare(filling ? Math.min(DECODE_AHEAD, PATCH_BACKGROUND_COLUMNS) : LOCAL_AHEAD,
+        decodes.prepare(filling ? Math.min(DECODE_AHEAD, PATCH_BACKGROUND_COLUMNS) : Math.max(DECODE_AHEAD, LOCAL_AHEAD),
                 System.nanoTime() + Math.max(grant / 4, Math.min(PREPARE_NANOS, installs.share(usual) / 2)), System::nanoTime, DecodeJob::start);
         startLocal();
         if (grant > 0 && !(filling && installedThisTick >= 2 * PATCH_BACKGROUND_COLUMNS)) {
@@ -1077,18 +1077,25 @@ public final class FarRenderer {
     /**
      * After a jump across the world (a teleport, not flight), lets go of what was received for the place left and is not
      * installed yet: it would have been installed ahead of the new place's columns, to be thrown away a minute later.
-     * What a decoder thread is still making of it is never looked at. Asked for again if it is ever wanted again.
+     * What a decoder thread is still making of it is never looked at. Asked for again if it is ever wanted again, but
+     * for a newer version of a column still held: the plan would see the old one and not ask, so that is installed.
+     * A replay cannot ask for anything again, and keeps all.
      */
     void leaveBehind(int bx, int bz) {
         boolean jumped = hasStood && (Math.abs((long) bx - stoodX) >= Far.width(Far.MAX_LEVEL) || Math.abs((long) bz - stoodZ) >= Far.width(Far.MAX_LEVEL));
         hasStood = true;
         stoodX = bx;
         stoodZ = bz;
-        if (!jumped) return;
+        if (!jumped || CubicClient.inReplay()) return;
         takeLocal(world.client().dimension(), Integer.MAX_VALUE, Integer.MAX_VALUE);
-        decodes.drop(key -> !Far.near(key, bx, bz), (key, preview) -> {
-            if (preview) previewsAsked.remove(key);
-            else requested.remove(key);
+        decodes.drop((key, preview) -> {
+            if (Far.near(key, bx, bz)) return false;
+            Column have = preview ? null : columns.get(key);
+            return have == null || have.preview;
+        }, (key, preview) -> {
+            // A real column may have taken the place of the stand-in asked for along with it.
+            previewsAsked.remove(key);
+            if (!preview) requested.remove(key);
         });
     }
 
@@ -1160,22 +1167,24 @@ public final class FarRenderer {
             preview = local.preview();
         }
 
-        void start() {
-            if (started) return;
+        /** Hands it to a decoder thread; false if that has no room for it yet. */
+        boolean start() {
+            if (started) return true;
             if (local != null) {
                 started = true;
                 (preview ? localPreviews : localReal).add(this);
-                return;
+                return true;
             }
             DecodeLane lane = preview ? PREVIEW_DECODER : REAL_DECODER;
             // Replacements can remove an entry while its worker is still reading it. Charge it
             // until it exits, so rapid resends and world changes cannot build an unbounded backlog.
-            if (!lane.slots.tryAcquire()) return;
+            if (!lane.slots.tryAcquire()) return false;
             started = true;
             decoded = CompletableFuture.supplyAsync(() -> {
                 try { return dropped ? null : decodeColumn(); }
                 finally { lane.slots.release(); }
             }, lane.worker);
+            return true;
         }
 
         @Nullable Column decodeColumn() {
@@ -2272,7 +2281,7 @@ public final class FarRenderer {
     /** Columns held past the room for them. */
     private int excess() { return columns.size() - Math.max(MAX_COLUMNS, planSize + SPARE_COLUMNS) * (CubicClient.inReplay() ? 4 : 1); }
 
-    private final FarEviction<Column> eviction = new FarEviction<>();
+    private final FarEviction<Column> eviction = new FarEviction<>(REAL_DECODER.worker);
     /** The tick {@link #evictSlice} last ran. */
     private int evictedAt;
     /**
@@ -2287,7 +2296,7 @@ public final class FarRenderer {
         if (!eviction.running() || evictedAt == ticks) return;
         long start = System.nanoTime();
         boolean replay = CubicClient.inReplay();
-        int turns = Math.clamp(Math.max(ticks - evictedAt, excess() / SPARE_COLUMNS), 1, 4);
+        int turns = Math.clamp(Math.max(ticks - evictedAt, 1 + excess() / 1000), 1, 4);
         evictedAt = ticks;
         int gone = eviction.slice(turns * EVICT_COLUMNS, turns * EVICT_NANOS, System::nanoTime,
                 tick -> excess() > 0 || !replay && ticks - tick > KEEP_TICKS,

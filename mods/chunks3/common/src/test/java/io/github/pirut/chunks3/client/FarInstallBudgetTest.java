@@ -74,6 +74,23 @@ class FarInstallBudgetTest {
         assertTrue(total >= 48 * budget.share(frame), "" + total);
     }
 
+    @ParameterizedTest @ValueSource(ints = {1, 2, 5, 12})
+    void framesLongAndShortInTurnGetTheWholeSecondToo(int shorter) {
+        var budget = new FarInstallBudget(PER_TICK);
+        var pace = new FarFramePace();
+        long spent = 0, from = 5 * SECOND, until = 15 * SECOND;
+        boolean longer = false;
+        for (; now < until; longer = !longer) {
+            long frame = (longer ? 25 - shorter : shorter) * MS;
+            now += frame;
+            pace.frame(frame);
+            long grant = budget.grant(now, pace.smoothed(), true);
+            budget.spent(grant);
+            if (now > from) spent += grant;
+        }
+        assertEquals(10 * 160.0, spent / (double) MS, 10 * 160 * 0.03);
+    }
+
     @ParameterizedTest @ValueSource(ints = {4, 20, 60, 240, 1000})
     void aColumnSlowerThanTheWholeBudgetNeverStopsTheRest(int fps) {
         var budget = new FarInstallBudget(PER_TICK);

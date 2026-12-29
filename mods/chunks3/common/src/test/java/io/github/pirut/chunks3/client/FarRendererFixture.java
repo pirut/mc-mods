@@ -29,6 +29,13 @@ final class FarRendererFixture {
 
     static Minecraft emptyGame() throws Exception { return hollow(Minecraft.class); }
 
+    /** A game in which a replay plays. */
+    static Minecraft replay() throws Exception {
+        Minecraft game = emptyGame();
+        game.player = hollow(com.replaymod.FixtureCamera.class);
+        return game;
+    }
+
     /** Makes this thread the render thread, or {@code null} for whichever was before; returns the one before. */
     static Thread renderThread(Thread thread) throws Exception {
         Field field = com.mojang.blaze3d.systems.RenderSystem.class.getDeclaredField("renderThread");

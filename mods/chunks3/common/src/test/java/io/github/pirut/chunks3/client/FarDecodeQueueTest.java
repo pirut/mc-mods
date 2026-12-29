@@ -23,9 +23,9 @@ class FarDecodeQueueTest {
         queue.offer(1, 20, true);
         var starts = new java.util.ArrayList<Integer>();
         long[] clock = {0};
-        queue.prepare(2, 1, () -> clock[0], job -> { starts.add(job); clock[0]++; });
+        queue.prepare(2, 1, () -> clock[0], job -> { starts.add(job); clock[0]++; return true; });
         assertEquals(List.of(10), starts);
-        queue.prepare(2, 2, () -> clock[0], job -> { starts.add(job); clock[0]++; });
+        queue.prepare(2, 2, () -> clock[0], job -> { starts.add(job); clock[0]++; return true; });
         assertEquals(List.of(10, 20), starts);
     }
 
@@ -141,9 +141,9 @@ class FarDecodeQueueTest {
         FarDecodeQueue<String> queue = new FarDecodeQueue<>();
         for (int i = 0; i < 10; i++) queue.offer(i, "c" + i, false);
         for (int i = 10; i < 20; i++) queue.offer(i, "s" + i, true);
-        queue.prepare(8, Long.MAX_VALUE, () -> now, job -> {});
+        queue.prepare(8, Long.MAX_VALUE, () -> now, job -> true);
         List<String> gone = new ArrayList<>();
-        queue.drop(key -> key % 2 == 0, (key, preview) -> gone.add((preview ? "s" : "c") + key));
+        queue.drop((key, preview) -> key % 2 == 0, (key, preview) -> gone.add((preview ? "s" : "c") + key));
         assertEquals(List.of("c0", "c2", "c4", "c6", "c8", "s10", "s12", "s14", "s16", "s18"), gone);
         assertEquals(5, queue.waiting(false));
         assertEquals(5, queue.waiting(true));
@@ -151,6 +151,84 @@ class FarDecodeQueueTest {
         List<String> read = new ArrayList<>();
         queue.drainReady(0, MS, MS / 4, () -> now, job -> true, job -> { read.add(job); return 1; });
         assertEquals(List.of("c1", "c3", "c5", "c7", "s11", "s13", "s15", "s17"), read);
+    }
+
+    @Test void eachJobIsBegunOnceAndOneRefusedIsTheNextAgain() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        for (int i = 0; i < 10; i++) queue.offer(i, "c" + i, false);
+        List<String> tried = new ArrayList<>(), read = new ArrayList<>();
+        int[] slots = {3};
+        java.util.function.Predicate<String> start = job -> { tried.add(job); return slots[0]-- > 0; };
+        queue.prepare(100, Long.MAX_VALUE, () -> now, start);
+        assertEquals(List.of("c0", "c1", "c2", "c3"), tried);
+        // The one refused is not looked at to be installed.
+        queue.drainReady(0, MS, 0, () -> now, job -> true, job -> { read.add(job); return 1; });
+        assertEquals(List.of("c0", "c1", "c2"), read);
+        tried.clear();
+        slots[0] = 100;
+        for (int i = 0; i < 5; i++) queue.prepare(4, Long.MAX_VALUE, () -> now, start);
+        assertEquals(List.of("c3", "c4", "c5", "c6"), tried, "no more than four begun at once, and none twice");
+    }
+
+    @Test void oneSentAgainAfterItWasBegunIsBegunAgainWhereItStood() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        for (int i = 0; i < 4; i++) queue.offer(i, "c" + i, false);
+        List<String> begun = new ArrayList<>(), read = new ArrayList<>();
+        queue.prepare(2, Long.MAX_VALUE, () -> now, begun::add);
+        queue.offer(0, "c0 again", false);
+        queue.offer(3, "c3 again", false);
+        queue.prepare(4, Long.MAX_VALUE, () -> now, begun::add);
+        assertEquals(List.of("c0", "c1", "c0 again", "c2", "c3 again"), begun);
+        queue.drainReady(0, MS, 0, () -> now, job -> true, job -> { read.add(job); return 1; });
+        assertEquals(List.of("c0 again", "c1", "c2", "c3 again"), read);
+    }
+
+    @Test void withNoTimeLeftOneReadyStillGoes() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        queue.offer(1, "c1", false);
+        queue.offer(2, "c2", false);
+        queue.offer(3, "s3", true);
+        queue.prepare(9, Long.MAX_VALUE, () -> now, job -> true);
+        List<String> read = new ArrayList<>();
+        queue.drainReady(0, 0, 0, () -> now, job -> !job.equals("c1"), job -> { read.add(job); return 1; });
+        assertEquals(List.of("c2"), read);
+        queue.drainReady(0, 0, 0, () -> now, job -> !job.equals("c1"), job -> { read.add(job); return 1; });
+        assertEquals(List.of("c2", "s3"), read);
+    }
+
+    /**
+     * Full lanes through a budget, as FarRenderer#install goes about it: a look at a job begun, or at the clock, takes
+     * 25 ns, and a real column 8 us. Returns how many real columns a second went in.
+     */
+    private int installedASecond(long perTick, int fps) {
+        FarDecodeQueue<Integer> queue = new FarDecodeQueue<>();
+        FarInstallBudget budget = new FarInstallBudget(perTick);
+        long frame = 1000 * MS / fps;
+        int[] real = {0};
+        int next = 0;
+        now = 0;
+        for (long at = 0; at < 2000 * MS; at += frame) {
+            while (queue.waiting(false) < 2048) queue.offer(next, next++, false);
+            while (queue.waiting(true) < 2048) queue.offer(next, next++, true);
+            now = Math.max(now, at);
+            long start = now, grant = budget.grant(start, frame, true);
+            queue.prepare(2048, now + Math.max(grant / 4, Math.min(250_000, budget.share(frame) / 2)), () -> now += 25, job -> true);
+            if (grant > 0) {
+                long from = now, left = Math.max(grant / 4, grant - (from - start));
+                queue.drainReady(from, left, left / 4, () -> now += 25, job -> true, job -> { real[0]++; now += 8_000; return 8_000; });
+            }
+            budget.spent(now - start);
+        }
+        return real[0] / 2;
+    }
+
+    @Test void columnsKeepComingAtAnyFrameRateHoweverSmallTheBudget() {
+        int usual = installedASecond(8 * MS, 60);
+        assertEquals(20_000, usual, 1_500);
+        assertEquals(usual, installedASecond(8 * MS, 1000), usual * 0.1, "at 1,000 frames a second");
+        int small = installedASecond(MS, 60);
+        assertEquals(2_500, small, 300);
+        for (int fps : new int[] {240, 1000}) assertEquals(small, installedASecond(MS, fps), small * 0.15, "1 ms a tick at " + fps + " frames a second");
     }
 
     @Test void onlyARealColumnWaitingCountsAsOnItsWay() {

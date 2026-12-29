@@ -1,11 +1,14 @@
 package io.github.pirut.chunks3.client;
 
 import java.util.Collection;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import java.util.function.IntPredicate;
 import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
+import javax.annotation.Nullable;
 
 /**
  * Lets far columns no longer wanted go a few at a time, the longest unwanted first. A minute after a long trip every
@@ -24,6 +27,13 @@ final class FarEviction<T> {
     private int at, count, collected, oldest;
     /** Columns looked at between two looks at the clock. */
     private static final int HANDFUL = 32;
+    /** A list longer than this is sorted by {@link #sorter}: 300,000 took 10 ms. */
+    static final int SORT_HERE = 4096;
+    private final Executor sorter;
+    /** While {@link #order} is being sorted there, and only that thread's; else null. */
+    @Nullable private CompletableFuture<Void> sorting;
+
+    FarEviction(Executor sorter) { this.sorter = sorter; }
 
     boolean running() { return listing || at < count; }
 
@@ -47,8 +57,12 @@ final class FarEviction<T> {
                 if (unwanted.test(column)) order[count++] = (long) lastWanted.applyAsInt(column) << 32 | looked;
             }
             if (looked == total) {
-                java.util.Arrays.sort(order, 0, count);
                 listing = false;
+                if (count > SORT_HERE) {
+                    long[] list = order;
+                    int length = count;
+                    sorting = CompletableFuture.runAsync(() -> java.util.Arrays.sort(list, 0, length), sorter);
+                } else java.util.Arrays.sort(order, 0, count);
                 if (count == 0) clear();
                 return;
             }
@@ -58,7 +72,7 @@ final class FarEviction<T> {
     /**
      * Frees columns until {@code most} have gone or {@code nanos} have passed, the first always, or until the next was
      * last wanted at a tick that may not {@code go} yet, which ends the list. While the list is being made, goes on with
-     * that for {@code nanos} instead. Returns how many went.
+     * that for {@code nanos} instead, and does nothing while it is being sorted. Returns how many went.
      */
     @SuppressWarnings("unchecked")
     int slice(int most, long nanos, LongSupplier clock, IntPredicate go, Predicate<T> unwanted, ToIntFunction<T> lastWanted, Consumer<T> free) {
@@ -66,6 +80,11 @@ final class FarEviction<T> {
         if (listing) {
             list(start, nanos, clock, unwanted, lastWanted);
             return 0;
+        }
+        if (sorting != null) {
+            if (!sorting.isDone()) return 0;
+            sorting.join();
+            sorting = null;
         }
         int gone = 0;
         for (boolean first = true; at < count; first = false) {
@@ -94,6 +113,9 @@ final class FarEviction<T> {
 
     /** Drops the list, and with it every column it held on to. */
     void clear() {
+        // Still being sorted, it is left to that thread.
+        if (sorting != null && !sorting.isDone()) order = new long[0];
+        sorting = null;
         java.util.Arrays.fill(columns, 0, total, null);
         at = count = looked = total = 0;
         listing = false;

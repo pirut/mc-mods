@@ -24,7 +24,7 @@ class FarEvictionTest {
     private final Map<Held, Integer> lastWanted = new java.util.IdentityHashMap<>();
     private final Set<Integer> wanted = new HashSet<>();
     private final List<Integer> freed = new ArrayList<>();
-    private final FarEviction<Held> eviction = new FarEviction<>();
+    private final FarEviction<Held> eviction = new FarEviction<>(Runnable::run);
     private long clock, cost = 2 * US;
     private int ticks, listed, room = Integer.MAX_VALUE;
 
@@ -81,6 +81,33 @@ class FarEvictionTest {
         assertEquals(34, slices);
         // The longest unwanted first.
         for (int i = 1; i < freed.size(); i++) assertTrue(freed.get(i - 1) % 100 <= freed.get(i) % 100);
+    }
+
+    /** A list too long to sort in a frame: nothing goes until another thread has, and then in the same order. */
+    @Test void aLongListIsSortedElsewhereAndGoesInTheSameOrder() {
+        int n = 3 * FarEviction.SORT_HERE;
+        List<Runnable> given = new ArrayList<>();
+        var sorted = new FarEviction<Held>(given::add);
+        Random random = new Random(3);
+        for (int i = 0; i < n; i++) hold(i, random.nextInt(500));
+        List<Integer> expected = held.values().stream().sorted(Comparator.comparingInt(lastWanted::get)).map(Held::key).toList();
+        List<Integer> gone = new ArrayList<>();
+        java.util.function.IntSupplier slice = () -> sorted.slice(512, MS, () -> 0, tick -> true, column -> true, lastWanted::get, column -> gone.add(column.key));
+        // Dropped while it is sorted, as when the world closes: that thread keeps its list, and the next starts afresh.
+        sorted.collect(held.values(), 1000);
+        assertEquals(0, slice.getAsInt());
+        assertEquals(1, given.size());
+        sorted.clear();
+        assertFalse(sorted.running());
+        sorted.collect(held.values(), 1000);
+        assertEquals(0, slice.getAsInt());
+        assertEquals(2, given.size());
+        given.get(0).run();
+        for (int i = 0; i < 5; i++) assertEquals(0, slice.getAsInt(), "not sorted yet");
+        assertTrue(sorted.running() && gone.isEmpty());
+        given.get(1).run();
+        while (sorted.running()) assertTrue(slice.getAsInt() <= 512);
+        assertEquals(expected, gone);
     }
 
     @Test void theCapsHoldEachOnItsOwn() {
