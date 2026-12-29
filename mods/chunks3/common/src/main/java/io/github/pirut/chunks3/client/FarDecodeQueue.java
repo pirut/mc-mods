@@ -8,8 +8,8 @@ import java.util.function.LongSupplier;
 /**
  * Far columns and stand-ins received and not yet read. A player in the same process is never held back (see
  * {@code Throttle}), so a zoom could bring a thousand stand-ins and dozens of columns in one tick, every one read on the
- * render thread as it came. They wait here, and a tick reads them while its share of time lasts (see
- * {@link CubeWorkBudget}; the first always goes).
+ * render thread as it came. They wait here, and each frame reads them while its share of time lasts (see
+ * {@link FarInstallBudget}).
  *
  * <p>Real columns and stand-ins wait in two lanes, each in the order they came, and the real lane is read first: a real
  * column holds one of the few requests the client keeps open (see {@code FarRenderer#request}), and behind a thousand
@@ -68,6 +68,31 @@ final class FarDecodeQueue<T> {
     boolean waitingReal(long key) { return real.containsKey(key); }
 
     int size() { return real.size() + previews.size(); }
+
+    /** How many wait in one lane, the stand-ins' or the real columns'. */
+    int waiting(boolean preview) { return (preview ? previews : real).size(); }
+
+    /** Hears of one let go by {@link #drop}. */
+    interface Dropped { void accept(long key, boolean preview); }
+
+    /** Lets go of everything waiting whose key {@code which} picks, read already or not. */
+    void drop(java.util.function.LongPredicate which, Dropped dropped) {
+        preparedReal -= drop(real, preparedReal, which, key -> dropped.accept(key, false));
+        preparedPreviews -= drop(previews, preparedPreviews, which, key -> dropped.accept(key, true));
+    }
+
+    /** Returns how many of the first {@code prepared} went. */
+    private static <T> int drop(Long2ObjectLinkedOpenHashMap<T> lane, int prepared, java.util.function.LongPredicate which, java.util.function.LongConsumer dropped) {
+        int at = 0, gone = 0;
+        for (var it = lane.keySet().iterator(); it.hasNext(); at++) {
+            long key = it.nextLong();
+            if (!which.test(key)) continue;
+            it.remove();
+            if (at < prepared) gone++;
+            dropped.accept(key);
+        }
+        return gone;
+    }
 
     /** The most that waited at once since the last call. */
     int takePeak() {

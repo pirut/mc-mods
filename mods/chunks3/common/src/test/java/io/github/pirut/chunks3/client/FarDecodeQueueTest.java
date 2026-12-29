@@ -137,6 +137,22 @@ class FarDecodeQueueTest {
         assertEquals(List.of("column 1", "stand-in 2"), drain(queue, Long.MAX_VALUE, 0));
     }
 
+    @Test void whatIsDroppedIsNeverReadAndTheRestKeepsItsPlace() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        for (int i = 0; i < 10; i++) queue.offer(i, "c" + i, false);
+        for (int i = 10; i < 20; i++) queue.offer(i, "s" + i, true);
+        queue.prepare(8, Long.MAX_VALUE, () -> now, job -> {});
+        List<String> gone = new ArrayList<>();
+        queue.drop(key -> key % 2 == 0, (key, preview) -> gone.add((preview ? "s" : "c") + key));
+        assertEquals(List.of("c0", "c2", "c4", "c6", "c8", "s10", "s12", "s14", "s16", "s18"), gone);
+        assertEquals(5, queue.waiting(false));
+        assertEquals(5, queue.waiting(true));
+        // Four of each lane's first eight are left, and only those are looked at.
+        List<String> read = new ArrayList<>();
+        queue.drainReady(0, MS, MS / 4, () -> now, job -> true, job -> { read.add(job); return 1; });
+        assertEquals(List.of("c1", "c3", "c5", "c7", "s11", "s13", "s15", "s17"), read);
+    }
+
     @Test void onlyARealColumnWaitingCountsAsOnItsWay() {
         FarDecodeQueue<String> queue = new FarDecodeQueue<>();
         queue.offer(1, "stand-in 1", true);
