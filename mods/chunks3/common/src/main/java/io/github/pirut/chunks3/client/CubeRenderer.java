@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.LongFunction;
+import javax.annotation.Nullable;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -271,17 +272,25 @@ public final class CubeRenderer {
         retireBy.clear();
     }
 
-    /** A cube came, came again, or was rewritten in place by a mod ({@link ClientCubeWorld#onRewritten}). */
-    void cubeArrived(long key) { cubeArrived(key, false); }
-
-    /** {@code air} for an empty cube where there was none, or an empty one. */
-    void cubeArrived(long key, boolean air) {
-        snapshots.invalidate(key);
-        markAround(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), false);
-        if (world != null) GrassierGrassCompat.cubeArrived(world, key, air);
+    /** A cube came, in the place of {@code before} if there was one. */
+    void cubeArrived(long key, @Nullable Cube before) {
+        remesh(key);
+        if (world != null) GrassierGrassCompat.cubeArrived(world, key, before);
     }
 
-    void drop(long key) {
+    /** A mod rewrote a cube in place ({@link ClientCubeWorld#onRewritten}). */
+    void cubeRewritten(long key) {
+        remesh(key);
+        if (world != null) GrassierGrassCompat.cubeRewritten(world, key);
+    }
+
+    private void remesh(long key) {
+        snapshots.invalidate(key);
+        markAround(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), false);
+    }
+
+    /** The server took back a cube, {@code gone} if it was here. */
+    void drop(long key, @Nullable Cube gone) {
         meshFailures.remove(key);
         meshRetryAt.remove(key);
         snapshots.invalidate(key);
@@ -293,7 +302,7 @@ public final class CubeRenderer {
         compiled.remove(key);
         compiledVersion++;
         setVisibility(key, CubeCaves.OPEN);
-        GrassierGrassCompat.cubeGone(key);
+        GrassierGrassCompat.cubeGone(key, gone);
         Mesh mesh = meshes.remove(key);
         if (mesh == null) return;
         Mesh older = retiring.put(key, mesh);

@@ -10,6 +10,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.client.renderer.chunk.RenderChunkRegion;
 import net.minecraft.core.Holder;
@@ -33,8 +35,9 @@ class GrassierGrassCompatTest {
     @Test void nothingHappensWithoutTheMod() {
         assertThrows(ClassNotFoundException.class, () -> Class.forName("com.leonardoinc22.shortgrass.client.render.GrassRenderPass"));
         // No world to look at: any of these that did something would fail on it.
-        assertDoesNotThrow(() -> GrassierGrassCompat.cubeArrived(null, 0, false));
-        assertDoesNotThrow(() -> GrassierGrassCompat.cubeGone(0));
+        assertDoesNotThrow(() -> GrassierGrassCompat.cubeArrived(null, 0, null));
+        assertDoesNotThrow(() -> GrassierGrassCompat.cubeGone(0, null));
+        assertDoesNotThrow(() -> GrassierGrassCompat.cubeRewritten(null, 0));
         assertDoesNotThrow(() -> GrassierGrassCompat.lightChanged(0));
         OptionalMixins plugin = new OptionalMixins();
         String mod = "com.leonardoinc22.shortgrass.client.render.", ours = "io.github.pirut.chunks3.mixin.compat.";
@@ -87,7 +90,11 @@ class GrassierGrassCompatTest {
 
         void arrives(Cube cube) {
             Cube before = cubes.put(cube.key, cube);
-            GrassierGrassCompat.cubeArrived(handles, cubes::get, cube.key, cube.isEmpty() && (before == null || before.isEmpty()));
+            GrassierGrassCompat.cubeArrived(handles, cubes::get, cube.key, before);
+        }
+
+        void goes(Cube cube) {
+            GrassierGrassCompat.cubeGone(handles, cube.key, cubes.remove(cube.key));
         }
 
         boolean inRange(long section) {
@@ -119,12 +126,13 @@ class GrassierGrassCompatTest {
             }
         }
 
-        /** What the grass of a section is made from: its cube, what covers it, and the other biomes round it. */
+        /** What the grass of a section is made from: its cube, what covers it, whether it stands on grass, and the other biomes round it. */
         String look(long section) {
             int sx = SectionPos.x(section), sy = SectionPos.y(section), sz = SectionPos.z(section);
-            Cube own = cubes.get(CubeKey.pack(sx, sy, sz)), above = cubes.get(CubeKey.pack(sx, sy + 1, sz));
+            Cube own = cubes.get(CubeKey.pack(sx, sy, sz)), above = cubes.get(CubeKey.pack(sx, sy + 1, sz)), below = cubes.get(CubeKey.pack(sx, sy - 1, sz));
             if (own == null || own.isEmpty()) return "";
-            StringBuilder look = new StringBuilder().append(System.identityHashCode(own)).append(above == null || above.isEmpty() ? " open" : " covered");
+            StringBuilder look = new StringBuilder().append(System.identityHashCode(own)).append(above == null || above.isEmpty() ? " open" : " covered")
+                    .append(below != null && below.section.getBlockState(0, 15, 0).is(Blocks.GRASS_BLOCK) ? " on grass" : "").append(" |");
             for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
                 Cube beside = cubes.get(CubeKey.pack(sx + dx, sy, sz + dz));
                 if (beside != null && beside != own && !GrassierGrassCompat.sameBiome(own, beside)) look.append(' ').append(dx).append(',').append(dz);
@@ -135,7 +143,7 @@ class GrassierGrassCompatTest {
 
     private static Cube cube(int x, int y, int z, ResourceKey<Biome> biome, boolean ground) {
         Cube cube = new Cube(x, y, z, cube(biome, biome).section);
-        if (ground) cube.section.setBlockState(0, 0, 0, Blocks.GRASS_BLOCK.defaultBlockState(), false);
+        if (ground) for (int at : new int[] {0, 15}) cube.section.setBlockState(0, at, 0, Blocks.GRASS_BLOCK.defaultBlockState(), false);
         return cube;
     }
 
@@ -157,6 +165,7 @@ class GrassierGrassCompatTest {
                 steps /= 3;
             }
             settles(mod);
+            for (Cube cube : order) { mod.goes(cube); settles(mod, false); }
         }
     }
 
@@ -170,10 +179,13 @@ class GrassierGrassCompatTest {
         }
     }
 
-    private static void settles(Mod mod) {
+    private static void settles(Mod mod) { settles(mod, true); }
+
+    /** Without {@code blends} for cubes that went: grass beside one keeps the colour it had, the right one. */
+    private static void settles(Mod mod, boolean blends) {
         for (int i = 0; i < 3; i++) { mod.finishes(); mod.frame(); }
         assertTrue(mod.making.isEmpty());
-        mod.made.forEach((section, look) -> assertEquals(mod.look(section), look));
+        mod.made.forEach((section, look) -> assertEquals(blends ? mod.look(section) : mod.look(section).split("\\|")[0], blends ? look : look.split("\\|")[0]));
     }
 
     /** Air where a covering cube was lets the grass below show again; air where nothing was is no news. */
@@ -184,10 +196,15 @@ class GrassierGrassCompatTest {
         mod.arrives(cube(0, 1, 0, Biomes.PLAINS, false));
         assertTrue(mod.dirty.isEmpty());
         mod.arrives(cube(0, 1, 0, Biomes.PLAINS, true));
-        assertEquals(Set.of(SectionPos.asLong(0, 1, 0), SectionPos.asLong(0, 0, 0)), mod.dirty);
+        assertEquals(Set.of(SectionPos.asLong(0, 2, 0), SectionPos.asLong(0, 1, 0), SectionPos.asLong(0, 0, 0)), mod.dirty);
         settles(mod);
         mod.arrives(cube(0, 1, 0, Biomes.PLAINS, false));
-        assertEquals(Set.of(SectionPos.asLong(0, 1, 0), SectionPos.asLong(0, 0, 0)), mod.dirty);
+        assertEquals(Set.of(SectionPos.asLong(0, 2, 0), SectionPos.asLong(0, 1, 0), SectionPos.asLong(0, 0, 0)), mod.dirty, "the old one's top is gone");
+        settles(mod);
+        Cube low = cube(0, 1, 0, Biomes.PLAINS, false);
+        low.section.setBlockState(0, 14, 0, Blocks.STONE.defaultBlockState(), false);
+        mod.arrives(low);
+        assertEquals(Set.of(SectionPos.asLong(0, 1, 0), SectionPos.asLong(0, 0, 0)), mod.dirty, "nothing reaches the cube above");
         settles(mod);
     }
 
@@ -202,7 +219,7 @@ class GrassierGrassCompatTest {
                 mod.arrives(cube);
                 GrassierGrassCompat.withBelow(mod.handles, mod.handles.lightChanged(), cube.key);
                 long behind = CubeKey.pack(mod.x - 8, y, z);
-                if (mod.cubes.remove(behind) != null) GrassierGrassCompat.withBelow(mod.handles, mod.handles.blocksChanged(), behind);
+                if (mod.cubes.containsKey(behind)) mod.goes(mod.cubes.get(behind));
             }
             for (Set<Long> marks : List.of(mod.dirty, mod.lightDirty)) {
                 marked += marks.size();
@@ -243,5 +260,76 @@ class GrassierGrassCompatTest {
         for (ClassNode changed : List.of(new ClassNode(), owner("emit", 0, "(" + BLOCKS + "J)V", null, null), owner("emit", Opcodes.ACC_STATIC, "(" + REGION + "J)V", null, null),
                 owner("emit", Opcodes.ACC_STATIC, "(" + BLOCKS + BLOCKS + ")V", null, null)))
             assertNotNull(GrassierGrassCompat.missing(cache, changed, HANDLERS::contains));
+    }
+
+    @SuppressWarnings("unused") private static class Whole {
+        static final Long2ObjectOpenHashMap<Object> CACHE = new Long2ObjectOpenHashMap<>();
+        static final LongOpenHashSet IN_FLIGHT = new LongOpenHashSet(), MARKED = new LongOpenHashSet(), LIT = new LongOpenHashSet();
+        private static void markSectionDirty(long section) { MARKED.add(section); }
+        private static void markSectionLightDirty(long section) { LIT.add(section); }
+    }
+    @SuppressWarnings("unused") private static class NoCacheYet {
+        static Long2ObjectOpenHashMap<Object> CACHE;
+        static final LongOpenHashSet IN_FLIGHT = new LongOpenHashSet();
+        static void markSectionDirty(long section) {}
+        static void markSectionLightDirty(long section) {}
+    }
+    @SuppressWarnings("unused") private static class NothingInFlightYet {
+        static final Long2ObjectOpenHashMap<Object> CACHE = new Long2ObjectOpenHashMap<>();
+        static LongOpenHashSet IN_FLIGHT;
+        static void markSectionDirty(long section) {}
+        static void markSectionLightDirty(long section) {}
+    }
+    @SuppressWarnings("unused") private static class CacheOfAnObject {
+        final Long2ObjectOpenHashMap<Object> CACHE = new Long2ObjectOpenHashMap<>();
+        static final LongOpenHashSet IN_FLIGHT = new LongOpenHashSet();
+        static void markSectionDirty(long section) {}
+        static void markSectionLightDirty(long section) {}
+    }
+    @SuppressWarnings("unused") private static class MarkOfAnObject {
+        static final Long2ObjectOpenHashMap<Object> CACHE = new Long2ObjectOpenHashMap<>();
+        static final LongOpenHashSet IN_FLIGHT = new LongOpenHashSet();
+        void markSectionDirty(long section) {}
+        static void markSectionLightDirty(long section) {}
+    }
+    @SuppressWarnings("unused") private static class LightMarkOfAnObject {
+        static final Long2ObjectOpenHashMap<Object> CACHE = new Long2ObjectOpenHashMap<>();
+        static final LongOpenHashSet IN_FLIGHT = new LongOpenHashSet();
+        static void markSectionDirty(long section) {}
+        void markSectionLightDirty(long section) {}
+    }
+
+    /** With the cache's sets not there or a mark no longer static, the mod counts as changed before any cube comes. */
+    @Test void theCacheIsOnlyUsedWithEveryPartInPlace() throws Exception {
+        GrassierGrassCompat.Handles whole = GrassierGrassCompat.Handles.of(Whole.class);
+        assertFalse(whole.held().test(5));
+        Whole.CACHE.put(5, new Object());
+        Whole.IN_FLIGHT.add(6);
+        assertTrue(whole.held().test(5) && whole.held().test(6));
+        whole.blocksChanged().accept(5);
+        whole.lightChanged().accept(6);
+        assertEquals(Set.of(5L), Whole.MARKED);
+        assertEquals(Set.of(6L), Whole.LIT);
+        for (Class<?> changed : List.of(Object.class, NoCacheYet.class, NothingInFlightYet.class, CacheOfAnObject.class, MarkOfAnObject.class, LightMarkOfAnObject.class))
+            assertThrows(ReflectiveOperationException.class, () -> GrassierGrassCompat.Handles.of(changed), changed.getSimpleName());
+    }
+
+    /** A mod that fails when asked or told ends its grass, not the game, and is left alone after that. */
+    @Test void aFailureInTheModStaysThere() {
+        Cube cube = cube(0, 0, 0, Biomes.PLAINS, true);
+        List<GrassierGrassCompat.Handles> broken = List.of(
+                new GrassierGrassCompat.Handles(section -> { throw new NullPointerException(); }, section -> {}, section -> {}),
+                new GrassierGrassCompat.Handles(section -> true, section -> { throw new IllegalStateException(); }, section -> {}),
+                new GrassierGrassCompat.Handles(section -> true, section -> { throw new NoSuchMethodError(); }, section -> {}));
+        try {
+            for (GrassierGrassCompat.Handles mod : broken) {
+                GrassierGrassCompat.failed = false;
+                assertDoesNotThrow(() -> GrassierGrassCompat.tell(mod, told -> GrassierGrassCompat.cubeArrived(told, key -> cube, cube.key, null)));
+                assertTrue(GrassierGrassCompat.failed);
+                GrassierGrassCompat.tell(mod, told -> fail("told again"));
+            }
+        } finally {
+            GrassierGrassCompat.failed = false;
+        }
     }
 }

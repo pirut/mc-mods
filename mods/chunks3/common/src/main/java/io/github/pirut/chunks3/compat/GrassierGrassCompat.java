@@ -12,12 +12,15 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import java.util.function.LongFunction;
 import java.util.function.LongPredicate;
@@ -57,7 +60,7 @@ public final class GrassierGrassCompat {
     /** Which blocks the mod draws; read from it at its first question, when it has started. */
     @Nullable private static Predicate<BlockState> drawn;
     @Nullable private static Constructor<?> regions;
-    private static volatile boolean failed;
+    static volatile boolean failed;
 
     private GrassierGrassCompat() {}
 
@@ -73,10 +76,7 @@ public final class GrassierGrassCompat {
                 Class<?> cache = Class.forName(PACKAGE + "GrassSectionCache", false, loader), builder = Class.forName(PACKAGE + "GrassSectionBuilder", false, loader);
                 String missing = missing(shipped(cache), shipped(builder), handler -> woven(cache, handler) || woven(builder, handler));
                 if (missing != null) throw new NoSuchMethodException(missing);
-                Long2ObjectMap<?> made = (Long2ObjectMap<?>) field(cache, "CACHE");
-                LongSet making = (LongSet) field(cache, "IN_FLIGHT");
-                return new Handles(section -> made.containsKey(section) || making.contains(section),
-                        marker(cache, "markSectionDirty"), marker(cache, "markSectionLightDirty"));
+                return of(cache);
             } catch (ClassNotFoundException absent) {
                 return null;
             } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError changed) {
@@ -85,20 +85,34 @@ public final class GrassierGrassCompat {
             }
         }
 
+        /** Reads what we need of the mod's cache; throws when any of it is gone, not made yet or no longer static. */
+        static Handles of(Class<?> cache) throws ReflectiveOperationException {
+            Long2ObjectMap<?> made = (Long2ObjectMap<?>) field(cache, "CACHE");
+            LongSet making = (LongSet) field(cache, "IN_FLIGHT");
+            return new Handles(section -> made.containsKey(section) || making.contains(section),
+                    marker(cache, "markSectionDirty"), marker(cache, "markSectionLightDirty"));
+        }
+
         private static Object field(Class<?> owner, String name) throws ReflectiveOperationException {
             Field field = owner.getDeclaredField(name);
+            if (!Modifier.isStatic(field.getModifiers())) throw new NoSuchFieldException("static " + name);
             field.setAccessible(true);
-            return field.get(null);
+            Object value = field.get(null);
+            if (value == null) throw new NoSuchFieldException(name + " with something in it");
+            return value;
         }
 
         private static LongConsumer marker(Class<?> owner, String name) throws ReflectiveOperationException {
             Method method = owner.getDeclaredMethod(name, long.class);
+            if (!Modifier.isStatic(method.getModifiers())) throw new NoSuchMethodException("static " + name);
             method.setAccessible(true);
             return section -> {
                 try {
                     method.invoke(null, section);
-                } catch (ReflectiveOperationException problem) {
-                    fail(problem);
+                } catch (InvocationTargetException problem) {
+                    throw new IllegalStateException(problem.getCause());
+                } catch (IllegalAccessException problem) {
+                    throw new IllegalStateException(problem);
                 }
             };
         }
@@ -200,18 +214,54 @@ public final class GrassierGrassCompat {
         return view == null ? given : view.get();
     }
 
-    /**
-     * A cube came or was rewritten: its grass is made again, and that of the cube below, whose top blocks it may cover;
-     * not for one of {@code air} where nothing was, as most of the sky is. So is that of the cubes beside it, corners
-     * too, where the biomes differ, since the colour blends across the border.
-     */
-    public static void cubeArrived(ClientCubeWorld cubes, long key, boolean air) {
-        if (HANDLES != null && !failed) cubeArrived(HANDLES, cubes::cube, key, air);
+    /** A cube came, in the place of {@code before} if there was one. */
+    public static void cubeArrived(ClientCubeWorld cubes, long key, @Nullable Cube before) {
+        tell(HANDLES, mod -> cubeArrived(mod, cubes::cube, key, before));
     }
 
-    static void cubeArrived(Handles mod, LongFunction<Cube> cubes, long key, boolean air) {
+    static void cubeArrived(Handles mod, LongFunction<Cube> cubes, long key, @Nullable Cube before) {
+        Cube cube = cubes.apply(key);
+        if (cube != null && !cube.isEmpty() || before != null && !before.isEmpty()) changed(mod, key, cube, before);
+        blends(mod, cubes, key);
+    }
+
+    /** A mod rewrote a cube in place, so what was in it is not known. */
+    public static void cubeRewritten(ClientCubeWorld cubes, long key) {
+        tell(HANDLES, mod -> {
+            for (int up = -1; up <= 1; up++) mark(mod, mod.blocksChanged, key, up);
+            blends(mod, cubes::cube, key);
+        });
+    }
+
+    /** The server took back a cube, {@code gone} if it was here: its grass goes, and what it covered below shows. */
+    public static void cubeGone(long key, @Nullable Cube gone) {
+        tell(HANDLES, mod -> cubeGone(mod, key, gone));
+    }
+
+    static void cubeGone(Handles mod, long key, @Nullable Cube gone) {
+        changed(mod, key, gone, null);
+    }
+
+    /**
+     * A cube's grass is made again, and that of the cube below, whose top blocks it may cover. So is that of the cube
+     * above when either of these has a block at its top: the mod draws no blades for short grass on a grass block,
+     * whose own blades stand there, so without the news both would be drawn.
+     */
+    private static void changed(Handles mod, long key, @Nullable Cube one, @Nullable Cube other) {
+        withBelow(mod, mod.blocksChanged, key);
+        if (mod.held.test(section(key, 1)) && (topped(one) || topped(other))) mark(mod, mod.blocksChanged, key, 1);
+    }
+
+    /** Whether a cube has anything in its top layer. */
+    private static boolean topped(@Nullable Cube cube) {
+        if (cube == null || cube.isEmpty()) return false;
+        for (int i = 0; i < 256; i++) if (!cube.section.getBlockState(i & 15, 15, i >> 4).isAir()) return true;
+        return false;
+    }
+
+    /** The grass of the cubes beside a new one, corners too, is made again where the biomes differ: the colour blends across the border. */
+    private static void blends(Handles mod, LongFunction<Cube> cubes, long key) {
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-        if (!air) withBelow(mod, mod.blocksChanged, key);
         Cube cube = cubes.apply(key);
         if (cube == null) return;
         for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
@@ -222,20 +272,31 @@ public final class GrassierGrassCompat {
         }
     }
 
-    /** The server took a cube back: its grass goes, and what it covered below shows. */
-    public static void cubeGone(long key) {
-        if (HANDLES != null && !failed) withBelow(HANDLES, HANDLES.blocksChanged, key);
-    }
-
     /** A cube was lit again, as when a cube beside it came or a torch was placed: grass in it and just below takes the new light. */
     public static void lightChanged(long key) {
-        if (HANDLES != null && !failed) withBelow(HANDLES, HANDLES.lightChanged, key);
+        tell(HANDLES, mod -> withBelow(mod, mod.lightChanged, key));
     }
 
     static void withBelow(Handles mod, LongConsumer mark, long key) {
-        for (int down = 0; down <= 1; down++) {
-            long section = SectionPos.asLong(CubeKey.x(key), CubeKey.y(key) - down, CubeKey.z(key));
-            if (mod.held.test(section)) mark.accept(section);
+        for (int up = -1; up <= 0; up++) mark(mod, mark, key, up);
+    }
+
+    private static void mark(Handles mod, LongConsumer mark, long key, int up) {
+        long section = section(key, up);
+        if (mod.held.test(section)) mark.accept(section);
+    }
+
+    private static long section(long key, int up) {
+        return SectionPos.asLong(CubeKey.x(key), CubeKey.y(key) + up, CubeKey.z(key));
+    }
+
+    /** Brings the mod news, if it is here; anything that goes wrong in it ends the grass and not the game. */
+    static void tell(@Nullable Handles mod, Consumer<Handles> news) {
+        if (mod == null || failed) return;
+        try {
+            news.accept(mod);
+        } catch (RuntimeException | LinkageError problem) {
+            fail(problem);
         }
     }
 
