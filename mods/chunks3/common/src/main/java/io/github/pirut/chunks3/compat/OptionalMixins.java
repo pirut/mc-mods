@@ -49,7 +49,7 @@ public final class OptionalMixins implements IMixinConfigPlugin {
      * each Minecraft {@code @At} target {@code remap = true}, or Fabric's build leaves it in Mojang's
      * names and it silently matches nothing there (ModCompatMixinsTest checks this).
      */
-    static final Set<String> ON_FABRIC = Set.of("ComputerCraftTurtleMoveMixin", "ComputerCraftModemRangeMixin", "SodiumSectionDirtyMixin",
+    static final Set<String> ON_FABRIC = Set.of("ComputerCraftTurtleMoveMixin", "PhysicsModWaterSnowMixin", "ComputerCraftModemRangeMixin", "SodiumSectionDirtyMixin",
             "XaeroMinimapWriterMixin", "XaeroWorldMapWriterMixin", "XaeroWorldMapDimensionMixin", "XaeroWorldMapSlopeMixin",
             "FlashbackSnapshotMixin");
 

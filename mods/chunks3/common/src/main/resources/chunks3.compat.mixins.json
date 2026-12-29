@@ -87,6 +87,7 @@
     "PMWeatherWeatherHandlerMixin"
   ],
   "client": [
+    "PhysicsModWaterSnowMixin",
     "XaeroMinimapWriterMixin",
     "XaeroWorldMapWriterMixin",
     "XaeroWorldMapDimensionMixin",
