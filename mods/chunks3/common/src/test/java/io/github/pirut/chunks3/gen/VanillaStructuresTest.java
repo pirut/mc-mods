@@ -141,6 +141,18 @@ class VanillaStructuresTest {
         assertNotNull(structures.locate(s -> s == surface, 8, 8, 4));
     }
 
+    @Test void throwingPlacementEncoderDoesNotStopStructures() {
+        TestStructure surface = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        StructurePlacement unwritable = new RandomSpreadStructurePlacement(1, 0, RandomSpreadType.LINEAR, 12345) {
+            @Override public net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<?> type() {
+                throw new NullPointerException("synthetic encoder failure");
+            }
+        };
+        RegistryAccess registries = singleStructureRegistries("test", "unwritable", surface, unwritable);
+        VanillaStructures structures = new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L);
+        assertNotNull(structures.startOf(surface, 0, 0));
+    }
+
     // Issue #239: "No structures" world option ---------------------------------------------------
 
     @Test void shouldGenerateHonorsStructureManagerFlag() {
@@ -939,15 +951,18 @@ class VanillaStructuresTest {
     }
 
     private static RegistryAccess singleStructureRegistries(String namespace, String name, Structure structure, int spacing, int separation) {
+        return singleStructureRegistries(namespace, name, structure,
+                new RandomSpreadStructurePlacement(spacing, separation, RandomSpreadType.LINEAR, 12345));
+    }
+
+    private static RegistryAccess singleStructureRegistries(String namespace, String name, Structure structure, StructurePlacement placement) {
         ResourceLocation id = ResourceLocation.fromNamespaceAndPath(namespace, name);
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         Holder.Reference<Structure> holder = structures.register(ResourceKey.create(Registries.STRUCTURE, id), structure, RegistrationInfo.BUILT_IN);
         structures.freeze();
 
         MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
-        StructureSet set = new StructureSet(
-                List.of(StructureSet.entry(holder)),
-                new RandomSpreadStructurePlacement(spacing, separation, RandomSpreadType.LINEAR, 12345));
+        StructureSet set = new StructureSet(List.of(StructureSet.entry(holder)), placement);
         sets.register(ResourceKey.create(Registries.STRUCTURE_SET, id), set, RegistrationInfo.BUILT_IN);
         sets.freeze();
 

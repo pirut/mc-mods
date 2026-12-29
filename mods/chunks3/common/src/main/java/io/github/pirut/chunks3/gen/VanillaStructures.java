@@ -275,8 +275,7 @@ final class VanillaStructures {
      */
     @Nullable private StructurePlacement.ExclusionZone ringExclusion(StructurePlacement placement) {
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
-        var json = StructurePlacement.CODEC.encodeStart(ops, placement).result()
-                .filter(com.google.gson.JsonElement::isJsonObject).map(com.google.gson.JsonElement::getAsJsonObject).orElse(null);
+        var json = written(ops, placement);
         if (json == null || !json.has("exclusion_zone")) return null;
         StructurePlacement.ExclusionZone zone = StructurePlacement.ExclusionZone.CODEC.parse(ops, json.get("exclusion_zone")).result().orElse(null);
         return zone != null && zone.otherSet().isBound() && zone.otherSet().value().placement() instanceof ConcentricRingsStructurePlacement ? zone : null;
@@ -285,11 +284,22 @@ final class VanillaStructures {
     /** The same placement with no exclusion zone, or null if its codec cannot say it. */
     @Nullable private StructurePlacement withoutExclusion(StructurePlacement placement) {
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
-        var json = StructurePlacement.CODEC.encodeStart(ops, placement).result()
-                .filter(com.google.gson.JsonElement::isJsonObject).map(com.google.gson.JsonElement::getAsJsonObject).orElse(null);
+        var json = written(ops, placement);
         if (json == null) return null;
         json.remove("exclusion_zone");
         return StructurePlacement.CODEC.parse(ops, json).result().orElse(null);
+    }
+
+    /** A placement as its codec writes it, or null if a mod's codec cannot, by error or by throwing (#200). */
+    @Nullable private static com.google.gson.JsonObject written(com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops,
+                                                              StructurePlacement placement) {
+        try {
+            return StructurePlacement.CODEC.encodeStart(ops, placement).result()
+                    .filter(com.google.gson.JsonElement::isJsonObject).map(com.google.gson.JsonElement::getAsJsonObject).orElse(null);
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Cubic world: could not inspect a structure placement; keeping it as it is", failure);
+            return null;
+        }
     }
 
     /** Whether a structure set's placement allows a start in a chunk. */
