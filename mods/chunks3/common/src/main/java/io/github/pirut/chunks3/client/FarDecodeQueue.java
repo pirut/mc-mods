@@ -80,6 +80,7 @@ final class FarDecodeQueue<T> {
 
         /** How many not begun are among the first {@code limit} jobs. */
         int within(int limit) {
+            if (fresh.isEmpty() || limit >= jobs.size()) return fresh.size();
             int places = 0, found = 0;
             if (ahead > 0) for (var it = jobs.values().iterator(); it.hasNext() && places < limit && found < ahead; places++) if (!it.next().begun) found++;
             // From here on, the ones begun come first.
@@ -248,21 +249,22 @@ final class FarDecodeQueue<T> {
      */
     private int realsSince;
     static final int STAND_INS_TURN = 3;
-    /** Jobs looked at past the deadline for one to install, if none was. */
-    static final int LATE_LOOKS = 64;
+    /** Jobs begun that are looked at past the deadline for one to install, if none was, and jobs not begun passed over on the way. */
+    static final int LATE_LOOKS = 64, LATE_SKIPS = 1024;
     /** Installed by this {@link #drainReady}. */
     private int gone;
 
     /**
      * Installs up to {@code most} jobs that are {@code ready} for {@code nanos} from {@code start}, {@code previewShare}
-     * of it the stand-ins'. However little time there is, one goes if any of the first {@link #LATE_LOOKS} is ready.
+     * of it the stand-ins'. However little time there is, one goes if any of the first {@link #LATE_LOOKS} begun is ready.
      */
     void drainReady(long start, long nanos, long previewShare, int most, LongSupplier clock,
                    Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
         long deadline = start + nanos;
         long reserve = previews.jobs.isEmpty() ? 0 : previewShare;
         gone = 0;
-        if (previews.jobs.isEmpty()) realsSince = 0;
+        boolean standInsWait = !previews.jobs.isEmpty();
+        if (!standInsWait) realsSince = 0;
         if (realsSince >= STAND_INS_TURN) {
             long work = installReady(previews, most, start + reserve, reserve, clock, ready, install);
             // Back to the real ones first the next time, or on with the turn if no stand-in was ready.
@@ -275,19 +277,24 @@ final class FarDecodeQueue<T> {
         // Account for the unpacking that used to run inside this budget. Moving it off-thread
         // must not flood the meshers and compete with the real zoom patch during a pan.
         installReady(previews, most, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
-        realsSince = gone > reals ? 0 : realsSince + reals;
+        realsSince = !standInsWait || gone > reals ? 0 : realsSince + reals;
     }
 
     private long installReady(Lane<T> lane, int most, long deadline, long credit, LongSupplier clock,
                               Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
-        int left = usedPrepare ? lane.begun() : DEFAULT_READY_SCAN, late = 0;
+        int left = usedPrepare ? lane.begun() : DEFAULT_READY_SCAN, looks = 0, skips = 0;
         long spent = 0;
         for (var it = lane.jobs.long2ObjectEntrySet().iterator(); it.hasNext() && left > 0 && gone < most; ) {
-            if ((spent >= credit || clock.getAsLong() - deadline >= 0) && (gone > 0 || late++ == LATE_LOOKS)) break;
+            boolean late = spent >= credit || clock.getAsLong() - deadline >= 0;
+            if (late && (gone > 0 || looks == LATE_LOOKS || skips == LATE_SKIPS)) break;
             var entry = it.next();
             Slot<T> slot = entry.getValue();
-            if (usedPrepare && !slot.begun) continue;
+            if (usedPrepare && !slot.begun) {
+                if (late) skips++;
+                continue;
+            }
             left--;
+            if (late) looks++;
             if (!ready.test(slot.payload)) continue;
             long key = entry.getLongKey();
             it.remove();

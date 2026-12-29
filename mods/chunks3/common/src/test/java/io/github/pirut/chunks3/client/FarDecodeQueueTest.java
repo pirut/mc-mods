@@ -234,7 +234,37 @@ class FarDecodeQueueTest {
         assertEquals(4096, looks[0]);
         looks[0] = 0;
         queue.drainReady(0, 0, 0, Integer.MAX_VALUE, () -> now, job -> { looks[0]++; return false; }, job -> fail());
-        assertEquals(2 * FarDecodeQueue.LATE_LOOKS, looks[0]);
+        assertEquals(64, FarDecodeQueue.LATE_LOOKS);
+        assertEquals(2 * 64, looks[0]);
+    }
+
+    @Test void jobsNotBegunAheadDoNotUseUpTheLooksPastTheDeadline() {
+        for (int ahead : new int[] {100, 256, 2000}) {
+            FarDecodeQueue<Integer> queue = new FarDecodeQueue<>();
+            for (int i = 0; i < ahead + 300; i++) queue.offer(i, i, false);
+            queue.prepare(5000, Long.MAX_VALUE, () -> now, job -> true);
+            // Sent again, they stand where they stood and wait to be begun.
+            for (int i = 0; i < ahead; i++) queue.offer(i, i, false);
+            List<Integer> installed = new ArrayList<>();
+            int[] clock = {0};
+            queue.drainReady(0, 0, 0, Integer.MAX_VALUE, () -> clock[0]++, job -> true, job -> { installed.add(job); return 1; });
+            assertEquals(ahead < FarDecodeQueue.LATE_SKIPS ? List.of(ahead) : List.of(), installed);
+            assertTrue(clock[0] <= FarDecodeQueue.LATE_SKIPS + 2, "looked " + clock[0] + " times");
+        }
+    }
+
+    @Test void aStandInThatJustCameWaitsItsTurn() {
+        FarDecodeQueue<String> queue = new FarDecodeQueue<>();
+        for (int i = 0; i < 9; i++) queue.offer(i, "c" + i, false);
+        queue.prepare(20, Long.MAX_VALUE, () -> now, job -> true);
+        List<String> installed = new ArrayList<>();
+        Runnable one = () -> queue.drainReady(0, MS, MS / 4, 1, () -> now, job -> true, job -> { installed.add(job); return 1; });
+        for (int i = 0; i < 5; i++) one.run();
+        queue.offer(100, "s", true);
+        queue.prepare(20, Long.MAX_VALUE, () -> now, job -> true);
+        installed.clear();
+        for (int i = 0; i < 4; i++) one.run();
+        assertEquals(List.of("c5", "c6", "c7", "s"), installed);
     }
 
     @Test void withNoTimeLeftOneReadyStillGoes() {

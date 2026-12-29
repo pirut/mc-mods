@@ -97,16 +97,19 @@ class FarDecodeQueueModelTest {
             List<Job> these = new ArrayList<>();
             for (int i = 0, looked = 0; i < lane.size(); i++) {
                 Job job = lane.get(i);
-                if (prepared && !job.begun || !prepared && looked++ >= 64 || random.nextInt(odds) != 0) continue;
+                if (prepared && !job.begun) continue;
+                int place = looked++;
+                if (!prepared && place >= 64 || random.nextInt(odds) != 0) continue;
                 ready.add(job.payload);
                 these.add(job);
-                soon |= i < FarDecodeQueue.LATE_LOOKS;
+                soon |= place < 64;
             }
             due.add(these);
         }
         int most = random.nextInt(3) == 0 ? 1 + random.nextInt(5) : Integer.MAX_VALUE;
         long nanos = random.nextBoolean() ? 1_000_000_000L : random.nextInt(60), cost = random.nextInt(20);
-        if (lanes.get(1).isEmpty()) reals = 0;
+        boolean standInsWait = !lanes.get(1).isEmpty();
+        if (!standInsWait) reals = 0;
         int first = reals >= FarDecodeQueue.STAND_INS_TURN ? 1 : 0;
         List<Job> installed = new ArrayList<>();
         Set<Integer> looked = new HashSet<>();
@@ -129,7 +132,7 @@ class FarDecodeQueueModelTest {
         if (soon) assertFalse(installed.isEmpty(), where + ": one always goes");
         for (int i = 1; i < installed.size(); i++) assertFalse(installed.get(i - 1).preview == (first == 0) && installed.get(i).preview == (first == 1), where + ": the wrong lane first");
         long standIns = installed.stream().filter(job -> job.preview).count();
-        if (standIns > 0) reals = 0;
+        if (standIns > 0 || !standInsWait) reals = 0;
         else if (first == 0) reals += installed.size();
     }
 
