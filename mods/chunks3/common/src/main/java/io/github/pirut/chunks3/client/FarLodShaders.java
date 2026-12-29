@@ -157,8 +157,10 @@ final class FarLodShaders {
      * ({@code earth_Game}) came nearer than it was before the water ({@code earth_Far}). The colour's
      * depth is only the mask; the depth written is the surface's own, as {@link #SURFACE} writes it.
      * It must move with the pack's jitter as the colour draw did ({@link #jittered}), or seen from
-     * low over the water it lies too far from what drew. A surface that doesn't agree with what drew
-     * (another one, past a sub-pixel edge) is left to {@link #DRAWN_REST}.
+     * low over the water it lies too far from what drew. It is drawn over {@link #DRAWN_REST}: the
+     * mask and the window here say which surface may write, so it writes whatever is there. A
+     * surface that doesn't agree with what drew (another one, past a sub-pixel edge) leaves the
+     * moved-back depth.
      */
     static final String DRAWN_SURFACE = """
             #version 330 core
@@ -180,21 +182,19 @@ final class FarLodShaders {
             """;
 
     /**
-     * The water pixels {@link #DRAWN_SURFACE} missed, drawn after it with the depth test on: the
-     * colour draw's depth moved back past its polygon offset. The slope is the colour depth's
+     * Every pixel the water drew, before {@link #DRAWN_SURFACE} draws over it, for those it misses:
+     * the colour draw's depth moved back past its polygon offset. The slope is the colour depth's
      * change to its neighbours, the larger of the two sides, so it is never short where one side is
      * a flatter water. Where either side along x or y drew no water the slope isn't known, and the
-     * depth moves back as far as it may: far enough for a camera 0.05 blocks over the water, and no
-     * further, as a jump between two waters is no slope. So it is not nearer than the water, clouds
-     * in front of it stay, and it doesn't come over a depth {@link #DRAWN_SURFACE} wrote.
+     * depth goes as far back as depth goes. No limit holds otherwise: the slope per pixel grows as
+     * the window gets smaller. So it is not nearer than the water, and clouds in front of it stay.
      */
     static final String DRAWN_REST = """
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
             """ + GAME_DEPTH + OFFSET_REACH + """
-            const float earth_MaxReach = 384.0 * earth_Step;
-            // The change in depth to the neighbours along one axis, or a slope past the cap where either side drew no water.
+            // The change in depth to the neighbours along one axis, or the whole depth range where either side drew no water.
             float earth_change(ivec2 texel, ivec2 axis, float after) {
                 float change = 0.0;
                 for (int side = -1; side <= 1; side += 2) {
@@ -211,7 +211,7 @@ final class FarLodShaders {
                 float after = texelFetch(earth_Game, texel, 0).r;
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
                 float slope = max(earth_change(texel, ivec2(1, 0), after), earth_change(texel, ivec2(0, 1), after));
-                gl_FragDepth = earth_storedDepth(after + min(earth_reach(slope), earth_MaxReach));
+                gl_FragDepth = earth_storedDepth(after + earth_reach(slope));
             }
             """;
 

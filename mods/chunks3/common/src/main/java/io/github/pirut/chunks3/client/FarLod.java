@@ -734,9 +734,10 @@ public final class FarLod {
      * water's depth. The colour test, in the game's depth, is some steps coarse (30 blocks each at
      * 5 km), so it drew along shores and narrow rivers where the second draw, within two blocks of
      * far terrain and without the pack's jitter, did not: dark lines over the clouds. So {@code
-     * water} draws there against what the colour draw changed ({@link FarLodShaders#DRAWN_SURFACE}),
-     * and what it still misses takes the colour draw's depth, moved back ({@link
-     * FarLodShaders#DRAWN_REST}).
+     * water} draws there against what the colour draw changed. All those pixels first take the
+     * colour draw's depth, moved back ({@link FarLodShaders#DRAWN_REST}), for what that draw misses;
+     * then {@code water} writes over it ({@link FarLodShaders#DRAWN_SURFACE}) without a depth test,
+     * and draws once more with one, so that of two waters at a pixel the nearer stays.
      */
     static void endWater(Matrix4fc modelView, @Nullable io.github.pirut.chunks3.VerticalView heights, double cameraY, Runnable water) {
         if (keepDrawn) GL11C.glDepthFunc(colourDepthFunc);
@@ -752,24 +753,34 @@ public final class FarLod {
         GL11C.glDepthMask(true);
         GL11C.glDisable(GL11C.GL_CULL_FACE);
         GL11C.glColorMask(false, false, false, false);
-        if (keepDrawn) {
-            bind(VANILLA_UNIT, scratch);
-            bind(SCRATCH_UNIT, before);
-            // Without the jitter it needs, the draw could put the water nearer than it is: all of it then takes the colour's depth, moved back.
-            if (!jitterMissing) surfaceDepth(jitteredSurface != null ? jitteredSurface : drawnSurface, modelView, heights, cameraY, water);
-            GL20C.glUseProgram(drawnRest.id);
-            GL20C.glUniform1f(drawnRest.gameSteps, waterSteps);
-            fullScreen();
-            unbind(VANILLA_UNIT);
-        } else {
-            bind(SCRATCH_UNIT, depth);
-            surfaceDepth(surface, modelView, heights, cameraY, water);
+        try {
+            if (keepDrawn) {
+                bind(VANILLA_UNIT, scratch);
+                bind(SCRATCH_UNIT, before);
+                GL20C.glUseProgram(drawnRest.id);
+                GL20C.glUniform1f(drawnRest.gameSteps, waterSteps);
+                fullScreen();
+                // Without the jitter it needs, the draw could put the water nearer than it is: the moved-back depth then stands.
+                if (!jitterMissing) {
+                    Program program = jitteredSurface != null ? jitteredSurface : drawnSurface;
+                    GL11C.glDepthFunc(GL11C.GL_ALWAYS);
+                    surfaceDepth(program, modelView, heights, cameraY, water);
+                    // Without a depth test the last water drawn won; once more for the nearest.
+                    GL11C.glDepthFunc(GL11C.GL_LESS);
+                    surfaceDepth(program, modelView, heights, cameraY, water);
+                }
+            } else {
+                bind(SCRATCH_UNIT, depth);
+                surfaceDepth(surface, modelView, heights, cameraY, water);
+            }
+        } finally {
+            // The depth test and the rest go back even when the water's draw throws.
+            if (keepDrawn) unbind(VANILLA_UNIT);
+            unbind(SCRATCH_UNIT);
+            GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
+            saved.restore();
+            GL11C.glColorMask(colourMask[0], colourMask[1], colourMask[2], colourMask[3]);
         }
-        unbind(SCRATCH_UNIT);
-        GL30C.glFramebufferTexture2D(GL30C.GL_DRAW_FRAMEBUFFER, GL30C.GL_DEPTH_ATTACHMENT, GL11C.GL_TEXTURE_2D, 0, 0);
-
-        saved.restore();
-        GL11C.glColorMask(colourMask[0], colourMask[1], colourMask[2], colourMask[3]);
     }
 
     /** The far water drawn once more, its depth only, with {@code program}, whose textures are bound. */
@@ -839,6 +850,7 @@ public final class FarLod {
     private static void releaseDrawn() {
         if (jitteredSurface != null) jitteredSurface.close();
         jitteredSurface = null;
+        drawing = null;
         jitterPipeline = null;
         jitterMissing = false;
         if (before != 0) GlStateManager._deleteTexture(before);
