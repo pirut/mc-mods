@@ -12,6 +12,10 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+import java.io.ByteArrayInputStream;
 import java.util.concurrent.TimeUnit;
 import java.util.jar.JarFile;
 import java.util.regex.Matcher;
@@ -23,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
 import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import static org.junit.jupiter.api.Assertions.*;
@@ -38,6 +43,7 @@ public class DeepSeasOcclusionTest {
     private static final String VERTEX = "#version 150\nvoid main() {\n    gl_Position = vec4(0.0);\n}\n";
 
     static int applied, bound;
+    static List<Integer> forgotten = new ArrayList<>();
     static String scaleGiven;
 
     public enum Stage { VERTEX, GEOMETRY, FRAGMENT }
@@ -57,6 +63,16 @@ public class DeepSeasOcclusionTest {
     }
 
     public static final class Bridge {
+        public static void applyToProgram(int program, boolean translucent) { bound = program; }
+
+        public static Set<Integer> reserveUnits(int program, Set<Integer> units) {
+            forgotten.add(program);
+            return units;
+        }
+    }
+
+    /** A Deep Seas that cannot be told to forget a program. */
+    public static final class BridgeWithoutReserve {
         public static void applyToProgram(int program, boolean translucent) { bound = program; }
     }
 
@@ -82,6 +98,7 @@ public class DeepSeasOcclusionTest {
         applied = 0;
         bound = 0;
         scaleGiven = null;
+        forgotten.clear();
     }
 
     private static DeepSeasOcclusion with(Class<?> patch, Class<?> bridge, String failure) {
@@ -100,7 +117,7 @@ public class DeepSeasOcclusionTest {
         stages.put(Stage.FRAGMENT, WATER);
         for (String other : List.of("terrain_solid", "terrain_translucent (far terrain)", "gbuffers_water (far terrain)", "moving_block"))
             assertSame(stages, occlusion.packTerrain(other, stages), other);
-        assertEquals("#version 150\n", occlusion.coreFragment("rendertype_solid", "#version 150\n"));
+        assertEquals("#version 150\n", occlusion.coreFragment("rendertype_solid", VERTEX, "#version 150\n"));
         assertEquals(0, applied);
 
         Map<Stage, String> patched = occlusion.packTerrain("terrain_translucent", stages);
@@ -115,8 +132,8 @@ public class DeepSeasOcclusionTest {
         assertEquals("0.75", scaleGiven);
 
         for (String name : List.of("rendertype_translucent", "minecraft:rendertype_translucent"))
-            assertTrue(occlusion.coreFragment(name, WATER).contains("SableWaterOcclusionEnabled"), name);
-        assertTrue(occlusion.bind(7));
+            assertTrue(occlusion.coreFragment(name, VERTEX, WATER).contains("SableWaterOcclusionEnabled"), name);
+        assertTrue(occlusion.bind(this, 7, true));
         assertEquals(7, bound);
     }
 
@@ -125,27 +142,131 @@ public class DeepSeasOcclusionTest {
         Map<Stage, String> stages = new HashMap<>(Map.of(Stage.VERTEX, VERTEX, Stage.FRAGMENT, WATER));
         assertSame(stages, occlusion.packTerrain("terrain_translucent", stages));
         assertEquals(WATER, stages.get(Stage.FRAGMENT));
-        assertSame(WATER, occlusion.coreFragment("rendertype_translucent", WATER));
+        assertSame(WATER, occlusion.coreFragment("rendertype_translucent", VERTEX, WATER));
     }
 
     @Test void carriesOnWhenDeepSeasMethodsAreMissingChangedOrThrow() {
         for (DeepSeasOcclusion occlusion : List.of(with(null, Bridge.class, null), with(Patch.class, null, null),
                 with(ChangedPatch.class, Bridge.class, null), with(Patch.class, Patch.class, null))) {
-            assertSame(WATER, occlusion.coreFragment("rendertype_translucent", WATER));
-            assertFalse(occlusion.bind(1));
+            assertSame(WATER, occlusion.coreFragment("rendertype_translucent", VERTEX, WATER));
+            assertFalse(occlusion.bind(this, 1, true));
         }
         assertEquals(0, applied, "without both methods nothing is patched");
 
         DeepSeasOcclusion throwing = with(ThrowingPatch.class, Bridge.class, null);
-        assertSame(WATER, throwing.coreFragment("rendertype_translucent", WATER));
-        assertSame(WATER, throwing.coreFragment("rendertype_translucent", WATER));
+        assertSame(WATER, throwing.coreFragment("rendertype_translucent", VERTEX, WATER));
+        assertSame(WATER, throwing.coreFragment("rendertype_translucent", VERTEX, WATER));
         assertEquals(1, applied, "not asked again after it failed");
-        assertFalse(throwing.bind(1));
+        assertFalse(throwing.bind(this, 1, true));
 
         DeepSeasOcclusion broken = with(Patch.class, ThrowingBridge.class, null);
-        assertFalse(broken.bind(1));
-        assertFalse(broken.bind(1));
+        assertFalse(broken.bind(this, 1, true));
+        assertFalse(broken.bind(this, 1, true));
         assertEquals(1, bound);
+    }
+
+    @Test void linksTheGameShaderWithItsVertexSource() {
+        List<Map<String, String>> tried = new ArrayList<>();
+        DeepSeasOcclusion occlusion = new DeepSeasOcclusion(name -> name.equals(DeepSeasOcclusion.PATCH) ? Patch.class : Bridge.class, stages -> {
+            tried.add(stages);
+            return "link: no";
+        });
+        assertSame(WATER, occlusion.coreFragment("rendertype_translucent", VERTEX, WATER));
+        assertEquals(VERTEX, tried.get(0).get("VERTEX"));
+        assertTrue(tried.get(0).get("FRAGMENT").contains("SableWaterOcclusionEnabled"));
+        assertSame(WATER, occlusion.coreFragment("rendertype_translucent", null, WATER), "nothing to link it with");
+        assertEquals(1, tried.size());
+    }
+
+    @Test void aTrialThatThrowsLeavesTheShaderAlone() {
+        Classes found = name -> name.equals(DeepSeasOcclusion.PATCH) ? Patch.class : Bridge.class;
+        DeepSeasOcclusion throwing = new DeepSeasOcclusion(found::find, stages -> { throw new IllegalStateException("no context"); });
+        assertSame(WATER, throwing.coreFragment("rendertype_translucent", VERTEX, WATER));
+        Map<Stage, String> stages = new HashMap<>(Map.of(Stage.VERTEX, VERTEX, Stage.FRAGMENT, WATER));
+        assertSame(stages, throwing.packTerrain("terrain_translucent", stages));
+        DeepSeasOcclusion fatal = new DeepSeasOcclusion(found::find, map -> { throw new OutOfMemoryError("test"); });
+        assertThrows(OutOfMemoryError.class, () -> fatal.coreFragment("rendertype_translucent", VERTEX, WATER));
+    }
+
+    private interface Classes extends DeepSeasOcclusion.Classes {}
+
+    @Test void forgetsAProgramTheGameBuiltBeforeBindingIt() {
+        DeepSeasOcclusion occlusion = with(Patch.class, Bridge.class, null);
+        Object shader = new Object(), rebuilt = new Object();
+        for (int program : new int[] {5, 5, 9, 9, 5}) assertTrue(occlusion.bind(shader, program, false));
+        assertTrue(occlusion.bind(rebuilt, 5, false));
+        assertEquals(List.of(5, 9, 5, 5), forgotten, "once for each program a shader is newly bound as");
+        forgotten.clear();
+        assertTrue(occlusion.bind(new Object(), 12, true));
+        assertEquals(List.of(), forgotten, "Deep Seas already sees to the programs Iris builds");
+
+        DeepSeasOcclusion older = with(Patch.class, BridgeWithoutReserve.class, null);
+        assertTrue(older.bind(shader, 3, false));
+        assertEquals(3, bound);
+    }
+
+    @Test void findsTheScaleAShaderDrawsAt() {
+        for (String line : List.of("gl_Position.xy *= 0.75;", "gl_Position.xy*=vec2(.75);", "gl_Position.xy *= vec2(0.75, 0.75);",
+                "gl_Position.xy = gl_Position.xy * 0.75;", "gl_Position.xy = 0.75f * gl_Position.xy;",
+                "gl_Position.xy = gl_Position.xy * vec2 ( 0.75 , 0.75 ) + vec2(-0.25) * gl_Position.w;",
+                "gl_Position.xy = (gl_Position.xy * 7.5e-1) + jitter * gl_Position.w;", "gl_Position.xy = /* scaled */\n gl_Position.xy * 0.75;"))
+            assertEquals("0.75", DeepSeasOcclusion.renderScale("void main() { gl_Position = p;\n " + line + " }"), line);
+        for (String line : List.of("gl_Position.xy *= 1.0;", "gl_Position.xy *= 2.0;", "gl_Position.xy *= scale;",
+                "gl_Position.xy *= vec2(0.75, 0.5);", "// gl_Position.xy *= 0.75;", "/* gl_Position.xy *= 0.75; */",
+                "gl_Position.xy += 0.75;", "gl_Position.xy = gl_Position.xy * 0.75 * other;", "gl_Position.xy *= 0.75 * other;",
+                "position.xy = position.xy * 0.75;", "gl_Position.z *= 0.75;"))
+            assertNull(DeepSeasOcclusion.renderScale("void main() { gl_Position = p;\n " + line + "\n }"), line);
+    }
+
+    /** What Veil's mixin adds, which ours goes into, read from Veil's own jar (nested in Sable's). */
+    @Test @EnabledIfEnvironmentVariable(named = "EARTH_COMPAT_JARS", matches = ".+")
+    void veilRebuildsShadersTheWayTheMixinExpects() throws Exception {
+        Map<String, byte[]> veil = new HashMap<>();
+        try (var files = Files.list(Path.of(System.getenv("EARTH_COMPAT_JARS")))) {
+            for (Path jar : files.filter(path -> path.toString().endsWith(".jar")).toList())
+                try (InputStream in = Files.newInputStream(jar)) { veilClasses(in, veil, 0); }
+        }
+        Assumptions.assumeFalse(veil.isEmpty(), "no Veil in the folder");
+        ClassNode ours = node("io/github/pirut/chunks3/mixin/compat/DeepSeasVeilShaderMixin");
+        ClassNode theirs = node(veil.get("foundry/veil/mixin/shader_recompile/client/ShaderRecompileShaderInstanceMixin"));
+        AnnotationNode mixin = annotation(ours.invisibleAnnotations, "Lorg/spongepowered/asm/mixin/Mixin;");
+        AnnotationNode injector = ours.methods.stream().map(method -> annotation(method.visibleAnnotations,
+                "Lorg/spongepowered/asm/mixin/injection/ModifyVariable;")).filter(found -> found != null).findFirst().orElseThrow();
+        String target = (String) ((List<?>) value(injector, "method")).get(0);
+        assertEquals("veil$recompile(ZLjava/lang/String;I)V", target);
+        assertTrue(theirs.methods.stream().anyMatch(method -> target.equals(method.name + method.desc)), "Veil's mixin adds it");
+        ClassNode extension = node(veil.get("foundry/veil/ext/ShaderInstanceExtension"));
+        assertTrue(extension.methods.stream().anyMatch(method -> target.equals(method.name + method.desc)));
+        AnnotationNode theirMixin = annotation(theirs.invisibleAnnotations, "Lorg/spongepowered/asm/mixin/Mixin;");
+        assertEquals(value(mixin, "value"), value(theirMixin, "value"), "both into ShaderInstance");
+        Object theirPriority = value(theirMixin, "priority");
+        assertTrue((Integer) value(mixin, "priority") > (theirPriority == null ? 1000 : (Integer) theirPriority), "ours goes in after");
+    }
+
+    private static void veilClasses(InputStream in, Map<String, byte[]> classes, int depth) throws Exception {
+        ZipInputStream zip = new ZipInputStream(in);
+        for (ZipEntry entry; (entry = zip.getNextEntry()) != null; ) {
+            String name = entry.getName();
+            if (name.startsWith("foundry/veil/") && name.endsWith(".class")) classes.put(name.substring(0, name.length() - 6), zip.readAllBytes());
+            else if (name.endsWith(".jar") && depth < 2) veilClasses(new ByteArrayInputStream(zip.readAllBytes()), classes, depth + 1);
+        }
+    }
+
+    private static AnnotationNode annotation(List<AnnotationNode> all, String descriptor) {
+        if (all == null) return null;
+        return all.stream().filter(found -> found.desc.equals(descriptor)).findFirst().orElse(null);
+    }
+
+    private static Object value(AnnotationNode annotation, String key) {
+        for (int i = 0; annotation.values != null && i + 1 < annotation.values.size(); i += 2)
+            if (key.equals(annotation.values.get(i))) return annotation.values.get(i + 1);
+        return null;
+    }
+
+    private static ClassNode node(byte[] bytes) {
+        ClassNode node = new ClassNode();
+        new ClassReader(bytes).accept(node, 0);
+        return node;
     }
 
     @Test void theMixinsAreRegisteredAndLeftOutWithoutDeepSeas() throws Exception {
@@ -154,11 +275,12 @@ public class DeepSeasOcclusionTest {
             for (JsonElement name : JsonParser.parseString(new String(in.readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonArray("client"))
                 client.add(name.getAsString());
         }
-        assertTrue(client.containsAll(List.of("DeepSeasCoreShaderMixin", "DeepSeasPackTerrainMixin")));
+        assertTrue(client.containsAll(List.of("DeepSeasCoreShaderMixin", "DeepSeasPackTerrainMixin", "DeepSeasVeilShaderMixin")));
         String pkg = "io.github.pirut.chunks3.mixin.compat.";
         OptionalMixins plugin = new OptionalMixins();
         assertFalse(plugin.shouldApplyMixin("com.mojang.blaze3d.shaders.Program", pkg + "DeepSeasCoreShaderMixin"));
         assertFalse(plugin.shouldApplyMixin("net.irisshaders.iris.pipeline.transform.TransformPatcher", pkg + "DeepSeasPackTerrainMixin"));
+        assertFalse(plugin.shouldApplyMixin("net.minecraft.client.renderer.ShaderInstance", pkg + "DeepSeasVeilShaderMixin"));
         assertFalse(OptionalMixins.appliesOnFabric(pkg + "DeepSeasCoreShaderMixin"), "Deep Seas is NeoForge only");
         assertNull(DeepSeasOcclusion.game());
     }
@@ -188,7 +310,7 @@ public class DeepSeasOcclusionTest {
                 .replaceAll("(?m)^#moj_import.*fog\\.glsl.*$", Matcher.quoteReplacement(fog));
         for (var occlusion : patches())
             for (String version : List.of("150", "330 core", "410 core")) {
-                String patched = occlusion.coreFragment("rendertype_translucent",
+                String patched = occlusion.coreFragment("rendertype_translucent", VERTEX,
                         vanilla.replaceFirst("#version [^\r\n]*", "#version " + version));
                 assertTrue(patched.contains("discard;") && patched.contains("SableFarSampler"), patched);
                 compile(dir, patched);
@@ -224,7 +346,7 @@ public class DeepSeasOcclusionTest {
         List<DeepSeasOcclusion> all = patches();
         Assumptions.assumeTrue(all.size() == 2, "no Deep Seas jar in the folder");
         DeepSeasOcclusion real = all.get(1);
-        String patched = real.coreFragment("rendertype_translucent", WATER);
+        String patched = real.coreFragment("rendertype_translucent", VERTEX, WATER);
         assertTrue(patched.contains("SableWaterOcclusionEnabled"), patched);
     }
 
@@ -283,9 +405,7 @@ public class DeepSeasOcclusionTest {
 
     private static ClassNode node(String name) throws Exception {
         try (InputStream in = DeepSeasOcclusionTest.class.getClassLoader().getResourceAsStream(name + ".class")) {
-            ClassNode node = new ClassNode();
-            new ClassReader(in.readAllBytes()).accept(node, 0);
-            return node;
+            return node(in.readAllBytes());
         }
     }
 }

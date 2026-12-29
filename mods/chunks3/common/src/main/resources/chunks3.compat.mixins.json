@@ -94,6 +94,7 @@
     "XaeroWorldMapSlopeMixin",
     "DeepSeasCoreShaderMixin",
     "DeepSeasPackTerrainMixin",
+    "DeepSeasVeilShaderMixin",
     "JourneyMapDataCacheMixin",
     "JourneyMapSnapshotMixin",
     "JourneyMapChunkMixin",

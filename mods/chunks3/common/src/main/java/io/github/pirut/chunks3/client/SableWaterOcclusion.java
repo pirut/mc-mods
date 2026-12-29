@@ -1,11 +1,14 @@
 package io.github.pirut.chunks3.client;
 
+import com.mojang.blaze3d.shaders.Uniform;
+import com.mojang.blaze3d.systems.RenderSystem;
 import io.github.pirut.chunks3.compat.DeepSeasOcclusion;
 import io.github.pirut.chunks3.compat.SableCompat;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import net.minecraft.client.renderer.ShaderInstance;
+import org.lwjgl.opengl.GL13;
 import org.lwjgl.opengl.GL20;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -25,9 +28,13 @@ final class SableWaterOcclusion {
 
     private SableWaterOcclusion() {}
 
-    /** Before the translucent shader is applied: lets Sable set its occlusion test up on it. Nothing without Sable. */
+    /**
+     * Before the translucent shader is applied: lets Sable set its occlusion test up on it. Nothing
+     * without Sable, nor where the test is Deep Seas': Sable would leave it switched on for everything
+     * else the shader draws.
+     */
     static void setup(ShaderInstance shader) {
-        if (!SableCompat.LOADED) return;
+        if (!SableCompat.LOADED || DeepSeasOcclusion.game() != null) return;
         if (!tried) {
             tried = true;
             try {
@@ -59,11 +66,22 @@ final class SableWaterOcclusion {
         if (occlusion == null) return -1;
         // Asked of the program first: handed a program without the test, Deep Seas turns it off everywhere.
         int enabled = GL20.glGetUniformLocation(shader.getId(), DeepSeasOcclusion.ENABLED);
-        return enabled >= 0 && occlusion.bind(shader.getId()) ? enabled : -1;
+        if (enabled < 0) return -1;
+        if (occlusion.bind(shader, shader.getId(), ShaderBlocks.packInUse())) return enabled;
+        // It may have switched the test on, or left another texture unit active, before it failed.
+        release(shader, enabled);
+        RenderSystem.activeTexture(GL13.GL_TEXTURE0);
+        return -1;
     }
 
-    /** While the shader is still applied: switches the test off, for whatever else draws with this shader. */
-    static void release(int enabled) {
-        if (enabled >= 0) GL20.glUniform1f(enabled, 0.0F);
+    /**
+     * While the shader is still applied: switches the test off, for whatever else draws with this
+     * shader, in the value the game uploads on every apply and in the program itself.
+     */
+    static void release(ShaderInstance shader, int enabled) {
+        if (enabled < 0) return;
+        Uniform kept = shader.getUniform(DeepSeasOcclusion.ENABLED);
+        if (kept != null) kept.set(0.0F);
+        GL20.glUniform1f(enabled, 0.0F);
     }
 }

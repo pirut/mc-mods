@@ -57,7 +57,8 @@ public final class OptionalMixins implements IMixinConfigPlugin {
     private static final Map<String, List<String>> REQUIRES_MOD_CLASS = Map.of(
             "PMWeatherServerLevelMixin", List.of("dev.protomanly.pmweather.PMWeather"),
             "DeepSeasCoreShaderMixin", List.of(DeepSeasOcclusion.PATCH, DeepSeasOcclusion.SODIUM),
-            "DeepSeasPackTerrainMixin", List.of(DeepSeasOcclusion.PATCH, DeepSeasOcclusion.SODIUM));
+            "DeepSeasPackTerrainMixin", List.of(DeepSeasOcclusion.PATCH, DeepSeasOcclusion.SODIUM),
+            "DeepSeasVeilShaderMixin", List.of(DeepSeasOcclusion.PATCH, DeepSeasOcclusion.SODIUM, DeepSeasOcclusion.VEIL));
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
