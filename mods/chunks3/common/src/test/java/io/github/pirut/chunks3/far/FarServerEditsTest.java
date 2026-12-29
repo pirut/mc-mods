@@ -112,9 +112,9 @@ class FarServerEditsTest {
     }
 
     private static LocalPipe.FarColumn generate(FarServer server, long key) throws Exception {
-        var make = FarServer.class.getDeclaredMethod("make", long.class, boolean.class);
+        var make = FarServer.class.getDeclaredMethod("make", long.class, boolean.class, boolean.class);
         make.setAccessible(true);
-        var entry = make.invoke(server, key, false);
+        var entry = make.invoke(server, key, false, false);
         var local = entry.getClass().getDeclaredMethod("toLocal");
         local.setAccessible(true);
         return (LocalPipe.FarColumn) local.invoke(entry);
