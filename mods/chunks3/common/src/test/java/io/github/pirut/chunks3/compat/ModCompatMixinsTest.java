@@ -35,7 +35,8 @@ class ModCompatMixinsTest {
             Set<String> common = names(root.getAsJsonArray("mixins"));
             Set<String> client = names(root.getAsJsonArray("client"));
 
-            for (String m : List.of("ImmersiveVehiclesWorldMixin", "ImmersiveVehiclesEntityMixin")) {
+            for (String m : List.of("ImmersiveVehiclesWorldMixin", "ImmersiveVehiclesEntityMixin", "ImmersiveVehiclesTickMixin",
+                    "SuperbWarfareBlockReadsMixin", "SuperbWarfareHitHeightMixin")) {
                 assertTrue(common.contains(m), "Expected common mixin " + m);
                 assertFalse(client.contains(m), "Common mixin must not also be in client: " + m);
             }
@@ -55,6 +56,8 @@ class ModCompatMixinsTest {
         assertFalse(plugin.shouldApplyMixin("com.leclowndu93150.wakes.simulation.WakeHandler", pkg + "WakesCubicHeightMixin"));
         assertFalse(plugin.shouldApplyMixin("mcinterface1211.WrapperWorld", pkg + "ImmersiveVehiclesWorldMixin"));
         assertFalse(plugin.shouldApplyMixin("mcinterface1211.BuilderEntityExisting", pkg + "ImmersiveVehiclesEntityMixin"));
+        assertFalse(plugin.shouldApplyMixin("minecrafttransportsimulator.baseclasses.EntityManager", pkg + "ImmersiveVehiclesTickMixin"));
+        assertFalse(plugin.shouldApplyMixin("com.atsuishio.superbwarfare.entity.projectile.FastThrowableProjectile", pkg + "SuperbWarfareHitHeightMixin"));
         assertTrue(plugin.shouldApplyMixin("net.minecraft.world.level.Level", "io.github.pirut.chunks3.mixin.CubicLevelMixin"));
     }
 
