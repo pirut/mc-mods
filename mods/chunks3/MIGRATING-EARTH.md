@@ -13,9 +13,10 @@ shows most of the Earth-side glue.
 
 ## In Earth's build
 
-- **Give the switching release version 0.2.0 or later.** Chunks3 refuses to start beside Earth Platform below
-  0.2.0, because those releases carry their own copy of the engine (mc-mods#164). To number it otherwise, change that
-  range in Chunks3's `neoforge.mods.toml` and `fabric.mod.json` first. Until the switch, Earth should declare
+- **Give the switching release version 0.2.0 or later** (a pre-release such as 0.2.0-beta.1 is fine). Chunks3
+  refuses to start beside earlier Earth Platform releases, because those carry their own copy of the engine
+  (mc-mods#164). To number it otherwise, change that range in Chunks3's `neoforge.mods.toml` and `fabric.mod.json`
+  first. Until the switch, Earth should declare
   Chunks3 incompatible too.
 - Depend on Chunks3 in both loaders and ship it inside Earth's jar (NeoForge `jarJar`, Fabric `include`), so
   players still install one file. Pin a range like `[0.1.0-alpha.1,0.2)`. Add `chunks3` as a required

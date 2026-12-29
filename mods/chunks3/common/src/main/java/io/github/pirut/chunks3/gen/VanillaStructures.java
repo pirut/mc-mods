@@ -240,8 +240,8 @@ final class VanillaStructures {
             StructurePlacement.ExclusionZone apart = null;
             if (placement instanceof ConcentricRingsStructurePlacement) placement = strongholdGrid();
             else {
-                StructurePlacement.ExclusionZone rings = ringExclusion(placement);
-                StructurePlacement alone = rings == null ? null : withoutExclusion(placement);
+                StructurePlacement.ExclusionZone rings = ringExclusion(placement, id);
+                StructurePlacement alone = rings == null ? null : withoutExclusion(placement, id);
                 if (alone != null) {
                     placement = alone;
                     apart = new StructurePlacement.ExclusionZone(
@@ -273,31 +273,42 @@ final class VanillaStructures {
      * rings out once, searching biomes round 128 spots up to 1,300 chunks from the origin, and every
      * check waits for that: here each of those biomes is real Earth data from far away.
      */
-    @Nullable private StructurePlacement.ExclusionZone ringExclusion(StructurePlacement placement) {
+    @Nullable private StructurePlacement.ExclusionZone ringExclusion(StructurePlacement placement, String set) {
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
-        var json = written(ops, placement);
+        var json = written(ops, placement, set);
         if (json == null || !json.has("exclusion_zone")) return null;
-        StructurePlacement.ExclusionZone zone = StructurePlacement.ExclusionZone.CODEC.parse(ops, json.get("exclusion_zone")).result().orElse(null);
+        StructurePlacement.ExclusionZone zone = read(StructurePlacement.ExclusionZone.CODEC, ops, json.get("exclusion_zone"), set);
         return zone != null && zone.otherSet().isBound() && zone.otherSet().value().placement() instanceof ConcentricRingsStructurePlacement ? zone : null;
     }
 
     /** The same placement with no exclusion zone, or null if its codec cannot say it. */
-    @Nullable private StructurePlacement withoutExclusion(StructurePlacement placement) {
+    @Nullable private StructurePlacement withoutExclusion(StructurePlacement placement, String set) {
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
-        var json = written(ops, placement);
+        var json = written(ops, placement, set);
         if (json == null) return null;
         json.remove("exclusion_zone");
-        return StructurePlacement.CODEC.parse(ops, json).result().orElse(null);
+        return read(StructurePlacement.CODEC, ops, json, set);
     }
 
     /** A placement as its codec writes it, or null if a mod's codec cannot, by error or by throwing (#200). */
     @Nullable private static com.google.gson.JsonObject written(com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops,
-                                                              StructurePlacement placement) {
+                                                              StructurePlacement placement, String set) {
         try {
             return StructurePlacement.CODEC.encodeStart(ops, placement).result()
                     .filter(com.google.gson.JsonElement::isJsonObject).map(com.google.gson.JsonElement::getAsJsonObject).orElse(null);
         } catch (RuntimeException failure) {
-            LOGGER.warn("Cubic world: could not inspect a structure placement; keeping it as it is", failure);
+            LOGGER.warn("Cubic world: could not inspect the placement of structure set {}; keeping it as it is", set, failure);
+            return null;
+        }
+    }
+
+    /** What a codec reads from a placement's own JSON, or null if a mod's codec cannot, by error or by throwing (#200). */
+    @Nullable private static <T> T read(com.mojang.serialization.Codec<T> codec,
+            com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops, com.google.gson.JsonElement json, String set) {
+        try {
+            return codec.parse(ops, json).result().orElse(null);
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Cubic world: could not read back the placement of structure set {}; keeping it as it is", set, failure);
             return null;
         }
     }

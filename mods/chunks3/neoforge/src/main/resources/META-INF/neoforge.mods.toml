@@ -78,7 +78,7 @@ side="CLIENT"
 modId="earthplatform"
 type="incompatible"
 reason="Earth Platform already includes this cubic engine, so both cannot run together. Remove Chunks3 to play Earth Platform, or remove Earth Platform to use Chunks3."
-versionRange="(,0.2.0)"
+versionRange="(,0.2.0-alpha)"
 ordering="NONE"
 side="BOTH"
 

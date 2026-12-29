@@ -153,6 +153,32 @@ class VanillaStructuresTest {
         assertNotNull(structures.startOf(surface, 0, 0));
     }
 
+    @SuppressWarnings("unchecked")
+    @Test void throwingPlacementDecoderKeepsTheOriginalPlacement() {
+        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
+        var reads = new java.util.concurrent.atomic.AtomicInteger();
+        // Writes as vanilla's random spread does, and throws when read back.
+        MapCodec<RandomSpreadStructurePlacement> writeOnly = MapCodec.of(RandomSpreadStructurePlacement.CODEC,
+                RandomSpreadStructurePlacement.CODEC.map(read -> {
+                    reads.incrementAndGet();
+                    throw new NullPointerException("synthetic decoder failure");
+                }));
+        net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<RandomSpreadStructurePlacement> type = () -> writeOnly;
+        var types = (MappedRegistry<net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<?>>)
+                net.minecraft.core.registries.BuiltInRegistries.STRUCTURE_PLACEMENT;
+        types.unfreeze();
+        net.minecraft.core.Registry.register(types, ResourceLocation.fromNamespaceAndPath("test", "write_only"), type);
+        types.freeze();
+        RegistryAccess registries = ringExcludedRegistries(shrine, stronghold,
+                zone -> new RandomSpreadStructurePlacement(net.minecraft.core.Vec3i.ZERO, StructurePlacement.FrequencyReductionMethod.DEFAULT,
+                        1f, 78409300, Optional.of(zone), 1, 0, RandomSpreadType.LINEAR) {
+                    @Override public net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<?> type() { return type; }
+                }, 1);
+        assertNotNull(new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L));
+        assertEquals(1, reads.get(), "the placement without its zone was read once");
+    }
+
     // Issue #239: "No structures" world option ---------------------------------------------------
 
     @Test void shouldGenerateHonorsStructureManagerFlag() {
@@ -971,6 +997,12 @@ class VanillaStructuresTest {
 
     /** A shrine set in every chunk, kept {@code apart} chunks from a stronghold set on vanilla's concentric rings. */
     private static RegistryAccess ringExcludedRegistries(Structure shrine, Structure stronghold, int apart) {
+        return ringExcludedRegistries(shrine, stronghold, zone -> new RandomSpreadStructurePlacement(net.minecraft.core.Vec3i.ZERO,
+                StructurePlacement.FrequencyReductionMethod.DEFAULT, 1f, 78409300, Optional.of(zone), 1, 0, RandomSpreadType.LINEAR), apart);
+    }
+
+    private static RegistryAccess ringExcludedRegistries(Structure shrine, Structure stronghold,
+            java.util.function.Function<StructurePlacement.ExclusionZone, StructurePlacement> shrines, int apart) {
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         Holder.Reference<Structure> shrineHolder = structures.register(ResourceKey.create(Registries.STRUCTURE,
                 ResourceLocation.fromNamespaceAndPath("test", "shrine")), shrine, RegistrationInfo.BUILT_IN);
@@ -983,9 +1015,7 @@ class VanillaStructuresTest {
                 new StructureSet(List.of(StructureSet.entry(strongholdHolder)), new ConcentricRingsStructurePlacement(32, 3, 128, HolderSet.direct(plains))),
                 RegistrationInfo.BUILT_IN);
         sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.fromNamespaceAndPath("test", "shrines")),
-                new StructureSet(List.of(StructureSet.entry(shrineHolder)), new RandomSpreadStructurePlacement(net.minecraft.core.Vec3i.ZERO,
-                        StructurePlacement.FrequencyReductionMethod.DEFAULT, 1f, 78409300,
-                        Optional.of(new StructurePlacement.ExclusionZone(rings, apart)), 1, 0, RandomSpreadType.LINEAR)),
+                new StructureSet(List.of(StructureSet.entry(shrineHolder)), shrines.apply(new StructurePlacement.ExclusionZone(rings, apart))),
                 RegistrationInfo.BUILT_IN);
         sets.freeze();
         return new RegistryAccess.ImmutableRegistryAccess(List.of(structures, sets)).freeze();
