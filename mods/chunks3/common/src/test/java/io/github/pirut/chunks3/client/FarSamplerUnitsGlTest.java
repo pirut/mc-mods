@@ -80,6 +80,13 @@ class FarSamplerUnitsGlTest {
         GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
         assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
 
+        // Where the array goes with every fragment unit read: above them, which the driver takes too.
+        GL20C.glUniform1i(array, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS));
+        assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
+        assertTrue(valid(program), GL20C.glGetProgramInfoLog(program));
+        GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
+        assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
+
         // The driver's rule on this program, on unit 1: Mesa leaves clashes on unit 0 unreported.
         GL20C.glUniform1i(GL20C.glGetUniformLocation(program, "tex"), 1);
         GL20C.glUniform1i(array, 1);

@@ -14,10 +14,15 @@ import org.lwjgl.system.MemoryStack;
 final class FarSamplerUnits {
     private FarSamplerUnits() {}
 
+    /** No unit is free for the array: it cannot be drawn with this program. */
+    static final int NONE = -1;
+
     /**
      * {@code own} unless another sampler of the linked {@code program} reads that unit, else the highest
-     * unit of the fragment stage that none reads: a pack's samplers are given units from the bottom up,
-     * so this takes none of theirs. Every other sampler's unit must have been set already.
+     * unit below the fragment stage's limit that none reads: a pack's samplers are given units from the
+     * bottom up, so this takes none of theirs. With all of those read, the first free unit above them, up
+     * to the combined limit of all stages; {@link #NONE} when that is full too. Every other sampler's unit
+     * must have been set already.
      */
     static int arrayUnit(int program, int arrayLocation, int own) {
         BitSet taken = new BitSet();
@@ -30,18 +35,26 @@ final class FarSamplerUnits {
                 String base = name.endsWith("[0]") ? name.substring(0, name.length() - 3) : name;
                 for (int element = 0; element < size.get(0); element++) {
                     int location = GL20C.glGetUniformLocation(program, size.get(0) > 1 ? base + "[" + element + "]" : name);
-                    if (location >= 0 && location != arrayLocation) taken.set(GL20C.glGetUniformi(program, location));
+                    if (location >= 0 && location != arrayLocation) take(taken, GL20C.glGetUniformi(program, location));
                 }
             }
         }
-        return free(taken, own, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS));
+        return free(taken, own, GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS),
+                GL11C.glGetInteger(GL20C.GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS));
     }
 
-    /** {@code own} if not taken, else the highest free unit below {@code units}; {@code own} when all are. */
-    static int free(BitSet taken, int own, int units) {
+    /** Marks a sampler's unit as read; a negative value is no unit. */
+    static void take(BitSet taken, int unit) {
+        if (unit >= 0) taken.set(unit);
+    }
+
+    /** {@link #arrayUnit}'s choice, for the units already read and the fragment stage's and combined limits. */
+    static int free(BitSet taken, int own, int fragmentUnits, int combinedUnits) {
         if (!taken.get(own)) return own;
-        int highest = taken.previousClearBit(units - 1);
-        return highest < 0 ? own : highest;
+        int highest = taken.previousClearBit(fragmentUnits - 1);
+        if (highest >= 0) return highest;
+        int above = taken.nextClearBit(fragmentUnits);
+        return above < combinedUnits ? above : NONE;
     }
 
     /** Whether a uniform's GL type is a sampler: the 1.x to 3.x kinds, cube arrays and multisampled ones. */
