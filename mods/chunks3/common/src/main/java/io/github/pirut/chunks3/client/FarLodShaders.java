@@ -139,20 +139,27 @@ final class FarLodShaders {
             """;
 
     /**
-     * How far the water's colour draw may have stored it nearer than it is: its polygon offset,
-     * which drivers make two to six steps of a float depth below 1 ({@code 2^-24} each).
+     * How far the water's colour draw may have stored it nearer than it is, for a surface whose
+     * depth changes by {@code slope} from one pixel to the next: its polygon offset, a few steps of
+     * a float depth below 1 ({@code 2^-24} each) and a hundredth of the slope. The slope grows as
+     * the camera comes down to the water. The hundredth has half as much again to spare, since a
+     * driver may take the slope along the diagonal. Capped, as a jump between two waters is no slope.
      */
     private static final String OFFSET_REACH = """
             const float earth_Step = 1.0 / 16777216.0;
-            const float earth_OffsetReach = 8.0 * earth_Step;
+            const float earth_MaxReach = 128.0 * earth_Step;
+            float earth_reach(float slope) {
+                return min(8.0 * earth_Step + 0.015 * slope, earth_MaxReach);
+            }
             """;
 
     /**
      * Far water's surface in the game's depth, only where its colour drew: where the scratch depth
      * ({@code earth_Game}) came nearer than it was before the water ({@code earth_Far}). The colour's
      * depth is only the mask; the depth written is the surface's own, as {@link #SURFACE} writes it.
-     * A surface that doesn't agree with what drew (another one, past a sub-pixel edge) is left to
-     * {@link #DRAWN_REST}.
+     * It must move with the pack's jitter as the colour draw did ({@link #jittered}), or seen from
+     * low over the water it lies too far from what drew. A surface that doesn't agree with what drew
+     * (another one, past a sub-pixel edge) is left to {@link #DRAWN_REST}.
      */
     static final String DRAWN_SURFACE = """
             #version 330 core
@@ -166,26 +173,42 @@ final class FarLodShaders {
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
                 vec4 clip = earth_GameProjection * vec4(earth_view, 1.0);
                 float depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
-                if (depth < after - earth_Step || depth > after + earth_OffsetReach) discard;
+                float slope = max(abs(dFdx(depth)), abs(dFdy(depth)));
+                if (depth < after - earth_Step || depth > after + earth_reach(slope)) discard;
                 gl_FragDepth = earth_storedDepth(depth);
             }
             """;
 
     /**
      * The water pixels {@link #DRAWN_SURFACE} missed, drawn after it with the depth test on: the
-     * colour draw's depth moved back past its polygon offset. Never nearer than the water, so
-     * clouds in front of it stay, and never over a depth {@link #DRAWN_SURFACE} wrote.
+     * colour draw's depth moved back past its polygon offset. The slope is the colour depth's
+     * change to the neighbours that drew water too, the larger of the two sides, so it is never
+     * short where one side is a flatter water; without a neighbour along x or y it isn't known, and
+     * the depth moves back as far as it may. So it is not nearer than the water, clouds in front of
+     * it stay, and it doesn't come over a depth {@link #DRAWN_SURFACE} wrote.
      */
     static final String DRAWN_REST = """
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
             """ + GAME_DEPTH + OFFSET_REACH + """
+            // The change in depth to a neighbour along one axis, or a slope past the cap where neither side drew water.
+            float earth_change(ivec2 texel, ivec2 axis, float after) {
+                float change = -1.0;
+                for (int side = -1; side <= 1; side += 2) {
+                    ivec2 at = texel + axis * side;
+                    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, textureSize(earth_Game, 0)))) continue;
+                    float other = texelFetch(earth_Game, at, 0).r;
+                    if (other < texelFetch(earth_Far, at, 0).r) change = max(change, abs(other - after));
+                }
+                return change < 0.0 ? 1.0 : change;
+            }
             void main() {
                 ivec2 texel = ivec2(gl_FragCoord.xy);
                 float after = texelFetch(earth_Game, texel, 0).r;
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
-                gl_FragDepth = earth_storedDepth(after + earth_OffsetReach);
+                float slope = max(earth_change(texel, ivec2(1, 0), after), earth_change(texel, ivec2(0, 1), after));
+                gl_FragDepth = earth_storedDepth(after + earth_reach(slope));
             }
             """;
 
@@ -268,8 +291,16 @@ final class FarLodShaders {
                 vec4 view = earth_ModelView * vec4(pos, 1.0);
                 earth_view = view.xyz;
                 gl_Position = earth_Projection * view;
+            #ifdef EARTH_JITTER
+                gl_Position.xy += earth_taaOffset() * gl_Position.w;
+            #endif
             }
             """;
+
+    /** {@link #DEEPEN_VERTEX} moved with the pack's TAA jitter, {@code jitter} declaring {@code earth_taaOffset()}. */
+    static String jittered(String jitter) {
+        return DEEPEN_VERTEX.replaceFirst("\n", "\n#define EARTH_JITTER\n" + java.util.regex.Matcher.quoteReplacement(jitter));
+    }
 
     /**
      * Far water's floor, where the water shows over far terrain: its bed's own depth, as the pack

@@ -43,8 +43,11 @@ class FarWaterDepthGlTest {
             }
             """;
 
+    /** The jitter a pack would declare, set by the test. */
+    private static final String JITTER = "uniform vec2 testJitter;\nvec2 earth_taaOffset() { return testJitter; }\n";
+
     private static long window;
-    private static int plain, colouring, deepen, merge, surface, drawnSurface, drawnRest, offsetDepth;
+    private static int plain, colouring, deepen, merge, surface, drawnSurface, jitteredSurface, drawnRest, offsetDepth;
 
     @BeforeAll static void open() {
         assertTrue(GLFW.glfwInit());
@@ -64,6 +67,7 @@ class FarWaterDepthGlTest {
         merge = GlShaders.link(FarLodShaders.FULL_SCREEN, FarLodShaders.MERGE, "merge");
         surface = GlShaders.link(FarLodShaders.DEEPEN_VERTEX, FarLodShaders.SURFACE, "surface");
         drawnSurface = GlShaders.link(FarLodShaders.DEEPEN_VERTEX, FarLodShaders.DRAWN_SURFACE, "drawn surface");
+        jitteredSurface = GlShaders.link(FarLodShaders.jittered(JITTER), FarLodShaders.DRAWN_SURFACE, "jittered surface");
         drawnRest = GlShaders.link(FarLodShaders.FULL_SCREEN, FarLodShaders.DRAWN_REST, "drawn rest");
         offsetDepth = GlShaders.link(FarLodShaders.FULL_SCREEN, OFFSET_DEPTH, "offset depth");
     }
@@ -77,8 +81,8 @@ class FarWaterDepthGlTest {
     /** A lake 3 to 6 km off behind a bank, from 2.5 km up. */
     @Test void farWaterBehindABankGetsItsDepthWhereItsColourDrew() {
         for (boolean jitter : new boolean[] {false, true}) {
-            Frame frame = new Frame(2487, 30, 3000, 6000, 3200, jitter);
-            int wet = 0, oldMissed = 0, missed = 0, dry = 0;
+            Frame frame = new Frame(new Scene(2487, 30, 3000, 6000, 3200, 0, true), jitter ? 0.3F : 0, jitter ? 0.3F : 0, true);
+            int wet = 0, oldMissed = 0, missed = 0, dry = 0, filled = 0;
             float nearest = 0, offsetNearest = 0;
             float step = 1.0F / STEPS;
             for (int i = 0; i < PIXELS; i++) {
@@ -88,11 +92,12 @@ class FarWaterDepthGlTest {
                 }
                 wet++;
                 if (frame.again[i] >= 1.0F) oldMissed++;
+                if (frame.surfaceOnly[i] >= 1.0F) filled++;
                 if (frame.kept[i] >= 1.0F) { missed++; continue; }
                 // Never nearer than the second draw by more than a step, and never far behind what drew.
                 if (frame.again[i] < 1.0F) assertTrue(frame.kept[i] >= frame.again[i] - step, "nearer than the second draw");
-                assertTrue(frame.kept[i] <= frame.after[i] + 9 * step, "moved back past the offset");
-                assertTrue(frame.kept[i] <= frame.before[i] + 8 * step, "behind what was there before");
+                assertTrue(frame.kept[i] <= frame.after[i] + 16 * step, "moved back past the offset");
+                assertTrue(frame.kept[i] <= frame.before[i] + 16 * step, "behind what was there before");
                 if (frame.truth[i] < 1.0F) {
                     nearest = Math.max(nearest, (frame.truth[i] - frame.kept[i]) * STEPS);
                     offsetNearest = Math.max(offsetNearest, (frame.truth[i] - frame.offset[i]) * STEPS);
@@ -100,9 +105,9 @@ class FarWaterDepthGlTest {
             }
             System.out.printf("FAR_WATER_DEPTH shore jitter %s: %d water pixels; without depth: %d drawn twice, %d now; "
                             + "nearer than the water at most: %.0f steps from the colour draw's depth, %.0f now; "
-                            + "later water passes %d pixels, %d over the colour draw's depth, %d now%n",
+                            + "later water passes %d pixels, %d over the colour draw's depth, %d now; %d filled by the rest pass%n",
                     jitter, wet, oldMissed, missed, offsetNearest, nearest,
-                    frame.passAgain, frame.passOffset, frame.passKept);
+                    frame.passAgain, frame.passOffset, frame.passKept, filled);
             assertTrue(wet > 10_000, "the lake shows");
             assertTrue(oldMissed > 500, "drawn twice, the shore has water colour and no depth");
             assertEquals(0, missed);
@@ -115,7 +120,7 @@ class FarWaterDepthGlTest {
     /** A cloud 200 blocks above a lake 12 to 18 km off, seen from 6 km up, stays in front of it. */
     @Test void aCloudJustOverAHighViewedLakeStaysInFrontOfIt() {
         for (boolean jitter : new boolean[] {false, true}) {
-            Frame frame = new Frame(6000, 22, 12_000, 18_000, 0, jitter);
+            Frame frame = new Frame(new Scene(6000, 22, 12_000, 18_000, 0, 0, true), jitter ? 0.3F : 0, jitter ? 0.3F : 0, true);
             Matrix4f inverse = new Matrix4f(frame.game).invert(), back = new Matrix4f(frame.view).invert();
             int wet = 0, before = 0, offset = 0, now = 0;
             for (int i = 0; i < PIXELS; i++) {
@@ -137,30 +142,92 @@ class FarWaterDepthGlTest {
         }
     }
 
+    private static final float[][] JITTERS = {{0, 0}, {0.5F, 0.5F}, {0.5F, -0.5F}, {-0.5F, 0.5F}, {-0.5F, -0.5F}};
+
+    /**
+     * From low over the water, where its depth changes fast from pixel to pixel and both the colour draw's polygon
+     * offset and half a pixel of jitter come to many depth steps.
+     */
+    @Test void waterSeenFromLowDownKeepsItsOwnDistance() {
+        for (float height : new float[] {0.5F, 1.0F, 1.62F, 5, 50, 100}) low("height " + height, new Scene(height, 0, 16, 4096, 0, 0, true));
+        low("height 1.5 from 256", new Scene(1.5F, 0, 256, 4096, 0, 0, true));
+        low("height 30 to 18 km", new Scene(30, 0, 3000, 18_000, 0, 0, true));
+    }
+
+    /** A steep water face half a block to the side, alone and standing in a lake. */
+    @Test void aSteepWaterWallKeepsItsOwnDistance() {
+        low("wall", new Scene(1.62F, 0, 16, 4096, 0, 0.5F, false));
+        low("wall in a lake", new Scene(1.62F, 0, 16, 4096, 0, 0.5F, true));
+    }
+
+    /** The scene at every jitter, with the depth draw and, as where its jitter doesn't build, without it. */
+    private static void low(String name, Scene scene) {
+        for (boolean drawn : new boolean[] {true, false}) {
+            float offset = 0, behind = 0, behindRest = 0;
+            int wet = 0, rest = 0, missed = 0, lost = 0;
+            float nearer = 0;
+            for (float[] jitter : JITTERS) {
+                Frame frame = new Frame(scene, jitter[0], jitter[1], drawn);
+                lost += frame.lostPasses;
+                for (int i = 0; i < PIXELS; i++) {
+                    if (!frame.wet[i]) continue;
+                    wet++;
+                    boolean filled = frame.surfaceOnly[i] >= 1.0F;
+                    if (filled) rest++;
+                    if (frame.kept[i] >= 1.0F) { missed++; continue; }
+                    offset = Math.max(offset, (frame.truth[i] - frame.after[i]) * STEPS);
+                    nearer = Math.max(nearer, (frame.truth[i] - frame.kept[i]) * STEPS);
+                    float back = (frame.kept[i] - frame.truth[i]) * STEPS;
+                    if (filled) behindRest = Math.max(behindRest, back);
+                    else behind = Math.max(behind, back);
+                }
+            }
+            System.out.printf("FAR_WATER_DEPTH low %s, %s: %d water pixels over 5 jitters, offset up to %.0f steps; "
+                            + "%d without depth, %d filled by the rest pass; nearer than the water %.0f steps, behind %.0f (rest %.0f); "
+                            + "%d later water pixels lost%n", name, drawn ? "drawn" : "rest only", wet, offset, missed, rest, nearer,
+                    behind, behindRest, lost);
+            assertTrue(wet > 4_000, "the water shows");
+            assertEquals(0, missed, name);
+            assertEquals(0, lost, name);
+            assertTrue(nearer <= 1.0F, name + ": nearer than the water by " + nearer);
+            assertTrue(behind <= 5.0F, name + ": the draw's depth behind by " + behind);
+            assertTrue(behindRest <= 128.0F, name + ": the rest pass behind by " + behindRest);
+            if (drawn) assertTrue(rest * 100 <= wet, name + ": the rest pass fills more than edges, " + rest);
+        }
+    }
+
+    /** What a frame looks at: the camera's height over the lake, its pitch, the lake, a bank, a water wall to the side. */
+    private record Scene(float height, float pitch, float from, float to, float bank, float wall, boolean lake) {}
+
     /** One frame's passes, and what they left. */
     private static final class Frame {
         final float height;
         final Matrix4f view, game;
         final boolean[] wet;
         /** Depths: the game's as it was, merged; the colour draw's; the water's own; the old second draw's; the offset one; ours. */
-        final float[] before, after, truth, again, offset, kept;
+        final float[] before, after, truth, again, offset, surfaceOnly, kept;
         /** Pixels where water drawn afterwards on the same plane passes, by which depth is under it. */
         final int passAgain, passOffset, passKept, lostPasses;
 
-        /** A lake between {@code from} and {@code to} blocks off, {@code height} below the camera, with a bank at {@code bank} or none at 0. */
-        Frame(float height, float pitch, float from, float to, float bank, boolean jitter) {
-            this.height = height;
+        /** The scene with the pack's jitter of {@code jx, jy} pixels; {@code drawn} is false where its depth draw doesn't build. */
+        Frame(Scene scene, float jx, float jy, boolean drawn) {
+            height = scene.height();
+            float pitch = scene.pitch(), from = scene.from(), to = scene.to(), bank = scene.bank();
             view = new Matrix4f().rotateX((float) Math.toRadians(pitch));
             game = new Matrix4f().perspective((float) Math.toRadians(70), (float) WIDTH / HEIGHT, GAME_NEAR, FarRenderer.depthFar());
             Matrix4f far = FarPlainDepth.projection(game, FAR_NEAR, FarRenderer.depthFar());
-            // Photon moves what it draws by under a pixel each frame; the depth draws did not.
-            Matrix4f moved = jitter ? new Matrix4f().translation(0.6F / WIDTH, 0.6F / HEIGHT, 0).mul(game) : game;
+            // Photon moves what it draws by under a pixel each frame.
+            Matrix4f moved = new Matrix4f().translation(2 * jx / WIDTH, 2 * jy / HEIGHT, 0).mul(game);
 
             float water = -height, bed = water - 20, side = 2 * to;
             FloatBuffer points = BufferUtils.createFloatBuffer(18 * 3);
-            quad(points, -side, water, -from, side, water, -to);
-            quad(points, -side, bed, -from, side, bed, -to);
-            // The bank: a wall as high as 120 blocks over the water, on the lake's near shore.
+            float wall = scene.wall();
+            if (scene.lake()) quad(points, -side, water, -from, side, water, -to);
+            if (wall != 0) points.put(new float[] {wall, water, -4, wall, water, -400, wall, 20, -400,
+                    wall, water, -4, wall, 20, -400, wall, 20, -4});
+            int wetCount = points.position() / 3;
+            if (scene.lake() && wall == 0) quad(points, -side, bed, -from, side, bed, -to);
+            // The bed under the lake, and the bank: a wall as high as 120 blocks over the water, on the lake's near shore.
             if (bank > 0) points.put(new float[] {-side, bed, -bank, side, bed, -bank, side, water + 120, -bank,
                     -side, bed, -bank, side, water + 120, -bank, -side, water + 120, -bank});
             int count = points.position() / 3;
@@ -193,7 +260,7 @@ class FarWaterDepthGlTest {
                 attach(each, 0);
                 GL11C.glDepthFunc(GL11C.GL_LESS);
                 place(plain, view, far);
-                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 6, count - 6);
+                if (count > wetCount) GL11C.glDrawArrays(GL11C.GL_TRIANGLES, wetCount, count - wetCount);
             }
             // The water's floor laid into far terrain's depth.
             attach(farDepth, 0);
@@ -207,7 +274,7 @@ class FarWaterDepthGlTest {
             GL20C.glUniform2f(GL20C.glGetUniformLocation(deepen, "earth_GameDepthShift"),
                     (float) (1.0 + gameLinear[0]), (float) gameLinear[1]);
             textures(deepen, gameDepth, faces);
-            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 6);
+            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
             // The nearer of the game's depth and far terrain's, then copied as it is before the water.
             attach(scratch, 0);
             GL20C.glUseProgram(merge);
@@ -235,20 +302,27 @@ class FarWaterDepthGlTest {
             GL11C.glEnable(GL11C.GL_POLYGON_OFFSET_FILL);
             GL11C.glPolygonOffset(-0.01F, -2.0F);
             place(colouring, view, moved);
-            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 6);
+            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
             GL11C.glDisable(GL11C.GL_POLYGON_OFFSET_FILL);
             wet = drawn();
             after = read(scratch);
 
+            // The jittered water as it rasterizes, without the offset: what a later draw on the same plane brings.
+            int exact = depth(GL30C.GL_DEPTH_COMPONENT32F);
+            attach(exact, 0);
+            GL11C.glClear(GL11C.GL_DEPTH_BUFFER_BIT);
+            place(colouring, view, moved);
+            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
+            truth = read(exact);
+            GL11C.glDeleteTextures(exact);
             // The water's own depth everywhere, then the old second draw, which leaves out what lies behind far terrain.
             for (int[] pass : new int[][] {{own, empty}, {second, farDepth}}) {
                 attach(pass[0], 0);
                 place(surface, view, game);
                 surfaceUniforms(surface, game);
                 textures(surface, gameDepth, pass[1]);
-                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 6);
+                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
             }
-            truth = read(own);
             again = read(second);
             attach(moved24, 0);
             GL20C.glUseProgram(offsetDepth);
@@ -258,10 +332,15 @@ class FarWaterDepthGlTest {
             offset = read(moved24);
             // As FarLod.endWater does under Photon.
             attach(ours, 0);
-            textures(drawnSurface, scratch, held);
-            place(drawnSurface, view, game);
-            surfaceUniforms(drawnSurface, game);
-            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 6);
+            if (drawn) {
+                textures(jitteredSurface, scratch, held);
+                place(jitteredSurface, view, game);
+                surfaceUniforms(jitteredSurface, game);
+                GL20C.glUniform2f(GL20C.glGetUniformLocation(jitteredSurface, "testJitter"), 2 * jx / WIDTH, 2 * jy / HEIGHT);
+                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
+            }
+            surfaceOnly = read(ours);
+            attach(ours, 0);
             GL20C.glUseProgram(drawnRest);
             uniform(drawnRest, "earth_GameSteps", STEPS);
             textures(drawnRest, scratch, held);
@@ -277,7 +356,7 @@ class FarWaterDepthGlTest {
                 attach(under[i], colour);
                 GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
                 place(colouring, view, moved);
-                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 6);
+                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
                 passes[i] = drawn();
             }
             GL11C.glDepthMask(true);

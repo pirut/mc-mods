@@ -74,6 +74,11 @@ public final class FarLod {
     private static final Vector4f rayCorner = new Vector4f();
     private static final Vector3f rayOrigin = new Vector3f(), rayX = new Vector3f(), rayY = new Vector3f();
     @Nullable private static Program merge, surface, smooth, deepen, sun, drawnSurface, drawnRest;
+    /** { #drawnSurface} moved with the pack's jitter, and the pipeline it was built for; null where it doesn't build. */
+    @Nullable private static Program jitteredSurface;
+    @Nullable private static Object jitterPipeline;
+    /** The pack moves its water by a jitter, and the depth draw with it doesn't build. */
+    private static boolean jitterMissing, jitterWarned;
     /** The water depth pass under way, which {@link #offset} sets the next column's place on. */
     @Nullable private static Program drawing;
     private static final float[] deepenViewBounds = new float[4];
@@ -668,6 +673,7 @@ public final class FarLod {
         keepDrawn = false;
         boolean drawnDepth = DRAWN_DEPTH && ShaderBlocks.IRIS && FarLodIris.photon();
         if (!programs()) return false;
+        if (drawnDepth) jitterProgram();
         waterFrom = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
         waterDepth = attached(GL30C.GL_DEPTH_ATTACHMENT);
         if (waterFrom == 0 || waterDepth == 0) return false;
@@ -746,7 +752,8 @@ public final class FarLod {
         if (keepDrawn) {
             bind(VANILLA_UNIT, scratch);
             bind(SCRATCH_UNIT, before);
-            surfaceDepth(drawnSurface, modelView, heights, cameraY, water);
+            // Without the jitter it needs, the draw could put the water nearer than it is: all of it then takes the colour's depth, moved back.
+            if (!jitterMissing) surfaceDepth(jitteredSurface != null ? jitteredSurface : drawnSurface, modelView, heights, cameraY, water);
             GL20C.glUseProgram(drawnRest.id);
             GL20C.glUniform1f(drawnRest.gameSteps, waterSteps);
             fullScreen();
@@ -767,6 +774,7 @@ public final class FarLod {
                                      double cameraY, Runnable water) {
         GL20C.glUseProgram(program.id);
         drawing = program;
+        if (program.irisUniforms != null) program.irisUniforms.apply();
         try (MemoryStack stack = MemoryStack.stackPush()) {
             FloatBuffer matrix = stack.mallocFloat(16);
             GL20C.glUniformMatrix4fv(program.modelView, false, modelView.get(matrix));
@@ -782,7 +790,41 @@ public final class FarLod {
         try { water.run(); } finally {
             FarGpuTimers.end(timer);
             if (heights != null) ViewHeights.restoreClip(clipWas);
+            if (program.irisUniforms != null) program.irisUniforms.done();
         }
+    }
+
+    /**
+     * Builds {@link #jitteredSurface} for the pack's pipeline, with the jitter far terrain moves
+     * by (see {@link FarGpu}). A pack with no jitter draws with the plain program.
+     */
+    private static void jitterProgram() {
+        Object pipeline = FarIrisUniforms.pipeline();
+        if (pipeline == jitterPipeline) return;
+        jitterPipeline = pipeline;
+        if (jitteredSurface != null) jitteredSurface.close();
+        jitteredSurface = null;
+        jitterMissing = false;
+        FarShaders.PackPatch patch = ShaderBlocks.voxyPatch();
+        if (patch == null || patch.taaOffset() == null) return;
+        String jitter = FarIrisUniforms.jitter(patch.taaOffset());
+        jitterMissing = true;
+        Program built = null;
+        IllegalStateException failure = null;
+        if (jitter != null) try {
+            built = Program.link(FarLodShaders.jittered(jitter), FarLodShaders.DRAWN_SURFACE, "far water drawn surface depth");
+            built.irisUniforms = FarIrisUniforms.create(built.id, "far water drawn surface depth", false);
+        } catch (IllegalStateException thrown) {
+            failure = thrown;
+        }
+        if (built != null && built.irisUniforms != null) {
+            jitteredSurface = built;
+            jitterMissing = false;
+            return;
+        }
+        if (built != null) built.close();
+        if (!jitterWarned) Cubic.LOGGER.warn("The shader pack's TAA jitter does not build for far water's depth; it takes the water colour's depth, moved back", failure);
+        jitterWarned = true;
     }
 
     /** {@link #before} and its framebuffer at the targets' size, made only once a pass needs them. */
@@ -988,6 +1030,8 @@ public final class FarLod {
         final int offset, inverse, game, modelView, projection;
         final int sun, sunUp, up, focal, nearFar, nearReach, step, gameSteps, gameNear, gameDepthShift, depthShift, verticalView;
         final int rayOrigin, rayX, rayY;
+        /** The pack's uniforms, on a program that reads them for its jitter. */
+        @Nullable FarIrisUniforms irisUniforms;
 
         private Program(int id) {
             this.id = id;
@@ -1040,6 +1084,9 @@ public final class FarLod {
             return new Program(GlShaders.link(vertexSource, fragmentSource, name));
         }
 
-        void close() { GL20C.glDeleteProgram(id); }
+        void close() {
+            if (irisUniforms != null) irisUniforms.close();
+            GL20C.glDeleteProgram(id);
+        }
     }
 }
