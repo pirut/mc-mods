@@ -272,10 +272,13 @@ public final class CubeRenderer {
     }
 
     /** A cube came, came again, or was rewritten in place by a mod ({@link ClientCubeWorld#onRewritten}). */
-    void cubeArrived(long key) {
+    void cubeArrived(long key) { cubeArrived(key, false); }
+
+    /** {@code air} for an empty cube where there was none, or an empty one. */
+    void cubeArrived(long key, boolean air) {
         snapshots.invalidate(key);
         markAround(CubeKey.x(key), CubeKey.y(key), CubeKey.z(key), false);
-        if (world != null) GrassierGrassCompat.cubeArrived(world, key);
+        if (world != null) GrassierGrassCompat.cubeArrived(world, key, air);
     }
 
     void drop(long key) {
@@ -290,7 +293,7 @@ public final class CubeRenderer {
         compiled.remove(key);
         compiledVersion++;
         setVisibility(key, CubeCaves.OPEN);
-        if (world != null) GrassierGrassCompat.cubeGone(world, key);
+        GrassierGrassCompat.cubeGone(key);
         Mesh mesh = meshes.remove(key);
         if (mesh == null) return;
         Mesh older = retiring.put(key, mesh);
@@ -520,7 +523,10 @@ public final class CubeRenderer {
         Mesh mesh = meshes.remove(key);
         if (mesh != null) mesh.close(regions);
         // Its blocks now read the sky's light, so what hangs into it (a rope from a pulley above) relights.
-        if (light.remove(key)) FlywheelCompat.lightChanged(key);
+        if (light.remove(key)) {
+            FlywheelCompat.lightChanged(key);
+            GrassierGrassCompat.lightChanged(key);
+        }
         compiled.add(key);
         compiledVersion++;
     }
@@ -662,7 +668,7 @@ public final class CubeRenderer {
             // Flywheel relights the machines in a section when vanilla says its light changed; cubes never say so.
             if (!java.util.Arrays.equals(before, result.light())) {
                 FlywheelCompat.lightChanged(result.key());
-                GrassierGrassCompat.lightChanged(world, result.key());
+                GrassierGrassCompat.lightChanged(result.key());
             }
         }
         setVisibility(result.key(), result.visibility());

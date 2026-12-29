@@ -121,6 +121,8 @@ public final class ClientCubeWorld extends CubeWorld {
 
     private void receiveSection(int x, int y, int z, LevelChunkSection section, List<CompoundTag> blockEntities) {
         Cube cube = new Cube(x, y, z, section);
+        Cube before = cubes.get(cube.key);
+        boolean air = cube.isEmpty() && (before == null || before.isEmpty());
         adopt(cube);
         for (CompoundTag tag : blockEntities) {
             BlockEntity entity = getBlockEntity(new BlockPos(tag.getInt("x"), tag.getInt("y"), tag.getInt("z")), true);
@@ -129,7 +131,7 @@ public final class ClientCubeWorld extends CubeWorld {
                 FlywheelCompat.blockEntityUpdated(client, entity, ViewHeights::blockEntityVisible);
             }
         }
-        renderer.cubeArrived(cube.key);
+        renderer.cubeArrived(cube.key, air);
         CubicMaps.columnChanged(client, cube.x, cube.z);
     }
 

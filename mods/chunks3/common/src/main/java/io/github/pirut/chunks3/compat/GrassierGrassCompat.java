@@ -5,27 +5,40 @@ import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeWorld;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.client.ClientCubeWorld;
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import java.io.FileNotFoundException;
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.LongConsumer;
+import java.util.function.LongFunction;
+import java.util.function.LongPredicate;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.annotation.Nullable;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.chunk.RenderChunkRegion;
-import net.minecraft.core.BlockPos;
+import net.minecraft.client.renderer.chunk.RenderRegionCache;
 import net.minecraft.core.Holder;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -48,32 +61,89 @@ public final class GrassierGrassCompat {
 
     private GrassierGrassCompat() {}
 
-    /** The mod's ways to say the blocks of the section a block is in, or only the light of a section and the one below, changed. */
-    private record Handles(MethodHandle blocksChanged, MethodHandle lightChanged) {
-        @Nullable static Handles find() {
+    /**
+     * Which sections the mod holds grass for or is making it, and its ways to say a section's blocks, or only its light,
+     * changed. Only a section it holds may be marked: any other in its range it makes anyway, and it forgets a mark only
+     * with the section, so marks for the rest of the world would pile up for a whole journey.
+     */
+    record Handles(LongPredicate held, LongConsumer blocksChanged, LongConsumer lightChanged) {
+        @Nullable private static Handles find() {
             try {
                 ClassLoader loader = GrassierGrassCompat.class.getClassLoader();
-                Class<?> pass = Class.forName(PACKAGE + "GrassRenderPass", false, loader);
-                MethodHandles.Lookup lookup = MethodHandles.publicLookup();
-                Handles found = new Handles(
-                        lookup.findStatic(pass, "invalidateBlock", MethodType.methodType(void.class, ClientLevel.class, BlockPos.class)),
-                        lookup.findStatic(pass, "invalidateRenderSection", MethodType.methodType(void.class, ClientLevel.class, int.class, int.class, int.class)));
-                // Without the place the region is swapped in, a section said to have grass would be read past the chunk's end.
-                needs(Class.forName(PACKAGE + "GrassSectionCache", false, loader), "submitBuild");
-                needs(Class.forName(PACKAGE + "GrassSectionBuilder", false, loader), "emit");
-                return found;
+                Class<?> cache = Class.forName(PACKAGE + "GrassSectionCache", false, loader), builder = Class.forName(PACKAGE + "GrassSectionBuilder", false, loader);
+                String missing = missing(shipped(cache), shipped(builder), handler -> woven(cache, handler) || woven(builder, handler));
+                if (missing != null) throw new NoSuchMethodException(missing);
+                Long2ObjectMap<?> made = (Long2ObjectMap<?>) field(cache, "CACHE");
+                LongSet making = (LongSet) field(cache, "IN_FLIGHT");
+                return new Handles(section -> made.containsKey(section) || making.contains(section),
+                        marker(cache, "markSectionDirty"), marker(cache, "markSectionLightDirty"));
             } catch (ClassNotFoundException absent) {
                 return null;
-            } catch (ReflectiveOperationException | LinkageError changed) {
+            } catch (ReflectiveOperationException | IOException | RuntimeException | LinkageError changed) {
                 LOG.warn("Grassier Grass is installed but its code changed; it will draw no grass in cubic dimensions", changed);
                 return null;
             }
         }
 
-        private static void needs(Class<?> owner, String method) throws NoSuchMethodException {
-            if (Arrays.stream(owner.getDeclaredMethods()).noneMatch(each -> each.getName().equals(method)))
-                throw new NoSuchMethodException(owner.getName() + "." + method);
+        private static Object field(Class<?> owner, String name) throws ReflectiveOperationException {
+            Field field = owner.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(null);
         }
+
+        private static LongConsumer marker(Class<?> owner, String name) throws ReflectiveOperationException {
+            Method method = owner.getDeclaredMethod(name, long.class);
+            method.setAccessible(true);
+            return section -> {
+                try {
+                    method.invoke(null, section);
+                } catch (ReflectiveOperationException problem) {
+                    fail(problem);
+                }
+            };
+        }
+
+        /** The class as the mod ships it, before any mixin. */
+        private static ClassNode shipped(Class<?> type) throws IOException {
+            String path = type.getName().replace('.', '/') + ".class";
+            try (InputStream in = type.getClassLoader().getResourceAsStream(path)) {
+                if (in == null) throw new FileNotFoundException(path);
+                ClassNode node = new ClassNode();
+                new ClassReader(in).accept(node, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+                return node;
+            }
+        }
+
+        /** Whether a mixin of ours went into the class; Mixin keeps the handler's name at the end of the one it gives it. */
+        private static boolean woven(Class<?> type, String handler) {
+            return Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> method.getName().endsWith(handler));
+        }
+    }
+
+    /**
+     * The first part of the way from "this cube has grass" to its blocks that is not in place, or null when all are. The
+     * two mixins can drop out one by one, and one that finds nothing to change goes in without a word; with only some of
+     * them the mod would look the section up past the chunk's end, or read a region with nothing in it, and crash.
+     */
+    @Nullable static String missing(ClassNode cache, ClassNode builder, Predicate<String> woven) {
+        for (String handler : new String[] {"chunks3$askTheCube", "chunks3$cubeRegion", "chunks3$readTheCube"})
+            if (!woven.test(handler)) return "the mixin with " + handler;
+        // Classes and not names: the game's methods are named differently on Fabric.
+        String regions = Type.getInternalName(RenderRegionCache.class);
+        String made = Type.getMethodDescriptor(Type.getType(RenderChunkRegion.class), Type.getType(Level.class), Type.getType(SectionPos.class));
+        if (!every(cache, "submitBuild", method -> Arrays.stream(method.instructions.toArray())
+                .anyMatch(each -> each instanceof MethodInsnNode call && call.owner.equals(regions) && call.desc.equals(made))))
+            return "GrassSectionCache.submitBuild making a region";
+        Type blocks = Type.getType(BlockAndTintGetter.class);
+        if (!every(builder, "emit", method -> Arrays.stream(Type.getArgumentTypes(method.desc)).filter(blocks::equals).count() == 1))
+            return "GrassSectionBuilder.emit taking blocks to read";
+        return null;
+    }
+
+    /** Whether there is a static method of this name, and all of them pass. */
+    private static boolean every(ClassNode owner, String name, Predicate<MethodNode> test) {
+        var named = owner.methods.stream().filter(method -> method.name.equals(name)).toList();
+        return !named.isEmpty() && named.stream().allMatch(method -> (method.access & Opcodes.ACC_STATIC) != 0 && test.test(method));
     }
 
     /** Whether the cube at a section has blocks the mod draws, or null to leave the answer to the mod. */
@@ -93,7 +163,7 @@ public final class GrassierGrassCompat {
     }
 
     /** Whether {@link #region} answers for a section, rather than the chunk's own sections. */
-    public static boolean inCubes(net.minecraft.world.level.Level level, SectionPos section) {
+    public static boolean inCubes(Level level, SectionPos section) {
         return CubicLevel.at(level, section.minBlockX(), section.minBlockZ()) instanceof ClientCubeWorld;
     }
 
@@ -101,19 +171,20 @@ public final class GrassierGrassCompat {
      * What the mod hands its worker for a cube: a region with no chunks in it, which only stands for the cube's blocks
      * until the worker asks {@link #view} for them. Null when the cube is gone; the mod then asks again next frame.
      */
-    @Nullable public static RenderChunkRegion region(net.minecraft.world.level.Level level, SectionPos section) {
-        if (failed || !(CubicLevel.at(level, section.minBlockX(), section.minBlockZ()) instanceof ClientCubeWorld cubes)) return null;
+    @Nullable public static RenderChunkRegion region(Level level, SectionPos section) {
+        if (HANDLES == null || failed || !(CubicLevel.at(level, section.minBlockX(), section.minBlockZ()) instanceof ClientCubeWorld cubes)) return null;
         Supplier<BlockAndTintGetter> view = cubes.renderer().neighbourhood(CubeKey.pack(section.x(), section.y(), section.z()));
         return view == null ? null : region(level, view);
     }
 
-    @Nullable static RenderChunkRegion region(@Nullable net.minecraft.world.level.Level level, Supplier<BlockAndTintGetter> view) {
+    /** The same, for blocks already asked for. */
+    @Nullable public static RenderChunkRegion region(@Nullable Level level, Supplier<BlockAndTintGetter> view) {
         try {
             if (regions == null) regions = regionConstructor();
             Class<?>[] types = regions.getParameterTypes();
             Object[] values = new Object[types.length];
             for (int i = 0; i < types.length; i++)
-                values[i] = types[i] == int.class ? (Object) 0 : types[i] == net.minecraft.world.level.Level.class ? level : null;
+                values[i] = types[i] == int.class ? (Object) 0 : types[i] == Level.class ? level : null;
             RenderChunkRegion region = (RenderChunkRegion) regions.newInstance(values);
             VIEWS.put(region, view);
             return region;
@@ -130,44 +201,41 @@ public final class GrassierGrassCompat {
     }
 
     /**
-     * A cube came or was rewritten: its grass is made again, and that of the cube below, whose top blocks it may cover.
-     * So is that of the cubes beside it where the biomes differ, since the colour blends across the border.
+     * A cube came or was rewritten: its grass is made again, and that of the cube below, whose top blocks it may cover;
+     * not for one of {@code air} where nothing was, as most of the sky is. So is that of the cubes beside it, corners
+     * too, where the biomes differ, since the colour blends across the border.
      */
-    public static void cubeArrived(ClientCubeWorld cubes, long key) {
-        if (HANDLES == null || failed) return;
+    public static void cubeArrived(ClientCubeWorld cubes, long key, boolean air) {
+        if (HANDLES != null && !failed) cubeArrived(HANDLES, cubes::cube, key, air);
+    }
+
+    static void cubeArrived(Handles mod, LongFunction<Cube> cubes, long key, boolean air) {
         int x = CubeKey.x(key), y = CubeKey.y(key), z = CubeKey.z(key);
-        blocksChanged(cubes.client(), x, y, z);
-        blocksChanged(cubes.client(), x, y - 1, z);
-        Cube cube = cubes.cube(key);
+        if (!air) withBelow(mod, mod.blocksChanged, key);
+        Cube cube = cubes.apply(key);
         if (cube == null) return;
-        for (int side = 0; side < 4; side++) {
-            int dx = side == 0 ? 1 : side == 1 ? -1 : 0, dz = side == 2 ? 1 : side == 3 ? -1 : 0;
-            Cube beside = cubes.cube(CubeKey.pack(x + dx, y, z + dz));
-            if (beside != null && !beside.isEmpty() && !sameBiome(cube, beside)) blocksChanged(cubes.client(), x + dx, y, z + dz);
+        for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
+            long section = SectionPos.asLong(x + dx, y, z + dz);
+            if (dx == 0 && dz == 0 || !mod.held.test(section)) continue;
+            Cube beside = cubes.apply(CubeKey.pack(x + dx, y, z + dz));
+            if (beside != null && !beside.isEmpty() && !sameBiome(cube, beside)) mod.blocksChanged.accept(section);
         }
     }
 
-    /** The server took a cube back: its grass goes. */
-    public static void cubeGone(ClientCubeWorld cubes, long key) {
-        if (HANDLES == null || failed) return;
-        blocksChanged(cubes.client(), CubeKey.x(key), CubeKey.y(key), CubeKey.z(key));
+    /** The server took a cube back: its grass goes, and what it covered below shows. */
+    public static void cubeGone(long key) {
+        if (HANDLES != null && !failed) withBelow(HANDLES, HANDLES.blocksChanged, key);
     }
 
-    /** A cube was lit again, as when a cube beside it came or a torch was placed: its grass takes the new light. */
-    public static void lightChanged(ClientCubeWorld cubes, long key) {
-        if (HANDLES == null || failed) return;
-        try {
-            HANDLES.lightChanged.invokeExact(cubes.client(), CubeKey.x(key), CubeKey.y(key), CubeKey.z(key));
-        } catch (Throwable problem) {
-            fail(problem);
-        }
+    /** A cube was lit again, as when a cube beside it came or a torch was placed: grass in it and just below takes the new light. */
+    public static void lightChanged(long key) {
+        if (HANDLES != null && !failed) withBelow(HANDLES, HANDLES.lightChanged, key);
     }
 
-    private static void blocksChanged(ClientLevel level, int x, int y, int z) {
-        try {
-            HANDLES.blocksChanged.invokeExact(level, new BlockPos(x << 4, y << 4, z << 4));
-        } catch (Throwable problem) {
-            fail(problem);
+    static void withBelow(Handles mod, LongConsumer mark, long key) {
+        for (int down = 0; down <= 1; down++) {
+            long section = SectionPos.asLong(CubeKey.x(key), CubeKey.y(key) - down, CubeKey.z(key));
+            if (mod.held.test(section)) mark.accept(section);
         }
     }
 

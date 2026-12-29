@@ -131,12 +131,13 @@ class CubeNeighbourhoodTest {
         load(0, CY, 0, Biomes.PLAINS, true);
         SectionPos section = SectionPos.of(0, CY, 0);
         assertTrue(GrassierGrassCompat.inCubes(level, section));
-        RenderChunkRegion region = GrassierGrassCompat.region(level, section);
+        assertNull(GrassierGrassCompat.region(level, section), "the mod is not here, so nothing would read it");
+        RenderChunkRegion region = GrassierGrassCompat.region(level, world.renderer.neighbourhood(CubeKey.pack(0, CY, 0)));
         assertNotNull(region);
         BlockAndTintGetter view = GrassierGrassCompat.view(region);
         assertNotSame(region, view);
         assertTrue(view.getBlockState(new BlockPos(5, GROUND, 8)).is(Blocks.GRASS_BLOCK));
-        assertNull(GrassierGrassCompat.region(level, SectionPos.of(7, CY, 7)), "a cube that is gone is asked for again");
+        assertNull(world.renderer.neighbourhood(CubeKey.pack(7, CY, 7)), "a cube that is gone is asked for again");
     }
 
     @Test void columnsKeptInChunksAndOrdinaryLevelsAreLeftToTheMod() throws Exception {
