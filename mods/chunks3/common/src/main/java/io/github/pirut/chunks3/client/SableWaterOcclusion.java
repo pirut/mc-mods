@@ -1,10 +1,12 @@
 package io.github.pirut.chunks3.client;
 
+import io.github.pirut.chunks3.compat.DeepSeasOcclusion;
 import io.github.pirut.chunks3.compat.SableCompat;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import net.minecraft.client.renderer.ShaderInstance;
+import org.lwjgl.opengl.GL20;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -14,6 +16,7 @@ import org.slf4j.LoggerFactory;
  * translucent terrain shader, fed two depth textures it draws before the translucent layer. It hands
  * the shader those textures where the game draws its own chunks, which hold no water in a cubic
  * level: the cubes draw theirs with the same shader afterwards, so they ask Sable for the same.
+ * With Create: Deep Seas and Sodium the test is Deep Seas' instead (see {@link DeepSeasOcclusion}).
  */
 final class SableWaterOcclusion {
     private static final Logger LOG = LoggerFactory.getLogger("chunks3/Compat");
@@ -45,5 +48,22 @@ final class SableWaterOcclusion {
             setup = null;
             LOG.warn("Sable's water occlusion failed, so the sea may show inside ships' hulls", failed);
         }
+    }
+
+    /**
+     * After the translucent shader is applied, with Create: Deep Seas and Sodium: hands it Deep Seas'
+     * depth textures. Returns what {@link #release} needs, -1 when there is nothing to undo.
+     */
+    static int bind(ShaderInstance shader) {
+        DeepSeasOcclusion occlusion = DeepSeasOcclusion.game();
+        if (occlusion == null) return -1;
+        // Asked of the program first: handed a program without the test, Deep Seas turns it off everywhere.
+        int enabled = GL20.glGetUniformLocation(shader.getId(), DeepSeasOcclusion.ENABLED);
+        return enabled >= 0 && occlusion.bind(shader.getId()) ? enabled : -1;
+    }
+
+    /** While the shader is still applied: switches the test off, for whatever else draws with this shader. */
+    static void release(int enabled) {
+        if (enabled >= 0) GL20.glUniform1f(enabled, 0.0F);
     }
 }

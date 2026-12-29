@@ -1002,6 +1002,7 @@ public final class CubeRenderer {
         shader.setDefaultUniforms(VertexFormat.Mode.QUADS, modelView, projection, Minecraft.getInstance().getWindow());
         if (type == RenderType.translucent()) SableWaterOcclusion.setup(shader); // no sea inside a sealed ship's hull
         shader.apply();
+        int dryHulls = type == RenderType.translucent() ? SableWaterOcclusion.bind(shader) : -1; // Deep Seas' instead, under Sodium
         Uniform offset = shader.CHUNK_OFFSET;
         int pass = LevelPasses.current();
         // Meshes that share buffers by region: a call a buffer, or a run of cubes where the order matters.
@@ -1031,6 +1032,7 @@ public final class CubeRenderer {
             drawCalls += regions.takeCalls();
         }
         if (offset != null) offset.set(0.0F, 0.0F, 0.0F);
+        SableWaterOcclusion.release(dryHulls);
         shader.clear();
         if (viewed != null) ViewHeights.restoreClip(clipped);
         CubeBuffer.unbind();
