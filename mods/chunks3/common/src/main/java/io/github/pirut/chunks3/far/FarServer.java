@@ -9,6 +9,7 @@ import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeStorage;
 import io.github.pirut.chunks3.Timings;
 import io.github.pirut.chunks3.gen.CubeGenerator;
+import io.github.pirut.chunks3.gen.CubePending;
 import io.github.pirut.chunks3.gen.FarColumn;
 import io.github.pirut.chunks3.gen.FarSurfacePacket;
 import io.github.pirut.chunks3.net.CubePayloads;
@@ -362,6 +363,7 @@ public final class FarServer {
             } catch (RuntimeException failure) {
                 // The real column comes all the same, and says so itself if its data cannot be had.
                 if (closed) return;
+                if (missingData(failure)) previewMissing.add(key);
                 previewFailures.incrementAndGet();
                 long now = System.currentTimeMillis();
                 if (now - lastPreviewFailureLog > 10_000) {
@@ -377,6 +379,7 @@ public final class FarServer {
     }
 
     private void submitPreview(long key, boolean asked) {
+        if (closed || previewMissing.contains(key)) return;
         Boolean before = asked ? previewMaking.put(key, true) : previewMaking.putIfAbsent(key, false);
         // One made ahead that a player now asks for moves up the queue; its first place then finds it made.
         if (before == null || asked && !before) previewWorkers.execute(new PreviewJob(key, asked));
@@ -523,6 +526,8 @@ public final class FarServer {
     private final ConcurrentLinkedQueue<Skipped> skippedKeys = new ConcurrentLinkedQueue<>();
     /** Columns whose data could not be had, given back to be asked for again every few seconds. */
     private final ConcurrentLinkedQueue<Long> missing = new ConcurrentLinkedQueue<>();
+    /** Stand-ins waiting for the same bounded retry window as real columns. */
+    private final Set<Long> previewMissing = ConcurrentHashMap.newKeySet();
     private final AtomicInteger failures = new AtomicInteger(), skipped = new AtomicInteger(), unchanged = new AtomicInteger();
     private final AtomicInteger madeRuns = new AtomicInteger(), madeDense = new AtomicInteger(), wrongRuns = new AtomicInteger();
     private volatile long lastFailureLog;
@@ -799,7 +804,7 @@ public final class FarServer {
                 // Closing the world interrupts columns still being made: nothing failed, so nothing to retry or report.
                 if (closed) return;
                 // Missing data is asked for again a few seconds on, not at once: with a data server down it fails at once again.
-                if (generator.missingData(failure)) missing.add(key);
+                if (missingData(failure)) missing.add(key);
                 else failed.add(key);
                 failures.incrementAndGet();
                 PerfFailures.record(PerfFailures.Stage.FAR_GENERATION,failure);
@@ -810,6 +815,11 @@ public final class FarServer {
                 }
             }
         }
+    }
+
+    /** Pending futures and generator-specific missing tiles share the far retry cadence. */
+    private boolean missingData(Throwable failure) {
+        return CubePending.in(failure) != null || generator.missingData(failure);
     }
 
     /** A saved cube changed: its columns at the levels that can show it get remade for everyone holding them. */
@@ -1303,7 +1313,19 @@ public final class FarServer {
             if (session != null) session.unqueue(skip.key);
         }
         for (Long key; (key = failed.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
-        if (ticks % 100 == 0) for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
+        if (ticks % 100 == 0) {
+            for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
+            // Retry only stand-ins still wanted. Warmed columns can be requested again after this window.
+            // Snapshot before resubmitting: a worker can fail immediately and add the key again.
+            for (long key : List.copyOf(previewMissing)) {
+                if (previewMaking.containsKey(key)) continue; // The failed worker has not left its slot yet.
+                previewMissing.remove(key);
+                for (Session session : sessions.values()) if (session.previewsWanted.contains(key)) {
+                    submitPreview(key, true);
+                    break;
+                }
+            }
+        }
         for (Long cube; (cube = rebuilt.poll()) != null; ) {
             int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
             for (int level = Far.EDIT_LEVELS + 1; level <= Far.MAX_LEVEL; level++) {
