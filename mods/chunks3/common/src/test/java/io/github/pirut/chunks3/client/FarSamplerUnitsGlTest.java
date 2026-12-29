@@ -42,6 +42,15 @@ class FarSamplerUnitsGlTest {
         GLFW.glfwTerminate();
     }
 
+    /**
+     * The driver's own word on whether it would draw with these sampler units. A draw alone does not show the
+     * fault here: Mesa lets the draw through, and ignores unit 0 even when it validates.
+     */
+    private static boolean valid(int program) {
+        GL20C.glValidateProgram(program);
+        return GL20C.glGetProgrami(program, GL20C.GL_VALIDATE_STATUS) == GL11C.GL_TRUE;
+    }
+
     @Test void aPacksOwnTextureNoLongerGetsFarDrawsRejected() {
         String header = "#version 330 core\n" + FarShaders.TEX_ARRAY;
         String patch = """
@@ -63,15 +72,20 @@ class FarSamplerUnitsGlTest {
         GL30C.glBindVertexArray(vao);
         while (GL11C.glGetError() != GL11C.GL_NO_ERROR) continue;
 
-        GL20C.glUniform1i(array, 0);
-        GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
-        assertEquals(GL11C.GL_INVALID_OPERATION, GL11C.glGetError(), "the bug: the array beside the pack's tex on unit 0");
-
+        // The report: both on unit 0. The array has to leave it.
         int unit = FarSamplerUnits.arrayUnit(program, array, 0);
         assertTrue(unit > 7 && unit < GL11C.glGetInteger(GL20C.GL_MAX_TEXTURE_IMAGE_UNITS), "unit " + unit);
         GL20C.glUniform1i(array, unit);
+        assertTrue(valid(program), GL20C.glGetProgramInfoLog(program));
         GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
         assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
+
+        // The driver's rule on this program, on unit 1: Mesa leaves clashes on unit 0 unreported.
+        GL20C.glUniform1i(GL20C.glGetUniformLocation(program, "tex"), 1);
+        GL20C.glUniform1i(array, 1);
+        assertFalse(valid(program), "a sampler2DArray beside a sampler2D");
+        GL20C.glUniform1i(array, FarSamplerUnits.arrayUnit(program, array, 1));
+        assertTrue(valid(program), GL20C.glGetProgramInfoLog(program));
 
         GL30C.glDeleteVertexArrays(vao);
         GL20C.glUseProgram(0);

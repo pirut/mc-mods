@@ -31,7 +31,7 @@ class FarSamplerUnitsTest {
 
     @Test void onlySamplersCountAsReadingAUnit() {
         for (int type : new int[] {GL20C.GL_SAMPLER_2D, GL20C.GL_SAMPLER_3D, GL20C.GL_SAMPLER_2D_SHADOW, GL30C.GL_SAMPLER_2D_ARRAY,
-                GL30C.GL_INT_SAMPLER_2D, GL30C.GL_UNSIGNED_INT_SAMPLER_BUFFER, GL31C.GL_SAMPLER_BUFFER}) assertTrue(FarSamplerUnits.sampler(type), "type " + type);
+                GL30C.GL_INT_SAMPLER_2D, GL30C.GL_UNSIGNED_INT_SAMPLER_2D_ARRAY, GL31C.GL_SAMPLER_BUFFER}) assertTrue(FarSamplerUnits.sampler(type), "type " + type);
         for (int type : new int[] {GL20C.GL_FLOAT_VEC4, GL20C.GL_FLOAT_MAT4, GL20C.GL_INT_VEC2, GL20C.GL_BOOL}) assertFalse(FarSamplerUnits.sampler(type), "type " + type);
     }
 }
