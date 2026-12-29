@@ -42,9 +42,12 @@ class ImmersiveVehiclesHoldTest {
     static class Existing extends Base { public final Point position = new Point(); public Object rider; }
     static class Interactable extends Existing { public final Box encompassingBox = new Box(); }
     static class Multipart extends Interactable { public final List<Multipart> allParts = new ArrayList<>(); }
-    static class Towable extends Multipart { public Hitch towedByConnection; }
+    static class Towable extends Multipart { public Hitch towedByConnection; public final List<Hitch> towingConnections = new ArrayList<>(); }
+    static class PlacedPart extends Multipart {}
+    interface Rider {}
+    interface PlayerRider extends Rider {}
     static class Vehicle extends Towable {}
-    static class Hitch { public Vehicle towingVehicle; }
+    static class Hitch { public Vehicle towingVehicle, towedVehicle; }
     static class Entity { protected Existing entity; }
 
     private static final ImmersiveVehiclesCompat.Handles MTS;
@@ -60,6 +63,8 @@ class ImmersiveVehiclesHoldTest {
                 case "AEntityF_Multipart" -> Multipart.class;
                 case "AEntityG_Towable" -> Towable.class;
                 case "EntityVehicleF_Physics" -> Vehicle.class;
+                case "EntityPlacedPart" -> PlacedPart.class;
+                case "IWrapperPlayer" -> PlayerRider.class;
                 case "TowingConnection" -> Hitch.class;
                 case "BuilderEntityExisting" -> Entity.class;
                 default -> throw new ClassNotFoundException(name);
@@ -147,17 +152,79 @@ class ImmersiveVehiclesHoldTest {
         car.allParts.add(new Multipart());
         car.allParts.add(seat);
         assertTrue(held(car), "an empty seat keeps nothing moving");
-        seat.rider = new Object();
+        seat.rider = new PlayerRider() {};
         assertFalse(held(car));
 
         // A trailer ticks through the same method, right after the car that pulls it.
         Vehicle trailer = car(car.world.world, 16, 500, 24);
         assertTrue(held(trailer));
-        trailer.towedByConnection = new Hitch();
-        trailer.towedByConnection.towingVehicle = car;
+        hitch(car, trailer);
         assertFalse(held(trailer));
         seat.rider = null;
         assertTrue(held(trailer));
+    }
+
+    private static void hitch(Vehicle front, Vehicle behind) {
+        Hitch hitch = new Hitch();
+        hitch.towingVehicle = front;
+        hitch.towedVehicle = behind;
+        front.towingConnections.add(hitch);
+        behind.towedByConnection = hitch;
+    }
+
+    /** The mod seats leashed and nearby animals; a parked car with one in it fell out of the world, animal included. */
+    @Test void anAnimalInASeatDoesNotKeepACarMoving() throws Throwable {
+        Vehicle car = car(level(new Cubes()), 16, 500, 16), trailer = car(car.world.world, 16, 500, 24);
+        hitch(car, trailer);
+        Multipart seat = new Multipart(), behind = new Multipart();
+        car.allParts.add(seat);
+        trailer.allParts.add(behind);
+        seat.rider = behind.rider = car.rider = new Rider() {};
+        assertTrue(held(car));
+        assertTrue(held(trailer));
+        // What the Minecraft entity that stands for each is held by.
+        assertFalse(ImmersiveVehiclesCompat.ridden(MTS, car));
+        assertFalse(ImmersiveVehiclesCompat.ridden(MTS, trailer));
+        seat.rider = new PlayerRider() {};
+        assertTrue(ImmersiveVehiclesCompat.ridden(MTS, car));
+        assertTrue(ImmersiveVehiclesCompat.ridden(MTS, trailer));
+    }
+
+    /** A trailer moves only in the tick of the one that pulls it, so a player on the last keeps the whole line going. */
+    @Test void aPlayerOnATrailerKeepsTheEmptyCarInFrontMoving() throws Throwable {
+        Vehicle car = car(level(new Cubes()), 16, 500, 16), middle = car(car.world.world, 16, 500, 24), last = car(car.world.world, 16, 500, 32);
+        hitch(car, middle);
+        hitch(middle, last);
+        assertTrue(held(car));
+        last.rider = new PlayerRider() {};
+        for (Vehicle each : List.of(car, middle, last)) assertFalse(held(each));
+        // A line joined end to end, which the mod should never make, still gets an answer.
+        last.rider = null;
+        hitch(last, car);
+        assertTrue(held(car));
+    }
+
+    /** A wheel or a seat set on the ground has gravity of its own. */
+    @Test void aPartSetDownWaitsForItsCubes() throws Throwable {
+        PlacedPart part = new PlacedPart();
+        part.world = new World();
+        part.world.world = ground(1, 3, 1);
+        part.position.x = part.position.z = 24;
+        part.position.y = 64;
+        assertTrue(held(part));
+        part.rider = new PlayerRider() {};
+        assertFalse(held(part));
+        part.rider = null;
+        part.world.world = allLoaded();
+        assertFalse(held(part));
+    }
+
+    /** No object is no sign that the mod changed: it must not turn the hold off. */
+    @Test void nothingToReadIsNotAFailure() throws Exception {
+        assertFalse(ImmersiveVehiclesCompat.holds(null));
+        var field = ImmersiveVehiclesCompat.class.getDeclaredField("FAILED");
+        field.setAccessible(true);
+        assertFalse(((java.util.concurrent.atomic.AtomicBoolean) field.get(null)).get());
     }
 
     /** The mod's box is made at 0, 0, 0 and only moves in the vehicle's own tick, which a hold would stop for good. */

@@ -18,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * A firework rocket is never held: it burns out on its own clock, and a held one never would. A rocket held
  * in the air, as one left behind by a climb that outruns the cubes, stayed in the world forever while the
  * client, which can't hold it, flew it on. Entities in columns kept in real chunks (Sable's ship plots) are
- * never held; see {@link EntityHold}. Nor is a vehicle of Immersive Vehicles with someone in it, whose riders sit on
+ * never held; see {@link EntityHold}. Nor is a vehicle of Immersive Vehicles with a player in it, whose riders sit on
  * an entity of their own.
  */
 @Mixin(ServerLevel.class)
