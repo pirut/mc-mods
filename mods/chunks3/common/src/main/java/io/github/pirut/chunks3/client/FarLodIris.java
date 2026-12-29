@@ -109,6 +109,12 @@ public final class FarLodIris {
         return matrix;
     }
 
+    /** Whether the pack in use is Photon, told as {@link PhotonClouds} tells it: by its cloud scale option. */
+    static boolean photon() {
+        var pack = Iris.getCurrentPack();
+        return pack.isPresent() && pack.get().getShaderPackOptions().getOptionSet().getStringOptions().containsKey(PhotonClouds.SCALE);
+    }
+
     static void unbindSampler(int unit) {
         IrisRenderSystem.bindSamplerToUnit(unit, 0);
     }

@@ -125,14 +125,33 @@ final class FarLodShaders {
     static final String GAME_DEPTH = """
             uniform mat4 earth_GameProjection;
             uniform float earth_GameSteps;
-            float earth_gameDepth(vec3 view) {
-                vec4 clip = earth_GameProjection * vec4(view, 1.0);
-                float depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+            float earth_storedDepth(float depth) {
                 // Keep at least 2 depth steps below 1.0 so fast GPU reciprocals never round water onto the sky plane.
                 float maxDepth = earth_GameSteps > 0.0 ? 1.0 - 2.0 / earth_GameSteps : 0.999998;
                 return earth_GameSteps > 0.0
                         ? min(ceil(depth * earth_GameSteps) / earth_GameSteps, maxDepth)
                         : min(depth, maxDepth);
+            }
+            float earth_gameDepth(vec3 view) {
+                vec4 clip = earth_GameProjection * vec4(view, 1.0);
+                return earth_storedDepth(clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0));
+            }
+            """;
+
+    /**
+     * The scratch depth the far water drew into, for the game's depth: only where it came nearer
+     * than before the water drew, which is where the water's colour is (see {@link FarLod#endWater}).
+     */
+    static final String DRAWN = """
+            #version 330 core
+            uniform sampler2D earth_Game;
+            uniform sampler2D earth_Far;
+            """ + GAME_DEPTH + """
+            void main() {
+                ivec2 texel = ivec2(gl_FragCoord.xy);
+                float after = texelFetch(earth_Game, texel, 0).r;
+                if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
+                gl_FragDepth = earth_storedDepth(after);
             }
             """;
 
