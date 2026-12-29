@@ -241,6 +241,30 @@ class FarStoreTest {
         again.close();
     }
 
+    @Test void aColumnTakenOutInTheBatchThatWritesItIsGone(@TempDir Path directory) throws Exception {
+        long a = Far.key(2, 1, 1), b = Far.key(2, 2, 2);
+        FarStore store = open(directory, "a", 0);
+        CountDownLatch writing = new CountDownLatch(1), go = new CountDownLatch(1);
+        // Holds the writer inside a batch until both columns wait, so that batch takes them and the removal.
+        store.put(Far.key(2, 9, 9), 0, () -> {
+            writing.countDown();
+            try { go.await(); } catch (InterruptedException stopped) { throw new IllegalStateException(stopped); }
+            return column(9, 300);
+        });
+        writing.await();
+        store.put(a, 0, column(1, 300));
+        store.put(b, 0, () -> { store.remove(a); return column(2, 300); });
+        go.countDown();
+        store.flush();
+        assertNull(store.get(a), "taken out after it was prepared");
+        assertArrayEquals(column(2, 300), store.get(b));
+        store.close();
+        FarStore again = open(directory, "a", 0);
+        assertNull(again.get(a), "nor does it come back from disk");
+        assertArrayEquals(column(2, 300), again.get(b));
+        again.close();
+    }
+
     /** Java's old file API opens without sharing deletes on Windows, as backup programs and virus scanners do. */
     @Test @EnabledOnOs(OS.WINDOWS) void aFileAnotherProgramHoldsStillCountsAndTheNextOldestGoes(@TempDir Path directory) throws Exception {
         FarStore store = open(directory, "a", 400_000);

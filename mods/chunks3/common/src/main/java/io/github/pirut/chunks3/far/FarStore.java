@@ -19,6 +19,7 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -306,19 +307,19 @@ public final class FarStore implements AutoCloseable {
         for (Kept kept : files) {
             if (total[0] <= target) break;
             if (kept.file.equals(keep)) continue;
-            Map.Entry<Long, Region> entry = live.get(kept.file);
-            if (entry != null) {
-                existingRegions.remove(entry.getKey());
-                if (!entry.getValue().delete()) {
-                    existingRegions.add(entry.getKey());
+            // Another program (a backup, a virus scanner) can hold a file: it still counts, and a later trim tries again.
+            Region region = kept.regionKey == null ? null : regionByKey(kept.regionKey);
+            if (region != null && region.file.equals(kept.file)) {
+                // Through its region even if it was closed when listed: a reader may have opened it since.
+                existingRegions.remove(kept.regionKey);
+                if (!region.delete()) {
+                    existingRegions.add(kept.regionKey);
                     continue;
                 }
-                regions.remove(entry.getKey(), entry.getValue());
+                regions.remove(kept.regionKey, region);
             } else {
-                // Another program (a backup, a virus scanner) can hold a file: it still counts, and the next trim tries again.
                 try { Files.deleteIfExists(kept.file); }
                 catch (IOException held) { continue; }
-                if (kept.regionKey != null) existingRegions.remove(kept.regionKey);
             }
             total[0] -= kept.size;
             removed++;
@@ -393,7 +394,6 @@ public final class FarStore implements AutoCloseable {
     /** Any thread. Takes a column out, as when the ground under it changed; it reads as absent from now on. */
     public void remove(long key) {
         if (closed || Far.level(key) < Far.MIN_LEVEL) return;
-        epochs.bump(key);
         enqueueRemove(key);
     }
 
@@ -417,6 +417,8 @@ public final class FarStore implements AutoCloseable {
     private void enqueueRemove(long key) {
         boolean schedule;
         synchronized (queueLock) {
+            // Together with taking its place in the queue, so no column of the new epoch gets in before the removal.
+            epochs.bump(key);
             PendingOp existing = pendingWrites.get(key);
             if (existing != null && existing.clearsRemove) {
                 pendingWrites.put(key, new PendingOp(key, 0, true, true, null, null));
@@ -741,14 +743,17 @@ public final class FarStore implements AutoCloseable {
                 int totalBytes = 0;
                 List<byte[]> toWrite = new ArrayList<>(batch.size());
                 List<PreparedWrite> applied = new ArrayList<>(batch.size());
+                Set<Long> adding = new HashSet<>();
                 for (PreparedWrite w : batch) {
                     if (w.remove) {
-                        if (!index.containsKey(w.key)) continue;
+                        // One put earlier in this batch is not in the index yet, and must go all the same.
+                        if (!index.containsKey(w.key) && !adding.contains(w.key)) continue;
                         byte[] tombstone = frameTombstone(w.key);
                         toWrite.add(tombstone);
                         applied.add(w);
                         totalBytes += tombstone.length;
                     } else if (w.recordBytes != null) {
+                        adding.add(w.key);
                         toWrite.add(w.recordBytes);
                         applied.add(w);
                         totalBytes += w.recordBytes.length;

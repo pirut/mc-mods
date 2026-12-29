@@ -115,7 +115,8 @@ public final class FarServer {
     private final FarWorkers workers = new FarWorkers("Far terrain", WORKERS, MOST_WORKERS);
     /**
      * Columns made or read this session, the ones used longest ago going first once they pass {@link #CACHE_BYTES}.
-     * It was 8,192 columns emptied whenever it filled, less than half of one player's far view.
+     * At some 10 KB for a column of runs that is about half of one player's far view at the default detail; the rest
+     * is read from the {@link FarStore}, or made again without one.
      */
     final Recent cache = new Recent(CACHE_BYTES);
     /** Keeps {@link Recent#shed} registered for as long as this server is alive. */
