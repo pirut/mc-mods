@@ -119,6 +119,8 @@ final class FarGpu {
     private float gameSteps;
     /** Whether this draw bound the copy of the game's depth, a texture array, or the zoom-patch mask, to restore at {@link #end}. */
     private boolean blocksBound, texArrayBound, patchMaskBound;
+    /** Where the block texture array is bound while {@link #texArrayBound}. */
+    private int arrayUnit;
     private int patchMaskBoundUnit, previousArrayTexture;
     /** 1x1 opaque white texture bound on unit 0 for Tier 3 terrain pack shaders, which receive far terrain colour through vertex colour. */
     private int whiteTexture;
@@ -459,10 +461,11 @@ final class FarGpu {
         int lightmap = RenderSystem.getShaderTexture(2);
         previousActive = GlStateManager._getActiveTexture();
         texArrayBound = useTexArray && !program.terrain && !program.dh && program.uTextures >= 0;
+        // Beside the array too: a pack's own "tex" reads the block atlas from unit 0 (see FarSamplerUnits).
+        bind2d(ATLAS_UNIT, program.terrain ? whiteTexture() : atlas, packMode);
         if (texArrayBound) {
-            bindArray(ATLAS_UNIT, textureArray.texture(), packMode);
-        } else {
-            bind2d(ATLAS_UNIT, program.terrain ? whiteTexture() : atlas, packMode);
+            arrayUnit = program.arrayUnit;
+            bindArray(arrayUnit, textureArray.texture(), packMode);
         }
         bind2d(LIGHT_UNIT, lightmap, packMode);
         if (blocksBound) bind2d(BLOCKS_UNIT, FarBlockDepth.texture(), packMode);
@@ -518,6 +521,13 @@ final class FarGpu {
         if (program != null && program != current) {
             if (current.irisUniforms != null) current.irisUniforms.done();
             use(program);
+            if (texArrayBound && program.uTextures >= 0 && program.arrayUnit != arrayUnit) {
+                int active = GlStateManager._getActiveTexture();
+                restoreArray(arrayUnit);
+                arrayUnit = program.arrayUnit;
+                bindArray(arrayUnit, textureArray.texture(), packMode);
+                GlStateManager._activeTexture(active);
+            }
         }
         return built;
     }
@@ -640,12 +650,16 @@ final class FarGpu {
         if (program.uLooks >= 0) GL20C.glUniform1i(program.uLooks, LOOK_UNIT);
         if (program.uColumns >= 0) GL20C.glUniform1i(program.uColumns, COLUMN_UNIT);
         if (FarShaders.GRADIENT_ON && !packMode && program.uGrids >= 0) GL20C.glUniform1i(program.uGrids, GRID_UNIT);
-        if (program.uTextures >= 0) GL20C.glUniform1i(program.uTextures, ATLAS_UNIT);
-        else if (program.uAtlas >= 0) GL20C.glUniform1i(program.uAtlas, ATLAS_UNIT);
+        if (program.uAtlas >= 0) GL20C.glUniform1i(program.uAtlas, ATLAS_UNIT);
         if (program.uLightmap >= 0) GL20C.glUniform1i(program.uLightmap, LIGHT_UNIT);
         if (program.uGameDepth >= 0) GL20C.glUniform1i(program.uGameDepth, FarLod.vanillaUnit());
         if (program.uBlocks >= 0) GL20C.glUniform1i(program.uBlocks, BLOCKS_UNIT);
         if (packMode && packOwnDepth && !near) FarLod.shadowUniforms(program::location);
+        // After every other sampler has its unit: Iris's for the pack's above, far terrain's own just now.
+        if (program.uTextures >= 0) {
+            if (program.arrayUnit < 0) program.arrayUnit = FarSamplerUnits.arrayUnit(program.id, program.uTextures, ATLAS_UNIT);
+            GL20C.glUniform1i(program.uTextures, program.arrayUnit);
+        }
         if (program.uFadeHole >= 0) GL20C.glUniform1f(program.uFadeHole, Far.hole());
         if (program.uEdge >= 0) GL20C.glUniform1f(program.uEdge, FarRenderer.edge());
         if (program.uNearReach >= 0) GL20C.glUniform1f(program.uNearReach, FarLod.nearReach());
@@ -765,8 +779,8 @@ final class FarGpu {
         bindBuffer(LOOK_UNIT, 0);
         bindBuffer(COLUMN_UNIT, 0);
         if (FarShaders.GRADIENT_ON && !packMode) bindBuffer(GRID_UNIT, 0);
-        if (texArrayBound) restoreArray(ATLAS_UNIT);
-        else restore2d(ATLAS_UNIT);
+        if (texArrayBound) restoreArray(arrayUnit);
+        restore2d(ATLAS_UNIT);
         restore2d(LIGHT_UNIT);
         if (blocksBound) restore2d(BLOCKS_UNIT);
         if (patchMaskBound) restore2d(patchMaskBoundUnit);
@@ -1739,6 +1753,8 @@ final class FarGpu {
         boolean jittered;
         /** Whether this is a pack's Distant Horizons program, which takes its matrices under Iris's names. */
         boolean dh;
+        /** The unit this program samples the block texture array from, or -1 until its first use (see {@link FarSamplerUnits}). */
+        int arrayUnit = -1;
         /** Whether this is a pack's solid terrain program (see {@link FarTerrainPack}), which takes Iris's vanilla terrain uniforms. */
         boolean terrain;
 
