@@ -74,7 +74,7 @@ public final class FarLod {
     private static final Vector4f rayCorner = new Vector4f();
     private static final Vector3f rayOrigin = new Vector3f(), rayX = new Vector3f(), rayY = new Vector3f();
     @Nullable private static Program merge, surface, smooth, deepen, sun, drawnSurface, drawnRest;
-    /** { #drawnSurface} moved with the pack's jitter, and the pipeline it was built for; null where it doesn't build. */
+    /** {@link #drawnSurface} moved with the pack's jitter, and the pipeline it was built for; null where it doesn't build. */
     @Nullable private static Program jitteredSurface;
     @Nullable private static Object jitterPipeline;
     /** The pack moves its water by a jitter, and the depth draw with it doesn't build. */
