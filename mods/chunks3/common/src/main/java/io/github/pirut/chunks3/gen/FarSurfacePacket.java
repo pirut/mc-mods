@@ -161,7 +161,7 @@ public final class FarSurfacePacket {
     }
     /** Filled the first time a mesh needs sections, and never changed after. */
     private volatile List<LevelChunkSection> meshing;
-    /** The column as sections for the meshes that need them (masked or smooth ones); the same list each time, not to be changed. */
+    /** The column as sections for edit overlays and reference meshes; the same list each time, not to be changed. */
     public List<LevelChunkSection> materializeForMeshing() {
         List<LevelChunkSection> made = meshing;
         if (made == null) meshing = made = java.util.Collections.unmodifiableList(fillForMeshing());
@@ -212,6 +212,15 @@ public final class FarSurfacePacket {
 
     /** Existing section/palette and traversal order, including biome defaults and all block states. */
     public List<LevelChunkSection> materialize(IdMap<Holder<Biome>> biomeIds) {
+        return materialize(biomeIds, false);
+    }
+
+    /** Mutable sections to receive saved builds. Uniform rock gets a one-state palette. */
+    public List<LevelChunkSection> materializeForEdits(IdMap<Holder<Biome>> biomeIds) {
+        return materialize(biomeIds, true);
+    }
+
+    private List<LevelChunkSection> materialize(IdMap<Holder<Biome>> biomeIds, boolean compact) {
         int sectionCount = height / 16;
         List<LevelChunkSection> result = new ArrayList<>(sectionCount);
         BlockState air = Blocks.AIR.defaultBlockState();
@@ -221,13 +230,33 @@ public final class FarSurfacePacket {
             System.arraycopy(offsets, 0, cursor, 0, 256);
             long[] runs = this.runs;
             for (int si = 0; si < sectionCount; si++) {
+                int baseRow = si * 16;
+                int uniform = -1;
+                if (compact) {
+                    for (int cell = 0; cell < 256; cell++) {
+                        int run = cursor[cell];
+                        if (runEnd(run) == baseRow) cursor[cell] = ++run;
+                        int state = runStateId(run);
+                        if (runEnd(run) < baseRow + 16 || cell > 0 && uniform != state) {
+                            uniform = -1;
+                            break;
+                        }
+                        uniform = state;
+                    }
+                    if (uniform == airId) { result.add(null); continue; }
+                }
                 var palette = new PalettedContainer<>(biomeIds, initialBiome, PalettedContainer.Strategy.SECTION_BIOMES);
                 for (int z = 0; z < 4; z++) for (int x = 0; x < 4; x++) for (int y = 0; y < 4; y++)
                     palette.set(x, y, z, biomes.get(z * 4 + x));
+                if (uniform >= 0) {
+                    var block = Block.BLOCK_STATE_REGISTRY.byId(uniform);
+                    result.add(block.isAir() ? null : new LevelChunkSection(new PalettedContainer<>(
+                            Block.BLOCK_STATE_REGISTRY, block, PalettedContainer.Strategy.SECTION_STATES), palette));
+                    continue;
+                }
                 var section = new LevelChunkSection(new PalettedContainer<>(Block.BLOCK_STATE_REGISTRY, air,
                         PalettedContainer.Strategy.SECTION_STATES), palette);
                 boolean anyNonAir = false;
-                int baseRow = si * 16;
                 for (int y = 0; y < 16; y++) {
                     int row = baseRow + y;
                     for (int z = 0; z < 16; z++) {

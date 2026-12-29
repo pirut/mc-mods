@@ -8,6 +8,15 @@ import java.util.function.LongPredicate;
 import org.junit.jupiter.api.Test;
 
 class FarRequestsTest {
+    @Test void sortingAReusedPlanLeavesItsSpareCapacityAlone() {
+        LongArrayList keys = new LongArrayList(100);
+        for (int i = 56; i >= 0; i--) keys.add(i);
+        keys.elements()[57] = -123;
+        FarRequests.sortByRank(keys, key -> key / 7);
+        for (int i = 0; i < 57; i++) assertEquals(i, keys.getLong(i));
+        assertEquals(-123, keys.elements()[57]);
+    }
+
     private static LongArrayList list(long... keys) { return LongArrayList.wrap(keys); }
 
     /** The plan's request picking as FarRenderer#request wires it, with {@code held} and {@code asked} for the renderer's maps. */

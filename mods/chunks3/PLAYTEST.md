@@ -48,16 +48,21 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
 
 1. **Cold join (`join`, check `1-cold-join`)**: opens Create World, picks the `chunks3:cubic` preset, measures time
    to in-world, time to first rendered world frame, and time until far terrain settles (`50%`, `90%`, `99%` overall
-   and in view). Verifies the player is on solid ground and takes four flawless-frame screenshots (yaw 0/90/180/270).
+   and in view). Requires at least 90% in view within the sampling window.
+   Verifies the player is on solid ground and takes four flawless-frame screenshots (yaw 0/90/180/270).
 2. **Travel and arrival (`travel`, checks `2a-quit-while-arriving`, `2b-arrival`)**: triggers a 2 km
    `CubicEvents.arriveWhenReady` trip, saves and quits while the arrival is still waiting, reopens the world, and
    verifies the player lands on solid ground with zero `residentHolders` and zero queued arrivals. Then runs the same
    2 km arrival to completion, checks landing/holds/far terrain, and captures east/west screenshots.
+   The destination is selected on dry land before either request. Open water allows swimming arrivals,
+   which are outside the solid-ground check.
    - **Chunky (`2-chunky`)**: recorded as `skipped` because Chunky is not present in the dev environment.
 3. **Zoom profile (`zoom`, check `3-zoom`)**: picks an elevated vantage point with 1-3 km of varied terrain in view,
    waits for far terrain to settle, then narrows the FOV via `ViewportEvent.ComputeFov` from 70 deg to 7 deg (the same
    projection path used by spyglasses and zoom mods so Chunks3's `FarZoom` engages naturally). Captures non-flawless
    timed screenshots before zoom and at 1 s, 6 s, and 15 s, then pans 30 deg over 6 s, holds 10 s, and zooms back out.
+   After the measured hold, a second screenshot at the same camera pose temporarily disables clouds and restores
+   their prior setting. This control helps diagnose low contrast and never replaces the normal image check.
    Records per-phase frame-time percentiles, frames > 50 ms / > 100 ms, and Chunks3 stage timings (`far_plan`,
    `far_horizon`, `far_decode`, `far_decode_tick`, `far_upload`, `far_mesh`, `far_draw`, `far_walk`, `cube_mesh`,
    `frame`) plus `far_uploads` from the perf log.
@@ -65,9 +70,10 @@ daylight/weather/mob spawning frozen after join) within a ~20-30 minute budget:
    zoom timings. Forces 384 chunks, then 640 chunks past `chunkLoaderCubeLimit`, samples average server tick time and
    loaded cubes, verifies Chunks3 warns about `chunkLoaderCubeLimit`, and runs `/forceload remove all`.
 5. **Zoom cubes (`zoomcubes`, check `4-zoom-cubes`, optional second launch)**: when `ZoomPatch` exists in the build
-   and `zoom_cubes` is not `off`, launches the client a second time with `-Dchunks3.zoom.cubes=true`, reopens the saved
-   world at the exact same `zoomSpot` from `state.json`, repeats the zoom profile and screenshots, and captures the F3
-   `Zoom patch:` debug line.
+   and `zoom_cubes` is not `off`, launches the client a second time with both `-Dchunks3.zoom.cubes=true` and
+   `-Dchunks3.zoom.cubes.patch=true`. It reopens the saved world at the same `zoomSpot` from `state.json` and
+   captures the F3 `Zoom patch:` line. The second pass uses a 1° vertical FOV to fit the full viewport inside the
+   patch at 2 km. The main pass keeps its 7° FOV. Compare timings across runs of the same pass.
 
 ## Downloading and reading the report
 
@@ -96,7 +102,7 @@ Key files in the artifact:
 
 - **Software rendering caveat**: Mesa `llvmpipe` renders on CPU, so absolute FPS and frame times are much slower than
   a real GPU. Use frame-time percentiles, > 50 ms frame counts, and stage totals as **relative evidence** (comparing
-  before/after PRs or main vs. `-Dchunks3.zoom.cubes=true`), not against hardware FPS targets.
+  the same phase before and after a PR), not against hardware FPS targets.
 - **`needs-eyes` status**: zoom checks verify that `FarZoom` engaged and screenshots are not black/flat, then mark
   `needs-eyes` so a human or reviewer inspects the `0-before`, `1s`, `6s`, `15s`, `pan-end`, and `pan-hold-10s` images
   to judge terrain sharpening and visual quality.
