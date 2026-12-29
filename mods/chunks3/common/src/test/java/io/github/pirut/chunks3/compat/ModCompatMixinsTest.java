@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import io.github.pirut.chunks3.CubeWorld;
+import io.github.pirut.chunks3.Cubic;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -15,6 +16,9 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
@@ -41,7 +45,7 @@ class ModCompatMixinsTest {
                 assertFalse(client.contains(m), "Common mixin must not also be in client: " + m);
             }
             for (String m : List.of("RagdollifiedTickMixin", "BloodyBitsSpatterMixin",
-                    "WakesCubicHeightMixin", "GrassierGrassSectionMixin", "GrassierGrassRegionMixin")) {
+                    "WakesCubicHeightMixin", "GrassierGrassSectionMixin", "GrassierGrassRegionMixin", "PhysicsModWaterSnowMixin")) {
                 assertTrue(client.contains(m), "Expected client mixin " + m);
                 assertFalse(common.contains(m), "Client mixin must not be in common: " + m);
             }
@@ -58,7 +62,22 @@ class ModCompatMixinsTest {
         assertFalse(plugin.shouldApplyMixin("mcinterface1211.BuilderEntityExisting", pkg + "ImmersiveVehiclesEntityMixin"));
         assertFalse(plugin.shouldApplyMixin("minecrafttransportsimulator.baseclasses.EntityManager", pkg + "ImmersiveVehiclesTickMixin"));
         assertFalse(plugin.shouldApplyMixin("com.atsuishio.superbwarfare.entity.projectile.FastThrowableProjectile", pkg + "SuperbWarfareHitHeightMixin"));
+        assertFalse(plugin.shouldApplyMixin("net.diebuddies.config.ConfigClient", pkg + "PhysicsModWaterSnowMixin"));
         assertTrue(plugin.shouldApplyMixin("net.minecraft.world.level.Level", "io.github.pirut.chunks3.mixin.CubicLevelMixin"));
+    }
+
+    @Test void physicsModsWaterAndSnowAreOffOnlyInCubicWorlds() {
+        assertTrue(OptionalMixins.appliesOnFabric("io.github.pirut.chunks3.mixin.compat.PhysicsModWaterSnowMixin"));
+        var key = ResourceKey.create(Registries.DIMENSION, ResourceLocation.fromNamespaceAndPath("chunks3_test", "physics_mod"));
+        assertFalse(PhysicsModCompat.cubic(null), "no level");
+        assertFalse(PhysicsModCompat.cubic(key), "not cubic");
+        Cubic.adoptLevel(key, true);
+        try {
+            assertTrue(PhysicsModCompat.cubic(key));
+        } finally {
+            Cubic.adoptLevel(key, false);
+        }
+        assertFalse(PhysicsModCompat.cubic(key));
     }
 
     /**
