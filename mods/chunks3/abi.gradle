@@ -1,0 +1,41 @@
+// The ABI gate (mods/chunks3/ABI.md). Each loader's build.gradle applies this: apply from: '../abi.gradle'
+//
+//  1. common/src/abiTest joins the loader's tests. They read class files rather than load classes, so they need no
+//     Minecraft and are the same on both loaders.
+//  2. They are handed the jar this loader ships: NeoForge's jar, and Fabric's remapJar (intermediary names). The test
+//     task builds it first, so the gate checks what a player installs, not only the classes the tests run on.
+//  3. compileAbiFixture compiles common/src/abiFixture against that jar. The sources only call what companion mods
+//     reflect on, so an API change that breaks them fails here, at compile time. Fabric's remapped jar cannot be compiled
+//     against (it has no Mojang names), so the fixture takes the jar's pre-remap input, `jar`, which holds the same code.
+//  4. The Axis Mundi mixin sources beside this mod are read for the Chunks3 members they bind to.
+
+def modDir = project.parent.projectDir
+def loaderName = project.name
+def isFabric = loaderName == 'fabric'
+
+sourceSets.test.java.srcDir new File(modDir, 'common/src/abiTest/java')
+
+def namedJar = { tasks.getByName('jar') }
+def shippedJar = { tasks.getByName(isFabric ? 'remapJar' : 'jar') }
+def axisRoots = ['common', 'neoforge', 'fabric'].collect { new File(modDir.parentFile, "axismundi/${it}/src/main/java") }.findAll { it.isDirectory() }
+
+def compileAbiFixture = tasks.register('compileAbiFixture', JavaCompile) {
+    group = 'verification'
+    description = "Compiles the public consumer fixture against ${loaderName}'s jar."
+    source = fileTree(new File(modDir, 'common/src/abiFixture/java')) { include '**/*.java' }
+    classpath = files({ namedJar().outputs.files }) + sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('abi-fixture/classes')
+    dependsOn { namedJar() }
+}
+
+tasks.named('test', Test) {
+    dependsOn compileAbiFixture
+    dependsOn { shippedJar() }
+    inputs.files({ shippedJar().outputs.files }).withPropertyName('abiShippedJar')
+    inputs.files(files(axisRoots)).withPropertyName('abiAxisMixinSources').optional()
+    doFirst {
+        systemProperty 'chunks3.abi.jar', shippedJar().outputs.files.singleFile.absolutePath
+        systemProperty 'chunks3.abi.loader', loaderName
+        systemProperty 'chunks3.abi.axisSources', axisRoots.join(File.pathSeparator)
+    }
+}

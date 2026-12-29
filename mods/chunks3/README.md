@@ -36,6 +36,9 @@ where you look sharpens down to single blocks. The settings are kept in `config/
 It is the engine of [Earth Platform](https://github.com/pirut/earth-platform), split out so other mods can build
 on it. It is early: the API below can still change between beta versions.
 
+Three mods are built against more than this API (Pirut Compat and Blood Feud by reflection, Axis Mundi through its
+mixins); [`ABI.md`](ABI.md) lists what is pinned for them and the tests that keep it so.
+
 1. Depend on it: the `chunks3` jar for your loader on your build's classpath, and a dependency on `chunks3` in
    your `neoforge.mods.toml` or `fabric.mod.json` (or bundle it jar-in-jar).
 2. Add a dimension whose dimension type is a 16-block "carrier": `min_y` 0, `height` 16, `logical_height` 16.

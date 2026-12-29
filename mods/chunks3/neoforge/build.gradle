@@ -2,6 +2,9 @@ plugins {
     id 'mcmods.neoforge'
 }
 
+// The ABI gate: class-file tests of what other mods bind to, and a fixture compiled against this loader's jar (ABI.md).
+apply from: '../abi.gradle'
+
 configurations { sodiumJar { transitive = false } }
 dependencies { sodiumJar "maven.modrinth:sodium:${sodium_neoforge_version}" }
 
