@@ -6,7 +6,9 @@ import io.github.pirut.chunks3.EntityHold;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Field;
+import java.util.ArrayDeque;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -49,17 +51,17 @@ public final class ImmersiveVehiclesCompat {
     private static final Logger LOG = LoggerFactory.getLogger("chunks3/Compat");
     /** The entity class that stands in the level for a vehicle and follows it. */
     private static final String ENTITY_CLASS = "mcinterface1211.BuilderEntityExisting";
-    /** Longest line of trailers followed to the car in front. */
+    /** Most vehicles followed in one line of trailers. */
     private static final int MAX_TOWED = 32;
 
-    /** MTS's own classes, found on first use; {@link #failed} once they turn out not to be as expected. */
+    /** MTS's own classes, found on first use; {@link #FAILED} once they turn out not to be as expected. */
     private static volatile Handles handles;
-    private static volatile boolean failed;
+    private static final AtomicBoolean FAILED = new AtomicBoolean();
 
     /**
-     * Whether MTS should leave this object of its own out of a tick: a vehicle in a cubic level that nobody rides,
-     * while its cube, the one under it, or those at any corner of it are not loaded. Everything else ticks, parts
-     * included.
+     * Whether MTS should leave this object of its own out of a tick: a vehicle in a cubic level that no player rides,
+     * or a part set down on its own (the mod drops those too), while its cube, the one under it, or those at any corner
+     * of it are not loaded. Everything else ticks, a vehicle's parts included.
      */
     public static boolean holds(Object entity) {
         Handles mts = handles(entity);
@@ -73,7 +75,7 @@ public final class ImmersiveVehiclesCompat {
     }
 
     static boolean holds(Handles mts, Object entity) throws Throwable {
-        if (!mts.vehicle.isInstance(entity)) return false;
+        if (!mts.falls(entity)) return false;
         // The level first: outside cubic levels nothing below runs.
         Object world = mts.world.invoke(entity);
         if (!mts.wrapperWorld.isInstance(world) || !(mts.level.invoke(world) instanceof CubicLevel level) || level.chunks3$cubes() == null) return false;
@@ -100,7 +102,7 @@ public final class ImmersiveVehiclesCompat {
     }
 
     /**
-     * Whether this Minecraft entity stands for a vehicle somebody rides. Riders sit on an entity of the seat's own, so
+     * Whether this Minecraft entity stands for a vehicle a player rides. Riders sit on an entity of the seat's own, so
      * the vehicle's looks empty; held still in an unloaded cube, it would stay behind as the vehicle flew on.
      */
     public static boolean ridden(Entity entity) {
@@ -108,28 +110,48 @@ public final class ImmersiveVehiclesCompat {
         Handles mts = handles(entity);
         if (mts == null) return false;
         try {
-            Object vehicle = mts.entity.invoke(entity);
-            return mts.vehicle.isInstance(vehicle) && ridden(mts, vehicle);
+            return ridden(mts, (Object) mts.entity.invoke(entity));
         } catch (Throwable problem) {
             fail(problem);
             return false;
         }
     }
 
-    /** Whether someone sits in the vehicle or in one pulling it: a plane that outruns the cubes must not stop in the air, nor its trailer. */
-    private static boolean ridden(Handles mts, Object vehicle) throws Throwable {
-        for (int i = 0; vehicle != null && i < MAX_TOWED; i++) {
-            if (mts.rider.invoke(vehicle) != null) return true;
-            for (Object part : (List<?>) mts.parts.invoke(vehicle)) if (mts.rider.invoke(part) != null) return true;
-            Object hitch = mts.towedBy.invoke(vehicle);
-            vehicle = hitch == null ? null : mts.towing.invoke(hitch);
+    /**
+     * Whether a player sits in the vehicle or in any other of its line of trailers: a plane that outruns the cubes must
+     * not stop in the air, nor its trailer, and a trailer moves only when the one in front does. An animal in a seat
+     * does not count: it would fall out of the world with the car.
+     */
+    static boolean ridden(Handles mts, Object entity) throws Throwable {
+        if (!mts.falls(entity)) return false;
+        if (!mts.vehicle.isInstance(entity)) return playerIn(mts, entity);
+        Object front = entity;
+        for (int i = 0; i < MAX_TOWED; i++) {
+            Object hitch = mts.towedBy.invoke(front), ahead = hitch == null ? null : mts.towing.invoke(hitch);
+            if (ahead == null) break;
+            front = ahead;
         }
+        ArrayDeque<Object> line = new ArrayDeque<>(List.of(front));
+        for (int i = 0; !line.isEmpty() && i < MAX_TOWED; i++) {
+            Object vehicle = line.poll();
+            if (playerIn(mts, vehicle)) return true;
+            for (Object hitch : (List<?>) mts.hitches.invoke(vehicle)) {
+                Object behind = mts.towed.invoke(hitch);
+                if (behind != null) line.add(behind);
+            }
+        }
+        return false;
+    }
+
+    private static boolean playerIn(Handles mts, Object entity) throws Throwable {
+        if (mts.player.isInstance(mts.rider.invoke(entity))) return true;
+        for (Object part : (List<?>) mts.parts.invoke(entity)) if (mts.player.isInstance(mts.rider.invoke(part))) return true;
         return false;
     }
 
     private static Handles handles(Object mtsObject) {
         Handles found = handles;
-        if (found != null || failed) return found;
+        if (found != null || FAILED.get() || mtsObject == null) return found;
         try {
             return handles = Handles.find(name -> Class.forName(name, false, mtsObject.getClass().getClassLoader()));
         } catch (Throwable problem) {
@@ -139,31 +161,37 @@ public final class ImmersiveVehiclesCompat {
     }
 
     private static void fail(Throwable problem) {
-        if (failed) return;
-        failed = true;
+        // The client's and the server's threads may both get here; it is said once.
+        if (!FAILED.compareAndSet(false, true)) return;
         handles = null;
         LOG.warn("Could not read Immersive Vehicles' vehicles, so a parked one is not held while the ground under it is unloaded. "
                 + "Please report it with both mods' versions.", problem);
     }
 
     /** Getters for the fields read above, by the names in Immersive Vehicles 25.0.0. */
-    record Handles(Class<?> vehicle, Class<?> wrapperWorld, MethodHandle world, MethodHandle level, MethodHandle position,
+    record Handles(Class<?> vehicle, Class<?> placedPart, Class<?> player, Class<?> wrapperWorld, MethodHandle world, MethodHandle level, MethodHandle position,
             MethodHandle x, MethodHandle y, MethodHandle z, MethodHandle box, MethodHandle halfWidth, MethodHandle halfHeight, MethodHandle halfDepth,
-            MethodHandle parts, MethodHandle rider, MethodHandle towedBy, MethodHandle towing, MethodHandle entity) {
+            MethodHandle parts, MethodHandle rider, MethodHandle towedBy, MethodHandle towing, MethodHandle hitches, MethodHandle towed,
+            MethodHandle entity) {
+        /** What the mod moves by its own gravity. */
+        boolean falls(Object entity) { return vehicle.isInstance(entity) || placedPart.isInstance(entity); }
+
         interface Types { Class<?> find(String name) throws ClassNotFoundException; }
 
         static Handles find(Types types) throws ReflectiveOperationException {
             String mts = "minecrafttransportsimulator.", components = mts + "entities.components.";
             Class<?> wrapperWorld = types.find("mcinterface1211.WrapperWorld"), point = types.find(mts + "baseclasses.Point3D"),
-                    box = types.find(mts + "baseclasses.BoundingBox"), existing = types.find(components + "AEntityB_Existing");
-            return new Handles(types.find(mts + "entities.instances.EntityVehicleF_Physics"), wrapperWorld,
+                    box = types.find(mts + "baseclasses.BoundingBox"), existing = types.find(components + "AEntityB_Existing"),
+                    towable = types.find(components + "AEntityG_Towable"), hitch = types.find(mts + "baseclasses.TowingConnection");
+            return new Handles(types.find(mts + "entities.instances.EntityVehicleF_Physics"), types.find(mts + "entities.instances.EntityPlacedPart"),
+                    types.find(mts + "mcinterface.IWrapperPlayer"), wrapperWorld,
                     getter(types.find(components + "AEntityA_Base"), "world"), getter(wrapperWorld, "world"), getter(existing, "position"),
                     getter(point, "x"), getter(point, "y"), getter(point, "z"),
                     getter(types.find(components + "AEntityE_Interactable"), "encompassingBox"),
                     getter(box, "widthRadius"), getter(box, "heightRadius"), getter(box, "depthRadius"),
                     getter(types.find(components + "AEntityF_Multipart"), "allParts"), getter(existing, "rider"),
-                    getter(types.find(components + "AEntityG_Towable"), "towedByConnection"),
-                    getter(types.find(mts + "baseclasses.TowingConnection"), "towingVehicle"),
+                    getter(towable, "towedByConnection"), getter(hitch, "towingVehicle"),
+                    getter(towable, "towingConnections"), getter(hitch, "towedVehicle"),
                     getter(types.find(ENTITY_CLASS), "entity"));
         }
 
