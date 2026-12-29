@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Pseudo
 @Mixin(targets = "minecrafttransportsimulator.baseclasses.EntityManager", remap = false)
 abstract class ImmersiveVehiclesTickMixin {
-    @Inject(method = "doTick", at = @At("HEAD"), cancellable = true, require = 0)
+    @Inject(method = "doTick", at = @At("HEAD"), cancellable = true)
     private static void chunks3$holdVehicle(@Coerce Object entity, CallbackInfo info) {
         if (ImmersiveVehiclesCompat.holds(entity)) info.cancel();
     }

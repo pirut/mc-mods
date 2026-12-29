@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class SuperbWarfareBlockReadsMixin {
     @Shadow @Final private Level world;
 
-    @Inject(method = "get", at = @At("HEAD"), cancellable = true, require = 0)
+    @Inject(method = "get", at = @At("HEAD"), cancellable = true)
     private void chunks3$cubeBlock(BlockPos pos, CallbackInfoReturnable<BlockState> info) {
         CubeWorld cubes = CubicLevel.at(world, pos.getX(), pos.getZ());
         if (cubes != null) info.setReturnValue(cubes.getBlockState(pos));

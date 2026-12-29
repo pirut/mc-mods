@@ -99,6 +99,8 @@
     "WakesCubicHeightMixin",
     "SableRenderOffsetMixin",
     "SodiumSectionDirtyMixin",
+    "GrassierGrassSectionMixin",
+    "GrassierGrassRegionMixin",
     "PMWeatherVolumeShaderMixin",
     "FlashbackSnapshotMixin"
   ],
