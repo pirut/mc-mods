@@ -1,7 +1,5 @@
 package io.github.pirut.chunks3.client;
 
-import java.util.ArrayDeque;
-import java.util.Iterator;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -22,89 +20,88 @@ import java.util.function.Predicate;
  * it again; a stand-in waiting does not (see {@link #waitingReal}). Render thread only.
  */
 final class FarDecodeQueue<T> {
-    /** One waiting, whether its reading has begun, and whether it has left the queue. */
+    /** One waiting, and whether its reading has begun. */
     private static final class Slot<T> {
         T payload;
-        boolean started, gone;
+        boolean begun;
 
         Slot(T payload) { this.payload = payload; }
     }
 
     /**
-     * The jobs of one kind in the order they are installed, and those not begun yet in the order to begin them. Going
-     * from the front past every job already begun, each frame, took a quarter of the budget at 1,000 frames a second.
+     * The jobs of one kind in the order they are installed, and apart from them those not begun. Going from the front
+     * past every job already begun, each frame, took a quarter of the budget at 1,000 frames a second.
      */
     private static final class Lane<T> {
         final Long2ObjectLinkedOpenHashMap<Slot<T>> jobs = new Long2ObjectLinkedOpenHashMap<>();
-        /** May still hold some that are {@link Slot#gone}. */
-        final ArrayDeque<Slot<T>> fresh = new ArrayDeque<>();
-        /** How many of {@link #jobs} have begun. */
-        int started;
+        /** Exactly those of {@link #jobs} not begun, in the same order unless {@link #relist} is set. */
+        final Long2ObjectLinkedOpenHashMap<Slot<T>> fresh = new Long2ObjectLinkedOpenHashMap<>();
+        boolean relist;
+        /** At least as many as stand ahead of a job begun: a begun one sent again, or moved to the front by the focus. */
+        int ahead;
+
+        int begun() { return jobs.size() - fresh.size(); }
 
         void put(long key, T payload) {
             Slot<T> there = jobs.get(key);
-            if (there != null && !there.started) {
+            if (there != null && !there.begun) {
                 there.payload = payload;
                 return;
             }
             Slot<T> slot = new Slot<>(payload);
             jobs.put(key, slot);
-            if (there == null) fresh.addLast(slot);
-            else {
-                // It stands where the one begun stood, ahead of all not begun.
-                left(there);
-                fresh.addFirst(slot);
-            }
+            fresh.put(key, slot);
+            // It stands where the one begun stood.
+            if (there != null) relist = true;
         }
 
-        boolean remove(long key) {
-            Slot<T> slot = jobs.remove(key);
-            if (slot != null) left(slot);
-            return slot != null;
-        }
-
-        /** Notes that a job is no longer in {@link #jobs}. */
-        void left(Slot<T> slot) {
-            slot.gone = true;
-            if (slot.started) started--;
+        void remove(long key) {
+            jobs.remove(key);
+            fresh.remove(key);
         }
 
         boolean toFront(long key) {
             Slot<T> slot = jobs.getAndMoveToFirst(key);
-            // Among those not begun too, which are then listed again.
-            if (slot != null && !slot.started) relist = true;
+            if (slot != null && !slot.begun) relist = true;
             return slot != null;
         }
 
-        boolean relist;
-
-        void relist() {
+        /** Puts {@link #fresh} back in order after jobs were moved or sent again. */
+        void order() {
+            if (!relist) return;
             relist = false;
             fresh.clear();
-            for (Slot<T> slot : jobs.values()) if (!slot.started) fresh.addLast(slot);
+            ahead = 0;
+            for (var entry : jobs.long2ObjectEntrySet()) {
+                if (entry.getValue().begun) ahead = fresh.size();
+                else fresh.put(entry.getLongKey(), entry.getValue());
+            }
         }
 
-        /** Whether one waits to be begun. */
-        boolean hasFresh() {
-            while (!fresh.isEmpty() && fresh.peekFirst().gone) fresh.pollFirst();
-            return !fresh.isEmpty();
+        /** How many not begun are among the first {@code limit} jobs. */
+        int within(int limit) {
+            int places = 0, found = 0;
+            if (ahead > 0) for (var it = jobs.values().iterator(); it.hasNext() && places < limit && found < ahead; places++) if (!it.next().begun) found++;
+            // From here on, the ones begun come first.
+            int begunLeft = begun() - (places - found);
+            return found + Math.clamp((long) limit - places - begunLeft, 0, fresh.size() - found);
         }
 
         /** Begins the next one; false if it was refused, and is still the next. */
         boolean begin(Predicate<T> start) {
-            Slot<T> slot = fresh.peekFirst();
+            Slot<T> slot = fresh.get(fresh.firstLongKey());
             if (!start.test(slot.payload)) return false;
-            fresh.pollFirst();
-            slot.started = true;
-            started++;
+            fresh.removeFirst();
+            slot.begun = true;
+            if (ahead > 0) ahead--;
             return true;
         }
 
         void clear() {
             jobs.clear();
             fresh.clear();
-            started = 0;
             relist = false;
+            ahead = 0;
         }
     }
 
@@ -127,8 +124,6 @@ final class FarDecodeQueue<T> {
             long key = focus.key(i);
             if (!real.toFront(key)) previews.toFront(key);
         }
-        if (real.relist) real.relist();
-        if (previews.relist) previews.relist();
     }
     /** Once {@link #prepare} has run, only jobs begun are looked at to be installed. */
     private boolean usedPrepare;
@@ -159,6 +154,10 @@ final class FarDecodeQueue<T> {
     /** How many wait in one lane, the stand-ins' or the real columns'. */
     int waiting(boolean preview) { return (preview ? previews : real).jobs.size(); }
 
+    /** How many of a lane have begun, and how many are kept as not begun. */
+    int begun(boolean preview) { return (preview ? previews : real).begun(); }
+    int fresh(boolean preview) { return (preview ? previews : real).fresh.size(); }
+
     /** Picks what {@link #drop} lets go of. */
     interface Which { boolean test(long key, boolean preview); }
 
@@ -176,12 +175,10 @@ final class FarDecodeQueue<T> {
             var entry = it.next();
             long key = entry.getLongKey();
             if (!which.test(key, preview)) continue;
-            Slot<T> slot = entry.getValue();
             it.remove();
-            lane.left(slot);
+            lane.fresh.remove(key);
             dropped.accept(key, preview);
         }
-        lane.relist();
     }
 
     /** The most that waited at once since the last call. */
@@ -208,37 +205,37 @@ final class FarDecodeQueue<T> {
 
     private static <T> int drain(Lane<T> lane, CubeWorkBudget budget, LongSupplier clock, Consumer<T> read) {
         int n = 0;
-        for (Iterator<Slot<T>> it = lane.jobs.values().iterator(); it.hasNext(); ) {
+        for (var it = lane.jobs.long2ObjectEntrySet().iterator(); it.hasNext(); ) {
             if (!budget.take(clock.getAsLong())) break;
-            Slot<T> slot = it.next();
+            var entry = it.next();
+            long key = entry.getLongKey();
+            T payload = entry.getValue().payload;
             it.remove();
-            lane.left(slot);
-            read.accept(slot.payload);
+            lane.fresh.remove(key);
+            read.accept(payload);
             n++;
         }
-        lane.hasFresh();
         return n;
     }
 
     /**
-     * Begins jobs in lane order, going on where the last call stopped, until {@code limit} of a lane have begun and wait
-     * to be installed; interleaved so a short scheduling budget still feeds both workers. {@code start} is false for one
-     * that could not begin yet: its lane stops there, and it is the first the next time.
+     * Begins those not begun among the first {@code limit} jobs of each lane, in lane order; interleaved so a short
+     * scheduling budget still feeds both workers. {@code start} is false for one that could not begin yet: its lane
+     * stops there, and it is the first the next time.
      */
     void prepare(int limit, long deadline, LongSupplier clock, Predicate<T> start) {
         promote();
+        real.order();
+        previews.order();
         usedPrepare = true;
-        boolean realRefused = false, previewRefused = false;
-        while (clock.getAsLong() < deadline) {
-            boolean hasReal = !realRefused && real.started < limit && real.hasFresh();
-            boolean hasPreview = !previewRefused && previews.started < limit && previews.hasFresh();
-            if (!hasReal && !hasPreview) break;
-            if (hasPreview && (previewNext || !hasReal)) {
-                previewRefused = !previews.begin(start);
+        int realLeft = real.within(limit), previewLeft = previews.within(limit);
+        while ((realLeft > 0 || previewLeft > 0) && clock.getAsLong() < deadline) {
+            if (previewLeft > 0 && (previewNext || realLeft == 0)) {
+                previewLeft = previews.begin(start) ? previewLeft - 1 : 0;
                 previewNext = false;
             } else {
-                realRefused = !real.begin(start);
-                previewNext = hasPreview;
+                realLeft = real.begin(start) ? realLeft - 1 : 0;
+                previewNext = previewLeft > 0;
             }
         }
     }
@@ -246,35 +243,56 @@ final class FarDecodeQueue<T> {
     private boolean previewNext;
 
     /**
-     * Installs jobs that are {@code ready} for {@code nanos} from {@code start}, {@code previewShare} of it the
-     * stand-ins'. One goes whenever any is ready, however little time there is.
+     * Real columns installed while stand-ins waited and none of them was; at {@link #STAND_INS_TURN} the stand-ins go
+     * first once. With columns that each take more than a frame has, the real ones took every frame.
      */
-    void drainReady(long start, long nanos, long previewShare, LongSupplier clock,
+    private int realsSince;
+    static final int STAND_INS_TURN = 3;
+    /** Jobs looked at past the deadline for one to install, if none was. */
+    static final int LATE_LOOKS = 64;
+    /** Installed by this {@link #drainReady}. */
+    private int gone;
+
+    /**
+     * Installs up to {@code most} jobs that are {@code ready} for {@code nanos} from {@code start}, {@code previewShare}
+     * of it the stand-ins'. However little time there is, one goes if any of the first {@link #LATE_LOOKS} is ready.
+     */
+    void drainReady(long start, long nanos, long previewShare, int most, LongSupplier clock,
                    Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
         long deadline = start + nanos;
         long reserve = previews.jobs.isEmpty() ? 0 : previewShare;
-        int before = size();
-        long realWork = installReady(real, Integer.MAX_VALUE, deadline - reserve, nanos - reserve, clock, ready, install);
+        gone = 0;
+        if (previews.jobs.isEmpty()) realsSince = 0;
+        if (realsSince >= STAND_INS_TURN) {
+            long work = installReady(previews, most, start + reserve, reserve, clock, ready, install);
+            // Back to the real ones first the next time, or on with the turn if no stand-in was ready.
+            if (gone > 0) realsSince = 0;
+            installReady(real, most, deadline, nanos - work, clock, ready, install);
+            return;
+        }
+        long realWork = installReady(real, most, deadline - reserve, nanos - reserve, clock, ready, install);
+        int reals = gone;
         // Account for the unpacking that used to run inside this budget. Moving it off-thread
         // must not flood the meshers and compete with the real zoom patch during a pan.
-        installReady(previews, Integer.MAX_VALUE, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
-        if (size() < before) return;
-        installReady(real, 1, Long.MAX_VALUE, Long.MAX_VALUE, () -> 0, ready, install);
-        if (size() == before) installReady(previews, 1, Long.MAX_VALUE, Long.MAX_VALUE, () -> 0, ready, install);
+        installReady(previews, most, deadline, Math.max(reserve, nanos - realWork), clock, ready, install);
+        realsSince = gone > reals ? 0 : realsSince + reals;
     }
 
     private long installReady(Lane<T> lane, int most, long deadline, long credit, LongSupplier clock,
                               Predicate<T> ready, java.util.function.ToLongFunction<T> install) {
-        int left = usedPrepare ? lane.started : DEFAULT_READY_SCAN, installed = 0;
+        int left = usedPrepare ? lane.begun() : DEFAULT_READY_SCAN, late = 0;
         long spent = 0;
-        for (var it = lane.jobs.values().iterator(); it.hasNext() && left > 0 && installed < most && spent < credit && clock.getAsLong() - deadline < 0;) {
-            Slot<T> slot = it.next();
-            if (usedPrepare && !slot.started) continue;
+        for (var it = lane.jobs.long2ObjectEntrySet().iterator(); it.hasNext() && left > 0 && gone < most; ) {
+            if ((spent >= credit || clock.getAsLong() - deadline >= 0) && (gone > 0 || late++ == LATE_LOOKS)) break;
+            var entry = it.next();
+            Slot<T> slot = entry.getValue();
+            if (usedPrepare && !slot.begun) continue;
             left--;
             if (!ready.test(slot.payload)) continue;
+            long key = entry.getLongKey();
             it.remove();
-            lane.left(slot);
-            installed++;
+            if (!slot.begun) lane.fresh.remove(key);
+            gone++;
             spent += install.applyAsLong(slot.payload);
         }
         return spent;
@@ -286,5 +304,6 @@ final class FarDecodeQueue<T> {
         previews.clear();
         usedPrepare = false;
         previewNext = false;
+        realsSince = 0;
     }
 }

@@ -1010,10 +1010,11 @@ public final class FarRenderer {
         decodes.prepare(filling ? Math.min(DECODE_AHEAD, PATCH_BACKGROUND_COLUMNS) : Math.max(DECODE_AHEAD, LOCAL_AHEAD),
                 System.nanoTime() + Math.max(grant / 4, Math.min(PREPARE_NANOS, installs.share(usual) / 2)), System::nanoTime, DecodeJob::start);
         startLocal();
-        if (grant > 0 && !(filling && installedThisTick >= 2 * PATCH_BACKGROUND_COLUMNS)) {
+        int most = filling ? 2 * PATCH_BACKGROUND_COLUMNS - installedThisTick : Integer.MAX_VALUE;
+        if (grant > 0 && most > 0) {
             long from = System.nanoTime(), left = Math.max(grant / 4, grant - (from - start));
             // A quarter of it is the stand-ins' while any wait (see FarDecodeQueue#drain).
-            decodes.drainReady(from, left, left / 4, System::nanoTime, DecodeJob::ready, DecodeJob::install);
+            decodes.drainReady(from, left, left / 4, most, System::nanoTime, DecodeJob::ready, DecodeJob::install);
         }
         // The whole run, so one past the budget shows as itself, not in a mean over columns.
         long spent = System.nanoTime() - start;
