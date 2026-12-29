@@ -216,6 +216,8 @@ public final class FarLod {
     static void beginPass() {
         projected = false;
         refreshPassDepthRange();
+        // With the pack turned off or changed, no far water pass comes to free what Photon's needed.
+        if ((jitterPipeline != null || jitteredSurface != null || before != 0) && !drawnDepthWanted()) releaseDrawn();
         if (!defined || depth == 0) return;
         var target = Minecraft.getInstance().getMainRenderTarget();
         if (target.width != width || target.height != height) resize(target.width, target.height);
@@ -671,9 +673,10 @@ public final class FarLod {
      */
     static boolean beginWater() {
         keepDrawn = false;
-        boolean drawnDepth = DRAWN_DEPTH && ShaderBlocks.IRIS && FarLodIris.photon();
+        boolean drawnDepth = drawnDepthWanted();
         if (!programs()) return false;
         if (drawnDepth) jitterProgram();
+        else releaseDrawn();
         waterFrom = GL11C.glGetInteger(GL30C.GL_DRAW_FRAMEBUFFER_BINDING);
         waterDepth = attached(GL30C.GL_DEPTH_ATTACHMENT);
         if (waterFrom == 0 || waterDepth == 0) return false;
@@ -800,13 +803,14 @@ public final class FarLod {
      */
     private static void jitterProgram() {
         Object pipeline = FarIrisUniforms.pipeline();
-        if (pipeline == jitterPipeline) return;
+        if (pipeline != null && pipeline == jitterPipeline) return;
         jitterPipeline = pipeline;
         if (jitteredSurface != null) jitteredSurface.close();
         jitteredSurface = null;
         jitterMissing = false;
         FarShaders.PackPatch patch = ShaderBlocks.voxyPatch();
-        if (patch == null || patch.taaOffset() == null) return;
+        // A Distant Horizons patch names no jitter, yet the pack's own vertex shader may move its water by one.
+        if (patch == null || patch.taaOffset() == null && !patch.dh()) return;
         String jitter = FarIrisUniforms.jitter(patch.taaOffset());
         jitterMissing = true;
         Program built = null;
@@ -823,8 +827,23 @@ public final class FarLod {
             return;
         }
         if (built != null) built.close();
-        if (!jitterWarned) Cubic.LOGGER.warn("The shader pack's TAA jitter does not build for far water's depth; it takes the water colour's depth, moved back", failure);
+        if (!jitterWarned) Cubic.LOGGER.warn("The shader pack's TAA jitter can't go into far water's depth draw; far water takes its colour draw's depth, moved back", failure);
         jitterWarned = true;
+    }
+
+    private static boolean drawnDepthWanted() {
+        return DRAWN_DEPTH && ShaderBlocks.IRIS && ShaderBlocks.packInUse() && FarLodIris.photon();
+    }
+
+    /** Frees what only Photon's far water depth needs, and lets go of its pipeline. */
+    private static void releaseDrawn() {
+        if (jitteredSurface != null) jitteredSurface.close();
+        jitteredSurface = null;
+        jitterPipeline = null;
+        jitterMissing = false;
+        if (before != 0) GlStateManager._deleteTexture(before);
+        if (beforeFramebuffer != 0) GlStateManager._glDeleteFramebuffers(beforeFramebuffer);
+        before = beforeFramebuffer = beforeWidth = beforeHeight = 0;
     }
 
     /** {@link #before} and its framebuffer at the targets' size, made only once a pass needs them. */

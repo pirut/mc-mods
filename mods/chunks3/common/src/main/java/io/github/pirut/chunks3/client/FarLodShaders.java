@@ -143,13 +143,12 @@ final class FarLodShaders {
      * depth changes by {@code slope} from one pixel to the next: its polygon offset, a few steps of
      * a float depth below 1 ({@code 2^-24} each) and a hundredth of the slope. The slope grows as
      * the camera comes down to the water. The hundredth has half as much again to spare, since a
-     * driver may take the slope along the diagonal. Capped, as a jump between two waters is no slope.
+     * driver may take the slope along the diagonal.
      */
     private static final String OFFSET_REACH = """
             const float earth_Step = 1.0 / 16777216.0;
-            const float earth_MaxReach = 128.0 * earth_Step;
             float earth_reach(float slope) {
-                return min(8.0 * earth_Step + 0.015 * slope, earth_MaxReach);
+                return 8.0 * earth_Step + 0.015 * slope;
             }
             """;
 
@@ -165,15 +164,16 @@ final class FarLodShaders {
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
-            in vec3 earth_view;
             """ + GAME_DEPTH + OFFSET_REACH + """
             void main() {
+                // The depth as rasterised, as the colour draw's was: worked out again from the position it comes
+                // out a step nearer on some drivers, and water drawn later on the same plane fails against it.
+                float depth = clamp(gl_FragCoord.z, 0.0, 1.0);
+                // Before any discard: derivatives after one are undefined.
+                float slope = max(abs(dFdx(depth)), abs(dFdy(depth)));
                 ivec2 texel = ivec2(gl_FragCoord.xy);
                 float after = texelFetch(earth_Game, texel, 0).r;
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
-                vec4 clip = earth_GameProjection * vec4(earth_view, 1.0);
-                float depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
-                float slope = max(abs(dFdx(depth)), abs(dFdy(depth)));
                 if (depth < after - earth_Step || depth > after + earth_reach(slope)) discard;
                 gl_FragDepth = earth_storedDepth(depth);
             }
@@ -182,33 +182,36 @@ final class FarLodShaders {
     /**
      * The water pixels {@link #DRAWN_SURFACE} missed, drawn after it with the depth test on: the
      * colour draw's depth moved back past its polygon offset. The slope is the colour depth's
-     * change to the neighbours that drew water too, the larger of the two sides, so it is never
-     * short where one side is a flatter water; without a neighbour along x or y it isn't known, and
-     * the depth moves back as far as it may. So it is not nearer than the water, clouds in front of
-     * it stay, and it doesn't come over a depth {@link #DRAWN_SURFACE} wrote.
+     * change to its neighbours, the larger of the two sides, so it is never short where one side is
+     * a flatter water. Where either side along x or y drew no water the slope isn't known, and the
+     * depth moves back as far as it may: far enough for a camera 0.05 blocks over the water, and no
+     * further, as a jump between two waters is no slope. So it is not nearer than the water, clouds
+     * in front of it stay, and it doesn't come over a depth {@link #DRAWN_SURFACE} wrote.
      */
     static final String DRAWN_REST = """
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
             """ + GAME_DEPTH + OFFSET_REACH + """
-            // The change in depth to a neighbour along one axis, or a slope past the cap where neither side drew water.
+            const float earth_MaxReach = 384.0 * earth_Step;
+            // The change in depth to the neighbours along one axis, or a slope past the cap where either side drew no water.
             float earth_change(ivec2 texel, ivec2 axis, float after) {
-                float change = -1.0;
+                float change = 0.0;
                 for (int side = -1; side <= 1; side += 2) {
                     ivec2 at = texel + axis * side;
-                    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, textureSize(earth_Game, 0)))) continue;
+                    if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, textureSize(earth_Game, 0)))) return 1.0;
                     float other = texelFetch(earth_Game, at, 0).r;
-                    if (other < texelFetch(earth_Far, at, 0).r) change = max(change, abs(other - after));
+                    if (!(other < texelFetch(earth_Far, at, 0).r)) return 1.0;
+                    change = max(change, abs(other - after));
                 }
-                return change < 0.0 ? 1.0 : change;
+                return change;
             }
             void main() {
                 ivec2 texel = ivec2(gl_FragCoord.xy);
                 float after = texelFetch(earth_Game, texel, 0).r;
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
                 float slope = max(earth_change(texel, ivec2(1, 0), after), earth_change(texel, ivec2(0, 1), after));
-                gl_FragDepth = earth_storedDepth(after + earth_reach(slope));
+                gl_FragDepth = earth_storedDepth(after + min(earth_reach(slope), earth_MaxReach));
             }
             """;
 

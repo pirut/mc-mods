@@ -94,8 +94,8 @@ class FarWaterDepthGlTest {
                 if (frame.again[i] >= 1.0F) oldMissed++;
                 if (frame.surfaceOnly[i] >= 1.0F) filled++;
                 if (frame.kept[i] >= 1.0F) { missed++; continue; }
-                // Never nearer than the second draw by more than a step, and never far behind what drew.
-                if (frame.again[i] < 1.0F) assertTrue(frame.kept[i] >= frame.again[i] - step, "nearer than the second draw");
+                // Never nearer than the jittered water by more than a step, and never far behind what drew.
+                if (frame.truth[i] < 1.0F) assertTrue(frame.kept[i] >= frame.truth[i] - step, "nearer than the water");
                 assertTrue(frame.kept[i] <= frame.after[i] + 16 * step, "moved back past the offset");
                 assertTrue(frame.kept[i] <= frame.before[i] + 16 * step, "behind what was there before");
                 if (frame.truth[i] < 1.0F) {
@@ -150,6 +150,8 @@ class FarWaterDepthGlTest {
      */
     @Test void waterSeenFromLowDownKeepsItsOwnDistance() {
         for (float height : new float[] {0.5F, 1.0F, 1.62F, 5, 50, 100}) low("height " + height, new Scene(height, 0, 16, 4096, 0, 0, true));
+        // Swimming, the eye just over the water.
+        for (float height : new float[] {0.05F, 0.075F}) low("height " + height, new Scene(height, 0, 4, 4096, 0, 0, true));
         low("height 1.5 from 256", new Scene(1.5F, 0, 256, 4096, 0, 0, true));
         low("height 30 to 18 km", new Scene(30, 0, 3000, 18_000, 0, 0, true));
     }
@@ -158,6 +160,8 @@ class FarWaterDepthGlTest {
     @Test void aSteepWaterWallKeepsItsOwnDistance() {
         low("wall", new Scene(1.62F, 0, 16, 4096, 0, 0.5F, false));
         low("wall in a lake", new Scene(1.62F, 0, 16, 4096, 0, 0.5F, true));
+        // The wall meeting the lake beside a bank and the sky.
+        low("wall in a lake with a bank", new Scene(1.62F, 0, 16, 4096, 64, 0.5F, true));
     }
 
     /** The scene at every jitter, with the depth draw and, as where its jitter doesn't build, without it. */
@@ -165,7 +169,7 @@ class FarWaterDepthGlTest {
         for (boolean drawn : new boolean[] {true, false}) {
             float offset = 0, behind = 0, behindRest = 0;
             int wet = 0, rest = 0, missed = 0, lost = 0;
-            float nearer = 0;
+            float nearer = 0, behindInside = 0;
             for (float[] jitter : JITTERS) {
                 Frame frame = new Frame(scene, jitter[0], jitter[1], drawn);
                 lost += frame.lostPasses;
@@ -180,18 +184,21 @@ class FarWaterDepthGlTest {
                     float back = (frame.kept[i] - frame.truth[i]) * STEPS;
                     if (filled) behindRest = Math.max(behindRest, back);
                     else behind = Math.max(behind, back);
+                    boolean inside = i % WIDTH > 0 && i % WIDTH < WIDTH - 1 && i >= WIDTH && i < PIXELS - WIDTH
+                            && frame.wet[i - 1] && frame.wet[i + 1] && frame.wet[i - WIDTH] && frame.wet[i + WIDTH];
+                    if (filled && inside) behindInside = Math.max(behindInside, back);
                 }
             }
             System.out.printf("FAR_WATER_DEPTH low %s, %s: %d water pixels over 5 jitters, offset up to %.0f steps; "
-                            + "%d without depth, %d filled by the rest pass; nearer than the water %.0f steps, behind %.0f (rest %.0f); "
+                            + "%d without depth, %d filled by the rest pass; nearer than the water %.0f steps, behind %.0f (rest %.0f, inside the water %.0f); "
                             + "%d later water pixels lost%n", name, drawn ? "drawn" : "rest only", wet, offset, missed, rest, nearer,
-                    behind, behindRest, lost);
+                    behind, behindRest, behindInside, lost);
             assertTrue(wet > 4_000, "the water shows");
             assertEquals(0, missed, name);
             assertEquals(0, lost, name);
             assertTrue(nearer <= 1.0F, name + ": nearer than the water by " + nearer);
-            assertTrue(behind <= 5.0F, name + ": the draw's depth behind by " + behind);
-            assertTrue(behindRest <= 128.0F, name + ": the rest pass behind by " + behindRest);
+            assertTrue(behind <= 2.0F, name + ": the draw's depth behind by " + behind);
+            assertTrue(behindRest <= 385.0F, name + ": the rest pass behind by " + behindRest);
             if (drawn) assertTrue(rest * 100 <= wet, name + ": the rest pass fills more than edges, " + rest);
         }
     }
