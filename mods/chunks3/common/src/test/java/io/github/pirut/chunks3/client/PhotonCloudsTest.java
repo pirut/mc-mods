@@ -2,6 +2,7 @@ package io.github.pirut.chunks3.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
 import java.util.Properties;
@@ -15,11 +16,13 @@ class PhotonCloudsTest {
     }
 
     @Test void keepsTheAltocumulusAboveAHighCumulusBase() {
-        for (int height = 400; height <= 8000; height += 100) {
+        for (int height = 400; height <= 12_000; height += 100) {
             var options = PhotonClouds.earth(Map.of(), height);
             float base = Float.parseFloat(options.get("CLOUDS_CUMULUS_ALTITUDE"));
             float high = Float.parseFloat(options.get("CLOUDS_ALTOCUMULUS_ALTITUDE"));
-            assertEquals(base < 5000 ? 5000.0F : base + 2000, high, "cloud height " + height);
+            assertEquals(Math.min(10_000, Math.max(5000, base + 2000)), high, "cloud height " + height);
+            // Clear of the cumulus, 1,200 m deep, as far as the pack's highest altitude allows.
+            assertTrue(high >= Math.min(10_000, base + 1200), "cloud height " + height);
         }
     }
 

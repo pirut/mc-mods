@@ -73,8 +73,8 @@ final class PhotonClouds {
         earth.put(ALTITUDE, base);
         float metres = Float.parseFloat(base);
         earth.putIfAbsent(THICKNESS, String.format(Locale.ROOT, "%.2f", Math.min(2.0F, 1200.0F / metres)));
-        // Above the cumulus: at 5,000 m, or the pack's own 2,000 m over a base that high.
-        earth.putIfAbsent(HIGH_ALTITUDE, altitude(metres < 5000 ? 5000 : (int) metres + 2000));
+        // Above the cumulus: at 5,000 m, or the pack's own 2,000 m over the base where that is higher.
+        earth.putIfAbsent(HIGH_ALTITUDE, altitude(Math.max(5000, (int) metres + 2000)));
         earth.putIfAbsent(HIGH_THICKNESS, "0.10");
         earth.putIfAbsent(HIGH_COVERAGE, "0.75");
         return earth;
