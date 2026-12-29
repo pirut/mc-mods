@@ -139,19 +139,53 @@ final class FarLodShaders {
             """;
 
     /**
-     * The scratch depth the far water drew into, for the game's depth: only where it came nearer
-     * than before the water drew, which is where the water's colour is (see {@link FarLod#endWater}).
+     * How far the water's colour draw may have stored it nearer than it is: its polygon offset,
+     * which drivers make two to six steps of a float depth below 1 ({@code 2^-24} each).
      */
-    static final String DRAWN = """
+    private static final String OFFSET_REACH = """
+            const float earth_Step = 1.0 / 16777216.0;
+            const float earth_OffsetReach = 8.0 * earth_Step;
+            """;
+
+    /**
+     * Far water's surface in the game's depth, only where its colour drew: where the scratch depth
+     * ({@code earth_Game}) came nearer than it was before the water ({@code earth_Far}). The colour's
+     * depth is only the mask; the depth written is the surface's own, as {@link #SURFACE} writes it.
+     * A surface that doesn't agree with what drew (another one, past a sub-pixel edge) is left to
+     * {@link #DRAWN_REST}.
+     */
+    static final String DRAWN_SURFACE = """
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
-            """ + GAME_DEPTH + """
+            in vec3 earth_view;
+            """ + GAME_DEPTH + OFFSET_REACH + """
             void main() {
                 ivec2 texel = ivec2(gl_FragCoord.xy);
                 float after = texelFetch(earth_Game, texel, 0).r;
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
-                gl_FragDepth = earth_storedDepth(after);
+                vec4 clip = earth_GameProjection * vec4(earth_view, 1.0);
+                float depth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+                if (depth < after - earth_Step || depth > after + earth_OffsetReach) discard;
+                gl_FragDepth = earth_storedDepth(depth);
+            }
+            """;
+
+    /**
+     * The water pixels {@link #DRAWN_SURFACE} missed, drawn after it with the depth test on: the
+     * colour draw's depth moved back past its polygon offset. Never nearer than the water, so
+     * clouds in front of it stay, and never over a depth {@link #DRAWN_SURFACE} wrote.
+     */
+    static final String DRAWN_REST = """
+            #version 330 core
+            uniform sampler2D earth_Game;
+            uniform sampler2D earth_Far;
+            """ + GAME_DEPTH + OFFSET_REACH + """
+            void main() {
+                ivec2 texel = ivec2(gl_FragCoord.xy);
+                float after = texelFetch(earth_Game, texel, 0).r;
+                if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
+                gl_FragDepth = earth_storedDepth(after + earth_OffsetReach);
             }
             """;
 
