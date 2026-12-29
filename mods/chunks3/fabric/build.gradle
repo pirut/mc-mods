@@ -25,3 +25,6 @@ dependencies {
 // own under fabric/src/test compiles and runs.
 def sharedTests = file('../common/src/test/java').canonicalFile
 sourceSets.test.java.srcDirs = sourceSets.test.java.srcDirs.findAll { it.canonicalFile != sharedTests }
+
+// Public-consumer CAVES fixtures use only public Minecraft APIs and run on both loaders.
+sourceSets.test.java.srcDir file('../common/src/cavesTest/java')
