@@ -1,6 +1,632 @@
 {
-  "parent": "minecraft:item/generated",
+  "credit": "Bible Study: a closed leather Bible with a raised gold cross, gilt clasp and a red ribbon.",
+  "texture_size": [
+    64,
+    64
+  ],
   "textures": {
-    "layer0": "biblestudy:item/bible"
+    "book": "biblestudy:item/bible_3d",
+    "particle": "biblestudy:item/bible_3d"
+  },
+  "elements": [
+    {
+      "name": "back cover",
+      "from": [
+        3,
+        1,
+        6
+      ],
+      "to": [
+        13,
+        15,
+        7
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            0,
+            0,
+            10,
+            14
+          ],
+          "texture": "#book"
+        },
+        "south": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "east": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "west": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "front cover",
+      "from": [
+        3,
+        1,
+        9
+      ],
+      "to": [
+        13,
+        15,
+        10
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            10,
+            14
+          ],
+          "texture": "#book"
+        },
+        "east": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "west": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "spine",
+      "from": [
+        2,
+        1,
+        6
+      ],
+      "to": [
+        3,
+        15,
+        10
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "south": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "west": {
+          "uv": [
+            11,
+            0,
+            15,
+            14
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            2,
+            11,
+            3
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "pages",
+      "from": [
+        3,
+        1.5,
+        7
+      ],
+      "to": [
+        12.5,
+        14.5,
+        9
+      ],
+      "faces": {
+        "east": {
+          "uv": [
+            15,
+            0,
+            16,
+            13
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            0,
+            14,
+            9.5,
+            16
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            0,
+            14,
+            9.5,
+            16
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "cross upright",
+      "from": [
+        7.25,
+        3.5,
+        10
+      ],
+      "to": [
+        8.75,
+        12.5,
+        10.5
+      ],
+      "faces": {
+        "south": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "east": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "west": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "cross beam",
+      "from": [
+        5.5,
+        8.75,
+        10
+      ],
+      "to": [
+        10.5,
+        10.25,
+        10.5
+      ],
+      "faces": {
+        "south": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "east": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "west": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "clasp",
+      "from": [
+        12.5,
+        7,
+        6.5
+      ],
+      "to": [
+        13.5,
+        9,
+        9.5
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "south": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "east": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "up": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            0,
+            11,
+            1
+          ],
+          "texture": "#book"
+        }
+      }
+    },
+    {
+      "name": "ribbon",
+      "from": [
+        9,
+        -1,
+        8
+      ],
+      "to": [
+        10,
+        1.5,
+        8.25
+      ],
+      "faces": {
+        "north": {
+          "uv": [
+            10,
+            1,
+            11,
+            2
+          ],
+          "texture": "#book"
+        },
+        "south": {
+          "uv": [
+            10,
+            1,
+            11,
+            2
+          ],
+          "texture": "#book"
+        },
+        "east": {
+          "uv": [
+            10,
+            1,
+            11,
+            2
+          ],
+          "texture": "#book"
+        },
+        "west": {
+          "uv": [
+            10,
+            1,
+            11,
+            2
+          ],
+          "texture": "#book"
+        },
+        "down": {
+          "uv": [
+            10,
+            1,
+            11,
+            2
+          ],
+          "texture": "#book"
+        }
+      }
+    }
+  ],
+  "gui_light": "side",
+  "display": {
+    "gui": {
+      "rotation": [
+        15,
+        -30,
+        0
+      ],
+      "translation": [
+        0,
+        0.5,
+        0
+      ],
+      "scale": [
+        0.95,
+        0.95,
+        0.95
+      ]
+    },
+    "ground": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        2,
+        0
+      ],
+      "scale": [
+        0.5,
+        0.5,
+        0.5
+      ]
+    },
+    "fixed": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        0,
+        -1
+      ],
+      "scale": [
+        0.9,
+        0.9,
+        0.9
+      ]
+    },
+    "head": {
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "translation": [
+        0,
+        13,
+        7
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        3,
+        1
+      ],
+      "scale": [
+        0.55,
+        0.55,
+        0.55
+      ]
+    },
+    "thirdperson_lefthand": {
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        3,
+        1
+      ],
+      "scale": [
+        0.55,
+        0.55,
+        0.55
+      ]
+    },
+    "firstperson_righthand": {
+      "rotation": [
+        0,
+        -90,
+        25
+      ],
+      "translation": [
+        1.13,
+        3.2,
+        1.13
+      ],
+      "scale": [
+        0.68,
+        0.68,
+        0.68
+      ]
+    },
+    "firstperson_lefthand": {
+      "rotation": [
+        0,
+        90,
+        -25
+      ],
+      "translation": [
+        1.13,
+        3.2,
+        1.13
+      ],
+      "scale": [
+        0.68,
+        0.68,
+        0.68
+      ]
+    }
   }
 }

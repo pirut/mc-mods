@@ -12,6 +12,11 @@ final class Theme {
     static final int HOVER = 0x18000000;
     static final int SELECT = 0x30A0703A;
     static final int GREEN = 0xFF3F7A33;
+    static final int LEATHER = 0xFF4A2A17;
+    static final int LEATHER_DARK = 0xFF2A170C;
+    static final int LEATHER_INSIDE = 0xFF6B3A1F;
+    static final int PAPER_SHADE = 0xFFEDE2C8;
+    static final int PAGE_EDGE = 0xFFD9CCAD;
 
     private Theme() {}
 }

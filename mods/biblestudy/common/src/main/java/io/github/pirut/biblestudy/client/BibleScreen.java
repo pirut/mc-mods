@@ -40,10 +40,16 @@ abstract class BibleScreen extends Screen {
     @Override
     public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
         super.renderBackground(g, mouseX, mouseY, partialTick);
-        // A leather cover with a gilt edge, and the page on it.
-        g.fill(px - 4, py - 4, px + pw + 4, py + ph + 4, 0xFF3A2414);
-        g.fill(px - 2, py - 2, px + pw + 2, py + ph + 2, Theme.GILT);
-        g.fill(px, py, px + pw, py + ph, Theme.PAPER);
+        drawPanel(g);
+    }
+
+    /** A leather cover with a gilt edge, the edges of the pages under it, and the page on top. */
+    protected void drawPanel(GuiGraphics g) {
+        g.fill(px - 3, py - 1, px + pw + 7, py + ph + 7, 0x50000000);
+        g.fill(px - 5, py - 5, px + pw + 5, py + ph + 5, Theme.LEATHER);
+        g.renderOutline(px - 5, py - 5, pw + 10, ph + 10, Theme.LEATHER_DARK);
+        for (int i = 3; i >= 1; i--) g.fill(px + i, py + i, px + pw + i, py + ph + i, i % 2 == 0 ? Theme.PAPER_DARK : Theme.PAGE_EDGE);
+        g.fillGradient(px, py, px + pw, py + ph, Theme.PAPER, Theme.PAPER_SHADE);
         g.fill(px, py + 22, px + pw, py + 23, Theme.PAPER_DARK);
     }
 
