@@ -153,30 +153,106 @@ class VanillaStructuresTest {
         assertNotNull(structures.startOf(surface, 0, 0));
     }
 
+    private static final java.util.concurrent.atomic.AtomicInteger writeOnlyReads = new java.util.concurrent.atomic.AtomicInteger();
+    private static net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<RandomSpreadStructurePlacement> writeOnlyType;
+
+    /** A placement type that writes as vanilla's random spread does and throws when read back; registered once. */
     @SuppressWarnings("unchecked")
-    @Test void throwingPlacementDecoderKeepsTheOriginalPlacement() {
-        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
-        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
-        var reads = new java.util.concurrent.atomic.AtomicInteger();
-        // Writes as vanilla's random spread does, and throws when read back.
+    private static synchronized net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<RandomSpreadStructurePlacement> writeOnlyType() {
+        if (writeOnlyType != null) return writeOnlyType;
         MapCodec<RandomSpreadStructurePlacement> writeOnly = MapCodec.of(RandomSpreadStructurePlacement.CODEC,
                 RandomSpreadStructurePlacement.CODEC.map(read -> {
-                    reads.incrementAndGet();
+                    writeOnlyReads.incrementAndGet();
                     throw new NullPointerException("synthetic decoder failure");
                 }));
         net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<RandomSpreadStructurePlacement> type = () -> writeOnly;
         var types = (MappedRegistry<net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<?>>)
                 net.minecraft.core.registries.BuiltInRegistries.STRUCTURE_PLACEMENT;
         types.unfreeze();
-        net.minecraft.core.Registry.register(types, ResourceLocation.fromNamespaceAndPath("test", "write_only"), type);
-        types.freeze();
-        RegistryAccess registries = ringExcludedRegistries(shrine, stronghold,
-                zone -> new RandomSpreadStructurePlacement(net.minecraft.core.Vec3i.ZERO, StructurePlacement.FrequencyReductionMethod.DEFAULT,
-                        1f, 78409300, Optional.of(zone), 1, 0, RandomSpreadType.LINEAR) {
-                    @Override public net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<?> type() { return type; }
-                }, 1);
-        assertNotNull(new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L));
-        assertEquals(1, reads.get(), "the placement without its zone was read once");
+        try {
+            net.minecraft.core.Registry.register(types, ResourceLocation.fromNamespaceAndPath("test", "write_only"), type);
+        } finally {
+            types.freeze();
+        }
+        return writeOnlyType = type;
+    }
+
+    private static StructurePlacement writeOnlyPlacement(StructurePlacement.ExclusionZone zone) {
+        var type = writeOnlyType();
+        return new RandomSpreadStructurePlacement(net.minecraft.core.Vec3i.ZERO, StructurePlacement.FrequencyReductionMethod.DEFAULT,
+                1f, 78409300, Optional.of(zone), 1, 0, RandomSpreadType.LINEAR) {
+            @Override public net.minecraft.world.level.levelgen.structure.placement.StructurePlacementType<?> type() { return type; }
+        };
+    }
+
+    private static Object field(Object owner, String name) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+
+    /** The kind built for a structure set, and its placement. */
+    private static Object kind(VanillaStructures structures, String set) throws Exception {
+        for (Object kind : (List<?>) field(structures, "kinds")) {
+            var holder = (Holder<?>) field(kind, "set");
+            if (holder.unwrapKey().orElseThrow().location().toString().equals(set)) return kind;
+        }
+        throw new AssertionError("no kind for " + set);
+    }
+
+    private static boolean ringSearchesStarted(VanillaStructures structures) throws Exception {
+        return (boolean) field(field(structures, "state"), "hasGeneratedPositions");
+    }
+
+    @Test void throwingPlacementDecoderKeepsTheOriginalPlacement() throws Exception {
+        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
+        var original = new java.util.concurrent.atomic.AtomicReference<StructurePlacement>();
+        RegistryAccess registries = ringExcludedRegistries(shrine, stronghold, zone -> {
+            original.set(writeOnlyPlacement(zone));
+            return original.get();
+        }, 1);
+        int before = writeOnlyReads.get();
+        var structures = new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L);
+        assertEquals(before + 1, writeOnlyReads.get(), "the placement without its zone was read once");
+        assertTrue(original.get() == field(kind(structures, "test:shrines"), "placement"), "the placement as the mod made it");
+        assertTrue(ringSearchesStarted(structures), "started before any worker can ask");
+    }
+
+    @Test void ringSearchesAreNotStartedWhereEveryPlacementWasRead() throws Exception {
+        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
+        var structures = new VanillaStructures(null, ringExcludedRegistries(shrine, stronghold, 1), randomState, true, hostOf((x, z) -> 100), 1L);
+        assertFalse(ringSearchesStarted(structures));
+    }
+
+    /**
+     * Workers make their first placement checks together. Many structure sets make the state's maps grow while they
+     * are laid out, which unsynchronised callers break.
+     */
+    @Test void firstPlacementChecksFromManyThreadsDoNotRaceTheState() throws Exception {
+        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
+        RegistryAccess registries = ringExcludedRegistries(shrine, stronghold, VanillaStructuresTest::writeOnlyPlacement, 1, 200);
+        int threads = 8;
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        try {
+            for (int round = 0; round < 40; round++) {
+                var structures = new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L);
+                Object shrines = kind(structures, "test:shrines");
+                var check = VanillaStructures.class.getDeclaredMethod("startsIn", shrines.getClass(), int.class, int.class);
+                check.setAccessible(true);
+                var together = new java.util.concurrent.CyclicBarrier(threads);
+                List<java.util.concurrent.Future<Object>> checks = new ArrayList<>();
+                for (int thread = 0; thread < threads; thread++) checks.add(workers.submit(() -> {
+                    together.await();
+                    return check.invoke(structures, shrines, 0, 0);
+                }));
+                for (var made : checks) made.get(60, java.util.concurrent.TimeUnit.SECONDS);
+            }
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     // Issue #239: "No structures" world option ---------------------------------------------------
@@ -1003,14 +1079,27 @@ class VanillaStructuresTest {
 
     private static RegistryAccess ringExcludedRegistries(Structure shrine, Structure stronghold,
             java.util.function.Function<StructurePlacement.ExclusionZone, StructurePlacement> shrines, int apart) {
+        return ringExcludedRegistries(shrine, stronghold, shrines, apart, 0);
+    }
+
+    /** The same beside {@code others} more structure sets of one structure each. */
+    private static RegistryAccess ringExcludedRegistries(Structure shrine, Structure stronghold,
+            java.util.function.Function<StructurePlacement.ExclusionZone, StructurePlacement> shrines, int apart, int others) {
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         Holder.Reference<Structure> shrineHolder = structures.register(ResourceKey.create(Registries.STRUCTURE,
                 ResourceLocation.fromNamespaceAndPath("test", "shrine")), shrine, RegistrationInfo.BUILT_IN);
         Holder.Reference<Structure> strongholdHolder = structures.register(ResourceKey.create(Registries.STRUCTURE,
                 ResourceLocation.withDefaultNamespace("stronghold")), stronghold, RegistrationInfo.BUILT_IN);
+        List<Holder.Reference<Structure>> more = new ArrayList<>();
+        for (int i = 0; i < others; i++) more.add(structures.register(ResourceKey.create(Registries.STRUCTURE,
+                ResourceLocation.fromNamespaceAndPath("test", "other_" + i)),
+                new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4), RegistrationInfo.BUILT_IN));
         structures.freeze();
 
         MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        for (var other : more) sets.register(ResourceKey.create(Registries.STRUCTURE_SET, other.key().location()),
+                new StructureSet(List.of(StructureSet.entry(other)), new RandomSpreadStructurePlacement(32, 8, RandomSpreadType.LINEAR, 7)),
+                RegistrationInfo.BUILT_IN);
         Holder.Reference<StructureSet> rings = sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.withDefaultNamespace("strongholds")),
                 new StructureSet(List.of(StructureSet.entry(strongholdHolder)), new ConcentricRingsStructurePlacement(32, 3, 128, HolderSet.direct(plains))),
                 RegistrationInfo.BUILT_IN);

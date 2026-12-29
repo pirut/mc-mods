@@ -23,7 +23,7 @@ class IncompatibleModsTest {
         var refused = org.apache.maven.artifact.versioning.VersionRange.createFromVersionSpec("(,0.2.0-alpha)");
         for (String version : new String[] {"0.1.0-beta.90", "0.1.0", "0.1.99"})
             assertTrue(refused.containsVersion(new org.apache.maven.artifact.versioning.DefaultArtifactVersion(version)), version);
-        for (String version : new String[] {"0.2.0-alpha", "0.2.0-beta.1", "0.2.0"})
+        for (String version : new String[] {"0.2.0-alpha", "0.2.0-alpha.1", "0.2.0-beta.1", "0.2.0"})
             assertFalse(refused.containsVersion(new org.apache.maven.artifact.versioning.DefaultArtifactVersion(version)), version);
     }
 }

@@ -234,24 +234,35 @@ final class VanillaStructures {
         Registry<StructureSet> sets = registries.registryOrThrow(Registries.STRUCTURE_SET);
         this.state = ChunkGeneratorStructureState.createForFlat(randomState, seed, new FrameBiomes(0), sets.holders().map(h -> (Holder<StructureSet>) h));
         List<Kind> found = new ArrayList<>();
+        // Set when a placement check may ask the state for vanilla's concentric rings.
+        var asksRings = new java.util.concurrent.atomic.AtomicBoolean();
         for (Holder<StructureSet> set : state.possibleStructureSets()) {
             String id = set.unwrapKey().map(k -> k.location().toString()).orElse("");
             StructurePlacement placement = set.value().placement();
             StructurePlacement.ExclusionZone apart = null;
             if (placement instanceof ConcentricRingsStructurePlacement) placement = strongholdGrid();
             else {
-                StructurePlacement.ExclusionZone rings = ringExclusion(placement, id);
+                StructurePlacement.ExclusionZone rings = ringExclusion(placement, id, asksRings);
                 StructurePlacement alone = rings == null ? null : withoutExclusion(placement, id);
                 if (alone != null) {
                     placement = alone;
                     apart = new StructurePlacement.ExclusionZone(
                             Holder.direct(new StructureSet(rings.otherSet().value().structures(), strongholdGrid())), rings.chunkCount());
-                } else if (rings != null) LOGGER.warn("Cubic world: structure set {} is kept from vanilla's stronghold rings and could not be moved to this world's grid", id);
+                } else if (rings != null) {
+                    asksRings.set(true);
+                    LOGGER.warn("Cubic world: structure set {} is kept from vanilla's stronghold rings and could not be moved to this world's grid", id);
+                }
             }
+            // Another mod's own placement type may ask for rings itself.
+            if (!(placement instanceof RandomSpreadStructurePlacement)) asksRings.set(true);
             found.add(new Kind(found.size(), set, placement, placement instanceof RandomSpreadStructurePlacement spread ? spread : null,
                     apart, deep(id, set.value()), FLOOR_RELATIVE.contains(id)));
         }
         this.kinds = List.copyOf(found);
+        // The state lays its ring searches out on first use, unsynchronised; vanilla does that as a level starts, on
+        // one thread. Placement checks here come from many workers, so it is done before any can. It only starts the
+        // searches on the background executor and waits for none, and is left out where no check needs them.
+        if (generate && asksRings.get()) state.ensureStructuresGenerated();
         long added = found.stream().filter(k -> !k.set.unwrapKey().map(key -> key.location().getNamespace().equals("minecraft")).orElse(false)).count();
         if (added > 0) LOGGER.info("Cubic world: {} structure sets from other mods, {} placed by their own rules, {} at vanilla depths",
                 added, found.stream().filter(k -> k.spread == null).count(), found.stream().filter(k -> k.deep && !DEEP.contains(k.set.getRegisteredName())).count());
@@ -273,11 +284,14 @@ final class VanillaStructures {
      * rings out once, searching biomes round 128 spots up to 1,300 chunks from the origin, and every
      * check waits for that: here each of those biomes is real Earth data from far away.
      */
-    @Nullable private StructurePlacement.ExclusionZone ringExclusion(StructurePlacement placement, String set) {
+    @Nullable private StructurePlacement.ExclusionZone ringExclusion(StructurePlacement placement, String set,
+            java.util.concurrent.atomic.AtomicBoolean unread) {
         var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, registries);
         var json = written(ops, placement, set);
+        if (json == null) unread.set(true);
         if (json == null || !json.has("exclusion_zone")) return null;
         StructurePlacement.ExclusionZone zone = read(StructurePlacement.ExclusionZone.CODEC, ops, json.get("exclusion_zone"), set);
+        if (zone == null) unread.set(true);
         return zone != null && zone.otherSet().isBound() && zone.otherSet().value().placement() instanceof ConcentricRingsStructurePlacement ? zone : null;
     }
 
