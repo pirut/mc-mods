@@ -45,7 +45,7 @@ class ModCompatMixinsTest {
                 assertFalse(client.contains(m), "Common mixin must not also be in client: " + m);
             }
             for (String m : List.of("RagdollifiedTickMixin", "BloodyBitsSpatterMixin",
-                    "WakesCubicHeightMixin", "PhysicsModWaterSnowMixin")) {
+                    "WakesCubicHeightMixin", "GrassierGrassSectionMixin", "GrassierGrassRegionMixin", "PhysicsModWaterSnowMixin")) {
                 assertTrue(client.contains(m), "Expected client mixin " + m);
                 assertFalse(common.contains(m), "Client mixin must not be in common: " + m);
             }
@@ -88,7 +88,8 @@ class ModCompatMixinsTest {
      */
     @Test void fabricCompatMixinsRemapTheirMinecraftTargets() throws Exception {
         String pkg = "io.github.pirut.chunks3.mixin.compat.";
-        for (String name : List.of("XaeroMinimapWriterMixin", "XaeroWorldMapWriterMixin", "XaeroWorldMapDimensionMixin", "XaeroWorldMapSlopeMixin")) {
+        for (String name : List.of("XaeroMinimapWriterMixin", "XaeroWorldMapWriterMixin", "XaeroWorldMapDimensionMixin", "XaeroWorldMapSlopeMixin",
+                "GrassierGrassSectionMixin", "GrassierGrassRegionMixin")) {
             assertTrue(OptionalMixins.appliesOnFabric(pkg + name), name + " should apply on Fabric");
         }
         assertFalse(OptionalMixins.appliesOnFabric(pkg + "WorldEditWorldMixin"), "untested compat mixins stay NeoForge-only");
