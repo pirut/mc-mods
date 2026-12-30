@@ -17,9 +17,9 @@ import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.diagnostics.PerfFailures;
 import io.github.pirut.chunks3.platform.Platform;
 import it.unimi.dsi.fastutil.HashCommon;
-import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectAVLTreeMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongList;
@@ -376,10 +376,13 @@ public final class FarServer {
     // Quick stand-ins ----------------------------------------------------------------------------
 
     /**
-     * Most quick stand-ins kept, and most one player may be waiting for: all eight levels hold some
-     * 17,000 columns at the default detail and 37,000 at the sharpest normal setting.
+     * Most quick stand-ins kept, and most one player may be waiting for, ready ones not sent yet included, and most jobs
+     * making them that player may have started and that have not run: a client asks for 4,096 at most before some come.
      */
-    private static final int PREVIEW_CACHE = 20480, PREVIEW_QUEUE = 40960;
+    private static final int PREVIEW_CACHE = 20480;
+    static final int PREVIEW_QUEUE = 16384;
+    /** Most ready stand-ins gone over at once for those in view, so a long queue costs the server's tick no more. */
+    private static final int PREVIEW_LOOK = 4096;
     /**
      * Threads that make the stand-ins: more than the real columns' few at work, since a view's worth
      * is a few seconds of work in all and the real columns make way for it (see {@link FarWorkers#giveWay}).
@@ -413,22 +416,69 @@ public final class FarServer {
             java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.PriorityBlockingQueue<>(), NamedThreads.numbered("Far stand-ins", Thread.NORM_PRIORITY - 1));
     private final java.util.concurrent.atomic.AtomicLong previewOrder = new java.util.concurrent.atomic.AtomicLong();
     private final ConcurrentHashMap<Long, Entry> previewCache = new ConcurrentHashMap<>();
-    /** Stand-ins waiting or being made: true for one a player asked for, false for one only made ahead. */
-    private final ConcurrentHashMap<Long, Boolean> previewMaking = new ConcurrentHashMap<>();
-    private final ConcurrentLinkedQueue<Entry> previewsMade = new ConcurrentLinkedQueue<>();
+    /** Stand-ins waiting or being made. */
+    private final ConcurrentHashMap<Long, PreviewJob> previewMaking = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<PreviewDone> previewsDone = new ConcurrentLinkedQueue<>();
     private final AtomicInteger previewsSent = new AtomicInteger(), previewFailures = new AtomicInteger();
     private volatile long lastPreviewFailureLog;
 
-    /** A stand-in to make: those asked for come before those made ahead, each in the order they came. */
+    /** A job that ended with its stand-in, or without one: it failed, or the real column was there first. */
+    private record PreviewDone(PreviewJob job, @Nullable Entry made) {}
+
+    /**
+     * A stand-in to make: those asked for come before those made ahead, each in the order they came. One that nobody
+     * waits for by the time its turn comes is not made.
+     */
     private final class PreviewJob implements Runnable, Comparable<PreviewJob> {
         final long key, order;
-        PreviewJob(long key, boolean asked) {
+        /** The jobs its player has started and that have not run (see {@link Session#previewJobs}); null for one made ahead. */
+        @Nullable private final AtomicInteger started;
+        private boolean ahead, begun, over;
+        private int players;
+
+        PreviewJob(long key, @Nullable AtomicInteger started) {
             this.key = key;
-            this.order = previewOrder.getAndIncrement() + (asked ? 0 : 1L << 50);
+            this.started = started;
+            this.ahead = started == null;
+            this.players = ahead ? 0 : 1;
+            this.order = previewOrder.getAndIncrement() + (ahead ? 1L << 50 : 0);
+            if (!ahead) started.incrementAndGet();
         }
+
+        /** Another player waits for it too; false if it is over, or stands behind all that players asked for. */
+        synchronized boolean join() {
+            if (over || ahead && !begun) return false;
+            players++;
+            return true;
+        }
+        synchronized void leave() { players--; }
+        /** One a player asked for takes its place. */
+        synchronized void giveWay() { if (!begun) ahead = false; }
+        private synchronized boolean begin() {
+            if (!ahead && players <= 0) over = true;
+            begun = true;
+            return !over;
+        }
+        private synchronized void end() { over = true; }
+
         @Override public int compareTo(PreviewJob other) { return Long.compare(order, other.order); }
         @Override public void run() {
-            if (closed || cache.containsKey(key) || previewCache.containsKey(key)) { previewMaking.remove(key); return; }
+            Entry made = null;
+            boolean makes = begin();
+            try { if (makes && !closed) made = make(); }
+            finally {
+                end();
+                previewMaking.remove(key, this);
+                if (started != null) started.decrementAndGet();
+                // Told last: whoever joined it before its end is waiting for this.
+                if (makes) previewsDone.add(new PreviewDone(this, made));
+            }
+        }
+
+        @Nullable private Entry make() {
+            if (cache.containsKey(key)) return null;
+            Entry before = previewCache.get(key);
+            if (before != null) return before;
             // One waiting on data uses no processor: the real columns, which mostly wait on data over a new place, start meanwhile.
             io.github.pirut.chunks3.util.DataWaits.watch(waiting -> previewsAtWork.addAndGet(waiting ? -1 : 1));
             previewsAtWork.incrementAndGet();
@@ -441,28 +491,37 @@ public final class FarServer {
                 if (anyRemote()) data.wire(biomeIds);
                 if (previewCache.size() > PREVIEW_CACHE) previewCache.clear();
                 previewCache.put(key, data);
-                previewsMade.add(data);
+                return data;
             } catch (RuntimeException failure) {
                 // The real column comes all the same, and says so itself if its data cannot be had.
-                if (closed) return;
+                if (closed) return null;
                 previewFailures.incrementAndGet();
                 long now = System.currentTimeMillis();
                 if (now - lastPreviewFailureLog > 10_000) {
                     lastPreviewFailureLog = now;
                     Cubic.LOGGER.warn("Could not make the stand-in for far column {} ({} failures so far)", key, previewFailures.get(), failure);
                 }
+                return null;
             } finally {
                 previewsAtWork.decrementAndGet();
                 io.github.pirut.chunks3.util.DataWaits.watch(null);
-                previewMaking.remove(key);
             }
         }
     }
 
-    private void submitPreview(long key, boolean asked) {
-        Boolean before = asked ? previewMaking.put(key, true) : previewMaking.putIfAbsent(key, false);
-        // One made ahead that a player now asks for moves up the queue; its first place then finds it made.
-        if (before == null || asked && !before) previewWorkers.execute(new PreviewJob(key, asked));
+    /** Has a stand-in made for a player that does not wait for it yet; false if that player has too many under way. */
+    private boolean awaitStandIn(Session session, long key) {
+        PreviewJob job = previewMaking.get(key);
+        if (job == null || !job.join()) {
+            if (session.previewJobs.get() >= PREVIEW_QUEUE) return false;
+            job = new PreviewJob(key, session.previewJobs);
+            // One made ahead that a player now asks for moves up the queue.
+            PreviewJob before = previewMaking.put(key, job);
+            if (before != null) before.giveWay();
+            previewWorkers.execute(job);
+        }
+        session.standIn(key).job = job;
+        return true;
     }
 
     /**
@@ -473,7 +532,9 @@ public final class FarServer {
         if (closed || !previews) return;
         // The backdrop alone: the finer levels' stand-ins read far more, and fetched ahead they held up the landing itself.
         Far.around(bx, bz, Math.max(Far.PREVIEW_LEVEL, Far.BACKDROP_LEVEL), key -> {
-            if (!cache.containsKey(key) && !previewCache.containsKey(key)) submitPreview(key, false);
+            if (cache.containsKey(key) || previewCache.containsKey(key)) return;
+            PreviewJob job = new PreviewJob(key, null);
+            if (previewMaking.putIfAbsent(key, job) == null) previewWorkers.execute(job);
         });
     }
 
@@ -537,7 +598,7 @@ public final class FarServer {
                 return;
             }
             Entry made = previewCache.get(key);
-            if (made == null) return;
+            if (made == null || session.standIns.size() >= PREVIEW_QUEUE) return;
             counts[0]++;
             session.queue(made);
         });
@@ -593,12 +654,11 @@ public final class FarServer {
                 else session.refuseStandIn(key);
                 continue;
             }
-            Entry made = previewCache.get(key);
-            if (made != null) { session.queue(made); continue; }
-            if (session.standInsUnmade() >= PREVIEW_QUEUE) { session.refuseStandIn(key); continue; }
             session.refusedStandIns.remove(key);
-            session.standInTurn(key);
-            submitPreview(key, true);
+            if (session.standIns.containsKey(key)) continue;
+            Entry made = previewCache.get(key);
+            if (session.standIns.size() >= PREVIEW_QUEUE || made == null && !awaitStandIn(session, key)) session.refuseStandIn(key);
+            else if (made != null) session.queue(made);
         }
     }
 
@@ -609,10 +669,11 @@ public final class FarServer {
     private final ConcurrentLinkedQueue<Made> made = new ConcurrentLinkedQueue<>();
     /**
      * Columns that could not be made, or were skipped as their player had moved away; that player may ask for them
-     * again. Null for an edited column remade for everyone. Another player waiting on the same column has a make of
-     * its own, so it is not let go for them.
+     * again. Another player waiting on the same column has a make of its own, so it is not let go for them. Only the
+     * request it was made for ends with it: the player may have let go of the column and asked again since, or left and
+     * come back.
      */
-    private record Skipped(@Nullable UUID player, long key) {}
+    private record Skipped(Session session, long key, long request) {}
 
     private final ConcurrentLinkedQueue<Skipped> failed = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<Skipped> skippedKeys = new ConcurrentLinkedQueue<>();
@@ -628,8 +689,11 @@ public final class FarServer {
     /** Set by {@link #close}; read by the far workers it interrupts. */
     private volatile boolean closed;
 
-    /** A finished column for one player, or for everyone holding it when {@code player} is null. */
-    private record Made(@Nullable UUID player, Entry column) {}
+    /**
+     * A finished column for one player's request, or for everyone holding it when {@code session} is null.
+     * {@code epoch} is from before its ground was read (see {@link Recent#epoch}).
+     */
+    private record Made(@Nullable Session session, long request, Entry column, int epoch) {}
 
     /**
      * Whether the far workers make each player's waiting columns best first by that player's latest plan (see
@@ -641,15 +705,25 @@ public final class FarServer {
     private final Runnable nextColumn = this::makeBest;
     private final java.util.concurrent.atomic.AtomicInteger turn = new java.util.concurrent.atomic.AtomicInteger();
     /**
-     * Jobs given to the far workers whose column was let go since. There is always one job for each waiting column
-     * and one for each counted here. The next column asked for takes such a job over, so a client that asks and
-     * forgets over and over cannot pile them up.
+     * Columns waiting in all sessions, changed under the lock of the session's; and jobs given to the far workers that
+     * have not begun. Each job makes the best column there is when it begins, or nothing if none waits. Whenever a
+     * column starts to wait there are as many jobs not begun as columns waiting, so each gets one; and never more
+     * are started, so a client that asks and forgets over and over cannot pile them up.
      */
-    private final AtomicInteger spareJobs = new AtomicInteger();
+    private final AtomicInteger waitingColumns = new AtomicInteger(), waitingJobs = new AtomicInteger();
+
+    /** A stand-in one player waits for: its place in the order, and the job making it until it is made. */
+    private static final class StandIn {
+        final long turn;
+        @Nullable PreviewJob job;
+        @Nullable Entry made;
+        StandIn(long turn) { this.turn = turn; }
+    }
 
     private static final class Session {
-        final UUID id;
-        Session(UUID id) { this.id = id; }
+        /** The player's connection: one who left and came back has another, and holds nothing sent over this one. */
+        @Nullable final Object connection;
+        Session(@Nullable Object connection) { this.connection = connection; }
         /** Columns asked for and not yet taken by a far worker, best first; locked on itself. */
         final FarSchedule waiting = new FarSchedule();
         /** Its player is sent encoded columns: the far workers encode them, not the server's tick. */
@@ -662,25 +736,46 @@ public final class FarServer {
         /** Edited columns made again that the player already sees, oldest edit first, each once with its newest make (see {@link FarServer#EDIT_SHARE}). */
         final Long2ObjectLinkedOpenHashMap<Entry> edits = new Long2ObjectLinkedOpenHashMap<>();
         /**
-         * The turn of each quick stand-in asked for and not sent yet, and by turn those ready to send. Several threads
-         * make them, so the order they finish in is chance; the order they are sent in is not.
+         * The quick stand-ins asked for and not sent yet, and by turn those ready to send. Several threads make them, so
+         * the order they finish in is chance; the order they are sent in is not.
          */
-        final Long2LongOpenHashMap standInTurns = new Long2LongOpenHashMap();
-        final Long2ObjectAVLTreeMap<Entry> standIns = new Long2ObjectAVLTreeMap<>();
+        final Long2ObjectOpenHashMap<StandIn> standIns = new Long2ObjectOpenHashMap<>();
+        final Long2ObjectAVLTreeMap<StandIn> ready = new Long2ObjectAVLTreeMap<>();
+        /** Jobs started for this player's stand-ins that have not run, those let go of since among them. */
+        final AtomicInteger previewJobs = new AtomicInteger();
         private long nextTurn;
-        { standInTurns.defaultReturnValue(-1); }
-        int standInsUnmade() { return standInTurns.size() - standIns.size(); }
-        long standInTurn(long key) {
-            long turn = standInTurns.putIfAbsent(key, nextTurn);
-            return turn < 0 ? nextTurn++ : turn;
+        StandIn standIn(long key) {
+            StandIn standIn = standIns.get(key);
+            if (standIn == null) standIns.put(key, standIn = new StandIn(nextTurn++));
+            return standIn;
         }
-        void queue(Entry standIn) {
-            refusedStandIns.remove(standIn.key);
-            standIns.putIfAbsent(standInTurn(standIn.key), standIn);
+        void queue(Entry made) {
+            refusedStandIns.remove(made.key);
+            StandIn standIn = standIn(made.key);
+            standIn.made = made;
+            ready.put(standIn.turn, standIn);
         }
         void dropStandIn(long key) {
-            long turn = standInTurns.remove(key);
-            if (turn >= 0) standIns.remove(turn);
+            StandIn standIn = standIns.remove(key);
+            if (standIn != null) dropped(standIn);
+        }
+        private void dropped(StandIn standIn) {
+            if (standIn.made != null) ready.remove(standIn.turn);
+            else if (standIn.job != null) standIn.job.leave();
+        }
+        /** Where the player stood when its stand-ins were last gone over for those left behind. */
+        int sweptX, sweptZ;
+        void sweepStandIns(int bx, int bz) {
+            sweptX = bx;
+            sweptZ = bz;
+            for (var it = standIns.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
+                var entry = it.next();
+                if (Far.inReach(entry.getLongKey(), bx, bz)) continue;
+                refuseStandIn(entry.getLongKey());
+                StandIn standIn = entry.getValue();
+                it.remove();
+                dropped(standIn);
+            }
         }
         /** Queues a real column that is at hand without a far worker, unless it is queued already. */
         void offer(Entry real, boolean zoomed) {
@@ -722,8 +817,9 @@ public final class FarServer {
         previewWorkers.allowCoreThreadTimeOut(true);
         this.builds = new FarBuilds(storage.directory().resolveSibling("builds"));
         this.store = openStore(storage.directory().resolveSibling("far"), generator, biomes);
-        if (!builds.scanned()) {
-            Thread scan = new Thread(this::scanOldSaves, "Far builds scan");
+        if (builds.scanned()) scan = null;
+        else {
+            scan = new Thread(this::scanOldSaves, "Far builds scan");
             scan.setDaemon(true);
             scan.setPriority(Thread.MIN_PRIORITY);
             scan.start();
@@ -835,7 +931,6 @@ public final class FarServer {
     /** Queues the columns a player asked for; ones outside that player's squares are ignored, but for a zoomed view's few. */
     public void request(ServerPlayer player, long[] keys) {
         if (closed) return;
-        UUID id = player.getUUID();
         Session session = session(player);
         int bx = player.getBlockX(), bz = player.getBlockZ();
         session.bx = bx;
@@ -852,9 +947,9 @@ public final class FarServer {
             if (!Far.valid(key)) continue;
             if (i >= allowed) { session.refuse(key); continue; }
             if (session.outbox.contains(key)) {
-                session.outbox.ask(key, false);
+                long request = session.outbox.ask(key, false);
                 if (SCHEDULE) synchronized (session.waiting) {
-                    if (session.waiting.waits(key)) session.waiting.put(key, session.outbox.zoomed(key));
+                    if (session.waiting.waits(key)) session.waiting.put(key, session.outbox.zoomed(key), request);
                 }
                 continue;
             }
@@ -863,15 +958,18 @@ public final class FarServer {
             if (zoomed && !Far.inReach(key, bx, bz)) continue;
             if (!makeRoom(session) || zoomed && session.outbox.zoomed() >= ZOOMED) { session.refuse(key); continue; }
             session.refused.remove(key);
-            session.outbox.ask(key, zoomed);
+            long request = session.outbox.ask(key, zoomed);
             Entry cached = cache.get(key);
             // One not encoded yet goes by a far worker for a remote player, which encodes it.
             if (cached != null && (!session.remote || cached.encoded())) session.outbox.finish(cached);
             else if (SCHEDULE) {
-                synchronized (session.waiting) { session.waiting.put(key, zoomed); }
-                if (!takeSpareJob()) workers.execute(nextColumn);
+                synchronized (session.waiting) { if (session.waiting.put(key, zoomed, request)) waitingColumns.incrementAndGet(); }
+                while (waitingJobs.get() < waitingColumns.get()) {
+                    waitingJobs.incrementAndGet();
+                    workers.execute(nextColumn);
+                }
             }
-            else submit(id, session, key, zoomed);
+            else workers.execute(() -> make(session, key, zoomed, request));
         }
     }
 
@@ -887,17 +985,19 @@ public final class FarServer {
 
     /** Lets go of a column for one player: not made if it still waits, and not sent. One being made is kept in memory for whoever asks. */
     private void letGo(Session session, long key) {
-        if (!session.outbox.drop(key)) return;
-        boolean waited;
-        synchronized (session.waiting) { waited = session.waiting.drop(key); }
-        if (waited) spareJobs.incrementAndGet();
+        session.outbox.drop(key);
+        waitsNoMore(session, key);
+    }
+
+    private void waitsNoMore(Session session, long key) {
+        synchronized (session.waiting) { if (session.waiting.drop(key)) waitingColumns.decrementAndGet(); }
     }
 
     /** Lets go of the columns and stand-ins a client says it no longer wants (see {@link CubePayloads.FarForget}). */
     public void forget(ServerPlayer player, long[] keys) {
         Session session = sessions.get(player.getUUID());
         // Without the schedule each column has a job of its own, which cannot be taken back or over.
-        if (closed || session == null || !SCHEDULE) return;
+        if (closed || session == null || session.connection != player.connection || !SCHEDULE) return;
         int allowed = session.allowed(keys.length);
         for (int i = 0; i < allowed; i++) {
             long key = keys[i];
@@ -908,42 +1008,42 @@ public final class FarServer {
         }
     }
 
-    /** Takes over one of the {@link #spareJobs}, if there is one. */
-    private boolean takeSpareJob() {
-        for (int spare; (spare = spareJobs.get()) > 0; ) if (spareJobs.compareAndSet(spare, spare - 1)) return true;
-        return false;
-    }
-
     /** Makes the column that is wanted most now, of all that wait: each player's best in turn. */
     private void makeBest() {
-        while (!closed) {
-            Session[] all = lanes;
-            int first = all.length == 0 ? 0 : Math.floorMod(turn.getAndIncrement(), all.length);
-            for (int i = 0; i < all.length; i++) {
-                Session session = all[(first + i) % all.length];
-                if (session.gone) continue;
-                long key;
-                boolean zoomed;
-                synchronized (session.waiting) {
-                    key = session.waiting.take();
-                    zoomed = session.waiting.zoomedTaken();
-                }
+        // Before looking: a column put after this look has another job (see waitingJobs).
+        waitingJobs.decrementAndGet();
+        if (closed) return;
+        Session[] all = lanes;
+        int first = all.length == 0 ? 0 : Math.floorMod(turn.getAndIncrement(), all.length);
+        for (int i = 0; i < all.length; i++) {
+            Session session = all[(first + i) % all.length];
+            long key, request;
+            boolean zoomed;
+            synchronized (session.waiting) {
+                key = session.waiting.take();
                 if (key == FarSchedule.NONE) continue;
-                make(session.id, session, key, zoomed);
-                return;
+                waitingColumns.decrementAndGet();
+                zoomed = session.waiting.zoomedTaken();
+                request = session.waiting.requestTaken();
             }
-            // Its column was let go. If a column asked for since took this job over, that one waits now: look again.
-            if (takeSpareJob()) return;
-            Thread.onSpinWait();
+            make(session, key, zoomed, request);
+            return;
         }
     }
 
     /** A player's session, started on its first request with word of a Mercator world's scale and whether stand-ins are to be had. */
     private Session session(ServerPlayer player) {
         Session session = sessions.get(player.getUUID());
+        if (session != null && session.connection != player.connection) {
+            sessions.remove(player.getUUID());
+            end(session);
+            session = null;
+        }
         if (session == null) {
-            sessions.put(player.getUUID(), session = new Session(player.getUUID()));
+            sessions.put(player.getUUID(), session = new Session(player.connection));
             session.remote = !LocalPipe.isLocal(player, player.serverLevel().dimension());
+            session.sweptX = player.getBlockX();
+            session.sweptZ = player.getBlockZ();
             Session[] updated = java.util.Arrays.copyOf(lanes, lanes.length + 1);
             updated[updated.length - 1] = session;
             lanes = updated;
@@ -952,6 +1052,23 @@ public final class FarServer {
             Platform.INSTANCE.sendToPlayer(player, new CubePayloads.FarScale(Math.max(0, scale), previews, blocks));
         }
         return session;
+    }
+
+    /** A player left: nothing more is made for it. */
+    private void end(Session session) {
+        // Told it is gone, not only dropped: columns being made hold it, with the position it left at, so the
+        // "moved away" test never skipped them and up to thousands were still made, ahead of everyone else's.
+        session.gone = true;
+        int waited;
+        synchronized (session.waiting) {
+            waited = session.waiting.clear();
+            waitingColumns.addAndGet(-waited);
+        }
+        skipped.addAndGet(waited);
+        for (StandIn standIn : session.standIns.values()) session.dropped(standIn);
+        session.standIns.clear();
+        // Preserve player order for round-robin service.
+        lanes = java.util.Arrays.stream(lanes).filter(lane -> lane != session).toArray(Session[]::new);
     }
 
     /** Any thread. Whether any player here is sent encoded columns. */
@@ -963,28 +1080,26 @@ public final class FarServer {
     /** Whether cubes near players are waiting to be made; far columns then run no more than {@link #WORKERS} at once. */
     public void nearWaiting(boolean waiting) { workers.hold(waiting); }
 
-    private void submit(@Nullable UUID player, @Nullable Session session, long key) { submit(player, session, key, false); }
-
-    /** {@code zoomed} for a column a zoomed view asked for, which is made while the player stays within its reach. */
-    private void submit(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
-        workers.execute(() -> make(player, session, key, zoomed));
-    }
-
-    private void make(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
+    /**
+     * Makes a column for one player's request, {@code zoomed} if a zoomed view asked for it, which is made while the
+     * player stays within its reach; or for everyone holding it, after an edit, if {@code session} is null.
+     */
+    private void make(@Nullable Session session, long key, boolean zoomed, long request) {
         {
             if (session != null && session.gone) { skipped.incrementAndGet(); return; }
             // After a teleport the old place's columns can be thousands deep in the queue: skip them
             // for this player only so another player waiting on the same key is not unqueued.
             if (session != null && !wantedAt(key, zoomed, session.bx, session.bz)) {
                 skipped.incrementAndGet();
-                if (player != null) skippedKeys.add(new Skipped(player, key));
+                skippedKeys.add(new Skipped(session, key, request));
                 return;
             }
             long start = System.nanoTime();
             try {
-                Entry column = make(key, player != null, session != null ? session.remote : anyRemote());
+                int epoch = cache.epoch(key);
+                Entry column = make(key, session != null, session != null ? session.remote : anyRemote());
                 // Most saved edits (grass spreading, a placed torch) change nothing at a voxel's size.
-                if (player != null || !prints.remadeSame(key)) made.add(new Made(player, column));
+                if (session != null || !prints.remadeSame(key)) made.add(new Made(session, request, column, epoch));
                 else unchanged.incrementAndGet();
                 Timings.FAR_MAKE.since(start);
             }
@@ -994,8 +1109,7 @@ public final class FarServer {
                 // Closing the world interrupts columns still being made: nothing failed, so nothing to retry or report.
                 if (closed) return;
                 // Missing data is asked for again a few seconds on, not at once: with a data server down it fails at once again.
-                if (generator.missingData(failure)) missing.add(new Skipped(player, key));
-                else failed.add(new Skipped(player, key));
+                if (session != null) (generator.missingData(failure) ? missing : failed).add(new Skipped(session, key, request));
                 failures.incrementAndGet();
                 PerfFailures.record(PerfFailures.Stage.FAR_GENERATION,failure);
                 long now = System.currentTimeMillis();
@@ -1417,13 +1531,38 @@ public final class FarServer {
         });
     }
 
+    /** Reads the builds of older saves, or null when that was done before. */
+    @Nullable private final Thread scan;
+    private volatile boolean scanStopped;
+
+    /** The world is closing: the scan of old saves ends at its next cube, keeps nothing more and is done over at the next opening. */
+    public void stopScan() { scanStopped = true; }
+
+    /** Waits for the scan to end, before the generator and the saves it reads are let go of. */
+    public void awaitScan() {
+        stopScan();
+        if (scan == null || scan == Thread.currentThread()) return;
+        boolean interrupted = false;
+        long until = System.nanoTime() + 10_000_000_000L;
+        for (long left; scan.isAlive() && (left = (until - System.nanoTime()) / 1_000_000) > 0; ) {
+            try { scan.join(left); }
+            catch (InterruptedException interrupt) { interrupted = true; }
+        }
+        if (scan.isAlive()) Cubic.LOGGER.warn("Reading the builds of older saves did not stop in time; what it still reads is not kept");
+        if (interrupted) Thread.currentThread().interrupt();
+    }
+
+    private void checkScan() {
+        if (closed || scanStopped) throw new java.util.concurrent.CancellationException();
+    }
+
     /** Reads the builds in every edited cube saved before summaries were kept. */
     private void scanOldSaves() {
         long start = System.nanoTime();
         int[] counts = new int[2];
         try {
             storage.forEachSaved((cubeKey, tag) -> {
-                if (closed) throw new java.util.concurrent.CancellationException();
+                checkScan();
                 if (tag.getBoolean(CubeCodec.UNTOUCHED) || summarized.contains(cubeKey)) return;
                 markColumnEdited(CubeKey.x(cubeKey), CubeKey.z(cubeKey));
                 counts[0]++;
@@ -1434,7 +1573,8 @@ public final class FarServer {
                 // demolished this build while the scan was reading it. The check and the put must be
                 // ordered with live summaries, including a null summary which removes an old build.
                 java.util.concurrent.CompletableFuture.runAsync(() -> {
-                    if (closed) throw new java.util.concurrent.CancellationException();
+                    // On this thread, so never after close() has written the summaries.
+                    checkScan();
                     if (!summarized.contains(cubeKey) && builds.putIfAbsent(cubeKey, summary)) {
                         counts[1]++;
                         rebuilt.add(cubeKey);
@@ -1442,15 +1582,21 @@ public final class FarServer {
                 }, summarizer).join();
             });
             // Saves are closed with the world, and a scan they cut short can end as if it had read everything.
-            if (closed) throw new java.util.concurrent.CancellationException();
-            builds.flush();
+            checkScan();
+            // One that could not be written would be missing for good if the scan counted as done.
+            if (!builds.flush()) {
+                Cubic.LOGGER.warn("Far terrain: the builds of older saves could not all be written; they are read again at the next opening");
+                return;
+            }
+            checkScan();
             builds.markScanned();
             if (counts[0] > 0) Cubic.LOGGER.info("Far terrain: read {} builds in {} edited cubes saved before, in {} ms",
                     counts[1], counts[0], (System.nanoTime() - start) / 1_000_000);
         } catch (java.util.concurrent.CancellationException stopped) {
             // The world closed first; the next opening reads them again.
         } catch (IOException | RuntimeException failure) {
-            if (!closed) Cubic.LOGGER.warn("Could not read the builds of older saves for far terrain", failure);
+            // A cancel on the summary thread arrives wrapped.
+            if (!closed && !scanStopped) Cubic.LOGGER.warn("Could not read the builds of older saves for far terrain", failure);
         }
     }
 
@@ -1532,15 +1678,29 @@ public final class FarServer {
             }
         }
         workers.giveWay(GIVE_WAY ? previewsAtWork.get() : 0);
-        for (Entry standIn; (standIn = previewsMade.poll()) != null; )
-            for (Session session : sessions.values()) if (session.standInTurns.containsKey(standIn.key)) session.queue(standIn);
+        for (PreviewDone done; (done = previewsDone.poll()) != null; ) {
+            long key = done.job.key;
+            for (Session session : sessions.values()) {
+                StandIn waits = session.standIns.get(key);
+                if (waits == null || waits.made != null) continue;
+                if (done.made != null) session.queue(done.made);
+                else if (waits.job == done.job) {
+                    session.dropStandIn(key);
+                    // The real column was there first: the client may use the stand-in's place for another. One that failed is not said, or it would only fail again.
+                    if (cache.containsKey(key)) session.refuseStandIn(key);
+                }
+            }
+        }
         for (Made done; (done = made.poll()) != null; ) {
-            if (done.player != null) {
-                Session session = sessions.get(done.player);
+            // Its ground changed while it was made: it may show it as it was, and an older make can come after a newer one.
+            // It goes out all the same, so an area that changes all the time still shows, and is made once more.
+            boolean outOfDate = cache.epoch(done.column.key) != done.epoch;
+            if (done.session != null) {
                 // Nobody's any more if the client let it go meanwhile.
-                if (session != null) session.outbox.finish(done.column);
+                if (!done.session.gone && done.session.outbox.finish(done.column, done.request) && outOfDate) stale.add(done.column.key);
                 continue;
             }
+            if (outOfDate) stale.add(done.column.key);
             long key = done.column.key;
             for (Session session : sessions.values()) {
                 // One made before the edit and still to be sent goes out as it is now, in its own place.
@@ -1555,16 +1715,16 @@ public final class FarServer {
                 long key = it.nextLong();
                 boolean held = false;
                 for (Session session : sessions.values()) held |= session.sent.contains(key) || session.outbox.finished(key);
-                if (held) submit(null, null, key);
+                if (held) workers.execute(() -> make(null, key, false, 0));
                 else prints.dropped(key);
             }
             stale.clear();
         }
         Set<UUID> present = new HashSet<>();
         for (ServerPlayer player : players) {
-            present.add(player.getUUID());
             Session session = sessions.get(player.getUUID());
-            if (session == null) continue;
+            if (session == null || session.connection != player.connection) continue;
+            present.add(player.getUUID());
             session.bx = player.getBlockX();
             session.bz = player.getBlockZ();
             ResourceKey<Level> dimension = player.serverLevel().dimension();
@@ -1582,6 +1742,8 @@ public final class FarServer {
                 bytes -= sent;
                 n++;
             }
+            if (ticks % 200 == 0 || Math.abs((long) session.bx - session.sweptX) >= Far.width(Far.MAX_LEVEL) || Math.abs((long) session.bz - session.sweptZ) >= Far.width(Far.MAX_LEVEL))
+                session.sweepStandIns(session.bx, session.bz);
             // Stand-ins first: they are what fills the view at once. For a remote player that is those in view, then a share
             // of the tick for the rest, so the ground looked at does not wait behind stand-ins for what is behind the player.
             session.standInsLeft = previewLimit;
@@ -1600,6 +1762,8 @@ public final class FarServer {
                     continue;
                 }
                 session.sent.add(next.key);
+                session.dropStandIn(next.key);
+                waitsNoMore(session, next.key);
                 bytes -= sendEntry(player, dimension, local, next.column);
                 n++;
             }
@@ -1614,37 +1778,18 @@ public final class FarServer {
             if (ticks % 200 == 0) {
                 int bx = player.getBlockX(), bz = player.getBlockZ();
                 session.sent.removeIf(key -> !Far.near(key, bx, bz));
-                session.standInTurns.long2LongEntrySet().removeIf(turn -> !Far.inReach(turn.getLongKey(), bx, bz) && !session.standIns.containsKey(turn.getLongValue()));
             }
         }
-        // Told it is gone, not only dropped: its queued columns each hold it, with the position it left at, so the
-        // "moved away" test never skipped them and up to thousands were still made, ahead of everyone else's.
-        boolean left = sessions.entrySet().removeIf(entry -> {
+        sessions.entrySet().removeIf(entry -> {
             if (present.contains(entry.getKey())) return false;
-            Session gone = entry.getValue();
-            gone.gone = true;
-            int waited;
-            synchronized (gone.waiting) { waited = gone.waiting.clear(); }
-            spareJobs.addAndGet(waited);
-            skipped.addAndGet(waited);
+            end(entry.getValue());
             return true;
         });
-        if (left) {
-            // Publish once per membership change. Preserve player order for round-robin service.
-            Session[] updated = new Session[sessions.size()];
-            int i = 0;
-            for (Session lane : lanes) if (!lane.gone) updated[i++] = lane;
-            lanes = updated;
-        }
     }
 
     /** A column asked for that was not made: its player may ask for it again, and with {@code say} is told to. */
     private void unmade(Skipped skip, boolean say) {
-        Session session = skip.player == null ? null : sessions.get(skip.player);
-        if (session == null) return;
-        // Let go and asked for again since: it waits to be made once more.
-        synchronized (session.waiting) { if (session.waiting.waits(skip.key)) return; }
-        if (session.outbox.drop(skip.key) && say) session.refuse(skip.key);
+        if (!skip.session.gone && skip.session.outbox.drop(skip.key, skip.request) && say) skip.session.refuse(skip.key);
     }
 
     /** Whether a column is worth making or sending to a player at a place; {@code zoomed} for one a zoomed view asked for. */
@@ -1658,13 +1803,15 @@ public final class FarServer {
     private int sendStandIns(ServerPlayer player, Session session, ResourceKey<Level> dimension, boolean local, boolean inView, int most) {
         int spent = 0;
         double yaw = Math.toRadians(player.getYRot()), lookX = -Math.sin(yaw), lookZ = Math.cos(yaw);
-        for (var it = session.standIns.values().iterator(); session.standInsLeft > 0 && spent < most && it.hasNext(); ) {
-            Entry standIn = it.next();
+        int look = inView ? PREVIEW_LOOK : Integer.MAX_VALUE;
+        for (var it = session.ready.values().iterator(); session.standInsLeft > 0 && spent < most && it.hasNext() && look-- > 0; ) {
+            Entry standIn = it.next().made;
             if (inView && !inView(standIn.key, session.bx, session.bz, lookX, lookZ)) continue;
             it.remove();
-            session.standInTurns.remove(standIn.key);
-            // One whose real column went out already is dropped.
+            session.standIns.remove(standIn.key);
+            // One whose real column went out already is dropped, and one for a place left behind.
             if (session.sent.contains(standIn.key)) continue;
+            if (!Far.inReach(standIn.key, session.bx, session.bz)) { session.refuseStandIn(standIn.key); continue; }
             Entry real = local ? null : cache.get(standIn.key);
             if (real != null && real.encoded()) {
                 letGo(session, standIn.key);
@@ -1720,6 +1867,8 @@ public final class FarServer {
     }
 
     public int cached() { return cache.size(); }
+    /** For tests: stand-ins kept. */
+    int previewCached() { return previewCache.size(); }
     /** What the columns kept on disk have saved so far, for diagnostics. */
     public String stored() { return store == null ? "far columns not kept on disk" : store.describe(); }
     /** How many far columns were made as runs and how many as sections, and with {@code far.checkPackets} how many runs came out wrong. */
@@ -1739,6 +1888,7 @@ public final class FarServer {
     public int unchanged() { return unchanged.get(); }
 
     public void close() {
+        awaitScan();
         closed = true;
         workers.shutdownNow();
         previewWorkers.shutdownNow();

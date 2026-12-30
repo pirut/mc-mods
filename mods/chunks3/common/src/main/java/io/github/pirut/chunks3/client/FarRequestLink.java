@@ -100,4 +100,7 @@ final class FarRequestLink {
         unmeshed.add(key);
         return true;
     }
+
+    /** Whether a column held is one of those: a neighbour coming does not have it meshed either. */
+    boolean heldBack(long key) { return unmeshed.contains(key); }
 }

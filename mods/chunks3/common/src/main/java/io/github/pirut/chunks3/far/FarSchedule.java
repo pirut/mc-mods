@@ -28,8 +28,11 @@ final class FarSchedule {
     private long[] keys = new long[64];
     private int[] next = new int[64], prev = new int[64];
     private boolean[] zoomed = new boolean[64];
+    /** Which request each column waits for (see {@link FarOutbox#ask}). */
+    private long[] requests = new long[64];
     private int tail, free, used;
     private boolean zoomedTaken;
+    private long requestTaken;
 
     void again() { tail = 0; }
     boolean waits(long key) { return slots.containsKey(key); }
@@ -46,6 +49,7 @@ final class FarSchedule {
             next = Arrays.copyOf(next, n);
             prev = Arrays.copyOf(prev, n);
             zoomed = Arrays.copyOf(zoomed, n);
+            requests = Arrays.copyOf(requests, n);
         }
         return used;
     }
@@ -56,24 +60,31 @@ final class FarSchedule {
         if (tail == slot) tail = prev[slot];
     }
 
-    void put(long key, boolean zoom) {
+    boolean put(long key, boolean zoom) { return put(key, zoom, 0); }
+
+    /** Puts a column at the end of the newest round, from its older place if it has one; true if it did not wait before. */
+    boolean put(long key, boolean zoom, long request) {
         int slot = slots.get(key);
-        if (slot == 0) {
+        boolean fresh = slot == 0;
+        if (fresh) {
             slot = allocate();
             slots.put(key, slot);
             keys[slot] = key;
         } else if (slot == tail) {
             zoomed[slot] = zoom;
-            return;
+            requests[slot] = request;
+            return false;
         } else {
             unlink(slot);
         }
         zoomed[slot] = zoom;
+        requests[slot] = request;
         prev[slot] = tail;
         next[slot] = next[tail];
         prev[next[slot]] = slot;
         next[tail] = slot;
         tail = slot;
+        return fresh;
     }
 
     long take() {
@@ -81,6 +92,7 @@ final class FarSchedule {
         if (slot == 0) return NONE;
         long key = keys[slot];
         zoomedTaken = zoomed[slot];
+        requestTaken = requests[slot];
         drop(key);
         return key;
     }
@@ -104,5 +116,7 @@ final class FarSchedule {
     }
 
     boolean zoomedTaken() { return zoomedTaken; }
+    /** The request the column last taken waited for. */
+    long requestTaken() { return requestTaken; }
     int size() { return slots.size(); }
 }

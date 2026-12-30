@@ -20,9 +20,9 @@ import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 /**
  * A player's far view loading over the real {@link FarServer}, tick by tick: the client's half is the far renderer's own
  * order, request window and asking ({@link FarRenderer#priority}, {@link FarRequests}, {@link FarRequestWindow}), put
- * together here as {@code FarRenderer} does, without the drawing. Packets take a tick each way. The server makes all it is asked
- * for before its tick, so what is measured is the wait for the connection and not for the processor, and a run gives
- * the same answer every time.
+ * together here as {@code FarRenderer} does, without the drawing. Packets take a tick each way. The server makes so many
+ * real columns and so many stand-ins a tick, in the order its own workers take them (see {@link Pace}), so real columns
+ * come later than stand-ins as they do in the game, and a run gives nearly the same answer every time.
  */
 final class FarViewOrderSim implements AutoCloseable {
     private static final int PLAN_TICKS = 10, RETRY_TICKS = 200, REFRESH = 2048;
@@ -48,15 +48,67 @@ final class FarViewOrderSim implements AutoCloseable {
     /** Places sent anything at all, a stand-in or the real column. */
     final LongOpenHashSet shown = new LongOpenHashSet();
     long columnBytes, standInBytes;
-    int columnsSent, standInsSent, unwanted, refused, expired, forgotten;
+    int columnsSent, standInsSent, unwanted, unwantedStandIns, refused, expired, forgotten;
+
+    /**
+     * A generator that makes only so many real columns and stand-ins a tick; its server's workers wait at it as they
+     * would for the processor.
+     */
+    static final class Pace implements java.lang.reflect.InvocationHandler {
+        private final CubeGenerator generator;
+        private final int realPerTick, standInsPerTick;
+        private final java.util.concurrent.Semaphore real = new java.util.concurrent.Semaphore(0, true), standIns = new java.util.concurrent.Semaphore(0, true);
+
+        /** 0 real columns a tick for as many as are asked for. */
+        Pace(CubeGenerator generator, int realPerTick, int standInsPerTick) {
+            this.generator = generator;
+            this.realPerTick = realPerTick;
+            this.standInsPerTick = standInsPerTick;
+        }
+
+        CubeGenerator paced() {
+            return realPerTick == 0 ? generator : (CubeGenerator) java.lang.reflect.Proxy.newProxyInstance(CubeGenerator.class.getClassLoader(), new Class<?>[] {CubeGenerator.class}, this);
+        }
+
+        @Override public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] arguments) throws Throwable {
+            switch (method.getName()) {
+                case "farColumn", "farColumnCompact" -> real.acquire();
+                case "farPreview" -> standIns.acquire();
+                default -> {}
+            }
+            try { return method.invoke(generator, arguments); }
+            catch (java.lang.reflect.InvocationTargetException failed) { throw failed.getCause(); }
+        }
+
+        /** A tick's worth is made; returns once the workers are done with it. */
+        void tick(FarServer server) throws InterruptedException {
+            if (realPerTick == 0) { FakeViewer.settle(server); return; }
+            real.drainPermits();
+            standIns.drainPermits();
+            real.release(realPerTick);
+            standIns.release(standInsPerTick);
+            for (int quiet = 0; quiet < 3; Thread.sleep(0, 300_000)) quiet = FakeViewer.working(server) ? 0 : quiet + 1;
+        }
+
+        void open() {
+            real.release(1 << 20);
+            standIns.release(1 << 20);
+        }
+    }
+
+    private final Pace pace;
 
     private record Plan(LongArrayList plan, LongArrayList previews, int bx, int bz) {}
 
+    /** A server that makes all it is asked for before its tick. */
+    FarViewOrderSim(CubeGenerator generator, Path world, int every, boolean linked) { this(new Pace(generator, 0, 0), world, every, linked); }
+
     /** {@code every} 0 is a player in the server's own process, whom nothing holds back; {@code linked} has the client half. */
-    FarViewOrderSim(CubeGenerator generator, Path world, int every, boolean linked) {
+    FarViewOrderSim(Pace pace, Path world, int every, boolean linked) {
+        this.pace = pace;
         var biomes = SurfacePacketFixtures.biomes();
         storage = new CubeStorage(world.resolve("cubes"));
-        server = new FarServer(generator, storage, new CubeCodec(biomes), biomes);
+        server = new FarServer(pace.paced(), storage, new CubeCodec(biomes), biomes);
         this.every = every;
         viewer = FakeViewer.at(0, 0, every > 0);
         viewer.knowsRefusals(linked);
@@ -120,6 +172,7 @@ final class FarViewOrderSim implements AutoCloseable {
             for (LocalPipe.FarColumn column; (column = LocalPipe.pollFarReal(FakeViewer.DIMENSION)) != null; ) receive(column.key(), false);
             for (LocalPipe.FarColumn column; (column = LocalPipe.pollFarPreview(FakeViewer.DIMENSION)) != null; ) receive(column.key(), true);
         }
+        if (link != null) link.readRefusals(requested, previewsAsked, key -> false);
         if (pending != null) {
             if (pending.bx == bx && pending.bz == bz) apply(pending);
             pending = null;
@@ -128,16 +181,17 @@ final class FarViewOrderSim implements AutoCloseable {
             planNow = false;
             pending = plan();
         }
-        if (link != null) link.readRefusals(requested, previewsAsked, key -> false);
         request();
         askPreviews();
-        FakeViewer.settle(server);
+        pace.tick(server);
         viewer.writable(every <= 1 || ticks % every == 0);
         server.tick(List.of(viewer));
         for (CustomPacketPayload packet : viewer.sentSoFar()) if (packet instanceof CubePayloads.FarColumnData column) {
             shown.add(column.key());
             if (column.preview()) {
                 standInsSent++;
+                // For a place left behind, or one whose real column has gone out.
+                if (!wanted(column.key()) || sentAt.containsKey(column.key())) unwantedStandIns++;
                 standInBytes += column.size();
                 continue;
             }
@@ -164,6 +218,9 @@ final class FarViewOrderSim implements AutoCloseable {
                 columnsSent++;
                 sentAt.putIfAbsent(key, ticks - 1);
                 if (!wanted(key)) unwanted++;
+            } else {
+                standInsSent++;
+                if (!wanted(key) || sentAt.containsKey(key)) unwantedStandIns++;
             }
         }
         previewsAsked.remove(key);
@@ -186,7 +243,7 @@ final class FarViewOrderSim implements AutoCloseable {
         Far.around(bx, bz, key -> {
             int level = Far.level(key);
             boolean held = real.contains(key) || standIns.contains(key), refined = Far.refined(level, Far.x(key), Far.z(key), bx, bz);
-            if (previews && !held) {
+            if (previews && !held && level >= Far.PREVIEW_LEVEL) {
                 if (level >= Far.BACKDROP_LEVEL) bare.add(key);
                 else if (level > finest + 1 && !refined) bareLater.add(key);
             }
@@ -196,6 +253,10 @@ final class FarViewOrderSim implements AutoCloseable {
         LongArrayList order = new LongArrayList(), standInOrder = new LongArrayList();
         FarRequests.order(order, new LongArrayList(), missing, key -> FarRenderer.priority(key, bx, bz, lookX, lookZ, finest, previews, this::childrenReady));
         if (previews) {
+            // As the renderer: those asked for and still awaited are not planned again.
+            java.util.function.LongPredicate awaited = key -> previewsAsked.containsKey(key) && ticks - previewsAsked.get(key) <= RETRY_TICKS;
+            bare.removeIf(awaited);
+            bareLater.removeIf(awaited);
             FarRequests.sortByRank(bare, key -> FarRenderer.standInOrder(key, bx, bz, lookX, lookZ, finest));
             FarRequests.sortByRank(bareLater, key -> FarRenderer.standInOrder(key, bx, bz, lookX, lookZ, finest));
             standInOrder.addAll(bare);
@@ -267,6 +328,7 @@ final class FarViewOrderSim implements AutoCloseable {
             LocalPipe.detach(FakeViewer.DIMENSION, pipe);
             bypass(0);
         }
+        pace.open();
         server.close();
         storage.close();
     }

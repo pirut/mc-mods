@@ -27,7 +27,9 @@ import org.junit.jupiter.api.io.TempDir;
 class FarServerSendTest {
     /** Land that can be held up while it is made, made to fail, and changed. */
     private static final class Land extends SurfacePacketFixtures.Country {
-        volatile CountDownLatch hold;
+        /** Holds a column up before its ground is read, after it was, and a stand-in. */
+        volatile CountDownLatch hold, holdMade, holdStandIns;
+        volatile boolean missing;
         volatile int raised;
         final AtomicInteger failures = new AtomicInteger(), started = new AtomicInteger();
         Land() { super(0); }
@@ -36,12 +38,23 @@ class FarServerSendTest {
             out[0] += raised;
         }
         @Override public boolean farPreviews(int level) { return true; }
-        @Override public void farColumnCompact(int level, int columnX, int columnZ, FarColumn out) {
-            started.incrementAndGet();
-            CountDownLatch now = hold;
-            if (now != null) try { now.await(60, TimeUnit.SECONDS); } catch (InterruptedException closing) { Thread.currentThread().interrupt(); }
-            if (failures.getAndUpdate(left -> Math.max(0, left - 1)) > 0) throw new IllegalStateException("made to fail");
+        @Override public boolean missingData(Throwable failure) { return missing; }
+        private static void await(CountDownLatch latch) {
+            if (latch != null) try { latch.await(60, TimeUnit.SECONDS); } catch (InterruptedException closing) { Thread.currentThread().interrupt(); }
+        }
+        @Override public void farPreview(int level, int columnX, int columnZ, FarColumn out) {
+            await(holdStandIns);
             super.farColumnCompact(level, columnX, columnZ, out);
+        }
+        @Override public void farColumnCompact(int level, int columnX, int columnZ, FarColumn out) {
+            // Which one fails is settled as it starts.
+            boolean fails = failures.getAndUpdate(left -> Math.max(0, left - 1)) > 0;
+            CountDownLatch before = hold, after = holdMade;
+            started.incrementAndGet();
+            await(before);
+            if (fails) throw new IllegalStateException("made to fail");
+            super.farColumnCompact(level, columnX, columnZ, out);
+            await(after);
         }
     }
 
@@ -57,7 +70,7 @@ class FarServerSendTest {
     }
 
     @AfterEach void close() throws Exception {
-        if (land.hold != null) land.hold.countDown();
+        for (CountDownLatch held : new CountDownLatch[] {land.hold, land.holdMade, land.holdStandIns}) if (held != null) held.countDown();
         server.close();
         storage.close();
     }
@@ -88,7 +101,24 @@ class FarServerSendTest {
     private static List<CubePayloads.FarRefused> refusals(List<CustomPacketPayload> packets) {
         return packets.stream().filter(CubePayloads.FarRefused.class::isInstance).map(CubePayloads.FarRefused.class::cast).toList();
     }
-    private int spareJobs() { return ((AtomicInteger) FakeViewer.get(FarServer.class, "spareJobs", server)).get(); }
+    private int count(String name) { return ((AtomicInteger) FakeViewer.get(FarServer.class, name, server)).get(); }
+    /** The workers have nothing left to do, and neither count was thrown off. */
+    private void idle() throws InterruptedException {
+        for (long end = System.nanoTime() + 20_000_000_000L; ; Thread.sleep(1)) {
+            boolean busy = false;
+            for (var pool : FakeViewer.pools(server)) busy |= pool.getActiveCount() > 0 || !pool.getQueue().isEmpty() || pool.getCompletedTaskCount() < pool.getTaskCount();
+            if (!busy) break;
+            assertTrue(System.nanoTime() < end, "still at work: " + FakeViewer.pools(server));
+        }
+        assertEquals(0, count("waitingColumns"));
+        assertEquals(0, count("waitingJobs"));
+    }
+    private void started(int most) throws InterruptedException { while (land.started.get() < most) Thread.sleep(1); }
+    /** How many stand-ins a player waits for. */
+    private int standIns(FakeViewer viewer) {
+        Object session = ((java.util.Map<?, ?>) FakeViewer.get(FarServer.class, "sessions", server)).get(viewer.getUUID());
+        return ((java.util.Map<?, ?>) FakeViewer.get(session.getClass(), "standIns", session)).size();
+    }
 
     @Test void whatIsLookedAtNowGoesBeforeWhatWasFinishedForTheViewBefore() throws Exception {
         for (int round = 0; round < 2; round++) {
@@ -168,7 +198,7 @@ class FarServerSendTest {
         made();
         assertEquals(List.of(), columns(tick(first, second)));
         assertEquals(list(keys(0, 30)), columns(second.take()));
-        assertEquals(0, spareJobs());
+        idle();
         // One player's make of a column fails; the other has its own.
         land.hold = null;
         land.failures.set(1);
@@ -195,7 +225,7 @@ class FarServerSendTest {
         assertTrue(land.started.get() < 200, "the columns of who left are not made: " + land.started.get());
         assertEquals(list(keys(3000, 3010)), columns(tick(stays)));
         assertEquals(List.of(), columns(leaves.take()));
-        assertEquals(0, spareJobs());
+        idle();
     }
 
     @Test void aFullQueueMakesRoomForANewPlanAndSaysWhatItLetGo() throws Exception {
@@ -252,7 +282,7 @@ class FarServerSendTest {
         List<Long> sent = new ArrayList<>();
         while (server.waiting(viewer.getUUID()) > 0) sent.addAll(columns(tick(viewer)));
         assertEquals(list(some), sent);
-        assertEquals(0, spareJobs());
+        idle();
     }
 
     @Test void anEditShowsWhileAViewIsBeingSentAndTheViewKeepsMostOfTheTick() throws Exception {
@@ -394,5 +424,225 @@ class FarServerSendTest {
         assertEquals(List.of(), columns(tick(viewer)));
         assertEquals(list(keys(0, 10)), list(refusals(tick(viewer)).get(0).keys()));
         assertEquals(0, server.waiting(viewer.getUUID()));
+    }
+
+    @Test void aColumnAskedForAgainWhileItWaitsHasOneJob() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        long key = Far.key(4, 0, 0);
+        land.hold = new CountDownLatch(1);
+        ask(viewer, new long[] {key});
+        started(1);
+        server.forget(viewer, new long[] {key});
+        ask(viewer, new long[] {key});
+        server.edited(3, 3);
+        tick(viewer);
+        for (int i = 0; i < 5; i++) {
+            ask(viewer, new long[] {key});
+            server.forget(viewer, new long[] {key});
+            ask(viewer, new long[] {key});
+        }
+        CountDownLatch hold = land.hold;
+        land.hold = null;
+        hold.countDown();
+        idle();
+        for (int i = 0; i < 3; i++) { tick(viewer); idle(); }
+        assertEquals(0, server.waiting(viewer.getUUID()));
+        // Every worker is free: an edited column is still made again.
+        viewer.take();
+        land.raised = 300;
+        server.edited(3, 3);
+        tick(viewer);
+        idle();
+        assertEquals(list(key), columns(tick(viewer)));
+    }
+
+    @Test void anyUseLeavesTheWorkersIdleAndEveryColumnWantedSent() throws Exception {
+        for (int seed = 0; seed < 60; seed++) {
+            var random = new java.util.Random(seed);
+            FakeViewer[] viewers = {FakeViewer.at(0, 0, true), FakeViewer.at(0, 0, true)};
+            var wanted = List.of(new java.util.HashSet<Long>(), new java.util.HashSet<Long>());
+            for (int step = 0; step < 300; step++) {
+                int who = random.nextInt(2), action = random.nextInt(12);
+                long[] some = new long[1 + random.nextInt(6)];
+                for (int i = 0; i < some.length; i++) some[i] = Far.key(4, random.nextInt(6), random.nextInt(6));
+                if (action < 5) { ask(viewers[who], some); wanted.get(who).addAll(list(some)); }
+                else if (action < 7) { server.forget(viewers[who], some); wanted.get(who).removeAll(list(some)); }
+                else if (action < 8) planAgain(viewers[who]);
+                else if (action < 9) server.requestPreviews(viewers[who], some);
+                else if (action < 10) { land.raised++; server.edited(random.nextInt(96), random.nextInt(96)); }
+                else {
+                    viewers[who].writable(random.nextInt(3) > 0);
+                    server.tick(List.of(viewers));
+                }
+            }
+            for (FakeViewer viewer : viewers) viewer.writable(true);
+            for (int i = 0; i < 6; i++) { idle(); server.tick(List.of(viewers)); }
+            idle();
+            for (int who = 0; who < 2; who++) {
+                assertEquals(0, server.waiting(viewers[who].getUUID()), "seed " + seed);
+                var got = new java.util.HashSet<>(columns(viewers[who].take()));
+                wanted.get(who).removeAll(got);
+                assertEquals(java.util.Set.of(), wanted.get(who), "seed " + seed);
+            }
+        }
+    }
+
+    @Test void whatAnOldRequestCameToLeavesTheNewOneAlone() throws Exception {
+        for (boolean missing : new boolean[] {false, true}) {
+            FakeViewer viewer = FakeViewer.at(0, 0, true);
+            long key = key(missing ? 70 : 71);
+            land.missing = missing;
+            land.failures.set(1);
+            CountDownLatch hold = land.hold = new CountDownLatch(1);
+            int before = land.started.get();
+            ask(viewer, new long[] {key});
+            started(before + 1);
+            server.forget(viewer, new long[] {key});
+            land.hold = null;
+            viewer.writable(false);
+            ask(viewer, new long[] {key});
+            started(before + 2);
+            hold.countDown();
+            idle();
+            // Data that could not be had is given back every hundred ticks.
+            for (int i = 0; i < 100; i++) tick(viewer);
+            assertEquals(1, server.waiting(viewer.getUUID()));
+            viewer.writable(true);
+            assertEquals(list(key), columns(tick(viewer)));
+        }
+    }
+
+    @Test void landMadeForAnOldRequestIsNotSentForTheNewOne() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        long key = Far.key(4, 0, 0);
+        CountDownLatch old = land.holdMade = new CountDownLatch(1);
+        ask(viewer, new long[] {key});
+        started(1);
+        // Long enough for its ground to be read; the test holds either way.
+        Thread.sleep(50);
+        server.forget(viewer, new long[] {key});
+        land.raised = 300;
+        server.edited(3, 3);
+        tick(viewer);
+        CountDownLatch now = land.holdMade = new CountDownLatch(1);
+        ask(viewer, new long[] {key});
+        started(2);
+        old.countDown();
+        while (FakeViewer.pools(server).get(0).getActiveCount() > 1) Thread.sleep(1);
+        assertEquals(List.of(), columns(tick(viewer)), "the old one is in, and is nobody's");
+        land.holdMade = null;
+        now.countDown();
+        idle();
+        var sent = land(tick(viewer));
+        assertEquals(1, sent.size());
+        assertArrayEquals(current(key), FarServer.stored(sent.get(0)));
+    }
+
+    private byte[] current(long key) throws Exception { return FarServer.stored(server.make(key, false, true).wire(SurfacePacketFixtures.biomes().asHolderIdMap())); }
+
+    @Test void aColumnEditedWhileItIsMadeIsPutRight() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        long key = Far.key(4, 0, 0);
+        CountDownLatch hold = land.holdMade = new CountDownLatch(1);
+        ask(viewer, new long[] {key});
+        started(1);
+        Thread.sleep(50);
+        land.raised = 300;
+        server.edited(3, 3);
+        tick(viewer);
+        land.holdMade = null;
+        hold.countDown();
+        var sent = new ArrayList<CubePayloads.FarColumnData>();
+        for (int i = 0; i < 4; i++) { idle(); sent.addAll(land(tick(viewer))); }
+        assertArrayEquals(current(key), FarServer.stored(sent.get(sent.size() - 1)));
+        assertTrue(sent.size() <= 2, sent.size() + " times");
+        idle();
+        assertEquals(List.of(), columns(tick(viewer)), "and then no more");
+    }
+
+    @Test void whoComesBackIsNotGivenWhatWasMadeBefore() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        ask(viewer, keys(0, 4));
+        made();
+        assertEquals(4, columns(tick(viewer)).size());
+        land.hold = new CountDownLatch(1);
+        ask(viewer, keys(4, 8));
+        started(8);
+        // Back within the tick, before the server saw the player missing.
+        FakeViewer again = viewer.rejoined();
+        server.tick(List.of(again));
+        assertEquals(List.of(), columns(again.take()));
+        ask(again, keys(6, 10));
+        ask(again, keys(0, 2));
+        land.hold.countDown();
+        made();
+        assertEquals(list(key(6), key(7), key(8), key(9), key(0), key(1)), columns(tick(again)), "its own only, and what the last connection had once more");
+        assertEquals(List.of(), columns(viewer.take()));
+        idle();
+    }
+
+    @Test void askingForAndLettingGoOfStandInsIsBounded() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        land.holdStandIns = new CountDownLatch(1);
+        var queue = FakeViewer.pools(server).get(1).getQueue();
+        for (int round = 0; round < 200; round++) {
+            long[] some = new long[2048];
+            for (int i = 0; i < some.length; i++) some[i] = Far.key(1, round * 64 + i % 64 - 6400, i / 64);
+            server.requestPreviews(viewer, some);
+            for (int from = 0; from < some.length; from += 512) server.forget(viewer, Arrays.copyOfRange(some, from, from + 512));
+            tick(viewer);
+            assertTrue(queue.size() <= FarServer.PREVIEW_QUEUE, queue.size() + " jobs");
+            assertEquals(0, standIns(viewer));
+        }
+        land.holdStandIns.countDown();
+        idle();
+        assertTrue(server.previewCached() < 100, "nobody waited for them: " + server.previewCached() + " made");
+    }
+
+    @Test void standInsReadyAndNotSentAreBounded() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        viewer.writable(false);
+        for (int round = 0; round < 12; round++) {
+            long[] some = new long[2048];
+            for (int i = 0; i < some.length; i++) some[i] = Far.key(1, round * 64 + i % 64 - 400, i / 64);
+            server.requestPreviews(viewer, some);
+            idle();
+            tick(viewer);
+            assertTrue(standIns(viewer) <= FarServer.PREVIEW_QUEUE);
+        }
+        assertEquals(FarServer.PREVIEW_QUEUE, standIns(viewer));
+        // What is over is said once there is room to say it.
+        viewer.writable(true);
+        assertTrue(refusals(tick(viewer)).get(0).standIns().length > 0);
+    }
+
+    @Test void standInsForAPlaceLeftBehindAreNotSent() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        viewer.writable(false);
+        server.requestPreviews(viewer, keys(0, 200));
+        idle();
+        tick(viewer);
+        viewer.move(4_000_000, 0);
+        viewer.writable(true);
+        var packets = tick(viewer);
+        assertEquals(List.of(), land(packets));
+        assertEquals(0, standIns(viewer));
+        var told = refusals(tick(viewer));
+        assertEquals(200, refusals(packets).stream().mapToInt(no -> no.standIns().length).sum() + told.stream().mapToInt(no -> no.standIns().length).sum());
+    }
+
+    @Test void aStandInMakesWayWhenItsRealColumnGoesFirst() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        land.holdStandIns = new CountDownLatch(1);
+        server.requestPreviews(viewer, keys(0, 2));
+        assertEquals(2, standIns(viewer));
+        ask(viewer, keys(0, 1));
+        while (server.cached() == 0) Thread.sleep(1);
+        for (int i = 0; i < 200 && standIns(viewer) == 2; i++) { tick(viewer); Thread.sleep(1); }
+        assertEquals(1, standIns(viewer));
+        land.holdStandIns.countDown();
+        idle();
+        assertEquals(List.of(key(1)), land(tick(viewer)).stream().map(CubePayloads.FarColumnData::key).toList());
+        assertEquals(0, standIns(viewer));
     }
 }

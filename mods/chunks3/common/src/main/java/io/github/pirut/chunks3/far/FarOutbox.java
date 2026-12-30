@@ -18,25 +18,29 @@ final class FarOutbox {
         final long key;
         /** Asked for by a zoomed view, farther off than the player's own levels reach. */
         final boolean zoomed;
+        /** Tells this request from an earlier or later one for the same column. */
+        final long request;
         /** The finished column, or null while it is being made. */
         @Nullable FarServer.Entry column;
         private int round;
         private Item prev, next;
 
-        private Item(long key, boolean zoomed) {
+        private Item(long key, boolean zoomed, long request) {
             this.key = key;
             this.zoomed = zoomed;
+            this.request = request;
         }
     }
 
     private final Long2ObjectOpenHashMap<Item> items = new Long2ObjectOpenHashMap<>();
     /** Before the first item and after the last. */
-    private final Item ends = new Item(FarSchedule.NONE, false);
+    private final Item ends = new Item(FarSchedule.NONE, false, 0);
     /** The last item of the newest round, or {@link #ends} while it has none. */
     private Item tail = ends;
     /** Nothing before this one is finished; null when that is not known. */
     @Nullable private Item from;
     private int round, finished, zoomed;
+    private long requests;
 
     FarOutbox() { ends.prev = ends.next = ends; }
 
@@ -46,14 +50,14 @@ final class FarOutbox {
         tail = ends;
     }
 
-    /** Puts a column at the end of the newest round, from its older place if it has one. {@code zoom} counts for a new one only. */
-    void ask(long key, boolean zoom) {
+    /** Puts a column at the end of the newest round, from its older place if it has one. {@code zoom} counts for a new one only. Returns the {@link Item#request}, the same until the column is sent or let go. */
+    long ask(long key, boolean zoom) {
         Item item = items.get(key);
         if (item == null) {
-            items.put(key, item = new Item(key, zoom));
+            items.put(key, item = new Item(key, zoom, ++requests));
             if (zoom) zoomed++;
         } else {
-            if (item == tail && item.round == round) return;
+            if (item == tail && item.round == round) return item.request;
             unlink(item);
         }
         item.round = round;
@@ -63,6 +67,7 @@ final class FarOutbox {
         tail.next = item;
         tail = item;
         from = null;
+        return item.request;
     }
 
     private void unlink(Item item) {
@@ -75,7 +80,16 @@ final class FarOutbox {
     /** Whether a column was still wanted, now that it is made; a newer make of one takes the older one's place. */
     boolean finish(FarServer.Entry column) {
         Item item = items.get(column.key);
-        if (item == null) return false;
+        return item != null && finish(item, column);
+    }
+
+    /** The same, only if it was made for the request that stands now. */
+    boolean finish(FarServer.Entry column, long request) {
+        Item item = items.get(column.key);
+        return item != null && item.request == request && finish(item, column);
+    }
+
+    private boolean finish(Item item, FarServer.Entry column) {
         if (item.column == null) {
             finished++;
             from = null;
@@ -90,6 +104,12 @@ final class FarOutbox {
         if (item == null) return false;
         gone(item);
         return true;
+    }
+
+    /** Lets go of a column if this request for it still stands. */
+    boolean drop(long key, long request) {
+        Item item = items.get(key);
+        return item != null && item.request == request && drop(key);
     }
 
     private void gone(Item item) {

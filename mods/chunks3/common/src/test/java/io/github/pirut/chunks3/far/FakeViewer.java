@@ -55,6 +55,13 @@ public final class FakeViewer extends ServerPlayer {
         } catch (ReflectiveOperationException broken) { throw new AssertionError(broken); }
     }
 
+    /** The same player over a new connection. */
+    FakeViewer rejoined() {
+        FakeViewer again = at(blockPosition().getX(), blockPosition().getZ(), wire.link.remote);
+        again.id = id;
+        return again;
+    }
+
     public void move(int bx, int bz) { set(Entity.class, "blockPosition", this, new BlockPos(bx, 80, bz)); }
     /** Turns it to look along {@code x} and {@code z}. */
     public void look(double x, double z) { yaw = (float) Math.toDegrees(Math.atan2(-x, z)); }
@@ -91,6 +98,17 @@ public final class FakeViewer extends ServerPlayer {
             if (System.nanoTime() > end) throw new AssertionError("still at work: " + pool);
             Thread.sleep(1);
         }
+    }
+
+    /** Whether a thread of a far server is doing anything but wait, for whatever it waits. */
+    public static boolean working(FarServer server) {
+        Thread[] threads = new Thread[Thread.activeCount() + 64];
+        int n = Thread.enumerate(threads);
+        for (int i = 0; i < n; i++) {
+            if (!threads[i].getName().startsWith("Far terrain") && !threads[i].getName().startsWith("Far stand-ins")) continue;
+            if (threads[i].getState() != Thread.State.WAITING && threads[i].getState() != Thread.State.TIMED_WAITING) return true;
+        }
+        return false;
     }
 
     private static final class Wire extends ServerGamePacketListenerImpl {

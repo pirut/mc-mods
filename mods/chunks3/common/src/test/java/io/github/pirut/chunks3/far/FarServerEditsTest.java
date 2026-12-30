@@ -336,6 +336,61 @@ class FarServerEditsTest {
         } finally { opened[0].close(); storage.close(); }
     }
 
+    @Test void aScanWhoseBuildsCouldNotBeWrittenIsNotMarkedDone(@TempDir Path world) throws Exception {
+        long cubeKey = CubeKey.pack(-2, 9, 3);
+        CubeCodec codec = new CubeCodec(biomes);
+        CubeStorage storage = new CubeStorage(world.resolve("cubes"));
+        save(storage, codec, cubeKey, solid(Blocks.GOLD_BLOCK.defaultBlockState()));
+        FarBuilds builds = new FarBuilds(world.resolve("builds"));
+        builds.markScanned();
+        FarServer server = new FarServer(new Forest(""), storage, codec, biomes);
+        try {
+            java.nio.file.Files.delete(world.resolve("builds/scanned-v2"));
+            // A folder with something in it stands where the build's file goes.
+            Path blocked = world.resolve("builds/b.-1.0.nbt");
+            java.nio.file.Files.createDirectories(blocked.resolve("in the way"));
+            scanOldSaves(server);
+            assertFalse(builds.scanned());
+            java.nio.file.Files.delete(blocked.resolve("in the way"));
+            java.nio.file.Files.delete(blocked);
+            scanOldSaves(server);
+            assertTrue(builds.scanned());
+            assertTrue(java.nio.file.Files.isRegularFile(blocked), "written at the next try");
+        } finally { server.close(); storage.close(); }
+    }
+
+    @Test void closingWaitsForTheScanAndNothingItReadsLaterIsKept(@TempDir Path world) throws Exception {
+        CubeCodec codec = new CubeCodec(biomes);
+        CubeStorage storage = new CubeStorage(world.resolve("cubes"));
+        for (int x = 0; x < 50; x++) save(storage, codec, CubeKey.pack(x, 9, 3), solid(Blocks.GOLD_BLOCK.defaultBlockState()));
+        var reading = new java.util.concurrent.CountDownLatch(1);
+        var detached = new java.util.concurrent.atomic.AtomicBoolean();
+        var after = new java.util.concurrent.atomic.AtomicInteger();
+        Forest forest = new Forest("");
+        CubeGenerator generator = new CubeGenerator() {
+            @Override public String id() { return forest.id(); }
+            @Override public LevelChunkSection generate(int x, int y, int z) { return section(); }
+            @Override public int seaLevel() { return 0; }
+            @Override public void farColumn(int level, int x, int z, FarColumn out) { forest.farColumn(level, x, z, out); }
+            @Override public int surfaceY(int x, int z) {
+                reading.countDown();
+                if (detached.get()) after.incrementAndGet();
+                if ((x & 15) == 0 && (z & 15) == 0) try { Thread.sleep(20); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                return GROUND;
+            }
+        };
+        FarServer server = new FarServer(generator, storage, codec, biomes);
+        assertTrue(reading.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        // As the world closes: the saves, then the generator, then this.
+        server.stopScan();
+        storage.close();
+        server.awaitScan();
+        detached.set(true);
+        server.close();
+        assertEquals(0, after.get(), "the scan had ended before the generator went");
+        assertFalse(new FarBuilds(world.resolve("builds")).scanned());
+    }
+
     @Test void savedBuildAndItsRemovalSurviveReopeningWithoutATick(@TempDir Path world) throws Exception {
         long cubeKey = CubeKey.pack(-2, 9, 3), coarse = Far.key(5, -1, 0), fine = Far.key(0, -2, 3);
         CubeCodec codec = new CubeCodec(biomes);
