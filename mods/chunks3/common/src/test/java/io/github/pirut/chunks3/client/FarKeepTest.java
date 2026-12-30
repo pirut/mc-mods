@@ -84,7 +84,13 @@ class FarKeepTest {
         // Awake again, and the place left is laid by in its turn.
         for (long key : view) assertFalse(trip.columns.get(key).kept);
         for (long key : view) assertTrue(trip.columns.get(key).topIndex >= 0);
-        // Asked for once, not at every plan.
+        // Asked for once, not at every plan; once more after a minute, and then no more.
+        assertEquals(new LongOpenHashSet(trip.asked).size(), trip.asked.size());
+        trip.asked.clear();
+        trip.ticks(300);
+        assertEquals(0, trip.asked.size());
+        trip.ticks(1300);
+        assertTrue(new LongOpenHashSet(trip.asked).containsAll(view));
         assertEquals(new LongOpenHashSet(trip.asked).size(), trip.asked.size());
         trip.asked.clear();
         trip.ticks(300);
@@ -164,6 +170,7 @@ class FarKeepTest {
         assertFalse(trip.sent().contains(key));
         build(13, 1);
         trip.ticks(20);
+        trip.askedAt.clear();
         fly(-step, 3);
         trip.installing = true;
         trip.settle(3000);
@@ -172,6 +179,11 @@ class FarKeepTest {
         assertTrue(trip.sent().contains(key));
         trip.ticks(1500);
         trip.settle(3000);
+        for (var at : trip.askedAt.values()) {
+            assertTrue(at.size() <= 2, "asked for at " + at);
+            assertTrue(at.size() < 2 || at.getInt(1) - at.getInt(0) >= 200, "asked for at " + at);
+        }
+        assertTrue(trip.askedAt.get(key).size() == 2);
         trip.asked.clear();
         trip.ticks(300);
         assertEquals(0, trip.asked.size(), "and it is not asked for for ever");
@@ -253,13 +265,15 @@ class FarKeepTest {
         asks.asked(new it.unimi.dsi.fastutil.longs.LongArrayList(left), trip.ticks);
         trip.renderer.snapshot(packet -> {});
         var changed = (FarPlanColumns<?>) trip.get("changedColumns");
-        for (long key : left) changed.answered(key, asks.answered(key, trip.ticks));
+        for (long key : left) changed.answered(key, false, asks.first(key, trip.ticks), asks.last(key, trip.ticks), trip.ticks);
         trip.asked.clear();
         trip.go(0, 0);
         trip.settle(3000);
-        trip.ticks(30);
+        // Not within ten seconds of the last time.
+        trip.ticks(230);
         trip.settle(3000);
-        for (long key : left) assertTrue(trip.asked.contains(key));
+        var asked = new LongOpenHashSet(trip.asked);
+        for (long key : left) assertTrue(asked.contains(key));
     }
 
     /** All of a view wanted again and none of it woken yet, as in the tick a player comes home with no room to spare. */
@@ -454,109 +468,163 @@ class FarKeepTest {
         }
     }
 
-    @Test void aColumnIsUnsureOnceItWasFarAwayUntilItsAnswer() {
+    private static final int NONE = FarAsks.NONE, LONGEST = FarAsks.LONGEST;
+
+    @Test void aColumnFarAwayIsAskedForOnComingHomeAndOnceMoreAfterAMinute() {
         var unsure = new FarUnsure();
         long key = Far.key(3, 0, 0);
         var held = new LongOpenHashSet(new long[] {key});
         int width = Far.width(3), edge = FarUnsure.reach(3) * width;
         unsure.stood(held, new int[] {1, 0, 0, 2, edge, 0});
-        assertFalse(unsure.ask(key, true, 0, 0), "never out of the server's sight");
+        assertFalse(unsure.ask(key, true, 0, 0, 2), "never out of the server's sight");
         // Only passed through, between two plans.
         unsure.stood(held, new int[] {3, 0, 0, 4, edge + width, 0, 5, 0, 0});
-        assertFalse(unsure.ask(key, false, edge + width, 0), "not while it is far, still looked at through a zoom");
-        assertTrue(unsure.ask(key, false, 0, 0));
-        assertTrue(unsure.ask(key, false, 0, 0), "until it comes");
-        unsure.answered(key, 5);
-        assertFalse(unsure.ask(key, true, 0, 0));
+        assertFalse(unsure.ask(key, false, edge + width, 0, 5), "not while it is far, still looked at through a zoom");
+        assertTrue(unsure.ask(key, false, 0, 0, 5));
+        assertTrue(unsure.ask(key, false, 0, 0, 6), "until it comes");
+        unsure.answered(key, false, 5, 5, 8);
+        assertFalse(unsure.ask(key, true, 0, 0, 8), "it is shown");
+        assertFalse(unsure.ask(key, true, 0, 0, 4 + LONGEST));
+        assertTrue(unsure.ask(key, true, 0, 0, 5 + LONGEST));
+        assertTrue(unsure.ask(key, true, 0, 0, 300 + LONGEST), "until it comes");
+        unsure.answered(key, false, 5, 5 + LONGEST, 7 + LONGEST);
+        assertEquals(0, unsure.size());
         // Zoomed in on again after a while: asked for from afar, once.
-        unsure.stood(held, new int[] {6, 2 * edge, 0});
-        assertTrue(unsure.ask(key, true, 2 * edge, 0));
-        unsure.answered(key, 7);
-        unsure.stood(held, new int[] {8, 2 * edge, 0});
-        assertFalse(unsure.ask(key, false, 2 * edge, 0));
-        assertTrue(unsure.ask(key, false, 0, 0), "and again on going there");
+        unsure.stood(held, new int[] {2000, 2 * edge, 0});
+        assertTrue(unsure.ask(key, true, 2 * edge, 0, 2000));
+        unsure.answered(key, false, 2000, 2000, 2001);
+        unsure.stood(held, new int[] {2002, 2 * edge, 0});
+        assertFalse(unsure.ask(key, false, 2 * edge, 0, 2002));
+        assertTrue(unsure.ask(key, false, 0, 0, 2003), "and again on going there");
     }
 
-    /** Level 0, 3,600 blocks off and back in steps no longer than a jump, the first answer coming only then. */
-    @Test void anAnswerToARequestFromBeforeTheColumnWasFarMakesNothingSure() {
+    /** What comes before anything was asked for at home is from before, and it is still to be asked for at once. */
+    @Test void whatComesBeforeItWasAskedForAtHomeLeavesItToBeAskedFor() {
         var unsure = new FarUnsure();
         long key = Far.key(0, 20, 0);
         var held = new LongOpenHashSet(new long[] {key});
         unsure.stood(held, new int[] {10, 0, 0});
-        unsure.stood(held, new int[] {20, 3600, 0});
+        unsure.stood(held, new int[] {20, 3_600_000, 0});
         unsure.stood(held, new int[] {30, 0, 0});
-        assertTrue(unsure.ask(key, false, 0, 0));
-        unsure.answered(key, 15);
+        unsure.answered(key, false, 15, 15, 31);
+        assertTrue(unsure.ask(key, false, 0, 0, 31));
+        // Asked for by now; but it may be the one from before that came.
+        unsure.answered(key, false, 15, 32, 33);
         assertEquals(1, unsure.size());
-        assertTrue(unsure.ask(key, false, 0, 0), "asked for again");
-        unsure.answered(key, 31);
+        assertFalse(unsure.ask(key, false, 0, 0, 33));
+        // One nobody asked for does as well as any, late enough.
+        unsure.answered(key, false, NONE, NONE, 29 + LONGEST);
+        assertEquals(1, unsure.size());
+        unsure.answered(key, false, NONE, NONE, 30 + LONGEST);
         assertEquals(0, unsure.size());
-        // Not held when it was asked for, and unsure from the start.
-        long other = Far.key(0, 21, 0);
-        unsure.answered(other, 15);
-        assertTrue(unsure.ask(other, false, 0, 0));
+    }
+
+    @Test void newLandIsSureAtOnceIfThePlayerWasThereSinceItWasFirstAskedFor() {
+        var unsure = new FarUnsure();
+        var none = new LongOpenHashSet();
+        long key = Far.key(1, 6, 0);
+        unsure.stood(none, new int[] {10, 0, 0, 20, 20_000, 0, 31, 0, 0});
+        unsure.answered(key, true, 31, 31, 33);
+        assertEquals(0, unsure.size());
+        // From the first request on, for it may be that one's answer.
+        for (int first : new int[] {15, 21, 30}) {
+            unsure = new FarUnsure();
+            unsure.stood(none, new int[] {10, 0, 0, 20, 20_000, 0, 31, 0, 0});
+            unsure.answered(key, true, first, 32, 33);
+            assertEquals(1, unsure.size(), "first asked for at " + first);
+            assertFalse(unsure.ask(key, false, 0, 0, 40));
+            assertTrue(unsure.ask(key, false, 0, 0, 31 + LONGEST));
+        }
+        // Never asked for, that is known of.
+        unsure = new FarUnsure();
+        unsure.stood(none, new int[] {10, 0, 0, 20, 20_000, 0, 31, 0, 0});
+        unsure.answered(key, true, NONE, NONE, 33);
+        assertEquals(1, unsure.size());
+        assertTrue(unsure.ask(key, false, 0, 0, 33));
+        // Come from what was still asked for from afar, by an old list, the player being there yet.
+        unsure = new FarUnsure();
+        unsure.stood(none, new int[] {50, 20_000, 0});
+        unsure.answered(key, true, 50, 50, 50);
+        assertEquals(1, unsure.size());
+    }
+
+    /** The server may have sent it before the request, as it does not know. */
+    @Test void whatWasHeldBeforeAndThrownAwayIsNoNewLand() {
+        var unsure = new FarUnsure();
+        var none = new LongOpenHashSet();
+        long key = Far.key(1, 6, 0);
+        unsure.stood(none, new int[] {10, 0, 0});
+        unsure.gone(key);
+        unsure.stood(none, new int[] {20, 20_000, 0, 31, 0, 0});
+        unsure.answered(key, true, 31, 31, 33);
+        assertEquals(1, unsure.size());
+        assertTrue(unsure.ask(key, false, 0, 0, 31 + LONGEST));
+        // Once the player has been far from it for long, nothing sent before can come any more.
+        unsure = new FarUnsure();
+        unsure.stood(none, new int[] {10, 0, 0});
+        unsure.gone(key);
+        for (int tick = 20; tick < 6000; tick += 10) unsure.stood(none, new int[] {tick, 20_000, 0});
+        unsure.stood(none, new int[] {6000, 0, 0});
+        unsure.answered(key, true, 6001, 6001, 6003);
+        assertEquals(0, unsure.size());
     }
 
     @Test void longAgoIsNotKnownAndSoNotTrusted() {
         var unsure = new FarUnsure();
         long key = Far.key(3, 0, 0);
         for (int tick = 0; tick < 20_000; tick++) unsure.stood(new LongOpenHashSet(), new int[] {tick, tick & 63, 0});
-        unsure.answered(key, 5);
+        unsure.doubt(19_500);
+        unsure.answered(key, true, 19_400, 19_400, 19_999);
         assertEquals(1, unsure.size());
-        unsure.answered(key, 19_990);
+        unsure.answered(key, true, 19_990, 19_990, 19_999);
         assertEquals(0, unsure.size());
     }
 
-    /** Asked for from afar, by an old list or a zoomed view: the server forgets it at once, near as the player may be when it comes. */
-    @Test void whatWasAskedForFromAfarIsNotSureOnComingHome() {
-        var unsure = new FarUnsure();
-        long key = Far.key(1, 6, 0);
-        var held = new LongOpenHashSet(new long[] {key});
-        unsure.stood(held, new int[] {10, 0, 0, 20, 20_000, 0, 31, 0, 0});
-        unsure.answered(key, 21);
-        assertEquals(1, unsure.size());
-        assertTrue(unsure.ask(key, false, 0, 0));
-        unsure.answered(key, 32);
-        assertEquals(0, unsure.size());
-    }
-
-    /** Standing still far off, asked for at 191, forgotten by the server at 200, off home at 201. */
+    /** Standing still far off, off home at 201: it is far until then, not only until last told of. */
     @Test void aPlaceStoodAtLastsUntilThePlayerLeavesIt() {
         var unsure = new FarUnsure();
         long key = Far.key(1, 6, 0);
         var held = new LongOpenHashSet(new long[] {key});
-        for (int tick = 10; tick <= 200; tick += 10) unsure.stood(held, new int[] {tick, 20_000, 0});
+        for (int tick = 10; tick <= 190; tick += 10) unsure.stood(held, new int[] {tick, 20_000, 0});
         unsure.stood(held, new int[] {201, 0, 0});
-        unsure.answered(key, 191);
+        unsure.answered(key, false, NONE, NONE, 200 + LONGEST);
+        assertEquals(1, unsure.size());
+        unsure.answered(key, false, NONE, NONE, 201 + LONGEST);
+        assertEquals(0, unsure.size());
+        unsure.answered(key, true, 191, 191, 210);
         assertEquals(1, unsure.size());
     }
 
-    /** Whatever order they come in, and whichever never do, none is taken for a newer request than its own. */
-    @Test void anAnswerIsNeverTakenForANewerRequestThanItsOwn() {
-        int[] sent = {100, 301, 502, 703};
-        int[][] orders = new int[24][];
-        int n = 0;
-        for (int a = 0; a < 4; a++) for (int b = 0; b < 4; b++) for (int c = 0; c < 4; c++)
-            if (a != b && a != c && b != c) orders[n++] = new int[] {a, b, c, 6 - a - b - c};
-        assertEquals(24, n);
-        for (int[] order : orders) for (int lost = 0; lost < 16; lost++) {
-            var asks = new FarAsks();
-            for (int tick : sent) asks.asked(it.unimi.dsi.fastutil.longs.LongLists.singleton(1), tick);
-            int came = 0;
-            for (int i : order) {
-                if ((lost & 1 << i) != 0) continue;
-                int taken = asks.answered(1, 710);
-                assertTrue(taken <= sent[i] && taken != FarAsks.NONE, taken + " for " + sent[i]);
-                came++;
-            }
-            assertEquals(came < 4, asks.recent(1, FarAsks.LONGEST, 710));
-            if (came == 4) assertEquals(0, asks.size());
-            // Those lost stop counting once a minute old: the next answer is taken for its own request.
-            int later = 703 + FarAsks.LONGEST + 1;
-            asks.asked(it.unimi.dsi.fastutil.longs.LongLists.singleton(1), later);
-            assertEquals(later, asks.answered(1, later + 5));
-            assertEquals(FarAsks.NONE, asks.answered(1, later + 5));
-        }
+    /** What is sent of a column that is sure says nothing of whether the server has it as the player's: it has. */
+    @Test void whatIsSentUnaskedOfASureColumnLeavesItSure() {
+        var unsure = new FarUnsure();
+        long key = Far.key(1, 6, 0);
+        unsure.stood(new LongOpenHashSet(new long[] {key}), new int[] {10, 0, 0});
+        unsure.doubt(20);
+        unsure.answered(key, false, NONE, NONE, 25);
+        assertEquals(0, unsure.size());
+    }
+
+    @Test void ofTheRequestsTheFirstAndTheLastAreKept() {
+        var asks = new FarAsks();
+        var one = it.unimi.dsi.fastutil.longs.LongLists.singleton(1);
+        assertEquals(NONE, asks.first(1, 5));
+        assertFalse(asks.recent(1, 200, 5));
+        for (int tick : new int[] {100, 301, 301 + LONGEST}) asks.asked(one, tick);
+        int now = 301 + LONGEST;
+        assertEquals(100, asks.first(1, now));
+        assertEquals(now, asks.last(1, now));
+        assertTrue(asks.recent(1, 200, now + 199));
+        assertFalse(asks.recent(1, 200, now + 200));
+        assertEquals(100, asks.first(1, now + LONGEST));
+        assertEquals(NONE, asks.first(1, now + LONGEST + 1));
+        assertEquals(NONE, asks.last(1, now + LONGEST + 1));
+        // A row of its own.
+        asks.asked(one, now + LONGEST + 1);
+        assertEquals(now + LONGEST + 1, asks.first(1, now + LONGEST + 1));
+        // Those over a minute old are dropped now and then.
+        for (int key = 0; key < 200_000; key++) asks.asked(it.unimi.dsi.fastutil.longs.LongLists.singleton(key), 5000 + key / 10);
+        assertTrue(asks.size() < 40_000, asks.size() + " kept");
     }
 
     /**
@@ -574,6 +642,8 @@ class FarKeepTest {
         for (int turn = 0; turn < 12; turn++) {
             int home = 6 + turn, away = 5 + turn % 4;
             trip.go(far, 0);
+            // Long enough for all of it to be asked for anew.
+            trip.ticks(200);
             do trip.tick(1, 0); while (trip.ticks % 200 != 202 - away - home);
             trip.go(0, 0);
             trip.ticks(home);
@@ -595,26 +665,30 @@ class FarKeepTest {
                 sure++;
                 if (!sent.contains(key)) falsely++;
             }
-            assertTrue(sure > 5_000, sure + " sure");
             wrong.add(falsely);
+            if (turn < 11) continue;
+            // Home for long enough, all of it is sure, and rightly.
+            // The server makes them beside the ticks, which take no time here.
+            for (int i = 0; i < 4000 && (i < 1300 || !settledSure()); i++) trip.tick(1, 200_000);
+            marked = ((FarPlanHeld) trip.get("plannerHeld")).unsure.marked();
+            sent = trip.sent();
+            sure = 0;
+            for (long key : (LongOpenHashSet) trip.get("wantedKeys")) {
+                if (!trip.columns.containsKey(key)) continue;
+                assertTrue(sent.contains(key) && !marked.contains(key), "turn " + turn + ", level " + Far.level(key) + " at " + Far.x(key) + ", " + Far.z(key) + ", sent " + sent.contains(key)
+                        + ", asked for at " + trip.askedAt.get(key) + ", now " + trip.ticks);
+                sure++;
+            }
+            assertTrue(sure > 5_000, sure + " sure");
         }
         assertTrue(fromAfar > 500, fromAfar + " asked for from afar");
         assertEquals(it.unimi.dsi.fastutil.ints.IntList.of(new int[12]), wrong, "falsely sure, by trip");
     }
 
-    /** One asked for again only for its place in the server's queue counts as asked for twice: both may be answered. */
-    @Test void everyRequestSentIsAccountedFor() throws Exception {
-        trip.installing = false;
-        trip.go(0, 0);
-        trip.ticks(45);
-        var times = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
-        for (long key : trip.asked) times.addTo(key, 1);
-        assertTrue(trip.asked.size() > times.size() + 100, "some more than once");
-        var asks = (FarAsks) trip.get("asks");
-        for (var entry : times.long2IntEntrySet()) {
-            for (int i = 0; i < entry.getIntValue(); i++) assertTrue(asks.answered(entry.getLongKey(), trip.ticks) != FarAsks.NONE);
-            assertEquals(FarAsks.NONE, asks.answered(entry.getLongKey(), trip.ticks));
-        }
+    private boolean settledSure() throws Exception {
+        var marked = ((FarPlanHeld) trip.get("plannerHeld")).unsure.marked();
+        for (long key : (LongOpenHashSet) trip.get("wantedKeys")) if (marked.contains(key)) return false;
+        return true;
     }
 
     /** A server that has gone quiet: each is asked for once before any is a second time. */
@@ -638,7 +712,7 @@ class FarKeepTest {
         var keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
         for (int i = 0; i < 1024; i++) keys.add(Far.key(1, 1_000 + i, 9));
         var out = new it.unimi.dsi.fastutil.longs.LongArrayList();
-        again.plan(keys);
+        again.plan(keys, key -> true);
         again.next(1024, 4096, key -> false, out);
         assertEquals(1024, out.size());
         for (long key : out) trip.requested.put(key, trip.ticks);
@@ -654,6 +728,31 @@ class FarKeepTest {
         try { request.invoke(trip.renderer); }
         catch (Throwable failed) { throw new AssertionError(failed); }
         assertEquals(384, trip.asked.size());
+    }
+
+    /** Nor are more ever out than the server keeps for a player, those past their share of a smaller window included. */
+    @Test void noMoreAreAskedForThanTheServerKeeps() throws Exception {
+        loadAndLeave();
+        var again = (FarAgain) trip.get("again");
+        var keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (int i = 0; i < 1024; i++) keys.add(Far.key(1, 1_000 + i, 9));
+        var out = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        again.plan(keys, key -> true);
+        again.next(1024, 4096, key -> false, out);
+        for (long key : out) trip.requested.put(key, trip.ticks);
+        var plan = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (int i = 0; i < 4000; i++) plan.add(Far.key(1, 5_000 + i, 9));
+        // The first of the plan are new.
+        for (int i = 1400; i < 4000; i++) trip.requested.put(plan.getLong(i), trip.ticks);
+        trip.set("plan", plan);
+        trip.set("planned", 0);
+        trip.set("replanned", true);
+        trip.set("inFlight", new FarRequestWindow(2048, 2048));
+        java.lang.invoke.MethodHandle request = java.lang.invoke.MethodHandles.privateLookupIn(FarRenderer.class, java.lang.invoke.MethodHandles.lookup())
+                .findVirtual(FarRenderer.class, "request", java.lang.invoke.MethodType.methodType(void.class));
+        try { request.invoke(trip.renderer); }
+        catch (Throwable failed) { throw new AssertionError(failed); }
+        assertEquals(4096, trip.requested.size());
     }
 
     @Test void aLongReplayDoesNotGatherPlaces() throws Exception {
@@ -676,7 +775,7 @@ class FarKeepTest {
             var keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
             var left = new it.unimi.dsi.fastutil.longs.LongArrayList(plan);
             left.removeIf((long key) -> came.contains(key));
-            again.plan(left);
+            again.plan(left, key -> true);
             assertTrue(again.waiting(window));
             again.next(512, window, key -> false, keys);
             assertTrue(keys.size() <= window / 4 && keys.size() > 0);
@@ -687,6 +786,24 @@ class FarKeepTest {
             }
         }
         assertEquals(2400, came.size());
+    }
+
+    /** Those asked for just before use up none of the looks there are, which each plan begins again. */
+    @Test void theEndOfALongListHasItsTurn() {
+        var again = new FarAgain();
+        var plan = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (int i = 0; i < 20_000; i++) plan.add(i);
+        var asked = new LongOpenHashSet();
+        for (int turn = 0; turn < 40; turn++) {
+            var keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
+            again.plan(plan, key -> !asked.contains(key));
+            again.next(512, 2048, asked::contains, keys);
+            assertEquals(Math.min(512, 20_000 - asked.size()), keys.size());
+            for (long key : keys) { again.answered(key); asked.add(key); }
+        }
+        assertEquals(20_000, asked.size());
+        again.plan(plan, key -> !asked.contains(key));
+        assertFalse(again.waiting(2048));
     }
 
     /** The server forgets by {@link Far#near}: wherever it would, the column is unsure here, a little earlier. */
@@ -711,7 +828,7 @@ class FarKeepTest {
         for (long key : new long[] {a, b, c}) {
             batch.set(key, "x", true);
             batch.grew(key, 100, 1);
-            batch.answered(key, 1);
+            batch.answered(key, true, 1, 1, 1);
         }
         assertEquals(200, batch.bytes(new LongOpenHashSet(new long[] {a, b})));
         assertEquals(2, batch.columns(new LongOpenHashSet(new long[] {a, b})));
@@ -721,16 +838,17 @@ class FarKeepTest {
         batch.apply(held, meshed, known, new int[] {10, 5_000_000, 0, 20, 0, 0}, 20);
         assertEquals(3, unsure.size());
         batch = new FarPlanColumns<>();
-        batch.answered(a, 20);
-        // Asked for before the player went away: the server may have forgotten it since.
-        batch.answered(b, 5);
+        batch.answered(a, false, 20, 20, 21 + LONGEST);
+        // Too soon after: it may have been sent before the player went away.
+        batch.answered(b, false, 20, 20, 21);
         batch.set(c, null, false);
         batch.grew(c, -100, -1);
         batch.grew(a, 50, 0);
         batch.kept(b, true);
         batch.apply(held, meshed, known, new int[] {30, 0, 0}, 30);
-        assertFalse(unsure.ask(a, true, 0, 0));
-        assertTrue(unsure.ask(b, true, 0, 0));
+        assertFalse(unsure.ask(a, true, 0, 0, 30));
+        assertFalse(unsure.ask(b, true, 0, 0, 30));
+        assertTrue(unsure.ask(b, true, 0, 0, 30 + LONGEST));
         assertEquals(1, unsure.size());
         assertEquals(150, known.bytes.get(a));
         assertFalse(known.bytes.containsKey(c));
@@ -738,11 +856,13 @@ class FarKeepTest {
         batch = new FarPlanColumns<>();
         // Received before the snapshot and put in after it.
         batch.left(b, 31);
-        batch.answered(b, 31);
+        batch.answered(b, false, 25, 25, 31);
         batch.apply(held, meshed, known, new int[] {32, 0, 0}, 32);
-        assertTrue(unsure.ask(b, true, 0, 0), "left out of a snapshot, whatever came before");
-        unsure.answered(b, 33);
-        assertFalse(unsure.ask(b, true, 0, 0));
+        assertTrue(unsure.ask(b, true, 0, 0, 32), "left out of a snapshot, whatever came before");
+        unsure.answered(b, false, 25, 33, 34);
+        assertFalse(unsure.ask(b, true, 0, 0, 34));
+        assertFalse(unsure.ask(b, true, 0, 0, 31 + LONGEST), "as nothing sent until then would make it sure");
+        assertTrue(unsure.ask(b, true, 0, 0, 32 + LONGEST));
         batch = new FarPlanColumns<>();
         batch.grew(a, 7, 0);
         batch.whole();
@@ -751,9 +871,17 @@ class FarKeepTest {
         batch.set(b, "x", true);
         batch.apply(held, meshed, known, new int[] {40, 0, 0}, 40);
         assertEquals(150, known.bytes.get(a));
-        assertTrue(unsure.ask(a, false, 0, 0), "an answer may have been lost with the plan that failed");
-        unsure.answered(a, 39);
-        assertTrue(unsure.ask(a, false, 0, 0), "nor is it known where the player was until then");
+        assertTrue(unsure.ask(a, false, 0, 0, 40), "an answer may have been lost with the plan that failed");
+        unsure.answered(a, false, 39, 39, 41);
+        assertTrue(unsure.ask(a, false, 0, 0, 41), "nor is it known where the player was until then");
+        // Two in one batch, the first of them new land.
+        long d = Far.key(2, 4, 1);
+        batch = new FarPlanColumns<>();
+        batch.set(d, "x", true);
+        batch.answered(d, true, 42, 42, 43);
+        batch.answered(d, false, 42, 42, 44);
+        batch.apply(held, meshed, known, new int[] {45, 0, 0}, 45);
+        assertFalse(unsure.marked().contains(d));
     }
 
     @Test void columnsHoldTheSameOnlyWhenEverythingInThemIs() {

@@ -13,9 +13,13 @@ import javax.annotation.Nullable;
 final class FarPlanColumns<T> {
     private final Long2ObjectOpenHashMap<T> changed = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet ready = new LongOpenHashSet();
-    /** Columns sent, and the tick of the request each came for; and columns to be asked for again (see {@link FarUnsure}). */
-    private final Long2IntOpenHashMap answered = new Long2IntOpenHashMap();
+    /** What came of a column: see {@link FarUnsure#answered}. */
+    private record Answer(boolean fresh, int first, int last, int came) {}
+    /** The last that came of each column, and columns to be asked for again. */
+    private final Long2ObjectOpenHashMap<Answer> answered = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet left = new LongOpenHashSet();
+    /** Columns thrown away, whether another came after or not. */
+    private final LongOpenHashSet dropped = new LongOpenHashSet();
     private int doubt = FarAsks.NONE;
     /** By place, how many bytes more are held there, and how many columns, 1, 0 or -1. */
     private final Long2IntOpenHashMap bytes = new Long2IntOpenHashMap(), came = new Long2IntOpenHashMap();
@@ -34,6 +38,7 @@ final class FarPlanColumns<T> {
 
     void set(long key, @Nullable T column, boolean meshed) {
         changed.put(key, column);
+        if (column == null) dropped.add(key);
         if (meshed) ready.add(key);
         else ready.remove(key);
     }
@@ -46,8 +51,11 @@ final class FarPlanColumns<T> {
 
     void kept(long key, boolean laidBy) { kept.put(key, laidBy); }
 
-    /** The server sent this column, for a request made at tick {@code asked}. */
-    void answered(long key, int asked) { answered.put(key, asked); }
+    /** The server sent this column, asked for or not (see {@link FarUnsure#answered}). */
+    void answered(long key, boolean fresh, int first, int last, int came) {
+        Answer before = answered.get(key);
+        answered.put(key, new Answer(fresh || before != null && before.fresh, first, last, came));
+    }
 
     /**
      * This column is to be asked for again when it is next wanted. An answer already here or on its way at tick
@@ -80,7 +88,10 @@ final class FarPlanColumns<T> {
      * of the columns, the player having {@code stood} where it says (see {@link FarUnsure#stood}) up to tick {@code now}.
      */
     void apply(Long2ObjectOpenHashMap<T> columns, LongOpenHashSet meshed, FarPlanHeld held, int[] stood, int now) {
+        // Those the planner held and is not given are gone with the batch that was lost.
+        if (whole) dropped.addAll(columns.keySet());
         apply(columns, meshed);
+        dropped.forEach((long key) -> held.unsure.gone(key));
         if (whole) {
             held.bytes.clear();
             held.kept.clear();
@@ -96,11 +107,11 @@ final class FarPlanColumns<T> {
         }
         held.unsure.stood(columns.keySet(), stood);
         held.unsure.doubt(doubt);
-        left.forEach((long key) -> held.unsure.left(key));
-        for (var it = answered.long2IntEntrySet().fastIterator(); it.hasNext(); ) {
-            var entry = it.next();
-            held.unsure.answered(entry.getLongKey(), entry.getIntValue());
-        }
+        left.forEach((long key) -> held.unsure.left(key, doubt));
+        Long2ObjectMaps.fastForEach(answered, entry -> {
+            Answer answer = entry.getValue();
+            held.unsure.answered(entry.getLongKey(), answer.fresh, answer.first, answer.last, answer.came);
+        });
         // Answers may have been lost with the batches before.
         if (whole) held.unsure.all(columns.keySet(), now);
         Long2ObjectMaps.fastForEach(changed, entry -> {

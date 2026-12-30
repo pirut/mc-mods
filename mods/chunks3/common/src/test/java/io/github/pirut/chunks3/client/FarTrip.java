@@ -64,6 +64,14 @@ final class FarTrip implements AutoCloseable {
     private final MethodHandle apply, request, stoodAt, wake, grew;
     /** Keys asked for, each time. */
     final LongArrayList asked = new LongArrayList();
+    /** By key, the ticks it was asked for at. */
+    final Long2ObjectOpenHashMap<it.unimi.dsi.fastutil.ints.IntArrayList> askedAt = new Long2ObjectOpenHashMap<>();
+    /** Requests that never get to the server. */
+    java.util.function.LongPredicate lost = key -> false;
+    /** How many ticks what the server sends is on its way; and what is, in the order sent. */
+    int delay;
+    private record Way(int due, LocalPipe.FarColumn column) {}
+    private final ArrayDeque<Way> way = new ArrayDeque<>();
     int bx, bz, ticks, meshes, mostColumns;
     /** The longest any one call of the render thread's work took, in milliseconds, and which it was; Java stopped for its own memory in none of them, but in the longest of those. */
     double longest, longestCollecting;
@@ -98,7 +106,10 @@ final class FarTrip implements AutoCloseable {
         set("server", (Consumer<CustomPacketPayload>) payload -> {
             if (!(payload instanceof CubePayloads.FarRequest request)) return;
             asked.addElements(asked.size(), request.keys());
-            server.request(player, request.keys());
+            for (long key : request.keys()) askedAt.computeIfAbsent(key, none -> new it.unimi.dsi.fastutil.ints.IntArrayList()).add(ticks);
+            long[] keys = java.util.Arrays.stream(request.keys()).filter(key -> !lost.test(key)).toArray();
+            // A request of nothing says something of its own.
+            if (keys.length > 0 || request.keys().length == 0) server.request(player, keys);
         });
         apply = find("apply", MethodType.methodType(void.class, FarRenderer.PlanSnapshot.class));
         request = find("request", MethodType.methodType(void.class));
@@ -250,6 +261,7 @@ final class FarTrip implements AutoCloseable {
     void tick(int frames, long nanos) throws Exception {
         long begun = System.nanoTime();
         set("ticks", ++ticks);
+        while (!way.isEmpty() && way.peek().due <= ticks) LocalPipe.sendFar(FarRendererFixture.DIMENSION, way.poll().column);
         renderer.leaveBehind(bx, bz);
         if (stoodAt != null) timed("stood", () -> stoodAt.invoke(renderer, bx, bz));
         for (int frame = 1; frame <= frames; frame++) {
@@ -260,8 +272,12 @@ final class FarTrip implements AutoCloseable {
         plan();
         timed("request", () -> request.invoke(renderer));
         server.tick(List.of(player));
+        if (delay > 0 || !way.isEmpty())
+            for (LocalPipe.FarColumn sent; (sent = LocalPipe.pollFarReal(FarRendererFixture.DIMENSION)) != null; ) way.add(new Way(ticks + delay, sent));
         mostColumns = Math.max(mostColumns, columns.size());
     }
+
+    boolean onItsWay(long key) { return way.stream().anyMatch(sent -> sent.column.key() == key); }
 
     void ticks(int count) throws Exception { for (int i = 0; i < count; i++) tick(1, 0); }
 
@@ -427,7 +443,7 @@ final class FarTrip implements AutoCloseable {
 
     /** Nothing left to ask for, to come or to mesh. */
     boolean settled() throws Exception {
-        return drawn(view(bx, bz)) == view(bx, bz).size() && requested.isEmpty() && due.isEmpty() && building.isEmpty()
+        return drawn(view(bx, bz)) == view(bx, bz).size() && requested.isEmpty() && way.isEmpty() && due.isEmpty() && building.isEmpty()
                 && !LocalPipe.hasFar(FarRendererFixture.DIMENSION);
     }
 

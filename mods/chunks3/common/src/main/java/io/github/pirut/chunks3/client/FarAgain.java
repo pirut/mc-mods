@@ -20,19 +20,20 @@ final class FarAgain {
     private final LongOpenHashSet open = new LongOpenHashSet();
     private Long2IntOpenHashMap unanswered = new Long2IntOpenHashMap();
 
-    /** Takes a new plan's keys, after {@link #letGo} has told of those that never came: in its order: those never tried first, then the others, the longest ago first. */
-    void plan(LongArrayList keys) {
+    /**
+     * Takes a new plan's keys, after {@link #letGo} has told of those that never came: in its order those never tried,
+     * then the others, the longest ago first. Those that may not be asked for {@code yet} are left out until a later
+     * plan, or they would use up the looks of {@link #next}, which every plan begins again.
+     */
+    void plan(LongArrayList keys, LongPredicate yet) {
         at = 0;
-        plan = keys;
-        if (unanswered.isEmpty()) return;
         LongArrayList untried = new LongArrayList(keys.size()), tried = new LongArrayList();
         var still = new Long2IntOpenHashMap();
         for (int i = 0; i < keys.size(); i++) {
             long key = keys.getLong(i);
-            if (unanswered.containsKey(key)) {
-                still.put(key, unanswered.get(key));
-                tried.add(key);
-            } else untried.add(key);
+            boolean before = unanswered.containsKey(key);
+            if (before) still.put(key, unanswered.get(key));
+            if (yet.test(key)) (before ? tried : untried).add(key);
         }
         FarRequests.sortByRank(tried, still::get);
         untried.addAll(tried);
