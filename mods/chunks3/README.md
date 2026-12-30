@@ -96,7 +96,8 @@ chunk-loader mods keep their cubes loaded (`chunkLoaderCubeLimit` in `config/chu
 Horizons is paused in cubic dimensions, since Chunks3 draws its own distant terrain. On Fabric most mod-compat
 mixins are skipped for now, as in Earth Platform.
 
-Not compatible: C2Chunk, another cubic-chunks engine. It overrides the world's height and the dimension types
+Not compatible: Earth Platform (below 0.2.0), which carries its own copy of this engine; remove one of the two.
+Also C2Chunk, another cubic-chunks engine. It overrides the world's height and the dimension types
 Chunks3 builds on, so the game refuses to start with both installed (an "incompatible" dependency on NeoForge,
 "breaks" on Fabric).
 
