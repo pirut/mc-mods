@@ -131,13 +131,14 @@ final class FarMesher {
     /**
      * The column's opaque faces, 4 ints each, grouped as {@link #GROUPS} with {@code counts}
      * faces per group in order, the points of its smooth ground (see {@link FarSmoothGround}) or null, and
-     * its water, drawn see-through after everything opaque.
+     * its water, drawn see-through after everything opaque, and in {@code foot} how far in blocks its
+     * faces reach under its base, as a negative number, or 0.
      */
     record Built(long key, int version, int[] quads, int[] counts, @Nullable int[] grid, @Nullable int[] colours, @Nullable Part water,
-                 @Nullable Part[] waterWalls, float waterMinY, float waterMaxY) {
+                 @Nullable Part[] waterWalls, float waterMinY, float waterMaxY, float foot) {
         Built(long key, int version, int[] quads, int[] counts, @Nullable int[] grid, @Nullable Part water, @Nullable Part[] waterWalls,
               float waterMinY, float waterMaxY) {
-            this(key, version, quads, counts, grid, null, water, waterWalls, waterMinY, waterMaxY);
+            this(key, version, quads, counts, grid, null, water, waterWalls, waterMinY, waterMaxY, 0.0F);
         }
         /** What is uploaded after the faces: smooth ground's points, or a blocky column's top colours (see {@link FarColumnMesh#colours}), or null. */
         @Nullable int[] points() { return grid != null ? grid : colours; }
