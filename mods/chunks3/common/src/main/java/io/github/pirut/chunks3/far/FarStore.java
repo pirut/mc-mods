@@ -107,14 +107,18 @@ public final class FarStore implements AutoCloseable {
                              @Nullable byte[] bytes, @Nullable Supplier<byte[]> supplier) {}
 
     /**
-     * How often the ground under each key changed this session. Whoever makes a column reads its key's epoch before
-     * reading the ground, and the column is kept only while that is still the key's epoch.
+     * When the ground under each key last changed this session, by a count of all such changes. Whoever makes a column
+     * reads its key's epoch before reading the ground, and the column is kept only while that is still the key's epoch.
      */
     static final class Epochs {
         private final Map<Long, Integer> changed = new ConcurrentHashMap<>();
         /** The epoch of every key not in {@link #changed}; higher than any epoch given out before the last reset. */
         private volatile int base;
-        private int highest;
+        /** The changes so far, set once the last of them shows in {@link #of}. */
+        private volatile int highest;
+
+        /** Every change up to this count shows in what {@link #of} says from now on, and none after it is counted yet. */
+        int now() { return highest; }
 
         int of(long key) {
             // In this order: reset() raises the base before it forgets the keys, so none is ever seen to go back.
@@ -124,15 +128,17 @@ public final class FarStore implements AutoCloseable {
         }
 
         synchronized void bump(long key) {
-            int next = of(key) + 1;
+            int next = highest + 1;
             changed.put(key, next);
-            highest = Math.max(highest, next);
+            highest = next;
             if (changed.size() > MAX_EPOCHS) reset();
         }
 
         /** Every key's ground may have changed. */
         synchronized void reset() {
-            base = ++highest;
+            int next = highest + 1;
+            base = next;
+            highest = next;
             changed.clear();
         }
     }

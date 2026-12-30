@@ -236,8 +236,8 @@ public final class FarServer {
 
         boolean hasDirect() { return packet != null || sections != null; }
 
-        LocalPipe.FarColumn toLocal() {
-            return new LocalPipe.FarColumn(key, bottom, sections, drops, packet, preview, size());
+        LocalPipe.FarColumn toLocal(@Nullable CubePayloads.FarAsOf said) {
+            return new LocalPipe.FarColumn(key, bottom, sections, drops, packet, preview, size(), said);
         }
 
         /** Its fingerprint (see {@link FarPrints}), worked out once. */
@@ -360,6 +360,8 @@ public final class FarServer {
         Entry get(long key) { return stripe(key).get(key); }
         /** To be read before the ground a column is made from, or the disk it is read from, and given to {@link #put}. */
         int epoch(long key) { return epochs.of(key); }
+        /** The changes counted so far: a key whose {@link #epoch} is no higher has not changed since. */
+        int now() { return epochs.now(); }
         /** Keeps a column, unless its key was taken out since {@code epoch} was read: its ground has changed since. */
         void put(long key, Entry column, int epoch) { stripe(key).put(key, column, epoch); }
         /** Counts a column by its size as it is now, if it is held. */
@@ -847,6 +849,9 @@ public final class FarServer {
         final LongOpenHashSet sent = new LongOpenHashSet();
         /** What was last sent of each column sent with a guess and not yet replaced, while the player may hold it. */
         final Long2ObjectOpenHashMap<Held> held = new Long2ObjectOpenHashMap<>();
+        /** The number of the last {@link CubePayloads.FarCheck} read, and what was last said of the columns sent since, this tick. */
+        int heard;
+        @Nullable CubePayloads.FarAsOf said;
         /** Provisional columns made again, sent once nothing asked for and no edit waits. */
         final Long2ObjectLinkedOpenHashMap<Entry> later = new Long2ObjectLinkedOpenHashMap<>();
         /** Where the player stood when the ready remakes were last put in order. */
@@ -977,7 +982,11 @@ public final class FarServer {
             keysLeft -= allowed;
             return allowed;
         }
-        void tick() { keysLeft = Math.min(KEYS_AT_ONCE, keysLeft + KEYS_PER_TICK); }
+        void tick() {
+            keysLeft = Math.min(KEYS_AT_ONCE, keysLeft + KEYS_PER_TICK);
+            // The client may have begun its world anew over the same connection, as on respawning: said again each tick.
+            said = null;
+        }
         /** Stand-ins that may still go this tick. */
         int standInsLeft;
         /** Where the stand-ins' data was last fetched round. */
@@ -1132,8 +1141,13 @@ public final class FarServer {
             if (SCHEDULE) synchronized (session.waiting) { session.waiting.again(); }
             return;
         }
-        int allowed = session.allowed(keys.length);
-        for (int i = 0; i < keys.length; i++) {
+        request(session, keys, keys.length, session.allowed(keys.length));
+    }
+
+    /** Queues the first {@code count} of the columns asked for; those past the first {@code allowed} are refused. */
+    private void request(Session session, long[] keys, int count, int allowed) {
+        int bx = session.bx, bz = session.bz;
+        for (int i = 0; i < count; i++) {
             long key = keys[i];
             if (!Far.valid(key)) continue;
             if (i >= allowed) { session.refuse(key); continue; }
@@ -1185,6 +1199,57 @@ public final class FarServer {
             }
             else workers.execute(() -> make(session, key, zoomed, request));
         }
+    }
+
+    /** Tells one run of a world's far server from the next, whose count of changes begins anew. */
+    private final int stamp = java.util.concurrent.ThreadLocalRandom.current().nextInt();
+    private int same;
+
+    /**
+     * Columns a player holds and asks for again, with what was said of them when they were sent: those whose ground has
+     * not changed since are named at once, with nothing read or made, and count as sent now; the others are asked for.
+     */
+    public void check(ServerPlayer player, CubePayloads.FarCheck check) {
+        if (closed || check.keys().length == 0) return;
+        Session session = session(player);
+        session.at(player.getBlockX(), player.getBlockZ());
+        session.heard = check.serial();
+        long[] keys = check.keys(), others = new long[keys.length];
+        long[] named = new long[keys.length + 63 >> 6];
+        boolean told = check.stamp() == stamp && Platform.INSTANCE.canSendToPlayer(player, CubePayloads.FarSame.TYPE), any = false;
+        int allowed = session.allowed(keys.length), count = 0;
+        for (int i = 0; i < allowed; i++) {
+            if (told && stillSame(session, keys[i], check.asOf()[i])) {
+                named[i >> 6] |= 1L << i;
+                any = true;
+                same++;
+            } else others[count++] = keys[i];
+        }
+        int past = keys.length - allowed;
+        System.arraycopy(keys, allowed, others, count, past);
+        if (any) Platform.INSTANCE.sendToPlayer(player, new CubePayloads.FarSame(check.serial(), named));
+        request(session, others, count + past, count);
+    }
+
+    /** Whether a real column sent {@code asOf} then is still what this player would be sent, which it then counts as. */
+    private boolean stillSame(Session session, long key, int asOf) {
+        if (asOf <= 0 || !Far.valid(key) || cache.epoch(key) >= asOf || Far.level(key) < Far.MIN_LEVEL && !blocks) return false;
+        if (!Far.near(key, session.bx, session.bz) && !Far.inReach(key, session.bx, session.bz)) return false;
+        // A build summarized and not taken in yet: the next tick notes the change.
+        if (Far.level(key) > Far.EDIT_LEVELS && !rebuilt.isEmpty()) return false;
+        // Something of it is still to be sent, or a guess was the last that was.
+        if (session.held.containsKey(key) || session.outbox.contains(key) || session.waits(key) != null) return false;
+        session.refused.remove(key);
+        session.sent.add(key);
+        return true;
+    }
+
+    /** What to say of a real column about to be sent (see {@link CubePayloads.FarAsOf}): 0 if it is guessed, or its ground has changed since it was made. */
+    private CubePayloads.FarAsOf said(Session session, Entry entry) {
+        // In this order: a change counted by now shows in the epoch, and a later one is found by its count.
+        int now = cache.now(), asOf = !entry.provisional && cache.epoch(entry.key) == entry.epoch ? now + 1 : 0;
+        CubePayloads.FarAsOf last = session.said;
+        return last != null && last.asOf() == asOf && last.heard() == session.heard ? last : new CubePayloads.FarAsOf(stamp, asOf, session.heard);
     }
 
     /** Whether a player may queue one more column, once one that only an older plan asked for has made way if it must. */
@@ -2103,7 +2168,7 @@ public final class FarServer {
                 guesses.follow(entry.key);
             }
         }
-        return sendEntry(player, dimension, local, entry);
+        return sendEntry(player, session, dimension, local, entry);
     }
 
     private void unhold(long key) {
@@ -2292,11 +2357,17 @@ public final class FarServer {
         return out;
     }
 
-    private int sendEntry(ServerPlayer player, ResourceKey<Level> dimension, boolean local, Entry entry) {
-        if (local && entry.hasDirect() && LocalPipe.sendFar(dimension, entry.toLocal())) return 0;
+    private int sendEntry(ServerPlayer player, Session session, ResourceKey<Level> dimension, boolean local, Entry entry) {
+        CubePayloads.FarAsOf said = entry.preview ? null : said(session, entry);
+        if (local && entry.hasDirect() && LocalPipe.sendFar(dimension, entry.toLocal(said))) return 0;
         CubePayloads.FarColumnData wire = wire(entry);
+        int size = wire.size();
+        if (said != null && said != session.said && Platform.INSTANCE.canSendToPlayer(player, CubePayloads.FarAsOf.TYPE)) {
+            Platform.INSTANCE.sendToPlayer(player, session.said = said);
+            size += CubePayloads.FarAsOf.SIZE;
+        }
         Platform.INSTANCE.sendToPlayer(player, wire);
-        return wire.size();
+        return size;
     }
 
     public int cached() { return cache.size(); }
@@ -2317,6 +2388,8 @@ public final class FarServer {
     }
     /** Columns skipped because their player had moved far away before their turn came. */
     public int skipped() { return skipped.get(); }
+    /** Columns asked for again and only said to be the same. */
+    public int same() { return same; }
     /** Edited columns remade the same as before, so not sent again. */
     public int unchanged() { return unchanged.get(); }
 
