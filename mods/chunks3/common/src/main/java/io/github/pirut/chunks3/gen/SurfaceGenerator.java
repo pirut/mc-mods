@@ -439,9 +439,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         Column made = new Column(h, w, surface, layers, min, max, maxWater, lackedSince(mark));
         if (columns.size() > MemoryPressure.scaled(8192)) columns.clear();
         columns.put(key, made);
-        if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
-        if (made.passing == null) maxGrounds.putIfAbsent(key, max);
-        else lackingMaxGrounds.put(key, new Highest(max, made.passing));
+        keepMaxGround(key, max, made.passing);
         return made;
     }
 
@@ -575,18 +573,22 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             if (lacking.passing.getAsBoolean()) return lacking.y;
             lackingMaxGrounds.remove(key, lacking);
         }
-        if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
         // Worked out outside the map: inside computeIfAbsent the map's bin stayed locked across the terrain reads
         // (a download, at worst), holding up other workers and the thread that sheds caches when memory is short.
         long mark = lackMark();
         int max = columnMaxGround(cx << 4, cz << 4);
-        java.util.function.BooleanSupplier passing = lackedSince(mark);
-        if (passing == null) maxGrounds.putIfAbsent(key, max);
-        else {
+        keepMaxGround(key, max, lackedSince(mark));
+        return max;
+    }
+
+    private void keepMaxGround(long key, int max, @Nullable java.util.function.BooleanSupplier passing) {
+        if (passing == null) {
+            if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
+            maxGrounds.putIfAbsent(key, max);
+        } else {
             if (lackingMaxGrounds.size() > MemoryPressure.scaled(32768)) lackingMaxGrounds.clear();
             lackingMaxGrounds.put(key, new Highest(max, passing));
         }
-        return max;
     }
 
     /** Drops column caches that are over the short cap. Called when memory runs short, from the watcher thread. */

@@ -407,6 +407,20 @@ class FarColumnHooksTest {
         }
     }
 
+    @Test void columnsMadeWithoutTheirDataKeepNoMoreHighestGroundsThanOthers() throws Exception {
+        Forest forest = new Forest();
+        forest.flooded = true;
+        var field = SurfaceGenerator.class.getDeclaredField("lackingMaxGrounds");
+        field.setAccessible(true);
+        var kept = (java.util.Map<?, ?>) field.get(forest);
+        int cap = io.github.pirut.chunks3.util.MemoryPressure.scaled(32768), most = 0;
+        for (int made = 0; made < cap + 500; made++) {
+            assertEquals(66, forest.lowestGround(made & 255, made >> 8));
+            most = Math.max(most, kept.size());
+        }
+        assertTrue(most > 0 && most <= cap + 1, most + " kept");
+    }
+
     @Test void aReadThatFailsLeavesNoArrayBehind() throws Exception {
         Halves halves = new Halves();
         var kept = new java.util.ArrayList<java.util.Map<?, ?>>();
