@@ -71,6 +71,9 @@ final class FarWaterBuffers {
 
         /** Compact id of the backing shared buffer, for grouping non-blended depth-only passes. */
         int bufferId() { return buffer == null ? 0 : buffer.id; }
+
+        /** Bytes of its vertices kept in Java's memory too. */
+        int copied() { return cpuVertices == null ? 0 : cpuVertices.length; }
     }
 
     /** Vertex buffers by format (two only while a shader pack comes or goes), each with its vertex array. */
@@ -253,7 +256,7 @@ final class FarWaterBuffers {
 
     /**
      * Draws {@code mesh} clipped to region-local {@code [minLocalY, maxLocalY]} so shader-pack water colour matches
-     * the GPU clip planes used in the depth passes.
+     * the GPU clip planes used in the depth passes. A mesh drawn so for the first time is read back, and that copy kept.
      */
     void drawClipped(Mesh mesh, float minLocalY, float maxLocalY) {
         if (mesh.indexCount == 0 || mesh.buffer == null) return;

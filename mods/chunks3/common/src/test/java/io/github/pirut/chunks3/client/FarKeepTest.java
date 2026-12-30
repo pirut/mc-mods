@@ -19,6 +19,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /** Going away and back, through the real renderer and the real far server (see {@link FarTrip}). */
 @Timeout(120)
@@ -54,7 +56,7 @@ class FarKeepTest {
     /** Bytes held beside what the view wants, counted column by column. */
     private long keptBytes() throws Exception {
         var wanted = (LongOpenHashSet) trip.get("wantedKeys");
-        return trip.columns.values().stream().filter(column -> !wanted.contains(column.key)).mapToLong(column -> column.ownBytes + column.bytes).sum();
+        return trip.columns.values().stream().filter(column -> !wanted.contains(column.key)).mapToLong(column -> column.ownBytes + column.copies + column.bytes).sum();
     }
 
     private void loadAndLeave() throws Exception {
@@ -141,6 +143,147 @@ class FarKeepTest {
         assertTrue(gold(key));
     }
 
+    /**
+     * Asked for at home, on its way while the player goes off, far enough for the server to forget, and arriving once
+     * the player is home again: it is from before what was built meanwhile, and says nothing of what the server knows.
+     */
+    @ParameterizedTest @ValueSource(ints = {3000, AWAY}) void anAnswerOnItsWayWhileThePlayerWasGoneIsNotTheLastWord(int step) throws Exception {
+        long key = Far.key(1, 6, 0);
+        trip.go(0, 0);
+        trip.settle(3000);
+        // Off and back, so that all is asked for once more.
+        fly(step, 3);
+        trip.ticks(400);
+        assertFalse(trip.sent().contains(key));
+        fly(-step, 3);
+        trip.installing = false;
+        for (int i = 0; i < 500 && !trip.sent().contains(key); i++) trip.tick(1, 1_000_000);
+        assertTrue(trip.sent().contains(key) && trip.requested.containsKey(key), "sent, and not here yet");
+        fly(step, 3);
+        trip.ticks(220);
+        assertFalse(trip.sent().contains(key));
+        build(13, 1);
+        trip.ticks(20);
+        fly(-step, 3);
+        trip.installing = true;
+        trip.settle(3000);
+        trip.ticks(20);
+        trip.settle(3000);
+        assertTrue(gold(key));
+        assertTrue(trip.sent().contains(key));
+        trip.asked.clear();
+        trip.ticks(100);
+        assertEquals(0, trip.asked.size(), "and it is not asked for for ever");
+    }
+
+    /** In steps, the first shorter than {@link FarRenderer#leaveBehind} takes for a jump. */
+    private void fly(int step, int steps) throws Exception {
+        for (int i = 0; i < steps; i++) {
+            trip.go(trip.bx + step, 0);
+            trip.tick(1, 1_000_000);
+        }
+    }
+
+    /** A replay recorded from a snapshot has only what is sent after it, besides what is in it. */
+    @Test void whatASnapshotForAReplayLeavesOutIsAskedForAgain() throws Exception {
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.go(3000, 0);
+        trip.settle(3000);
+        trip.ticks(1400);
+        var left = new LongOpenHashSet();
+        for (var column : trip.columns.values()) if (column.kept) left.add(column.key);
+        var sure = new LongOpenHashSet(left);
+        sure.removeAll(((FarPlanHeld) trip.get("plannerHeld")).unsure.marked());
+        assertTrue(sure.size() > 100, sure.size() + " left behind that the server still counts on");
+        trip.renderer.snapshot(packet -> {});
+        trip.asked.clear();
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.ticks(20);
+        trip.settle(3000);
+        for (long key : left) if (((LongOpenHashSet) trip.get("wantedKeys")).contains(key)) assertTrue(trip.asked.contains(key));
+    }
+
+    @Test void aSmallBudgetKeepsTheCoarserLevelsOfAViewWhole() throws Exception {
+        trip.go(0, 0);
+        trip.settle(3000);
+        long view = keptBytes(trip.columns.keySet());
+        trip.set("keep", new FarKeepBudget(view * 6 / 10));
+        trip.go(AWAY, 0);
+        trip.settle(3000);
+        trip.ticks(200);
+        assertTrue(keptBytes() > view / 2, keptBytes() + " of " + view);
+        var own = FarTrip.view(0, 0);
+        int drawable = trip.drawable(own, 0, 0);
+        assertTrue(drawable * 100 >= 50 * own.size(), drawable + " of " + own.size());
+        // All of the levels from some one up, and none below.
+        int[] held = new int[Far.MAX_LEVEL + 1], all = new int[Far.MAX_LEVEL + 1];
+        for (long key : own) {
+            all[Far.level(key)]++;
+            if (trip.columns.containsKey(key)) held[Far.level(key)]++;
+        }
+        int partly = 0;
+        for (int level = Far.MIN_LEVEL; level <= Far.MAX_LEVEL; level++) {
+            if (held[level] > 0 && held[level] < all[level]) partly++;
+            if (level > Far.MIN_LEVEL && held[level - 1] > 0) assertEquals(all[level], held[level]);
+        }
+        assertTrue(partly <= 1);
+    }
+
+    private long keptBytes(it.unimi.dsi.fastutil.longs.LongSet of) {
+        return trip.columns.values().stream().filter(column -> of.contains(column.key)).mapToLong(column -> column.ownBytes + column.copies + column.bytes).sum();
+    }
+
+    /** All of a view wanted again and none of it woken yet, as in the tick a player comes home with no room to spare. */
+    @Test void takingAWholeViewBackIntoUseIsSharedOutOverTicks() throws Exception {
+        loadAndLeave();
+        int before = kept().size();
+        assertTrue(before > 4 * 512);
+        trip.set("wantedKeys", new LongOpenHashSet(trip.columns.keySet()));
+        trip.set("keep", new FarKeepBudget(0));
+        trip.set("ticks", ++trip.ticks);
+        trip.renderer.evictSlice();
+        int woken = before - kept().size();
+        assertTrue(woken > 0 && woken <= 4 * 512, woken + " in one tick");
+        assertEquals(before, kept().size() + woken);
+    }
+
+    @Test void aColumnLeftAgainBeforeItWasWokenStaysLaidBy() throws Exception {
+        loadAndLeave();
+        int before = kept().size();
+        var waking = (it.unimi.dsi.fastutil.longs.LongArrayList) trip.get("waking");
+        waking.addAll(FarTrip.view(0, 0));
+        trip.tick(1, 0);
+        assertTrue(waking.isEmpty() || waking.size() < FarTrip.view(0, 0).size());
+        assertEquals(before, kept().size());
+    }
+
+    /** Shader packs that clip water by height have it kept in Java's memory too. */
+    @Test void copiesOfWaterCount() throws Throwable {
+        loadAndLeave();
+        var column = kept().first();
+        var water = FarRendererFixture.hollow(FarWaterBuffers.Mesh.class);
+        FarRendererFixture.set(FarWaterBuffers.Mesh.class, water, "cpuVertices", new byte[5000]);
+        column.water = water;
+        assertEquals(5000, column.waterCopies());
+        long before = tracked();
+        java.lang.invoke.MethodHandles.privateLookupIn(FarRenderer.class, java.lang.invoke.MethodHandles.lookup())
+                .findVirtual(FarRenderer.class, "copied", java.lang.invoke.MethodType.methodType(void.class, FarRenderer.Column.class, int.class))
+                .invoke(trip.renderer, column, column.waterCopies());
+        assertEquals(before + 5000, tracked());
+        assertEquals(keptBytes(), tracked());
+        column.water = null;
+        trip.call("evict", column);
+        assertEquals(keptBytes(), tracked());
+        assertEquals(0L, trip.get("copyBytes"));
+    }
+
+    /** What the renderer counts as kept. */
+    private long tracked() throws Exception {
+        return (long) trip.get("ownBytes") + (long) trip.get("copyBytes") + (long) trip.get("vertexBytes") - (long) trip.get("wantedBytes");
+    }
+
     @Test void theColumnsKeptAreAskedForAfterAllThoseMissing() throws Exception {
         loadAndLeave();
         var gone = new LongOpenHashSet();
@@ -180,6 +323,7 @@ class FarKeepTest {
             trip.go(trip.bx + 30, 0);
             trip.tick(1, 1_000_000);
             long now = keptBytes();
+            assertEquals(now, tracked(), "counted right at every tick, plans being made meanwhile");
             most = Math.max(most, now);
             longestOver = Math.max(longestOver, over = now > budget ? over + 1 : 0);
         }
@@ -194,8 +338,7 @@ class FarKeepTest {
         assertEquals(trip.columns.values().stream().mapToLong(column -> column.bytes).sum(), trip.get("vertexBytes"));
         trip.settle(3000);
         trip.ticks(30);
-        long tracked = (long) trip.get("ownBytes") + (long) trip.get("vertexBytes") - (long) trip.get("wantedBytes");
-        assertEquals(keptBytes(), tracked);
+        assertEquals(keptBytes(), tracked());
     }
 
     @Test void theLongestUnwantedGoFirst() throws Exception {
@@ -271,27 +414,111 @@ class FarKeepTest {
         assertTrue(FarKeepBudget.columns(59_000) >= 4000);
     }
 
+    @Test void nothingIsKeptWhereThePlayerSaysSo() {
+        String before = System.getProperty("chunks3.far.keepMb");
+        try {
+            System.setProperty("chunks3.far.keepMb", "0");
+            assertEquals(0, FarKeepBudget.here().bytes());
+            System.setProperty("chunks3.far.keepMb", "20");
+            assertEquals(20 << 20, FarKeepBudget.here().bytes());
+        } finally {
+            if (before == null) System.clearProperty("chunks3.far.keepMb");
+            else System.setProperty("chunks3.far.keepMb", before);
+        }
+    }
+
     @Test void aColumnIsUnsureOnceItWasFarAwayUntilItsAnswer() {
         var unsure = new FarUnsure();
         long key = Far.key(3, 0, 0);
         var held = new LongOpenHashSet(new long[] {key});
-        int width = Far.width(3), edge = (Far.SLACK - FarUnsure.MARGIN) * width;
-        unsure.stood(held, new int[] {0, 0, edge, 0});
+        int width = Far.width(3), edge = FarUnsure.reach(3) * width;
+        unsure.stood(held, new int[] {1, 0, 0, 2, edge, 0});
         assertFalse(unsure.ask(key, true, 0, 0), "never out of the server's sight");
         // Only passed through, between two plans.
-        unsure.stood(held, new int[] {0, 0, edge + width, 0, 0, 0});
+        unsure.stood(held, new int[] {3, 0, 0, 4, edge + width, 0, 5, 0, 0});
         assertFalse(unsure.ask(key, false, edge + width, 0), "not while it is far, still looked at through a zoom");
         assertTrue(unsure.ask(key, false, 0, 0));
         assertTrue(unsure.ask(key, false, 0, 0), "until it comes");
-        unsure.sure(key);
+        unsure.answered(key, 5);
         assertFalse(unsure.ask(key, true, 0, 0));
         // Zoomed in on again after a while: asked for from afar, once.
-        unsure.stood(held, new int[] {2 * edge, 0});
+        unsure.stood(held, new int[] {6, 2 * edge, 0});
         assertTrue(unsure.ask(key, true, 2 * edge, 0));
-        unsure.sure(key);
-        unsure.stood(held, new int[] {2 * edge, 0});
+        unsure.answered(key, 7);
+        unsure.stood(held, new int[] {8, 2 * edge, 0});
         assertFalse(unsure.ask(key, false, 2 * edge, 0));
         assertTrue(unsure.ask(key, false, 0, 0), "and again on going there");
+    }
+
+    /** Level 0, 3,600 blocks off and back in steps no longer than a jump, the first answer coming only then. */
+    @Test void anAnswerToARequestFromBeforeTheColumnWasFarMakesNothingSure() {
+        var unsure = new FarUnsure();
+        long key = Far.key(0, 20, 0);
+        var held = new LongOpenHashSet(new long[] {key});
+        unsure.stood(held, new int[] {10, 0, 0});
+        unsure.stood(held, new int[] {20, 3600, 0});
+        unsure.stood(held, new int[] {30, 0, 0});
+        assertTrue(unsure.ask(key, false, 0, 0));
+        unsure.answered(key, 15);
+        assertEquals(1, unsure.size());
+        assertTrue(unsure.ask(key, false, 0, 0), "asked for again");
+        unsure.answered(key, 31);
+        assertEquals(0, unsure.size());
+        // Not held when it was asked for, and unsure from the start.
+        long other = Far.key(0, 21, 0);
+        unsure.answered(other, 15);
+        assertTrue(unsure.ask(other, false, 0, 0));
+    }
+
+    @Test void longAgoIsNotKnownAndSoNotTrusted() {
+        var unsure = new FarUnsure();
+        long key = Far.key(3, 0, 0);
+        for (int tick = 0; tick < 20_000; tick++) unsure.stood(new LongOpenHashSet(), new int[] {tick, tick & 63, 0});
+        unsure.answered(key, 5);
+        assertEquals(1, unsure.size());
+        unsure.answered(key, 19_990);
+        assertEquals(0, unsure.size());
+    }
+
+    @Test void anAnswerIsTakenForTheOldestRequestItCanBelongTo() {
+        var asks = new FarAsks();
+        assertEquals(7, asks.answered(1, 7, 10));
+        assertEquals(FarAsks.NONE, asks.answered(1, FarAsks.NONE, 10));
+        asks.letGo(1, 100, 300);
+        // Asked again at 301; the first to come may be for the first request, the next for the second.
+        assertEquals(100, asks.answered(1, 301, 310));
+        assertEquals(301, asks.answered(1, 311, 320));
+        assertEquals(311, asks.answered(1, FarAsks.NONE, 330));
+        assertEquals(FarAsks.NONE, asks.answered(1, FarAsks.NONE, 331));
+        // No answer is that long on its way.
+        asks.letGo(2, 100, 300);
+        assertEquals(5000, asks.answered(2, 5000, 5001));
+        asks.letGo(3, -5, 0);
+        assertEquals(-5, asks.answered(3, 2, 3));
+    }
+
+    @Test void askingAgainLeavesRoomForNewLandAndWhatNeverComesGoesLast() {
+        var again = new FarAgain();
+        var plan = new it.unimi.dsi.fastutil.longs.LongArrayList();
+        for (int i = 0; i < 3000; i++) plan.add(i);
+        var came = new LongOpenHashSet();
+        int window = 512;
+        // The first 600 are never answered; plans follow each other, and requests are let go of at every other one.
+        for (int turn = 0; turn < 200 && came.size() < 2400; turn++) {
+            var keys = new it.unimi.dsi.fastutil.longs.LongArrayList();
+            var left = new it.unimi.dsi.fastutil.longs.LongArrayList(plan);
+            left.removeIf((long key) -> came.contains(key));
+            again.plan(left);
+            assertTrue(again.waiting(window));
+            again.next(512, window, key -> false, keys);
+            assertTrue(keys.size() <= window / 4 && keys.size() > 0);
+            assertFalse(again.waiting(window) && keys.size() == window / 4);
+            for (long key : keys) {
+                if (key < 600) again.letGo(key, true, turn);
+                else { again.answered(key); came.add(key); }
+            }
+        }
+        assertEquals(2400, came.size());
     }
 
     /** The server forgets by {@link Far#near}: wherever it would, the column is unsure here, a little earlier. */
@@ -301,35 +528,61 @@ class FarKeepTest {
             int level = random.nextInt(Far.MAX_LEVEL + 1), bx = random.nextInt(4_000_000) - 2_000_000, bz = random.nextInt(4_000_000) - 2_000_000;
             long key = Far.key(level, Far.column(bx, level) + random.nextInt(500) - 250, Far.column(bz, level) + random.nextInt(500) - 250);
             if (!Far.near(key, bx, bz)) assertFalse(FarUnsure.near(key, bx, bz));
+            // And so it is for as long as a fast flight takes to tell the server.
+            if (!Far.near(key, bx + 1000, bz)) assertFalse(FarUnsure.near(key, bx, bz));
         }
     }
 
     @Test void answersEvictionsAndLostPlansChangeWhatIsUnsure() {
-        var unsure = new FarUnsure();
+        var known = new FarPlanHeld();
+        var unsure = known.unsure;
         var held = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<String>();
         var meshed = new LongOpenHashSet();
         long a = Far.key(2, 1, 1), b = Far.key(2, 2, 1), c = Far.key(2, 3, 1);
         var batch = new FarPlanColumns<String>();
-        for (long key : new long[] {a, b, c}) { batch.set(key, "x", true); batch.answered(key, true); }
-        batch.apply(held, meshed, unsure);
+        for (long key : new long[] {a, b, c}) {
+            batch.set(key, "x", true);
+            batch.grew(key, 100, 1);
+            batch.answered(key, 1);
+        }
+        assertEquals(200, batch.bytes(new LongOpenHashSet(new long[] {a, b})));
+        assertEquals(2, batch.columns(new LongOpenHashSet(new long[] {a, b})));
+        batch.apply(held, meshed, known, new int[] {1, 0, 0}, 2);
         assertEquals(0, unsure.size());
-        unsure.stood(held.keySet(), new int[] {5_000_000, 0});
+        batch = new FarPlanColumns<>();
+        batch.apply(held, meshed, known, new int[] {10, 5_000_000, 0, 20, 0, 0}, 20);
         assertEquals(3, unsure.size());
         batch = new FarPlanColumns<>();
-        batch.answered(a, true);
-        // Sent before the player went away: the server may have forgotten it since.
-        batch.answered(b, false);
+        batch.answered(a, 20);
+        // Asked for before the player went away: the server may have forgotten it since.
+        batch.answered(b, 5);
         batch.set(c, null, false);
-        batch.apply(held, meshed, unsure);
+        batch.grew(c, -100, -1);
+        batch.grew(a, 50, 0);
+        batch.kept(b, true);
+        batch.apply(held, meshed, known, new int[] {30, 0, 0}, 30);
         assertFalse(unsure.ask(a, true, 0, 0));
         assertTrue(unsure.ask(b, true, 0, 0));
         assertEquals(1, unsure.size());
+        assertEquals(150, known.bytes.get(a));
+        assertFalse(known.bytes.containsKey(c));
+        assertTrue(known.kept.contains(b));
         batch = new FarPlanColumns<>();
+        batch.answered(b, 31);
+        batch.left(b);
+        batch.apply(held, meshed, known, new int[] {32, 0, 0}, 32);
+        assertTrue(unsure.ask(b, true, 0, 0), "left out of a snapshot, whatever came before");
+        batch = new FarPlanColumns<>();
+        batch.grew(a, 7, 0);
         batch.whole();
         batch.set(a, "x", true);
+        batch.grew(a, 150, 1);
         batch.set(b, "x", true);
-        batch.apply(held, meshed, unsure);
+        batch.apply(held, meshed, known, new int[] {40, 0, 0}, 40);
+        assertEquals(150, known.bytes.get(a));
         assertTrue(unsure.ask(a, false, 0, 0), "an answer may have been lost with the plan that failed");
+        unsure.answered(a, 39);
+        assertTrue(unsure.ask(a, false, 0, 0), "nor is it known where the player was until then");
     }
 
     @Test void columnsHoldTheSameOnlyWhenEverythingInThemIs() {

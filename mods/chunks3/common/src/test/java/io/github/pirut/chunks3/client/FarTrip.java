@@ -59,6 +59,8 @@ final class FarTrip implements AutoCloseable {
     private final FarPlaces<FarRenderer.Column> places;
     private final ArrayDeque<Map.Entry<Integer, FarRenderer.Column>> building = new ArrayDeque<>();
     private final Map<String, Field> fields = new HashMap<>();
+    /** Whether what came is let in: off, it waits as if still on its way. */
+    boolean installing = true;
     private final MethodHandle apply, request, stoodAt, wake, grew;
     /** Keys asked for, each time. */
     final LongArrayList asked = new LongArrayList();
@@ -99,7 +101,7 @@ final class FarTrip implements AutoCloseable {
         request = find("request", MethodType.methodType(void.class));
         stoodAt = find("stoodAt", MethodType.methodType(void.class, int.class, int.class));
         wake = find("wakeSlice", MethodType.methodType(void.class));
-        grew = find("wantedGrew", MethodType.methodType(void.class, long.class));
+        grew = find("grew", MethodType.methodType(void.class, long.class, long.class, int.class));
     }
 
     private static MethodHandle find(String name, MethodType type) throws Exception {
@@ -240,7 +242,7 @@ final class FarTrip implements AutoCloseable {
         renderer.leaveBehind(bx, bz);
         if (stoodAt != null) timed("stood", () -> stoodAt.invoke(renderer, bx, bz));
         for (int frame = 1; frame <= frames; frame++) {
-            timed("install", renderer::installFrame);
+            if (installing) timed("install", renderer::installFrame);
             for (long wait; (wait = begun + nanos * frame / (frames + 1) - System.nanoTime()) > 0; ) java.util.concurrent.locks.LockSupport.parkNanos(wait);
         }
         mesh();
@@ -272,23 +274,25 @@ final class FarTrip implements AutoCloseable {
         var batch = (FarPlanColumns<FarRenderer.Column>) get("changedColumns");
         set("changedColumns", new FarPlanColumns<FarRenderer.Column>());
         if (has("plannedBatch")) set("plannedBatch", batch);
-        if (has("newBytes")) { set("newHeld", 0); set("newBytes", 0L); }
+        boolean asks = !CubicClient.inReplay();
+        int[] went = !has("stood") || !asks ? new int[0]
+                : (int[]) call(find("stood", MethodType.methodType(int[].class, int.class, int.class)), renderer, bx, bz);
         set("pendingPlan", CompletableFuture.supplyAsync(() -> {
-            try { take(batch, input); }
+            try { take(batch, input, went); }
             catch (Exception failed) { throw new IllegalStateException(failed); }
             return input.compute();
         }, (ExecutorService) get("PLANNER")));
     }
 
-    private void take(FarPlanColumns<FarRenderer.Column> batch, FarRenderer.PlanSnapshot input) throws Exception {
-        if (!has("plannerUnsure")) {
+    private void take(FarPlanColumns<FarRenderer.Column> batch, FarRenderer.PlanSnapshot input, int[] went) throws Exception {
+        if (!has("plannerHeld")) {
             batch.apply(input.columns(), input.meshed());
             return;
         }
-        Object unsure = get("plannerUnsure");
+        Object held = get("plannerHeld");
         call(MethodHandles.privateLookupIn(FarPlanColumns.class, MethodHandles.lookup())
-                .findVirtual(FarPlanColumns.class, "apply", MethodType.methodType(void.class, Long2ObjectOpenHashMap.class, LongOpenHashSet.class, unsure.getClass()))
-                , batch, input.columns(), input.meshed(), unsure);
+                .findVirtual(FarPlanColumns.class, "apply", MethodType.methodType(void.class, Long2ObjectOpenHashMap.class, LongOpenHashSet.class, held.getClass(), int[].class, int.class))
+                , batch, input.columns(), input.meshed(), held, went, input.tick());
     }
 
     /** The plan's input, unzoomed, its parts by name as an older build has fewer. */
@@ -315,8 +319,8 @@ final class FarTrip implements AutoCloseable {
                 case "asked" -> new Long2IntOpenHashMap();
                 case "tick" -> ticks;
                 case "out" -> new FarRenderer.PlanResult();
-                case "unsure" -> CubicClient.inReplay() ? null : get("plannerUnsure");
-                case "stood" -> call(find("stood", MethodType.methodType(int[].class, int.class, int.class)), renderer, bx, bz);
+                case "held" -> get("plannerHeld");
+                case "asks" -> !CubicClient.inReplay();
                 default -> types[i] == int.class ? (Object) 0 : types[i] == double.class ? (Object) 0.0 : types[i] == float.class ? (Object) 0F
                         : types[i] == boolean.class ? (Object) false : null;
             };
@@ -340,7 +344,7 @@ final class FarTrip implements AutoCloseable {
             long grown = MESH_BYTES[column.level] - column.bytes;
             column.bytes += grown;
             set("vertexBytes", (long) get("vertexBytes") + grown);
-            if (grew != null && ((LongOpenHashSet) get("wantedKeys")).contains(column.key)) call(grew, renderer, grown);
+            if (grew != null) call(grew, renderer, column.key, grown, 0);
             if (column.stale && column.due < 0) { column.due = ticks + 3; due.add(column); }
         }
         if (due.isEmpty()) return;
@@ -376,6 +380,36 @@ final class FarTrip implements AutoCloseable {
             if (column != null && column.meshed && !column.preview) drawn++;
         }
         return drawn;
+    }
+
+    /**
+     * How many of them can be drawn at their own level: a column is drawn in place of its four only while not all of
+     * them stand, each itself or by its own four.
+     */
+    int drawable(LongArrayList view, int bx, int bz) {
+        int drawn = 0;
+        for (int i = 0; i < view.size(); i++) {
+            long key = view.getLong(i);
+            if (!stands(key)) continue;
+            boolean whole = true;
+            for (int level = Far.level(key), x = Far.x(key), z = Far.z(key); whole && level < Far.MAX_LEVEL; level++, x >>= 1, z >>= 1)
+                for (int side = 0; side < 4; side++) whole &= ready(Far.key(level, (x & -2) + (side & 1), (z & -2) + (side >> 1)), bx, bz);
+            if (whole) drawn++;
+        }
+        return drawn;
+    }
+
+    private boolean stands(long key) {
+        var column = columns.get(key);
+        return column != null && column.meshed && !column.preview;
+    }
+
+    private boolean ready(long key, int bx, int bz) {
+        if (stands(key)) return true;
+        int level = Far.level(key), x = Far.x(key), z = Far.z(key);
+        if (level == Far.MIN_LEVEL || !Far.refined(level, x, z, bx, bz, Far.MIN_LEVEL)) return false;
+        for (int side = 0; side < 4; side++) if (!ready(Far.key(level - 1, 2 * x + (side & 1), 2 * z + (side >> 1)), bx, bz)) return false;
+        return true;
     }
 
     /** Nothing left to ask for, to come or to mesh. */

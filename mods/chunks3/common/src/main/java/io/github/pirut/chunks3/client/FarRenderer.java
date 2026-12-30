@@ -268,6 +268,8 @@ public final class FarRenderer {
     /** Whether the camera cruises high over the ground, and smoothing reaches down to {@link FarAtmosphere#FIRST_SMOOTH}. */
     private boolean cruising;
     private final Long2IntOpenHashMap requested = new Long2IntOpenHashMap();
+    /** Requests let go of whose answer may still come. */
+    private final FarAsks asks = new FarAsks();
     /**
      * Whether the server sends quick stand-ins for the coarsest levels' columns (see
      * {@link CubePayloads.FarPreviewRequest}), and when each was last asked for.
@@ -624,8 +626,9 @@ public final class FarRenderer {
             return heights != null && waterMinY <= waterMaxY
                     && (waterMinY < heights.hiddenBelow() || waterMaxY > heights.hiddenAbove());
         }
-        /** Face and water bytes uploaded for this column. */
+        /** Face and water bytes uploaded for this column, and bytes of its water kept in Java's memory too (see {@link FarWaterBuffers.Mesh#copied}). */
         long bytes;
+        int copies;
         /** About how much of Java's memory it takes, and what it holds as a number (see {@link FarContent}); a stand-in has none. */
         int ownBytes;
         final long print;
@@ -780,6 +783,13 @@ public final class FarRenderer {
         double minZ() { return z0; }
         double maxZ() { return z0 + Far.width(level); }
 
+        /** Bytes of its water kept in Java's memory now. */
+        int waterCopies() {
+            int copied = water == null ? 0 : water.copied();
+            for (var wall : waterWalls) if (wall != null) copied += wall.copied();
+            return copied;
+        }
+
         boolean hasWaterWalls() {
             return wallSides != 0;
         }
@@ -799,7 +809,8 @@ public final class FarRenderer {
             waterMinY = old.waterMinY;
             waterMaxY = old.waterMaxY;
             bytes = old.bytes;
-            old.bytes = 0;
+            copies = old.copies;
+            old.bytes = old.copies = 0;
             showingPreview = old.preview || old.showingPreview;
             meshed = true;
             split = old.split;
@@ -865,7 +876,7 @@ public final class FarRenderer {
         this.world = world;
         this.patch = ZoomCubes.ENABLED && ZOOM_PATCH ? new ZoomPatch(world) : null;
         this.biomes = world.client().registryAccess().registryOrThrow(Registries.BIOME);
-        requested.defaultReturnValue(Integer.MIN_VALUE / 2);
+        requested.defaultReturnValue(FarAsks.NONE);
         previewsAsked.defaultReturnValue(Integer.MIN_VALUE / 2);
         // Until the server says it makes them (see #scale), zoomed views stop at level 1.
         FarZoom.finest = Far.MIN_LEVEL;
@@ -875,7 +886,7 @@ public final class FarRenderer {
 
     private long diagnosticReceivedColumns, diagnosticReceivedEstimatedBytes;
     record PerfState(int wanted,int settled,int wantedInView,int settledInView,int held,int visible,int requested,int meshing,long ownedBytes,int drawnRanges,int replacements,long receivedColumns,long receivedEstimatedBytes,long javaBytes,int keptColumns,long keptBytes,long keepBudget,int askedAgain,int unchanged) {}
-    PerfState perfState() { return new PerfState(wanted,settled,wantedInView,settledInView,columns.size(),shown,requested.size(),meshing,vertexBytes(),drawnRanges(),replaced,diagnosticReceivedColumns,diagnosticReceivedEstimatedBytes,ownBytes,columns.size()-wantedHeld,keptBytes(),keep.bytes(),askedAgain,unchanged); }
+    PerfState perfState() { return new PerfState(wanted,settled,wantedInView,settledInView,columns.size(),shown,requested.size(),meshing,vertexBytes(),drawnRanges(),replaced,diagnosticReceivedColumns,diagnosticReceivedEstimatedBytes,ownBytes+copyBytes,columns.size()-wantedHeld,keptBytes(),keep.bytes(),askedAgain,unchanged); }
 
     public int columnCount() { return columns.size(); }
 
@@ -945,26 +956,34 @@ public final class FarRenderer {
     private long vertexBytes;
     private static final boolean TRACK_BYTES = !"false".equals(System.getProperty("chunks3.far.trackBytes"));
 
-    /** About how much of Java's memory the held columns take. */
-    private long ownBytes;
+    /** About how much of Java's memory the held columns take, and beside that their copies of water (see {@link Column#copies}). */
+    private long ownBytes, copyBytes;
     /** How much far terrain is kept that the view does not want. */
     private FarKeepBudget keep = FarKeepBudget.here();
     /** Of the columns held, those the view wants, and their bytes: from the last plan, and what came since. */
     private int wantedHeld;
     private long wantedBytes;
-    /** What of that came since the plan now being made was begun, which does not count it: while a view fills, several MB. */
-    private int newHeld;
-    private long newBytes;
 
-    private void wantedGrew(long bytes) {
+    /** What is held at a place takes so many bytes more, and is so many columns more: for the counts here and for the planner's. */
+    private void grew(long key, long bytes, int more) {
+        changedColumns.grew(key, (int) bytes, more);
+        if (!wantedKeys.contains(key)) return;
         wantedBytes += bytes;
-        newBytes += bytes;
+        wantedHeld += more;
+    }
+
+    /** Counts a column's copies of its water again, once they may have changed. */
+    private void copied(Column column, int copies) {
+        if (copies == column.copies) return;
+        grew(column.key, copies - column.copies, 0);
+        copyBytes += copies - column.copies;
+        column.copies = copies;
     }
 
     /** Columns asked for again as the server may have forgotten them (see {@link FarUnsure}), and those that came back the same. */
     private int askedAgain, unchanged;
 
-    private long keptBytes() { return vertexBytes + ownBytes - wantedBytes; }
+    private long keptBytes() { return vertexBytes + ownBytes + copyBytes - wantedBytes; }
 
     /** GPU memory of every uploaded column's faces and water, in bytes. */
     public long vertexBytes() {
@@ -1133,13 +1152,15 @@ public final class FarRenderer {
         }, (key, preview) -> {
             // A real column may have taken the place of the stand-in asked for along with it.
             previewsAsked.remove(key);
-            if (!preview) requested.remove(key);
+            if (!preview) answered(key);
         });
-        jumps++;
     }
 
-    /** Jumps so far (see {@link #leaveBehind}): what came before the last one may be older than what the server has forgotten since. */
-    private int jumps;
+    /** An answer for a real column came: closes its request, and tells the tick that was made (see {@link FarAsks}). */
+    private int answered(long key) {
+        again.answered(key);
+        return asks.answered(key, requested.remove(key), ticks);
+    }
 
     // Separate lanes keep a burst of stand-ins from occupying the real-column decoder.
     private static final int DECODE_AHEAD = Math.clamp(Integer.getInteger("chunks3.far.decodeAhead", 512), 1, 4096);
@@ -1190,7 +1211,6 @@ public final class FarRenderer {
         CompletableFuture<Column> decoded;
         /** For a local one: its handful is done, and {@link #made} or {@link #failure} is there to be read. */
         CompletableFuture<Void> prepared;
-        private final int jumpsBefore = jumps;
         private boolean started;
         @Nullable private Column made;
         @Nullable private Throwable failure;
@@ -1260,7 +1280,7 @@ public final class FarRenderer {
                 PerfFailures.record(PerfFailures.Stage.PACKET_DECODE, failed);
                 column = null;
             }
-            applyDecoded(key, preview, payload, column, jumpsBefore == jumps);
+            applyDecoded(key, preview, payload, column);
             work.installed();
             installedThisTick++;
             // A stand-in is charged what its unpacking took on the worker, as when it ran here: a burst of them must not
@@ -1298,19 +1318,21 @@ public final class FarRenderer {
         return column;
     }
 
-    private void applyDecoded(long key, boolean preview, @Nullable CubePayloads.FarColumnData payload, @Nullable Column column, boolean current) {
+    private void applyDecoded(long key, boolean preview, @Nullable CubePayloads.FarColumnData payload, @Nullable Column column) {
         previewsAsked.remove(key);
+        int asked = FarAsks.NONE;
         if (preview) {
             // Checked again: the real column may have been read since this one came.
             Column have = columns.get(key);
             if (have != null && !have.preview) return;
             previewsReceived++;
         }
-        else requested.remove(key);
+        else asked = answered(key);
         if (column == null) return;
         if (!preview) {
-            changedColumns.answered(key, current);
             Column have = columns.get(key);
+            // One sent unasked as it was built on says nothing of whether the server still counts on it to be held.
+            if (asked != FarAsks.NONE || have == null || have.preview) changedColumns.answered(key, asked);
             if (have != null && !have.preview && have.print == column.print) {
                 // The same again, as most asked for after coming back are: its mesh stands, and its neighbours'.
                 unchanged++;
@@ -1328,13 +1350,7 @@ public final class FarRenderer {
         columnsVersion++;
         int grown = column.ownBytes - (old == null ? 0 : old.ownBytes);
         ownBytes += grown;
-        if (wantedKeys.contains(key)) {
-            wantedGrew(grown);
-            if (old == null) {
-                wantedHeld++;
-                newHeld++;
-            }
-        }
+        grew(key, grown, old == null ? 1 : 0);
         places.add(column);
         link(column);
         column.unmasked = true;
@@ -1400,7 +1416,7 @@ public final class FarRenderer {
 
     /** Lets go of the bookkeeping kept for a column on top of the map, as it leaves the map. */
     private void forget(Column column) {
-        kept.remove(column);
+        takeBack(column);
         removeTop(column);
         staleMasks.remove(column);
         masked.remove(column);
@@ -1605,19 +1621,19 @@ public final class FarRenderer {
                     double tanHalfV = focal > 1e-4F ? 1.0 / focal : 0.0;
                     double tanHalfH = focal > 1e-4F && aspect > 1e-4 ? aspect / focal : 0.0;
                     var zoomMotion = new FarZoom.Motion(smoothVelX, smoothVelY, smoothVelZ, smoothYawRate, smoothPitchRate);
+                    boolean replay = CubicClient.inReplay();
+                    int[] went = replay ? new int[0] : stood(bx, bz);
                     var input = new PlanSnapshot(bx, bz, FarLead.at(bx, bz, motion.x * 20, motion.z * 20),
                             finest, currentHole, outer, lookX, lookZ, zoomView, eyePos,
                             curYaw, curPitch, patch == null || zoomView == null ? null : patch.ring(),
                             zoomMotion, tanHalfH, tanHalfV,
                             plannerColumns, plannerMeshed, walkSplit, zoomSplit, wantedKeys,
                             previewsOffered && PREVIEWS, previewsAsked.clone(), ticks, new PlanResult(),
-                            CubicClient.inReplay() ? null : plannerUnsure, stood(bx, bz));
+                            plannerHeld, !replay);
                     var batch = plannedBatch = changedColumns;
                     changedColumns = new FarPlanColumns<>();
-                    newHeld = 0;
-                    newBytes = 0;
                     pendingPlan = CompletableFuture.supplyAsync(() -> {
-                        batch.apply(input.columns, input.meshed, plannerUnsure);
+                        batch.apply(input.columns, input.meshed, input.held, went, input.tick);
                         return input.compute();
                     }, PLANNER);
                 }
@@ -1754,22 +1770,27 @@ public final class FarRenderer {
         if (planFailures++ == 0) Cubic.LOGGER.error("Far plan failed; planning again from every column", failure);
         else if (planFailures % 100 == 0) Cubic.LOGGER.warn("Far plan failed {} times: {}", planFailures, failure.toString());
         changedColumns.whole();
-        for (Column column : columns.values()) changedColumns.set(column.key, column, column.meshed);
+        for (Column column : columns.values()) {
+            changedColumns.set(column.key, column, column.meshed);
+            changedColumns.grew(column.key, (int) (column.ownBytes + column.copies + column.bytes), 1);
+            if (column.kept) changedColumns.kept(column.key, true);
+        }
     }
-    // Only the planner reads or writes these two maps, in submission order. A finished
+    // Only the planner reads or writes these, in submission order. A finished
     // result can be discarded without losing the batch applied before computing it.
     private final Long2ObjectOpenHashMap<Column> plannerColumns = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet plannerMeshed = new LongOpenHashSet();
-    private final FarUnsure plannerUnsure = new FarUnsure();
+    private final FarPlanHeld plannerHeld = new FarPlanHeld();
     private FarPlanColumns<Column> changedColumns = new FarPlanColumns<>();
     /** What the plan now being made was given, which the plan before it does not know of; null once it has taken over. */
     @Nullable private FarPlanColumns<Column> plannedBatch;
-    /** Where the player has been since the last plan began, x and z in turn, a place every few chunks (see {@link FarUnsure#stood}). */
+    /** Where the player has been since the last plan began, tick, x and z in turn, a place every few chunks (see {@link FarUnsure#stood}). */
     private final IntArrayList stood = new IntArrayList();
 
     private void stoodAt(int bx, int bz) {
         int end = stood.size();
         if (end == 0 || Math.abs((long) bx - stood.getInt(end - 2)) >= 64 || Math.abs((long) bz - stood.getInt(end - 1)) >= 64) {
+            stood.add(ticks);
             stood.add(bx);
             stood.add(bz);
         }
@@ -1777,29 +1798,30 @@ public final class FarRenderer {
 
     /** Hands those over to a plan, and starts over from where the player is. */
     private int[] stood(int bx, int bz) {
+        stood.add(ticks);
         stood.add(bx);
         stood.add(bz);
         int[] places = stood.toIntArray();
         stood.clear();
         return places;
     }
-    /** Held columns to ask for again after all the missing ones, and how far that got. */
-    private LongArrayList againPlan = new LongArrayList();
-    private int againAsked;
+
+    /** Held columns to ask for again after all the missing ones. */
+    private final FarAgain again = new FarAgain();
     private LongArrayList previewPlan = new LongArrayList();
     private int previewCursor, previewFrame = -1;
     private LongOpenHashSet wantedKeys = new LongOpenHashSet();
 
     /** Owned by one worker until completion. Column geometry is immutable after decode.
-     * The worker never reads a column's changing mesh, place, links or draw state, but for how many bytes its mesh
-     * takes and whether it is only kept, either of which may be a moment old. */
+     * The worker never reads a column's changing mesh, place, links or draw state: how many bytes it takes and whether it is
+     * only kept come with the changes, in {@code held}. {@code asks} is whether held columns may be asked for again. */
     record PlanSnapshot(int bx, int bz, @Nullable int[] lead, int finest, int hole, int outer,
             double lookX, double lookZ, @Nullable FarZoom view, Vec3 eye, float yaw, float pitch,
             @Nullable FarZoom.Ring ring, FarZoom.Motion motion, double tanHalfH, double tanHalfV,
             Long2ObjectOpenHashMap<Column> columns, LongOpenHashSet meshed,
             LongOpenHashSet walkSplit, LongOpenHashSet oldSplit, LongOpenHashSet oldWanted,
             boolean previews, Long2IntOpenHashMap asked, int tick, PlanResult out,
-            @Nullable FarUnsure unsure, int[] stood) {
+            @Nullable FarPlanHeld held, boolean asks) {
         PlanSnapshot(int bx, int bz, @Nullable int[] lead, int finest, int hole, int outer,
                 double lookX, double lookZ, @Nullable FarZoom view, Vec3 eye, float yaw, float pitch,
                 @Nullable FarZoom.Ring ring, Long2ObjectOpenHashMap<Column> columns, LongOpenHashSet meshed,
@@ -1807,10 +1829,9 @@ public final class FarRenderer {
                 boolean previews, Long2IntOpenHashMap asked, int tick, PlanResult out) {
             this(bx, bz, lead, finest, hole, outer, lookX, lookZ, view, eye, yaw, pitch, ring,
                     FarZoom.Motion.STILL, 0.0, 0.0, columns, meshed, walkSplit, oldSplit, oldWanted,
-                    previews, asked, tick, out, null, new int[0]);
+                    previews, asked, tick, out, null, false);
         }
         PlanSnapshot compute() {
-            if (unsure != null) unsure.stood(columns.keySet(), stood);
             LongArrayList missing = new LongArrayList();
             // The coarsest levels' columns with nothing held, to ask quick stand-ins for.
             LongArrayList bare = new LongArrayList();
@@ -1915,10 +1936,11 @@ public final class FarRenderer {
             Column column = columns.get(key);
             if (column == null) return false;
             if (first) {
-                out.held++;
-                out.heldBytes += column.ownBytes + column.bytes;
                 if (!oldWanted.contains(key)) out.returned.add(key);
-                if (unsure != null && !column.preview && unsure.ask(key, column.kept, bx, bz)) out.again.add(key);
+                if (held == null) return true;
+                out.held++;
+                out.heldBytes += held.bytes.get(key);
+                if (asks && !column.preview && held.unsure.ask(key, held.kept.contains(key), bx, bz)) out.again.add(key);
             }
             return true;
         }
@@ -2045,12 +2067,12 @@ public final class FarRenderer {
         LongOpenHashSet zoomed = out.zoomed;
         for (long key : out.departed) places.want(Far.level(key), Far.x(key), Far.z(key), ticks);
         wantedKeys = out.wanted;
-        wantedHeld = out.held + newHeld;
-        wantedBytes = out.heldBytes + newBytes;
+        // As of when the plan was begun, and what changed since.
+        wantedHeld = out.held + changedColumns.columns(wantedKeys);
+        wantedBytes = out.heldBytes + changedColumns.bytes(wantedKeys);
         waking.addAll(out.returned);
         plannedBatch = null;
-        againPlan = out.again;
-        againAsked = 0;
+        again.plan(out.again);
         // The walk splits just the columns the plan asked for the children of, and walks again when they change.
         if (!out.zoomRoots.isEmpty() || input.oldSplit != zoomSplit) {
             changedZoomRoots = input.oldSplit == walkSplit && input.oldSplit == zoomSplit ? out.walkChanges : null;
@@ -2068,9 +2090,17 @@ public final class FarRenderer {
         // A request the server dropped (its player had moved on) or one for a place left behind
         // frees its place for the columns wanted now; one still wanted is asked for again later.
         // One whose real column came and waits to be read stays, so the 192 asked for still count it (see FarDecodeQueue).
-        requested.long2IntEntrySet().removeIf(entry -> FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
-                && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
-                ticks - entry.getIntValue() > RETRY_TICKS, waitingReal(entry.getLongKey())));
+        requested.long2IntEntrySet().removeIf(entry -> {
+            boolean late = ticks - entry.getIntValue() > RETRY_TICKS;
+            boolean go = FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
+                    && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
+                    late, waitingReal(entry.getLongKey()));
+            if (go) {
+                asks.letGo(entry.getLongKey(), entry.getIntValue(), ticks);
+                again.letGo(entry.getLongKey(), late, ticks);
+            }
+            return go;
+        });
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
         // everything else it sharpened only once the whole far view had loaded.
         focus = out.focus;
@@ -2198,7 +2228,7 @@ public final class FarRenderer {
             if (REFRESH > 0) refresh();
         }
         int room = requestWindow() - requested.size();
-        if (planned >= plan.size() && againAsked >= againPlan.size() || room <= 0) return;
+        if (planned >= plan.size() && !again.waiting(requestWindow()) || room <= 0) return;
         LongArrayList keys = new LongArrayList();
         var onItsWay = FarRequests.onItsWay(key -> { Column have = held(key); return have != null && !have.preview; }, requested::containsKey, this::waitingReal);
         // Its answer may have come since the plan that says to ask was begun.
@@ -2210,8 +2240,8 @@ public final class FarRenderer {
             // A real column received and not read yet is on its way as much as one asked for; a stand-in waiting is not.
             if (planned < plan.size()) planned = FarRequests.next(plan, planned, most, onItsWay, keys);
             // With nothing left missing, those held that may have been built on since (see FarUnsure).
-            if (keys.isEmpty() && againAsked < againPlan.size()) {
-                againAsked = FarRequests.next(againPlan, againAsked, most, askedAlready, keys);
+            if (keys.isEmpty() && again.waiting(requestWindow())) {
+                again.next(most, requestWindow(), askedAlready, keys);
                 askedAgain += keys.size();
             }
             if (keys.isEmpty()) break;
@@ -2439,7 +2469,16 @@ public final class FarRenderer {
      */
     private int excess() { return columns.size() - Math.max(MAX_COLUMNS, planSize + SPARE_COLUMNS) * 4; }
 
-    private final FarEviction<Column> eviction = new FarEviction<>(REAL_DECODER.worker);
+    private final FarEviction<Column> eviction = new FarEviction<>(REAL_DECODER.worker, FarRenderer::evictRank);
+
+    /**
+     * Of columns as long unwanted, as a whole view left in one step is, the finest go first, and the four under one coarser
+     * column together: it is drawn in place of its four unless all are there. So what a small budget keeps of a view is
+     * all of its coarser levels, not a scatter of columns hardly any of which can be drawn.
+     */
+    static int evictRank(Column column) {
+        return column.level << 14 | (Far.x(column.key) >> 1 & 127) << 7 | Far.z(column.key) >> 1 & 127;
+    }
     /** The columns laid by. */
     private final FarKept kept = new FarKept();
     /** Whether the list being gone through is for all unwanted columns, not only those unwanted for {@link #KEEP_TICKS}. */
@@ -2482,11 +2521,15 @@ public final class FarRenderer {
         Timings.FAR_EVICT.since(start);
     }
 
-    /** Frees the columns laid by the longest while too much is held, one at the least; returns how many went. */
+    /**
+     * Frees the columns laid by the longest while too much is held; returns how many went. Those only taken back into use
+     * or put at the end of the chain count as well: there may be a whole view of them.
+     */
     private int freeKept(int most, long start, long nanos) {
         int gone = 0;
-        for (Column column; over() > 0 && (column = kept.first()) != null; ) {
-            if (gone > 0 && (gone >= most || System.nanoTime() - start >= nanos)) break;
+        Column column;
+        for (int step = 0; step < most && over() > 0 && (column = kept.first()) != null; step++) {
+            if (step > 0 && step % 32 == 0 && System.nanoTime() - start >= nanos) break;
             int last = places.lastWanted(column);
             if (wantedKeys.contains(column.key)) wake(column);
             else if (last != column.keptSince) {
@@ -2507,14 +2550,21 @@ public final class FarRenderer {
      */
     private void rest(Column column) {
         kept.add(column, places.lastWanted(column));
+        changedColumns.kept(column.key, true);
         removeTop(column);
+    }
+
+    private void takeBack(Column column) {
+        if (!column.kept) return;
+        kept.remove(column);
+        changedColumns.kept(column.key, false);
     }
 
     /** Takes a column laid by back into use. */
     private void wake(Column column) {
         places.front(column);
         if (!column.kept) return;
-        kept.remove(column);
+        takeBack(column);
         addTop(column);
         if (column.outdated) {
             column.outdated = false;
@@ -2530,7 +2580,8 @@ public final class FarRenderer {
         while (!waking.isEmpty()) {
             for (int i = Math.min(32, waking.size()); i > 0; i--) {
                 Column column = columns.get(waking.removeLong(waking.size() - 1));
-                if (column != null) wake(column);
+                // Not one left again meanwhile: it stays laid by.
+                if (column != null && wantedKeys.contains(column.key)) wake(column);
             }
             if (System.nanoTime() - start >= EVICT_NANOS) break;
         }
@@ -2539,6 +2590,7 @@ public final class FarRenderer {
     private void evict(Column column) {
         columns.remove(column.key);
         ownBytes -= column.ownBytes;
+        grew(column.key, -column.ownBytes, -1);
         changedColumns.set(column.key, null, false);
         places.remove(column);
         unlink(column);
@@ -3113,7 +3165,7 @@ public final class FarRenderer {
                 walkBehind = true;
                 if (PARTIAL_WALKS && ask) meshRoots.add(meshRoot(column, before));
             }
-            if (wantedKeys.contains(column.key)) wantedGrew(result.bytes() - column.bytes);
+            grew(column.key, result.bytes() - column.bytes, 0);
             vertexBytes += result.bytes() - column.bytes;
             column.bytes = result.bytes();
             gpu.free(column.faces);
@@ -3128,6 +3180,7 @@ public final class FarRenderer {
                 column.waterWalls[side] = upload.water[side + 1];
                 if (column.waterWalls[side] != null) column.wallSides |= 1 << side;
             }
+            copied(column, column.waterCopies());
             if (Float.isFinite(result.waterMinY()) && Float.isFinite(result.waterMaxY())) {
                 column.waterMinY = column.baseY() + result.waterMinY();
                 column.waterMaxY = column.baseY() + result.waterMaxY();
@@ -4511,8 +4564,12 @@ public final class FarRenderer {
     void snapshot(java.util.function.Consumer<net.minecraft.network.protocol.common.custom.CustomPacketPayload> out) {
         // No stand-ins are offered in a replay: its server answers no requests.
         out.accept(new CubePayloads.FarScale(metresPerBlock, false, FarZoom.finest == Far.FINEST_LEVEL));
-        // Not the places left a while ago: the replay would hold them for good, as they were then.
-        for (Column column : columns.values()) if (column.sent != null && (!column.kept || wantedKeys.contains(column.key))) out.accept(column.sent);
+        for (Column column : columns.values()) {
+            // Not the places left a while ago: the replay would hold them for good, as they were then. They are asked for
+            // again on going back, or the replay would never have them.
+            if (column.kept && !wantedKeys.contains(column.key)) changedColumns.left(column.key);
+            else if (column.sent != null) out.accept(column.sent);
+        }
     }
 
     /** Sets a Mercator world's metres per block at the equator (0 for a world that is not one), from the server. */
@@ -4909,15 +4966,19 @@ public final class FarRenderer {
                             float clipMinY = clipColumn ? (float) (heights.hiddenBelow() - originY) : 0.0F;
                             float clipMaxY = clipColumn ? (float) (heights.hiddenAbove() - originY) : 0.0F;
                             if (pass == 0) {
-                                if (clipColumn) waterBuffers.drawClipped(column.water, clipMinY, clipMaxY);
-                                else waterBuffers.draw(column.water);
+                                if (clipColumn) {
+                                    waterBuffers.drawClipped(column.water, clipMinY, clipMaxY);
+                                    copied(column, column.waterCopies());
+                                } else waterBuffers.draw(column.water);
                                 continue;
                             }
                             for (int side = 0; side < 4; side++) {
                                 FarWaterBuffers.Mesh wall = column.waterWalls[side];
                                 if (FAST_WATER ? (waterSides(at) & 1 << side) == 0 : wall == null || waterDrawn(beside(column, side))) continue;
-                                if (clipColumn) waterBuffers.drawClipped(wall, clipMinY, clipMaxY);
-                                else waterBuffers.draw(wall);
+                                if (clipColumn) {
+                                    waterBuffers.drawClipped(wall, clipMinY, clipMaxY);
+                                    copied(column, column.waterCopies());
+                                } else waterBuffers.draw(wall);
                             }
                         }
                     }
@@ -5310,8 +5371,10 @@ public final class FarRenderer {
 
     /** Releases the bytes once; replacement columns transfer ownership without changing the total. */
     private void free(Column column) {
+        grew(column.key, -column.bytes, 0);
         vertexBytes -= column.bytes;
         column.bytes = 0;
+        copied(column, 0);
         column.close(gpu, waterBuffers);
     }
 
@@ -5340,7 +5403,7 @@ public final class FarRenderer {
         kept.clear();
         for (Column column : columns.values()) free(column);
         columns.clear();
-        ownBytes = wantedBytes = wantedHeld = 0;
+        ownBytes = copyBytes = wantedBytes = wantedHeld = 0;
         waterBuffers.close();
         places.clear();
         java.util.Arrays.fill(topColumns, null);

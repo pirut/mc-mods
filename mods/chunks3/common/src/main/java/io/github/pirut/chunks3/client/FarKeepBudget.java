@@ -12,7 +12,7 @@ import java.util.Locale;
 final class FarKeepBudget {
     /** The most kept by default: about one more view at the default sharpness, some 17,000 columns. */
     static final long MOST = 448L << 20;
-    /** The least kept, about what lies just behind the player: with none, every turn and step back sent columns again. */
+    /** The least kept unless told otherwise, about what lies just behind the player: with none, every turn and step back sent columns again. */
     static final long LEAST = 64L << 20;
     /** The share kept while Java's memory is short, as other caches (see {@link MemoryPressure#scaled}). */
     private static final int SHORT = 4;
@@ -30,10 +30,10 @@ final class FarKeepBudget {
 
     FarKeepBudget(long bytes) { this.bytes = bytes; }
 
-    /** The budget for this machine, or what {@code -Dchunks3.far.keepMb} says, 0 for only what lies just behind the player. */
+    /** The budget for this machine, or what {@code -Dchunks3.far.keepMb} says, 0 for nothing. */
     static FarKeepBudget here() {
         Integer set = Integer.getInteger("chunks3.far.keepMb");
-        if (set != null) return new FarKeepBudget(Math.max(LEAST, (long) Math.min(set, 8192) << 20));
+        if (set != null) return new FarKeepBudget((long) Math.clamp(set, 0, 8192) << 20);
         return new FarKeepBudget(standard(Runtime.getRuntime().maxMemory(), machineMemory(),
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("mac")));
     }

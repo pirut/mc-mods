@@ -1,9 +1,11 @@
 package io.github.pirut.chunks3.client;
 
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import javax.annotation.Nullable;
 
 /** Latest change per place since the last planning snapshot. Ownership passes to the
@@ -11,14 +13,22 @@ import javax.annotation.Nullable;
 final class FarPlanColumns<T> {
     private final Long2ObjectOpenHashMap<T> changed = new Long2ObjectOpenHashMap<>();
     private final LongOpenHashSet ready = new LongOpenHashSet();
-    /** Columns sent: whether the server still counts on this player to have them (see {@link FarUnsure}). */
-    private final Long2BooleanOpenHashMap answered = new Long2BooleanOpenHashMap();
+    /** Columns sent, and the tick of the request each came for; and columns to be asked for again whatever came (see {@link FarUnsure}). */
+    private final Long2IntOpenHashMap answered = new Long2IntOpenHashMap();
+    private final LongOpenHashSet left = new LongOpenHashSet();
+    /** By place, how many bytes more are held there, and how many columns, 1, 0 or -1. */
+    private final Long2IntOpenHashMap bytes = new Long2IntOpenHashMap(), came = new Long2IntOpenHashMap();
+    /** Columns laid by, or taken back into use. */
+    private final Long2BooleanOpenHashMap kept = new Long2BooleanOpenHashMap();
     private boolean whole;
 
     /** Makes this batch the whole state: applying it first forgets every place the planner held,
      * so the caller then sets every column it has. Used after a plan that failed part way. */
     void whole() {
         whole = true;
+        bytes.clear();
+        came.clear();
+        kept.clear();
     }
 
     void set(long key, @Nullable T column, boolean meshed) {
@@ -27,22 +37,76 @@ final class FarPlanColumns<T> {
         else ready.remove(key);
     }
 
-    /** The server sent this column, {@code current} unless the player has been elsewhere since. */
-    void answered(long key, boolean current) { answered.put(key, current); }
+    /** What is held at a place takes so many bytes more, and is so many columns more. */
+    void grew(long key, int more, int columns) {
+        if (more != 0) bytes.addTo(key, more);
+        if (columns != 0) came.addTo(key, columns);
+    }
+
+    void kept(long key, boolean laidBy) { kept.put(key, laidBy); }
+
+    /** The server sent this column, for a request made at tick {@code asked}. */
+    void answered(long key, int asked) {
+        left.remove(key);
+        answered.put(key, asked);
+    }
+
+    /** This column is to be asked for again when it is next wanted. */
+    void left(long key) {
+        answered.remove(key);
+        left.add(key);
+    }
 
     /** Whether the server sent this column since this batch was begun. Any thread, once the batch is handed over. */
     boolean hasAnswer(long key) { return answered.containsKey(key); }
 
-    /** The same as {@link #apply(Long2ObjectOpenHashMap, LongOpenHashSet)}, and brings up to date which columns are unsure. */
-    void apply(Long2ObjectOpenHashMap<T> columns, LongOpenHashSet meshed, FarUnsure unsure) {
-        apply(columns, meshed);
-        Long2ObjectMaps.fastForEach(changed, entry -> { if (entry.getValue() == null) unsure.sure(entry.getLongKey()); });
-        for (var entry : answered.long2BooleanEntrySet()) {
-            unsure.sure(entry.getLongKey());
-            if (!entry.getBooleanValue() && columns.containsKey(entry.getLongKey())) unsure.left(entry.getLongKey());
+    /** How many bytes more, or columns more, are held at the places {@code of} since this batch was begun. */
+    long bytes(LongSet of) { return sum(bytes, of); }
+
+    int columns(LongSet of) { return (int) sum(came, of); }
+
+    private static long sum(Long2IntOpenHashMap map, LongSet of) {
+        long sum = 0;
+        for (var it = map.long2IntEntrySet().fastIterator(); it.hasNext(); ) {
+            var entry = it.next();
+            if (of.contains(entry.getLongKey())) sum += entry.getIntValue();
         }
+        return sum;
+    }
+
+    /**
+     * The same as {@link #apply(Long2ObjectOpenHashMap, LongOpenHashSet)}, and brings up to date what the planner knows
+     * of the columns, the player having {@code stood} where it says (see {@link FarUnsure#stood}) up to tick {@code now}.
+     */
+    void apply(Long2ObjectOpenHashMap<T> columns, LongOpenHashSet meshed, FarPlanHeld held, int[] stood, int now) {
+        apply(columns, meshed);
+        if (whole) {
+            held.bytes.clear();
+            held.kept.clear();
+        }
+        for (var it = bytes.long2IntEntrySet().fastIterator(); it.hasNext(); ) {
+            var entry = it.next();
+            held.bytes.addTo(entry.getLongKey(), entry.getIntValue());
+        }
+        for (var it = kept.long2BooleanEntrySet().fastIterator(); it.hasNext(); ) {
+            var entry = it.next();
+            if (entry.getBooleanValue()) held.kept.add(entry.getLongKey());
+            else held.kept.remove(entry.getLongKey());
+        }
+        held.unsure.stood(columns.keySet(), stood);
+        for (var it = answered.long2IntEntrySet().fastIterator(); it.hasNext(); ) {
+            var entry = it.next();
+            held.unsure.answered(entry.getLongKey(), entry.getIntValue());
+        }
+        left.forEach((long key) -> held.unsure.left(key));
         // Answers may have been lost with the batches before.
-        if (whole) unsure.all(columns.keySet());
+        if (whole) held.unsure.all(columns.keySet(), now);
+        Long2ObjectMaps.fastForEach(changed, entry -> {
+            if (entry.getValue() != null) return;
+            held.unsure.gone(entry.getLongKey());
+            held.bytes.remove(entry.getLongKey());
+            held.kept.remove(entry.getLongKey());
+        });
     }
 
     void apply(Long2ObjectOpenHashMap<T> columns, LongOpenHashSet meshed) {

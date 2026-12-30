@@ -12,7 +12,8 @@ import org.junit.jupiter.api.io.TempDir;
  * Away for two minutes and back, and a long flight, at the default sharpness (see {@link FarTrip}): {@code
  * CHUNKS3_FRAME_BENCH=1}, with some 3 GB of heap. The same file runs on a build from before columns were kept by
  * memory. The server's columns are made in no time and never leave this process, so coming back without what was kept
- * is as fast here as it can be; and there is no GL, so what uploads cost is not in it.
+ * is as fast here as it can be; and there is no GL, so what uploads cost is not in it, and times are until the land is
+ * held and meshed, ready to draw: no frame is drawn.
  */
 class FarTripBench {
     private static final long TICK = 50_000_000L;
@@ -35,6 +36,21 @@ class FarTripBench {
                 report("away", round, trip);
                 back(round, trip);
             }
+            // What is left of a view after two minutes where there is less room than it takes: a Mac's, and half of that.
+            if (trip.has("keep")) for (int mib : new int[] {224, 112}) {
+                int place = 10 + mib;
+                trip.set("keep", new FarKeepBudget((long) mib << 20));
+                trip.go(0, place * AWAY / 10);
+                trip.settle(3000);
+                trip.go(AWAY, place * AWAY / 10);
+                trip.settle(3000);
+                trip.ticks(2400);
+                var view = FarTrip.view(0, place * AWAY / 10);
+                System.out.printf(Locale.ROOT, "TRIP budget=%d MiB view=%d held=%d, at their own level=%d (%d%%)%n", mib, view.size(), trip.drawn(view),
+                        trip.drawable(view, 0, place * AWAY / 10), 100 * trip.drawable(view, 0, place * AWAY / 10) / view.size());
+                trip.set("keep", new FarKeepBudget(FarKeepBudget.standard(4L << 30, 16L << 30, false)));
+            }
+            blocks(trip);
             long most = 0, bytes = 0;
             trip.mostColumns = 0;
             for (int tick = 0; tick < 1500; tick++) {
@@ -85,7 +101,7 @@ class FarTripBench {
             trip.tick(3, TICK);
             int drawn = trip.drawn(view);
             while (next < 4 && drawn * 100L >= (long) wanted[next] * view.size())
-                shares.append(String.format(Locale.ROOT, " %d%%=%.2fs/%d frames", wanted[next++], (System.nanoTime() - begun) / 1e9, 3 * (tick + 1)));
+                shares.append(String.format(Locale.ROOT, " %d%% ready=%.2fs/%d frames", wanted[next++], (System.nanoTime() - begun) / 1e9, 3 * (tick + 1)));
             if (next == 4 && trip.settled() && tick > 40) break;
         }
         System.out.printf(Locale.ROOT, "TRIP round=%d back view=%d%s meshed=%d asked=%d all quiet=%.2fs%n", round, view.size(), shares, trip.meshes - meshes, trip.asked.size(), (System.nanoTime() - begun) / 1e9);
