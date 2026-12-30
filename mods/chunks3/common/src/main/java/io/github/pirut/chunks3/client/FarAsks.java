@@ -39,6 +39,12 @@ final class FarAsks {
         return now - (int) ticks > LONGEST ? NONE : (int) (ticks >> 32);
     }
 
+    /** The earlier {@link #first} of these requests and those {@code others}, or {@link #NONE} if neither has one. */
+    int firstOf(FarAsks others, long key, int now) {
+        int first = first(key, now), other = others.first(key, now);
+        return first == NONE ? other : other == NONE ? first : Math.min(first, other);
+    }
+
     /** The last request, or {@link #NONE} as for {@link #first}. */
     int last(long key, int now) {
         int last = (int) asks.get(key);

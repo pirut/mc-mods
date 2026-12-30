@@ -19,10 +19,11 @@ import org.junit.jupiter.api.Timeout;
 
 /**
  * Trips by chance, with slow and changing connections, a slow server, lost requests, building, snapshots, looking on from
- * afar through a zoom, and columns thrown away, held or as they come, around the real {@link FarAsks}, {@link FarAgain},
- * {@link FarPlanColumns} and {@link FarUnsure}. The server is as small as can be: it notes a column as the player's
- * when sending it, sends what is built to who has it, and forgets what is far every 200 ticks. Whatever happened, a
- * while after the last of it every column in view is as it is on the server, and the server sends what is built next.
+ * afar through a zoom, stand-ins answered with the real column, and columns thrown away, held or as they come, around
+ * the real {@link FarAsks}, {@link FarAgain}, {@link FarPlanColumns} and {@link FarUnsure}. The server is as small as
+ * can be: it notes a column as the player's when sending it, sends what is built to who has it, and forgets what is far
+ * every 200 ticks. Whatever happened, a while after the last of it every column in view is as it is on the server, and
+ * the server sends what is built next.
  */
 @Timeout(120)
 class FarSureModelTest {
@@ -34,8 +35,8 @@ class FarSureModelTest {
 
     /** What the server sends: a column as it was then, or the player's new place if the key is none. */
     private record Down(int due, long key, int version, int place) {}
-    private record Up(int due, long key, int place) {}
-    private record Queued(int due, long key) {}
+    private record Up(int due, long key, int place, boolean standIn) {}
+    private record Queued(int due, long key, boolean standIn) {}
 
     private static final class World {
         final Random random;
@@ -48,6 +49,8 @@ class FarSureModelTest {
         final int leavesFirst;
         /** Looks at the place from wherever it is. */
         boolean zoomed;
+        /** Of what it looks at from afar it asks for stand-ins only. */
+        boolean standInsOnly;
         /** What comes and is not wanted is thrown away until this tick, as after a jump. */
         int throwsAway;
         int tick;
@@ -64,7 +67,9 @@ class FarSureModelTest {
         // The client.
         int at;
         final Long2IntOpenHashMap has = new Long2IntOpenHashMap(), requested = new Long2IntOpenHashMap();
-        final FarAsks asks = new FarAsks();
+        final FarAsks asks = new FarAsks(), standInAsks = new FarAsks();
+        /** The window of stand-ins asked for. */
+        final Long2IntOpenHashMap standIns = new Long2IntOpenHashMap();
         final FarAgain again = new FarAgain();
         final IntArrayList stood = new IntArrayList();
         FarPlanColumns<Integer> changed = new FarPlanColumns<>();
@@ -100,15 +105,15 @@ class FarSureModelTest {
             down.add(new Down(lastDown, key, version, place));
         }
 
-        void tell(long key, int place) {
+        void tell(long key, int place, boolean standIn) {
             lastUp = Math.max(lastUp, tick + upTime);
-            up.add(new Up(lastUp, key, place));
+            up.add(new Up(lastUp, key, place, standIn));
         }
 
-        void build(long key) { built.addTo(key, 1); if (sent.contains(key)) queue.add(new Queued(tick + 1 + random.nextInt(20), ~key)); }
+        void build(long key) { built.addTo(key, 1); if (sent.contains(key)) queue.add(new Queued(tick + 1 + random.nextInt(20), ~key, false)); }
 
-        void ask(long key) {
-            if (random.nextDouble() >= loss) tell(key, 0);
+        void ask(long key, boolean standIn) {
+            if (random.nextDouble() >= loss) tell(key, 0, standIn);
         }
 
         void server() {
@@ -116,7 +121,10 @@ class FarSureModelTest {
                 if (up.peek().key == -1) serverAt = up.peek().place;
                 else {
                     long key = up.peek().key;
-                    if (Far.near(key, serverAt, 0) && queue.stream().noneMatch(waits -> waits.key == key)) queue.add(new Queued(tick + 1 + random.nextInt(queueTime), key));
+                    boolean standIn = up.peek().standIn;
+                    // Of stand-ins only the real column sent in place of one matters here, wherever the player looks from.
+                    if (standIn ? random.nextBoolean() : Far.near(key, serverAt, 0) && queue.stream().noneMatch(waits -> waits.key == key && !waits.standIn))
+                        queue.add(new Queued(tick + 1 + random.nextInt(queueTime), key, standIn));
                 }
             }
             for (var it = queue.iterator(); it.hasNext(); ) {
@@ -125,7 +133,7 @@ class FarSureModelTest {
                 it.remove();
                 boolean edit = next.key < 0;
                 long key = edit ? ~next.key : next.key;
-                if (edit ? !sent.contains(key) : !Far.near(key, serverAt, 0)) continue;
+                if (edit ? !sent.contains(key) : next.standIn ? sent.contains(key) : !Far.near(key, serverAt, 0)) continue;
                 sent.add(key);
                 send(key, built.get(key), 0);
             }
@@ -141,16 +149,17 @@ class FarSureModelTest {
                     continue;
                 }
                 requested.remove(came.key);
+                standIns.remove(came.key);
                 again.answered(came.key);
                 if (tick < throwsAway && !wanted(came.key) && has.get(came.key) < 0) {
                     changed.dropped(came.key);
                     continue;
                 }
                 boolean fresh = has.put(came.key, came.version) < 0;
-                changed.answered(came.key, fresh, asks.first(came.key, tick), asks.last(came.key, tick), tick);
+                changed.answered(came.key, fresh, asks.firstOf(standInAsks, came.key, tick), asks.last(came.key, tick), tick);
                 changed.set(came.key, came.version, true);
             }
-            if (!serverLeads) tell(-1, at);
+            if (!serverLeads) tell(-1, at, false);
             stoodAt();
             if (planned != null && tick >= plannedAt) {
                 requested.long2IntEntrySet().removeIf(entry -> {
@@ -163,7 +172,15 @@ class FarSureModelTest {
                 planned = null;
             }
             LongArrayList keys = new LongArrayList();
-            {
+            standIns.long2IntEntrySet().removeIf(entry -> tick - entry.getIntValue() > RETRY);
+            for (long key : ALL) if (!calm && wanted(key) && has.get(key) < 0 && !standIns.containsKey(key) && random.nextInt(10) == 0) keys.add(key);
+            standInAsks.asked(keys, tick);
+            for (long key : keys) {
+                standIns.put(key, tick);
+                ask(key, true);
+            }
+            keys.clear();
+            if (!standInsOnly || !zoomed || Math.abs(at) < 1000) {
                 // The missing ones, now and then once more though they are asked for already, as at a new plan.
                 for (long key : ALL) if (wanted(key) && has.get(key) < 0 && (!requested.containsKey(key) || random.nextInt(40) == 0)) keys.add(key);
                 if (keys.isEmpty() && again.waiting(512)) {
@@ -176,7 +193,7 @@ class FarSureModelTest {
             for (long key : keys) {
                 lastAsked.put(key, tick);
                 requested.putIfAbsent(key, tick);
-                ask(key);
+                ask(key, false);
             }
             if (tick % 10 == 0 && planned == null) plan();
         }
@@ -268,7 +285,10 @@ class FarSureModelTest {
             if (random.nextInt(100) == 0) build(KEYS[random.nextInt(KEYS.length)]);
             if (snapshots == 0 && random.nextInt(1500) == 0) snapshot();
             if (random.nextInt(400) == 0) throwsAway = tick + random.nextInt(400);
-            if (random.nextInt(zoomed ? 300 : 1200) == 0) zoomed = !zoomed;
+            if (random.nextInt(zoomed ? 300 : 1200) == 0) {
+                zoomed = !zoomed;
+                standInsOnly = random.nextBoolean();
+            }
             step();
         }
     }

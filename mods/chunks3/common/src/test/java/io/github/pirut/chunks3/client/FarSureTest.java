@@ -258,6 +258,35 @@ class FarSureTest {
         assertAllSure();
     }
 
+    /** Asked for from afar as a stand-in, and answered with the column itself, which comes after the first real request. */
+    @Test void anOldAnswerToAStandInsRequestIsNoNewLand() throws Exception {
+        trip.go(AWAY, 0);
+        trip.ticks(20);
+        trip.set("previewPlan", new it.unimi.dsi.fastutil.longs.LongArrayList(new long[] {key}));
+        trip.set("previewCursor", 0);
+        var ask = java.lang.invoke.MethodHandles.privateLookupIn(FarRenderer.class, java.lang.invoke.MethodHandles.lookup())
+                .findVirtual(FarRenderer.class, "askPreviews", java.lang.invoke.MethodType.methodType(void.class));
+        try { ask.invoke(trip.renderer); }
+        catch (Throwable failed) { throw new AssertionError(failed); }
+        var window = (it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap) trip.get("previewsAsked");
+        assertTrue(window.containsKey(key));
+        trip.ticks(230);
+        assertFalse(window.containsKey(key), "it takes no more room in the window");
+        trip.lost = lost -> lost == key;
+        trip.askedAt.clear();
+        trip.go(0, 0);
+        until(1);
+        var old = new SurfacePacketFixtures.Country(0).column(1, 6, 0, true);
+        assertTrue(LocalPipe.sendFar(FarRendererFixture.DIMENSION, new LocalPipe.FarColumn(key, old.bottom, null, new short[256], old.packet, false, 0)));
+        trip.ticks(30);
+        assertTrue(trip.columns.containsKey(key));
+        assertFalse(trip.sent().contains(key));
+        assertTrue(unsure().contains(key));
+        trip.lost = lost -> false;
+        aMinuteAndMore();
+        assertAllSure();
+    }
+
     /** One that cannot be read is let go of as well: what is held may be old, and what is not is no new land. */
     @Test void whatCannotBeReadMakesAColumnUnsure() throws Exception {
         trip.go(0, 0);

@@ -44,18 +44,19 @@ final class FarUnsure {
     /**
      * Columns that came once and were thrown away since, held or not. The server does not know, and may have sent what
      * was built on one just before it forgot it: what comes of these is not new land. They are let go of once the player
-     * has been far from them for {@link #SWEEP} ticks: the least and greatest x and z the player has been at since the
-     * last look, at tick {@link #swept}, tell.
+     * has been far from them from one look to the next, {@link #SWEEP} ticks: the least and greatest x and z the player
+     * has been at since the last look, at tick {@link #swept}, tell. Those noted since that look wait for the next one:
+     * the server may have sent them just now, and not have forgotten them yet.
      */
-    private final LongOpenHashSet dropped = new LongOpenHashSet();
+    private final LongOpenHashSet dropped = new LongOpenHashSet(), droppedSince = new LongOpenHashSet();
     private static final int SWEEP = 2 * FarAsks.LONGEST;
     private int swept = FarAsks.NONE, minX, maxX, minZ, maxZ;
-    /** The most of them noted. Past that all are let go of, and any column may be one: that costs a request more at most. */
+    /** The most of them noted, both together. Past that all are let go of, and any column may be one: that costs a request more at most. */
     static final int MOST_DROPPED = 1 << 18;
-    private boolean forgot;
+    private boolean forgot, forgotSince;
     /**
-     * Where the player has been between the last two looks, the least and greatest x and z; null if there was no such
-     * time since {@link #forgot}. What was far from all of it the server has forgotten too, so it is none of them.
+     * Where the player has been between the last two looks, the least and greatest x and z; null if they were let go of
+     * after the first of the two ({@link #forgotSince}: after the last one). What was far from all of it the server has forgotten too, so it is none of them.
      */
     @Nullable private int[] lately;
 
@@ -77,19 +78,21 @@ final class FarUnsure {
 
     /** One that came was thrown away. */
     void dropped(long key) {
-        if (dropped.size() >= MOST_DROPPED) {
+        dropped.remove(key);
+        if (droppedCount() >= MOST_DROPPED) {
             dropped.clear();
-            forgot = true;
+            droppedSince.clear();
+            forgot = forgotSince = true;
             lately = null;
         }
-        dropped.add(key);
+        droppedSince.add(key);
     }
 
-    int droppedCount() { return dropped.size(); }
+    int droppedCount() { return dropped.size() + droppedSince.size(); }
 
     /** Whether it may have come before and been thrown away; it is held now. */
     private boolean cameBefore(long key) {
-        return dropped.remove(key) || forgot && (lately == null || !beyond(key, lately));
+        return dropped.remove(key) || droppedSince.remove(key) || forgot && (lately == null || !beyond(key, lately));
     }
 
     /** Whether the server had to forget it, the player having been nowhere but there. */
@@ -111,8 +114,11 @@ final class FarUnsure {
         if (swept != FarAsks.NONE) {
             int[] box = {minX, maxX, minZ, maxZ};
             dropped.removeIf(key -> beyond(key, box));
-            lately = box;
+            lately = forgotSince ? null : box;
         }
+        dropped.addAll(droppedSince);
+        droppedSince.clear();
+        forgotSince = false;
         swept = now;
         minX = maxX = went[went.length - 2];
         minZ = maxZ = went[went.length - 1];

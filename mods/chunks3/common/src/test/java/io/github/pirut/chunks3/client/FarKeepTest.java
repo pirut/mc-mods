@@ -569,6 +569,20 @@ class FarKeepTest {
         assertEquals(0, unsure.size());
     }
 
+    /** Thrown away just before a look, at 4810: the server, which has yet to forget it, sends what was built. */
+    @ParameterizedTest @ValueSource(booleans = {false, true}) void oneThrownAwayJustBeforeALookIsNoNewLandAfterIt(boolean tooMany) {
+        var unsure = new FarUnsure();
+        var none = new LongOpenHashSet();
+        long key = Far.key(1, 6, 0);
+        for (int tick = 10; tick <= 4800; tick += 10) unsure.stood(none, new int[] {tick, 20_000, 0});
+        unsure.dropped(key);
+        if (tooMany) for (int i = 0; i < FarUnsure.MOST_DROPPED; i++) unsure.dropped(Far.key(0, i, 5000));
+        for (int tick = 4810; tick <= 5100; tick += 10) unsure.stood(none, new int[] {tick, 20_000, 0});
+        unsure.stood(none, new int[] {5110, 0, 0, 5130, 0, 0});
+        unsure.answered(key, true, 5120, 5120, 5130);
+        assertEquals(1, unsure.size());
+    }
+
     /** It is told of no place the player stood at. */
     @Test void aReplayNotesNothingThrownAway() {
         for (boolean replay : new boolean[] {true, false}) {

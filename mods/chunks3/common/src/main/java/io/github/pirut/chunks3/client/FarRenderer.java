@@ -288,6 +288,8 @@ public final class FarRenderer {
      */
     private boolean previewsOffered;
     private final Long2IntOpenHashMap previewsAsked = new Long2IntOpenHashMap();
+    /** Every request for a stand-in, for as long as an answer may be on its way: it may be the real column. */
+    private final FarAsks standInAsks = new FarAsks();
     /** Set to plan at the next tick rather than the next turn of {@link #PLAN_TICKS}; true on join for 0-tick first plan. */
     private boolean planNow = true;
     /** Last position, look, and settings that launched a plan, to trigger immediate replan on join/teleport/big turn. */
@@ -1335,7 +1337,7 @@ public final class FarRenderer {
     }
 
     private void applyDecoded(long key, boolean preview, @Nullable CubePayloads.FarColumnData payload, @Nullable Column column) {
-        int standIn = previewsAsked.remove(key);
+        previewsAsked.remove(key);
         if (preview) {
             // Checked again: the real column may have been read since this one came.
             Column have = columns.get(key);
@@ -1353,9 +1355,7 @@ public final class FarRenderer {
         }
         if (!preview) {
             Column have = columns.get(key);
-            int first = asks.first(key, ticks);
-            if (standIn != previewsAsked.defaultReturnValue() && (first == FarAsks.NONE || standIn < first)) first = standIn;
-            changedColumns.answered(key, have == null || have.preview, first, asks.last(key, ticks), ticks);
+            changedColumns.answered(key, have == null || have.preview, asks.firstOf(standInAsks, key, ticks), asks.last(key, ticks), ticks);
             if (have != null && !have.preview && have.print == column.print) {
                 // The same again, as most asked for after coming back are: its mesh stands, and its neighbours'.
                 unchanged++;
@@ -2170,7 +2170,9 @@ public final class FarRenderer {
             ask.add(key);
             previewsAsked.put(key, ticks);
         }
-        if (!ask.isEmpty()) server.accept(new CubePayloads.FarPreviewRequest(ask.toLongArray()));
+        if (ask.isEmpty()) return;
+        standInAsks.asked(ask, ticks);
+        server.accept(new CubePayloads.FarPreviewRequest(ask.toLongArray()));
     }
 
     private static final int BACKDROP_LEVEL = Far.BACKDROP_LEVEL;
