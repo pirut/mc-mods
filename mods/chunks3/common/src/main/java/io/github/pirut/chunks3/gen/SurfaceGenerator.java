@@ -376,6 +376,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         Surface[] surface = new Surface[256];
         Strata.Layers[] layers = new Strata.Layers[256];
         int x0 = cx << 4, z0 = cz << 4;
+        int marks = WithoutData.count();
         columnGrid(x0, z0, h, w, surface, layers);
         int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE, maxWater = DRY;
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
@@ -389,7 +390,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         }
         Column made = new Column(h, w, surface, layers, min, max, maxWater);
         if (columns.size() > MemoryPressure.scaled(8192)) columns.clear();
-        columns.putIfAbsent(key, made);
+        if (!WithoutData.markedSince(marks)) columns.putIfAbsent(key, made);
         if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
         maxGrounds.putIfAbsent(key, max);
         return made;
