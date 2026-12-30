@@ -22,6 +22,8 @@ final class FarOutbox {
         final long request;
         /** The finished column, or null while it is being made. */
         @Nullable FarServer.Entry column;
+        /** Whether the client asked for the column itself, and for a stand-in it goes in place of; neither if it is sent unasked. */
+        private boolean asked, forStandIn;
         private int round;
         private Item prev, next;
 
@@ -30,6 +32,8 @@ final class FarOutbox {
             this.zoomed = zoomed;
             this.request = request;
         }
+        boolean asked() { return asked; }
+        boolean forStandIn() { return forStandIn; }
     }
 
     private final Long2ObjectOpenHashMap<Item> items = new Long2ObjectOpenHashMap<>();
@@ -52,12 +56,26 @@ final class FarOutbox {
 
     /** Puts a column at the end of the newest round, from its older place if it has one. {@code zoom} counts for a new one only. Returns the {@link Item#request}, the same until the column is sent or let go. */
     long ask(long key, boolean zoom) {
+        Item item = place(key, zoom);
+        item.asked = true;
+        return item.request;
+    }
+
+    /** Puts a finished column the client did not ask for itself there (see {@link #forStandIn}). */
+    void offer(FarServer.Entry column, boolean zoom) { finish(place(column.key, zoom), column); }
+
+    /** Notes that a column here also goes in place of a stand-in the client asked for. */
+    void forStandIn(long key) { items.get(key).forStandIn = true; }
+
+    @Nullable Item item(long key) { return items.get(key); }
+
+    private Item place(long key, boolean zoom) {
         Item item = items.get(key);
         if (item == null) {
             items.put(key, item = new Item(key, zoom, ++requests));
             if (zoom) zoomed++;
         } else {
-            if (item == tail && item.round == round) return item.request;
+            if (item == tail && item.round == round) return item;
             unlink(item);
         }
         item.round = round;
@@ -67,7 +85,7 @@ final class FarOutbox {
         tail.next = item;
         tail = item;
         from = null;
-        return item.request;
+        return item;
     }
 
     private void unlink(Item item) {
