@@ -332,11 +332,13 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     }
 
     /**
-     * Whether a column's under block is the country rock itself, as sandstone and terracotta are,
-     * so its cliff faces show it rather than plain stone: desert cliffs and monoliths such as Uluru
-     * otherwise stood as grey stone walls under a few blocks of red.
+     * Whether a column's under block is the country rock itself, so its cliff faces show it all the way
+     * down rather than plain stone, near and far. Sandstone and terracotta by default: desert cliffs and
+     * monoliths such as Uluru otherwise stood as grey stone walls under a few blocks of red. A generator
+     * adds its own rocks by overriding this. The answer must depend on the state alone and be safe to
+     * ask from any thread. A column with {@link #layers} shows those instead.
      */
-    private static boolean bedrock(BlockState under) {
+    protected boolean cliffRock(BlockState under) {
         return ModdedBiomes.isSandstone(under) || under.is(BlockTags.TERRACOTTA);
     }
 
@@ -347,9 +349,12 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         final int[] floor, roof, baseCeiling;
         final int minFloor, maxFloor, minNear, maxNear;
         final boolean needsCliffCheck;
+        /** {@link SurfaceGenerator#cliffRock} of each column's under block, asked once. */
+        final boolean[] cliffRock;
         @Nullable volatile int[] cliffCeiling;
 
-        CaveInfo(int[] floor, int[] roof, int[] baseCeiling, int minFloor, int maxFloor, int minNear, int maxNear, boolean needsCliffCheck) {
+        CaveInfo(int[] floor, int[] roof, int[] baseCeiling, int minFloor, int maxFloor, int minNear, int maxNear, boolean needsCliffCheck,
+                boolean[] cliffRock) {
             this.floor = floor;
             this.roof = roof;
             this.baseCeiling = baseCeiling;
@@ -358,6 +363,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             this.minNear = minNear;
             this.maxNear = maxNear;
             this.needsCliffCheck = needsCliffCheck;
+            this.cliffRock = cliffRock;
         }
     }
 
@@ -743,7 +749,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             // Cold dry ground under the snow Vegetation lays on it nearer.
             if (water[g] <= h && Trees.snowy(surface) && !top[cell].is(Blocks.ICE) && !top[cell].is(Blocks.PACKED_ICE)
                     && !top[cell].is(Blocks.POWDER_SNOW)) top[cell] = SNOW_BLOCK;
-            boolean cellBedrock = bedrock(surface.under());
+            boolean cellBedrock = cliffRock(surface.under());
             isBedrock[cell] = cellBedrock;
             if (cellBedrock) anyBedrockUnder = true;
             under[cell] = v > 2 && !cellBedrock ? STONE : surface.under();
@@ -1520,7 +1526,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
                         else state = below.rock(x0 + lx, y, z0 + lz, floor[idx], checkLargeVein);
                         Strata.Layers rock = col.layers[idx];
                         if (rock != null && rock.shows(depth, col.height, gi)) state = rock.at(y);
-                        else if (rock == null && depth >= 4 && bedrock(surface.under()) && Strata.Layers.face(depth, col.height, gi)) state = surface.under();
+                        else if (rock == null && depth >= 4 && ci.cliffRock[idx] && Strata.Layers.face(depth, col.height, gi)) state = surface.under();
                         // Cave mouths open the top blocks only where nothing grows on them.
                         boolean open = y <= ceiling[idx] && (depth > 1 || surface.trees() == 0 && (Underground.rock(surface.top()) || surface.top() == GRAVEL));
                         if (open && state != Underground.BEDROCK && Underground.cave(caveField, lx, ly, lz)) {
@@ -1576,7 +1582,9 @@ public abstract class SurfaceGenerator implements CubeGenerator {
             minNear = Math.min(minNear, Math.min(Math.min(p1, p2), Math.min(p3, p4)));
             maxNear = Math.max(maxNear, Math.max(Math.max(p1, p2), Math.max(p3, p4)));
         }
-        CaveInfo made = new CaveInfo(floor, roof, baseCeiling, minFloor, maxFloor, minNear, maxNear, maxNear - minNear > 1);
+        boolean[] cliffRock = new boolean[256];
+        for (int i = 0; i < 256; i++) cliffRock[i] = cliffRock(col.surface[i].under());
+        CaveInfo made = new CaveInfo(floor, roof, baseCeiling, minFloor, maxFloor, minNear, maxNear, maxNear - minNear > 1, cliffRock);
         col.caveInfo = made;
         return made;
     }
