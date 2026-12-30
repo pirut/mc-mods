@@ -165,6 +165,14 @@ public interface CubeGenerator {
     default boolean farBlocks() { return false; }
 
     /**
+     * A saved, edited cube as far terrain should see it, before it is folded into a far column: for a generator whose
+     * far ground stands something in for what near cubes hold. The cube is the caller's own copy and may be changed. Where
+     * it cannot say what stands there yet, it runs {@code lacking}, which marks the column {@link FarColumn#provisional}.
+     */
+    default net.minecraft.world.level.chunk.LevelChunkSection savedForFar(net.minecraft.world.level.chunk.LevelChunkSection cube,
+            int cubeX, int cubeY, int cubeZ, Runnable lacking) { return cube; }
+
+    /**
      * Whether {@link #generate} runs safely on a background worker thread without scheduling
      * server-thread tasks via {@link io.github.pirut.chunks3.ServerCubeWorld#serverExecutor}.
      * Only generators returning {@code true} serve real-cube zoom patches in v1; others stay LOD cleanly.

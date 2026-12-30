@@ -2939,6 +2939,8 @@ public final class ServerCubeWorld extends CubeWorld {
         static final class Entry<T> {
             private final long key;
             private final Cube cube;
+            /** {@link Cube#unsaved} when the copy was taken. */
+            private final int unsaved;
             private final boolean owedAnimals;
             private final List<CompoundTag> entities;
             private final Supplier<T> encoder;
@@ -2958,6 +2960,7 @@ public final class ServerCubeWorld extends CubeWorld {
                   Executor workerPool, Executor serverThread) {
                 this.key = cube.key;
                 this.cube = cube;
+                this.unsaved = cube.unsaved;
                 this.owedAnimals = owedAnimals;
                 this.entities = entities;
                 this.encoder = encoder;
@@ -3026,7 +3029,7 @@ public final class ServerCubeWorld extends CubeWorld {
         void enqueue(Cube cube, boolean owedAnimals, List<CompoundTag> entities, Supplier<T> encoder,
                      Executor workerPool, Executor serverThread) {
             Entry<T> existing = pending.get(cube.key);
-            if (existing != null && existing.cube == cube
+            if (existing != null && existing.cube == cube && existing.unsaved == cube.unsaved
                     && existing.owedAnimals == owedAnimals
                     && Objects.equals(existing.entities, entities)
                     && !existing.encodeFailed && !existing.writeFailed && !existing.rejected) {
@@ -3146,7 +3149,7 @@ public final class ServerCubeWorld extends CubeWorld {
                 entry.rejected = false;
                 entry.retryScheduled = false;
                 entry.lastFailure = null;
-                if (!entry.cube.edited && (now == null || metadataUnchanged.test(entry))) {
+                if (!entry.cube.edited && entry.cube.unsaved == entry.unsaved && (now == null || metadataUnchanged.test(entry))) {
                     entry.cube.dirty = false;
                 }
                 return true;
