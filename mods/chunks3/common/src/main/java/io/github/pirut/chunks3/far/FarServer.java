@@ -1333,9 +1333,9 @@ public final class FarServer {
                 // Closing the world interrupts columns still being made: nothing failed, so nothing to retry or report.
                 if (closed) return;
                 // Missing data is asked for again a few seconds on, not at once: with a data server down it fails at once again.
-                if (session != null) (generator.missingData(failure) ? missing : failed).add(new Skipped(session, key, request));
+                if (session != null) (missingData(failure) ? missing : failed).add(new Skipped(session, key, request));
                 else if (remake) unremade.add(key);
-                else (generator.missingData(failure) ? lost : settled).add(key);
+                else (missingData(failure) ? lost : settled).add(key);
                 failures.incrementAndGet();
                 PerfFailures.record(PerfFailures.Stage.FAR_GENERATION,failure);
                 long now = System.currentTimeMillis();
@@ -1345,6 +1345,13 @@ public final class FarServer {
                 }
             }
         }
+    }
+
+    /** Whether a failure, or one in its cause chain, was the generator's data missing for now (see {@link CubeGenerator#missingData}). */
+    private boolean missingData(Throwable failure) {
+        int deep = 0;
+        for (Throwable cur = failure; cur != null && deep < 32; cur = cur.getCause(), deep++) if (generator.missingData(cur)) return true;
+        return false;
     }
 
     /** Makes a provisional column again for everyone holding it, now that its data is there. */
@@ -1464,7 +1471,7 @@ public final class FarServer {
             data.guessPrint = data.print();
             prints.dropped(key);
         }
-        else if (prints.isPending(key)) prints.made(key, data.print());
+        else if (prints.isPending(key)) prints.madeSince(key, data.print());
         if (remote) data.wire(biomeIds);
         if (!column.provisional) cache.put(key, data, cacheEpoch);
         previewCache.remove(key); // the real column is here: its stand-in is not asked for again
@@ -1667,7 +1674,7 @@ public final class FarServer {
         }
         Entry data = Entry.fromWire(wire, packet, sections, remote);
         data.epoch = cacheEpoch;
-        if (prints.isPending(key)) prints.made(key, data.print());
+        if (prints.isPending(key)) prints.madeSince(key, data.print());
         cache.put(key, data, cacheEpoch);
         previewCache.remove(key); // the real column is here: its stand-in is not asked for again
         return data;
