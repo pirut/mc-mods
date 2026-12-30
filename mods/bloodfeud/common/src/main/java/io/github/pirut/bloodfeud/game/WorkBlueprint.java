@@ -57,7 +57,8 @@ final class WorkBlueprint {
     static int radius(Worksite.Kind kind) {
         return switch (kind) {
             case FARM, PEN -> 4;
-            case LUMBER -> 3;
+            case LUMBER, GRANARY, TANNERY, FORGE -> 3;
+            case TOWER -> 2;
             case FISHERY -> 1;
         };
     }
@@ -74,11 +75,17 @@ final class WorkBlueprint {
             case PEN -> pen(out, g, pal, nether);
             case LUMBER -> lumber(out, g, pal, variant);
             case FISHERY -> fishery(out, g, pal);
+            case GRANARY -> granary(out, g, pal);
+            case TANNERY -> tannery(out, g, pal);
+            case FORGE -> forge(out, g, pal);
+            case TOWER -> tower(out, g, pal);
         }
         // the pack's banner on its pillar
         BlockPos post = switch (kind) {
             case FARM, PEN -> g.at(-4, 1, 4);
-            case LUMBER -> g.at(-3, 1, 3);
+            case LUMBER, TANNERY, FORGE -> g.at(-3, 1, 3);
+            case GRANARY -> g.at(-3, 4, 3); // on the barn's corner, above its roof
+            case TOWER -> g.at(-2, 7, 2); // on the lookout's corner
             case FISHERY -> g.at(-1, 1, 0);
         };
         out.add(new Step(post, pal.pillar.defaultBlockState(), Role.PART));
@@ -248,6 +255,101 @@ final class WorkBlueprint {
         for (int lz = 2; lz <= JETTY; lz += 2) out.add(new Step(g.at(1, 1, lz), pal.fence.defaultBlockState(), Role.PART));
         out.add(new Step(g.at(1, 2, JETTY), Blocks.LANTERN.defaultBlockState(), Role.PART));
         out.add(new Step(g.at(0, 1, -1), Blocks.BARREL.defaultBlockState(), Role.BARREL));
+    }
+
+    // ---------------------------------------------------------------- craft halls (CRAFTS.md)
+
+    private static BlockState slab(FamilyPalette pal) {
+        BlockState s = pal.slab.defaultBlockState();
+        return s.hasProperty(SlabBlock.TYPE) ? s.setValue(SlabBlock.TYPE, SlabType.BOTTOM) : s;
+    }
+
+    private static BlockState facing(Block b, Direction d) {
+        BlockState s = b.defaultBlockState();
+        if (s.hasProperty(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING)) {
+            s = s.setValue(net.minecraft.world.level.block.HorizontalDirectionalBlock.FACING, d);
+        }
+        return s;
+    }
+
+    /** A timber barn on a stone footing: walls, a door gap in front, a flat roof, hay and barrels inside. */
+    private static void granary(List<Step> out, Grid g, FamilyPalette pal) {
+        clearAbove(out, g, 3, 5);
+        for (int lx = -3; lx <= 3; lx++) for (int lz = -3; lz <= 3; lz++) out.add(new Step(g.at(lx, 0, lz), pal.foundation.defaultBlockState(), Role.GROUND));
+        for (int ly = 1; ly <= 3; ly++) {
+            for (int lx = -3; lx <= 3; lx++) {
+                for (int lz = -3; lz <= 3; lz++) {
+                    if (Math.abs(lx) != 3 && Math.abs(lz) != 3) continue;
+                    boolean corner = Math.abs(lx) == 3 && Math.abs(lz) == 3;
+                    if (lz == 3 && lx == 0 && ly <= 2) continue; // the door
+                    out.add(new Step(g.at(lx, ly, lz), (corner ? pal.pillar : pal.planks).defaultBlockState(), Role.PART));
+                }
+            }
+        }
+        for (int lx = -3; lx <= 3; lx++) for (int lz = -3; lz <= 3; lz++) if (!(lx == -3 && lz == 3)) out.add(new Step(g.at(lx, 4, lz), slab(pal), Role.PART));
+        out.add(new Step(g.at(-2, 1, -2), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(-2, 2, -2), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(-1, 1, -2), Blocks.HAY_BLOCK.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(2, 1, -2), Blocks.BARREL.defaultBlockState(), Role.BARREL));
+        out.add(new Step(g.at(2, 2, -2), Blocks.BARREL.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(2, 1, 0), Blocks.COMPOSTER.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(0, 3, 2), Blocks.LANTERN.defaultBlockState().setValue(net.minecraft.world.level.block.LanternBlock.HANGING, true), Role.PART)); // from the roof
+    }
+
+    /** An open shed: four posts, a roof, drying racks with hides on them, a loom and a soaking cauldron. */
+    private static void tannery(List<Step> out, Grid g, FamilyPalette pal) {
+        clearAbove(out, g, 3, 4);
+        for (int lx = -3; lx <= 3; lx++) for (int lz = -3; lz <= 3; lz++) out.add(new Step(g.at(lx, 0, lz), Blocks.PACKED_MUD.defaultBlockState(), Role.GROUND));
+        for (int[] c : new int[][]{{2, 2}, {2, -2}, {-2, -2}, {-2, 2}})
+            for (int ly = 1; ly <= 2; ly++) out.add(new Step(g.at(c[0], ly, c[1]), pal.fence.defaultBlockState(), Role.PART));
+        for (int lx = -2; lx <= 2; lx++) for (int lz = -2; lz <= 2; lz++) out.add(new Step(g.at(lx, 3, lz), slab(pal), Role.PART));
+        // drying racks: a fence with a hide over it
+        for (int lx = -1; lx <= 1; lx++) {
+            out.add(new Step(g.at(lx, 1, -1), pal.fence.defaultBlockState(), Role.PART));
+            out.add(new Step(g.at(lx, 2, -1), (lx == 0 ? Blocks.WHITE_CARPET : Blocks.BROWN_CARPET).defaultBlockState(), Role.PART));
+        }
+        out.add(new Step(g.at(-1, 1, 1), facing(Blocks.LOOM, g.forward()), Role.PART));
+        out.add(new Step(g.at(1, 1, 1), Blocks.WATER_CAULDRON.defaultBlockState().setValue(LayeredCauldronBlock.LEVEL, 3), Role.PART));
+        out.add(new Step(g.at(0, 1, 2), Blocks.BARREL.defaultBlockState(), Role.BARREL));
+    }
+
+    /** A stone hearth with a chimney, a blast furnace, an anvil, a grindstone, a smithing table, under a lean-to. */
+    private static void forge(List<Step> out, Grid g, FamilyPalette pal) {
+        clearAbove(out, g, 3, 5);
+        for (int lx = -3; lx <= 3; lx++) for (int lz = -3; lz <= 3; lz++) out.add(new Step(g.at(lx, 0, lz), pal.floor.defaultBlockState(), Role.GROUND));
+        for (int lx = -3; lx <= 3; lx++) for (int ly = 1; ly <= 3; ly++) out.add(new Step(g.at(lx, ly, -3), Blocks.COBBLESTONE.defaultBlockState(), Role.PART));
+        for (int ly = 4; ly <= 5; ly++) out.add(new Step(g.at(0, ly, -3), Blocks.COBBLESTONE.defaultBlockState(), Role.PART)); // the chimney
+        for (int ly = 1; ly <= 3; ly++) {
+            out.add(new Step(g.at(3, ly, -1), pal.fence.defaultBlockState(), Role.PART));
+            out.add(new Step(g.at(-3, ly, -1), pal.fence.defaultBlockState(), Role.PART));
+        }
+        for (int lx = -3; lx <= 3; lx++) for (int lz = -2; lz <= -1; lz++) out.add(new Step(g.at(lx, 4, lz), slab(pal), Role.PART));
+        Direction back = g.forward();
+        out.add(new Step(g.at(-1, 1, -2), facing(Blocks.BLAST_FURNACE, back), Role.PART));
+        out.add(new Step(g.at(0, 1, -2), Blocks.CAMPFIRE.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(2, 1, -2), Blocks.SMITHING_TABLE.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(1, 1, 0), facing(Blocks.ANVIL, back.getClockWise()), Role.PART));
+        out.add(new Step(g.at(-1, 1, 0), Blocks.GRINDSTONE.defaultBlockState(), Role.PART));
+        out.add(new Step(g.at(2, 1, 1), Blocks.BARREL.defaultBlockState(), Role.BARREL));
+    }
+
+    /** A timber watchtower: four corner posts, a back wall with a ladder, a lookout platform with a railing. */
+    private static void tower(List<Step> out, Grid g, FamilyPalette pal) {
+        clearAbove(out, g, 2, 8);
+        for (int lx = -2; lx <= 2; lx++) for (int lz = -2; lz <= 2; lz++) out.add(new Step(g.at(lx, 0, lz), pal.foundation.defaultBlockState(), Role.GROUND));
+        for (int[] c : new int[][]{{1, 1}, {1, -1}, {-1, -1}, {-1, 1}})
+            for (int ly = 1; ly <= 5; ly++) out.add(new Step(g.at(c[0], ly, c[1]), pal.pillar.defaultBlockState(), Role.PART));
+        for (int ly = 1; ly <= 5; ly++) out.add(new Step(g.at(0, ly, -1), pal.planks.defaultBlockState(), Role.PART));
+        for (int lx = -2; lx <= 2; lx++) for (int lz = -2; lz <= 2; lz++) if (!(lx == 0 && lz == 0)) out.add(new Step(g.at(lx, 6, lz), pal.planks.defaultBlockState(), Role.PART));
+        BlockState ladder = Blocks.LADDER.defaultBlockState().setValue(net.minecraft.world.level.block.LadderBlock.FACING, g.forward());
+        for (int ly = 1; ly <= 6; ly++) out.add(new Step(g.at(0, ly, 0), ladder, Role.PART));
+        for (int lx = -2; lx <= 2; lx++) {
+            for (int lz = -2; lz <= 2; lz++) {
+                if (Math.abs(lx) != 2 && Math.abs(lz) != 2) continue;
+                if (lx == -2 && lz == 2) continue; // the banner's post
+                out.add(new Step(g.at(lx, 7, lz), pal.fence.defaultBlockState(), Role.PART));
+            }
+        }
     }
 
     /** Steps that count for what is left of a worksite: everything but clearing the air. */

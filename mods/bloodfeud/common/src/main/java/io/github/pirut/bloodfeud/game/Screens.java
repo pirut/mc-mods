@@ -133,6 +133,11 @@ public final class Screens {
         if (f.territorial() && !pk.cells.isEmpty()) { // its ground, chunk by chunk (TERRITORY.md), for the map
             t.putLongArray("cells", pk.cells.stream().mapToLong(Long::longValue).toArray());
         }
+        io.github.pirut.bloodfeud.feud.Caravan cv = f.caravanOf(pk);
+        if (cv != null) { // its caravan on the road (TRADE.md)
+            double[] at = Caravans.point(cv.route, cv.along());
+            t.putIntArray("caravan", new int[]{(int) at[0], (int) at[1]});
+        }
         if (!pk.worksites.isEmpty()) { // its worksites (WORKSITES.md): x, z, kind and whether built, three ints each
             int[] sites = new int[pk.worksites.size() * 3];
             int i = 0;

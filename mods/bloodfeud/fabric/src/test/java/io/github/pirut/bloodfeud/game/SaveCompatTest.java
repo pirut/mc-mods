@@ -133,6 +133,42 @@ class SaveCompatTest {
         assertEquals(5.5, q.stores[Resource.WOOD.ordinal()], 1e-12);
         assertEquals(java.util.Set.of(77L), q.noRoom.get(io.github.pirut.bloodfeud.feud.Worksite.Kind.FISHERY.ordinal()));
         assertTrue(e.feud.nextWorksite > 41, "ids are never reused after a load");
+        // CRAFTS.md: the grunts' kit, leather and wool
+        p.armed = 3;
+        p.armoured = 2;
+        p.plated = 1;
+        p.stores[Resource.LEATHER.ordinal()] = 1.5;
+        p.stores[Resource.WOOL.ordinal()] = 0.25;
+        Pack r = FeudData.load(d.save(new CompoundTag(), null), null).feud.pack(PACK);
+        assertEquals(3, r.armed);
+        assertEquals(2, r.armoured);
+        assertEquals(1, r.plated);
+        assertEquals(1.5, r.stores[Resource.LEATHER.ordinal()], 1e-12);
+        assertEquals(0.25, r.stores[Resource.WOOL.ordinal()], 1e-12);
+    }
+
+    /** TRADE.md: a caravan on its way is saved with its route, leg, progress and load; an old world has none. */
+    @Test
+    void caravansAreSaved() {
+        FeudData d = FeudData.load(version2(), null);
+        assertTrue(d.feud.caravans.isEmpty());
+        io.github.pirut.bloodfeud.feud.Caravan c = new io.github.pirut.bloodfeud.feud.Caravan(9, PACK, new UUID(5, 5),
+                "minecraft:overworld", Resource.WOOD.ordinal(), 4.5, Resource.ORE.ordinal(), 3, new long[]{1L, 2L, 3L}, 32.0, 100);
+        c.back = true;
+        c.progress = 12.5;
+        c.load[Resource.ORE.ordinal()] = 3;
+        d.feud.caravans.put(c.id, c);
+        FeudData e = FeudData.load(d.save(new CompoundTag(), null), null);
+        io.github.pirut.bloodfeud.feud.Caravan k = e.feud.caravans.get(9L);
+        assertNotNull(k);
+        assertEquals(PACK, k.buyer);
+        assertEquals(4.5, k.giveAmount, 1e-12);
+        assertEquals(3, k.takeAmount, 1e-12);
+        assertTrue(k.back);
+        assertEquals(12.5, k.progress, 1e-12);
+        assertEquals(3, k.load[Resource.ORE.ordinal()], 1e-12);
+        assertEquals(3, k.route.length);
+        assertTrue(e.feud.nextCaravan > 9);
     }
 
     /** WORK.md: no miner outlives a restart, so what it carried is back at the face after a load. */
