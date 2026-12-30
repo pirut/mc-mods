@@ -651,6 +651,27 @@ class FarServerSendTest {
         assertEquals(List.of(last[0]), land(tick(viewer)).stream().map(CubePayloads.FarColumnData::key).toList());
     }
 
+    /** The coarsest land of the last view is still in reach after a jump: sent, but after what the new view asks for. */
+    @Test void afterAJumpTheNewViewsStandInsGoFirst() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        viewer.writable(false);
+        long[] last = new long[20], next = new long[20];
+        for (int i = 0; i < 20; i++) {
+            last[i] = Far.key(Far.MAX_LEVEL, i, 0);
+            next[i] = Far.key(Far.MAX_LEVEL, 73 + i, 0);
+        }
+        server.requestPreviews(viewer, last);
+        idle();
+        tick(viewer);
+        viewer.move(300_000, 0);
+        server.requestPreviews(viewer, next);
+        idle();
+        viewer.writable(true);
+        var sent = land(tick(viewer)).stream().map(CubePayloads.FarColumnData::key).toList();
+        assertEquals(java.util.stream.LongStream.of(next).boxed().toList(), sent.subList(0, 20));
+        assertEquals(java.util.stream.LongStream.of(last).boxed().toList(), sent.subList(20, 40));
+    }
+
     @Test void aStandInMakesWayWhenItsRealColumnGoesFirst() throws Exception {
         FakeViewer viewer = FakeViewer.at(0, 0, true);
         land.holdStandIns = new CountDownLatch(1);

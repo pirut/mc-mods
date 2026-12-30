@@ -622,6 +622,7 @@ public final class FarServer {
         if (closed || !previews) return;
         Session session = session(player);
         int bx = player.getBlockX(), bz = player.getBlockZ();
+        session.at(bx, bz);
         boolean fine = false;
         for (long key : keys) if (Far.level(key) < Far.BACKDROP_LEVEL) { fine = true; break; }
         if (fine && (Math.abs(bx - session.preparedFineX) > PREVIEW_MOVE || Math.abs(bz - session.preparedFineZ) > PREVIEW_MOVE)) {
@@ -646,11 +647,12 @@ public final class FarServer {
             // Round the player, or anywhere in reach for the few a zoomed view asks where it looks.
             if (!Far.valid(key) || !generator.farPreviews(Far.level(key)) || !Far.inReach(key, bx, bz)) continue;
             // The real column went out already, or there is no room: said, or the client keeps a place for the stand-in for ten seconds.
+            boolean zoomed = !Far.near(key, bx, bz);
             if (i >= allowed || session.sent.contains(key)) { session.refuseStandIn(key); continue; }
             Entry real = cache.get(key);
             if (real != null) {
                 // The real column is at hand: it goes in the stand-in's place.
-                if (session.outbox.contains(key) || makeRoom(session)) session.offer(real, !Far.near(key, bx, bz));
+                if (session.outbox.contains(key) || makeRoom(session)) session.offer(real, zoomed);
                 else session.refuseStandIn(key);
                 continue;
             }
@@ -665,7 +667,7 @@ public final class FarServer {
                 if (made != null) session.queue(made);
                 waits = session.standIns.get(key);
             }
-            waits.zoomed = !Far.near(key, bx, bz);
+            waits.zoomed = zoomed;
         }
     }
 
@@ -754,7 +756,7 @@ public final class FarServer {
         final Long2ObjectAVLTreeMap<StandIn> ready = new Long2ObjectAVLTreeMap<>();
         /** Jobs started for this player's stand-ins that have not run, those let go of since among them. */
         final AtomicInteger previewJobs = new AtomicInteger();
-        private long nextTurn;
+        private long firstTurn, nextTurn;
         StandIn standIn(long key) {
             StandIn standIn = standIns.get(key);
             if (standIn == null) standIns.put(key, standIn = new StandIn(nextTurn++));
@@ -815,6 +817,18 @@ public final class FarServer {
         int preparedX = Integer.MIN_VALUE / 2, preparedZ = Integer.MIN_VALUE / 2, preparedFineX = Integer.MIN_VALUE / 2, preparedFineZ = Integer.MIN_VALUE / 2;
         /** Where the player stands, so workers can skip columns asked for before the player moved far away. */
         volatile int bx, bz;
+        /**
+         * Notes where the player stands. After a jump, stand-ins asked for go before all that were waiting: a coarse
+         * column of the view left may still be in reach, so it is not dropped, but the new view does not wait for it.
+         */
+        void at(int x, int z) {
+            if (Math.abs((long) x - bx) >= Far.width(Far.MAX_LEVEL) || Math.abs((long) z - bz) >= Far.width(Far.MAX_LEVEL)) {
+                firstTurn -= 1L << 32;
+                nextTurn = firstTurn;
+            }
+            bx = x;
+            bz = z;
+        }
     }
 
     public FarServer(CubeGenerator generator, CubeStorage storage, CubeCodec codec, Registry<Biome> biomes) {
@@ -944,8 +958,7 @@ public final class FarServer {
         if (closed) return;
         Session session = session(player);
         int bx = player.getBlockX(), bz = player.getBlockZ();
-        session.bx = bx;
-        session.bz = bz;
+        session.at(bx, bz);
         // A request of no columns says the client has planned again: what it asks for next comes before all that waits.
         if (keys.length == 0) {
             session.outbox.again();
@@ -1053,8 +1066,8 @@ public final class FarServer {
         if (session == null) {
             sessions.put(player.getUUID(), session = new Session(player.connection));
             session.remote = !LocalPipe.isLocal(player, player.serverLevel().dimension());
-            session.sweptX = player.getBlockX();
-            session.sweptZ = player.getBlockZ();
+            session.sweptX = session.bx = player.getBlockX();
+            session.sweptZ = session.bz = player.getBlockZ();
             Session[] updated = java.util.Arrays.copyOf(lanes, lanes.length + 1);
             updated[updated.length - 1] = session;
             lanes = updated;
@@ -1736,8 +1749,7 @@ public final class FarServer {
             Session session = sessions.get(player.getUUID());
             if (session == null || session.connection != player.connection) continue;
             present.add(player.getUUID());
-            session.bx = player.getBlockX();
-            session.bz = player.getBlockZ();
+            session.at(player.getBlockX(), player.getBlockZ());
             ResourceKey<Level> dimension = player.serverLevel().dimension();
             boolean local = LocalPipe.isLocal(player, dimension);
             session.remote = !local;
