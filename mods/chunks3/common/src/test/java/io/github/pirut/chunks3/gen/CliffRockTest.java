@@ -2,9 +2,11 @@ package io.github.pirut.chunks3.gen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.function.BiFunction;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Blocks;
@@ -19,9 +21,13 @@ class CliffRockTest {
     /** Ground {@link #HIGH} from {@code edge} eastwards and {@link #LOW} west of it, {@code under} beneath its top. */
     private static class Cliff extends SurfaceGenerator {
         private final int edge;
-        private final BlockState under;
+        private final BiFunction<Integer, Integer, BlockState> under;
 
         Cliff(int edge, BlockState under) {
+            this(edge, (x, z) -> under);
+        }
+
+        Cliff(int edge, BiFunction<Integer, Integer, BlockState> under) {
             super(7, SurfacePacketFixtures.biomes(), RandomSource.create(7));
             this.edge = edge;
             this.under = under;
@@ -33,7 +39,7 @@ class CliffRockTest {
         }
 
         @Override protected Surface surface(int x, int z, int h, int w, int slope) {
-            return new Surface(holder(SurfacePacketFixtures.biomes(), Biomes.PLAINS), GRASS, under, 0, 4, 3, 0, 0, false);
+            return new Surface(holder(SurfacePacketFixtures.biomes(), Biomes.PLAINS), GRASS, under.apply(x, z), 0, 4, 3, 0, 0, false);
         }
 
         @Override public String id() { return "cliff_rock"; }
@@ -43,7 +49,11 @@ class CliffRockTest {
     }
 
     private static Cliff naming(int edge, BlockState rock) {
-        return new Cliff(edge, rock) {
+        return naming(edge, (x, z) -> rock);
+    }
+
+    private static Cliff naming(int edge, BiFunction<Integer, Integer, BlockState> under) {
+        return new Cliff(edge, under) {
             @Override protected boolean cliffRock(BlockState under) {
                 return under.is(Blocks.DIORITE) || under.is(Blocks.BASALT) || super.cliffRock(under);
             }
@@ -89,23 +99,64 @@ class CliffRockTest {
         }
     }
 
+    private static final int KINDS = 3;
+
+    /** A far column by one of the three ways: dense, then compact and preview, which must have made a packet. */
+    private static FarColumn far(SurfaceGenerator gen, int level, int kind) {
+        FarColumn column = new FarColumn();
+        if (kind == 0) gen.farColumn(level, 0, 0, column);
+        else {
+            if (kind == 1) gen.farColumnCompact(level, 0, 0, column);
+            else gen.farPreview(level, 0, 0, column);
+            assertNotNull(column.packet, "a packet, voxel " + (1 << level) + ", kind " + kind);
+        }
+        return column;
+    }
+
+    private static BlockState voxel(FarColumn column, int v, int x, int y, int z) {
+        var sections = column.packet != null
+                ? column.packet.materialize(SurfacePacketFixtures.biomes().asHolderIdMap()) : column.sections;
+        int row = Math.floorDiv(y, v) - column.bottom * 16;
+        return sections.get(row >> 4).getBlockState(x, row & 15, z);
+    }
+
+    /** Columns beside each other with diorite, basalt and unnamed stone under them each show their own, near and far. */
+    @Test void neighbouringColumnsKeepTheirOwnRock() {
+        BlockState stone = Blocks.STONE.defaultBlockState(), diorite = ROCKS[0], basalt = ROCKS[1];
+        BlockState[] turns = {diorite, basalt, stone};
+        for (int level = 0; level <= 3; level++) {
+            int v = 1 << level;
+            // A strip of each along x, a voxel wide.
+            SurfaceGenerator gen = naming(8 * v, (x, z) -> turns[Math.floorMod(Math.floorDiv(z, v), 3)]);
+            for (int cz = 0; cz < 6; cz++) {
+                BlockState under = turns[cz % 3];
+                for (int kind = 0; kind < KINDS; kind++) {
+                    FarColumn column = far(gen, level, kind);
+                    for (int y = (LOW / v + 2) * v; y + 2 * v < HIGH; y += v) {
+                        assertEquals(under, voxel(column, v, 8, y, cz), "voxel " + v + ", kind " + kind + ", row " + cz + ", y " + y);
+                    }
+                }
+                if (level > 0) continue;
+                for (int y = LOW + 1; y < HIGH - 4; y++) {
+                    BlockState face = near(gen, 8, y, cz);
+                    if (under == basalt) assertEquals(basalt, face, "near, y " + y);
+                    else assertNotEquals(basalt, face, "near, row " + cz + ", y " + y);
+                    if (under == diorite) assertNotEquals(stone, face, "near, y " + y);
+                }
+            }
+        }
+    }
+
     @Test void farColumnsShowTheNamedRockDownASheerFace() {
         for (BlockState rock : ROCKS) {
             // Voxels of 1, 2, 4 and 8 blocks, the cliff down the middle of the column.
             for (int level = 0; level <= 3; level++) {
                 int v = 1 << level;
                 SurfaceGenerator gen = naming(8 * v, rock);
-                for (int kind = 0; kind < 3; kind++) {
-                    FarColumn column = new FarColumn();
-                    if (kind == 0) gen.farColumn(level, 0, 0, column);
-                    else if (kind == 1) gen.farColumnCompact(level, 0, 0, column);
-                    else gen.farPreview(level, 0, 0, column);
-                    var sections = column.packet != null
-                            ? column.packet.materialize(SurfacePacketFixtures.biomes().asHolderIdMap()) : column.sections;
+                for (int kind = 0; kind < KINDS; kind++) {
+                    FarColumn column = far(gen, level, kind);
                     for (int y = (LOW / v + 2) * v; y + 2 * v < HIGH; y += v) {
-                        int row = Math.floorDiv(y, v) - column.bottom * 16;
-                        assertEquals(rock, sections.get(row >> 4).getBlockState(8, row & 15, 5),
-                                "voxel " + v + ", kind " + kind + ", y " + y);
+                        assertEquals(rock, voxel(column, v, 8, y, 5), "voxel " + v + ", kind " + kind + ", y " + y);
                     }
                 }
             }
