@@ -144,6 +144,10 @@ final class FarGuesses {
     private void forget(Guess guess) {
         guess.gone = true;
         guesses.remove(guess.key);
+        if (guesses.size() <= most) { // there: the next few too many are searched for afresh
+            mark = null;
+            rounded = false;
+        }
     }
 
     /** Starts a tick, and makes room if there are more than {@link #most}, a bounded number looked at. */
@@ -275,10 +279,6 @@ final class FarGuesses {
                 forget(seen[i]);
                 dropped.accept(seen[i].key);
             } else asking.add(seen[i]);
-        }
-        if (guesses.size() <= most) { // there: the next few too many are searched for afresh
-            mark = null;
-            rounded = false;
         }
     }
 }

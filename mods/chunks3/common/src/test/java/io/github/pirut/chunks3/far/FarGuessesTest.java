@@ -157,6 +157,47 @@ class FarGuessesTest {
         assertEquals(0, dropped.size(), "held ones dropped");
     }
 
+    /** The real column of one of them goes out, one more joins and one is let go: the unheld one goes, no other. */
+    private void deliveredToTheCapThenOneTooMany(FarGuesses guesses, Held held, int next, int letGo) {
+        guesses.drop(Far.key(3, 1000, 0));
+        assertEquals(guesses.most, guesses.size(), "precondition");
+        follow(guesses, held, next, 1, "held");
+        long unheld = Far.key(3, letGo, 0); // near, and farther back in the queue than the next tick looks
+        held.keys.remove(unheld);
+        assertNoHeldOneGoes(guesses, held);
+        assertTrue(!guesses.follows(unheld), "the unheld one goes");
+    }
+
+    @Test void theCapReachedByADeliveryAfterAPassTheSearchStartsAfresh() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 2100;
+        int next = follow(guesses, held, 0, 2101, "held");
+        guesses.begin(++tick, held, key -> {});
+        guesses.ask(held, any -> false); // brings the mark round, with no trim after it
+        deliveredToTheCapThenOneTooMany(guesses, held, next, 10);
+    }
+
+    @Test void theCapReachedByADeliveryAMarkStillOnItsWayNoLongerCounts() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 4000;
+        int next = follow(guesses, held, 0, 4001, "held");
+        guesses.begin(++tick, held, key -> {});
+        deliveredToTheCapThenOneTooMany(guesses, held, next, 500);
+    }
+
+    @Test void manyNobodyHoldsBehindAnOldMarkGoBeforeAnyHeldOne() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 5000;
+        int next = follow(guesses, held, 0, 5001, "held");
+        guesses.begin(++tick, held, key -> {});
+        guesses.drop(Far.key(3, 1000, 0));
+        follow(guesses, held, next, 4096, "unheld");
+        assertNoHeldOneGoes(guesses, held);
+    }
+
     @Test void aPassEndsThoughNewOnesKeepJoiningBehind() {
         var guesses = new FarGuesses();
         var held = new Held();
