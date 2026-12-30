@@ -105,6 +105,73 @@ class FarGuessesTest {
         assertEquals(4500, guesses.size());
     }
 
+    /** Follows that many columns from {@code from} on; held, unheld, or dropped again and left in the queue. */
+    private static int follow(FarGuesses guesses, Held held, int from, int count, String as) {
+        for (int i = from; i < from + count; i++) {
+            long key = Far.key(3, i, 0);
+            if (!as.equals("unheld")) held.keys.add(key);
+            guesses.follow(key);
+            if (as.equals("dropped")) guesses.drop(key);
+        }
+        return from + count;
+    }
+
+    private void assertNoHeldOneGoes(FarGuesses guesses, Held held) {
+        var dropped = new LongArrayList();
+        for (int i = 0; i < 40; i++) guesses.begin(++tick, held, dropped::add);
+        assertEquals(0, dropped.size(), "held ones dropped");
+        assertEquals(guesses.most, guesses.size());
+    }
+
+    @Test void entriesAlreadyGoneDoNotCountAsAPassOfTheQueue() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 3000;
+        int next = follow(guesses, held, 0, 10_000, "dropped");
+        next = follow(guesses, held, next, 3000, "held");
+        follow(guesses, held, next, 1000, "unheld");
+        assertNoHeldOneGoes(guesses, held);
+    }
+
+    @Test void thoseTakenOutOnTheWayDoNotEndThePassEarly() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 4952;
+        int next = follow(guesses, held, 0, 2048, "unheld");
+        next = follow(guesses, held, next, 4952, "held");
+        follow(guesses, held, next, 2000, "unheld");
+        assertNoHeldOneGoes(guesses, held);
+    }
+
+    @Test void aPassEndsThoughNewOnesKeepJoiningBehind() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 5000;
+        int next = follow(guesses, held, 0, 6000, "held");
+        for (int i = 0; i < 100; i++) {
+            guesses.begin(++tick, held, key -> {});
+            next = follow(guesses, held, next, 10, "held");
+        }
+        guesses.begin(++tick, held, key -> {});
+        assertTrue(guesses.size() <= 5000, "left: " + guesses.size());
+    }
+
+    @Test void oneGivenUpOnWhileItWaitedToBeMadeLeavesTheReadyOnesWhole() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        follow(guesses, held, 0, 6, "held");
+        for (int i = 0; i < FarGuesses.TRIES - 1; i++) guesses.same(KEY);
+        tick = FarGuesses.LONGEST_WAIT + 1;
+        guesses.begin(tick, held, key -> {});
+        guesses.ask(held, any -> true);
+        assertEquals(6, guesses.readyCount(), "precondition");
+        guesses.same(KEY); // its make from before ends now
+        assertEquals(5, guesses.readyCount());
+        guesses.follow(KEY);
+        for (int i = 0; i < 6; i++) guesses.drop(Far.key(3, i, 0));
+        assertEquals(0, guesses.readyCount());
+    }
+
     @Test void pastTheCapAFewAreDroppedEachTickAndTheNearestStay() {
         var guesses = new FarGuesses();
         var held = new Held();

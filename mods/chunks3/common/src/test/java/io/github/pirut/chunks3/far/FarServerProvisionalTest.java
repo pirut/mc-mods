@@ -755,6 +755,58 @@ class FarServerProvisionalTest {
         }
     }
 
+    @Test void aColumnLetGoWithNothingToTellIsNotSent(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            player.writable(false);
+            world.server.request(player, new long[] {KEY});
+            world.tick(2);
+            world.server.forget(player, new long[] {KEY});
+            player.writable(true);
+            world.tick(3);
+            assertTrue(columns(player).isEmpty());
+        }
+    }
+
+    /** The request is finished from memory with the edit that waited, and then let go. */
+    @Test void aRequestThatTookAWaitingEditsPlaceStillDeliversIt(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            player.writable(false);
+            world.build();
+            world.tick(3);
+            world.server.request(player, new long[] {KEY});
+            world.server.forget(player, new long[] {KEY});
+            player.writable(true);
+            world.tick(3);
+            assertTrue(hasGold(only(columns(player))));
+        }
+    }
+
+    /** As on a mixed LAN host: the real column that waits was never encoded, and the player is remote. */
+    @Test void anUnencodedRealRemakeIsEncodedForTheRequestNotMadeAgain(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            world.tick(150);
+            Object waiting = ((Map<?, ?>) field(session(world, player), "later")).get(KEY);
+            Field wire = waiting.getClass().getDeclaredField("wire");
+            wire.setAccessible(true);
+            wire.set(waiting, null);
+            evict(world);
+            world.land.data = Data.GUESSED;
+            int made = world.land.made.get();
+            world.server.request(player, new long[] {KEY});
+            player.writable(true);
+            world.tick(3);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+            assertEquals(made, world.land.made.get());
+        }
+    }
+
     private static boolean hasGold(CubePayloads.FarColumnData column) {
         try { return has(column, Blocks.GOLD_BLOCK); }
         catch (Exception broken) { throw new AssertionError(broken); }

@@ -916,6 +916,7 @@ public final class FarServer {
             later.remove(key);
             if (outbox.finished(key)) {
                 edits.remove(key);
+                outbox.replaced(key);
                 return outbox.finish(column);
             }
             Held has = held.get(key);
@@ -928,15 +929,19 @@ public final class FarServer {
         }
         /** The outbox has taken a finished column: nothing of it waits elsewhere, and a newer one that did goes in its place. */
         void outboxTook(Entry column) {
-            Entry edit = edits.remove(column.key), remade = later.remove(column.key);
-            if (edit != null && column.older(edit)) outbox.finish(edit);
-            else if (remade != null && column.older(remade)) outbox.finish(remade);
+            Entry waited = edits.remove(column.key), remade = later.remove(column.key);
+            if (waited == null || remade != null && waited.older(remade)) waited = remade;
+            if (waited == null) return;
+            if (column.older(waited)) outbox.finish(waited);
+            outbox.replaced(column.key);
         }
         /**
-         * A finished column left the outbox unsent. It may have taken the place of an edit that waited, and a player
-         * with an older form of it would keep that for good: it waits among the edits instead.
+         * A column left the outbox unsent. If it had taken the place of an edit that waited, a player with an older
+         * form of it would keep that for good: it waits among the edits instead.
          */
-        void unsent(@Nullable Entry column) {
+        void unsent(@Nullable FarOutbox.Item item) {
+            if (item == null || !item.replaced()) return;
+            Entry column = item.column;
             if (column == null || !sent.contains(column.key) && !held.containsKey(column.key)) return;
             Entry edit = edits.get(column.key);
             if (edit == null || edit.older(column)) edits.put(column.key, column);
@@ -1142,6 +1147,19 @@ public final class FarServer {
                 session.outbox.finish(cached);
                 session.outboxTook(cached);
             }
+            else if (cached != null && cached == session.later.get(key)) {
+                // By key, a worker might find nothing kept and make a guess that replaces it: it is handed this one to encode.
+                Entry real = cached;
+                workers.execute(() -> {
+                    try {
+                        wire(real);
+                        made.add(new Made(session, request, real, real.epoch, false));
+                    } catch (RuntimeException | Error failure) {
+                        failed.add(new Skipped(session, key, request));
+                        Cubic.LOGGER.warn("Could not encode far column {}", key, failure);
+                    }
+                });
+            }
             else if (SCHEDULE) {
                 synchronized (session.waiting) { if (session.waiting.put(key, zoomed, request)) waitingColumns.incrementAndGet(); }
                 while (waitingJobs.get() < waitingColumns.get()) {
@@ -1165,7 +1183,7 @@ public final class FarServer {
 
     /** Lets go of a column for one player: not made if it still waits, and not sent. One being made is kept in memory for whoever asks. */
     private void letGo(Session session, long key) {
-        session.unsent(session.outbox.column(key));
+        session.unsent(session.outbox.item(key));
         session.outbox.drop(key);
         waitsNoMore(session, key);
     }
@@ -1919,10 +1937,11 @@ public final class FarServer {
             }
         }
         for (Made done; (done = made.poll()) != null; ) {
-            // A guess that ends after the real column of the same ground was made: that one goes in its place.
+            // A guess that ends after the real column of the same ground was made: that one goes in its place. On a mixed
+            // LAN host it may be encoded on the tick then, which is accepted.
             if (done.column.provisional) {
                 Entry real = cache.get(done.column.key);
-                if (real != null && real.epoch == cache.epoch(done.column.key)) done = new Made(done.session, done.request, real, done.epoch, done.remake);
+                if (real != null && real.epoch == cache.epoch(done.column.key)) done = new Made(done.session, done.request, real, real.epoch, done.remake);
             }
             if (done.remake) {
                 remade(done);
@@ -1998,7 +2017,7 @@ public final class FarServer {
                 if (!wantedAt(next.key, next.zoomed, session.bx, session.bz)) {
                     skipped.incrementAndGet();
                     session.refuse(next);
-                    session.unsent(next.column);
+                    session.unsent(next);
                     continue;
                 }
                 session.sent.add(next.key);

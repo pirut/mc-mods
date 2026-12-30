@@ -60,11 +60,17 @@ final class FarGuesses {
     private final TreeSet<Guess> ready = new TreeSet<>(Comparator.<Guess>comparingInt(g -> g.tries + g.fails)
             .thenComparingDouble(g -> g.rank).thenComparingLong(g -> g.key));
     private int tick, asks;
-    /** Entries looked at for room since there were last no more than {@link #most}. */
-    private int looked;
+    /**
+     * Put at the end of the queue to ask about when a few are too many; once it comes to the front, by either way of
+     * going through the queue, all that was before it has been looked at. Null when none is out.
+     */
+    private Guess mark;
+    /** Whether a mark has come round since there were last no more than {@link #most}. */
+    private boolean rounded;
 
     int size() { return guesses.size(); }
     boolean follows(long key) { return guesses.containsKey(key); }
+    int readyCount() { return ready.size(); }
 
     /** A player was sent this column with a guess. */
     void follow(long key) {
@@ -73,7 +79,9 @@ final class FarGuesses {
             guesses.put(key, guess = new Guess(key));
             queue(guess);
         } else if (guess.tries >= TRIES) {
-            guess.tries = guess.askAt = guess.notBefore = 0; // sent anew: worth asking about again (given up on, so not ready)
+            boolean wasReady = guess.ready && ready.remove(guess); // out while its place changes
+            guess.tries = guess.askAt = guess.notBefore = 0; // sent anew: worth asking about again
+            if (wasReady) ready.add(guess);
         }
     }
 
@@ -105,7 +113,9 @@ final class FarGuesses {
         boolean wasReady = guess.ready && ready.remove(guess);
         guess.fails = 0;
         guess.notBefore = tick + wait(++guess.tries);
-        if (wasReady) ready.add(guess);
+        if (!wasReady) return;
+        if (guess.tries < TRIES) ready.add(guess);
+        else queue(guess); // given up on: asked about no more
     }
 
     /** It could not be made: not a try, and the longer it goes on the longer the wait. */
@@ -141,7 +151,10 @@ final class FarGuesses {
         this.tick = tick;
         asks = ASKED;
         if (guesses.size() > most) trim(players, dropped);
-        else looked = 0;
+        else {
+            mark = null;
+            rounded = false;
+        }
     }
 
     /** Asks about the next few whose turn it is, and forgets those nobody holds. */
@@ -149,7 +162,7 @@ final class FarGuesses {
         int[] places = null;
         for (int left = Math.min(asking.size(), ASKED); left > 0 && asks > 0; left--) {
             Guess guess = asking.poll();
-            if (guess.gone) continue;
+            if (guess.gone || came(guess)) continue;
             if (!players.holds(guess.key)) forget(guess);
             else if (guess.tries >= TRIES || tick < guess.askAt || tick < guess.notBefore || players.awaited(guess.key)) asking.add(guess);
             else {
@@ -192,6 +205,16 @@ final class FarGuesses {
         return FarSchedule.NONE;
     }
 
+    /** Whether a guess off the queue is a mark, and notes that the one out has come round. */
+    private boolean came(Guess guess) {
+        if (guess.key != FarSchedule.NONE) return false;
+        if (guess == mark) {
+            mark = null;
+            rounded = true;
+        }
+        return true;
+    }
+
     /** The players have moved: orders the ready ones by where they are now. */
     void rank(Players players) {
         if (ready.isEmpty()) return;
@@ -223,22 +246,22 @@ final class FarGuesses {
      */
     private void trim(Players players, LongConsumer dropped) {
         boolean small = guesses.size() - most <= SMALL_EXCESS;
+        if (small && !rounded && mark == null) asking.add(mark = new Guess(FarSchedule.NONE));
         int look = Math.min(asking.size(), small ? TRIM_MOST : Math.min(TRIM_MOST, Math.max(TRIM_LOOK, 4 * (guesses.size() - most))));
-        looked += look;
-        boolean unheldOnly = small && looked < asking.size();
         int[] places = players.places();
         Guess[] seen = new Guess[look];
         double[] far = new double[look];
         int n = 0;
         for (int i = 0; i < look; i++) {
             Guess guess = asking.poll();
-            if (guess.gone) continue;
+            if (guess.gone || came(guess)) continue;
             if (!players.holds(guess.key)) forget(guess);
             else {
                 seen[n] = guess;
                 far[n++] = distance(guess.key, places);
             }
         }
+        boolean unheldOnly = small && !rounded;
         int drop = unheldOnly ? 0 : Math.max(0, Math.min(guesses.size() - most, n / 2));
         double from = Double.POSITIVE_INFINITY;
         if (drop > 0) {
