@@ -1,0 +1,86 @@
+package io.github.pirut.chunks3.client;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import io.github.pirut.chunks3.far.Far;
+import io.github.pirut.chunks3.gen.SurfacePacketFixtures;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.Arrays;
+import java.util.Map;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/**
+ * A sheer face across a column boundary: the next column's ground can end below a column's lowest
+ * section. Its side has to be closed there too, or the sky shows through the face.
+ */
+class FarCliffSideTest {
+    @BeforeAll static void bootstrap() { SurfacePacketFixtures.biomes(); }
+
+    @Test void aSideIsClosedDownToGroundBelowTheColumnsLowestSection() throws Exception {
+        int level = 2;
+        // North, south, west, east, as FarMesher.Side.
+        Direction[] toward = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
+        LevelChunkSection[] low = new LevelChunkSection[2], high = new LevelChunkSection[3];
+        char[] lowDrops = new char[256], highDrops = new char[256];
+        // Ground at y 121 in a column based at 0, and at 301 in one whose lowest section starts at 128.
+        fill(level, 0, 121, low, lowDrops);
+        fill(level, 2, 301, high, highDrops);
+        for (int side = 0; side < 4; side++) {
+            FarMesher.Side[] sides = new FarMesher.Side[4];
+            sides[side] = new FarMesher.Side(low, 0, lowDrops);
+            FarMesher.Built built = FarMesher.build(new FarMesher.Job(1, 1, level, 0, 0, 0, 2, high, highDrops, sides, null,
+                    new LongOpenHashSet(), false, new FarLooks(), faces(), null, new float[] {0.5f, 1, 0.8f, 0.8f, 0.6f, 0.6f},
+                    new float[] {1, 1, 1, 1, 1, 1}, null, Integer.MAX_VALUE));
+            try {
+                for (int along = 0; along < 16; along++) {
+                    int plane = side == 1 || side == 3 ? 16 : 0;
+                    boolean[] covered = new boolean[301 * 16];
+                    int[] quads = built.quads();
+                    int at = 0;
+                    for (int group : FarMesher.STORED) for (int n = 0; n < built.counts()[group]; n++, at += 4) {
+                        int q = quads[at], x = q & 31, z = q >>> 5 & 31, width = (q >>> 13 & 15) + 1;
+                        if (Direction.from3DDataValue(q >>> 10 & 7) != toward[side] || (side < 2 ? z : x) != plane) continue;
+                        int first = side < 2 ? x : z;
+                        if (along < first || along >= first + width) continue;
+                        int from = 128 * 16 + quads[at + 1], to = from + (quads[at + 2] & 0xFFFFF);
+                        Arrays.fill(covered, Math.max(0, from), Math.min(covered.length, to), true);
+                    }
+                    for (int y = 121 * 16; y < covered.length; y++) {
+                        assertTrue(covered[y], "side " + toward[side] + " at " + along + " is open at y " + y / 16.0);
+                    }
+                    assertFalse(covered[121 * 16 - 1], "no side below the next column's ground");
+                }
+                assertEquals(121 - 128, built.foot(), "the column's box reaches down to its lowest face");
+            } finally {
+                built.free();
+            }
+        }
+    }
+
+    /** Stone up to world height {@code top} in every cell of a column whose lowest section is {@code bottom}. */
+    private static void fill(int level, int bottom, int top, LevelChunkSection[] sections, char[] drops) {
+        int v = 1 << level, rows = Math.ceilDiv(top - bottom * 16 * v, v);
+        Arrays.fill(drops, (char) ((rows * v - (top - bottom * 16 * v)) * Far.DROP_UNIT));
+        for (int i = 0; i < sections.length; i++) sections[i] = new LevelChunkSection(SurfacePacketFixtures.biomes());
+        for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++) for (int y = 0; y < rows; y++) {
+            sections[y >> 4].setBlockState(x, y & 15, z, Blocks.STONE.defaultBlockState(), false);
+        }
+        for (LevelChunkSection section : sections) section.recalcBlockCounts();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static FarFaces faces() throws Exception {
+        FarFaces result = new FarFaces();
+        var field = FarFaces.class.getDeclaredField("faces");
+        field.setAccessible(true);
+        FarFaces.Face[] six = new FarFaces.Face[6];
+        Arrays.fill(six, new FarFaces.Face(0, 0, 1, 1, -1, -1));
+        ((Map<BlockState, FarFaces.Face[]>) field.get(result)).put(Blocks.STONE.defaultBlockState(), six);
+        return result;
+    }
+}

@@ -91,6 +91,8 @@ final class FarColumnMesh {
     final ByteBufferBuilder[] wallMemory = new ByteBufferBuilder[4];
     final BufferBuilder[] waterWalls = new BufferBuilder[4];
     private float waterMinY = Float.POSITIVE_INFINITY, waterMaxY = Float.NEGATIVE_INFINITY;
+    /** The lowest a face reaches under the column's base, in 1/{@link FarMesher#UNIT} blocks; 0 when none does. */
+    private int foot;
     /** Water shows its texture only near by: drawn face by face, textured oceans would cost far more faces than merged flat ones. */
     final boolean texturedWater;
     private final boolean packTexturedWater;
@@ -577,7 +579,10 @@ final class FarColumnMesh {
         } else if (height > 0) {
             buildVoxelSlices();
         }
-        if (!smoothMode) emitBottomCap();
+        if (!smoothMode) {
+            emitSidesBelow();
+            emitBottomCap();
+        }
         IntArrayList[] groups = scratch.groups;
         for (int g = 0; g < GROUPS; g++) groups[g].clear();
         int[] grid = null, colours = null;
@@ -610,7 +615,8 @@ final class FarColumnMesh {
         Part waterPart = part(water, waterMemory);
         Part[] wallParts = new Part[4];
         for (int wall = 0; wall < 4; wall++) wallParts[wall] = part(waterWalls[wall], wallMemory[wall]);
-        return new Built(job.key(), job.version(), quads, counts, grid, colours, waterPart, wallParts, waterMinY, waterMaxY);
+        return new Built(job.key(), job.version(), quads, counts, grid, colours, waterPart, wallParts, waterMinY, waterMaxY,
+                foot / (float) UNIT);
     }
 
     /**
@@ -1346,6 +1352,46 @@ final class FarColumnMesh {
         MeshData mesh = builder.build();
         if (mesh == null) { memory.close(); return null; }
         return new Part(mesh, memory);
+    }
+
+    /**
+     * Closes the sides of the ground under the column's lowest row (see {@link #emitBottomCap}) where
+     * the next column's ground stops lower still. On a sheer face the next column's ground can end
+     * below this column's lowest section; its rows hold no side there and the sky showed through.
+     */
+    private void emitSidesBelow() {
+        Side[] sides = job.sides();
+        if (height == 0 || sides == null) return;
+        char[] drops = job.drops();
+        FarSurfacePacket packet = job.packet();
+        for (int wall = 0; wall < 4; wall++) {
+            Side next = sides[wall];
+            if (next == null || next.sections() == null && next.packet() == null) continue;
+            int shift = (job.bottom() - next.bottom()) * 16;
+            Direction direction = DIRECTIONS[wall + 2];
+            for (int along = 0; along < 16; along++) {
+                int x = wall == 2 ? 0 : wall == 3 ? 15 : along, z = wall == 0 ? 0 : wall == 1 ? 15 : along;
+                int nx = x + direction.getStepX(), nz = z + direction.getStepZ();
+                int sx = nx & 15, sz = nz & 15, cell = z << 4 | x, drop = drops[cell], nDrop = next.drops()[sz << 4 | sx];
+                // This column's ground without rows of its own ends at the bottom of its lowest one.
+                int under = -drop;
+                for (int row = scratch.sideSolidFloor[wall][along]; row * voxel - nDrop < under; row++) {
+                    int from = row * voxel - nDrop, to = Math.min(under, from + voxel), nRow = row + shift;
+                    if (hasDrawn && (drawn(x, row, z) || drawn(nx, row, nz))) continue;
+                    BlockState state = at(job, x, 0, z);
+                    if (state.isAir() || seeThrough(state)) state = GROUND;
+                    BlockState neighbour = nRow < 0 ? GROUND : nRow >= next.height() ? AIR
+                            : next.packet() != null ? next.packet().block(sx, nRow, sz) : at(next.sections(), nRow, sx, sz);
+                    if (hides(state, neighbour, direction)) continue;
+                    Holder<Biome> biome = packet != null ? packet.biome(x, z)
+                            : job.sections()[0] == null ? null : job.sections()[0].getBiomes().get(x >> 2, 0, z >> 2);
+                    float surf = surface[cell];
+                    int light = sideFaceLight(state, false, surf < 0.0F && drop <= voxel, surf, -1, drop, to, nx, nz, 1.0F / UNIT);
+                    sidePieces.add(wall, cell, from, to, look(state, biome, direction, light, sideAo(wall, nx, nz, from, to), cell), wall + 2);
+                    foot = Math.min(foot, from);
+                }
+            }
+        }
     }
 
     /**

@@ -67,6 +67,7 @@ final class FarFaces {
     private final ConcurrentHashMap<TextureAtlasSprite, Integer> averages = new ConcurrentHashMap<>();
     @Nullable private volatile FarTextureArray textureArray;
     @Nullable private volatile float[] waterSpriteBounds;
+    @Nullable private volatile float[] waterSpriteMean;
 
     FarFaces() {}
 
@@ -95,12 +96,28 @@ final class FarFaces {
         return bounds;
     }
 
+    /**
+     * What the water sprite averages to: its colour, which far water's vertex colours are already multiplied by, and its
+     * opacity, which is near water's. A plain water face is drawn with the white sprite and vanilla's opacity.
+     */
+    float[] waterSpriteMean() {
+        float[] cached = waterSpriteMean;
+        if (cached != null) return cached;
+        Face water = face(Blocks.WATER.defaultBlockState(), Direction.UP);
+        int argb = water.rgb();
+        float[] mean = water.plain() ? new float[] {1, 1, 1, 180 / 255.0F}
+                : new float[] {(argb >> 16 & 255) / 255.0F, (argb >> 8 & 255) / 255.0F, (argb & 255) / 255.0F, (argb >>> 24) / 255.0F};
+        waterSpriteMean = mean;
+        return mean;
+    }
+
     /** Forgets everything worked out from the block atlas and the colour maps, after a resource reload. */
     void clear() {
         faces.clear();
         tints.clear();
         averages.clear();
         waterSpriteBounds = null;
+        waterSpriteMean = null;
         FarTextureArray array = this.textureArray;
         if (array != null) array.clear();
     }

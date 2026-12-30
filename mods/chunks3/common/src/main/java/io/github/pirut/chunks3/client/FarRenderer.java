@@ -594,7 +594,7 @@ public final class FarRenderer {
         @Nullable final LevelChunkSection[] sections;
         @Nullable final FarSurfacePacket packet;
         final char[] drops;
-        final AABB box;
+        AABB box;
         /** A quick stand-in, shown until the real column asked for in its place comes. */
         final boolean preview;
         /** Block Y just above the column's highest voxel, or MIN_VALUE when it holds only air. */
@@ -631,6 +631,17 @@ public final class FarRenderer {
         int wallSides;
         /** World-Y bounds of this column's water and water-wall vertices (empty when +Inf/-Inf). */
         double waterMinY = Double.POSITIVE_INFINITY, waterMaxY = Double.NEGATIVE_INFINITY;
+        /** World Y of the lowest face under the column's base (see {@link #minY}), +Inf when none is. */
+        double footY = Double.POSITIVE_INFINITY;
+
+        /** Takes how far under its base a mesh's faces reach (see {@link FarMesher.Built}); true when the box grew or shrank. */
+        boolean foot(double blocks) {
+            double was = minY();
+            footY = blocks < 0 ? (double) bottom * Far.width(level) + blocks : Double.POSITIVE_INFINITY;
+            if (minY() == was) return false;
+            box = new AABB(box.minX, minY(), box.minZ, box.maxX, box.maxY, box.maxZ);
+            return true;
+        }
 
         boolean hasVisibleWater(@Nullable io.github.pirut.chunks3.VerticalView heights) {
             return heights == null || heights.anySeen(waterMinY, waterMaxY);
@@ -792,7 +803,7 @@ public final class FarRenderer {
         // cost a cache miss each.
         double minX() { return x0; }
         double maxX() { return x0 + Far.width(level); }
-        double minY() { return (double) bottom * Far.width(level) - Far.voxel(level); }
+        double minY() { return Math.min((double) bottom * Far.width(level) - Far.voxel(level), footY); }
         double maxY() { return (double) ceiling * Far.width(level); }
         double minZ() { return z0; }
         double maxZ() { return z0 + Far.width(level); }
@@ -822,6 +833,10 @@ public final class FarRenderer {
             wallSides = old.wallSides;
             waterMinY = old.waterMinY;
             waterMaxY = old.waterMaxY;
+            if (old.footY < minY()) {
+                footY = old.footY;
+                box = new AABB(box.minX, footY, box.minZ, box.maxX, box.maxY, box.maxZ);
+            }
             bytes = old.bytes;
             copies = old.copies;
             old.bytes = old.copies = 0;
@@ -3230,6 +3245,8 @@ public final class FarRenderer {
                 column.waterMinY = Double.POSITIVE_INFINITY;
                 column.waterMaxY = Double.NEGATIVE_INFINITY;
             }
+            // A box that changed is in the walk's tables as it was: walk again.
+            if (column.foot(result.foot()) && listed) walkStale = true;
             result.free();
             column.freeOldSlots(gpu);
             if (listed) {
@@ -4902,7 +4919,7 @@ public final class FarRenderer {
                 shader.apply();
                 if (farWater != null) {
                     FarWaterShader.environment(shader, position, edge(), gpu == null ? 0.0F : gpu.atmosphere(),
-                            faces.waterSpriteBounds(), plainWaterDepth ? plainDepth : null);
+                            faces.waterSpriteBounds(), faces.waterSpriteMean(), plainWaterDepth ? plainDepth : null);
                 }
                 boolean waterMaskBound = false;
                 try {
