@@ -139,13 +139,13 @@ final class FarTrip implements AutoCloseable {
         FarRendererFixture.set(Entity.class, player, "level", level);
         FarRendererFixture.set(Entity.class, player, "uuid", new UUID(1, 2));
         FarRendererFixture.set(Entity.class, player, "blockPosition", BlockPos.ZERO);
-        var connection = FarRendererFixture.hollow(ServerGamePacketListenerImpl.class);
+        var connection = FarRendererFixture.hollow(Wire.class);
         FarRendererFixture.set(ServerCommonPacketListenerImpl.class, connection, "connection", FarRendererFixture.hollow(net.minecraft.network.Connection.class));
         FarRendererFixture.set(ServerPlayer.class, player, "connection", connection);
         Class<?> type = Class.forName(FarServer.class.getName() + "$Session");
-        var make = type.getDeclaredConstructor(UUID.class);
+        var make = type.getDeclaredConstructor(Object.class);
         make.setAccessible(true);
-        Object session = make.newInstance(player.getUUID());
+        Object session = make.newInstance(connection);
         Field sessions = FarServer.class.getDeclaredField("sessions"), lanes = FarServer.class.getDeclaredField("lanes");
         sessions.setAccessible(true);
         lanes.setAccessible(true);
@@ -154,6 +154,12 @@ final class FarTrip implements AutoCloseable {
         one[0] = session;
         lanes.set(server, one);
         return player;
+    }
+
+    /** Its client does not know refusals: the renderer reads none. */
+    private static final class Wire extends ServerGamePacketListenerImpl {
+        private Wire() { super(null, null, null, net.minecraft.server.network.CommonListenerCookie.createInitial(null, false)); }
+        @Override public boolean hasChannel(CustomPacketPayload.Type<?> type) { return false; }
     }
 
     /** What the server believes this player has. */

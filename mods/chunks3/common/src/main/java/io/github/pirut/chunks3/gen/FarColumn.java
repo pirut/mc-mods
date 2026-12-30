@@ -28,6 +28,13 @@ public final class FarColumn {
      */
     @javax.annotation.Nullable public Edited edited;
 
+    /**
+     * Set by the generator where the terrain is real but one input was guessed, as its data could not be had. The
+     * column is sent as any other, is neither cached nor kept on disk, and is made again once
+     * {@link CubeGenerator#farDataReady} says so. Not a failure.
+     */
+    public boolean provisional;
+
     /** Which cube columns players have edited. Asked on the thread making the column. */
     @FunctionalInterface
     public interface Edited {

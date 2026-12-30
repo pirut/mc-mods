@@ -60,8 +60,12 @@ final class FarAgain {
         open.addAll(keys);
     }
 
-    /** A request was let go of at tick {@code now}: {@code late} if it was not answered in time. */
-    void letGo(long key, boolean late, int now) { if (open.remove(key) && late) unanswered.put(key, now); }
+    /** A request was let go of at tick {@code now}, {@code late} if it was not answered in time. Whether it was one of these. */
+    boolean letGo(long key, boolean late, int now) {
+        if (!open.remove(key)) return false;
+        if (late) unanswered.put(key, now);
+        return true;
+    }
 
     void answered(long key) {
         open.remove(key);
