@@ -91,16 +91,6 @@ final class FarRequests {
     }
 
     /**
-     * {@code onItsWay}, but of the keys {@code unanswered} before (asked for, and let go with nothing back) lets only
-     * {@code most} less the {@code taken} already asked for be asked at once: a server whose data for them is down
-     * would otherwise have them fill the whole window again at every plan, and keys behind them never be asked.
-     */
-    static LongPredicate share(LongPredicate onItsWay, LongPredicate unanswered, int taken, int most) {
-        int[] left = {most - taken};
-        return key -> onItsWay.test(key) || unanswered.test(key) && left[0]-- <= 0;
-    }
-
-    /**
      * Whether a request is let go at a plan: no longer wanted or asked for too long ago, unless its real column has
      * come and waits to be read, which lets it go once read.
      */

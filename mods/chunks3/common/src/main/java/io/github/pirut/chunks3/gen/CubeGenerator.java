@@ -186,7 +186,8 @@ public interface CubeGenerator {
     /**
      * Whether what was guessed for a column made {@link FarColumn#provisional} is there now, asked every few seconds
      * while a player holds it. Called on the server thread: never block or download there, though it may ask for the
-     * data in the background.
+     * data in the background. It may stay false for the whole session, as offline or with a server that refuses. X and Z
+     * count columns, as in {@link #farColumn}.
      */
     default boolean farDataReady(int level, int x, int z) { return true; }
 

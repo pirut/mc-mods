@@ -266,8 +266,8 @@ public final class FarRenderer {
     /** Whether the camera cruises high over the ground, and smoothing reaches down to {@link FarAtmosphere#FIRST_SMOOTH}. */
     private boolean cruising;
     private final Long2IntOpenHashMap requested = new Long2IntOpenHashMap();
-    /** Keys asked for and let go with nothing back, until a column comes: they share half the window (see {@link FarRequests#share}). */
-    private final LongOpenHashSet unanswered = new LongOpenHashSet();
+    /** Keys asked for that brought nothing back, which share half the window (see {@link FarUnanswered}). */
+    private final FarUnanswered unanswered = new FarUnanswered();
     /**
      * Whether the server sends quick stand-ins for the coarsest levels' columns (see
      * {@link CubePayloads.FarPreviewRequest}), and when each was last asked for.
@@ -1268,7 +1268,7 @@ public final class FarRenderer {
         }
         else {
             requested.remove(key);
-            unanswered.remove(key);
+            unanswered.answered(key);
         }
         if (column == null) return;
         column.lastWanted = ticks;
@@ -1943,10 +1943,7 @@ public final class FarRenderer {
             boolean go = FarRequests.letGo(!Far.kept(entry.getLongKey(), bx, bz, finest, hole, outer)
                     && (lead == null || !Far.kept(entry.getLongKey(), lead[0], lead[1], finest, hole, outer)) && !zoomed.contains(entry.getLongKey()),
                     late, waitingReal(entry.getLongKey()));
-            if (go && late) {
-                if (unanswered.size() >= 1 << 16) unanswered.clear();
-                unanswered.add(entry.getLongKey());
-            }
+            if (go && late) unanswered.missed(entry.getLongKey());
             return go;
         });
         // What a zoomed view looks at comes first, already in order: the player is looking right at it, and behind
@@ -1954,6 +1951,10 @@ public final class FarRenderer {
         focus = out.focus;
         decodes.focus(focus);
         plan = out.plan;
+        if (!unanswered.isEmpty()) {
+            LongOpenHashSet wanted = new LongOpenHashSet(plan);
+            unanswered.retain(key -> wanted.contains(key) || requested.containsKey(key));
+        }
         planned = 0;
         replanned = true;
         previewPlan = out.previews;
@@ -2066,10 +2067,7 @@ public final class FarRenderer {
     }
 
     private java.util.function.LongPredicate sharing(java.util.function.LongPredicate onItsWay) {
-        if (unanswered.isEmpty()) return onItsWay;
-        int taken = 0;
-        for (var it = requested.keySet().iterator(); it.hasNext();) if (unanswered.contains(it.nextLong())) taken++;
-        return FarRequests.share(onItsWay, unanswered::contains, taken, requestWindow() / 2);
+        return unanswered.share(onItsWay, requested.keySet(), requestWindow() / 2);
     }
 
     private static final int MAX_REQUEST_PACKETS_PER_TICK = 4;
