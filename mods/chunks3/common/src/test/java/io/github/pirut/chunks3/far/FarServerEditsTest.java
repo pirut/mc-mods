@@ -391,6 +391,37 @@ class FarServerEditsTest {
         assertFalse(new FarBuilds(world.resolve("builds")).scanned());
     }
 
+    /** The world waits for the scan before it lets go of the generator, and closing the far server after that does not wait anew. */
+    @Test void aScanThatHangsIsWaitedForOnce(@TempDir Path world) throws Exception {
+        CubeCodec codec = new CubeCodec(biomes);
+        CubeStorage storage = new CubeStorage(world.resolve("cubes"));
+        save(storage, codec, CubeKey.pack(0, 9, 0), solid(Blocks.GOLD_BLOCK.defaultBlockState()));
+        var reading = new java.util.concurrent.CountDownLatch(1);
+        var hung = new java.util.concurrent.CountDownLatch(1);
+        FarServer server = new FarServer(new CubeGenerator() {
+            @Override public String id() { return "hangs"; }
+            @Override public LevelChunkSection generate(int x, int y, int z) { return section(); }
+            @Override public int seaLevel() { return 0; }
+            @Override public void farColumn(int level, int x, int z, FarColumn out) {}
+            @Override public int surfaceY(int x, int z) {
+                reading.countDown();
+                try { hung.await(); } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                return GROUND;
+            }
+        }, storage, codec, biomes);
+        try {
+            assertTrue(reading.await(10, java.util.concurrent.TimeUnit.SECONDS));
+            long start = System.nanoTime();
+            server.awaitScan();
+            server.close();
+            long seconds = (System.nanoTime() - start) / 1_000_000_000;
+            assertTrue(seconds >= 9 && seconds < 15, "waited " + seconds + " s in all");
+        } finally {
+            hung.countDown();
+            storage.close();
+        }
+    }
+
     @Test void savedBuildAndItsRemovalSurviveReopeningWithoutATick(@TempDir Path world) throws Exception {
         long cubeKey = CubeKey.pack(-2, 9, 3), coarse = Far.key(5, -1, 0), fine = Far.key(0, -2, 3);
         CubeCodec codec = new CubeCodec(biomes);

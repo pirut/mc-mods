@@ -69,6 +69,7 @@
     "CubicMapStructureMixin",
     "CubicStructureManagerMixin",
     "CubicLocateMixin",
+    "CubicStructureStateMixin",
     "LevelChunkSectionAccess",
     "PalettedContainerMixin"
   ],
