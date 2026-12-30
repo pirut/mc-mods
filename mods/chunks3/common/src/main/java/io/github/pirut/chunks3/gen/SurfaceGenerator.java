@@ -162,6 +162,24 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         return surface(x, z, ground, water, slope);
     }
 
+    /** The cover of a column being made for near cubes, which keep it: {@link #placementSurface}, unless more is asked of them. */
+    protected Surface nearSurface(int x, int z, int ground, int water, int slope) {
+        return placementSurface(x, z, ground, water, slope);
+    }
+
+    /**
+     * Whether a far column may go on after this failure, without what it says is missing: the trees of a chunk that
+     * could not be listed are left out. A generator that says so must mark the column {@link FarColumn#provisional}, and
+     * say so only while a far column is made: near cubes place their trees by the same pass.
+     */
+    protected boolean farWithout(RuntimeException failure) { return false; }
+
+    /** The cover {@link #wooded} goes by; {@code kept} is the near column's, where one is in memory. */
+    protected Surface woodedSurface(int x, int z, int ground, int water, @Nullable Surface kept) {
+        if (kept != null) return kept;
+        return surface(x, z, ground, water, Math.abs(surfaceY(x + 1, z) - surfaceY(x - 1, z)) + Math.abs(surfaceY(x, z + 1) - surfaceY(x, z - 1)));
+    }
+
     /** The same for a far level's voxel centre; levels with big voxels may use coarser, cheaper data. */
     protected Surface farSurface(int level, int x, int z, int ground, int water, int slope) { return surface(x, z, ground, water, slope); }
 
@@ -203,7 +221,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         for (int dz = 0; dz < 16; dz++) for (int dx = 0; dx < 16; dx++) {
             int i = (dz + 1) * 18 + dx + 1, y = height[i];
             int slope = Math.abs(height[i + 1] - height[i - 1]) + Math.abs(height[i + 18] - height[i - 18]);
-            surface[dz * 16 + dx] = placementSurface(x0 + dx, z0 + dz, y, water[i], slope);
+            surface[dz * 16 + dx] = nearSurface(x0 + dx, z0 + dz, y, water[i], slope);
             layers[dz * 16 + dx] = layers(x0 + dx, z0 + dz);
         }
     }
@@ -548,7 +566,8 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     public final boolean wooded(int x, int z) {
         int ground = surfaceY(x, z), water = waterY(x, z);
         if (water >= ground) return false;
-        Surface surface = coverAt(x, z, ground, water);
+        Column cached = columns.get(columnKey(x >> 4, z >> 4));
+        Surface surface = woodedSurface(x, z, ground, water, cached == null ? null : cached.surface[(z & 15) * 16 + (x & 15)]);
         return surface.trees() > 0 && (surface.top() == GRASS || surface.top() == MUD || surface.top().is(Blocks.PODZOL));
     }
 
@@ -698,6 +717,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     private void fillFarColumn(int level, int columnX, int columnZ, FarColumn out, boolean packets,
                                boolean materialize, boolean dense, boolean preview, FarGrid grid) {
         out.packet = null;
+        out.provisional = false;
         int v = 1 << level, width = 16 * v, x0 = columnX * width, z0 = columnZ * width, half = v >> 1;
         int[] ground = grid.ground, water = grid.water;
         Surface[] surfaces = grid.surfaces;

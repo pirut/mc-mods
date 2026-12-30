@@ -1,0 +1,96 @@
+package io.github.pirut.chunks3.gen;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import javax.annotation.Nullable;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+/** The hooks a generator may use to ask more of its near columns than of its far ones. Forest on flat ground. */
+class FarColumnHooksTest {
+    @BeforeAll static void boot() { SurfacePacketFixtures.biomes(); }
+
+    private static class Forest extends SurfaceGenerator {
+        /** The cover cannot be had for single columns, as when data for the trees is not there. */
+        boolean lacking, without;
+        int near, woodedKept, woodedAsked;
+        BlockState soil = GRASS;
+
+        Forest() { super(5L, SurfacePacketFixtures.biomes(), RandomSource.create(5L)); }
+
+        Surface cover(int trees) {
+            return new Surface(holder(SurfacePacketFixtures.biomes(), Biomes.FOREST), soil, DIRT, trees, 0, 0, 0, 0, false);
+        }
+        @Override protected void ground(int x, int z, int[] out) { out[0] = 70; out[1] = DRY; }
+        @Override protected Surface surface(int x, int z, int ground, int water, int slope) { return cover(100); }
+        @Override protected Surface placementSurface(int x, int z, int ground, int water, int slope) {
+            if (lacking) throw new IllegalStateException("no data");
+            return super.placementSurface(x, z, ground, water, slope);
+        }
+        @Override protected Surface nearSurface(int x, int z, int ground, int water, int slope) {
+            near++;
+            return super.nearSurface(x, z, ground, water, slope);
+        }
+        @Override protected boolean farWithout(RuntimeException failure) { return without; }
+        @Override protected Surface woodedSurface(int x, int z, int ground, int water, @Nullable Surface kept) {
+            if (kept == null) woodedAsked++; else woodedKept++;
+            return super.woodedSurface(x, z, ground, water, kept);
+        }
+        // Its own shapes: the fixtures' biomes carry no vanilla tree features to grow.
+        @Override protected boolean customTrees() { return true; }
+        @Override protected RegionalTrees.Species regionalTree(int x, int z, int y, Surface surface, Tree kind, long roll) {
+            return RegionalTrees.Species.BOREAL_PINE;
+        }
+        @Override public String id() { return "test_forest"; }
+        @Override public int seaLevel() { return 62; }
+        @Override protected int shoreLevel() { return 62; }
+        @Override protected boolean emeralds(int maxGround) { return false; }
+    }
+
+    @Test void onlyNearColumnsAskForNearCover() {
+        Forest forest = new Forest();
+        forest.farColumn(3, 0, 0, new FarColumn());
+        assertEquals(0, forest.near);
+        forest.highestSurface(0, 0);
+        assertEquals(256, forest.near);
+    }
+
+    @Test void treesAreAnsweredFromTheKeptColumnWhereThereIsOne() {
+        Forest forest = new Forest();
+        assertTrue(forest.wooded(3, 3));
+        assertEquals(1, forest.woodedAsked);
+        forest.highestSurface(0, 0);
+        assertTrue(forest.wooded(3, 3));
+        assertEquals(1, forest.woodedKept);
+    }
+
+    @Test void aChunkWhoseTreesCannotBeListedIsLeftOutOfAFarColumnOnlyWhereTheGeneratorSaysSo() {
+        Forest forest = new Forest();
+        // Block tags are not bound in unit tests, so grass is no soil there; packed mud is named outright.
+        forest.soil = Blocks.PACKED_MUD.defaultBlockState();
+        forest.lacking = true;
+        assertThrows(IllegalStateException.class, () -> forest.farColumn(1, 0, 0, new FarColumn()));
+        forest.without = true;
+        FarColumn bare = new FarColumn();
+        bare.provisional = true;
+        forest.farColumn(1, 0, 0, bare);
+        assertFalse(bare.provisional, "each making starts afresh; the generator says so again itself");
+        // The failed lists were not kept: with the data there, the trees stand.
+        forest.lacking = false;
+        FarColumn grown = new FarColumn();
+        forest.farColumn(1, 0, 0, grown);
+        assertTrue(solid(grown) > solid(bare), solid(grown) + " <= " + solid(bare));
+    }
+
+    private static int solid(FarColumn column) {
+        int solid = 0;
+        for (var section : column.sections) if (section != null)
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
+                if (!section.getBlockState(x, y, z).isAir()) solid++;
+        return solid;
+    }
+}

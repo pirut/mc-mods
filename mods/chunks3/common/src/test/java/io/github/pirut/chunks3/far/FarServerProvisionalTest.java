@@ -63,6 +63,8 @@ class FarServerProvisionalTest {
     private static final class Land implements CubeGenerator {
         volatile Data data = Data.THERE;
         volatile boolean ready;
+        /** Whether a saved cube is folded as stone, what stands there not yet known. */
+        volatile boolean unsure;
         /** What the ground is where it is guessed. */
         volatile Block guess = Blocks.STONE;
         final AtomicInteger made = new AtomicInteger(), asked = new AtomicInteger();
@@ -70,6 +72,15 @@ class FarServerProvisionalTest {
         final Queue<Integer> order = new ConcurrentLinkedQueue<>();
         @Override public String id() { return "provisional-test"; }
         @Override public LevelChunkSection generate(int cubeX, int cubeY, int cubeZ) { return section(); }
+        @Override public LevelChunkSection savedForFar(LevelChunkSection cube, int cubeX, int cubeY, int cubeZ, Runnable lacking) {
+            if (!unsure) return cube;
+            lacking.run();
+            LevelChunkSection stone = section();
+            for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
+                stone.setBlockState(x, y, z, Blocks.STONE.defaultBlockState(), false);
+            stone.recalcBlockCounts();
+            return stone;
+        }
         @Override public int surfaceY(int x, int z) { return 63; }
         @Override public int seaLevel() { return 0; }
         @Override public boolean missingData(Throwable failure) { return failure instanceof NoData; }
@@ -177,6 +188,21 @@ class FarServerProvisionalTest {
     private static CubePayloads.FarColumnData only(List<CubePayloads.FarColumnData> columns) {
         assertEquals(1, columns.size(), "columns sent");
         return columns.get(0);
+    }
+
+    @Test void aSavedCubeTheGeneratorCannotYetShowMakesTheColumnProvisional(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.unsure = true;
+            world.build();
+            FakeViewer player = world.join();
+            CubePayloads.FarColumnData column = only(world.ask(player, KEY));
+            assertTrue(has(column, Blocks.STONE), "what the generator gave back is folded in");
+            assertFalse(has(column, Blocks.GOLD_BLOCK));
+            assertFalse(world.server.cache.containsKey(KEY), "provisional: kept nowhere");
+            world.land.unsure = false;
+            assertTrue(has(only(world.ask(world.join(), KEY)), Blocks.GOLD_BLOCK));
+            assertTrue(world.server.cache.containsKey(KEY));
+        }
     }
 
     @Test void aProvisionalColumnIsSentAndKeptNowhere(@TempDir Path directory) throws Exception {
