@@ -455,8 +455,11 @@ final class FarShaders {
             #endif
                     // Faces merged to different lengths meet mid-edge, where rounding leaves pinholes
                     // that show the sky through the ground; each face reaches about half a pixel
-                    // past its edges, which closes them.
+                    // past its edges, which closes them. A side never reaches up past its top: the ground
+                    // there grows out over the seam itself, and a wall standing above flat ground where
+                    // levels meet drew its darker shade as a thin line across it.
                     vec2 grow = (ab * 2.0 - 1.0) * (earth_Grow * length(origin + local));
+                    if (face >= 2u) grow.y = min(grow.y, 0.0);
                     if (face < 2u) local.xz += grow;
                     else if (face < 4u) local.xy += grow;
                     else local.zy += grow;
