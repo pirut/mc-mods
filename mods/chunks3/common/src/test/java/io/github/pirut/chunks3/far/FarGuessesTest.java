@@ -143,17 +143,34 @@ class FarGuessesTest {
         assertNoHeldOneGoes(guesses, held);
     }
 
+    @Test void theCapReachedTheNextFewTooManyAreSearchedForAfresh() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 5000;
+        int next = follow(guesses, held, 0, 5100, "held");
+        for (int i = 0; i < 20 && guesses.size() > guesses.most; i++) guesses.begin(++tick, held, key -> {});
+        assertEquals(5000, guesses.size(), "precondition");
+        next = follow(guesses, held, next, 1, "held");
+        follow(guesses, held, next, 1, "unheld");
+        var dropped = new LongArrayList();
+        guesses.begin(++tick, held, dropped::add);
+        assertEquals(0, dropped.size(), "held ones dropped");
+    }
+
     @Test void aPassEndsThoughNewOnesKeepJoiningBehind() {
         var guesses = new FarGuesses();
         var held = new Held();
         guesses.most = 5000;
         int next = follow(guesses, held, 0, 6000, "held");
+        int reached = 0, most = 0;
         for (int i = 0; i < 100; i++) {
             guesses.begin(++tick, held, key -> {});
+            if (guesses.size() <= 5000) reached++;
+            if (reached > 0) most = Math.max(most, guesses.size());
             next = follow(guesses, held, next, 10, "held");
         }
-        guesses.begin(++tick, held, key -> {});
-        assertTrue(guesses.size() <= 5000, "left: " + guesses.size());
+        assertTrue(reached > 10, "the cap is reached again and again: " + reached);
+        assertTrue(most <= 5040, "over by more than what joins during a pass: " + most);
     }
 
     @Test void oneGivenUpOnWhileItWaitedToBeMadeLeavesTheReadyOnesWhole() {

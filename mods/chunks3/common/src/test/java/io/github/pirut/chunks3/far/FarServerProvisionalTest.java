@@ -807,6 +807,33 @@ class FarServerProvisionalTest {
         }
     }
 
+    /** The far workers are busy, so the real column that waits goes out before the one asked for is encoded. */
+    @Test void aRemakeSentWhileItsRequestWaitsForTheEncoderIsSentOnce(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            world.tick(150);
+            Object waiting = ((Map<?, ?>) field(session(world, player), "later")).get(KEY);
+            Field wire = waiting.getClass().getDeclaredField("wire");
+            wire.setAccessible(true);
+            wire.set(waiting, null);
+            evict(world);
+            var busy = new java.util.concurrent.CountDownLatch(1);
+            var workers = FakeViewer.pools(world.server).get(0);
+            for (int i = 0; i < 128; i++) workers.execute(() -> {
+                try { busy.await(); }
+                catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+            });
+            world.server.request(player, new long[] {KEY});
+            player.writable(true);
+            world.server.tick(new ArrayList<>(world.players));
+            busy.countDown();
+            world.tick(3);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+        }
+    }
+
     private static boolean hasGold(CubePayloads.FarColumnData column) {
         try { return has(column, Blocks.GOLD_BLOCK); }
         catch (Exception broken) { throw new AssertionError(broken); }

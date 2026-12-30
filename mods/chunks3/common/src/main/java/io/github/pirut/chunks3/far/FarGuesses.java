@@ -276,5 +276,9 @@ final class FarGuesses {
                 dropped.accept(seen[i].key);
             } else asking.add(seen[i]);
         }
+        if (guesses.size() <= most) { // there: the next few too many are searched for afresh
+            mark = null;
+            rounded = false;
+        }
     }
 }

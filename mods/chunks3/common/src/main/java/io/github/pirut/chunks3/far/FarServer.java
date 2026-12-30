@@ -1165,10 +1165,12 @@ public final class FarServer {
                 // By key, a worker might find nothing kept and make a guess that replaces it: it is handed this one to encode.
                 Entry real = cached;
                 workers.execute(() -> {
+                    if (closed || session.gone) return;
                     try {
                         wire(real);
                         made.add(new Made(session, request, real, real.epoch, false));
                     } catch (RuntimeException | Error failure) {
+                        if (closed) return;
                         failed.add(new Skipped(session, key, request));
                         Cubic.LOGGER.warn("Could not encode far column {}", key, failure);
                     }
@@ -2050,6 +2052,11 @@ public final class FarServer {
                 Entry column = session.later.removeFirst();
                 // Its ground has changed since: still followed, and made again.
                 if (cache.epoch(column.key) != column.epoch || !session.held.containsKey(column.key)) continue;
+                // A real column answers a request still waiting for it, which would send it once more.
+                if (!column.provisional && session.outbox.contains(column.key) && !session.outbox.finished(column.key)) {
+                    session.dropStandIn(column.key);
+                    letGo(session, column.key);
+                }
                 bytes -= send(player, session, dimension, local, column);
                 n++;
             }
