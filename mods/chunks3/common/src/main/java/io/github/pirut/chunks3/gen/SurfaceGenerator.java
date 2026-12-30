@@ -380,7 +380,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         final Surface[] surface;
         final Strata.Layers[] layers;
         final int min, max, maxWater;
-        /** Null, or the test of {@link SurfaceGenerator#lackedSince} for a column whose cover lacks data. */
+        /** Null, or the test of {@link SurfaceGenerator#lackedSince} for a column that lacks data. */
         @Nullable final java.util.function.BooleanSupplier passing;
         @Nullable volatile CaveInfo caveInfo;
 
@@ -405,7 +405,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
 
     final boolean hasColumnCached(int cx, int cz) { return columns.containsKey(columnKey(cx, cz)); }
 
-    /** A cached column whose cover may be used; its heights may be read either way. */
+    /** A cached column that may be used: its heights and its water as much as its cover, as what is lacking may be the ground's data. */
     private @Nullable Column kept(long key) {
         Column column = columns.get(key);
         return column == null || column.passing == null || column.passing.getAsBoolean() ? column : null;
@@ -435,7 +435,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         if (columns.size() > MemoryPressure.scaled(8192)) columns.clear();
         columns.put(key, made);
         if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
-        maxGrounds.putIfAbsent(key, max);
+        if (made.passing == null) maxGrounds.putIfAbsent(key, max);
         return made;
     }
 
@@ -485,7 +485,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     }
 
     @Override public final int surfaceY(int x, int z) {
-        Column cached = columns.get(columnKey(x >> 4, z >> 4));
+        Column cached = kept(columnKey(x >> 4, z >> 4));
         if (cached != null) return cached.height[((z & 15) + 1) * 18 + (x & 15) + 1];
         return (int) (groundOf(x, z) >> 32);
     }
@@ -493,7 +493,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /** Any thread; never reads map data, so it never waits on a download. */
     @Override public final int surfaceYIfKnown(int x, int z) {
         long key = columnKey(x >> 4, z >> 4);
-        Column cached = columns.get(key);
+        Column cached = kept(key);
         if (cached != null) return cached.height[((z & 15) + 1) * 18 + (x & 15) + 1];
         java.util.concurrent.atomic.AtomicLongArray known = grounds.get(key);
         if (known == null) return UNKNOWN_Y;
@@ -520,15 +520,17 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     /** Exact maximum ground height in chunk (cx, cz), scanning all 256 columns without generating surface cover. */
     final int maxGround(int cx, int cz) {
         long key = columnKey(cx, cz);
-        Column col = columns.get(key);
+        Column col = kept(key);
         if (col != null) return col.max;
         Integer known = maxGrounds.get(key);
         if (known != null) return known;
         if (maxGrounds.size() > MemoryPressure.scaled(32768)) maxGrounds.clear();
         // Worked out outside the map: inside computeIfAbsent the map's bin stayed locked across the terrain reads
         // (a download, at worst), holding up other workers and the thread that sheds caches when memory is short.
+        long mark = lackMark();
         int max = columnMaxGround(cx << 4, cz << 4);
-        maxGrounds.putIfAbsent(key, max);
+        // Worked out anew while it lacks data: with that it may be higher.
+        if (lackMark() == mark) maxGrounds.putIfAbsent(key, max);
         return max;
     }
 
@@ -564,9 +566,10 @@ public abstract class SurfaceGenerator implements CubeGenerator {
         long packed = known.get(i);
         if (packed != UNKNOWN) return packed;
         int[] sample = new int[2];
+        long mark = lackMark();
         ground(x, z, sample);
         packed = (long) sample[0] << 32 | sample[1] & 0xFFFFFFFFL;
-        known.set(i, packed);
+        if (lackMark() == mark) known.set(i, packed);
         return packed;
     }
 
@@ -597,7 +600,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
 
     /** Ground and water packed as {@code (long) ground << 32 | (water & 0xFFFFFFFFL)} in a single lookup. */
     final long groundAndWater(int x, int z) {
-        Column cached = columns.get(columnKey(x >> 4, z >> 4));
+        Column cached = kept(columnKey(x >> 4, z >> 4));
         if (cached != null) {
             int gi = ((z & 15) + 1) * 18 + (x & 15) + 1;
             return (long) cached.height[gi] << 32 | (cached.water[gi] & 0xFFFFFFFFL);
@@ -606,7 +609,7 @@ public abstract class SurfaceGenerator implements CubeGenerator {
     }
 
     @Override public final int waterY(int x, int z) {
-        Column cached = columns.get(columnKey(x >> 4, z >> 4));
+        Column cached = kept(columnKey(x >> 4, z >> 4));
         if (cached != null) return cached.water[((z & 15) + 1) * 18 + (x & 15) + 1];
         return (int) groundOf(x, z);
     }
