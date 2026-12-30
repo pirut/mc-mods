@@ -204,8 +204,10 @@ final class FarUnsure {
     /** Nothing that can have been sent until tick {@code now} makes anything sure. */
     void doubt(int now) { known = Math.max(known, now); }
 
-    /** Marks every column: what the server sent of them was lost count of, and where the player was until tick {@code now}. */
+    /** Marks every column: what the server sent of them, held or not, was lost count of, and where the player was until tick {@code now}. */
     void all(LongSet held, int now) {
+        forgot = forgotSince = true;
+        lately = null;
         doubt(now);
         for (LongIterator it = held.iterator(); it.hasNext(); ) left(it.nextLong(), now);
     }

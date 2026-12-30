@@ -1191,7 +1191,8 @@ public final class FarRenderer {
             // It counts as sent there, and is not here any more.
             if (have == null || have.preview) changedColumns.dropped(key);
             else {
-                changedColumns.answered(key, false, FarAsks.NONE, asks.last(key, ticks), ticks, asked);
+                // Not if a guess has come in place of the one asked about: that one is the same, and this is still to be asked for.
+                if (have.picture != 0) changedColumns.answered(key, false, FarAsks.NONE, asks.last(key, ticks), ticks, asked);
                 stillTheSame(have);
             }
         });

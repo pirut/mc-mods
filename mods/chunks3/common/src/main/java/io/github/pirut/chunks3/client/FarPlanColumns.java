@@ -57,7 +57,7 @@ final class FarPlanColumns<T> {
     /** The same, of an answer known to have been given at tick {@code since} or later. */
     void answered(long key, boolean fresh, int first, int last, int came, int since) {
         Answer before = answered.get(key);
-        answered.put(key, new Answer(fresh || before != null && before.fresh, first, last, came, since));
+        answered.put(key, new Answer(fresh || before != null && before.fresh, first, last, came, before == null ? since : Math.max(since, before.since)));
     }
 
     /** The server sent this column, and it was thrown away without ever being held. */
@@ -119,7 +119,7 @@ final class FarPlanColumns<T> {
             Answer answer = entry.getValue();
             held.unsure.answered(entry.getLongKey(), answer.fresh, answer.first, answer.last, answer.came, answer.since);
         });
-        // Answers may have been lost with the batches before.
+        // Answers, and what was thrown away, may have been lost with the batches before.
         if (whole) held.unsure.all(columns.keySet(), now);
         Long2ObjectMaps.fastForEach(changed, entry -> {
             if (entry.getValue() != null) return;

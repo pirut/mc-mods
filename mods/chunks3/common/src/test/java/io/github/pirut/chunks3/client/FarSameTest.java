@@ -15,6 +15,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -143,6 +144,25 @@ class FarSameTest {
         assertTrue(gold(key));
         assertTrue(trip.server.same() - same >= FarTrip.view(0, 0).size());
         assertEquals(0, columnsSent);
+    }
+
+    /** The word is of the picture asked about: it does not settle a guess that has come in its place since. */
+    @Test void aGuessThatCameSinceItWasAskedAboutIsAskedAboutAgain() throws Exception {
+        begin(true);
+        trip.asked.clear();
+        trip.askedAt.clear();
+        trip.go(0, 0);
+        trip.until("asked about", () -> trip.askedAt.containsKey(key));
+        trip.columns.get(key).picture = 0;
+        int same = trip.server.same();
+        trip.settle(3000);
+        assertTrue(trip.server.same() > same);
+        assertTrue(unsure().contains(key));
+        trip.ticks(300);
+        assertEquals(2, trip.asked.stream().filter(asked -> asked == key).count());
+        assertNotEquals(0, trip.columns.get(key).picture, "sent this time");
+        assertFalse(unsure().contains(key));
+        assertTrue(trip.sent().contains(key));
     }
 
     /** Named as the same, and then the player goes off and comes back before the word arrives: it is from before what was built since. */

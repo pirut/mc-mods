@@ -181,7 +181,7 @@ public final class FarServer {
          */
         boolean provisional;
         long guessPrint;
-        int epoch;
+        long epoch;
 
         /** Whether {@code than} is a newer picture of the same place than this: of later ground, or real where this is guessed. */
         boolean older(Entry than) { return epoch < than.epoch || epoch == than.epoch && provisional && !than.provisional; }
@@ -299,7 +299,7 @@ public final class FarServer {
 
             synchronized Entry get(long key) { return columns.get(key); }
 
-            synchronized void put(long key, Entry column, int epoch) {
+            synchronized void put(long key, Entry column, long epoch) {
                 if (epochs.of(key) != epoch) return;
                 Entry old = columns.put(key, column);
                 if (old != null) charge(old, 0);
@@ -359,11 +359,11 @@ public final class FarServer {
 
         Entry get(long key) { return stripe(key).get(key); }
         /** To be read before the ground a column is made from, or the disk it is read from, and given to {@link #put}. */
-        int epoch(long key) { return epochs.of(key); }
+        long epoch(long key) { return epochs.of(key); }
         /** The changes counted so far: a key whose {@link #epoch} is no higher has not changed since. */
-        int now() { return epochs.now(); }
+        long now() { return epochs.now(); }
         /** Keeps a column, unless its key was taken out since {@code epoch} was read: its ground has changed since. */
-        void put(long key, Entry column, int epoch) { stripe(key).put(key, column, epoch); }
+        void put(long key, Entry column, long epoch) { stripe(key).put(key, column, epoch); }
         /** Counts a column by its size as it is now, if it is held. */
         void recharge(Entry column) { stripe(column.key).recharge(column); }
         /** Drops columns at once when memory runs short, rather than on the next one stored. */
@@ -768,7 +768,7 @@ public final class FarServer {
         }
 
         @Override public boolean awaited(long key) {
-            int epoch = cache.epoch(key);
+            long epoch = cache.epoch(key);
             boolean held = false;
             for (Session session : sessions.values()) {
                 if (!session.held.containsKey(key)) continue;
@@ -803,7 +803,7 @@ public final class FarServer {
      * A finished column for one player's request, or for everyone holding it when {@code session} is null.
      * {@code epoch} is from before its ground was read (see {@link Recent#epoch}).
      */
-    private record Made(@Nullable Session session, long request, Entry column, int epoch, boolean remake) {}
+    private record Made(@Nullable Session session, long request, Entry column, long epoch, boolean remake) {}
 
     /**
      * Whether the far workers make each player's waiting columns best first by that player's latest plan (see
@@ -1128,6 +1128,10 @@ public final class FarServer {
      * and turning, sends under 3,000 a tick; at once allows for a second or so of a busy client's after a stall.
      */
     static final int KEYS_PER_TICK = 4096, KEYS_AT_ONCE = 16 * KEYS_PER_TICK;
+    /** What each question about held columns counts for besides its keys, as it may be answered with a packet of its own. A client asks a few a tick, of up to 512. */
+    static final int KEYS_PER_CHECK = 64;
+    /** Columns counted as a player's past which none is named without being sent: far more than a client holds, or it may name any place there is. */
+    static final int MOST_NAMED = 1 << 18;
 
     /** Queues the columns a player asked for; ones outside that player's squares are ignored, but for a zoomed view's few. */
     public void request(ServerPlayer player, long[] keys) {
@@ -1217,7 +1221,7 @@ public final class FarServer {
         long[] keys = check.keys(), others = new long[keys.length];
         long[] named = new long[keys.length + 63 >> 6];
         boolean told = check.stamp() == stamp && Platform.INSTANCE.canSendToPlayer(player, CubePayloads.FarSame.TYPE), any = false;
-        int allowed = session.allowed(keys.length), count = 0;
+        int allowed = Math.max(0, session.allowed(KEYS_PER_CHECK + keys.length) - KEYS_PER_CHECK), count = 0;
         for (int i = 0; i < allowed; i++) {
             if (told && stillSame(session, keys[i], check.asOf()[i])) {
                 named[i >> 6] |= 1L << i;
@@ -1233,7 +1237,9 @@ public final class FarServer {
 
     /** Whether a real column sent {@code asOf} then is still what this player would be sent, which it then counts as. */
     private boolean stillSame(Session session, long key, int asOf) {
-        if (asOf <= 0 || !Far.valid(key) || cache.epoch(key) >= asOf || Far.level(key) < Far.MIN_LEVEL && !blocks) return false;
+        // A count not reached yet was never said, and nothing would show what changes until it is.
+        if (asOf <= 0 || asOf > cache.now() + 1 || session.sent.size() >= MOST_NAMED) return false;
+        if (!Far.valid(key) || cache.epoch(key) >= asOf || Far.level(key) < Far.MIN_LEVEL && !blocks) return false;
         if (!Far.near(key, session.bx, session.bz) && !Far.inReach(key, session.bx, session.bz)) return false;
         // A build summarized and not taken in yet: the next tick notes the change.
         if (Far.level(key) > Far.EDIT_LEVELS && !rebuilt.isEmpty()) return false;
@@ -1247,7 +1253,9 @@ public final class FarServer {
     /** What to say of a real column about to be sent (see {@link CubePayloads.FarAsOf}): 0 if it is guessed, or its ground has changed since it was made. */
     private CubePayloads.FarAsOf said(Session session, Entry entry) {
         // In this order: a change counted by now shows in the epoch, and a later one is found by its count.
-        int now = cache.now(), asOf = !entry.provisional && cache.epoch(entry.key) == entry.epoch ? now + 1 : 0;
+        long now = cache.now();
+        // A count too high to be said names nothing any more.
+        int asOf = !entry.provisional && cache.epoch(entry.key) == entry.epoch && now < Integer.MAX_VALUE ? (int) now + 1 : 0;
         CubePayloads.FarAsOf last = session.said;
         return last != null && last.asOf() == asOf && last.heard() == session.heard ? last : new CubePayloads.FarAsOf(stamp, asOf, session.heard);
     }
@@ -1382,7 +1390,7 @@ public final class FarServer {
             }
             long start = System.nanoTime();
             try {
-                int epoch = cache.epoch(key);
+                long epoch = cache.epoch(key);
                 Entry column = make(key, session != null, session != null ? session.remote : anyRemote());
                 // Most saved edits (grass spreading, a placed torch) change nothing at a voxel's size.
                 // One with a guess in it is always sent: noted as what players have, it would be taken for the real one later.
@@ -1508,7 +1516,7 @@ public final class FarServer {
         // Transient zoomed level 0 stays in RAM cache only, never polluting or evicting the 2 GiB disk store.
         boolean disk = store != null && level >= Far.MIN_LEVEL;
         // Read before the ground is: a column whose ground changes while it is made is then not kept.
-        int epoch = disk ? store.epoch(key) : 0, cacheEpoch = cache.epoch(key);
+        long epoch = disk ? store.epoch(key) : 0, cacheEpoch = cache.epoch(key);
         FarColumn column = column(key);
         // The section budget bounds every edit that can affect this column, including towers
         // rising above its generated surface. Reuse this exact selection for the overlay below.
@@ -1709,7 +1717,7 @@ public final class FarServer {
     /** The column kept on disk for a key, or null; one that can't be read back is made again. */
     @Nullable private Entry kept(long key, boolean remote) {
         if (store == null || Far.level(key) < Far.MIN_LEVEL) return null;
-        int cacheEpoch = cache.epoch(key);
+        long cacheEpoch = cache.epoch(key);
         byte[] bytes = store.get(key);
         if (bytes == null) return null;
         CubePayloads.FarColumnData wire;

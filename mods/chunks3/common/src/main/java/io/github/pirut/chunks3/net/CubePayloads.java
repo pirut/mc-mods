@@ -248,7 +248,7 @@ public final class CubePayloads {
         public static final Type<FarSame> TYPE = new Type<>(id("far_same"));
         public static final StreamCodec<RegistryFriendlyByteBuf, FarSame> CODEC = StreamCodec.of(
                 (buf, p) -> { buf.writeVarInt(p.serial); buf.writeLongArray(p.same); },
-                buf -> new FarSame(buf.readVarInt(), buf.readLongArray(null, FarCheck.MAX_KEYS / 64)));
+                buf -> new FarSame(buf.readVarInt(), buf.readLongArray(null, (FarCheck.MAX_KEYS + 63) / 64)));
         @Override public Type<FarSame> type() { return TYPE; }
     }
 

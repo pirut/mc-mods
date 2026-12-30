@@ -30,6 +30,8 @@ import org.junit.jupiter.api.Timeout;
  */
 @Timeout(120)
 class FarSureModelTest {
+    /** Added to what a guess is: nothing real is like it. */
+    private static final int GUESS = 1 << 20;
     private static final int RETRY = 200, FAR = 3_000_000, BESIDE = 3000, EDGE = 5700;
     private static final long[] KEYS = {Far.key(0, 20, 0), Far.key(1, 6, 0), Far.key(1, -7, 3), Far.key(3, 2, 2), Far.key(5, 1, 0), Far.key(7, 0, 0)};
     /** One more, in view only from beside the place: at the place it is held and left out of snapshots. */
@@ -65,7 +67,8 @@ class FarSureModelTest {
         int tick;
         // The server.
         final Long2IntOpenHashMap built = new Long2IntOpenHashMap();
-        final LongOpenHashSet sent = new LongOpenHashSet();
+        /** What it notes as the player's; and of which of them it last sent a guess, to be followed by the real one. */
+        final LongOpenHashSet sent = new LongOpenHashSet(), guessed = new LongOpenHashSet();
         final List<Queued> queue = new ArrayList<>();
         final ArrayDeque<Down> down = new ArrayDeque<>();
         final ArrayDeque<Up> up = new ArrayDeque<>();
@@ -113,8 +116,14 @@ class FarSureModelTest {
 
         void send(long key, int version, int place) {
             lastDown = Math.max(lastDown, tick + downTime);
-            // Now and then it cannot say, as of a guess.
-            down.add(new Down(lastDown, key, version, place, knows ? new CubePayloads.FarAsOf(7, random.nextInt(20) == 0 ? 0 : changes + 1, heard) : null, null));
+            // Now and then it cannot say: of a guess, or of one whose ground is changing.
+            boolean guess = !calm && !move(key) && random.nextInt(40) == 0;
+            if (guess) {
+                guessed.add(key);
+                version += GUESS;
+                queue.add(new Queued(tick + 1 + random.nextInt(400), ~key, false));
+            } else guessed.remove(key);
+            down.add(new Down(lastDown, key, version, place, knows ? new CubePayloads.FarAsOf(7, guess || random.nextInt(40) == 0 ? 0 : changes + 1, heard) : null, null));
         }
 
         void tell(long key, int place, boolean standIn) {
@@ -123,6 +132,12 @@ class FarSureModelTest {
         }
 
         void build(long key) { built.addTo(key, 1); changedAt.put(key, ++changes); if (sent.contains(key)) queue.add(new Queued(tick + 1 + random.nextInt(20), ~key, false)); }
+
+        /** Not a column, but the player's new place. */
+        static boolean move(long key) { return key == Far.key(9, 0, 0); }
+
+        /** Whether the server sends it, near the player or where a zoomed view looks. */
+        boolean serves(long key) { return Far.near(key, serverAt, 0) || Far.inReach(key, serverAt, 0); }
 
         void ask(long key, boolean standIn) {
             if (random.nextDouble() >= loss) tell(key, 0, standIn);
@@ -136,21 +151,23 @@ class FarSureModelTest {
                     long key = up.peek().key;
                     boolean standIn = up.peek().standIn;
                     // Of stand-ins only the real column sent in place of one matters here, wherever the player looks from.
-                    if (standIn ? random.nextBoolean() : Far.near(key, serverAt, 0) && queue.stream().noneMatch(waits -> waits.key == key && !waits.standIn))
+                    if (standIn ? random.nextBoolean() : serves(key) && queue.stream().noneMatch(waits -> waits.key == key && !waits.standIn))
                         queue.add(new Queued(tick + 1 + random.nextInt(queueTime), key, standIn));
                 }
             }
-            for (var it = queue.iterator(); it.hasNext(); ) {
-                Queued next = it.next();
-                if (next.due > tick) continue;
-                it.remove();
+            var due = queue.stream().filter(next -> next.due <= tick).toList();
+            queue.removeAll(due);
+            for (Queued next : due) {
                 boolean edit = next.key < 0;
                 long key = edit ? ~next.key : next.key;
-                if (edit ? !sent.contains(key) : next.standIn ? sent.contains(key) : !Far.near(key, serverAt, 0)) continue;
+                if (edit ? !sent.contains(key) : next.standIn ? sent.contains(key) : !serves(key)) continue;
                 sent.add(key);
                 send(key, built.get(key), 0);
             }
-            if (tick % 200 == 0) sent.removeIf(key -> !Far.near(key, serverAt, 0));
+            if (tick % 200 == 0) {
+                sent.removeIf(key -> !Far.near(key, serverAt, 0));
+                guessed.retainAll(sent);
+            }
         }
 
         void check(CubePayloads.FarCheck check) {
@@ -158,9 +175,9 @@ class FarSureModelTest {
             long[] same = new long[1];
             for (int i = 0; i < check.keys().length; i++) {
                 long key = check.keys()[i];
-                if (!Far.near(key, serverAt, 0)) continue;
+                if (!serves(key)) continue;
                 boolean waits = queue.stream().anyMatch(queued -> queued.key == key && !queued.standIn);
-                if (!waits && check.asOf()[i] > changedAt.get(key)) {
+                if (!waits && !guessed.contains(key) && check.asOf()[i] > changedAt.get(key)) {
                     same[0] |= 1L << i;
                     sent.add(key);
                 } else if (!waits) queue.add(new Queued(tick + 1 + random.nextInt(queueTime), key, false));
@@ -179,7 +196,7 @@ class FarSureModelTest {
                         again.answered(key);
                         named++;
                         if (has.get(key) < 0) changed.dropped(key);
-                        else changed.answered(key, false, FarAsks.NONE, asks.last(key, tick), tick, asked);
+                        else if (pictures.get(key) != 0) changed.answered(key, false, FarAsks.NONE, asks.last(key, tick), tick, asked);
                     });
                     continue;
                 }
@@ -346,7 +363,7 @@ class FarSureModelTest {
     @Test void whateverHappensNoColumnStaysOld() {
         long asked = 0, named = 0;
         long[] askedBy = new long[2];
-        for (int seed = 0; seed < SEEDS; seed++) {
+        for (int seed = FIRST; seed < FIRST + SEEDS; seed++) {
             World world = new World(seed);
             for (int i = 0, most = 500 + world.random.nextInt(6000); i < most; i++) world.chance();
             world.calm = true;
@@ -373,7 +390,7 @@ class FarSureModelTest {
         assertTrue(asked > 10L * SEEDS);
     }
 
-    private static final int SEEDS = Integer.getInteger("chunks3.test.farSureSeeds", 4000);
+    private static final int SEEDS = Integer.getInteger("chunks3.test.farSureSeeds", 4000), FIRST = Integer.getInteger("chunks3.test.farSureFirst", 0);
 
     private static void check(World world, int seed, String what) {
         for (long key : KEYS) assertEquals(world.built.get(key), world.has.get(key), what + ", seed " + seed + ", level " + Far.level(key));
