@@ -115,9 +115,9 @@ class FarServerEditsTest {
         var make = FarServer.class.getDeclaredMethod("make", long.class, boolean.class, boolean.class);
         make.setAccessible(true);
         var entry = make.invoke(server, key, false, false);
-        var local = entry.getClass().getDeclaredMethod("toLocal");
+        var local = entry.getClass().getDeclaredMethod("toLocal", io.github.pirut.chunks3.net.CubePayloads.FarAsOf.class);
         local.setAccessible(true);
-        return (LocalPipe.FarColumn) local.invoke(entry);
+        return (LocalPipe.FarColumn) local.invoke(entry, (Object) null);
     }
 
     @Test void undergroundEditsStayOutOfSurfaceWorkButHighBuildsSurvive(@TempDir Path world) throws Exception {

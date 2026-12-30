@@ -66,7 +66,7 @@ class FarStoreTest {
     @Test void aColumnMadeFromGroundThatChangedMeanwhileIsNotKept(@TempDir Path directory) {
         long key = Far.key(2, 1, 1);
         FarStore store = open(directory, "a", 0);
-        int before = store.epoch(key);
+        long before = store.epoch(key);
         store.remove(key);
         store.put(key, before, column(1, 300));
         store.flush();
@@ -198,7 +198,7 @@ class FarStoreTest {
         long key = Far.key(2, 1, 1), edited = Far.key(2, 2, 2);
         FarStore store = open(directory, "a", 0);
         store.remove(edited);
-        int before = store.epoch(key), beforeEdited = store.epoch(edited);
+        long before = store.epoch(key), beforeEdited = store.epoch(edited);
         store.empty();
         store.flush();
         store.put(key, before, column(1, 300));
@@ -219,7 +219,7 @@ class FarStoreTest {
             return column(9, 300);
         });
         writing.await();
-        int before = store.epoch(key);
+        long before = store.epoch(key);
         store.remove(key);
         store.put(key, store.epoch(key), column(2, 300));
         store.put(key, before, column(1, 300));
@@ -358,7 +358,7 @@ class FarStoreTest {
         assertArrayEquals(column(1, 500), store.get(key));
 
         store.remove(key);
-        int afterRemove = store.epoch(key);
+        long afterRemove = store.epoch(key);
         assertTrue(afterRemove > 0);
         // Coalesced new put arrives before flush; while un-flushed, get() stays null rather than exposing stale data.
         store.put(key, afterRemove, column(2, 600));

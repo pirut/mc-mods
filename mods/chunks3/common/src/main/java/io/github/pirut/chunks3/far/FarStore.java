@@ -103,36 +103,42 @@ public final class FarStore implements AutoCloseable {
     /** Writer-thread running total of bytes on disk and bytes appended since the last live trim. */
     private long storedBytes, writtenSinceTrim;
 
-    private record PendingOp(long key, int epoch, boolean remove, boolean clearsRemove,
+    private record PendingOp(long key, long epoch, boolean remove, boolean clearsRemove,
                              @Nullable byte[] bytes, @Nullable Supplier<byte[]> supplier) {}
 
     /**
-     * How often the ground under each key changed this session. Whoever makes a column reads its key's epoch before
-     * reading the ground, and the column is kept only while that is still the key's epoch.
+     * When the ground under each key last changed this session, by a count of all such changes. Whoever makes a column
+     * reads its key's epoch before reading the ground, and the column is kept only while that is still the key's epoch.
      */
     static final class Epochs {
-        private final Map<Long, Integer> changed = new ConcurrentHashMap<>();
+        private final Map<Long, Long> changed = new ConcurrentHashMap<>();
         /** The epoch of every key not in {@link #changed}; higher than any epoch given out before the last reset. */
-        private volatile int base;
-        private int highest;
+        private volatile long base;
+        /** The changes so far, set once the last of them shows in {@link #of}. */
+        private volatile long highest;
 
-        int of(long key) {
+        /** Every change up to this count shows in what {@link #of} says from now on, and none after it is counted yet. */
+        long now() { return highest; }
+
+        long of(long key) {
             // In this order: reset() raises the base before it forgets the keys, so none is ever seen to go back.
-            Integer own = changed.get(key);
-            int least = base;
+            Long own = changed.get(key);
+            long least = base;
             return own == null ? least : Math.max(least, own);
         }
 
         synchronized void bump(long key) {
-            int next = of(key) + 1;
+            long next = highest + 1;
             changed.put(key, next);
-            highest = Math.max(highest, next);
+            highest = next;
             if (changed.size() > MAX_EPOCHS) reset();
         }
 
         /** Every key's ground may have changed. */
         synchronized void reset() {
-            base = ++highest;
+            long next = highest + 1;
+            base = next;
+            highest = next;
             changed.clear();
         }
     }
@@ -342,7 +348,7 @@ public final class FarStore implements AutoCloseable {
     }
 
     /** How often a key has been taken out so far; given to {@link #put} with a column made from the ground as it is now. */
-    public int epoch(long key) {
+    public long epoch(long key) {
         if (Far.level(key) < Far.MIN_LEVEL) return 0;
         return epochs.of(key);
     }
@@ -377,7 +383,7 @@ public final class FarStore implements AutoCloseable {
      * ground that has changed since, and the column made after the change is the one to keep.
      * Level 0 ({@link Far#FINEST_LEVEL}) is transient zoomed detail and never stored on disk.
      */
-    public void put(long key, int epoch, byte[] column) {
+    public void put(long key, long epoch, byte[] column) {
         if (!ready || closed || Far.level(key) < Far.MIN_LEVEL) return;
         enqueuePut(key, epoch, column, null);
     }
@@ -386,7 +392,7 @@ public final class FarStore implements AutoCloseable {
      * Any thread. Lazily serializes and keeps a column on the background writer thread, keeping
      * serialization and compression completely off the far worker threads.
      */
-    public void put(long key, int epoch, Supplier<byte[]> columnSupplier) {
+    public void put(long key, long epoch, Supplier<byte[]> columnSupplier) {
         if (!ready || closed || Far.level(key) < Far.MIN_LEVEL) return;
         enqueuePut(key, epoch, null, columnSupplier);
     }
@@ -397,7 +403,7 @@ public final class FarStore implements AutoCloseable {
         enqueueRemove(key);
     }
 
-    private void enqueuePut(long key, int epoch, @Nullable byte[] bytes, @Nullable Supplier<byte[]> supplier) {
+    private void enqueuePut(long key, long epoch, @Nullable byte[] bytes, @Nullable Supplier<byte[]> supplier) {
         boolean schedule;
         synchronized (queueLock) {
             // Already out of date: it must not take the place of a newer column still waiting to be written.
