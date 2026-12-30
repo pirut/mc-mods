@@ -815,13 +815,30 @@ class FarServerSendTest {
             if (time == 0) server.requestPreviews(stays, new long[] {shared});
             assertTrue(pool.getQueue().size() <= FarServer.PREVIEW_QUEUE + 1, pool.getQueue().size() + " jobs after " + time);
             viewer = viewer.rejoined();
+            tick(viewer, stays);
         }
-        server.requestPreviews(viewer, new long[0]);
         assertTrue(pool.getQueue().size() <= 1, "all but the one another player wants: " + pool.getQueue().size());
         assertEquals(0, ((AtomicInteger) FakeViewer.get(FarServer.class, "previewsUnwanted", server)).get());
         land.holdStandIns.countDown();
         idle();
         assertEquals(List.of(shared), land(tick(stays, viewer)).stream().map(CubePayloads.FarColumnData::key).toList());
+    }
+
+    /** A few jobs nobody wants are skipped at their turn: a client cannot have the whole queue gone through every tick. */
+    @Test void aFewUnwantedStandInJobsAreLeftToTheirTurn() throws Exception {
+        land.holdStandIns = new CountDownLatch(1);
+        FakeViewer viewer = FakeViewer.at(0, 0, true), stays = FakeViewer.at(0, 0, true);
+        var queue = FakeViewer.pools(server).get(1).getQueue();
+        for (int i = 0; i < 4096; i += 512) server.requestPreviews(stays, keys(i, i + 512));
+        long[] some = new long[512];
+        for (int i = 0; i < some.length; i++) some[i] = Far.key(3, i % 32, i / 32);
+        server.requestPreviews(viewer, some);
+        int before = queue.size();
+        tick(stays);
+        assertEquals(before, queue.size());
+        land.holdStandIns.countDown();
+        idle();
+        assertEquals(0, ((AtomicInteger) FakeViewer.get(FarServer.class, "previewsUnwanted", server)).get());
     }
 
     @Test void aColumnThatWasToStandInForAStandInIsRefusedAsOne() throws Exception {
@@ -846,5 +863,70 @@ class FarServerSendTest {
         }
         assertEquals(java.util.Set.of(both, real), columns);
         assertEquals(java.util.Set.of(standIn, both), standIns);
+    }
+
+    /** What a viewer is told will not come, over some ticks: columns and stand-ins, each as often as it is said. */
+    private List<List<Long>> told(FakeViewer viewer, FakeViewer other) {
+        List<List<Long>> told = List.of(new ArrayList<>(), new ArrayList<>());
+        for (int i = 0; i < 20; i++) for (var no : refusals(tick(viewer, other))) {
+            told.get(0).addAll(list(no.keys()));
+            told.get(1).addAll(list(no.standIns()));
+        }
+        return told;
+    }
+
+    /** A column refused, then queued after all as a landing's, then pushed out: the client still waits, and is told. */
+    @Test void aRefusalTakenBackIsSaidIfTheColumnDoesNotGoEither() throws Exception {
+        long key = Far.key(Far.MAX_LEVEL, 0, 0);
+        FakeViewer other = FakeViewer.at(0, 0, true);
+        ask(other, new long[] {key});
+        idle();
+        tick(other);
+        land.hold = new CountDownLatch(1);
+        for (boolean queuedBefore : new boolean[] {false, true}) {
+            FakeViewer viewer = FakeViewer.at(0, 0, true);
+            viewer.writable(false);
+            ask(viewer, keys(0, FarServer.QUEUED));
+            server.requestPreviews(viewer, new long[] {key});
+            if (!queuedBefore) ask(viewer, new long[] {key});
+            for (int i = 0; i < FarServer.QUEUED; i += 512) server.forget(viewer, keys(i, i + 512));
+            // The stand-in's refusal is still to be said, and the outbox has the column.
+            if (queuedBefore) ask(viewer, new long[] {key});
+            assertTrue(server.sendWarmed(viewer, 0, 0) >> 32 > 0, "precondition: at hand");
+            planAgain(viewer);
+            ask(viewer, keys(0, FarServer.QUEUED));
+            viewer.writable(true);
+            assertEquals(List.of(List.of(key), List.of(key)), told(viewer, other), "queued before " + queuedBefore);
+        }
+    }
+
+    /** The real column takes the place of a stand-in still waiting, whoever queues it, and one word answers for both. */
+    @Test void aWaitingStandInGivesWayToTheRealColumnQueuedForIt() throws Exception {
+        FakeViewer other = FakeViewer.at(0, 0, true);
+        for (boolean landing : new boolean[] {false, true}) {
+            long key = Far.key(Far.MAX_LEVEL, landing ? 1 : 0, 0);
+            FakeViewer viewer = FakeViewer.at(0, 0, true);
+            viewer.writable(false);
+            server.requestPreviews(viewer, new long[] {key});
+            idle();
+            tick(viewer, other);
+            assertEquals(1, standIns(viewer));
+            ask(other, new long[] {key});
+            idle();
+            tick(viewer, other);
+            if (landing) server.sendWarmed(viewer, 0, 0);
+            else server.requestPreviews(viewer, new long[] {key});
+            assertEquals(0, standIns(viewer));
+            CountDownLatch hold = land.hold = new CountDownLatch(1);
+            planAgain(viewer);
+            // The landing also queued the column of the first round, which is at hand.
+            ask(viewer, keys(0, FarServer.QUEUED));
+            viewer.writable(true);
+            assertEquals(List.of(List.of(), List.of(key)), told(viewer, other), "landing " + landing);
+            land.hold = null;
+            hold.countDown();
+            for (int i = 0; i < FarServer.QUEUED; i += 512) server.forget(viewer, keys(i, i + 512));
+            idle();
+        }
     }
 }

@@ -69,4 +69,16 @@ class FarPrintsTest {
         prints.edited(7);
         assertFalse(prints.remadeSame(7, 101));
     }
+
+    @Test void whatIsNotKnownToBeHeldIsNotTakenForAMakeNotedLater() {
+        FarPrints prints = new FarPrints();
+        prints.edited(7);
+        // Asked for by someone between two edits; those who had it before hold a form not noted.
+        prints.made(7, 100);
+        prints.edited(7);
+        prints.made(7, 100);
+        assertFalse(prints.remadeSame(7, 100));
+        prints.edited(7);
+        assertTrue(prints.remadeSame(7, 100), "all hold it now");
+    }
 }

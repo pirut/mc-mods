@@ -671,6 +671,8 @@ class AxisFirstSpawnReviewFixesTest {
             int bxLeaf = lx + 32;
             int bzLeaf = lz + 32;
             BlockPos[] leafProbePos = new BlockPos[1];
+            // Nobody stands near the landing or the leaves: held from before the tick until the leaves have been read.
+            Object landingHold = new Object(), leafHold = new Object();
             // The single CubicEvents.tick below must land C (and so fire the listener) in that very tick. Arrivals only
             // go once the cubes round the landing are loaded and its structures known, and the spawn's cubes can be let
             // go while the players stand away from it. Wait for the structures here, then load the cubes in the same
@@ -687,6 +689,7 @@ class AxisFirstSpawnReviewFixesTest {
                     int bGround = Math.max(cubes.generator().surfaceY(bxLeaf, bzLeaf), cubes.generator().waterY(bxLeaf, bzLeaf));
                     BlockPos bBase = new BlockPos(bxLeaf, bGround, bzLeaf);
                     AxisReadiness.ensureLoadedSync(axis, bBase, 1);
+                    cubes.keepAround(leafHold, bBase);
                     // Build a closed leaf canopy around (bxLeaf, bGround+1, bzLeaf) so standOn would clear leaves if invoked.
                     // Persistent, as player-placed leaves are: with no log nearby, plain leaves decay on random ticks,
                     // and a decayed probe read as a cleared one.
@@ -720,17 +723,11 @@ class AxisFirstSpawnReviewFixesTest {
 
                     AxisRespawn.STAND_ON_INVOKED_FOR_TEST.clear();
                     AxisRespawn.recordStandOnForTest = true;
-                    // The tick may be one that lets go of the cubes nobody is near, before arrivals are looked at: make it
-                    // one, and hold the landing as nothing else does.
+                    cubes.keepAround(landingHold, landing);
+                    // The tick may be one that lets go of the cubes nobody is near, before arrivals are looked at: make it one.
                     nextTickUnloads(cubes);
                     // Run arrive directly via CubicEvents.tick — must NOT throw IndexOutOfBoundsException!
-                    Object holder = new Object();
-                    cubes.keepAround(holder, landing);
-                    try {
-                        assertDoesNotThrow(() -> CubicEvents.tick(axis));
-                    } finally {
-                        cubes.release(holder);
-                    }
+                    assertDoesNotThrow(() -> CubicEvents.tick(axis));
                 });
             } finally {
                 AxisRespawn.recordStandOnForTest = false;
@@ -738,6 +735,14 @@ class AxisFirstSpawnReviewFixesTest {
             }
 
             onServer(server, () -> {
+                ServerCubeWorld held = (ServerCubeWorld) CubicLevel.of(axis);
+                BlockState leafProbe;
+                try {
+                    leafProbe = axis.getBlockState(leafProbePos[0]);
+                } finally {
+                    held.release(landingHold);
+                    held.release(leafHold);
+                }
                 assertTrue(listenerFired.get(), "Mid-arrive listener must have fired during C's landing teleport");
 
                 // A was externally teleported during C's arrival: must stay at stayA, hold & arrival cleared.
@@ -755,7 +760,7 @@ class AxisFirstSpawnReviewFixesTest {
                 assertFalse(AxisRespawn.hasActiveHandoff(playerB), "B must have no active handoff");
                 assertFalse(AxisHold.isHeld(playerB), "B's AxisHold must be released");
                 assertFalse(playerB.isNoGravity() || playerB.isInvulnerable());
-                assertTrue(axis.getBlockState(leafProbePos[0]).is(Blocks.OAK_LEAVES),
+                assertTrue(leafProbe.is(Blocks.OAK_LEAVES),
                         "Cancelled arrival for B must NOT invoke standOn or clear leaves at " + leafProbePos[0]);
                 assertFalse(AxisRespawn.STAND_ON_INVOKED_FOR_TEST.contains(playerB.getUUID()),
                         "Cancelled arrival for B must skip CubicEvents.standOn entirely");
