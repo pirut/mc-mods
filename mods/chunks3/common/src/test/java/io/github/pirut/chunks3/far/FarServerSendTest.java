@@ -30,6 +30,8 @@ class FarServerSendTest {
         /** Holds a column up before its ground is read, after it was, and a stand-in. */
         volatile CountDownLatch hold, holdMade, holdStandIns;
         volatile boolean missing;
+        /** Takes a millisecond over each column, so that some wait while others are made. */
+        volatile boolean slow;
         volatile int raised;
         final AtomicInteger failures = new AtomicInteger(), started = new AtomicInteger();
         Land() { super(0); }
@@ -52,6 +54,7 @@ class FarServerSendTest {
             CountDownLatch before = hold, after = holdMade;
             started.incrementAndGet();
             await(before);
+            if (slow) java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
             if (fails) throw new IllegalStateException("made to fail");
             super.farColumnCompact(level, columnX, columnZ, out);
             await(after);
@@ -456,7 +459,36 @@ class FarServerSendTest {
         assertEquals(list(key), columns(tick(viewer)));
     }
 
+    /** Asked for a third time once the first make has been sent, with the second still waiting for a worker. */
+    @Test void aColumnSentWhileItStillWaitsForAWorkerLeavesNoJobOver() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        long key = Far.key(4, 0, 0);
+        CountDownLatch first = land.hold = new CountDownLatch(1);
+        ask(viewer, new long[] {key});
+        started(1);
+        // Every worker is taken, and there is more to do.
+        CountDownLatch rest = land.hold = new CountDownLatch(1);
+        ask(viewer, keys(0, 200));
+        var pool = FakeViewer.pools(server).get(0);
+        while (pool.getActiveCount() < pool.getMaximumPoolSize() && pool.getActiveCount() < pool.getCorePoolSize()) Thread.sleep(1);
+        server.forget(viewer, new long[] {key});
+        ask(viewer, new long[] {key});
+        server.edited(3, 3);
+        tick(viewer);
+        first.countDown();
+        for (int i = 0; i < 50; i++) { tick(viewer); Thread.sleep(1); }
+        ask(viewer, new long[] {key});
+        assertTrue(server.waiting(viewer.getUUID()) > 0, "precondition: columns wait");
+        land.hold = null;
+        rest.countDown();
+        idle();
+        boolean sent = false;
+        for (int i = 0; i < 5; i++) { sent |= columns(tick(viewer)).contains(key); idle(); }
+        assertTrue(sent);
+    }
+
     @Test void anyUseLeavesTheWorkersIdleAndEveryColumnWantedSent() throws Exception {
+        land.slow = true;
         for (int seed = 0; seed < 60; seed++) {
             var random = new java.util.Random(seed);
             FakeViewer[] viewers = {FakeViewer.at(0, 0, true), FakeViewer.at(0, 0, true)};
@@ -472,6 +504,7 @@ class FarServerSendTest {
                 else if (action < 10) { land.raised++; server.edited(random.nextInt(96), random.nextInt(96)); }
                 else {
                     viewers[who].writable(random.nextInt(3) > 0);
+                    Thread.sleep(1);
                     server.tick(List.of(viewers));
                 }
             }
