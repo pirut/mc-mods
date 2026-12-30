@@ -558,6 +558,16 @@ final class FarGpu {
     /** Each level's fade length this frame, in hundredths of a second (see {@link FarFade}). */
     private float[] fadeTicks = new FarFade().table();
 
+    /** A hole so wide that no column is in the ring round it, so a fade goes by time alone. Near enough for a float to hold its half steps. */
+    private static final float NO_RING = 1.0e6F;
+    private boolean fadeRing;
+
+    /** Whether fades the next programs put in use draw also go by place, over the ring where two levels meet. */
+    void fadeRing(boolean ring) { fadeRing = ring; }
+
+    /** The ring's middle for {@code earth_FadeHole} (see {@link FarShaders#fade}). */
+    static float fadeHole(boolean ring) { return ring ? Far.hole() : NO_RING; }
+
     /** Sets the fade lengths the next programs put in use draw with. */
     void fadeTicks(float[] ticks) { fadeTicks = ticks; }
 
@@ -666,7 +676,7 @@ final class FarGpu {
             if (program.arrayUnit == Program.UNKNOWN) program.arrayUnit = FarSamplerUnits.arrayUnit(program.id, program.uTextures, ATLAS_UNIT);
             if (program.arrayUnit != FarSamplerUnits.NONE) GL20C.glUniform1i(program.uTextures, program.arrayUnit);
         }
-        if (program.uFadeHole >= 0) GL20C.glUniform1f(program.uFadeHole, Far.hole());
+        if (program.uFadeHole >= 0) GL20C.glUniform1f(program.uFadeHole, fadeHole(fadeRing));
         if (program.uEdge >= 0) GL20C.glUniform1f(program.uEdge, FarRenderer.edge());
         if (program.uNearReach >= 0) GL20C.glUniform1f(program.uNearReach, FarLod.nearReach());
         if (program.uNow >= 0) GL30C.glUniform1ui(program.uNow, frozenNow != 0 ? frozenNow : now());
