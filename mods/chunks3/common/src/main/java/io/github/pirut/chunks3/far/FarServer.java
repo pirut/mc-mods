@@ -1320,7 +1320,8 @@ public final class FarServer {
                 int epoch = cache.epoch(key);
                 Entry column = make(key, session != null, session != null ? session.remote : anyRemote());
                 // Most saved edits (grass spreading, a placed torch) change nothing at a voxel's size.
-                if (session != null || remake || !prints.remadeSame(key, column.print())) made.add(new Made(session, request, column, epoch, remake));
+                // One with a guess in it is always sent: noted as what players have, it would be taken for the real one later.
+                if (session != null || remake || column.provisional || !prints.remadeSame(key, column.print(), () -> cache.epoch(key) == epoch)) made.add(new Made(session, request, column, epoch, remake));
                 else {
                     unchanged.incrementAndGet();
                     settled.add(key);
@@ -1371,8 +1372,7 @@ public final class FarServer {
         for (int level = Far.FINEST_LEVEL; level <= Far.EDIT_LEVELS; level++) {
             long key = Far.key(level, cubeX >> level, cubeZ >> level);
             notePreEditPrint(key);
-            forget(key);
-            prints.edited(key);
+            prints.edited(key, this::forget);
             retries.remove(key);
             stale.add(key);
         }
@@ -1937,8 +1937,7 @@ public final class FarServer {
             for (int level = Far.EDIT_LEVELS + 1; level <= Far.MAX_LEVEL; level++) {
                 long key = Far.key(level, cubeX >> level, cubeZ >> level);
                 notePreEditPrint(key);
-                forget(key);
-                prints.edited(key);
+                prints.edited(key, this::forget);
                 retries.remove(key);
                 stale.add(key);
             }
