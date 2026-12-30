@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import io.github.pirut.chunks3.net.CubePayloads;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
+import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.function.LongPredicate;
 import org.junit.jupiter.api.Test;
@@ -15,7 +16,7 @@ class FarUnansweredTest {
     /** One window's worth: plans, asks, gets what comes and lets the rest go. */
     private static int round(LongArrayList plan, FarUnanswered unanswered, LongOpenHashSet here, LongPredicate comes) {
         LongArrayList keys = new LongArrayList();
-        FarRequests.next(plan, 0, WINDOW, unanswered.share(here::contains, new LongOpenHashSet(), WINDOW / 2), keys);
+        unanswered.next(plan, 0, WINDOW, WINDOW, new LongOpenHashSet(), here::contains, keys);
         for (long key : keys) {
             if (comes.test(key)) {
                 here.add(key);
@@ -49,16 +50,52 @@ class FarUnansweredTest {
         assertEquals(2000 - 256, here.size());
     }
 
-    @Test void theShareCountsWhatIsAlreadyAskedAndKeysNoLongerWantedTakeNoTurn() {
+    private static LongArrayList asked(FarUnanswered unanswered, LongArrayList plan, int window, LongOpenHashSet requested) {
+        LongArrayList keys = new LongArrayList();
+        unanswered.next(plan, 0, window - requested.size(), window, requested, requested::contains, keys);
+        return keys;
+    }
+
+    @Test void theShareCountsWhatIsAlreadyAskedAndKeysNoLongerPlannedTakeNoTurn() {
         var unanswered = new FarUnanswered();
         for (long key = 1; key <= 4; key++) unanswered.missed(key);
-        var asked = new LongOpenHashSet(new long[] {1});
-        LongPredicate held = unanswered.share(key -> false, asked, 2);
-        assertFalse(held.test(2), "the longest untried of those not asked");
-        assertTrue(held.test(3));
-        assertFalse(held.test(9), "one never missed is free");
-        unanswered.retain(key -> key != 2);
-        assertFalse(unanswered.share(key -> false, asked, 2).test(3));
+        var requested = new LongOpenHashSet(new long[] {1});
+        var plan = LongArrayList.of(1, 2, 3, 4, 9, 10);
+        assertEquals(LongArrayList.of(2, 9, 10), asked(unanswered, plan, 4, requested), "one more of them, and fresh ones");
+        unanswered.planned(LongArrayList.of(3, 4), requested);
+        assertEquals(3, unanswered.size(), "the one asked for is kept, the one the plan left out is not");
+    }
+
+    /** A server only slow: what it missed once, however it came to be noted, goes in the plan's order. */
+    @Test void fewestMissesGoFirstAndAmongThoseThePlansOrder() {
+        var unanswered = new FarUnanswered();
+        for (long key : new long[] {7, 3, 5, 1}) unanswered.missed(key);
+        unanswered.missed(1);
+        var plan = LongArrayList.of(1, 3, 5, 7);
+        unanswered.planned(plan, new LongOpenHashSet());
+        assertEquals(LongArrayList.of(3, 5, 7), asked(unanswered, plan, 6, new LongOpenHashSet()));
+        unanswered.answered(3);
+        unanswered.answered(5);
+        assertEquals(LongArrayList.of(7, 1, 3, 5), asked(unanswered, plan, 4, new LongOpenHashSet()), "the unanswered first");
+    }
+
+    /** {@code chunks3.far.inFlight=1}: neither the retries nor the fresh keys are shut out. */
+    @Test void aWindowOfOneTakesTurns() {
+        var unanswered = new FarUnanswered();
+        unanswered.missed(1);
+        var plan = LongArrayList.of(1, 2, 3, 4);
+        var here = new LongLinkedOpenHashSet();
+        var got = new LongArrayList();
+        for (int i = 0; i < 6; i++) {
+            LongArrayList keys = new LongArrayList();
+            unanswered.next(plan, 0, 1, 1, new LongOpenHashSet(), here::contains, keys);
+            assertEquals(1, keys.size());
+            long key = keys.getLong(0);
+            got.add(key);
+            if (key == 1) unanswered.missed(key);
+            else here.add(key);
+        }
+        assertEquals(LongArrayList.of(1, 2, 1, 3, 1, 4), got);
     }
 
     @Test void aRefusedColumnAndOneLetGoForTimeCountAsUnanswered() {

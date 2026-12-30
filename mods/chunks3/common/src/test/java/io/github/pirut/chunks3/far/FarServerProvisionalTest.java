@@ -55,7 +55,7 @@ class FarServerProvisionalTest {
         plains = biomes.getHolderOrThrow(Biomes.PLAINS);
     }
 
-    private enum Data { THERE, GUESSED, DOWN }
+    private enum Data { THERE, GUESSED, DOWN, BROKEN }
 
     private static final class NoData extends RuntimeException {}
 
@@ -63,6 +63,8 @@ class FarServerProvisionalTest {
     private static final class Land implements CubeGenerator {
         volatile Data data = Data.THERE;
         volatile boolean ready;
+        /** What the ground is where it is guessed. */
+        volatile Block guess = Blocks.STONE;
         final AtomicInteger made = new AtomicInteger(), asked = new AtomicInteger();
         /** The column X of each column made, in turn. */
         final Queue<Integer> order = new ConcurrentLinkedQueue<>();
@@ -80,11 +82,12 @@ class FarServerProvisionalTest {
             order.add(columnX);
             Data now = data;
             if (now == Data.DOWN) throw new NoData();
+            if (now == Data.BROKEN) throw new IllegalStateException("broken");
             out.provisional = now == Data.GUESSED;
             out.bottom = 0;
             LevelChunkSection section = section();
             for (int y = 0; y < 8; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
-                section.setBlockState(x, y, z, (out.provisional ? Blocks.STONE : Blocks.GRASS_BLOCK).defaultBlockState(), false);
+                section.setBlockState(x, y, z, (out.provisional ? guess : Blocks.GRASS_BLOCK).defaultBlockState(), false);
             section.recalcBlockCounts();
             out.sections.add(section);
         }
@@ -134,10 +137,12 @@ class FarServerProvisionalTest {
         }
 
         /** A saved gold cube on the ground under the test column, and word of it. */
-        void build() throws Exception {
+        void build() throws Exception { save(Blocks.GOLD_BLOCK); }
+
+        void save(Block block) throws Exception {
             LevelChunkSection cube = section();
             for (int y = 0; y < 16; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
-                cube.setBlockState(x, y, z, Blocks.GOLD_BLOCK.defaultBlockState(), false);
+                cube.setBlockState(x, y, z, block.defaultBlockState(), false);
             cube.recalcBlockCounts();
             var tag = codec.writeGenerated(0, 4, 0, cube, List.of());
             tag.remove(CubeCodec.UNTOUCHED);
@@ -525,6 +530,263 @@ class FarServerProvisionalTest {
             made = world.land.made.get();
             world.tick(3000);
             assertEquals(made, world.land.made.get());
+        }
+    }
+
+    private static Object session(World world, FakeViewer player) throws Exception {
+        return ((Map<?, ?>) field(world.server, "sessions")).get(player.getUUID());
+    }
+
+    /** Lets go of the columns kept in memory as room running short would: their ground has not changed. */
+    private static void evict(World world) throws Exception {
+        for (Object stripe : (Object[]) field(world.server.cache, "stripes")) ((Map<?, ?>) field(stripe, "columns")).clear();
+    }
+
+    /** A player who holds a guess and whose connection takes nothing for now. */
+    private static FakeViewer stalledHolder(World world) throws Exception {
+        world.land.data = Data.GUESSED;
+        FakeViewer player = world.join();
+        only(world.ask(player, KEY));
+        player.writable(false);
+        return player;
+    }
+
+    @Test void anEditUndoneWhileItWaitsDoesNotGoOutAfterAll(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.build();
+            world.tick(3);
+            world.save(Blocks.AIR);
+            world.tick(3);
+            player.writable(true);
+            world.tick(3);
+            for (var column : columns(player)) assertFalse(has(column, Blocks.GOLD_BLOCK), "the build is gone");
+        }
+    }
+
+    @Test void aGuessThatCameBackToWhatIsHeldDropsTheOneWaiting(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            FakeViewer stalled = world.join(), other = world.join();
+            only(world.ask(stalled, KEY));
+            only(world.ask(other, KEY));
+            stalled.writable(false);
+            world.land.guess = Blocks.DIRT;
+            world.land.ready = true;
+            world.tick(300);
+            assertTrue(has(only(columns(other)), Blocks.DIRT), "precondition");
+            world.land.guess = Blocks.STONE;
+            world.tick(600);
+            assertTrue(has(only(columns(other)), Blocks.STONE), "precondition");
+            world.land.ready = false;
+            stalled.writable(true);
+            world.tick(3);
+            assertTrue(columns(stalled).isEmpty(), "it has the stone, and the dirt is old");
+        }
+    }
+
+    @Test void aGuessNeverReplacesARealColumnStillToBeSent(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            FakeViewer stalled = world.join(), other = world.join();
+            only(world.ask(stalled, KEY));
+            only(world.ask(other, KEY));
+            stalled.writable(false);
+            world.land.data = Data.THERE;
+            world.server.request(stalled, new long[] {KEY});
+            world.tick(2);
+            evict(world);
+            world.land.data = Data.GUESSED;
+            world.land.guess = Blocks.DIRT;
+            world.land.ready = true;
+            world.tick(150);
+            assertTrue(has(only(columns(other)), Blocks.DIRT), "precondition: made again with a guess");
+            stalled.writable(true);
+            world.tick(3);
+            assertTrue(has(only(columns(stalled)), Blocks.GRASS_BLOCK));
+        }
+    }
+
+    /** The client asks again, and a remake of real ground ends before that request's make, which only guessed. */
+    @Test void theOutboxSendsTheRemakeThatPassedTheMakeItWaitedFor(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.land.data = Data.THERE;
+            var remake = FarServer.class.getDeclaredMethod("remake", long.class);
+            remake.setAccessible(true);
+            remake.invoke(world.server, KEY);
+            FakeViewer.settle(world.server);
+            evict(world);
+            world.land.data = Data.GUESSED;
+            world.server.request(player, new long[] {KEY});
+            world.tick(2);
+            player.writable(true);
+            world.tick(3);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+        }
+    }
+
+    @Test void anEditAfterARealColumnSentToOneWhoHadLeftArrives(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            player.move(1_000_000, 0);
+            world.tick(400); // swept from what it was sent
+            player.move(0, 0);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            List<CubePayloads.FarColumnData> real = new ArrayList<>();
+            for (int i = 0; real.isEmpty() && i < 400; i++) {
+                world.tick(1);
+                real = columns(player);
+            }
+            assertTrue(has(only(real), Blocks.GRASS_BLOCK), "precondition");
+            assertEquals(0, world.server.guesses.size(), "real and held by nobody as a guess: no longer followed, at once");
+            world.build();
+            world.tick(3);
+            assertTrue(has(only(columns(player)), Blocks.GOLD_BLOCK));
+        }
+    }
+
+    /** A make begun before an edit can end after it and hand over the column the cache has, made since. */
+    @Test void aLateResultDoesNotAgeTheColumnItShares(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            world.tick(150);
+            Object session = session(world, player);
+            Object waiting = ((Map<?, ?>) field(session, "later")).get(KEY);
+            assertNotNull(waiting, "precondition");
+            var constructor = Class.forName(FarServer.class.getName() + "$Made").getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            @SuppressWarnings("unchecked") Queue<Object> made = (Queue<Object>) field(world.server, "made");
+            made.add(constructor.newInstance(session, -1L, waiting, world.server.cache.epoch(KEY) - 1, false));
+            player.writable(true);
+            world.tick(3);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+        }
+    }
+
+    @Test void aGuessSentFromNearIsStillFollowedWhileInReach(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            player.move(-64_000, 0);
+            assertTrue(!Far.near(KEY, -64_000, 0) && Far.inReach(KEY, -64_000, 0), "precondition");
+            world.tick(2000);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            world.tick(200);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+        }
+    }
+
+    @Test void makesThatFailDoNotUseUpItsTries(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            world.land.data = Data.DOWN;
+            world.land.ready = true;
+            int made = world.land.made.get();
+            world.tick(60_000);
+            int failed = world.land.made.get() - made;
+            assertTrue(failed > FarGuesses.TRIES && failed < 25, failed + " makes: bounded, and still coming");
+            world.land.data = Data.THERE;
+            world.tick(FarGuesses.LONGEST_WAIT + 300);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+        }
+    }
+
+    @Test void dataGoneAgainBeforeItsTurnIsNotMade(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            int made = world.land.made.get(), asked = world.land.asked.get();
+            world.land.ready = true;
+            for (int i = 0; world.land.asked.get() == asked; i++) world.tick(1);
+            world.land.ready = false;
+            world.tick(50);
+            assertEquals(made, world.land.made.get());
+        }
+    }
+
+    @Test void nothingIsMadeAgainWhileItsRemakeWaitsForAllWhoHoldIt(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            stalledHolder(world);
+            world.land.guess = Blocks.DIRT;
+            world.land.ready = true;
+            int made = world.land.made.get();
+            world.tick(20_000);
+            assertEquals(1, world.land.made.get() - made);
+        }
+    }
+
+    @Test void oneGivenUpOnIsForgottenOnceNobodyHoldsIt(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            world.land.data = Data.GUESSED;
+            world.land.ready = true;
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            world.tick(40_000);
+            player.move(1_000_000, 0);
+            world.tick(2000);
+            assertEquals(0, world.server.guesses.size());
+        }
+    }
+
+    @Test void anEditRemakeThatComesOutTheSameOrBrokenIsSettled(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = world.join();
+            only(world.ask(player, KEY));
+            for (Data after : new Data[] {Data.THERE, Data.BROKEN}) {
+                world.land.data = Data.DOWN;
+                world.server.edited(0, 0);
+                world.tick(3);
+                assertFalse(((Map<?, ?>) field(world.server, "retries")).isEmpty(), "precondition");
+                world.land.data = after;
+                world.tick(FarGuesses.LONGEST_WAIT + 100);
+                assertTrue(((Map<?, ?>) field(world.server, "retries")).isEmpty(), after + " stayed");
+            }
+        }
+    }
+
+    @Test void aChangedBuildTakesItsRetryWithIt(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            long coarse = Far.key(Far.EDIT_LEVELS + 1, 0, 0);
+            var retry = Class.forName(FarServer.class.getName() + "$Retry").getDeclaredConstructors()[0];
+            retry.setAccessible(true);
+            @SuppressWarnings("unchecked") Map<Long, Object> retries = (Map<Long, Object>) field(world.server, "retries");
+            Object later = retry.newInstance();
+            Field due = later.getClass().getDeclaredField("due");
+            due.setAccessible(true);
+            due.setInt(later, 1_000_000);
+            retries.put(coarse, later);
+            @SuppressWarnings("unchecked") Queue<Long> rebuilt = (Queue<Long>) field(world.server, "rebuilt");
+            rebuilt.add(CubeKey.pack(0, 4, 0));
+            world.server.tick(new ArrayList<>());
+            assertFalse(retries.containsKey(coarse));
+        }
+    }
+
+    @Test void aRefusedRequestLeavesTheRemakeThatWaits(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            world.tick(150);
+            long[] others = new long[FarServer.QUEUED];
+            for (int i = 0; i < others.length; i++) others[i] = Far.key(3, i % 64 + 1, i / 64);
+            world.land.ready = false; // what waits is not to be made again
+            world.server.request(player, others);
+            world.server.request(player, new long[] {KEY});
+            player.writable(true);
+            world.tick(600);
+            assertTrue(columns(player).stream().anyMatch(column -> column.key() == KEY));
         }
     }
 

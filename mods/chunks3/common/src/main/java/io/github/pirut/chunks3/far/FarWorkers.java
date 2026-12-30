@@ -152,7 +152,10 @@ public final class FarWorkers {
 
     public void execute(Runnable job) { execute(job, () -> {}); }
 
-    /** As {@link #execute(Runnable)}, with {@code done} run after, whether or not the job got to run. */
+    /**
+     * As {@link #execute(Runnable)}, with {@code done} run after, whether or not the job got to run. Not after a job
+     * {@code shutdownNow} takes off the queue: nothing is counted after close.
+     */
     public void execute(Runnable job, Runnable done) {
         threads.execute(() -> {
             try { run(job); }

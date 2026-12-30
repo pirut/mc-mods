@@ -177,11 +177,14 @@ public final class FarServer {
         private int charged;
         /**
          * Made with one input guessed (see {@link FarColumn#provisional}), and then its {@link #print}; and the
-         * cache's epoch for its key when it was begun.
+         * cache's epoch for its key when its ground was read. All set as it is made, before anyone else has it.
          */
         boolean provisional;
         long guessPrint;
-        int madeAt;
+        int epoch;
+
+        /** Whether {@code than} is a newer picture of the same place than this: of later ground, or real where this is guessed. */
+        boolean older(Entry than) { return epoch < than.epoch || epoch == than.epoch && provisional && !than.provisional; }
 
         private Entry(long key, int bottom, short[] drops, boolean preview,
                       @Nullable FarSurfacePacket packet, @Nullable LevelChunkSection[] sections,
@@ -731,6 +734,10 @@ public final class FarServer {
     private final ConcurrentLinkedQueue<Skipped> missing = new ConcurrentLinkedQueue<>();
     /** Edited columns whose remake for their holders failed for want of data, to be put off and tried again. */
     private final ConcurrentLinkedQueue<Long> lost = new ConcurrentLinkedQueue<>();
+    /** Edited columns whose remake needs no other: it came out unchanged, or failed for a reason that stays. */
+    private final ConcurrentLinkedQueue<Long> settled = new ConcurrentLinkedQueue<>();
+    /** Provisional columns that could not be made again. */
+    private final ConcurrentLinkedQueue<Long> unremade = new ConcurrentLinkedQueue<>();
     private static final class Retry { int tries, due; }
     private final Long2ObjectLinkedOpenHashMap<Retry> retries = new Long2ObjectLinkedOpenHashMap<>();
     /** Columns players were sent with a guess. Server thread. They are in no cache. */
@@ -750,13 +757,26 @@ public final class FarServer {
             return false;
         }
 
-        @Override public double distance(long key) {
-            double half = Far.width(Far.level(key)) / 2.0, nearest = Double.MAX_VALUE;
+        @Override public boolean awaited(long key) {
+            int epoch = cache.epoch(key);
+            boolean held = false;
             for (Session session : sessions.values()) {
-                double dx = Far.x(key) * 2 * half + half - session.bx, dz = Far.z(key) * 2 * half + half - session.bz;
-                nearest = Math.min(nearest, dx * dx + dz * dz);
+                if (!session.held.containsKey(key)) continue;
+                Entry waits = session.waits(key);
+                if (waits == null || waits.epoch != epoch) return false;
+                held = true;
             }
-            return nearest;
+            return held;
+        }
+
+        @Override public int[] places() {
+            int[] places = new int[2 * sessions.size()];
+            int i = 0;
+            for (Session session : sessions.values()) {
+                places[i++] = session.bx;
+                places[i++] = session.bz;
+            }
+            return places;
         }
     };
     private final AtomicInteger failures = new AtomicInteger(), skipped = new AtomicInteger(), unchanged = new AtomicInteger();
@@ -869,13 +889,48 @@ public final class FarServer {
         }
         /** Queues a real column that is at hand without a far worker, unless it is queued already; {@code forStandIn} if it goes in place of a stand-in the client asked for. */
         void offer(Entry real, boolean zoomed, boolean forStandIn) {
-            later.remove(real.key);
             refusedStandIns.remove(real.key);
             if (!outbox.contains(real.key)) {
                 refused.remove(real.key);
                 outbox.offer(real, zoomed);
+                outboxTook(real);
             }
             if (forStandIn) outbox.forStandIn(real.key);
+        }
+        /** The newest make of a column still to be sent: in the outbox, among the edits or for later. */
+        @Nullable Entry waits(long key) {
+            Entry waits = outbox.column(key);
+            if (waits == null) waits = edits.get(key);
+            return waits != null ? waits : later.get(key);
+        }
+        /**
+         * The one place that says what is to be sent as this player's newest picture, of a column made again: whatever
+         * of it waited is dropped, and this one waits instead, in the outbox if the client's request is still there
+         * with a column, else in {@code queue} (or among the edits if one of it waits there). Nothing waits if the
+         * player has just this guess already. One older than what waits changes nothing. Whether it now waits.
+         */
+        boolean newest(Entry column, Long2ObjectLinkedOpenHashMap<Entry> queue) {
+            long key = column.key;
+            Entry waits = waits(key);
+            if (waits != null && column.older(waits)) return false;
+            later.remove(key);
+            if (outbox.finished(key)) {
+                edits.remove(key);
+                return outbox.finish(column);
+            }
+            Held has = held.get(key);
+            if (column.provisional && has != null && has.print == column.guessPrint) {
+                edits.remove(key);
+                return false;
+            }
+            (edits.containsKey(key) ? edits : queue).put(key, column);
+            return true;
+        }
+        /** The outbox has taken a finished column: nothing of it waits elsewhere, and a newer one that did goes in its place. */
+        void outboxTook(Entry column) {
+            Entry edit = edits.remove(column.key), remade = later.remove(column.key);
+            if (edit != null && column.older(edit)) outbox.finish(edit);
+            else if (remade != null && column.older(remade)) outbox.finish(remade);
         }
         /** A column that was to be sent and will not be: said as what the client asked for, the column, a stand-in or both. */
         void refuse(FarOutbox.Item item) {
@@ -1054,8 +1109,8 @@ public final class FarServer {
             long key = keys[i];
             if (!Far.valid(key)) continue;
             if (i >= allowed) { session.refuse(key); continue; }
-            session.later.remove(key);
             if (session.outbox.contains(key)) {
+                session.later.remove(key);
                 long request = session.outbox.ask(key, false);
                 if (SCHEDULE) synchronized (session.waiting) {
                     if (session.waiting.waits(key)) session.waiting.put(key, session.outbox.zoomed(key), request);
@@ -1067,10 +1122,14 @@ public final class FarServer {
             if (zoomed && !Far.inReach(key, bx, bz)) continue;
             if (!makeRoom(session) || zoomed && session.outbox.zoomed() >= ZOOMED) { session.refuse(key); continue; }
             session.refused.remove(key);
+            session.later.remove(key);
             long request = session.outbox.ask(key, zoomed);
             Entry cached = cache.get(key);
             // One not encoded yet goes by a far worker for a remote player, which encodes it.
-            if (cached != null && (!session.remote || cached.encoded())) session.outbox.finish(cached);
+            if (cached != null && (!session.remote || cached.encoded())) {
+                session.outbox.finish(cached);
+                session.outboxTook(cached);
+            }
             else if (SCHEDULE) {
                 synchronized (session.waiting) { if (session.waiting.put(key, zoomed, request)) waitingColumns.incrementAndGet(); }
                 while (waitingJobs.get() < waitingColumns.get()) {
@@ -1217,7 +1276,10 @@ public final class FarServer {
                 Entry column = make(key, session != null, session != null ? session.remote : anyRemote());
                 // Most saved edits (grass spreading, a placed torch) change nothing at a voxel's size.
                 if (session != null || remake || !prints.remadeSame(key, column.print())) made.add(new Made(session, request, column, epoch, remake));
-                else unchanged.incrementAndGet();
+                else {
+                    unchanged.incrementAndGet();
+                    settled.add(key);
+                }
                 Timings.FAR_MAKE.since(start);
             }
             catch (RuntimeException | IOException | Error failure) {
@@ -1227,7 +1289,8 @@ public final class FarServer {
                 if (closed) return;
                 // Missing data is asked for again a few seconds on, not at once: with a data server down it fails at once again.
                 if (session != null) (generator.missingData(failure) ? missing : failed).add(new Skipped(session, key, request));
-                else if (!remake && generator.missingData(failure)) lost.add(key); // a remake is still followed
+                else if (remake) unremade.add(key);
+                else (generator.missingData(failure) ? lost : settled).add(key);
                 failures.incrementAndGet();
                 PerfFailures.record(PerfFailures.Stage.FAR_GENERATION,failure);
                 long now = System.currentTimeMillis();
@@ -1245,7 +1308,8 @@ public final class FarServer {
         try {
             workers.execute(() -> make(null, key, false, 0, true), remaking::decrementAndGet);
         } catch (java.util.concurrent.RejectedExecutionException refused) {
-            remaking.decrementAndGet(); // still followed, and tried again
+            remaking.decrementAndGet();
+            guesses.untried(key);
         }
     }
 
@@ -1348,6 +1412,7 @@ public final class FarServer {
             data = Entry.ofSections(key, column.bottom, column.drops, column.sections.toArray(LevelChunkSection[]::new), false);
         }
         (runs != null ? madeRuns : madeDense).incrementAndGet();
+        data.epoch = cacheEpoch;
         if (column.provisional) {
             // Sent, but kept nowhere and with no print: what is made once the data is there must count as new.
             data.provisional = true;
@@ -1556,6 +1621,7 @@ public final class FarServer {
             return null;
         }
         Entry data = Entry.fromWire(wire, packet, sections, remote);
+        data.epoch = cacheEpoch;
         if (prints.isPending(key)) prints.made(key, data.print());
         cache.put(key, data, cacheEpoch);
         previewCache.remove(key); // the real column is here: its stand-in is not asked for again
@@ -1820,6 +1886,7 @@ public final class FarServer {
                 notePreEditPrint(key);
                 forget(key);
                 prints.edited(key);
+                retries.remove(key);
                 stale.add(key);
             }
         }
@@ -1839,7 +1906,6 @@ public final class FarServer {
             }
         }
         for (Made done; (done = made.poll()) != null; ) {
-            done.column.madeAt = done.epoch;
             if (done.remake) {
                 remade(done);
                 continue;
@@ -1849,25 +1915,19 @@ public final class FarServer {
             boolean outOfDate = cache.epoch(done.column.key) != done.epoch;
             if (done.session != null) {
                 // Nobody's any more if the client let it go meanwhile.
-                if (!done.session.gone && done.session.outbox.finish(done.column, done.request) && outOfDate) remakeForAll(done.column.key);
+                if (!done.session.gone && done.session.outbox.finish(done.column, done.request)) {
+                    done.session.outboxTook(done.column);
+                    if (outOfDate) remakeForAll(done.column.key);
+                }
                 continue;
             }
             if (outOfDate) remakeForAll(done.column.key);
             long key = done.column.key;
             retries.remove(key);
             for (Session session : sessions.values()) {
-                Held held = session.held.get(key);
                 // One made before the edit and still to be sent goes out as it is now, in its own place.
-                if (session.outbox.finished(key)) {
-                    session.outbox.finish(done.column);
-                    session.edits.remove(key);
-                    session.later.remove(key);
-                } else if (session.sent.contains(key) || held != null) {
-                    // With a guess and just as this player has it: nothing for this one.
-                    if (done.column.provisional && held != null && held.print == done.column.guessPrint) continue;
-                    session.edits.put(key, done.column);
-                    session.later.remove(key);
-                }
+                if (session.outbox.finished(key) || session.sent.contains(key) || session.held.containsKey(key))
+                    session.newest(done.column, session.edits);
             }
         }
         if (!closed) tryAgain();
@@ -1940,7 +2000,7 @@ public final class FarServer {
             while (n < sendLimit && bytes > 0 && !session.later.isEmpty()) {
                 Entry column = session.later.removeFirst();
                 // Its ground has changed since: still followed, and made again.
-                if (cache.epoch(column.key) != column.madeAt || !session.held.containsKey(column.key)) continue;
+                if (cache.epoch(column.key) != column.epoch || !session.held.containsKey(column.key)) continue;
                 bytes -= send(player, session, dimension, local, column);
                 n++;
             }
@@ -1956,7 +2016,6 @@ public final class FarServer {
     /** What a player was last sent of a column with a guess. */
     private static final class Held {
         long print;
-        boolean zoomed;
         /** The tick the player was last near enough to want it. */
         int wanted;
     }
@@ -1965,14 +2024,18 @@ public final class FarServer {
     private int send(ServerPlayer player, Session session, ResourceKey<Level> dimension, boolean local, Entry entry) {
         if (!entry.preview) {
             session.later.remove(entry.key);
-            if (!entry.provisional) session.held.remove(entry.key);
-            else {
+            Entry edit = session.edits.get(entry.key);
+            if (edit != null && !entry.older(edit)) session.edits.remove(entry.key);
+            // What it holds is to be sent the edits to it, guessed or not.
+            session.sent.add(entry.key);
+            if (!entry.provisional) {
+                if (session.held.remove(entry.key) != null && !holders.holds(entry.key)) guesses.drop(entry.key);
+            } else {
                 Held held = session.held.get(entry.key);
                 if (held == null) session.held.put(entry.key, held = new Held());
                 held.print = entry.guessPrint;
-                held.zoomed = !Far.near(entry.key, session.bx, session.bz);
                 held.wanted = ticks;
-                guesses.follow(entry.key, holders, this::unhold);
+                guesses.follow(entry.key);
             }
         }
         return sendEntry(player, dimension, local, entry);
@@ -1995,7 +2058,8 @@ public final class FarServer {
         for (var it = session.held.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
             var entry = it.next();
             Held held = entry.getValue();
-            if (wantedAt(entry.getLongKey(), held.zoomed, bx, bz)) held.wanted = ticks;
+            // In reach, not near: a zoomed view may show it, and have held it since it was sent from near.
+            if (Far.inReach(entry.getLongKey(), bx, bz)) held.wanted = ticks;
             else if (ticks - held.wanted > LINGER) {
                 session.later.remove(entry.getLongKey());
                 it.remove();
@@ -2007,21 +2071,20 @@ public final class FarServer {
     private void remade(Made done) {
         long key = done.column.key;
         // The ground changed while it was made: the edit's own remake is the one to send.
-        if (cache.epoch(key) != done.epoch) return;
-        boolean news = !done.column.provisional;
-        for (Session session : sessions.values()) {
-            if (session.outbox.finished(key)) {
-                session.outbox.finish(done.column);
-                continue;
-            }
-            Held held = session.held.get(key);
-            if (held == null || done.column.provisional && held.print == done.column.guessPrint) continue;
-            if (done.column.provisional) {
-                guesses.changed(key);
-                news = true;
-            }
-            session.later.put(key, done.column);
+        if (cache.epoch(key) != done.column.epoch) {
+            guesses.untried(key);
+            return;
         }
+        boolean news = false;
+        for (Session session : sessions.values()) {
+            if (!session.outbox.finished(key) && !session.held.containsKey(key)) continue;
+            Entry waited = session.waits(key);
+            if (session.newest(done.column, session.later)
+                    && !(waited != null && waited.provisional && waited.guessPrint == done.column.guessPrint)) news = true;
+        }
+        if (!done.column.provisional) guesses.untried(key);
+        else if (news) guesses.changed(key);
+        else guesses.same(key);
         if (!news) unchanged.incrementAndGet();
     }
 
@@ -2033,6 +2096,11 @@ public final class FarServer {
 
     /** Puts off the edit remakes that found no data, longer each time, and takes up those whose turn has come. */
     private void tryAgain() {
+        // Before the new failures: only one under way is done with.
+        for (Long key; (key = settled.poll()) != null; ) {
+            Retry retry = retries.get((long) key);
+            if (retry != null && retry.due == Integer.MAX_VALUE) retries.remove((long) key);
+        }
         for (Long key; (key = lost.poll()) != null; ) {
             Retry retry = retries.get((long) key);
             if (retry == null) retries.put((long) key, retry = new Retry());
@@ -2056,6 +2124,8 @@ public final class FarServer {
      * there are far workers, but only a couple while players' columns wait, which these must not hold up.
      */
     private void remakeGuesses() {
+        for (Long key; (key = unremade.poll()) != null; ) guesses.failed(key);
+        guesses.begin(ticks, holders, this::unhold);
         if (guesses.size() == 0) return;
         if (ticks % 20 == 0) {
             boolean moved = false;
@@ -2067,13 +2137,14 @@ public final class FarServer {
             }
             if (moved) guesses.rank(holders);
         }
-        guesses.ask(ticks, holders, key -> generator.farDataReady(Far.level(key), Far.x(key), Far.z(key)));
+        java.util.function.LongPredicate dataReady = key -> generator.farDataReady(Far.level(key), Far.x(key), Far.z(key));
         // Read once: quick ones finish as more are given out.
         for (int room = (waitingColumns.get() > 0 ? REMADE_WHILE_WAITING : WORKERS) - remaking.get(); room > 0; room--) {
-            long key = guesses.next(ticks, holders);
+            long key = guesses.next(holders, dataReady);
             if (key == FarSchedule.NONE) break;
             remake(key);
         }
+        guesses.ask(holders, dataReady);
     }
 
     /** Has a column that went out as it was before an edit made again, and sent to whoever holds it even if it comes out as others had it. */

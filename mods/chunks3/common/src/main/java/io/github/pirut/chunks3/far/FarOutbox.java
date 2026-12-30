@@ -154,6 +154,11 @@ final class FarOutbox {
     }
 
     boolean contains(long key) { return items.containsKey(key); }
+    /** The column here and made, or null. */
+    @Nullable FarServer.Entry column(long key) {
+        Item item = items.get(key);
+        return item == null ? null : item.column;
+    }
     /** Whether a column is here and made. */
     boolean finished(long key) {
         Item item = items.get(key);
