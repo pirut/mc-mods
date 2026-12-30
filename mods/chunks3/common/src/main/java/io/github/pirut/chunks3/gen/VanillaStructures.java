@@ -296,7 +296,7 @@ final class VanillaStructures {
         try {
             return StructurePlacement.CODEC.encodeStart(ops, placement).result()
                     .filter(com.google.gson.JsonElement::isJsonObject).map(com.google.gson.JsonElement::getAsJsonObject).orElse(null);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             LOGGER.warn("Cubic world: could not inspect the placement of structure set {}; keeping it as it is", set, failure);
             return null;
         }
@@ -307,7 +307,7 @@ final class VanillaStructures {
             com.mojang.serialization.DynamicOps<com.google.gson.JsonElement> ops, com.google.gson.JsonElement json, String set) {
         try {
             return codec.parse(ops, json).result().orElse(null);
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             LOGGER.warn("Cubic world: could not read back the placement of structure set {}; keeping it as it is", set, failure);
             return null;
         }
@@ -404,7 +404,7 @@ final class VanillaStructures {
         com.google.gson.JsonElement json = null;
         try {
             json = encode.get();
-        } catch (RuntimeException failure) {
+        } catch (RuntimeException | LinkageError failure) {
             // SGJourney 0.6.55, for example, throws from Optional.of in its encoder (#200).
             // Keep the structure and use the same fallback as an unsuccessful DataResult.
             LOGGER.warn("Cubic world: could not inspect structure {} for depth; using generation step {}", id, step, failure);

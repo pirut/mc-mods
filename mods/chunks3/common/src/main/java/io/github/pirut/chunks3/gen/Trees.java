@@ -657,7 +657,7 @@ final class Trees {
                     }
                     default -> {}
                 }
-            } catch (RuntimeException unreadable) {
+            } catch (RuntimeException | LinkageError unreadable) {
                 // A placement this reading does not understand counts as one attempt.
             }
         }

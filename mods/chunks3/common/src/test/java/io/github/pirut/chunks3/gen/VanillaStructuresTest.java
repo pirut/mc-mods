@@ -120,6 +120,9 @@ class VanillaStructuresTest {
                 return null;
             }, "test:throwing"));
             assertEquals(underground, VanillaStructures.fixedHeight(step, () -> null, "test:error"));
+            assertEquals(underground, VanillaStructures.fixedHeight(step, () -> {
+                throw new NoClassDefFoundError("synthetic missing class");
+            }, "test:unlinked"));
         }
     }
 
@@ -364,15 +367,18 @@ class VanillaStructuresTest {
         };
         MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
         MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        var placement = new ConcentricRingsStructurePlacement(32, 3, 16, HolderSet.direct(plains));
+        // Laid out before the failing set, so it is already listed when the throw comes.
+        var good = set(structures, sets, "test:good", placement);
         var holder = structures.register(ResourceKey.create(Registries.STRUCTURE, ResourceLocation.parse("test:failing")),
                 failing, RegistrationInfo.BUILT_IN);
-        var placement = new ConcentricRingsStructurePlacement(32, 3, 16, HolderSet.direct(plains));
-        sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse("test:failing")),
-                new StructureSet(List.of(StructureSet.entry(holder)), placement), RegistrationInfo.BUILT_IN);
+        var last = sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse("test:failing")),
+                new StructureSet(List.of(StructureSet.entry(holder)), new RandomSpreadStructurePlacement(32, 8, RandomSpreadType.LINEAR, 7)),
+                RegistrationInfo.BUILT_IN);
         structures.freeze();
         sets.freeze();
-        var state = stateOf(sets);
-        var otherWorld = stateOf(sets);
+        var state = stateOf(List.of(good, last));
+        var otherWorld = stateOf(List.of(good, last));
         armed.set(true);
         var first = new java.util.concurrent.FutureTask<>(() -> state.getRingPositionsFor(placement));
         var second = new java.util.concurrent.FutureTask<>(() -> state.getRingPositionsFor(placement));
@@ -394,6 +400,72 @@ class VanillaStructuresTest {
         assertTrue(thrown.getCause() instanceof IllegalStateException, () -> String.valueOf(thrown.getCause()));
         assertEquals(16, second.get(30, java.util.concurrent.TimeUnit.SECONDS).size());
         assertEquals(1, state.getPlacementsForStructure(holder).size());
+        assertEquals(1, state.getPlacementsForStructure(good.value().structures().get(0).structure()).size(),
+                "what got in before the throw is not listed twice");
+    }
+
+    /**
+     * A structure whose code calls back into the layout from inside it. Vanilla lays everything out in the inner call and
+     * the outer one carries on adding, so no other thread may be let in before the outer one is done.
+     */
+    @Test void aCallFromInsideTheLayoutDoesNotSayTheMapsAreReady() throws Exception {
+        var inner = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
+        MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        var placement = new ConcentricRingsStructurePlacement(32, 3, 16, HolderSet.direct(plains));
+        var holder = structures.register(ResourceKey.create(Registries.STRUCTURE, ResourceLocation.parse("test:calls_back")),
+                callingBack(inner), RegistrationInfo.BUILT_IN);
+        var first = sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse("test:calls_back")),
+                new StructureSet(List.of(StructureSet.entry(holder)), new RandomSpreadStructurePlacement(32, 8, RandomSpreadType.LINEAR, 7)),
+                RegistrationInfo.BUILT_IN);
+        var last = set(structures, sets, "test:last", placement);
+        structures.freeze();
+        sets.freeze();
+        var state = stateOf(List.of(first, last));
+        var other = new java.util.concurrent.FutureTask<>(() -> state.getRingPositionsFor(placement));
+        var waited = new java.util.concurrent.atomic.AtomicBoolean();
+        inner.set(() -> {
+            state.ensureStructuresGenerated();
+            Thread thread = new Thread(other);
+            thread.start();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while (thread.getState() != Thread.State.BLOCKED && !other.isDone() && System.nanoTime() < deadline) Thread.onSpinWait();
+            waited.set(!other.isDone());
+        });
+        state.ensureStructuresGenerated();
+        assertTrue(waited.get(), "another thread still waits after the inner call");
+        assertEquals(16, other.get(30, java.util.concurrent.TimeUnit.SECONDS).size());
+    }
+
+    @Test void aThrowAfterACallFromInsideTheLayoutIsStillTriedAgain() throws Exception {
+        var inner = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
+        MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        var holder = structures.register(ResourceKey.create(Registries.STRUCTURE, ResourceLocation.parse("test:calls_back")),
+                callingBack(inner), RegistrationInfo.BUILT_IN);
+        var only = sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse("test:calls_back")),
+                new StructureSet(List.of(StructureSet.entry(holder)), new RandomSpreadStructurePlacement(32, 8, RandomSpreadType.LINEAR, 7)),
+                RegistrationInfo.BUILT_IN);
+        structures.freeze();
+        sets.freeze();
+        var state = stateOf(List.of(only));
+        inner.set(() -> {
+            state.ensureStructuresGenerated();
+            throw new IllegalStateException("synthetic failure after the inner call");
+        });
+        assertThrows(IllegalStateException.class, state::ensureStructuresGenerated);
+        assertEquals(1, state.getPlacementsForStructure(holder).size());
+    }
+
+    /** A structure that runs {@code then} the next time the layout asks for its biomes. */
+    private static Structure callingBack(java.util.concurrent.atomic.AtomicReference<Runnable> then) {
+        return new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4) {
+            @Override public HolderSet<Biome> biomes() {
+                Runnable now = then.getAndSet(null);
+                if (now != null) now.run();
+                return super.biomes();
+            }
+        };
     }
 
     /** The wrap of vanilla's flag read is what lets threads see filled maps; nothing above would notice it missing. */
@@ -405,6 +477,10 @@ class VanillaStructuresTest {
         ready.setBoolean(state, true);
         state.ensureStructuresGenerated();
         assertFalse((boolean) field(state, "hasGeneratedPositions"), "vanilla's body was skipped on the mixin's flag");
+        var warned = java.util.Arrays.stream(state.getClass().getDeclaredFields())
+                .filter(f -> f.getName().contains("chunks3$warnedUnwrapped")).findFirst().orElseThrow();
+        warned.setAccessible(true);
+        assertFalse(((java.util.concurrent.atomic.AtomicBoolean) warned.get(null)).get(), "both wraps applied");
     }
 
     private record Cycle(MappedRegistry<StructureSet> sets, Holder<StructureSet> rings, Holder<StructureSet> a,
@@ -436,8 +512,13 @@ class VanillaStructuresTest {
     }
 
     private static net.minecraft.world.level.chunk.ChunkGeneratorStructureState stateOf(MappedRegistry<StructureSet> sets) {
+        return stateOf(sets.holders().map(h -> (Holder<StructureSet>) h).toList());
+    }
+
+    /** A state that lays these sets out in this order. */
+    private static net.minecraft.world.level.chunk.ChunkGeneratorStructureState stateOf(List<? extends Holder<StructureSet>> sets) {
         return net.minecraft.world.level.chunk.ChunkGeneratorStructureState.createForFlat(randomState, 1L,
-                new net.minecraft.world.level.biome.FixedBiomeSource(plains), sets.holders().map(h -> (Holder<StructureSet>) h));
+                new net.minecraft.world.level.biome.FixedBiomeSource(plains), sets.stream().map(h -> (Holder<StructureSet>) h));
     }
 
     private static StructurePlacement excluding(Holder<StructureSet> other, int chunks) {
