@@ -19,6 +19,10 @@ class FarColumnHooksTest {
         boolean lacking, without;
         int near, woodedKept, woodedAsked;
         BlockState soil = GRASS;
+        /** Near cover is made without data: counted up, and what was made so is used while {@link #stillGood}. */
+        boolean without_data, stillGood = true;
+        long lacked;
+        int reused;
 
         Forest() { super(5L, SurfacePacketFixtures.biomes(), RandomSource.create(5L)); }
 
@@ -33,7 +37,15 @@ class FarColumnHooksTest {
         }
         @Override protected Surface nearSurface(int x, int z, int ground, int water, int slope) {
             near++;
+            if (without_data) lacked++;
             return super.nearSurface(x, z, ground, water, slope);
+        }
+        @Override protected long lackMark() { return lacked; }
+        @Override protected java.util.function.BooleanSupplier lackedSince(long mark) {
+            return lacked == mark ? null : () -> {
+                reused++;
+                return stillGood;
+            };
         }
         @Override protected boolean farWithout(RuntimeException failure) { return without; }
         @Override protected Surface woodedSurface(int x, int z, int ground, int water, @Nullable Surface kept) {
@@ -84,6 +96,21 @@ class FarColumnHooksTest {
         FarColumn grown = new FarColumn();
         forest.farColumn(1, 0, 0, grown);
         assertTrue(solid(grown) > solid(bare), solid(grown) + " <= " + solid(bare));
+    }
+
+    @Test void aColumnMadeWithoutItsDataIsUsedOnlyWhileTheGeneratorSaysSo() {
+        Forest forest = new Forest();
+        forest.without_data = true;
+        forest.highestSurface(0, 0);
+        forest.highestSurface(0, 0);
+        assertEquals(256, forest.near, "kept for now");
+        assertTrue(forest.reused > 0);
+        forest.without_data = false;
+        forest.stillGood = false;
+        forest.highestSurface(0, 0);
+        assertEquals(512, forest.near, "made again");
+        forest.highestSurface(0, 0);
+        assertEquals(512, forest.near, "and then kept as usual");
     }
 
     private static int solid(FarColumn column) {
