@@ -127,4 +127,89 @@ class FarFaceGrowGlTest {
         int[] box = drawn(1, quad(1, 15), above);
         assertTrue(box[0] <= 22 && box[1] >= 41 && box[2] <= 22 && box[3] >= 41, java.util.Arrays.toString(box));
     }
+
+    /**
+     * A wall and the ground above it, seen all but level with that ground, where the ground's own reach has no height
+     * on screen: the camera 1.62 blocks over a level-2 plateau whose edge is 890.89 blocks off, at 1920 by 1080, 70
+     * degrees and yaw 20. The top is 64 blocks wide and the wall under it four faces of 16, so vertex snapping puts
+     * their edges apart by a little, and without any upward reach the pixel between is left to the sky.
+     */
+    @Test void noPinholeWhereTheGroundIsSeenAlmostLevel() {
+        int width = 1920, height = 1080, row = 538, slots = 50;
+        int program = GlShaders.link("#version 330 core\n" + FarShaders.VERTEX,
+                "#version 330 core\nout vec4 colour; void main() { colour = vec4(1.0); }", "far face");
+        int vao = GL30C.glGenVertexArrays();
+        GL30C.glBindVertexArray(vao);
+        // Slots of 16 by 16 voxels running away from the edge, far enough that the ground reaches up past the row.
+        int[] columns = new int[slots * 4];
+        for (int i = 0; i < slots; i++) {
+            columns[i * 4 + 2] = -64 * (i + 1);
+            columns[i * 4 + 3] = 2;
+        }
+        int[] quads = new int[(slots + 4) * 4];
+        for (int i = 0; i < slots; i++) {
+            quads[i * 4] = 1 << 10 | 15 << 13 | i << 25;
+            quads[i * 4 + 2] = 15;
+        }
+        for (int i = 0; i < 4; i++) {
+            // On the near edge of the first slot: 4 voxels wide, 16 blocks high, its top at the ground's height.
+            quads[(slots + i) * 4] = i * 4 | 16 << 5 | 2 << 10 | 3 << 13;
+            quads[(slots + i) * 4 + 1] = -16 * 16;
+            quads[(slots + i) * 4 + 2] = 16 * 16;
+        }
+        int quadBuffer = GL15C.glGenBuffers(), columnBuffer = GL15C.glGenBuffers();
+        int quadTexture = GL11C.glGenTextures(), columnTexture = GL11C.glGenTextures();
+        texels(GL13C.GL_TEXTURE0, quadBuffer, quadTexture, GL30C.GL_RGBA32UI, quads);
+        texels(GL13C.GL_TEXTURE1, columnBuffer, columnTexture, GL30C.GL_RGBA32I, columns);
+        int target = GL30C.glGenFramebuffers(), colour = GL30C.glGenRenderbuffers();
+        GL30C.glBindRenderbuffer(GL30C.GL_RENDERBUFFER, colour);
+        GL30C.glRenderbufferStorage(GL30C.GL_RENDERBUFFER, GL11C.GL_RGBA8, width, height);
+        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, target);
+        GL30C.glFramebufferRenderbuffer(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL30C.GL_RENDERBUFFER, colour);
+        GL20C.glUseProgram(program);
+        GL20C.glUniform1i(at(program, "earth_Quads"), 0);
+        GL20C.glUniform1i(at(program, "earth_Columns"), 1);
+        Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(70), (float) width / height, 0.05F, 10000);
+        GL20C.glUniformMatrix4fv(at(program, "earth_Projection"), false, projection.get(new float[16]));
+        GL20C.glUniformMatrix4fv(at(program, "earth_ModelView"), false,
+                new Matrix4f().rotationY((float) Math.toRadians(20)).get(new float[16]));
+        GL20C.glUniform1f(at(program, "earth_Grow"), (float) (FarGpu.GROW_PIXELS * 2.0 / (projection.m11() * height)));
+        GL30C.glUniform3i(at(program, "earth_CameraBlock"), 0, 1, 891);
+        GL11C.glViewport(0, 0, width, height);
+        GL11C.glDisable(GL11C.GL_CULL_FACE);
+        GL11C.glDisable(GL11C.GL_DEPTH_TEST);
+        GL11C.glClearColor(0, 0, 0, 0);
+        java.nio.ByteBuffer pixels = BufferUtils.createByteBuffer(width * 4);
+        int holes = 0, seen = 0;
+        // The camera's height in steps that move the edge a fraction of a thousandth of a pixel, across the row's centre.
+        for (int step = 0; step <= 500; step++) {
+            double camera = 1.58 + step * 0.0002;
+            GL30C.glUniform3f(at(program, "earth_CameraFraction"), 0.0F, (float) (camera - 1.0), -0.11F);
+            GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, quads.length / 4 * 6);
+            GL11C.glReadPixels(0, row, width, 1, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
+            int first = -1, last = -1;
+            for (int x = 0; x < width; x++) if (pixels.get(x * 4) != 0) {
+                if (first < 0) first = x;
+                last = x;
+            }
+            for (int x = first + 2; first >= 0 && x <= last - 2; x++) {
+                seen++;
+                if (pixels.get(x * 4) == 0) holes++;
+            }
+        }
+        GL20C.glUseProgram(0);
+        GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, 0);
+        GL30C.glDeleteFramebuffers(target);
+        GL30C.glDeleteRenderbuffers(colour);
+        GL30C.glDeleteVertexArrays(vao);
+        GL15C.glDeleteBuffers(quadBuffer);
+        GL15C.glDeleteBuffers(columnBuffer);
+        GL11C.glDeleteTextures(quadTexture);
+        GL11C.glDeleteTextures(columnTexture);
+        GL20C.glDeleteProgram(program);
+        assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
+        assertTrue(seen > 10000, "the edge is on screen: " + seen);
+        assertEquals(0, holes, "pixels of " + seen + " left open between the wall and the ground");
+    }
 }
