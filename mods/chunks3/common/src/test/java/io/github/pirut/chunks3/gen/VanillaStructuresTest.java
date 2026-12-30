@@ -200,10 +200,6 @@ class VanillaStructuresTest {
         throw new AssertionError("no kind for " + set);
     }
 
-    private static boolean ringSearchesStarted(VanillaStructures structures) throws Exception {
-        return (boolean) field(field(structures, "state"), "hasGeneratedPositions");
-    }
-
     @Test void throwingPlacementDecoderKeepsTheOriginalPlacement() throws Exception {
         TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
         TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
@@ -216,43 +212,265 @@ class VanillaStructuresTest {
         var structures = new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L);
         assertEquals(before + 1, writeOnlyReads.get(), "the placement without its zone was read once");
         assertTrue(original.get() == field(kind(structures, "test:shrines"), "placement"), "the placement as the mod made it");
-        assertTrue(ringSearchesStarted(structures), "started before any worker can ask");
     }
 
-    @Test void ringSearchesAreNotStartedWhereEveryPlacementWasRead() throws Exception {
-        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
-        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
-        var structures = new VanillaStructures(null, ringExcludedRegistries(shrine, stronghold, 1), randomState, true, hostOf((x, z) -> 100), 1L);
-        assertFalse(ringSearchesStarted(structures));
+    // The structure state is laid out on first use, and any worker can be the first (CubicStructureStateMixin) -------
+
+    private static final int WORKERS = 8, ROUNDS = 40, OTHER_SETS = 200;
+
+    /** Runs a call on {@link #WORKERS} threads released together; each result, or what it threw. */
+    private static List<Object> together(java.util.concurrent.ExecutorService workers, java.util.concurrent.Callable<?> call)
+            throws Exception {
+        var barrier = new java.util.concurrent.CyclicBarrier(WORKERS);
+        List<java.util.concurrent.Future<Object>> running = new ArrayList<>();
+        for (int i = 0; i < WORKERS; i++) running.add(workers.submit(() -> {
+            barrier.await();
+            return call.call();
+        }));
+        List<Object> results = new ArrayList<>();
+        for (var one : running) {
+            try {
+                results.add(one.get(60, java.util.concurrent.TimeUnit.SECONDS));
+            } catch (java.util.concurrent.ExecutionException failed) {
+                results.add(failed.getCause());
+            }
+        }
+        return results;
     }
 
-    /**
-     * Workers make their first placement checks together. Many structure sets make the state's maps grow while they
-     * are laid out, which unsynchronised callers break.
-     */
-    @Test void firstPlacementChecksFromManyThreadsDoNotRaceTheState() throws Exception {
-        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
-        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
-        RegistryAccess registries = ringExcludedRegistries(shrine, stronghold, VanillaStructuresTest::writeOnlyPlacement, 1, 200);
-        int threads = 8;
-        var workers = java.util.concurrent.Executors.newFixedThreadPool(threads);
+    /** First placement checks of one structure set from many workers, on a new state each round. */
+    private void firstChecksFromManyThreads(RegistryAccess registries, String set) throws Exception {
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(WORKERS);
         try {
-            for (int round = 0; round < 40; round++) {
+            for (int round = 0; round < ROUNDS; round++) {
                 var structures = new VanillaStructures(null, registries, randomState, true, hostOf((x, z) -> 100), 1L);
-                Object shrines = kind(structures, "test:shrines");
-                var check = VanillaStructures.class.getDeclaredMethod("startsIn", shrines.getClass(), int.class, int.class);
+                Object kind = kind(structures, set);
+                var check = VanillaStructures.class.getDeclaredMethod("startsIn", kind.getClass(), int.class, int.class);
                 check.setAccessible(true);
-                var together = new java.util.concurrent.CyclicBarrier(threads);
-                List<java.util.concurrent.Future<Object>> checks = new ArrayList<>();
-                for (int thread = 0; thread < threads; thread++) checks.add(workers.submit(() -> {
-                    together.await();
-                    return check.invoke(structures, shrines, 0, 0);
-                }));
-                for (var made : checks) made.get(60, java.util.concurrent.TimeUnit.SECONDS);
+                List<Object> made = together(workers, () -> check.invoke(structures, kind, 0, 0));
+                for (Object one : made) assertEquals(made.get(0), one, () -> "round result " + one);
+                assertTrue(made.get(0) instanceof Boolean, () -> String.valueOf(made.get(0)));
             }
         } finally {
             workers.shutdownNow();
         }
+    }
+
+    @Test void firstPlacementChecksFromManyThreadsDoNotRaceTheState() throws Exception {
+        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
+        firstChecksFromManyThreads(ringExcludedRegistries(shrine, stronghold, VanillaStructuresTest::writeOnlyPlacement, 1, OTHER_SETS),
+                "test:shrines");
+    }
+
+    @Test void aModsOwnRandomSpreadThatAsksForRingsDoesNotRaceTheState() throws Exception {
+        TestStructure shrine = new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4);
+        TestStructure stronghold = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4);
+        firstChecksFromManyThreads(ringExcludedRegistries(shrine, stronghold, zone -> {
+            var rings = (ConcentricRingsStructurePlacement) zone.otherSet().value().placement();
+            return new RandomSpreadStructurePlacement(1, 0, RandomSpreadType.LINEAR, 78409300) {
+                @Override protected boolean isPlacementChunk(net.minecraft.world.level.chunk.ChunkGeneratorStructureState state, int x, int z) {
+                    return state.getRingPositionsFor(rings) != null && super.isPlacementChunk(state, x, z);
+                }
+            };
+        }, 1, OTHER_SETS), "test:shrines");
+    }
+
+    /** A excludes B, and only B excludes vanilla's rings: nothing about A itself says it will ask for them. */
+    @Test void exclusionThroughAnotherSetToTheRingsDoesNotRaceTheState() throws Exception {
+        MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
+        MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        otherSets(structures, sets);
+        var rings = set(structures, sets, "minecraft:strongholds", new ConcentricRingsStructurePlacement(32, 3, 128, HolderSet.direct(plains)));
+        var b = set(structures, sets, "test:b", excluding(rings, 1));
+        set(structures, sets, "test:a", excluding(b, 1));
+        firstChecksFromManyThreads(registries(structures, sets), "test:a");
+    }
+
+    /**
+     * The rings keep away from a set which keeps away from the rings. Vanilla follows the two back and forth; where the
+     * first zone is the wider one that ends, and here it must end the same way from many threads.
+     */
+    @Test void aCycleOfExclusionsThroughTheRingsDoesNotHang() throws Exception {
+        var cycle = cycle(2, 1);
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(WORKERS);
+        try {
+            for (int round = 0; round < ROUNDS; round++) {
+                var state = cycle.state();
+                ChunkPos ring = cycle.ring();
+                List<Object> made = together(workers, () -> List.of(
+                        cycle.a.value().placement().isStructureChunk(state, ring.x, ring.z),
+                        cycle.rings.value().placement().isStructureChunk(state, ring.x, ring.z)));
+                for (Object one : made) assertEquals(List.of(true, false), one);
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    /** With zones of one size vanilla follows the two for ever, on one thread too; many threads must do no worse. */
+    @Test void anEndlessCycleOfExclusionsStillOnlyOverflows() throws Exception {
+        var cycle = cycle(1, 1);
+        ChunkPos ring = cycle.ring();
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(WORKERS);
+        try {
+            for (int round = 0; round < ROUNDS; round++) {
+                var state = cycle.state();
+                for (Object one : together(workers, () -> cycle.rings.value().placement().isStructureChunk(state, ring.x, ring.z)))
+                    assertTrue(one instanceof StackOverflowError, () -> String.valueOf(one));
+                assertEquals(16, state.getRingPositionsFor((ConcentricRingsStructurePlacement) cycle.rings.value().placement()).size());
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    @Test void everyThreadSeesTheSameFullRingListAndTheMapsAreLaidOutOnce() throws Exception {
+        var cycle = cycle(2, 1);
+        var placement = (ConcentricRingsStructurePlacement) cycle.rings.value().placement();
+        List<ChunkPos> expected = cycle.state().getRingPositionsFor(placement);
+        assertEquals(16, expected.size());
+        var workers = java.util.concurrent.Executors.newFixedThreadPool(WORKERS);
+        try {
+            for (int round = 0; round < ROUNDS; round++) {
+                var state = cycle.state();
+                for (Object one : together(workers, () -> state.getRingPositionsFor(placement))) assertEquals(expected, one);
+                // Laying the maps out a second time would list every placement twice.
+                for (var structure : cycle.structures) assertEquals(1, state.getPlacementsForStructure(structure).size());
+            }
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    /** The first layout throws while a second thread waits for it; that thread lays the maps out again, as vanilla would. */
+    @Test void aFailedLayoutIsTriedAgainByTheNextCaller() throws Exception {
+        var armed = new java.util.concurrent.atomic.AtomicBoolean();
+        var inside = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        TestStructure failing = new TestStructure(plains, GenerationStep.Decoration.STRONGHOLDS, TerrainAdjustment.NONE, 4) {
+            @Override public HolderSet<Biome> biomes() {
+                if (armed.compareAndSet(true, false)) {
+                    inside.countDown();
+                    try {
+                        release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+                    } catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    throw new IllegalStateException("synthetic layout failure");
+                }
+                return super.biomes();
+            }
+        };
+        MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
+        MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        var holder = structures.register(ResourceKey.create(Registries.STRUCTURE, ResourceLocation.parse("test:failing")),
+                failing, RegistrationInfo.BUILT_IN);
+        var placement = new ConcentricRingsStructurePlacement(32, 3, 16, HolderSet.direct(plains));
+        sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse("test:failing")),
+                new StructureSet(List.of(StructureSet.entry(holder)), placement), RegistrationInfo.BUILT_IN);
+        structures.freeze();
+        sets.freeze();
+        var state = stateOf(sets);
+        var otherWorld = stateOf(sets);
+        armed.set(true);
+        var first = new java.util.concurrent.FutureTask<>(() -> state.getRingPositionsFor(placement));
+        var second = new java.util.concurrent.FutureTask<>(() -> state.getRingPositionsFor(placement));
+        Thread one = new Thread(first), two = new Thread(second);
+        try {
+            one.start();
+            assertTrue(inside.await(30, java.util.concurrent.TimeUnit.SECONDS));
+            two.start();
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while (two.getState() != Thread.State.BLOCKED && !second.isDone() && System.nanoTime() < deadline) Thread.onSpinWait();
+            assertFalse(second.isDone(), "the second caller waits for the first");
+            // Another world's state has a lock of its own.
+            assertTimeoutPreemptively(java.time.Duration.ofSeconds(30),
+                    () -> assertEquals(16, otherWorld.getRingPositionsFor(placement).size()));
+        } finally {
+            release.countDown();
+        }
+        var thrown = assertThrows(java.util.concurrent.ExecutionException.class, () -> first.get(30, java.util.concurrent.TimeUnit.SECONDS));
+        assertTrue(thrown.getCause() instanceof IllegalStateException, () -> String.valueOf(thrown.getCause()));
+        assertEquals(16, second.get(30, java.util.concurrent.TimeUnit.SECONDS).size());
+        assertEquals(1, state.getPlacementsForStructure(holder).size());
+    }
+
+    /** The wrap of vanilla's flag read is what lets threads see filled maps; nothing above would notice it missing. */
+    @Test void vanillasOwnFlagIsNotWhatSaysTheMapsAreReady() throws Exception {
+        var state = cycle(2, 1).state();
+        var ready = java.util.Arrays.stream(state.getClass().getDeclaredFields())
+                .filter(f -> f.getName().contains("chunks3$positionsReady")).findFirst().orElseThrow();
+        ready.setAccessible(true);
+        ready.setBoolean(state, true);
+        state.ensureStructuresGenerated();
+        assertFalse((boolean) field(state, "hasGeneratedPositions"), "vanilla's body was skipped on the mixin's flag");
+    }
+
+    private record Cycle(MappedRegistry<StructureSet> sets, Holder<StructureSet> rings, Holder<StructureSet> a,
+            List<Holder<Structure>> structures) {
+        net.minecraft.world.level.chunk.ChunkGeneratorStructureState state() {
+            return stateOf(sets);
+        }
+
+        ChunkPos ring() {
+            return state().getRingPositionsFor((ConcentricRingsStructurePlacement) rings.value().placement()).get(0);
+        }
+    }
+
+    /** Vanilla rings and a set in every chunk that exclude each other, among many other sets. */
+    private Cycle cycle(int ringsKeepFromA, int aKeepsFromRings) {
+        MappedRegistry<Structure> structures = new MappedRegistry<>(Registries.STRUCTURE, Lifecycle.stable());
+        MappedRegistry<StructureSet> sets = new MappedRegistry<>(Registries.STRUCTURE_SET, Lifecycle.stable());
+        otherSets(structures, sets);
+        // Named before they are registered, so each can point at the other.
+        var lookup = sets.createRegistrationLookup();
+        var aName = lookup.getOrThrow(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse("test:a")));
+        var rings = set(structures, sets, "minecraft:strongholds", new ConcentricRingsStructurePlacement(net.minecraft.core.Vec3i.ZERO,
+                StructurePlacement.FrequencyReductionMethod.DEFAULT, 1f, 0,
+                Optional.of(new StructurePlacement.ExclusionZone(aName, ringsKeepFromA)), 32, 3, 16, HolderSet.direct(plains)));
+        var a = set(structures, sets, "test:a", excluding(rings, aKeepsFromRings));
+        registries(structures, sets);
+        List<Holder<Structure>> all = structures.holders().map(h -> (Holder<Structure>) h).toList();
+        return new Cycle(sets, rings, a, all);
+    }
+
+    private static net.minecraft.world.level.chunk.ChunkGeneratorStructureState stateOf(MappedRegistry<StructureSet> sets) {
+        return net.minecraft.world.level.chunk.ChunkGeneratorStructureState.createForFlat(randomState, 1L,
+                new net.minecraft.world.level.biome.FixedBiomeSource(plains), sets.holders().map(h -> (Holder<StructureSet>) h));
+    }
+
+    private static StructurePlacement excluding(Holder<StructureSet> other, int chunks) {
+        return new RandomSpreadStructurePlacement(net.minecraft.core.Vec3i.ZERO, StructurePlacement.FrequencyReductionMethod.DEFAULT,
+                1f, 78409300, Optional.of(new StructurePlacement.ExclusionZone(other, chunks)), 1, 0, RandomSpreadType.LINEAR);
+    }
+
+    /** Many structure sets make the state's maps grow while they are laid out, which unsynchronised callers break. */
+    private void otherSets(MappedRegistry<Structure> structures, MappedRegistry<StructureSet> sets) {
+        for (int i = 0; i < OTHER_SETS; i++) {
+            var holder = structures.register(ResourceKey.create(Registries.STRUCTURE, ResourceLocation.parse("test:other_" + i)),
+                    new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4),
+                    RegistrationInfo.BUILT_IN);
+            sets.register(ResourceKey.create(Registries.STRUCTURE_SET, holder.key().location()),
+                    new StructureSet(List.of(StructureSet.entry(holder)), new RandomSpreadStructurePlacement(32, 8, RandomSpreadType.LINEAR, 7)),
+                    RegistrationInfo.BUILT_IN);
+        }
+    }
+
+    /** A structure set of one new structure. */
+    private Holder.Reference<StructureSet> set(MappedRegistry<Structure> structures, MappedRegistry<StructureSet> sets, String id,
+            StructurePlacement placement) {
+        var holder = structures.register(ResourceKey.create(Registries.STRUCTURE, ResourceLocation.parse(id)),
+                new TestStructure(plains, GenerationStep.Decoration.SURFACE_STRUCTURES, TerrainAdjustment.NONE, 4),
+                RegistrationInfo.BUILT_IN);
+        return sets.register(ResourceKey.create(Registries.STRUCTURE_SET, ResourceLocation.parse(id)),
+                new StructureSet(List.of(StructureSet.entry(holder)), placement), RegistrationInfo.BUILT_IN);
+    }
+
+    private static RegistryAccess registries(MappedRegistry<Structure> structures, MappedRegistry<StructureSet> sets) {
+        structures.freeze();
+        sets.freeze();
+        return new RegistryAccess.ImmutableRegistryAccess(List.of(structures, sets)).freeze();
     }
 
     // Issue #239: "No structures" world option ---------------------------------------------------
