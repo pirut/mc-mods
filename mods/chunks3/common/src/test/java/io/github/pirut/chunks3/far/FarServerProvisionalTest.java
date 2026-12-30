@@ -12,14 +12,17 @@ import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.CubeStorage;
 import io.github.pirut.chunks3.gen.CubeGenerator;
 import io.github.pirut.chunks3.gen.FarColumn;
+import it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap;
 import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.Holder;
@@ -64,6 +67,8 @@ class FarServerProvisionalTest {
         volatile Data data = Data.THERE;
         volatile boolean ready;
         final AtomicInteger made = new AtomicInteger();
+        /** The column X of each column made, in turn. */
+        final Queue<Integer> order = new ConcurrentLinkedQueue<>();
         @Override public String id() { return "provisional-test"; }
         @Override public LevelChunkSection generate(int cubeX, int cubeY, int cubeZ) { return section(); }
         @Override public int surfaceY(int x, int z) { return 63; }
@@ -72,6 +77,7 @@ class FarServerProvisionalTest {
         @Override public boolean farDataReady(int level, int x, int z) { return ready; }
         @Override public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
             made.incrementAndGet();
+            order.add(columnX);
             Data now = data;
             if (now == Data.DOWN) throw new NoData();
             out.provisional = now == Data.GUESSED;
@@ -133,15 +139,19 @@ class FarServerProvisionalTest {
                 make.invoke(server, id, session, key, false);
             }
 
-            /** What the server's tick would send now. */
+            ArrayDeque<?> outgoing() throws Exception { return (ArrayDeque<?>) field(session, "outgoing").get(session); }
+
+            Map<?, ?> later() throws Exception { return (Map<?, ?>) field(session, "later").get(session); }
+
+            /** What the server's tick would send now: what was asked for and edits, then the remade provisional ones. */
             List<FarServer.Entry> received() throws Exception {
-                var outgoing = (ArrayDeque<?>) field(session, "outgoing").get(session);
                 List<FarServer.Entry> got = new ArrayList<>();
-                for (Object next; (next = outgoing.poll()) != null; ) {
-                    FarServer.Entry entry = (FarServer.Entry) next;
+                for (Object next; (next = outgoing().poll()) != null; ) got.add((FarServer.Entry) next);
+                for (Object next : later().values()) got.add((FarServer.Entry) next);
+                later().clear();
+                for (FarServer.Entry entry : got) {
                     set("queued").remove(entry.key);
                     set("sent").add(entry.key);
-                    got.add(entry);
                 }
                 return got;
             }
@@ -149,11 +159,11 @@ class FarServerProvisionalTest {
 
         /** Ticks, each time waiting for what it sent to the far workers. */
         void tick(int ticks) throws Exception {
-            var remaking = (Set<?>) field(server, "remaking").get(server);
+            var remaking = (AtomicInteger) field(server, "remaking").get(server);
             for (int i = 0; i < ticks; i++) {
                 server.tickColumns();
                 long end = System.nanoTime() + 20_000_000_000L;
-                while (!remaking.isEmpty()) {
+                while (remaking.get() != 0) {
                     assertTrue(System.nanoTime() < end, "a remake never finished");
                     Thread.sleep(2);
                 }
@@ -228,7 +238,7 @@ class FarServerProvisionalTest {
             assertTrue(land.made.get() > made, "made again");
             assertTrue(near.received().isEmpty(), "provisional again and the same: not sent");
             land.data = Data.THERE;
-            world.tick(200);
+            world.tick(250);
             for (World.Player player : List.of(near, far)) {
                 List<FarServer.Entry> got = player.received();
                 assertEquals(1, got.size());
@@ -328,6 +338,88 @@ class FarServerProvisionalTest {
             made = land.made.get();
             world.tick(300);
             assertEquals(made, land.made.get());
+        }
+    }
+
+    /** A player holding these columns provisional, their data now there. */
+    private static World.Player holding(World world, long[] keys) throws Exception {
+        World.Player player = world.new Player();
+        world.land.data = Data.GUESSED;
+        for (long key : keys) player.ask(key);
+        // Taken as the server's tick would, without one, so the first look at them is the test's.
+        var provisional = (Long2LongLinkedOpenHashMap) field(world.server, "provisional").get(world.server);
+        var made = (java.util.Queue<?>) field(world.server, "made").get(world.server);
+        for (Object done; (done = made.poll()) != null; ) {
+            var column = done.getClass().getDeclaredMethod("column");
+            column.setAccessible(true);
+            FarServer.Entry entry = (FarServer.Entry) column.invoke(done);
+            provisional.put(entry.key, entry.guessPrint);
+        }
+        for (long key : keys) player.set("sent").add(key);
+        player.set("queued").clear();
+        world.land.data = Data.THERE;
+        world.land.ready = true;
+        world.land.order.clear();
+        return player;
+    }
+
+    private static long[] row(int count) {
+        long[] keys = new long[count];
+        for (int i = 0; i < count; i++) keys[i] = Far.key(3, count - 1 - i, 0); // farthest first
+        return keys;
+    }
+
+    @Test void theNearestAreRemadeFirst(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory, new Land())) {
+            holding(world, row(100));
+            world.tick(5);
+            int batch = world.land.order.size();
+            assertTrue(batch > 0 && batch <= FarServer.WORKERS, batch + " at once");
+            assertTrue(world.land.order.stream().allMatch(x -> x < batch), "made first: " + world.land.order);
+        }
+    }
+
+    @Test void thousandsAreAllRemadeSoonBehindWhatIsAskedForAndEdits(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory, new Land())) {
+            long[] keys = new long[3400];
+            for (int i = 0; i < keys.length; i++) keys[i] = Far.key(3, i % 59 - 29, i / 59 - 29);
+            World.Player player = holding(world, keys);
+            // 20 s of ticks: two far workers, the fewest there can be, make two a tick here.
+            world.tick(keys.length / FarServer.WORKERS + 100);
+            assertEquals(keys.length, world.land.order.size());
+            assertEquals(keys.length, player.later().size());
+            assertTrue(player.outgoing().isEmpty());
+        }
+    }
+
+    @Test void onlyACoupleAreRemadeWhileColumnsAPlayerAskedForWait(@TempDir Path directory) throws Exception {
+        Land land = new Land();
+        try (World world = new World(directory, land)) {
+            World.Player player = holding(world, row(100));
+            FarSchedule waiting = (FarSchedule) field(player.session, "waiting").get(player.session);
+            synchronized (waiting) { waiting.put(Far.key(3, 500, 0), false); }
+            world.tick(5);
+            assertEquals(2, land.order.size());
+        }
+    }
+
+    @Test void aRemakeAnEditOvertookIsNotSent(@TempDir Path directory) throws Exception {
+        Land land = new Land();
+        try (World world = new World(directory, land)) {
+            World.Player player = holding(world, row(1));
+            land.ready = false;
+            var remake = FarServer.class.getDeclaredMethod("remake", long.class);
+            remake.setAccessible(true);
+            remake.invoke(world.server, KEY);
+            var remaking = (AtomicInteger) field(world.server, "remaking").get(world.server);
+            while (remaking.get() != 0) Thread.sleep(2);
+            world.build();
+            world.tick(1);
+            assertTrue(player.later().isEmpty(), "made from the ground before the edit");
+            world.tick(1);
+            List<FarServer.Entry> got = player.received();
+            assertEquals(1, got.size());
+            assertTrue(has(got.get(0), Blocks.GOLD_BLOCK));
         }
     }
 }
