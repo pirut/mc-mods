@@ -110,7 +110,7 @@ class FarWaterHandoverGlTest {
     private static ByteBuffer frame(Matrix4f view, float up, float reach, boolean loaded, float[] bed, int alpha) throws IOException {
         programs();
         int texel = alpha << 24 | GREY << 16 | GREY << 8 | GREY;
-        int mean = FarFaces.mean((x, y) -> texel, 1, 1);
+        int mean = FarFaces.waterMean((x, y) -> texel, 1, 1);
         float[] spriteMean = {(mean >> 16 & 255) / 255.0F, (mean >> 8 & 255) / 255.0F, (mean & 255) / 255.0F, (mean >>> 24) / 255.0F};
         int sprite = texture(1, 1, new int[] {GREY, GREY, GREY, alpha}), light = texture(1, 1, new int[] {255, 255, 255, 255});
         GL11C.glClearColor(bed[0], bed[1], bed[2], 1);

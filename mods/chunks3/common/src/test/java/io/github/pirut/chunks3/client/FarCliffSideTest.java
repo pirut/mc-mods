@@ -23,23 +23,39 @@ class FarCliffSideTest {
     @BeforeAll static void bootstrap() { SurfacePacketFixtures.biomes(); }
 
     @Test void aSideIsClosedDownToGroundBelowTheColumnsLowestSection() throws Exception {
-        check(false);
+        check(false, 121, 301, NONE);
     }
 
     /** Cubes drawn up close in the next column may be air there, and draw nothing on this column's side. */
     @Test void aSideBesideCubesDrawnUpCloseIsClosedTheSame() throws Exception {
-        check(true);
+        check(true, 121, 301, NONE);
     }
 
-    private static void check(boolean drawnBeside) throws Exception {
+    /**
+     * A side below the column lies at the next column's drop, not the column's own. The column's own cubes drawn up
+     * close show their side themselves, and only the heights inside them are left to them.
+     */
+    @Test void aPieceReachingBelowTheColumnsOwnDrawnCubeIsDrawn() throws Exception {
+        // Own drop 0, the next column's 3: the piece 125 to 128 lies under the drawn cube 128 to 144.
+        check(false, 121, 300, 8);
+    }
+
+    @Test void aPieceReachingIntoTheColumnsOwnDrawnCubeStopsThere() throws Exception {
+        // Own drop 3, the next column's 0: the pieces reach 112 and above, into the drawn cube 112 to 128.
+        check(false, 100, 301, 7);
+    }
+
+    private static final int NONE = Integer.MIN_VALUE;
+
+    private static void check(boolean drawnBeside, int lowTop, int highTop, int ownCube) throws Exception {
         int level = 2;
         // North, south, west, east, as FarMesher.Side.
         Direction[] toward = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
         LevelChunkSection[] low = new LevelChunkSection[2], high = new LevelChunkSection[3];
         char[] lowDrops = new char[256], highDrops = new char[256];
-        // Ground at y 121 in a column based at 0, and at 301 in one whose lowest section starts at 128.
-        fill(level, 0, 121, low, lowDrops);
-        fill(level, 2, 301, high, highDrops);
+        // Ground at lowTop in a column based at 0, and at highTop in one whose lowest section starts at 128.
+        fill(level, 0, lowTop, low, lowDrops);
+        fill(level, 2, highTop, high, highDrops);
         for (int side = 0; side < 4; side++) {
             FarMesher.Side[] sides = new FarMesher.Side[4];
             sides[side] = new FarMesher.Side(low, 0, lowDrops);
@@ -48,13 +64,16 @@ class FarCliffSideTest {
             if (drawnBeside) for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) for (int cy = 7; cy <= 19; cy++) {
                 drawn.add(CubeKey.pack(side == 2 ? i - 4 : side == 3 ? i + 4 : i, cy, side == 0 ? j - 4 : side == 1 ? j + 4 : j));
             }
+            if (ownCube != NONE) for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) drawn.add(CubeKey.pack(i, ownCube, j));
+            // Above this, the column's own rows close its side.
+            int under = 128 - highDrops[0] / Far.DROP_UNIT;
             FarMesher.Built built = FarMesher.build(new FarMesher.Job(1, 1, level, 0, 0, 0, 2, high, highDrops, sides, null,
                     drawn, false, new FarLooks(), faces(), null, new float[] {0.5f, 1, 0.8f, 0.8f, 0.6f, 0.6f},
                     new float[] {1, 1, 1, 1, 1, 1}, null, Integer.MAX_VALUE));
             try {
                 for (int along = 0; along < 16; along++) {
                     int plane = side == 1 || side == 3 ? 16 : 0;
-                    boolean[] covered = new boolean[301 * 16];
+                    boolean[] covered = new boolean[highTop * 16];
                     int[] quads = built.quads();
                     int at = 0;
                     for (int group : FarMesher.STORED) for (int n = 0; n < built.counts()[group]; n++, at += 4) {
@@ -65,12 +84,14 @@ class FarCliffSideTest {
                         int from = 128 * 16 + quads[at + 1], to = from + (quads[at + 2] & 0xFFFFF);
                         Arrays.fill(covered, Math.max(0, from), Math.min(covered.length, to), true);
                     }
-                    for (int y = 121 * 16; y < covered.length; y++) {
-                        assertTrue(covered[y], "side " + toward[side] + " at " + along + " is open at y " + y / 16.0);
+                    for (int y = lowTop * 16; y < (ownCube == NONE ? covered.length : under * 16); y++) {
+                        boolean own = ownCube != NONE && y >> 8 == ownCube;
+                        assertEquals(!own, covered[y], "side " + toward[side] + " at " + along + (own
+                                ? " is drawn inside the column's own cube at y " : " is open at y ") + y / 16.0);
                     }
-                    assertFalse(covered[121 * 16 - 1], "no side below the next column's ground");
+                    assertFalse(covered[lowTop * 16 - 1], "no side below the next column's ground");
                 }
-                assertEquals(121 - 128, built.foot(), "the column's box reaches down to its lowest face");
+                if (ownCube == NONE) assertEquals(lowTop - 128, built.foot(), "the column's box reaches down to its lowest face");
             } finally {
                 built.free();
             }

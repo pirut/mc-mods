@@ -1377,23 +1377,43 @@ final class FarColumnMesh {
                 int under = -drop;
                 for (int row = scratch.sideSolidFloor[wall][along]; row * voxel - nDrop < under; row++) {
                     int from = row * voxel - nDrop, to = Math.min(under, from + voxel), nRow = row + shift;
-                    if (hasDrawn && drawn(x, row, z)) continue;
                     BlockState state = at(job, x, 0, z);
                     if (state.isAir() || seeThrough(state)) state = GROUND;
                     BlockState neighbour = nRow < 0 ? GROUND : nRow >= next.height() ? AIR
                             : next.packet() != null ? next.packet().block(sx, nRow, sz) : at(next.sections(), nRow, sx, sz);
                     // Cubes drawn up close may be air there and draw nothing on this side: what far data has
-                    // behind them hides nothing (as in emitSideSlice).
+                    // behind them hides nothing (as in emitSideSlice). The row is this column's, the piece
+                    // lies where the next column's drop puts it, as drawn(nx, ...) takes it.
                     if (!(hasDrawn && drawn(nx, row, nz)) && hides(state, neighbour, direction)) continue;
                     Holder<Biome> biome = packet != null ? packet.biome(x, z)
                             : job.sections()[0] == null ? null : job.sections()[0].getBiomes().get(x >> 2, 0, z >> 2);
-                    float surf = surface[cell];
-                    int light = sideFaceLight(state, false, surf < 0.0F && drop <= voxel, surf, -1, drop, to, nx, nz, 1.0F / UNIT);
-                    sidePieces.add(wall, cell, from, to, look(state, biome, direction, light, sideAo(wall, nx, nz, from, to), cell), wall + 2);
-                    foot = Math.min(foot, from);
+                    // This column's cubes drawn up close show their own side. The piece lies at the next
+                    // column's drop, so the cubes it crosses are asked for by height, not by row.
+                    int open = from;
+                    if (hasDrawn) {
+                        long base = job.bottom() * (16L << job.level());
+                        int last = Math.toIntExact(Math.floorDiv(base + Math.floorDiv(to - 1, UNIT), 16L));
+                        for (int cy = Math.toIntExact(Math.floorDiv(base + Math.floorDiv(from, UNIT), 16L)); cy <= last; cy++) {
+                            if (!cubeDrawn(x, cy, z)) continue;
+                            int low = Math.toIntExact((cy * 16L - base) * UNIT);
+                            if (open < low) sideBelow(wall, cell, nx, nz, open, low, state, biome, direction);
+                            open = low + 16 * UNIT;
+                        }
+                    }
+                    if (open < to) sideBelow(wall, cell, nx, nz, open, to, state, biome, direction);
                 }
             }
         }
+    }
+
+    /** One piece of a side below the column's lowest row (see {@link #emitSidesBelow}). */
+    private void sideBelow(int wall, int cell, int nx, int nz, int from, int to, BlockState state,
+            @Nullable Holder<Biome> biome, Direction direction) {
+        float surf = surface[cell];
+        int drop = job.drops()[cell];
+        int light = sideFaceLight(state, false, surf < 0.0F && drop <= voxel, surf, -1, drop, to, nx, nz, 1.0F / UNIT);
+        sidePieces.add(wall, cell, from, to, look(state, biome, direction, light, sideAo(wall, nx, nz, from, to), cell), wall + 2);
+        foot = Math.min(foot, from);
     }
 
     /**
