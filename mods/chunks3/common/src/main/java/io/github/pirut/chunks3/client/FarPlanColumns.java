@@ -1,6 +1,7 @@
 package io.github.pirut.chunks3.client;
 
 import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntMaps;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
@@ -17,10 +18,9 @@ final class FarPlanColumns<T> {
     private record Answer(boolean fresh, int first, int last, int came) {}
     /** The last that came of each column, and columns to be asked for again. */
     private final Long2ObjectOpenHashMap<Answer> answered = new Long2ObjectOpenHashMap<>();
-    private final LongOpenHashSet left = new LongOpenHashSet();
+    private final Long2IntOpenHashMap left = new Long2IntOpenHashMap();
     /** Columns thrown away, whether another came after or not. */
     private final LongOpenHashSet dropped = new LongOpenHashSet();
-    private int doubt = FarAsks.NONE;
     /** By place, how many bytes more are held there, and how many columns, 1, 0 or -1. */
     private final Long2IntOpenHashMap bytes = new Long2IntOpenHashMap(), came = new Long2IntOpenHashMap();
     /** Columns laid by, or taken back into use. */
@@ -57,14 +57,14 @@ final class FarPlanColumns<T> {
         answered.put(key, new Answer(fresh || before != null && before.fresh, first, last, came));
     }
 
+    /** The server sent this column, and it was thrown away without ever being held. */
+    void dropped(long key) { dropped.add(key); }
+
     /**
      * This column is to be asked for again when it is next wanted. An answer already here or on its way at tick
-     * {@code now} does not do: nor for any other column, which costs those still open then one request more.
+     * {@code now} does not do.
      */
-    void left(long key, int now) {
-        left.add(key);
-        doubt = Math.max(doubt, now);
-    }
+    void left(long key, int now) { left.put(key, now); }
 
     /** Whether the server sent this column since this batch was begun. Any thread, once the batch is handed over. */
     boolean hasAnswer(long key) { return answered.containsKey(key); }
@@ -91,7 +91,12 @@ final class FarPlanColumns<T> {
         // Those the planner held and is not given are gone with the batch that was lost.
         if (whole) dropped.addAll(columns.keySet());
         apply(columns, meshed);
-        dropped.forEach((long key) -> held.unsure.gone(key));
+        // A replay asks for nothing, and is not told where the player stood: noted there, they would only pile up.
+        boolean asks = stood.length > 0;
+        dropped.forEach((long key) -> {
+            held.unsure.gone(key);
+            if (asks) held.unsure.dropped(key);
+        });
         if (whole) {
             held.bytes.clear();
             held.kept.clear();
@@ -106,8 +111,7 @@ final class FarPlanColumns<T> {
             else held.kept.remove(entry.getLongKey());
         }
         held.unsure.stood(columns.keySet(), stood);
-        held.unsure.doubt(doubt);
-        left.forEach((long key) -> held.unsure.left(key, doubt));
+        Long2IntMaps.fastForEach(left, entry -> held.unsure.left(entry.getLongKey(), entry.getIntValue()));
         Long2ObjectMaps.fastForEach(answered, entry -> {
             Answer answer = entry.getValue();
             held.unsure.answered(entry.getLongKey(), answer.fresh, answer.first, answer.last, answer.came);
@@ -117,6 +121,8 @@ final class FarPlanColumns<T> {
         Long2ObjectMaps.fastForEach(changed, entry -> {
             if (entry.getValue() != null) return;
             held.unsure.gone(entry.getLongKey());
+            // Come since the last time, it was taken off that list.
+            if (asks) held.unsure.dropped(entry.getLongKey());
             held.bytes.remove(entry.getLongKey());
             held.kept.remove(entry.getLongKey());
         });

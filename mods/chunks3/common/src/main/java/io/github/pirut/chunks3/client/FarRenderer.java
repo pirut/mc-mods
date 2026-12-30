@@ -1164,7 +1164,10 @@ public final class FarRenderer {
         }, (key, preview) -> {
             // A real column may have taken the place of the stand-in asked for along with it.
             previewsAsked.remove(key);
-            if (!preview) answered(key);
+            if (preview) return;
+            answered(key);
+            // The server goes on counting it as sent.
+            changedColumns.dropped(key);
         });
     }
 
@@ -1332,7 +1335,7 @@ public final class FarRenderer {
     }
 
     private void applyDecoded(long key, boolean preview, @Nullable CubePayloads.FarColumnData payload, @Nullable Column column) {
-        previewsAsked.remove(key);
+        int standIn = previewsAsked.remove(key);
         if (preview) {
             // Checked again: the real column may have been read since this one came.
             Column have = columns.get(key);
@@ -1340,10 +1343,19 @@ public final class FarRenderer {
             previewsReceived++;
         }
         else answered(key);
-        if (column == null) return;
+        if (column == null) {
+            if (preview) return;
+            // Unreadable, and the server counts it as sent: one held is no longer known to be the latest.
+            Column have = columns.get(key);
+            if (have == null || have.preview) changedColumns.dropped(key);
+            else changedColumns.left(key, ticks);
+            return;
+        }
         if (!preview) {
             Column have = columns.get(key);
-            changedColumns.answered(key, have == null || have.preview, asks.first(key, ticks), asks.last(key, ticks), ticks);
+            int first = asks.first(key, ticks);
+            if (standIn != previewsAsked.defaultReturnValue() && (first == FarAsks.NONE || standIn < first)) first = standIn;
+            changedColumns.answered(key, have == null || have.preview, first, asks.last(key, ticks), ticks);
             if (have != null && !have.preview && have.print == column.print) {
                 // The same again, as most asked for after coming back are: its mesh stands, and its neighbours'.
                 unchanged++;

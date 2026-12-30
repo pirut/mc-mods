@@ -6,6 +6,7 @@ import io.github.pirut.chunks3.CubeCodec;
 import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.SurfacePacketFixtures;
+import io.github.pirut.chunks3.net.LocalPipe;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.nio.file.Path;
 import java.util.List;
@@ -219,6 +220,83 @@ class FarSureTest {
         trip.lost = lost -> false;
         aMinuteAndMore();
         assertEquals(128, gold());
+        assertAllSure();
+    }
+
+    /** The server goes on counting it as sent, and what it sends of it later is no new land. */
+    @Test void whatAJumpThrewAwayBeforeItWasHeldIsNoNewLand() throws Exception {
+        trip.installing = false;
+        trip.go(0, 0);
+        do trip.tick(1, 2_000_000); while (!trip.sent().contains(key) || trip.ticks % 200 > 150);
+        trip.go(AWAY, 0);
+        trip.tick(1, 0);
+        trip.installing = true;
+        trip.go(BESIDE, 0);
+        trip.ticks(1300);
+        assertFalse(trip.columns.containsKey(key));
+        assertTrue(trip.sent().contains(key));
+        trip.askedAt.clear();
+        trip.delay = 60;
+        untilBeforeSweep(20);
+        build(13, 1);
+        for (int i = 0; i < 15 && !trip.onItsWay(key); i++) trip.tick(1, 5_000_000);
+        assertTrue(trip.onItsWay(key));
+        trip.go(AWAY, 0);
+        trip.tick(1, 1_000_000);
+        while (trip.sent().contains(key)) trip.tick(1, 1_000_000);
+        build(12, 0);
+        trip.lost = lost -> lost == key;
+        trip.go(0, 0);
+        until(1);
+        assertTrue(trip.onItsWay(key));
+        while (trip.onItsWay(key)) trip.tick(1, 1_000_000);
+        trip.ticks(5);
+        assertEquals(64, gold(), "the first is here, and the second not");
+        trip.lost = lost -> false;
+        aMinuteAndMore();
+        assertEquals(128, gold());
+        assertAllSure();
+    }
+
+    /** One that cannot be read is let go of as well: what is held may be old, and what is not is no new land. */
+    @Test void whatCannotBeReadMakesAColumnUnsure() throws Exception {
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.ticks(1300);
+        assertAllSure();
+        var unsure = ((FarPlanHeld) trip.get("plannerHeld")).unsure;
+        int dropped = unsure.droppedCount();
+        long nowhere = Far.key(1, 0, 150);
+        assertFalse(trip.columns.containsKey(nowhere));
+        trip.askedAt.clear();
+        var other = new SurfacePacketFixtures.Country(0).column(3, 0, 0, true);
+        for (long unread : new long[] {key, nowhere})
+            assertTrue(LocalPipe.sendFar(FarRendererFixture.DIMENSION, new LocalPipe.FarColumn(unread, other.bottom, null, new short[256], other.packet, false, 0)));
+        trip.ticks(40);
+        assertEquals(dropped + 1, unsure.droppedCount());
+        assertEquals(1, trip.askedAt.size());
+        assertTrue(trip.askedAt.containsKey(key));
+        aMinuteAndMore();
+        assertAllSure();
+    }
+
+    /** Flashback makes one every so often. */
+    @Test void snapshotsDoNotKeepAColumnFromBeingSettled() throws Exception {
+        // A view left long ago, for the snapshots to leave out.
+        trip.go(0, AWAY);
+        trip.settle(3000);
+        trip.go(0, 0);
+        trip.settle(3000);
+        trip.ticks(1300);
+        trip.go(AWAY, 0);
+        trip.ticks(300);
+        assertFalse(trip.sent().contains(key));
+        trip.go(0, 0);
+        assertTrue(trip.columns.values().stream().anyMatch(column -> column.kept));
+        for (int i = 0; i < 2500; i++) {
+            if (i % 600 == 0) trip.renderer.snapshot(packet -> {});
+            trip.tick(1, 2_000_000);
+        }
         assertAllSure();
     }
 

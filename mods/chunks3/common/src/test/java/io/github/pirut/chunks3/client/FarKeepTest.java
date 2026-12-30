@@ -554,7 +554,7 @@ class FarKeepTest {
         var none = new LongOpenHashSet();
         long key = Far.key(1, 6, 0);
         unsure.stood(none, new int[] {10, 0, 0});
-        unsure.gone(key);
+        unsure.dropped(key);
         unsure.stood(none, new int[] {20, 20_000, 0, 31, 0, 0});
         unsure.answered(key, true, 31, 31, 33);
         assertEquals(1, unsure.size());
@@ -562,11 +562,65 @@ class FarKeepTest {
         // Once the player has been far from it for long, nothing sent before can come any more.
         unsure = new FarUnsure();
         unsure.stood(none, new int[] {10, 0, 0});
-        unsure.gone(key);
+        unsure.dropped(key);
         for (int tick = 20; tick < 6000; tick += 10) unsure.stood(none, new int[] {tick, 20_000, 0});
         unsure.stood(none, new int[] {6000, 0, 0});
         unsure.answered(key, true, 6001, 6001, 6003);
         assertEquals(0, unsure.size());
+    }
+
+    /** It is told of no place the player stood at. */
+    @Test void aReplayNotesNothingThrownAway() {
+        for (boolean replay : new boolean[] {true, false}) {
+            var known = new FarPlanHeld();
+            var held = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<String>();
+            for (int plan = 0; plan < 100; plan++) {
+                var batch = new FarPlanColumns<String>();
+                long key = Far.key(1, plan, 0), last = Far.key(1, plan - 1, 0);
+                batch.set(key, "x", true);
+                batch.answered(key, true, NONE, NONE, plan);
+                if (plan > 0) batch.set(last, null, false);
+                batch.dropped(Far.key(1, plan, 5));
+                batch.apply(held, new LongOpenHashSet(), known, replay ? new int[0] : new int[] {plan, 0, 0}, plan);
+            }
+            assertEquals(replay ? 0 : 199, known.unsure.droppedCount());
+        }
+    }
+
+    /** Too many to note: any may be one of them, until the player has been far from it for long. */
+    @Test void tooManyThrownAwayAreForgottenAndNoneTakenForNew() {
+        var unsure = new FarUnsure();
+        var none = new LongOpenHashSet();
+        long key = Far.key(1, 6, 0), away = Far.key(1, 600_000 / 32, 0);
+        unsure.stood(none, new int[] {10, 0, 0});
+        unsure.dropped(key);
+        for (int i = 0; i < FarUnsure.MOST_DROPPED; i++) {
+            unsure.dropped(Far.key(0, i, 5000));
+            assertTrue(unsure.droppedCount() <= FarUnsure.MOST_DROPPED);
+        }
+        assertTrue(unsure.droppedCount() < 10);
+        unsure.stood(none, new int[] {20, 20_000, 0, 31, 0, 0});
+        unsure.answered(key, true, 31, 31, 33);
+        assertEquals(1, unsure.size());
+        assertTrue(unsure.ask(key, false, 0, 0, 31 + LONGEST), "one request more");
+        unsure.gone(key);
+        // At home all the while: what is near may still be one of them, and what is far is new land.
+        for (int tick = 40; tick < 6000; tick += 10) unsure.stood(none, new int[] {tick, 0, 0});
+        unsure.stood(none, new int[] {6000, 600_000, 0});
+        unsure.answered(away, true, 6001, 6001, 6003);
+        assertEquals(0, unsure.size());
+        unsure.stood(none, new int[] {6010, 0, 0});
+        unsure.answered(key, true, 6011, 6011, 6013);
+        assertEquals(1, unsure.size());
+    }
+
+    /** As through a zoom: the player is there until last told of, not only at the tick of coming. */
+    @Test void newLandThatComesWhileThePlayerStandsFarFromItIsNotSure() {
+        var unsure = new FarUnsure();
+        long key = Far.key(1, 6, 0);
+        for (int tick = 10; tick <= 500; tick += 10) unsure.stood(new LongOpenHashSet(), new int[] {tick, 20_000, 0});
+        unsure.answered(key, true, 100, 100, 500);
+        assertEquals(1, unsure.size());
     }
 
     @Test void longAgoIsNotKnownAndSoNotTrusted() {
@@ -681,7 +735,8 @@ class FarKeepTest {
             }
             assertTrue(sure > 5_000, sure + " sure");
         }
-        assertTrue(fromAfar > 500, fromAfar + " asked for from afar");
+        // How many depends on how fast the server is beside the ticks: 450 to 1,350 seen at 9,000 blocks.
+        assertTrue(fromAfar > 100, fromAfar + " asked for from afar");
         assertEquals(it.unimi.dsi.fastutil.ints.IntList.of(new int[12]), wrong, "falsely sure, by trip");
     }
 

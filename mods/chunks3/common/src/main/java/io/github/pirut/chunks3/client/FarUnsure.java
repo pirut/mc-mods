@@ -6,6 +6,7 @@ import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import javax.annotation.Nullable;
 
 /**
  * The held columns the server may have forgotten this player has. It sends an edited column again only to players who
@@ -37,16 +38,26 @@ final class FarUnsure {
      */
     private final IntArrayList stood = new IntArrayList();
     private int known = FarAsks.NONE;
+    /** The last tick told of: the player was at the last of those places until then. */
+    private int told = FarAsks.NONE;
     private static final int PLACES = 4096;
     /**
-     * Columns held once and thrown away since. The server does not know, and may have sent what was built on one just
-     * before it forgot it: what comes of these is not new land. They are let go of once the player has been far from
-     * them for {@link #SWEEP} ticks: the least and greatest x and z the player has been at since the last look, at tick
-     * {@link #swept}, tell.
+     * Columns that came once and were thrown away since, held or not. The server does not know, and may have sent what
+     * was built on one just before it forgot it: what comes of these is not new land. They are let go of once the player
+     * has been far from them for {@link #SWEEP} ticks: the least and greatest x and z the player has been at since the
+     * last look, at tick {@link #swept}, tell.
      */
     private final LongOpenHashSet dropped = new LongOpenHashSet();
     private static final int SWEEP = 2 * FarAsks.LONGEST;
     private int swept = FarAsks.NONE, minX, maxX, minZ, maxZ;
+    /** The most of them noted. Past that all are let go of, and any column may be one: that costs a request more at most. */
+    static final int MOST_DROPPED = 1 << 18;
+    private boolean forgot;
+    /**
+     * Where the player has been between the last two looks, the least and greatest x and z; null if there was no such
+     * time since {@link #forgot}. What was far from all of it the server has forgotten too, so it is none of them.
+     */
+    @Nullable private int[] lately;
 
     private static long pack(int until, int state) { return (long) until << 32 | state; }
     private static int until(long mark) { return (int) (mark >> 32); }
@@ -62,9 +73,30 @@ final class FarUnsure {
     }
 
     /** It is held no longer. */
-    void gone(long key) {
-        marks.remove(key);
+    void gone(long key) { marks.remove(key); }
+
+    /** One that came was thrown away. */
+    void dropped(long key) {
+        if (dropped.size() >= MOST_DROPPED) {
+            dropped.clear();
+            forgot = true;
+            lately = null;
+        }
         dropped.add(key);
+    }
+
+    int droppedCount() { return dropped.size(); }
+
+    /** Whether it may have come before and been thrown away; it is held now. */
+    private boolean cameBefore(long key) {
+        return dropped.remove(key) || forgot && (lately == null || !beyond(key, lately));
+    }
+
+    /** Whether the server had to forget it, the player having been nowhere but there. */
+    private static boolean beyond(long key, int[] box) {
+        int level = Far.level(key), reach = Far.SLACK + MARGIN, x = Far.x(key), z = Far.z(key);
+        return x - reach > Far.column(box[1], level) || x + reach < Far.column(box[0], level)
+                || z - reach > Far.column(box[3], level) || z + reach < Far.column(box[2], level);
     }
 
     private void sweep(int[] went) {
@@ -76,11 +108,11 @@ final class FarUnsure {
         }
         int now = went[went.length - 3];
         if (now - swept < SWEEP) return;
-        if (swept != FarAsks.NONE) dropped.removeIf(key -> {
-            int level = Far.level(key), reach = Far.SLACK + MARGIN, x = Far.x(key), z = Far.z(key);
-            return x - reach > Far.column(maxX, level) || x + reach < Far.column(minX, level)
-                    || z - reach > Far.column(maxZ, level) || z + reach < Far.column(minZ, level);
-        });
+        if (swept != FarAsks.NONE) {
+            int[] box = {minX, maxX, minZ, maxZ};
+            dropped.removeIf(key -> beyond(key, box));
+            lately = box;
+        }
         swept = now;
         minX = maxX = went[went.length - 2];
         minZ = maxZ = went[went.length - 1];
@@ -99,6 +131,7 @@ final class FarUnsure {
             int end = stood.size();
             if (end == 0 || stood.getInt(end - 2) != went[i + 1] || stood.getInt(end - 1) != went[i + 2]) stood.addElements(end, went, i, 3);
         }
+        told = went[went.length - 3];
         sweep(went);
         if (stood.size() > 6 * PLACES) {
             doubt(stood.getInt(3 * PLACES));
@@ -116,8 +149,10 @@ final class FarUnsure {
 
     /**
      * The server sent a column, which came at tick {@code came}: asked for or not, that is all the same. It is sure if
-     * the player was near it ever since it can have been sent. New land cannot have been sent before the first request
-     * for it ({@link FarAsks#first}); in any other case, a {@link FarAsks#LONGEST} ago is the earliest.
+     * the player was near it ever since it can have been sent. New land is taken as not sent before the first request
+     * for it ({@link FarAsks#first}), be it one for a stand-in, which the server may answer with the column itself. It
+     * sends some unasked where a player lands, too; those come ahead of what is asked for there, or with no request
+     * known. In any other case, a {@link FarAsks#LONGEST} ago is the earliest.
      * If it is not sure and there was no request ({@link FarAsks#last}) since the player came near, it is still to be
      * asked for at once.
      *
@@ -128,13 +163,15 @@ final class FarUnsure {
         // One that is sure stays so, and what is sent of it unasked says nothing else.
         if (mark == 0 && !fresh) return;
         int since = came - FarAsks.LONGEST;
-        // Held before, so sent before.
-        boolean before = dropped.remove(key);
-        if (fresh ? nearSince(key, before || first == FarAsks.NONE ? since : Math.max(first, since)) : since > known && until(mark) <= since) {
+        boolean before = cameBefore(key);
+        if (fresh && !before && first != FarAsks.NONE) since = Math.max(first, since);
+        // One new here has a mark too if a snapshot left it out since, or it was far since.
+        int marked = mark == 0 ? FarAsks.NONE : until(mark);
+        if (marked <= since && (fresh ? nearSince(key, since) : since > known)) {
             marks.remove(key);
             return;
         }
-        int until = fresh ? farUntil(key) : until(mark);
+        int until = fresh ? Math.max(marked, farUntil(key)) : marked;
         marks.put(key, pack(until, last != FarAsks.NONE && last >= until ? SHOWN : LEFT));
     }
 
@@ -147,7 +184,7 @@ final class FarUnsure {
     private int farUntil(long key, int since) {
         for (int i = stood.size() - 3; i >= 0; i -= 3) {
             if (!near(key, stood.getInt(i + 1), stood.getInt(i + 2)))
-                return i + 3 < stood.size() ? stood.getInt(i + 3) : stood.getInt(stood.size() - 3) + 1;
+                return i + 3 < stood.size() ? stood.getInt(i + 3) : told + 1;
             if (stood.getInt(i) <= since) break;
         }
         return since;
