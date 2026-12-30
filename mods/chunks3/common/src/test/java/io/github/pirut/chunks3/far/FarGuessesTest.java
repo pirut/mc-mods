@@ -43,6 +43,68 @@ class FarGuessesTest {
         assertTrue(after >= FarGuesses.FIRST_WAIT && after <= FarGuesses.FIRST_WAIT + 5, "after " + after);
     }
 
+    /** 18,000 near keys fail every time, two made a tick; a farther healthy one must still have its turn. */
+    @Test void keysThatKeepFailingDoNotStarveAFartherHealthyOne() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        long healthy = Far.key(3, 30_000, 0);
+        for (int i = 0; i < 18_000; i++) {
+            held.keys.add(Far.key(3, i, 0));
+            guesses.follow(Far.key(3, i, 0));
+        }
+        held.keys.add(healthy);
+        guesses.follow(healthy);
+        boolean made = false;
+        for (int i = 0; i < 60_000 && !made; i++) {
+            guesses.begin(++tick, held, key -> {});
+            for (int slot = 0; slot < 2 && !made; slot++) {
+                long key = guesses.next(held, any -> true);
+                if (key == healthy) made = true;
+                else if (key != FarSchedule.NONE) guesses.failed(key);
+            }
+            guesses.ask(held, any -> true);
+        }
+        assertTrue(made);
+    }
+
+    /** The data of thousands is there and they wait to be made: a near one then goes in all the same, and first. */
+    @Test void aFullReadyQueueStillTakesOneThatGoesBeforeItsLast() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        for (int i = 1; i <= 6000; i++) {
+            held.keys.add(Far.key(3, i, 0));
+            guesses.follow(Far.key(3, i, 0));
+        }
+        for (int i = 0; i < 100; i++) {
+            guesses.begin(++tick, held, key -> {});
+            guesses.ask(held, any -> true);
+        }
+        held.keys.add(KEY);
+        guesses.follow(KEY);
+        for (int i = 0; i < 100; i++) {
+            guesses.begin(++tick, held, key -> {});
+            guesses.ask(held, any -> true);
+        }
+        guesses.begin(++tick, held, key -> {});
+        assertEquals(KEY, guesses.next(held, any -> true));
+    }
+
+    @Test void aFewTooManyTakeThoseNobodyHoldsHoweverFarBackInTheQueue() {
+        var guesses = new FarGuesses();
+        var held = new Held();
+        guesses.most = 5000;
+        for (int i = 0; i < 6000; i++) {
+            long key = Far.key(3, i, 0);
+            held.keys.add(key);
+            guesses.follow(key);
+        }
+        for (int i = 4500; i < 6000; i++) held.keys.remove(Far.key(3, i, 0));
+        var dropped = new LongArrayList();
+        for (int i = 0; i < 10; i++) guesses.begin(++tick, held, dropped::add);
+        assertEquals(0, dropped.size(), "held ones dropped");
+        assertEquals(4500, guesses.size());
+    }
+
     @Test void pastTheCapAFewAreDroppedEachTickAndTheNearestStay() {
         var guesses = new FarGuesses();
         var held = new Held();

@@ -932,6 +932,15 @@ public final class FarServer {
             if (edit != null && column.older(edit)) outbox.finish(edit);
             else if (remade != null && column.older(remade)) outbox.finish(remade);
         }
+        /**
+         * A finished column left the outbox unsent. It may have taken the place of an edit that waited, and a player
+         * with an older form of it would keep that for good: it waits among the edits instead.
+         */
+        void unsent(@Nullable Entry column) {
+            if (column == null || !sent.contains(column.key) && !held.containsKey(column.key)) return;
+            Entry edit = edits.get(column.key);
+            if (edit == null || edit.older(column)) edits.put(column.key, column);
+        }
         /** A column that was to be sent and will not be: said as what the client asked for, the column, a stand-in or both. */
         void refuse(FarOutbox.Item item) {
             if (item.asked()) refuse(item.key);
@@ -1110,7 +1119,6 @@ public final class FarServer {
             if (!Far.valid(key)) continue;
             if (i >= allowed) { session.refuse(key); continue; }
             if (session.outbox.contains(key)) {
-                session.later.remove(key);
                 long request = session.outbox.ask(key, false);
                 if (SCHEDULE) synchronized (session.waiting) {
                     if (session.waiting.waits(key)) session.waiting.put(key, session.outbox.zoomed(key), request);
@@ -1122,9 +1130,13 @@ public final class FarServer {
             if (zoomed && !Far.inReach(key, bx, bz)) continue;
             if (!makeRoom(session) || zoomed && session.outbox.zoomed() >= ZOOMED) { session.refuse(key); continue; }
             session.refused.remove(key);
-            session.later.remove(key);
             long request = session.outbox.ask(key, zoomed);
             Entry cached = cache.get(key);
+            // Else the real column made again that waits for this player, while it is of the ground as it is.
+            if (cached == null) {
+                Entry remade = session.later.get(key);
+                if (remade != null && !remade.provisional && remade.epoch == cache.epoch(key)) cached = remade;
+            }
             // One not encoded yet goes by a far worker for a remote player, which encodes it.
             if (cached != null && (!session.remote || cached.encoded())) {
                 session.outbox.finish(cached);
@@ -1153,6 +1165,7 @@ public final class FarServer {
 
     /** Lets go of a column for one player: not made if it still waits, and not sent. One being made is kept in memory for whoever asks. */
     private void letGo(Session session, long key) {
+        session.unsent(session.outbox.column(key));
         session.outbox.drop(key);
         waitsNoMore(session, key);
     }
@@ -1906,6 +1919,11 @@ public final class FarServer {
             }
         }
         for (Made done; (done = made.poll()) != null; ) {
+            // A guess that ends after the real column of the same ground was made: that one goes in its place.
+            if (done.column.provisional) {
+                Entry real = cache.get(done.column.key);
+                if (real != null && real.epoch == cache.epoch(done.column.key)) done = new Made(done.session, done.request, real, done.epoch, done.remake);
+            }
             if (done.remake) {
                 remade(done);
                 continue;
@@ -1980,6 +1998,7 @@ public final class FarServer {
                 if (!wantedAt(next.key, next.zoomed, session.bx, session.bz)) {
                     skipped.incrementAndGet();
                     session.refuse(next);
+                    session.unsent(next.column);
                     continue;
                 }
                 session.sent.add(next.key);

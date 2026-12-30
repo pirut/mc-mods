@@ -80,6 +80,7 @@ class FarServerProvisionalTest {
         @Override public void farColumn(int level, int columnX, int columnZ, FarColumn out) {
             made.incrementAndGet();
             order.add(columnX);
+            Block block = guess; // once: it changes under the workers
             Data now = data;
             if (now == Data.DOWN) throw new NoData();
             if (now == Data.BROKEN) throw new IllegalStateException("broken");
@@ -87,7 +88,7 @@ class FarServerProvisionalTest {
             out.bottom = 0;
             LevelChunkSection section = section();
             for (int y = 0; y < 8; y++) for (int z = 0; z < 16; z++) for (int x = 0; x < 16; x++)
-                section.setBlockState(x, y, z, (out.provisional ? guess : Blocks.GRASS_BLOCK).defaultBlockState(), false);
+                section.setBlockState(x, y, z, (out.provisional ? block : Blocks.GRASS_BLOCK).defaultBlockState(), false);
             section.recalcBlockCounts();
             out.sections.add(section);
         }
@@ -721,8 +722,105 @@ class FarServerProvisionalTest {
             world.land.guess = Blocks.DIRT;
             world.land.ready = true;
             int made = world.land.made.get();
+            world.tick(300);
+            int asked = world.land.asked.get();
             world.tick(20_000);
             assertEquals(1, world.land.made.get() - made);
+            assertEquals(asked, world.land.asked.get(), "nor asked about");
+        }
+    }
+
+    /** An edit takes the place of a finished column the client asked for again, and that one is then dropped unsent. */
+    @Test void anEditInTheOutboxOutlivesTheDropOfItsPlace(@TempDir Path directory) throws Exception {
+        for (String drop : new String[] {"forget", "room", "left"}) {
+            try (World world = new World(directory.resolve(drop))) {
+                FakeViewer player = world.join();
+                only(world.ask(player, KEY));
+                player.writable(false);
+                world.server.request(player, new long[] {KEY});
+                world.build();
+                world.tick(3);
+                if (drop.equals("forget")) world.server.forget(player, new long[] {KEY});
+                if (drop.equals("room")) {
+                    world.server.request(player, new long[0]);
+                    long[] others = new long[FarServer.QUEUED];
+                    for (int i = 0; i < others.length; i++) others[i] = Far.key(3, i % 64 + 1, i / 64);
+                    world.server.request(player, others);
+                }
+                if (drop.equals("left")) player.move(1_000_000, 0);
+                player.writable(true);
+                world.tick(600);
+                assertTrue(columns(player).stream().anyMatch(column -> column.key() == KEY && hasGold(column)), drop);
+            }
+        }
+    }
+
+    private static boolean hasGold(CubePayloads.FarColumnData column) {
+        try { return has(column, Blocks.GOLD_BLOCK); }
+        catch (Exception broken) { throw new AssertionError(broken); }
+    }
+
+    /** Random crossed requests, forgets, stalls, edits and data coming and going: each time it ends on the ground as it is. */
+    @Test void noRunLeavesAPlayerWithAStaleColumn(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            var random = new java.util.Random(1);
+            long[] keys = {KEY, Far.key(2, 0, 0), Far.key(4, 0, 0)};
+            FakeViewer player = world.join();
+            var view = new java.util.HashMap<Long, Boolean>();
+            boolean gold = false;
+            for (int run = 0; run < 150; run++) {
+                for (int step = 0; step < 12; step++) {
+                    long key = keys[random.nextInt(keys.length)];
+                    switch (random.nextInt(7)) {
+                        case 0, 1 -> world.server.request(player, new long[] {key});
+                        case 2 -> world.server.forget(player, new long[] {key});
+                        case 3 -> player.writable(random.nextInt(3) == 0);
+                        case 4 -> world.save((gold = !gold) ? Blocks.GOLD_BLOCK : Blocks.AIR);
+                        case 5 -> world.tick(1 + random.nextInt(3));
+                        default -> {
+                            world.land.data = random.nextBoolean() ? Data.THERE : Data.GUESSED;
+                            world.land.ready = world.land.data == Data.THERE;
+                            if (random.nextBoolean()) evict(world);
+                        }
+                    }
+                    for (var column : columns(player)) view.put(column.key(), hasGold(column));
+                }
+                player.writable(true);
+                world.tick(5);
+                for (var column : columns(player)) view.put(column.key(), hasGold(column));
+                for (var seen : view.entrySet()) assertEquals(gold, seen.getValue(), "run " + run + ", key " + seen.getKey());
+            }
+        }
+    }
+
+    /** The real column made again waits; the client asks once more, with nothing kept in memory, and the data gone. */
+    @Test void aRequestIsFinishedFromTheRealRemakeThatWaits(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer player = stalledHolder(world);
+            world.land.data = Data.THERE;
+            world.land.ready = true;
+            world.tick(150);
+            evict(world);
+            world.land.data = Data.GUESSED;
+            int made = world.land.made.get();
+            world.server.request(player, new long[] {KEY});
+            player.writable(true);
+            world.tick(3);
+            assertTrue(has(only(columns(player)), Blocks.GRASS_BLOCK));
+            assertEquals(made, world.land.made.get());
+        }
+    }
+
+    @Test void aGuessThatEndsAfterTheRealColumnIsSentAsThat(@TempDir Path directory) throws Exception {
+        try (World world = new World(directory)) {
+            FakeViewer late = world.join(), first = world.join();
+            world.land.data = Data.GUESSED;
+            world.server.request(late, new long[] {KEY});
+            FakeViewer.settle(world.server);
+            world.land.data = Data.THERE;
+            world.server.request(first, new long[] {KEY});
+            world.tick(3);
+            assertTrue(has(only(columns(late)), Blocks.GRASS_BLOCK));
         }
     }
 

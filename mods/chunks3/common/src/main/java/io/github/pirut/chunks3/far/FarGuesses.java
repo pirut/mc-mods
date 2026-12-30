@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
-import java.util.PriorityQueue;
+import java.util.TreeSet;
 import java.util.function.LongConsumer;
 import java.util.function.LongPredicate;
 
@@ -47,15 +47,21 @@ final class FarGuesses {
      */
     static final int ASKED = 100, ASK_TICKS = 100, FIRST_WAIT = 200, LONGEST_WAIT = 6000, TRIES = 10;
     /** Most ready to be made and put in order; and most looked at a tick for room, the usual and the most. */
-    private static final int READY = 4096, TRIM_LOOK = 1024, TRIM_MOST = 2048;
+    private static final int READY = 4096, TRIM_LOOK = 1024, TRIM_MOST = 2048, SMALL_EXCESS = 4096;
     /** Most columns followed, well past what the sharpest view holds (some 37,000); past it the farthest are dropped. */
     int most = 1 << 17;
 
     private final Long2ObjectOpenHashMap<Guess> guesses = new Long2ObjectOpenHashMap<>();
     private final ArrayDeque<Guess> asking = new ArrayDeque<>();
-    /** Those whose data is there: the ones tried least first, then the nearest. */
-    private final PriorityQueue<Guess> ready = new PriorityQueue<>(Comparator.<Guess>comparingInt(g -> g.tries).thenComparingDouble(g -> g.rank));
+    /**
+     * Those whose data is there: the ones made or failed least often first, then the nearest. Failures count, or near
+     * keys that fail again and again would keep a farther one from ever having its turn.
+     */
+    private final TreeSet<Guess> ready = new TreeSet<>(Comparator.<Guess>comparingInt(g -> g.tries + g.fails)
+            .thenComparingDouble(g -> g.rank).thenComparingLong(g -> g.key));
     private int tick, asks;
+    /** Entries looked at for room since there were last no more than {@link #most}. */
+    private int looked;
 
     int size() { return guesses.size(); }
     boolean follows(long key) { return guesses.containsKey(key); }
@@ -67,7 +73,7 @@ final class FarGuesses {
             guesses.put(key, guess = new Guess(key));
             queue(guess);
         } else if (guess.tries >= TRIES) {
-            guess.tries = guess.askAt = guess.notBefore = 0; // sent anew: worth asking about again
+            guess.tries = guess.askAt = guess.notBefore = 0; // sent anew: worth asking about again (given up on, so not ready)
         }
     }
 
@@ -86,7 +92,7 @@ final class FarGuesses {
     void changed(long key) {
         Guess guess = guesses.get(key);
         if (guess == null) return;
-        boolean wasReady = guess.ready && ready.remove(guess);
+        boolean wasReady = guess.ready && ready.remove(guess); // out while its place changes
         guess.tries = guess.fails = guess.askAt = 0;
         guess.notBefore = tick + FIRST_WAIT;
         if (wasReady) ready.add(guess);
@@ -96,14 +102,19 @@ final class FarGuesses {
     void same(long key) {
         Guess guess = guesses.get(key);
         if (guess == null) return;
+        boolean wasReady = guess.ready && ready.remove(guess);
         guess.fails = 0;
         guess.notBefore = tick + wait(++guess.tries);
+        if (wasReady) ready.add(guess);
     }
 
     /** It could not be made: not a try, and the longer it goes on the longer the wait. */
     void failed(long key) {
         Guess guess = guesses.get(key);
-        if (guess != null) guess.notBefore = tick + wait(++guess.fails);
+        if (guess == null) return;
+        boolean wasReady = guess.ready && ready.remove(guess);
+        guess.notBefore = tick + wait(++guess.fails);
+        if (wasReady) ready.add(guess);
     }
 
     /** What was made tells nothing of the data (the ground changed, the column is real, the job was not taken). */
@@ -130,6 +141,7 @@ final class FarGuesses {
         this.tick = tick;
         asks = ASKED;
         if (guesses.size() > most) trim(players, dropped);
+        else looked = 0;
     }
 
     /** Asks about the next few whose turn it is, and forgets those nobody holds. */
@@ -139,16 +151,22 @@ final class FarGuesses {
             Guess guess = asking.poll();
             if (guess.gone) continue;
             if (!players.holds(guess.key)) forget(guess);
-            else if (guess.tries >= TRIES || tick < guess.askAt || tick < guess.notBefore || ready.size() >= READY) asking.add(guess);
+            else if (guess.tries >= TRIES || tick < guess.askAt || tick < guess.notBefore || players.awaited(guess.key)) asking.add(guess);
             else {
+                if (places == null) places = players.places();
+                guess.rank = distance(guess.key, places);
+                // With no room, only one that goes before the last there is worth asking about; that one makes way.
+                if (ready.size() >= READY && ready.comparator().compare(guess, ready.last()) >= 0) {
+                    asking.add(guess);
+                    continue;
+                }
                 guess.askAt = tick + ASK_TICKS;
                 asks--;
                 if (!dataReady.test(guess.key)) asking.add(guess);
                 else {
-                    if (places == null) places = players.places();
+                    if (ready.size() >= READY) queue(ready.pollLast());
                     guess.toAsk = false;
                     guess.ready = true;
-                    guess.rank = distance(guess.key, places);
                     ready.add(guess);
                 }
             }
@@ -157,7 +175,7 @@ final class FarGuesses {
 
     /** The column to make again now, its data asked after once more, or {@link FarSchedule#NONE}. */
     long next(Players players, LongPredicate dataReady) {
-        for (Guess guess; asks > 0 && (guess = ready.poll()) != null; ) {
+        for (Guess guess; asks > 0 && (guess = ready.pollFirst()) != null; ) {
             if (guess.gone) continue;
             if (!players.holds(guess.key)) {
                 forget(guess);
@@ -200,9 +218,14 @@ final class FarGuesses {
     /**
      * Takes the next few off the queue to ask about, drops those nobody holds and then the farthest of the rest, at
      * most half of them, as many as there are too many; the others go back. Over a few ticks this comes to the cap.
+     * While only {@link #SMALL_EXCESS} or fewer are too many, none that is held is dropped before the whole queue has
+     * been looked through for those nobody holds.
      */
     private void trim(Players players, LongConsumer dropped) {
-        int look = Math.min(asking.size(), Math.min(TRIM_MOST, Math.max(TRIM_LOOK, 4 * (guesses.size() - most))));
+        boolean small = guesses.size() - most <= SMALL_EXCESS;
+        int look = Math.min(asking.size(), small ? TRIM_MOST : Math.min(TRIM_MOST, Math.max(TRIM_LOOK, 4 * (guesses.size() - most))));
+        looked += look;
+        boolean unheldOnly = small && looked < asking.size();
         int[] places = players.places();
         Guess[] seen = new Guess[look];
         double[] far = new double[look];
@@ -216,7 +239,7 @@ final class FarGuesses {
                 far[n++] = distance(guess.key, places);
             }
         }
-        int drop = Math.max(0, Math.min(guesses.size() - most, n / 2));
+        int drop = unheldOnly ? 0 : Math.max(0, Math.min(guesses.size() - most, n / 2));
         double from = Double.POSITIVE_INFINITY;
         if (drop > 0) {
             double[] sorted = Arrays.copyOf(far, n);
