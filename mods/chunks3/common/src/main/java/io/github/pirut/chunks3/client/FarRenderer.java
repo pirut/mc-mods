@@ -833,10 +833,8 @@ public final class FarRenderer {
             wallSides = old.wallSides;
             waterMinY = old.waterMinY;
             waterMaxY = old.waterMaxY;
-            if (old.footY < minY()) {
-                footY = old.footY;
-                box = new AABB(box.minX, footY, box.minZ, box.maxX, box.maxY, box.maxZ);
-            }
+            footY = old.footY;
+            box = new AABB(box.minX, minY(), box.minZ, box.maxX, box.maxY, box.maxZ);
             bytes = old.bytes;
             copies = old.copies;
             old.bytes = old.copies = 0;
@@ -3245,8 +3243,8 @@ public final class FarRenderer {
                 column.waterMinY = Double.POSITIVE_INFINITY;
                 column.waterMaxY = Double.NEGATIVE_INFINITY;
             }
-            // A box that changed is in the walk's tables as it was: walk again.
-            if (column.foot(result.foot()) && listed) walkStale = true;
+            // A drawn column's box is in the walk's tables too.
+            if (column.foot(result.foot()) && listed) rebox(column.drawnAt, column);
             result.free();
             column.freeOldSlots(gpu);
             if (listed) {
@@ -3861,6 +3859,14 @@ public final class FarRenderer {
         drawn.set(at, column);
         column.drawnAt = at;
         column.fade = old.fade;
+        rebox(at, column);
+        drawnAny[at] = column.faces != null || column.water != null;
+        drawnInfo[at] = -1;
+        pick.invalidate();
+    }
+
+    /** Takes a drawn column's box into the walk's tables again, at its place in them. */
+    private void rebox(int at, Column column) {
         double minX = column.minX(), minY = column.minY(), minZ = column.minZ(), maxX = column.maxX(), maxY = column.maxY(), maxZ = column.maxZ();
         int box = at * 6;
         drawnBoxes[box] = minX;
@@ -3870,9 +3876,6 @@ public final class FarRenderer {
         drawnBoxes[box + 4] = maxY;
         drawnBoxes[box + 5] = maxZ;
         cullTree.regrow(at, minX, minY, minZ, maxX, maxY, maxZ);
-        drawnAny[at] = column.faces != null || column.water != null;
-        drawnInfo[at] = -1;
-        pick.invalidate();
     }
 
     /**

@@ -116,9 +116,9 @@ void main() {
 
     vec3 baseWater = baseSample.rgb * vertexColor.rgb * ColorModulator.rgb;
 
-    // Far water is vanilla water where the game's blocks end, and only takes on depth, sky reflection and glint further
-    // out. The blocks end at a square around the player (farther by the corners), so the distance is measured as one.
-    float farWater = smoothstep(nearReach, max(384.0, nearReach * 2.0), max(abs(earthFrom.x), abs(earthFrom.z)));
+    // Far water is vanilla water where the game's blocks end, a circle around the player, and only takes on depth, sky
+    // reflection and glint further out. Height counts too: from far above no blocks' water lies under the player.
+    float farWater = smoothstep(nearReach, max(384.0, nearReach * 2.0), dist);
 
     // Beer-Lambert depth absorption decoded from the quantized vertex alpha (0..32 m water column depth).
     // Far out, shallow warm sandbars keep crisp turquoise contrast and >=0.72 opacity so 1-2 block shallows read as water.
@@ -131,7 +131,6 @@ void main() {
     vec3 waterBody = mix(baseWater, depthBody, farWater);
     float vanillaAlpha = spriteMean.a * ColorModulator.a;
     float depthAlpha = clamp(1.0 - transmittance.r * 0.28, 0.72, 0.985) * ColorModulator.a;
-    float baseAlpha = mix(vanillaAlpha, depthAlpha, farWater);
 
     // Distance-attenuated 2-octave procedural wave normals on horizontal water surfaces.
     vec3 N = normalize(length(earthNormal) > 0.1 ? earthNormal : vec3(0.0, 1.0, 0.0));
@@ -161,7 +160,8 @@ void main() {
     vec3 horizonSky = mix(nightHorizon, dayHorizon, dayReflect);
     vec3 skyReflect = mix(zenithSky, horizonSky, pow(1.0 - ndv, 1.6));
     vec3 waterRgb = mix(waterBody, skyReflect, fresnel * 0.78 * farWater);
-    float waterAlpha = clamp(mix(baseAlpha, 0.985, fresnel * 0.85 * farWater), 0.55, 0.99);
+    // The limits are the far look's: near water's opacity is left as it is, however clear a resource pack makes it.
+    float waterAlpha = mix(vanillaAlpha, clamp(mix(depthAlpha, 0.985, fresnel * 0.85), 0.55, 0.99), farWater);
 
     // GGX sun / moon specular glint.
     vec3 L = sun.xyz;

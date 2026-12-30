@@ -1377,12 +1377,14 @@ final class FarColumnMesh {
                 int under = -drop;
                 for (int row = scratch.sideSolidFloor[wall][along]; row * voxel - nDrop < under; row++) {
                     int from = row * voxel - nDrop, to = Math.min(under, from + voxel), nRow = row + shift;
-                    if (hasDrawn && (drawn(x, row, z) || drawn(nx, row, nz))) continue;
+                    if (hasDrawn && drawn(x, row, z)) continue;
                     BlockState state = at(job, x, 0, z);
                     if (state.isAir() || seeThrough(state)) state = GROUND;
                     BlockState neighbour = nRow < 0 ? GROUND : nRow >= next.height() ? AIR
                             : next.packet() != null ? next.packet().block(sx, nRow, sz) : at(next.sections(), nRow, sx, sz);
-                    if (hides(state, neighbour, direction)) continue;
+                    // Cubes drawn up close may be air there and draw nothing on this side: what far data has
+                    // behind them hides nothing (as in emitSideSlice).
+                    if (!(hasDrawn && drawn(nx, row, nz)) && hides(state, neighbour, direction)) continue;
                     Holder<Biome> biome = packet != null ? packet.biome(x, z)
                             : job.sections()[0] == null ? null : job.sections()[0].getBiomes().get(x >> 2, 0, z >> 2);
                     float surf = surface[cell];

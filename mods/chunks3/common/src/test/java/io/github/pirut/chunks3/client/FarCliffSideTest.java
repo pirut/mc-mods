@@ -2,6 +2,7 @@ package io.github.pirut.chunks3.client;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import io.github.pirut.chunks3.CubeKey;
 import io.github.pirut.chunks3.far.Far;
 import io.github.pirut.chunks3.gen.SurfacePacketFixtures;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -22,6 +23,15 @@ class FarCliffSideTest {
     @BeforeAll static void bootstrap() { SurfacePacketFixtures.biomes(); }
 
     @Test void aSideIsClosedDownToGroundBelowTheColumnsLowestSection() throws Exception {
+        check(false);
+    }
+
+    /** Cubes drawn up close in the next column may be air there, and draw nothing on this column's side. */
+    @Test void aSideBesideCubesDrawnUpCloseIsClosedTheSame() throws Exception {
+        check(true);
+    }
+
+    private static void check(boolean drawnBeside) throws Exception {
         int level = 2;
         // North, south, west, east, as FarMesher.Side.
         Direction[] toward = {Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST};
@@ -33,8 +43,13 @@ class FarCliffSideTest {
         for (int side = 0; side < 4; side++) {
             FarMesher.Side[] sides = new FarMesher.Side[4];
             sides[side] = new FarMesher.Side(low, 0, lowDrops);
+            LongOpenHashSet drawn = new LongOpenHashSet();
+            // The next column is 64 blocks wide: 4 cubes each way, over the heights the face spans.
+            if (drawnBeside) for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) for (int cy = 7; cy <= 19; cy++) {
+                drawn.add(CubeKey.pack(side == 2 ? i - 4 : side == 3 ? i + 4 : i, cy, side == 0 ? j - 4 : side == 1 ? j + 4 : j));
+            }
             FarMesher.Built built = FarMesher.build(new FarMesher.Job(1, 1, level, 0, 0, 0, 2, high, highDrops, sides, null,
-                    new LongOpenHashSet(), false, new FarLooks(), faces(), null, new float[] {0.5f, 1, 0.8f, 0.8f, 0.6f, 0.6f},
+                    drawn, false, new FarLooks(), faces(), null, new float[] {0.5f, 1, 0.8f, 0.8f, 0.6f, 0.6f},
                     new float[] {1, 1, 1, 1, 1, 1}, null, Integer.MAX_VALUE));
             try {
                 for (int along = 0; along < 16; along++) {

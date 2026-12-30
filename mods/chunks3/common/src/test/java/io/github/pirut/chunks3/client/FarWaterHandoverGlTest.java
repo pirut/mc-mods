@@ -25,9 +25,10 @@ import org.lwjgl.opengl.GL33C;
 
 /**
  * Far water against near water where the game's blocks end, without a shader pack, on the real driver
- * ({@code EARTH_GL_TESTS=1}). A square of water drawn as the game draws it (the sprite times the biome tint, at the
- * sprite's opacity) lies in far water drawn with {@code chunks3_water}: across the edge no step may show, over a
- * deep, dark bed or a bright shallow one.
+ * ({@code EARTH_GL_TESTS=1}). A disc of water drawn as the game draws it (the sprite times the biome tint, at the
+ * sprite's opacity) lies in far water drawn with {@code chunks3_water}, as the game loads its blocks in a circle: across
+ * the edge no step may show, over a deep, dark bed or a bright shallow one. From high up, where no blocks' water is
+ * loaded, far water must not look like near water under the camera.
  */
 @EnabledIfEnvironmentVariable(named = "EARTH_GL_TESTS", matches = "1")
 class FarWaterHandoverGlTest {
@@ -36,7 +37,7 @@ class FarWaterHandoverGlTest {
     private static final int GREY = 177, ALPHA = 180;
     /** The default ocean tint. */
     private static final float[] TINT = {63 / 255.0F, 118 / 255.0F, 228 / 255.0F};
-    private static final float UP = 40, REACH = 128, FAR = 4096;
+    private static final float FAR = 4096;
     private static long window;
 
     @BeforeAll static void open() {
@@ -78,101 +79,177 @@ class FarWaterHandoverGlTest {
             void main() { colour = water; }
             """;
 
-    @Test void noStepShowsWhereTheGamesWaterEnds() throws Exception {
-        int far = GlShaders.link(source("chunks3_water.vsh"),
+    /** A deep bed, unlit, and a bright shallow one; far water's vertex alpha says how deep it is. */
+    private static final float[][] BEDS = {{0.02F, 0.02F, 0.02F, 252}, {0.85F, 0.79F, 0.60F, 192}};
+    private static final String[] NAMES = {"deep", "shallow"};
+
+    private static int far, near;
+
+    private static void programs() throws IOException {
+        if (far != 0) return;
+        far = GlShaders.link(source("chunks3_water.vsh"),
                 FarWaterShader.injectDefine(source("chunks3_water.fsh"), FarWaterShader.RUNTIME_FSH_HEADER), "far water");
-        int near = GlShaders.link(NEAR_VERTEX, NEAR_FRAGMENT, "near water");
+        near = GlShaders.link(NEAR_VERTEX, NEAR_FRAGMENT, "near water");
         int target = GL30C.glGenFramebuffers();
         GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, target);
-        int colour = texture(WIDTH, HEIGHT, null);
-        GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D, colour, 0);
+        GL30C.glFramebufferTexture2D(GL30C.GL_FRAMEBUFFER, GL30C.GL_COLOR_ATTACHMENT0, GL11C.GL_TEXTURE_2D,
+                texture(WIDTH, HEIGHT, null), 0);
         GL11C.glViewport(0, 0, WIDTH, HEIGHT);
-        int sprite = texture(1, 1, new int[] {GREY, GREY, GREY, ALPHA}), light = texture(1, 1, new int[] {255, 255, 255, 255});
+    }
 
-        // Looking down and ahead from over the middle of the square.
-        Matrix4f view = new Matrix4f().perspective((float) Math.toRadians(70), (float) WIDTH / HEIGHT, 0.5F, 8192)
-                .rotateX((float) Math.toRadians(22));
-        float[] square = quad(-REACH, -REACH, REACH, REACH);
-        float[] around = join(quad(-FAR, -FAR, FAR, -REACH), quad(-FAR, REACH, FAR, FAR),
-                quad(-FAR, -REACH, -REACH, REACH), quad(REACH, -REACH, FAR, REACH));
-        int squareBuffer = buffer(square), aroundBuffer = buffer(around);
+    /** Looking down and ahead, or straight down, from over the middle of the disc. */
+    private static Matrix4f view(float pitch) {
+        return new Matrix4f().perspective((float) Math.toRadians(70), (float) WIDTH / HEIGHT, 0.5F, 8192)
+                .rotateX((float) Math.toRadians(pitch));
+    }
 
-        // A deep bed, unlit, and a bright shallow one; far water's vertex alpha says how deep it is.
-        float[][] beds = {{0.02F, 0.02F, 0.02F, 252}, {0.85F, 0.79F, 0.60F, 192}};
-        String[] names = {"deep", "shallow"};
-        for (int b = 0; b < beds.length; b++) {
-            float[] bed = beds[b];
-            GL30C.glBindFramebuffer(GL30C.GL_FRAMEBUFFER, target);
-            GL11C.glClearColor(bed[0], bed[1], bed[2], 1);
-            GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
-            GL11C.glEnable(GL11C.GL_BLEND);
-            GL11C.glBlendFunc(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA);
-
+    /**
+     * One frame from {@code up} blocks over the water: near water out to {@code reach}, when any is loaded, far water
+     * beyond it (everywhere when none is), over a bed, with a water sprite of the given opacity.
+     */
+    private static ByteBuffer frame(Matrix4f view, float up, float reach, boolean loaded, float[] bed, int alpha) throws IOException {
+        programs();
+        int texel = alpha << 24 | GREY << 16 | GREY << 8 | GREY;
+        int mean = FarFaces.mean((x, y) -> texel, 1, 1);
+        float[] spriteMean = {(mean >> 16 & 255) / 255.0F, (mean >> 8 & 255) / 255.0F, (mean & 255) / 255.0F, (mean >>> 24) / 255.0F};
+        int sprite = texture(1, 1, new int[] {GREY, GREY, GREY, alpha}), light = texture(1, 1, new int[] {255, 255, 255, 255});
+        GL11C.glClearColor(bed[0], bed[1], bed[2], 1);
+        GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+        GL11C.glEnable(GL11C.GL_BLEND);
+        GL11C.glBlendFunc(GL11C.GL_SRC_ALPHA, GL11C.GL_ONE_MINUS_SRC_ALPHA);
+        if (loaded) {
+            float[] disc = ring(0, reach, up);
+            int buffer = buffer(disc);
             GL20C.glUseProgram(near);
             matrix(near, "view", view);
             float grey = GREY / 255.0F;
-            GL20C.glUniform4f(GL20C.glGetUniformLocation(near, "water"), grey * TINT[0], grey * TINT[1], grey * TINT[2], ALPHA / 255.0F);
-            attribute(0, squareBuffer);
-            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, square.length / 3);
+            GL20C.glUniform4f(GL20C.glGetUniformLocation(near, "water"), grey * TINT[0], grey * TINT[1], grey * TINT[2], alpha / 255.0F);
+            attribute(0, buffer);
+            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, disc.length / 3);
             GL20C.glDisableVertexAttribArray(0);
+            GL15C.glDeleteBuffers(buffer);
+        }
+        float[] around = ring(loaded ? reach : 0, FAR, up);
+        int buffer = buffer(around);
+        uniforms(far, view, sprite, light, up, reach, spriteMean);
+        int position = GL20C.glGetAttribLocation(far, "Position");
+        attribute(position, buffer);
+        constants(far, spriteMean, bed[3] / 255.0F);
+        GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, around.length / 3);
+        GL20C.glDisableVertexAttribArray(position);
+        GL15C.glDeleteBuffers(buffer);
+        GL11C.glDeleteTextures(sprite);
+        GL11C.glDeleteTextures(light);
+        ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
+        GL11C.glReadPixels(0, 0, WIDTH, HEIGHT, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
+        return pixels;
+    }
 
-            uniforms(far, view, sprite, light);
-            int position = GL20C.glGetAttribLocation(far, "Position");
-            attribute(position, aroundBuffer);
-            constants(far, grey, bed[3] / 255.0F);
-            GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, around.length / 3);
+    /** How far off the camera's foot the water under each pixel lies, or -1 where none shows. */
+    private static float[] across(Matrix4f view, float up) {
+        Matrix4f back = new Matrix4f(view).invert();
+        float[] across = new float[WIDTH * HEIGHT];
+        for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) {
+            Vector4f point = new Vector4f((x + 0.5F) / WIDTH * 2 - 1, (y + 0.5F) / HEIGHT * 2 - 1, 1, 1).mul(back);
+            Vector3f ray = new Vector3f(point.x, point.y, point.z).div(point.w);
+            across[y * WIDTH + x] = ray.y >= 0 ? -1 : (float) Math.hypot(ray.x, ray.z) * (-up / ray.y);
+        }
+        return across;
+    }
 
-            ByteBuffer pixels = BufferUtils.createByteBuffer(WIDTH * HEIGHT * 4);
-            GL11C.glReadPixels(0, 0, WIDTH, HEIGHT, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
-            picture(pixels, "water-" + names[b]);
+    private static int off(ByteBuffer pixels, int i, float[] bed, int alpha) {
+        int step = 0;
+        for (int c = 0; c < 3; c++) {
+            float expected = GREY / 255.0F * TINT[c] * (alpha / 255.0F) + bed[c] * (1 - alpha / 255.0F);
+            step = Math.max(step, Math.abs((pixels.get(i * 4 + c) & 255) - Math.round(expected * 255)));
+        }
+        return step;
+    }
 
-            // Time a screenful of far water: the cost the shader adds to a frame.
-            int query = GL33C.glGenQueries();
-            float[] full = quad(-FAR, -FAR, FAR, FAR);
-            int fullBuffer = buffer(full);
-            attribute(position, fullBuffer);
-            long best = Long.MAX_VALUE;
-            for (int round = 0; round < 5; round++) {
-                GL33C.glBeginQuery(GL33C.GL_TIME_ELAPSED, query);
-                for (int i = 0; i < 200; i++) GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, full.length / 3);
-                GL33C.glEndQuery(GL33C.GL_TIME_ELAPSED);
-                best = Math.min(best, GL33C.glGetQueryObjectui64(query, GL33C.GL_QUERY_RESULT));
-            }
-            GL20C.glDisableVertexAttribArray(position);
-            GL15C.glDeleteBuffers(fullBuffer);
-            GL33C.glDeleteQueries(query);
-
-            Matrix4f back = new Matrix4f(view).invert();
+    /** At the edge the water matches near water; well beyond it, unless {@code beyond} is null, it has taken on the sky. */
+    private static void edge(float up, int alpha, String name) throws IOException {
+        float reach = 128;
+        Matrix4f view = view(22);
+        float[] across = across(view, up);
+        for (int b = 0; b < BEDS.length; b++) {
+            ByteBuffer pixels = frame(view, up, reach, true, BEDS[b], alpha);
+            if (name != null) picture(pixels, name + "-" + NAMES[b]);
             int edge = 0, outer = 0, worst = 0, farthest = 0;
-            for (int y = 0; y < HEIGHT; y++) for (int x = 0; x < WIDTH; x++) {
-                Vector4f point = new Vector4f((x + 0.5F) / WIDTH * 2 - 1, (y + 0.5F) / HEIGHT * 2 - 1, 1, 1).mul(back);
-                Vector3f ray = new Vector3f(point.x, point.y, point.z).div(point.w);
-                if (ray.y >= 0) continue;
-                float along = -UP / ray.y, across = Math.max(Math.abs(ray.x * along), Math.abs(ray.z * along));
-                boolean atEdge = across > REACH + 1 && across < REACH + 16, well = across > 5 * REACH && across < 12 * REACH;
-                if (!atEdge && !well) continue;
-                int i = (y * WIDTH + x) * 4, step = 0;
-                for (int c = 0; c < 3; c++) {
-                    float expected = GREY / 255.0F * TINT[c] * (ALPHA / 255.0F) + bed[c] * (1 - ALPHA / 255.0F);
-                    step = Math.max(step, Math.abs((pixels.get(i + c) & 255) - Math.round(expected * 255)));
-                }
-                if (atEdge) {
+            for (int i = 0; i < WIDTH * HEIGHT; i++) {
+                if (across[i] > reach + 0.5F && across[i] < reach + 16) {
                     edge++;
-                    worst = Math.max(worst, step);
-                } else {
+                    worst = Math.max(worst, off(pixels, i, BEDS[b], alpha));
+                } else if (across[i] > 5 * reach && across[i] < 12 * reach) {
                     outer++;
-                    farthest = Math.max(farthest, step);
+                    farthest = Math.max(farthest, off(pixels, i, BEDS[b], alpha));
                 }
             }
-            System.out.printf("FAR_WATER_HANDOVER %s bed: far water differs from near water by at most %d/255 in %d pixels at the edge, "
-                    + "%d/255 in %d pixels well beyond; 200 screenfuls %.2f ms%n", names[b], worst, edge, farthest, outer, best / 1e6);
-            assertTrue(edge > 1000 && outer > 1000, "both distances show");
-            assertTrue(worst <= 4, names[b] + " water steps by " + worst + " at the edge");
+            System.out.printf("FAR_WATER_HANDOVER %s bed, %.0f up, sprite opacity %d: far water differs from near water by at most "
+                    + "%d/255 in %d pixels at the edge, %d/255 in %d pixels well beyond%n", NAMES[b], up, alpha, worst, edge, farthest, outer);
+            assertTrue(edge > 500 && outer > 500, "both distances show");
+            assertTrue(worst <= 4, NAMES[b] + " water steps by " + worst + " at the edge");
             assertTrue(farthest > 20, "far out the water still takes on the sky");
         }
     }
 
-    private static void uniforms(int program, Matrix4f view, int sprite, int light) {
+    @Test void noStepShowsWhereTheGamesWaterEnds() throws IOException {
+        edge(40, ALPHA, "water");
+        edge(4, ALPHA, null);
+    }
+
+    /** A resource pack's clear water stays as clear up to the edge. */
+    @Test void noStepShowsInClearWater() throws IOException {
+        edge(4, 80, null);
+        edge(40, 80, null);
+    }
+
+    @Test void fromHighUpTheWaterUnderTheCameraIsFarWater() throws IOException {
+        float up = 400, reach = 192;
+        Matrix4f view = view(90);
+        float[] across = across(view, up);
+        ByteBuffer pixels = frame(view, up, reach, false, BEDS[0], ALPHA);
+        picture(pixels, "water-high");
+        double[] middle = mean(pixels, across, 0, 60), rim = mean(pixels, across, 2 * reach - 30, 2 * reach + 30);
+        System.out.printf("FAR_WATER_HANDOVER %.0f up: under the camera %.0f,%.0f,%.0f, at %.0f blocks %.0f,%.0f,%.0f%n",
+                up, middle[0], middle[1], middle[2], 2 * reach, rim[0], rim[1], rim[2]);
+        for (int c = 0; c < 3; c++) assertEquals(rim[c], middle[c], 8, "a patch of other water follows the camera");
+    }
+
+    private static double[] mean(ByteBuffer pixels, float[] across, float from, float to) {
+        double[] sum = new double[3];
+        int count = 0;
+        for (int i = 0; i < WIDTH * HEIGHT; i++) {
+            if (across[i] < from || across[i] > to) continue;
+            count++;
+            for (int c = 0; c < 3; c++) sum[c] += pixels.get(i * 4 + c) & 255;
+        }
+        assertTrue(count > 100, "the water shows");
+        for (int c = 0; c < 3; c++) sum[c] /= count;
+        return sum;
+    }
+
+    /** What the shader costs a frame: 200 screenfuls of far water. */
+    @Test void timesAScreenfulOfFarWater() throws IOException {
+        Matrix4f view = view(22);
+        frame(view, 40, 128, false, BEDS[0], ALPHA);
+        float[] full = ring(0, FAR, 40);
+        int buffer = buffer(full), position = GL20C.glGetAttribLocation(far, "Position");
+        int sprite = texture(1, 1, new int[] {GREY, GREY, GREY, ALPHA}), light = texture(1, 1, new int[] {255, 255, 255, 255});
+        uniforms(far, view, sprite, light, 40, 128, new float[] {GREY / 255.0F, GREY / 255.0F, GREY / 255.0F, ALPHA / 255.0F});
+        attribute(position, buffer);
+        int query = GL33C.glGenQueries();
+        long best = Long.MAX_VALUE;
+        for (int round = 0; round < 5; round++) {
+            GL33C.glBeginQuery(GL33C.GL_TIME_ELAPSED, query);
+            for (int i = 0; i < 200; i++) GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, full.length / 3);
+            GL33C.glEndQuery(GL33C.GL_TIME_ELAPSED);
+            best = Math.min(best, GL33C.glGetQueryObjectui64(query, GL33C.GL_QUERY_RESULT));
+        }
+        GL20C.glDisableVertexAttribArray(position);
+        System.out.printf("FAR_WATER_HANDOVER 200 screenfuls %.2f ms%n", best / 1e6);
+    }
+
+    private static void uniforms(int program, Matrix4f view, int sprite, int light, float up, float reach, float[] mean) {
         GL20C.glUseProgram(program);
         matrix(program, "ModelViewMat", new Matrix4f());
         matrix(program, "ProjMat", view);
@@ -185,12 +262,11 @@ class FarWaterHandoverGlTest {
         set(program, "EarthHaze", 2.5F / FAR);
         set(program, "VerticalView", -1e7F, -1e7F, 1e7F, 1e7F);
         set(program, "EarthSun", 0.35F, 0.88F, 0.32F, 0.85F);
-        set(program, "EarthCamera", 0, 62 + UP, 0, 0);
+        set(program, "EarthCamera", 0, 62 + up, 0, 0);
         set(program, "EarthEdge", FAR);
-        set(program, "EarthNearReach", REACH);
+        set(program, "EarthNearReach", reach);
         set(program, "EarthWaterSprite", 0, 0, 1, 1);
-        float grey = GREY / 255.0F;
-        set(program, "EarthWaterMean", grey, grey, grey, ALPHA / 255.0F);
+        set(program, "EarthWaterMean", mean[0], mean[1], mean[2], mean[3]);
         GL13C.glActiveTexture(GL13C.GL_TEXTURE2);
         GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, light);
         GL13C.glActiveTexture(GL13C.GL_TEXTURE0);
@@ -200,9 +276,9 @@ class FarWaterHandoverGlTest {
     }
 
     /** The vertex data every far water vertex here shares: the mesher's colour (the sprite's mean times the tint), and full sky light. */
-    private static void constants(int program, float grey, float depth) {
+    private static void constants(int program, float[] mean, float depth) {
         int at = GL20C.glGetAttribLocation(program, "Color");
-        if (at >= 0) GL20C.glVertexAttrib4f(at, grey * TINT[0], grey * TINT[1], grey * TINT[2], depth);
+        if (at >= 0) GL20C.glVertexAttrib4f(at, mean[0] * TINT[0], mean[1] * TINT[1], mean[2] * TINT[2], depth);
         at = GL20C.glGetAttribLocation(program, "UV2");
         if (at >= 0) GL30C.glVertexAttribI2i(at, 240, 240);
         at = GL20C.glGetAttribLocation(program, "Normal");
@@ -221,15 +297,20 @@ class FarWaterHandoverGlTest {
         GL20C.glUniformMatrix4fv(GL20C.glGetUniformLocation(program, name), false, m.get(BufferUtils.createFloatBuffer(16)));
     }
 
-    /** Two triangles on the water's plane, below the camera. */
-    private static float[] quad(float x0, float z0, float x1, float z1) {
-        return new float[] {x0, -UP, z0, x0, -UP, z1, x1, -UP, z1, x0, -UP, z0, x1, -UP, z1, x1, -UP, z0};
-    }
-
-    private static float[] join(float[]... parts) {
-        float[] all = new float[parts.length * parts[0].length];
-        for (int i = 0; i < parts.length; i++) System.arraycopy(parts[i], 0, all, i * parts[0].length, parts[0].length);
-        return all;
+    /** Triangles on the water's plane, {@code up} below the camera, between two circles round its foot. */
+    private static float[] ring(float inner, float outer, float up) {
+        int sides = 360;
+        float[] out = new float[sides * 18];
+        for (int i = 0, at = 0; i < sides; i++) {
+            double a = i * 2 * Math.PI / sides, b = (i + 1) * 2 * Math.PI / sides;
+            float[][] corners = {{inner, (float) a}, {outer, (float) a}, {outer, (float) b}, {inner, (float) a}, {outer, (float) b}, {inner, (float) b}};
+            for (float[] corner : corners) {
+                out[at++] = corner[0] * (float) Math.cos(corner[1]);
+                out[at++] = -up;
+                out[at++] = corner[0] * (float) Math.sin(corner[1]);
+            }
+        }
+        return out;
     }
 
     private static int buffer(float[] data) {

@@ -293,25 +293,38 @@ final class FarFaces {
         return Minecraft.getInstance().getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS).getSprite(name);
     }
 
-    /** Mean ARGB of a sprite's first frame: colour over its mostly opaque pixels, alpha over all of them. */
+    /** Mean ARGB of a sprite's first frame (see {@link #mean}). */
     private int average(TextureAtlasSprite sprite) {
         return averages.computeIfAbsent(sprite, unused -> {
             try {
                 NativeImage image = ClientPlatform.INSTANCE.originalImage(sprite.contents());
-                int width = sprite.contents().width(), height = sprite.contents().height();
-                long r = 0, g = 0, b = 0, n = 0, a = 0;
-                for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
-                    int abgr = image.getPixelRGBA(x, y);
-                    a += abgr >>> 24;
-                    if ((abgr >>> 24) < 128) continue;
-                    r += abgr & 255; g += abgr >> 8 & 255; b += abgr >> 16 & 255; n++;
-                }
-                int alpha = (int) (a / Math.max(1, (long) width * height)) << 24;
-                return n == 0 ? alpha | 0xFFFFFF : alpha | (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
+                return mean(image::getPixelRGBA, sprite.contents().width(), sprite.contents().height());
             } catch (RuntimeException unreadable) {
                 return 0xFF808080;
             }
         });
+    }
+
+    /**
+     * Mean ARGB of pixels read as ABGR: colour over the mostly opaque pixels, alpha over all of them. Where most of
+     * what shows is more than half clear, as a resource pack's clear water is, each pixel's colour counts by its
+     * opacity instead: left out, such a sprite's colour came out white.
+     */
+    static int mean(java.util.function.IntBinaryOperator pixel, int width, int height) {
+        long r = 0, g = 0, b = 0, n = 0, a = 0, clear = 0, byR = 0, byG = 0, byB = 0;
+        for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+            int abgr = pixel.applyAsInt(x, y), opacity = abgr >>> 24;
+            a += opacity;
+            byR += (long) (abgr & 255) * opacity; byG += (long) (abgr >> 8 & 255) * opacity; byB += (long) (abgr >> 16 & 255) * opacity;
+            if (opacity < 128) {
+                if (opacity > 0) clear++;
+                continue;
+            }
+            r += abgr & 255; g += abgr >> 8 & 255; b += abgr >> 16 & 255; n++;
+        }
+        int alpha = (int) (a / Math.max(1, (long) width * height)) << 24;
+        if (clear > n) { r = byR; g = byG; b = byB; n = a; }
+        return n == 0 ? alpha | 0xFFFFFF : alpha | (int) (r / n) << 16 | (int) (g / n) << 8 | (int) (b / n);
     }
 
     /** A one-biome world for block colour handlers: every position tints as that biome. */
