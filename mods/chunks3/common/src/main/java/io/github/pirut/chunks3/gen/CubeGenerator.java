@@ -183,6 +183,13 @@ public interface CubeGenerator {
      */
     default String farFingerprint() { return ""; }
 
+    /**
+     * Whether what was guessed for a column made {@link FarColumn#provisional} is there now, asked every few seconds
+     * while a player holds it. Called on the server thread: never block or download there, though it may ask for the
+     * data in the background.
+     */
+    default boolean farDataReady(int level, int x, int z) { return true; }
+
     /** Top block of the sea: players arrive on ground above it. */
     int seaLevel();
     /** Ground too cold or high for a new arrival to start on. */

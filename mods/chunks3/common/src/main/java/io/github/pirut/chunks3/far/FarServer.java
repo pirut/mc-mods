@@ -17,6 +17,7 @@ import io.github.pirut.chunks3.net.Throttle;
 import io.github.pirut.chunks3.diagnostics.PerfFailures;
 import io.github.pirut.chunks3.platform.Platform;
 import it.unimi.dsi.fastutil.HashCommon;
+import it.unimi.dsi.fastutil.longs.Long2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
@@ -165,6 +166,9 @@ public final class FarServer {
         @Nullable private volatile CubePayloads.FarColumnData wire;
         /** What {@link Recent} counts this column as, 0 while it does not hold it; guarded by its stripe. */
         private int charged;
+        /** Made with one input guessed (see {@link FarColumn#provisional}), and then its {@link #print}. */
+        boolean provisional;
+        long guessPrint;
 
         private Entry(long key, int bottom, short[] drops, boolean preview,
                       @Nullable FarSurfacePacket packet, @Nullable LevelChunkSection[] sections,
@@ -596,6 +600,17 @@ public final class FarServer {
     private final ConcurrentLinkedQueue<Skipped> skippedKeys = new ConcurrentLinkedQueue<>();
     /** Columns whose data could not be had, given back to be asked for again every few seconds. */
     private final ConcurrentLinkedQueue<Long> missing = new ConcurrentLinkedQueue<>();
+    /** Remakes for everyone holding a column whose data could not be had: back into {@link #stale} on the same slow rhythm. */
+    private final ConcurrentLinkedQueue<Long> lost = new ConcurrentLinkedQueue<>();
+    /**
+     * Columns sent provisional (see {@link FarColumn#provisional}), each with the print of what was sent, 0 where
+     * players may hold different ones; in the order they are checked. Server thread. They are in no cache.
+     */
+    private final Long2LongLinkedOpenHashMap provisional = new Long2LongLinkedOpenHashMap();
+    /** Remakes for everyone holding a column that are queued or being made, not to be queued again. */
+    private final Set<Long> remaking = ConcurrentHashMap.newKeySet();
+    /** Most provisional columns followed (past it the oldest are forgotten), and how often how many are checked and remade. */
+    private static final int PROVISIONAL = 1 << 15, CHECK_TICKS = 40, CHECKED = 256, REMADE = 32;
     private final AtomicInteger failures = new AtomicInteger(), skipped = new AtomicInteger(), unchanged = new AtomicInteger();
     private final AtomicInteger madeRuns = new AtomicInteger(), madeDense = new AtomicInteger(), wrongRuns = new AtomicInteger();
     private volatile long lastFailureLog;
@@ -858,6 +873,7 @@ public final class FarServer {
 
     /** {@code zoomed} for a column a zoomed view asked for, which is made while the player stays within its reach. */
     private void submit(@Nullable UUID player, @Nullable Session session, long key, boolean zoomed) {
+        if (player == null) remaking.add(key);
         workers.execute(() -> make(player, session, key, zoomed));
     }
 
@@ -885,8 +901,9 @@ public final class FarServer {
                 // Closing the world interrupts columns still being made: nothing failed, so nothing to retry or report.
                 if (closed) return;
                 // Missing data is asked for again a few seconds on, not at once: with a data server down it fails at once again.
-                if (generator.missingData(failure)) missing.add(key);
-                else failed.add(key);
+                if (!generator.missingData(failure)) failed.add(key);
+                else if (player != null) missing.add(key);
+                else lost.add(key);
                 failures.incrementAndGet();
                 PerfFailures.record(PerfFailures.Stage.FAR_GENERATION,failure);
                 long now = System.currentTimeMillis();
@@ -895,6 +912,7 @@ public final class FarServer {
                     Cubic.LOGGER.warn("Could not make far column {} ({} failures so far)", key, failures.get(), failure);
                 }
             }
+            finally { if (player == null) remaking.remove(key); }
         }
     }
 
@@ -990,11 +1008,18 @@ public final class FarServer {
             data = Entry.ofSections(key, column.bottom, column.drops, column.sections.toArray(LevelChunkSection[]::new), false);
         }
         (runs != null ? madeRuns : madeDense).incrementAndGet();
-        if (prints.isPending(key)) prints.made(key, data.print());
+        if (column.provisional) {
+            // Sent, but kept nowhere and with no print: what is made once the data is there must count as new.
+            data.provisional = true;
+            data.guessPrint = data.print();
+            prints.dropped(key);
+            prints.unmade(key);
+        }
+        else if (prints.isPending(key)) prints.made(key, data.print());
         if (remote) data.wire(biomeIds);
-        cache.put(key, data, cacheEpoch);
+        if (!column.provisional) cache.put(key, data, cacheEpoch);
         previewCache.remove(key); // the real column is here: its stand-in is not asked for again
-        if (disk) {
+        if (disk && !column.provisional) {
             final Entry entry = data;
             store.put(key, epoch, () -> stored(entry.encode(biomeIds)));
         }
@@ -1405,13 +1430,22 @@ public final class FarServer {
 
     /** Sends finished columns, a few per player per tick, remakes edited ones and forgets players who left. */
     public void tick(Iterable<ServerPlayer> players) {
+        tickColumns();
+        sendColumns(players);
+    }
+
+    /** The part of the tick that needs no player: hands finished columns to who holds or waits for them, and remakes. */
+    void tickColumns() {
         ticks++;
         for (Skipped skip; (skip = skippedKeys.poll()) != null; ) {
             Session session = sessions.get(skip.player);
             if (session != null) session.unqueue(skip.key);
         }
         for (Long key; (key = failed.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
-        if (ticks % 100 == 0) for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
+        if (ticks % 100 == 0) {
+            for (Long key; (key = missing.poll()) != null; ) for (Session session : sessions.values()) session.unqueue(key);
+            for (Long key; (key = lost.poll()) != null; ) stale.add((long) key);
+        }
         for (Long cube; (cube = rebuilt.poll()) != null; ) {
             int cubeX = CubeKey.x(cube), cubeZ = CubeKey.z(cube);
             for (int level = Far.EDIT_LEVELS + 1; level <= Far.MAX_LEVEL; level++) {
@@ -1426,13 +1460,33 @@ public final class FarServer {
         for (Entry standIn; (standIn = previewsMade.poll()) != null; )
             for (Session session : sessions.values()) if (session.previewsWanted.remove(standIn.key)) session.queue(standIn);
         for (Made done; (done = made.poll()) != null; ) {
+            long key = done.column.key;
             if (done.player != null) {
                 Session session = sessions.get(done.player);
-                if (session != null) session.outgoing.add(done.column);
+                if (session == null) continue;
+                session.outgoing.add(done.column);
+                if (done.column.provisional) {
+                    boolean other = provisional.containsKey(key) && provisional.get(key) != done.column.guessPrint;
+                    follow(key, other ? 0 : done.column.guessPrint);
+                }
                 continue;
             }
-            for (Session session : sessions.values()) if (session.sent.contains(done.column.key)) session.outgoing.add(done.column);
+            // Provisional again and as it was sent: nothing for anyone.
+            if (done.column.provisional && provisional.containsKey(key) && provisional.get(key) == done.column.guessPrint) {
+                unchanged.incrementAndGet();
+                continue;
+            }
+            boolean waiting = false;
+            for (Session session : sessions.values()) {
+                if (session.sent.contains(key)) session.outgoing.add(done.column);
+                else waiting |= session.queued.contains(key);
+            }
+            // One still waiting for its first answer holds the older one once it gets it: keep following.
+            if (waiting) follow(key, 0);
+            else if (done.column.provisional) follow(key, done.column.guessPrint);
+            else provisional.remove(key);
         }
+        if (ticks % CHECK_TICKS == 0) checkProvisional();
         if (!stale.isEmpty()) {
             for (LongIterator it = stale.iterator(); it.hasNext(); ) {
                 long key = it.nextLong();
@@ -1443,6 +1497,28 @@ public final class FarServer {
             }
             stale.clear();
         }
+    }
+
+    private void follow(long key, long print) {
+        provisional.put(key, print);
+        while (provisional.size() > PROVISIONAL) provisional.removeFirstLong();
+    }
+
+    /** Remakes a few of the provisional columns whose data has come, and forgets those nobody holds. */
+    private void checkProvisional() {
+        for (int checked = Math.min(provisional.size(), CHECKED), remade = 0; checked > 0 && remade < REMADE; checked--) {
+            long key = provisional.firstLongKey(), print = provisional.removeFirstLong();
+            boolean held = false;
+            for (Session session : sessions.values()) held |= session.sent.contains(key) || session.queued.contains(key);
+            if (!held) continue;
+            provisional.put(key, print); // at the back
+            if (remaking.contains(key) || !generator.farDataReady(Far.level(key), Far.x(key), Far.z(key))) continue;
+            submit(null, null, key);
+            remade++;
+        }
+    }
+
+    private void sendColumns(Iterable<ServerPlayer> players) {
         Set<UUID> present = new HashSet<>();
         for (ServerPlayer player : players) {
             present.add(player.getUUID());
@@ -1535,6 +1611,7 @@ public final class FarServer {
             for (int level = Far.EDIT_LEVELS + 1; level <= Far.MAX_LEVEL; level++) forget(Far.key(level, cubeX >> level, cubeZ >> level));
         }
         sessions.clear();
+        provisional.clear();
         lanes = new Session[0];
         if (store != null) store.close();
     }

@@ -8,6 +8,36 @@ import java.util.function.LongPredicate;
 import org.junit.jupiter.api.Test;
 
 class FarRequestsTest {
+    /**
+     * A data server down over the nearest ground: more columns that never come than the window holds, ahead of
+     * columns that do. Each round plans, asks, gets what comes and lets the rest go.
+     */
+    @Test void columnsThatNeverComeDoNotKeepTheOnesBehindThemFromBeingAsked() {
+        int window = 512, failing = 2000, healthy = 3000;
+        LongArrayList plan = new LongArrayList();
+        for (int i = 0; i < failing + healthy; i++) plan.add(i);
+        var here = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        var unanswered = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+        int triedAgain = 0;
+        for (int round = 0; round < 40; round++) {
+            LongArrayList keys = new LongArrayList();
+            var onItsWay = FarRequests.share(here::contains, unanswered::contains, 0, window / 2);
+            FarRequests.next(plan, 0, window, onItsWay, keys);
+            for (long key : keys) {
+                if (key < failing) { if (!unanswered.add(key)) triedAgain++; }
+                else here.add(key);
+            }
+        }
+        assertEquals(healthy, here.size());
+        assertTrue(triedAgain > 0, "the failing ones are still asked for");
+    }
+
+    @Test void theShareCountsWhatIsAlreadyAsked() {
+        var test = FarRequests.share(key -> false, key -> true, 3, 4);
+        assertFalse(test.test(1));
+        assertTrue(test.test(2));
+    }
+
     @Test void sortingAReusedPlanLeavesItsSpareCapacityAlone() {
         LongArrayList keys = new LongArrayList(100);
         for (int i = 56; i >= 0; i--) keys.add(i);

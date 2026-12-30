@@ -86,6 +86,14 @@ final class FarPrints {
         }
     }
 
+    /** A column was sent with a guess: what it looked like before is not to be matched against what comes. */
+    void unmade(long key) {
+        Stripe s = stripe(key);
+        synchronized (s) {
+            s.made.remove(key);
+        }
+    }
+
     /** An edited column no one holds is not remade. */
     void dropped(long key) {
         if (pendingEdits.get() == 0) return;
