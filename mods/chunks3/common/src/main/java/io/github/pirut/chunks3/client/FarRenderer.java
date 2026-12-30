@@ -182,7 +182,8 @@ public final class FarRenderer {
      */
     private static final boolean BAND_FADE = Boolean.getBoolean("chunks3.far.bandFade");
     /** The ring is for a pack jittered for its TAA, which blends the dither; without a pack the levels never had it. */
-    static boolean bandFades(boolean pack, boolean jittered) { return BAND_FADE && FADE && pack && jittered; }
+    static boolean bandFades(boolean pack, boolean jittered) { return bandFades(BAND_FADE, FADE, pack, jittered); }
+    static boolean bandFades(boolean asked, boolean fade, boolean pack, boolean jittered) { return asked && fade && pack && jittered; }
     /** Whether this frame's levels fade into each other over a ring, or meet at a seam (see {@link #drawColumns}). */
     private boolean bandFade;
     /** How long each level's fades last at the camera's speed. */
@@ -3024,6 +3025,7 @@ public final class FarRenderer {
         }
         // Spatial dither still runs in the shaders every frame; only timed arrivals need a new pick.
         boolean band = bandFades(pack, gpu.jittered());
+        gpu.fadeRing(band);
         // Vanilla prepares its culling frustum with max(render FOV, configured FOV).
         // In a spyglass that still queues the whole unzoomed cone. Use the projection
         // actually sent to the far shaders, including any view bob and camera tilt.
