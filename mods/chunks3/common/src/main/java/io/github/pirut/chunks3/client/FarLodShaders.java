@@ -157,15 +157,16 @@ final class FarLodShaders {
      * ({@code earth_Game}) came nearer than it was before the water ({@code earth_Far}). The colour's
      * depth is only the mask; the depth written is the surface's own, as {@link #SURFACE} writes it.
      * It must move with the pack's jitter as the colour draw did ({@link #jittered}), or seen from
-     * low over the water it lies too far from what drew. It is drawn over {@link #DRAWN_REST}: the
-     * mask and the window here say which surface may write, so it writes whatever is there. A
-     * surface that doesn't agree with what drew (another one, past a sub-pixel edge) leaves the
-     * moved-back depth.
+     * low over the water it lies too far from what drew. It draws with the depth test on, so the
+     * nearest water stays and a block in front of it too, and marks every pixel it writes, which
+     * {@link #DRAWN_REST} then leaves alone. A surface that doesn't agree with what drew (another
+     * one, past a sub-pixel edge) is left to it.
      */
     static final String DRAWN_SURFACE = """
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
+            layout(location = 0) out float earth_mark;
             """ + GAME_DEPTH + OFFSET_REACH + """
             void main() {
                 // The depth as rasterised, as the colour draw's was: worked out again from the position it comes
@@ -178,11 +179,12 @@ final class FarLodShaders {
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
                 if (depth < after - earth_Step || depth > after + earth_reach(slope)) discard;
                 gl_FragDepth = earth_storedDepth(depth);
+                earth_mark = 1.0;
             }
             """;
 
     /**
-     * Every pixel the water drew, before {@link #DRAWN_SURFACE} draws over it, for those it misses:
+     * The water pixels {@link #DRAWN_SURFACE} did not mark, drawn after it with the depth test on:
      * the colour draw's depth moved back past its polygon offset. The slope is the colour depth's
      * change to its neighbours, the larger of the two sides, so it is never short where one side is
      * a flatter water. Where either side along x or y drew no water the slope isn't known, and the
@@ -193,6 +195,7 @@ final class FarLodShaders {
             #version 330 core
             uniform sampler2D earth_Game;
             uniform sampler2D earth_Far;
+            uniform sampler2D earth_Mark;
             """ + GAME_DEPTH + OFFSET_REACH + """
             // The change in depth to the neighbours along one axis, or the whole depth range where either side drew no water.
             float earth_change(ivec2 texel, ivec2 axis, float after) {
@@ -208,6 +211,7 @@ final class FarLodShaders {
             }
             void main() {
                 ivec2 texel = ivec2(gl_FragCoord.xy);
+                if (texelFetch(earth_Mark, texel, 0).r > 0.5) discard;
                 float after = texelFetch(earth_Game, texel, 0).r;
                 if (!(after < texelFetch(earth_Far, texel, 0).r)) discard;
                 float slope = max(earth_change(texel, ivec2(1, 0), after), earth_change(texel, ivec2(0, 1), after));

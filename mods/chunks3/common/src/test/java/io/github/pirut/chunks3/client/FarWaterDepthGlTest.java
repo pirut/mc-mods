@@ -31,6 +31,8 @@ class FarWaterDepthGlTest {
     /** The window and its vertical field of view; a test that sets another puts these back. */
     private static int WIDTH = 960, HEIGHT = 1080, PIXELS = WIDTH * HEIGHT;
     private static float FOV = 70;
+    /** Whether the surface draw leaves out half the lake, as one that misses pixels would. */
+    private static boolean HALF;
     /** The game's 24-bit depth steps, its near plane, and far terrain's. */
     private static final float STEPS = (1 << 24) - 1, GAME_NEAR = 0.05F, FAR_NEAR = 8.0F;
     private static final String FLAT = "#version 330 core\nout vec4 colour; void main() { colour = vec4(1.0); }";
@@ -198,6 +200,55 @@ class FarWaterDepthGlTest {
         assertEquals(0, frame.lostPasses);
     }
 
+    /**
+     * A block just in front of the water, where the colour draw's polygon offset let the water show over it: neither
+     * pass may move that pixel's depth back past the block, or a face behind the block draws through it.
+     */
+    @Test void aBlockInFrontOfTheWaterKeepsItsDepth() {
+        try {
+            size(854, 480, 70);
+            Scene scene = new Scene(0.05F, 0, 128, 4096, 0, 0, true, 0, 164);
+            for (boolean drawn : new boolean[] {true, false}) {
+                Frame frame = new Frame(scene, 0.3F, -0.4F, drawn);
+                System.out.printf("FAR_WATER_DEPTH block, %s: %d water pixels over the block; %d with its depth moved, "
+                        + "%d where a face behind it draws through%n", drawn ? "drawn" : "rest only", frame.hidden, frame.moved, frame.through);
+                assertTrue(frame.hidden > 300, "the offset lets the water over the block");
+                assertEquals(0, frame.moved);
+                assertEquals(0, frame.through);
+            }
+        } finally {
+            size(960, 1080, 70);
+        }
+    }
+
+    /** What the surface draw misses takes the moved-back depth, and what it wrote stays. */
+    @Test void theRestPassFillsWhatTheSurfaceDrawMisses() {
+        try {
+            HALF = true;
+            Frame frame = new Frame(new Scene(2487, 30, 3000, 6000, 0, 0, true), 0, 0, true);
+            int surfaced = 0, filled = 0, missed = 0;
+            float nearer = 0, behind = 0;
+            for (int i = 0; i < PIXELS; i++) {
+                if (!frame.wet[i]) continue;
+                if (frame.kept[i] >= 1.0F) { missed++; continue; }
+                nearer = Math.max(nearer, (frame.truth[i] - frame.kept[i]) * STEPS);
+                if (frame.surfaceOnly[i] >= 1.0F) filled++;
+                else {
+                    surfaced++;
+                    behind = Math.max(behind, (frame.kept[i] - frame.truth[i]) * STEPS);
+                }
+            }
+            System.out.printf("FAR_WATER_DEPTH half: %d pixels from the surface draw, %d filled; %d without depth; "
+                    + "nearer %.0f steps, the surface draw's behind %.0f%n", surfaced, filled, missed, nearer, behind);
+            assertTrue(surfaced > 10_000 && filled > 10_000, "both passes have pixels");
+            assertEquals(0, missed);
+            assertTrue(nearer <= 1.0F, "nearer than the water by " + nearer);
+            assertTrue(behind <= 2.0F, "moved over the surface draw by " + behind);
+        } finally {
+            HALF = false;
+        }
+    }
+
     private static void size(int width, int height, float fov) {
         WIDTH = width;
         HEIGHT = height;
@@ -268,10 +319,17 @@ class FarWaterDepthGlTest {
     }
 
     /** What a frame looks at: the camera's height over the lake, its pitch, the lake, a bank, a water wall to the side. */
-    /** With {@code under} above 0, a second water that many blocks below the first, drawn after it. */
-    private record Scene(float height, float pitch, float from, float to, float bank, float wall, boolean lake, float under) {
+    /**
+     * With {@code under} above 0, a second water that many blocks below the first, drawn after it; with {@code block}
+     * above 0, one of the game's blocks facing the camera that far off, over the left half.
+     */
+    private record Scene(float height, float pitch, float from, float to, float bank, float wall, boolean lake, float under, float block) {
         Scene(float height, float pitch, float from, float to, float bank, float wall, boolean lake) {
-            this(height, pitch, from, to, bank, wall, lake, 0);
+            this(height, pitch, from, to, bank, wall, lake, 0, 0);
+        }
+
+        Scene(float height, float pitch, float from, float to, float bank, float wall, boolean lake, float under) {
+            this(height, pitch, from, to, bank, wall, lake, under, 0);
         }
     }
 
@@ -284,6 +342,8 @@ class FarWaterDepthGlTest {
         final float[] before, after, truth, again, offset, surfaceOnly, kept;
         /** Pixels where water drawn afterwards on the same plane passes, by which depth is under it. */
         final int passAgain, passOffset, passKept, lostPasses;
+        /** Water pixels behind the block; of those, ones whose depth moved, and ones a face behind the block draws at. */
+        final int hidden, moved, through;
 
         /** The scene with the pack's jitter of {@code jx, jy} pixels; {@code drawn} is false where its depth draw doesn't build. */
         Frame(Scene scene, float jx, float jy, boolean drawn) {
@@ -296,7 +356,7 @@ class FarWaterDepthGlTest {
             Matrix4f moved = new Matrix4f().translation(2 * jx / WIDTH, 2 * jy / HEIGHT, 0).mul(game);
 
             float water = -height, bed = water - 20, side = 2 * to;
-            FloatBuffer points = BufferUtils.createFloatBuffer(18 * 3);
+            FloatBuffer points = BufferUtils.createFloatBuffer(36 * 3);
             float wall = scene.wall();
             if (scene.lake()) quad(points, -side, water, -from, side, water, -to);
             if (wall != 0) points.put(new float[] {wall, water, -4, wall, water, -400, wall, 20, -400,
@@ -308,6 +368,10 @@ class FarWaterDepthGlTest {
             if (bank > 0) points.put(new float[] {-side, bed, -bank, side, bed, -bank, side, water + 120, -bank,
                     -side, bed, -bank, side, water + 120, -bank, -side, water + 120, -bank});
             int count = points.position() / 3;
+            // The block's face, and the face of something 4 blocks behind it.
+            float block = scene.block();
+            if (block > 0) for (float at : new float[] {block, block + 4}) points.put(new float[] {-side, water - 20, -at,
+                    5, water - 20, -at, 5, 20, -at, -side, water - 20, -at, 5, 20, -at, -side, 20, -at});
             int buffer = GL15C.glGenBuffers();
             GL15C.glBindBuffer(GL15C.GL_ARRAY_BUFFER, buffer);
             GL15C.glBufferData(GL15C.GL_ARRAY_BUFFER, points.flip(), GL15C.GL_STATIC_DRAW);
@@ -320,6 +384,11 @@ class FarWaterDepthGlTest {
             int own = depth(GL14C.GL_DEPTH_COMPONENT24), second = depth(GL14C.GL_DEPTH_COMPONENT24);
             int moved24 = depth(GL14C.GL_DEPTH_COMPONENT24), ours = depth(GL14C.GL_DEPTH_COMPONENT24);
             int alone = depth(GL14C.GL_DEPTH_COMPONENT24);
+            int mark = GL11C.glGenTextures();
+            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, mark);
+            GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL30C.GL_R8, WIDTH, HEIGHT, 0, GL11C.GL_RED, GL11C.GL_FLOAT, 0L);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MIN_FILTER, GL11C.GL_NEAREST);
+            GL11C.glTexParameteri(GL11C.GL_TEXTURE_2D, GL11C.GL_TEXTURE_MAG_FILTER, GL11C.GL_NEAREST);
             int colour = GL11C.glGenTextures();
             GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, colour);
             GL11C.glTexImage2D(GL11C.GL_TEXTURE_2D, 0, GL11C.GL_RGBA8, WIDTH, HEIGHT, 0, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, 0L);
@@ -332,6 +401,13 @@ class FarWaterDepthGlTest {
                 attach(cleared, 0);
                 GL11C.glClearDepth(1.0);
                 GL11C.glClear(GL11C.GL_DEPTH_BUFFER_BIT);
+            }
+            // The game's block, in its depth and in every copy of it the water's depth goes into.
+            if (block > 0) for (int each : new int[] {gameDepth, own, second, moved24, ours, alone}) {
+                attach(each, 0);
+                GL11C.glDepthFunc(GL11C.GL_LESS);
+                place(plain, view, game);
+                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, count, 6);
             }
             // Far terrain: the bed and the bank, in its own depth; the same again as the faces' depth.
             for (int each : new int[] {farDepth, faces}) {
@@ -413,17 +489,17 @@ class FarWaterDepthGlTest {
             if (drawn) surfaceDraw(view, game, scratch, held, wetCount, jx, jy);
             surfaceOnly = read(alone);
             // As FarLod.endWater does under Photon.
+            attach(ours, mark);
+            GL30C.glClearBufferfv(GL11C.GL_COLOR, 0, new float[4]);
+            if (drawn) surfaceDraw(view, game, scratch, held, wetCount, jx, jy);
             attach(ours, 0);
-            GL20C.glUseProgram(drawnRest);
-            uniform(drawnRest, "earth_GameSteps", STEPS);
             textures(drawnRest, scratch, held);
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE2);
+            GL11C.glBindTexture(GL11C.GL_TEXTURE_2D, mark);
+            GL20C.glUniform1i(GL20C.glGetUniformLocation(drawnRest, "earth_Mark"), 2);
+            GL13C.glActiveTexture(GL13C.GL_TEXTURE0);
+            uniform(drawnRest, "earth_GameSteps", STEPS);
             GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, 3);
-            if (drawn) {
-                GL11C.glDepthFunc(GL11C.GL_ALWAYS);
-                surfaceDraw(view, game, scratch, held, wetCount, jx, jy);
-                GL11C.glDepthFunc(GL11C.GL_LESS);
-                surfaceDraw(view, game, scratch, held, wetCount, jx, jy);
-            }
             kept = read(ours);
 
             // Water drawn afterwards on the same plane, as the near water and the zoom patch are.
@@ -438,6 +514,24 @@ class FarWaterDepthGlTest {
                 GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, wetCount);
                 passes[i] = drawn();
             }
+            int behindBlock = 0, shifted = 0, drewThrough = 0;
+            if (block > 0) {
+                float[] blockDepth = read(gameDepth);
+                attach(ours, colour);
+                GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
+                place(colouring, view, moved);
+                GL11C.glDrawArrays(GL11C.GL_TRIANGLES, count + 6, 6);
+                boolean[] face = drawn();
+                for (int i = 0; i < PIXELS; i++) {
+                    if (!wet[i] || !(truth[i] > blockDepth[i])) continue;
+                    behindBlock++;
+                    if (kept[i] != blockDepth[i]) shifted++;
+                    if (face[i]) drewThrough++;
+                }
+            }
+            hidden = behindBlock;
+            this.moved = shifted;
+            through = drewThrough;
             GL11C.glDepthMask(true);
             int a = 0, o = 0, k = 0, lost = 0;
             for (int i = 0; i < PIXELS; i++) {
@@ -452,7 +546,7 @@ class FarWaterDepthGlTest {
             lostPasses = lost;
             assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
 
-            for (int texture : new int[] {gameDepth, farDepth, faces, scratch, held, empty, own, second, moved24, ours, alone, colour})
+            for (int texture : new int[] {gameDepth, farDepth, faces, scratch, held, empty, own, second, moved24, ours, alone, mark, colour})
                 GL11C.glDeleteTextures(texture);
             GL30C.glDeleteFramebuffers(target);
             GL30C.glDeleteFramebuffers(copy);
@@ -468,7 +562,7 @@ class FarWaterDepthGlTest {
         place(jitteredSurface, view, game);
         surfaceUniforms(jitteredSurface, game);
         GL20C.glUniform2f(GL20C.glGetUniformLocation(jitteredSurface, "testJitter"), 2 * jx / WIDTH, 2 * jy / HEIGHT);
-        GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, count);
+        GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, HALF ? 3 : count);
     }
 
     private static void surfaceUniforms(int program, Matrix4f game) {
