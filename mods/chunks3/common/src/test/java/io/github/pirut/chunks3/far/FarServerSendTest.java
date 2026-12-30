@@ -631,6 +631,26 @@ class FarServerSendTest {
         assertEquals(200, refusals(packets).stream().mapToInt(no -> no.standIns().length).sum() + told.stream().mapToInt(no -> no.standIns().length).sum());
     }
 
+    /** A jump that stays within what a zoomed view may ask for still leaves the old view's stand-ins behind, and no zoomed one's. */
+    @Test void standInsOfTheLastViewAreNotSentThoughAZoomedOneCouldAskForThem() throws Exception {
+        FakeViewer viewer = FakeViewer.at(0, 0, true);
+        viewer.writable(false);
+        int jump = 300_000;
+        long[] last = keys(0, 50);
+        for (long key : last) assertTrue(Far.near(key, 0, 0) && Far.inReach(key, jump, 0) && !Far.near(key, jump, 0), "precondition");
+        server.requestPreviews(viewer, last);
+        idle();
+        tick(viewer);
+        viewer.move(jump, 0);
+        // The same land asked for again from here, as a zoomed view does, is sent.
+        tick(viewer);
+        assertEquals(0, standIns(viewer));
+        server.requestPreviews(viewer, new long[] {last[0]});
+        idle();
+        viewer.writable(true);
+        assertEquals(List.of(last[0]), land(tick(viewer)).stream().map(CubePayloads.FarColumnData::key).toList());
+    }
+
     @Test void aStandInMakesWayWhenItsRealColumnGoesFirst() throws Exception {
         FakeViewer viewer = FakeViewer.at(0, 0, true);
         land.holdStandIns = new CountDownLatch(1);

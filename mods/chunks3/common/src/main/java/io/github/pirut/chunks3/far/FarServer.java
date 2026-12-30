@@ -655,10 +655,17 @@ public final class FarServer {
                 continue;
             }
             session.refusedStandIns.remove(key);
-            if (session.standIns.containsKey(key)) continue;
-            Entry made = previewCache.get(key);
-            if (session.standIns.size() >= PREVIEW_QUEUE || made == null && !awaitStandIn(session, key)) session.refuseStandIn(key);
-            else if (made != null) session.queue(made);
+            StandIn waits = session.standIns.get(key);
+            if (waits == null) {
+                Entry made = previewCache.get(key);
+                if (session.standIns.size() >= PREVIEW_QUEUE || made == null && !awaitStandIn(session, key)) {
+                    session.refuseStandIn(key);
+                    continue;
+                }
+                if (made != null) session.queue(made);
+                waits = session.standIns.get(key);
+            }
+            waits.zoomed = !Far.near(key, bx, bz);
         }
     }
 
@@ -717,7 +724,11 @@ public final class FarServer {
         final long turn;
         @Nullable PreviewJob job;
         @Nullable Entry made;
+        /** Asked for from too far off to be of the view round the player: by a zoomed one. */
+        boolean zoomed;
         StandIn(long turn) { this.turn = turn; }
+        /** Whether its place is still worth sending to a player who stands here; the rule real columns go by, and in reach. */
+        boolean wantedAt(long key, int bx, int bz) { return Far.inReach(key, bx, bz) && FarServer.wantedAt(key, zoomed, bx, bz); }
     }
 
     private static final class Session {
@@ -770,9 +781,9 @@ public final class FarServer {
             sweptZ = bz;
             for (var it = standIns.long2ObjectEntrySet().fastIterator(); it.hasNext(); ) {
                 var entry = it.next();
-                if (Far.inReach(entry.getLongKey(), bx, bz)) continue;
-                refuseStandIn(entry.getLongKey());
                 StandIn standIn = entry.getValue();
+                if (standIn.wantedAt(entry.getLongKey(), bx, bz)) continue;
+                refuseStandIn(entry.getLongKey());
                 it.remove();
                 dropped(standIn);
             }
@@ -1805,13 +1816,14 @@ public final class FarServer {
         double yaw = Math.toRadians(player.getYRot()), lookX = -Math.sin(yaw), lookZ = Math.cos(yaw);
         int look = inView ? PREVIEW_LOOK : Integer.MAX_VALUE;
         for (var it = session.ready.values().iterator(); session.standInsLeft > 0 && spent < most && it.hasNext() && look-- > 0; ) {
-            Entry standIn = it.next().made;
+            StandIn waited = it.next();
+            Entry standIn = waited.made;
             if (inView && !inView(standIn.key, session.bx, session.bz, lookX, lookZ)) continue;
             it.remove();
             session.standIns.remove(standIn.key);
             // One whose real column went out already is dropped, and one for a place left behind.
             if (session.sent.contains(standIn.key)) continue;
-            if (!Far.inReach(standIn.key, session.bx, session.bz)) { session.refuseStandIn(standIn.key); continue; }
+            if (!waited.wantedAt(standIn.key, session.bx, session.bz)) { session.refuseStandIn(standIn.key); continue; }
             Entry real = local ? null : cache.get(standIn.key);
             if (real != null && real.encoded()) {
                 letGo(session, standIn.key);
