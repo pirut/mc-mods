@@ -5,9 +5,11 @@ import com.google.gson.JsonObject;
 import io.github.pirut.axismundi.AxisBands;
 import io.github.pirut.axismundi.gen.AxisTransitions;
 import io.github.pirut.axismundi.AxisHold;
+import io.github.pirut.axismundi.AxisReadiness;
 import io.github.pirut.axismundi.AxisWorlds;
 import io.github.pirut.axismundi.dragon.AxisDragon;
 import io.github.pirut.chunks3.Cube;
+import io.github.pirut.chunks3.CubeLease;
 import io.github.pirut.chunks3.CubicLevel;
 import io.github.pirut.chunks3.portal.CubicPortals;
 import java.lang.reflect.Field;
@@ -20,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import net.minecraft.advancements.AdvancementHolder;
@@ -1108,29 +1111,46 @@ final class Scenario extends Harness implements Runnable {
     private void digCrossing() throws Exception {
         Report.Check c = report.check("5.4-dig-crossing", "Mining through the Nether boundary grants the advancement once");
         int x = spawn.getX() + 15, z = spawn.getZ();
-        ready(x, -272, z, 1, 1, STATION_TIMEOUT);
-        // Start in a fresh visual-station world, before any portal travel or visits to the Nether.
-        if (advancementDone(ENTER_NETHER)) {
-            c.status(Report.INCONCLUSIVE, "advancement was already awarded before the mining station");
-            return;
-        }
-        cmd("fill " + x + " -277 " + z + " " + x + " -268 " + z + " air");
-        cmd("setblock " + x + " -277 " + z + " netherrack");
-        BlockPos floor = new BlockPos(x, -272, z);
-        int before = advancementMessages("We Need to Go Deeper");
-        for (int i = 0; i < 2; i++) {
-            cmd("setblock " + x + " -272 " + z + " basalt");
-            tp(x + .5, -271, z + .5, 0, 90);
-            setFlying(false);
-            if (!server(() -> player().gameMode.destroyBlock(floor)) ||
-                    waitFor("fall into Nether", 8000, () -> server(() -> player().getY() < -273)) < 0) {
-                c.status(Report.FAIL, "could not break through the seam and fall into the Nether");
+        // Held for the whole station: the player is still far above, so cubes that were only made ready
+        // may unload again before the next command writes into them.
+        int cx = x >> 4, cy = -272 >> 4, cz = z >> 4;
+        CubeLease held = server(() -> AxisReadiness.leaseBox(axis(), cx - 1, cx + 1, cy - 1, cy + 1, cz - 1, cz + 1));
+        try {
+            if (held != null) {
+                try {
+                    await(held.ready(), STATION_TIMEOUT);
+                } catch (TimeoutException e) {
+                    log("cube box around {} -272 {} not ready after {} ms", x, z, STATION_TIMEOUT);
+                }
+            }
+            // Start in a fresh visual-station world, before any portal travel or visits to the Nether.
+            if (advancementDone(ENTER_NETHER)) {
+                c.status(Report.INCONCLUSIVE, "advancement was already awarded before the mining station");
                 return;
             }
+            cmd("fill " + x + " -277 " + z + " " + x + " -268 " + z + " air");
+            cmd("setblock " + x + " -277 " + z + " netherrack");
+            BlockPos floor = new BlockPos(x, -272, z);
+            int before = advancementMessages("We Need to Go Deeper");
+            for (int i = 0; i < 2; i++) {
+                cmd("setblock " + x + " -272 " + z + " basalt");
+                tp(x + .5, -271, z + .5, 0, 90);
+                setFlying(false);
+                if (!server(() -> player().gameMode.destroyBlock(floor)) ||
+                        waitFor("fall into Nether", 8000, () -> server(() -> player().getY() < -273)) < 0) {
+                    c.status(Report.FAIL, "could not break through the seam and fall into the Nether");
+                    return;
+                }
+            }
+            boolean awarded = advancementDone(ENTER_NETHER);
+            int announced = advancementMessages("We Need to Go Deeper") - before;
+            c.result(awarded && announced == 1, "two mined crossings, awarded=" + awarded + ", announcements=" + announced);
+        } finally {
+            if (held != null) server(() -> {
+                held.close();
+                return null;
+            });
         }
-        boolean awarded = advancementDone(ENTER_NETHER);
-        int announced = advancementMessages("We Need to Go Deeper") - before;
-        c.result(awarded && announced == 1, "two mined crossings, awarded=" + awarded + ", announcements=" + announced);
     }
 
     private void descent() throws Exception {
