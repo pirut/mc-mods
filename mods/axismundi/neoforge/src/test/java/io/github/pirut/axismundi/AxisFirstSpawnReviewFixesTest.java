@@ -70,6 +70,17 @@ import org.junit.jupiter.api.io.TempDir;
 class AxisFirstSpawnReviewFixesTest {
     private static final long SEED = 1729L;
 
+    /** Makes the world's next tick one of those, every fortieth, that let go of the cubes nobody is near. */
+    private static void nextTickUnloads(ServerCubeWorld cubes) {
+        try {
+            Field ticks = ServerCubeWorld.class.getDeclaredField("ticks");
+            ticks.setAccessible(true);
+            ticks.setInt(cubes, ticks.getInt(cubes) / 40 * 40 + 39);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
     @Test
     void savedBuildAtSkyHoldYInUnloadedCubeNeverTrapsJoiningOrRespawningPlayer(@TempDir Path tempDir) throws Exception {
         BlockPos spawnPos;
@@ -709,8 +720,17 @@ class AxisFirstSpawnReviewFixesTest {
 
                     AxisRespawn.STAND_ON_INVOKED_FOR_TEST.clear();
                     AxisRespawn.recordStandOnForTest = true;
+                    // The tick may be one that lets go of the cubes nobody is near, before arrivals are looked at: make it
+                    // one, and hold the landing as nothing else does.
+                    nextTickUnloads(cubes);
                     // Run arrive directly via CubicEvents.tick — must NOT throw IndexOutOfBoundsException!
-                    assertDoesNotThrow(() -> CubicEvents.tick(axis));
+                    Object holder = new Object();
+                    cubes.keepAround(holder, landing);
+                    try {
+                        assertDoesNotThrow(() -> CubicEvents.tick(axis));
+                    } finally {
+                        cubes.release(holder);
+                    }
                 });
             } finally {
                 AxisRespawn.recordStandOnForTest = false;
