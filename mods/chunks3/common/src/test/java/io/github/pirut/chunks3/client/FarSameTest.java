@@ -152,12 +152,15 @@ class FarSameTest {
         trip.askedAt.clear();
         trip.go(0, 0);
         trip.until("asked about", () -> trip.askedAt.containsKey(key));
+        int until = trip.ticks + 710;
         trip.ticks(3);
         assertTrue(trip.sent().contains(key));
         trip.go(AWAY, 0);
         trip.ticks(210);
         assertFalse(trip.sent().contains(key));
         build(13);
+        // Nothing asked for at home again gets there before that word is here, so that it is all there is to go by.
+        trip.lost = any -> trip.ticks < until;
         trip.go(0, 0);
         trip.delay = 3;
         for (int i = 0; i < 2500 && !gold(key); i++) trip.tick();
