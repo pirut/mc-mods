@@ -66,6 +66,7 @@ class FarFaceGrowGlTest {
         GL30C.glUniform3i(at(program, "earth_CameraBlock"), 0, 0, 0);
         // As far as earth_Grow times the distance to the corner: the corners lie about 30 blocks off.
         GL20C.glUniform1f(at(program, "earth_Grow"), GROWN / 30.0F);
+        GL20C.glUniform1f(at(program, "earth_GrowUp"), GROWN / 32.0F / 30.0F);
         GL11C.glViewport(0, 0, SIZE, SIZE);
         GL11C.glDisable(GL11C.GL_CULL_FACE);
         GL11C.glDisable(GL11C.GL_DEPTH_TEST);
@@ -130,12 +131,22 @@ class FarFaceGrowGlTest {
 
     /**
      * A wall and the ground above it, seen all but level with that ground, where the ground's own reach has no height
-     * on screen: the camera 1.62 blocks over a level-2 plateau whose edge is 890.89 blocks off, at 1920 by 1080, 70
-     * degrees and yaw 20. The top is 64 blocks wide and the wall under it four faces of 16, so vertex snapping puts
-     * their edges apart by a little, and without any upward reach the pixel between is left to the sky.
+     * on screen. The top is 64 blocks wide and the wall under it four faces of 16, so vertex snapping puts their edges
+     * apart by a little, and without enough upward reach the pixel between is left to the sky. The last two views are
+     * small targets with a wide field of view, where the reach past an edge is held at its cap.
      */
     @Test void noPinholeWhereTheGroundIsSeenAlmostLevel() {
-        int width = 1920, height = 1080, row = 538, slots = 50;
+        assertNoPinhole(1920, 1080, 70, 20, 890.89, 1.5);
+        assertNoPinhole(640, 360, 110, 24, 449, 0.5);
+        assertNoPinhole(320, 240, 110, 24, 449, 0.5);
+    }
+
+    /**
+     * The camera centred on the wall, {@code distance} blocks off it, at the heights that put the edge {@code below}
+     * pixels under the horizon (a pixel row's centre) and a little to each side of that.
+     */
+    private static void assertNoPinhole(int width, int height, int fov, int yaw, double distance, double below) {
+        int row = (int) Math.floor(height / 2.0 - below), slots = 50;
         int program = GlShaders.link("#version 330 core\n" + FarShaders.VERTEX,
                 "#version 330 core\nout vec4 colour; void main() { colour = vec4(1.0); }", "far face");
         int vao = GL30C.glGenVertexArrays();
@@ -169,22 +180,26 @@ class FarFaceGrowGlTest {
         GL20C.glUseProgram(program);
         GL20C.glUniform1i(at(program, "earth_Quads"), 0);
         GL20C.glUniform1i(at(program, "earth_Columns"), 1);
-        Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(70), (float) width / height, 0.05F, 10000);
+        Matrix4f projection = new Matrix4f().perspective((float) Math.toRadians(fov), (float) width / height, 0.05F, 10000);
         GL20C.glUniformMatrix4fv(at(program, "earth_Projection"), false, projection.get(new float[16]));
         GL20C.glUniformMatrix4fv(at(program, "earth_ModelView"), false,
-                new Matrix4f().rotationY((float) Math.toRadians(20)).get(new float[16]));
-        GL20C.glUniform1f(at(program, "earth_Grow"), (float) (FarGpu.GROW_PIXELS * 2.0 / (projection.m11() * height)));
-        GL30C.glUniform3i(at(program, "earth_CameraBlock"), 0, 1, 891);
+                new Matrix4f().rotationY((float) Math.toRadians(yaw)).get(new float[16]));
+        GL20C.glUniform1f(at(program, "earth_Grow"), FarGpu.grow(projection.m11(), height));
+        GL20C.glUniform1f(at(program, "earth_GrowUp"), FarGpu.growUp(projection.m11(), height));
+        int away = (int) Math.ceil(distance);
+        GL30C.glUniform3i(at(program, "earth_CameraBlock"), 32, 1, away);
+        // Blocks of camera height to a pixel of the edge's place on screen.
+        double blocks = distance * Math.cos(Math.toRadians(yaw)) / (projection.m11() * height / 2.0);
         GL11C.glViewport(0, 0, width, height);
         GL11C.glDisable(GL11C.GL_CULL_FACE);
         GL11C.glDisable(GL11C.GL_DEPTH_TEST);
         GL11C.glClearColor(0, 0, 0, 0);
         java.nio.ByteBuffer pixels = BufferUtils.createByteBuffer(width * 4);
         int holes = 0, seen = 0;
-        // The camera's height in steps that move the edge a fraction of a thousandth of a pixel, across the row's centre.
+        // The camera's height in steps that move the edge under a fifth of a thousandth of a pixel, across the row's centre.
         for (int step = 0; step <= 500; step++) {
-            double camera = 1.58 + step * 0.0002;
-            GL30C.glUniform3f(at(program, "earth_CameraFraction"), 0.0F, (float) (camera - 1.0), -0.11F);
+            double camera = (below + (step - 250) * 0.00016) * blocks;
+            GL30C.glUniform3f(at(program, "earth_CameraFraction"), 0.0F, (float) (camera - 1.0), (float) (distance - away));
             GL11C.glClear(GL11C.GL_COLOR_BUFFER_BIT);
             GL11C.glDrawArrays(GL11C.GL_TRIANGLES, 0, quads.length / 4 * 6);
             GL11C.glReadPixels(0, row, width, 1, GL11C.GL_RGBA, GL11C.GL_UNSIGNED_BYTE, pixels);
@@ -209,7 +224,8 @@ class FarFaceGrowGlTest {
         GL11C.glDeleteTextures(columnTexture);
         GL20C.glDeleteProgram(program);
         assertEquals(GL11C.GL_NO_ERROR, GL11C.glGetError());
-        assertTrue(seen > 10000, "the edge is on screen: " + seen);
-        assertEquals(0, holes, "pixels of " + seen + " left open between the wall and the ground");
+        String view = width + "x" + height + " at " + fov + " degrees";
+        assertTrue(seen > 501 * 8, "the edge is on screen, " + view + ": " + seen);
+        assertEquals(0, holes, "pixels of " + seen + " left open between the wall and the ground, " + view);
     }
 }
