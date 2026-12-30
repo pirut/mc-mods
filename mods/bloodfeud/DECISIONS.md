@@ -921,6 +921,11 @@ uma reafinação; caravanas que só existem à vista (um clã que ninguém vê t
 - **Laboratório:** 41 clãs, 8,1 capangas, nível 1,40, 88 trocas. Os capangas ficam no limite da margem (1,4 vezes os
   5,8 sem obras): as caravanas atrasam as trocas, e um clã que espera pela madeira gasta menos e cria mais capangas.
 (d) Por fazer: rotas, estradas e portagens (R2); o jogador como comerciante (R3, depois da resposta do dono às Vendetas).
+(e) **Correção do teste (depois).** O GameTest `caravansWalkAndCanBeRobbed` falhava cerca de 1 vez em 3: o jogador
+do teste tirava até 4 itens da mula, mas a carga é a que o preço manda e pode ser de só 2 ou 3 troncos (3 de minério a
+uma taxa de pelo menos 0,2, em `Feud.terms`), e então a mula ficava vazia e a última verificação ("a mula fica com a
+carga") falhava. O jogo estava certo; o teste passa a tirar metade do que a mula leva, e falha com uma mensagem clara se
+ela levar menos de 2.
 
 ## Ambiguidades do blueprint
 

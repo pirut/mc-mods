@@ -1043,13 +1043,17 @@ public final class FeudGameTests implements FabricGameTest {
                     }).findFirst().orElse(mules.get(0));
                     thief[0] = h.makeMockServerPlayerInLevel();
                     thief[0].moveTo(m.getX() + 1, m.getY(), m.getZ());
-                    int took = 0;
-                    for (int i = 0; i < Caravans.SLOTS && took == 0; i++) {
+                    // half of what the mule carries: the load is set by the price the packs settle, as little as 2
+                    // logs (Feud.terms: 3 ore at a rate of at least 0.2), and something must be left for the last check
+                    int in = 0;
+                    for (int i = 0; i < Caravans.SLOTS; i++) in += m.getSlot(500 + i).get().getCount();
+                    if (in < 2) h.fail("a mule with " + in + " items: nothing to take and leave");
+                    int took = 0, want = in / 2;
+                    for (int i = 0; i < Caravans.SLOTS && took < want; i++) {
                         ItemStack st = m.getSlot(500 + i).get();
-                        if (!st.isEmpty()) {
-                            took = Math.min(4, st.getCount());
-                            st.shrink(took);
-                        }
+                        int n = Math.min(want - took, st.getCount());
+                        st.shrink(n);
+                        took += n;
                     }
                     progressAt[0] = cv.carried();
                     BloodFeud.LOG.info("[gametest] caravans: walked to {} of {}; a player took {} items", cv.progress, cv.length, took);
